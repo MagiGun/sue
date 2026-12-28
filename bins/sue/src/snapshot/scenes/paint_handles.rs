@@ -83,21 +83,20 @@ pub(super) fn scenes(tour: &mut Tour<'_>) -> Result<(), String> {
     tour.settle();
 
     // 08ee. A 2D camera folder and its frame, zoomed in a little, with the
-    // Object tool. New Timeline asks for its settings first (P4-7):
-    // Enter takes what its dialog offers, so no dialog is left over the
-    // frame.
+    // Object tool. Enter accepts the timeline and camera defaults.
     let depth = tour.runtime.engine.history.depth();
-    tour.paint_command("anim.timeline.new");
-    tour.settle();
-    tour.camera.input.push(vec![egui::Event::Key {
-        key: egui::Key::Enter,
-        physical_key: None,
-        pressed: true,
-        repeat: false,
-        modifiers: egui::Modifiers::NONE,
-    }]);
-    tour.settle();
-    tour.paint_command("anim.layer.camera");
+    for command in ["anim.timeline.new", "anim.layer.camera"] {
+        tour.paint_command(command);
+        tour.settle();
+        tour.camera.input.push(vec![egui::Event::Key {
+            key: egui::Key::Enter,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        }]);
+        tour.settle();
+    }
     tour.paint_command("tool.operation");
     tour.settle();
     if let Some(corner) = shown(tour, "mark.camera.corner.2") {

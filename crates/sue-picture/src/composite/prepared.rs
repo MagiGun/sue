@@ -1,0 +1,512 @@
+//! Settled CPU screens for animation playback. A frame holds no layers,
+//! source rasters, compositor or arena. Playback checks the same dependencies
+//! as ordinary compositing before letting any of its pixels onto the screen.
+
+use super::{Compositor, FrameView, Looks, next_version};
+use std::mem::{size_of, size_of_val};
+use std::sync::Arc;
+use sue_core::{Arena, EntityId};
+
+/// An immutable screen captured by [`Compositor::prepare_frame`].
+/// It can be used by another compositor of the same picture and view.
+pub struct PreparedFrame {
+    picture: EntityId,
+    size: [u32; 2],
+    source_version: u64,
+    state: Arc<State>,
+    strips: Arc<Vec<Strip>>,
+}
+
+impl std::fmt::Debug for PreparedFrame {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PreparedFrame")
+            .field("picture", &self.picture)
+            .field("size", &self.size)
+            .field("strips", &self.strips.len())
+            .finish_non_exhaustive()
+    }
+}
+
+struct State {
+    view: Option<FrameView>,
+    seen: Vec<(EntityId, u64)>,
+    linked: Vec<(EntityId, u64)>,
+    hashes: Vec<u64>,
+}
+
+// Count the allocation and reference counts as well as the bytes retained.
+// The hash table has space for empty buckets and their control bytes.
+const OVERHEAD: usize = 4 * size_of::<usize>();
+
+fn view_bytes(view: &FrameView) -> usize {
+    // PinWarp shares a lazy inverse grid of at most 193 by 193 float pairs
+    // (see bend), its plan and up to anim::motion::pins::LIMIT controls.
+    const PLAN: usize = 193 * 193 * 8 + 1024;
+    let mut bytes = view
+        .hidden
+        .capacity()
+        .saturating_mul(2 * (size_of::<EntityId>() + 1));
+    for extra in [
+        size_of_val(view.onion.as_slice()),
+        size_of_val(view.cameras.as_slice()),
+        size_of_val(view.views_3d.as_slice()),
+        size_of_val(view.figures.as_slice()),
+        size_of_val(view.world_placements.as_slice()),
+        size_of_val(view.moves.as_slice()),
+        size_of_val(view.pins.as_slice()),
+        size_of_val(view.opacities.as_slice()),
+        view.pins.len().saturating_mul(PLAN),
+        9 * OVERHEAD,
+    ] {
+        bytes = bytes.saturating_add(extra);
+    }
+    for (_, figure) in &view.figures {
+        bytes = bytes
+            .saturating_add(size_of_val(figure.pose.0.as_slice()))
+            .saturating_add(OVERHEAD);
+    }
+    bytes
+}
+
+// A copy to the screen is a sequence of small contiguous blits. Keep
+// horizontal alignment so that checkerboard, paper and held cels share
+// storage even on a canvas whose rows end part way through a strip.
+type Strip = Arc<[u8]>;
+const STRIP: usize = 4096;
+
+fn strips(
+    display: &[u8],
+    row: usize,
+    previous: Option<&Arc<Vec<Strip>>>,
+    left: &mut usize,
+) -> Option<Arc<Vec<Strip>>> {
+    let across = row.div_ceil(STRIP);
+    let count = across.checked_mul(display.len() / row)?;
+    let pieces = display
+        .chunks_exact(row)
+        .flat_map(|line| line.chunks(STRIP));
+    // A true hold can keep the table itself, even with no space for a
+    // second table. All comparisons are byte exact.
+    if let Some(prior) = previous
+        && pieces.clone().eq(prior.iter().map(AsRef::as_ref))
+    {
+        return Some(Arc::clone(prior));
+    }
+
+    *left = left
+        .checked_sub(size_of::<Vec<Strip>>() + 2 * OVERHEAD)?
+        .checked_sub(count.checked_mul(size_of::<Strip>())?)?;
+    let mut out = Vec::<Strip>::new();
+    out.try_reserve_exact(count).ok()?;
+    for (index, bytes) in pieces.enumerate() {
+        let held = previous.and_then(|prior| prior.get(index));
+        let same = held
+            .into_iter()
+            .chain(
+                // A flat run, the row above, or the previous checker repeat.
+                [1, across, 16 * across]
+                    .into_iter()
+                    .filter_map(|back| index.checked_sub(back).map(|at| &out[at])),
+            )
+            .find(|other| other.as_ref() == bytes);
+        let strip = match same {
+            Some(shared) => Arc::clone(shared),
+            None => {
+                *left = left.checked_sub(bytes.len() + OVERHEAD)?;
+                Arc::from(bytes)
+            }
+        };
+        out.push(strip);
+    }
+    Some(Arc::new(out))
+}
+
+impl Compositor {
+    fn settled_screen(&self) -> Option<&Looks> {
+        if self.parked
+            || self.live.is_some()
+            || self.view_changed
+            || self.seen.is_empty()
+            || !self.waiting.is_empty()
+            || !self.pending.is_empty()
+            || !self.rough.is_empty()
+        {
+            return None;
+        }
+        self.looks
+            .as_ref()
+            .filter(|looks| looks.signature == self.seen)
+    }
+
+    /// Keeps an exact CPU display after [`Self::sync`] has settled. Returns
+    /// the frame and its incremental retained bytes, or `None` on incomplete
+    /// work or insufficient `budget`. Pass the last retained frame to share
+    /// identical pixels. Sum the charges for the sequence and release them
+    /// together, since later frames may still own strips from earlier ones.
+    #[must_use]
+    pub fn prepare_frame(
+        &self,
+        previous: Option<&PreparedFrame>,
+        budget: usize,
+    ) -> Option<(PreparedFrame, usize)> {
+        let looks = self.settled_screen()?;
+        let [width, height] = self.size.map(|n| n as usize);
+        let row = width.checked_mul(4)?;
+        if row == 0 || height == 0 || row.checked_mul(height)? != self.display.len() {
+            return None;
+        }
+        let mut left = budget.checked_sub(size_of::<PreparedFrame>())?;
+        let previous = previous.filter(|p| p.picture == self.picture && p.size == self.size);
+        let same_state = previous.filter(|p| {
+            p.state.view == self.view
+                && p.state.seen == self.seen
+                && p.state.linked == self.linked_sources
+                && p.state.hashes == looks.hashes
+        });
+        if same_state.is_none() {
+            left = left
+                .checked_sub(size_of::<State>() + 4 * OVERHEAD)?
+                .checked_sub(size_of_val(self.seen.as_slice()))?
+                .checked_sub(size_of_val(self.linked_sources.as_slice()))?
+                .checked_sub(size_of_val(looks.hashes.as_slice()))?
+                .checked_sub(self.view.as_ref().map_or(0, view_bytes))?;
+        }
+        // Versions are unique across compositors. A hold on the offscreen
+        // compositor therefore needs no pixel reads at all.
+        let strips = match previous {
+            Some(prior) if prior.source_version == self.version => Arc::clone(&prior.strips),
+            _ => strips(&self.display, row, previous.map(|p| &p.strips), &mut left)?,
+        };
+        let state = match same_state {
+            Some(prior) => Arc::clone(&prior.state),
+            None => Arc::new(State {
+                view: self.view.clone(),
+                seen: self.seen.clone(),
+                linked: self.linked_sources.clone(),
+                hashes: looks.hashes.clone(),
+            }),
+        };
+        Some((
+            PreparedFrame {
+                picture: self.picture,
+                size: self.size,
+                source_version: self.version,
+                state,
+                strips,
+            },
+            budget - left,
+        ))
+    }
+
+    /// Shows a prepared frame if it still describes this picture and view,
+    /// taking display back from the GPU if necessary. Returns `true` also for
+    /// an exact repeat. On `false`, the caller should use its usual sync path.
+    #[must_use]
+    pub fn show_prepared(&mut self, arena: &Arena, frame: &PreparedFrame) -> bool {
+        if self.live.is_some()
+            || self.picture != frame.picture
+            || self.view != frame.state.view
+            || arena
+                .get_by_id(self.picture)
+                .ok()
+                .and_then(sue_model::picture::size)
+                != Some(frame.size)
+        {
+            return false;
+        }
+        // signature also updates the artwork watch list. A miss must leave
+        // the caller watching the sources of the picture it still shows.
+        let prior = std::mem::take(&mut self.linked_sources);
+        let seen = self.signature(arena);
+        if seen != frame.state.seen || self.linked_sources != frame.state.linked {
+            self.linked_sources = prior;
+            return false;
+        }
+        let resized = self.size != frame.size;
+        if !resized
+            && self.seen == seen
+            && prior == self.linked_sources
+            && self.settled_screen().is_some()
+        {
+            return true;
+        }
+        // The constructor already checked this product.
+        let [width, height] = frame.size.map(|n| n as usize);
+        let row = width * 4;
+        let len = row * height;
+        if len > self.display.len()
+            && self
+                .display
+                .try_reserve_exact(len - self.display.len())
+                .is_err()
+        {
+            self.linked_sources = prior;
+            self.starved = true;
+            return false;
+        }
+        self.display.resize(len, 0);
+        let mut changed = resized || self.parked;
+        for (dst, src) in self
+            .display
+            .chunks_exact_mut(row)
+            .flat_map(|line| line.chunks_mut(STRIP))
+            .zip(frame.strips.iter())
+        {
+            if dst != src.as_ref() {
+                dst.copy_from_slice(src);
+                changed = true;
+            }
+        }
+        self.unpark();
+        if resized {
+            self.tiles.clear();
+        }
+        self.size = frame.size;
+        self.seen = seen;
+        self.looks = Some(Looks {
+            signature: self.seen.clone(),
+            hashes: frame.state.hashes.clone(),
+        });
+        self.view_changed = false;
+        self.focus = None;
+        self.camera_rasters = Default::default();
+        self.occupancy.clear();
+        self.pending.clear();
+        self.pending_layer = None;
+        self.rough.clear();
+        self.waiting.clear();
+        self.calm = 0;
+        if changed {
+            self.version = next_version();
+            self.content = self.version;
+            self.changes.clear();
+            self.forgotten = self.version;
+        }
+        true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::composite::LiveStroke;
+    use crate::doc::{self, NewPicture};
+    use std::time::Duration;
+    use sue_core::ReversibleTransaction;
+    use sue_core::txn::SetProperty;
+
+    fn picture(arena: &mut Arena, width: u32, height: u32) -> (EntityId, EntityId) {
+        let (mut edit, id) = doc::create(&NewPicture {
+            name: "Frame".into(),
+            width,
+            height,
+            dpi: 72.,
+            paper: None,
+            timelapse: false,
+        })
+        .unwrap();
+        edit.apply(arena).unwrap();
+        (id, doc::layers(arena, id)[0].id)
+    }
+
+    fn dot(arena: &mut Arena, layer: EntityId, x: u32, y: u32) {
+        let pixels = doc::raster_mut(arena, layer).unwrap();
+        let offset = ((y * pixels.width() + x) * 4) as usize;
+        pixels.bytes_mut().unwrap()[offset..offset + 4].copy_from_slice(&[48, 96, 128, 255]);
+    }
+
+    #[test]
+    fn cold_screen_repeats_then_changes_view_and_follows_the_next_edit() {
+        let mut arena = Arena::new();
+        let (id, layer) = picture(&mut arena, 130, 71);
+        dot(&mut arena, layer, 90, 70);
+        let mut source = Compositor::new(id);
+        assert!(source.prepare_frame(None, usize::MAX).is_none());
+        source.sync(&arena);
+        let (shown, _) = source.prepare_frame(None, usize::MAX).unwrap();
+        let mut screen = Compositor::new(id);
+        let cold = screen.display().2;
+        assert!(screen.show_prepared(&arena, &shown));
+        assert_eq!(screen.display().0, source.display().0);
+        assert_eq!(screen.changed_since(cold), None);
+        let version = screen.display().2;
+        assert_ne!(version, source.display().2);
+        assert!(screen.show_prepared(&arena, &shown));
+        assert!(!screen.sync(&arena));
+        assert_eq!(screen.display().2, version);
+        assert_eq!(screen.content_version(), version);
+
+        let mut hidden = FrameView::default().hiding([layer]);
+        source.set_view(Some(hidden.clone()));
+        assert!(source.prepare_frame(None, usize::MAX).is_none());
+        source.sync(&arena);
+        let (blank, _) = source.prepare_frame(Some(&shown), usize::MAX).unwrap();
+        assert!(!screen.show_prepared(&arena, &blank));
+        assert_eq!(screen.display().2, version);
+        screen.set_view(Some(hidden.clone()));
+        assert!(screen.show_prepared(&arena, &blank));
+        assert_eq!(screen.display().0, source.display().0);
+        assert_ne!(screen.display().2, version);
+        assert_eq!(screen.changed_since(version), None);
+        // Move a hidden cel. The view changes but the pixels do not.
+        let unchanged = screen.display().2;
+        hidden.moves.push((layer, [1., 0., 0., 1., -11., 2.]));
+        source.set_view(Some(hidden.clone()));
+        source.sync(&arena);
+        let (moved, _) = source.prepare_frame(Some(&blank), usize::MAX).unwrap();
+        assert!(Arc::ptr_eq(&moved.strips, &blank.strips));
+        assert!(!screen.show_prepared(&arena, &moved));
+        screen.set_view(Some(hidden));
+        assert!(screen.show_prepared(&arena, &moved));
+        assert_eq!(screen.display().2, unchanged);
+        screen.set_view(None);
+        assert!(screen.show_prepared(&arena, &shown));
+        dot(&mut arena, layer, 1, 3);
+        assert!(!screen.show_prepared(&arena, &shown));
+        assert!(screen.sync(&arena));
+        let mut fresh = Compositor::new(id);
+        fresh.sync(&arena);
+        assert_eq!(screen.display().0, fresh.display().0);
+        assert_eq!(screen.pixel(1, 3), Some([48, 96, 128, 255]));
+    }
+
+    #[test]
+    fn holds_share_the_table_and_a_small_edit_only_pays_for_new_strips() {
+        let mut arena = Arena::new();
+        let (id, layer) = picture(&mut arena, 1029, 33);
+        let mut source = Compositor::new(id);
+        source.sync(&arena);
+        let (first, cost) = source.prepare_frame(None, usize::MAX).unwrap();
+        assert!(cost < source.display().0.len() / 4, "checkerboard repeats");
+        assert!(source.prepare_frame(None, cost - 1).is_none());
+        assert_eq!(source.prepare_frame(None, cost).unwrap().1, cost);
+        let (held, charge) = source
+            .prepare_frame(Some(&first), size_of::<PreparedFrame>())
+            .unwrap();
+        assert!(Arc::ptr_eq(&first.strips, &held.strips));
+        assert!(Arc::ptr_eq(&first.state, &held.state));
+        assert!(source.prepare_frame(Some(&first), charge - 1).is_none());
+
+        dot(&mut arena, layer, 1028, 32);
+        source.sync(&arena);
+        let (next, charge) = source.prepare_frame(Some(&held), cost).unwrap();
+        assert!(charge < cost);
+        assert!(source.prepare_frame(Some(&held), charge - 1).is_none());
+        let last = next.strips.len() - 1;
+        assert!(Arc::ptr_eq(&first.strips[0], &next.strips[0]));
+        assert!(!Arc::ptr_eq(&first.strips[last], &next.strips[last]));
+        let mut screen = Compositor::new(id);
+        assert!(screen.show_prepared(&arena, &next));
+        assert_eq!(screen.display().0, source.display().0);
+        assert_eq!(screen.pixel(1028, 32), Some([48, 96, 128, 255]));
+    }
+
+    #[test]
+    fn linked_edit_rejects_the_hit_without_losing_the_old_watch_list() {
+        let mut arena = Arena::new();
+        let (other, artwork) = picture(&mut arena, 40, 20);
+        let (id, layer) = picture(&mut arena, 40, 20);
+        let (mut paste, _) = doc::linked::paste(&arena, id, Some(layer), artwork).unwrap();
+        paste.apply(&mut arena).unwrap();
+        let mut source = Compositor::new(id);
+        source.sync(&arena);
+        let (frame, _) = source.prepare_frame(None, usize::MAX).unwrap();
+        assert!(!Compositor::new(other).show_prepared(&arena, &frame));
+        let mut screen = Compositor::new(id);
+        assert!(screen.show_prepared(&arena, &frame));
+        dot(&mut arena, artwork, 12, 10);
+        assert!(screen.artwork_changed(&arena));
+        let version = screen.display().2;
+        assert!(!screen.show_prepared(&arena, &frame));
+        assert_eq!(version, screen.display().2);
+        assert!(screen.artwork_changed(&arena));
+        assert!(screen.sync(&arena));
+        assert_eq!(screen.pixel(12, 10), Some([48, 96, 128, 255]));
+        assert!(!screen.artwork_changed(&arena));
+
+        let (resized, _) = screen.prepare_frame(None, usize::MAX).unwrap();
+        SetProperty::new(id, sue_model::picture::WIDTH, 41_i64)
+            .apply(&mut arena)
+            .unwrap();
+        assert!(!screen.show_prepared(&arena, &resized));
+    }
+
+    #[derive(Debug)]
+    struct Stroke(EntityId);
+
+    impl LiveStroke for Stroke {
+        fn layer(&self) -> EntityId {
+            self.0
+        }
+
+        fn bounds(&self) -> Option<[i64; 4]> {
+            None
+        }
+
+        fn over(&self, _: i64, _: i64, under: [f32; 4]) -> [f32; 4] {
+            under
+        }
+    }
+
+    #[test]
+    fn incomplete_and_live_screens_cannot_supply_frames_or_overwrite_a_stroke() {
+        let mut arena = Arena::new();
+        let (id, layer) = picture(&mut arena, 128, 64);
+        dot(&mut arena, layer, 3, 3);
+        let rect = [0, 0, 128, 64];
+        let mut screen = Compositor::new(id);
+        screen.small_change = 0;
+        screen.sync_within(&arena, rect, 4, Duration::ZERO);
+        assert!(screen.settling());
+        assert!(screen.prepare_frame(None, usize::MAX).is_none());
+        screen.sync(&arena);
+        let (frame, _) = screen.prepare_frame(None, usize::MAX).unwrap();
+        screen.set_live(&arena, Some(Arc::new(Stroke(layer))));
+        assert!(screen.prepare_frame(None, usize::MAX).is_none());
+        assert!(!screen.show_prepared(&arena, &frame));
+        assert!(screen.live().is_some());
+        screen.set_live(&arena, None);
+        screen.refresh_view(&arena, &[rect], Some(layer), rect, 4);
+        assert!(screen.refining());
+        assert!(screen.prepare_frame(None, usize::MAX).is_none());
+        assert!(screen.show_prepared(&arena, &frame));
+        assert!(!screen.refining());
+        assert!(screen.focus.is_none());
+        assert!(screen.pending_layer.is_none());
+        assert_eq!(screen.pixel(3, 3), Some([48, 96, 128, 255]));
+        screen.refresh_rects(&arena, &[rect], Some(layer));
+        assert!(!screen.rough.is_empty());
+        assert!(screen.prepare_frame(None, usize::MAX).is_none());
+        assert!(screen.show_prepared(&arena, &frame));
+        assert!(screen.rough.is_empty());
+    }
+
+    #[test]
+    fn a_parked_screen_takes_back_every_pixel_and_discards_the_old_dirty_rects() {
+        let mut arena = Arena::new();
+        let (id, layer) = picture(&mut arena, 83, 65);
+        let mut screen = Compositor::new(id);
+        screen.sync(&arena);
+        screen.park();
+        dot(&mut arena, layer, 20, 10);
+        screen.refresh(&arena, [20, 10, 21, 11]);
+        screen.sync(&arena);
+        let version = screen.display().2;
+        assert!(screen.prepare_frame(None, usize::MAX).is_none());
+        let mut source = Compositor::new(id);
+        source.sync(&arena);
+        let (frame, _) = source.prepare_frame(None, usize::MAX).unwrap();
+        assert!(screen.show_prepared(&arena, &frame));
+        assert!(!screen.is_parked());
+        assert!(screen.take_parked_changes().is_empty());
+        assert_eq!(screen.changed_since(version), None);
+        assert_eq!(screen.display().0, source.display().0);
+        assert!(!screen.sync(&arena));
+        dot(&mut arena, layer, 80, 64);
+        let before = screen.display().2;
+        screen.refresh(&arena, [80, 64, 81, 65]);
+        assert_eq!(screen.changed_since(before), Some(vec![[80, 64, 81, 65]]));
+        source.sync(&arena);
+        assert_eq!(screen.display().0, source.display().0);
+    }
+}

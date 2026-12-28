@@ -743,6 +743,7 @@ fn camera_canvas(tag: &str) -> (PaintDriver, sue_core::EntityId) {
     driver.settle(2);
     driver.command("anim.layer.camera");
     driver.settle(2);
+    driver.click_text("OK");
     let folder = *layers(&driver)
         .iter()
         .find(|layer| sue_paint::camera::is_camera(arena(&driver), **layer))

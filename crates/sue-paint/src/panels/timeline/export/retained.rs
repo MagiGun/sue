@@ -102,7 +102,6 @@ fn overlay_seeks_and_camera_changes_match_fresh_transparent_and_cropped_frames()
         frames: 0..10,
         camera: true,
         output: Some([-2, 1, 92, 67]),
-        fps: anim::fps(&sequence),
         sequence,
     };
 

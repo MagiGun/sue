@@ -165,6 +165,342 @@ fn new_cels_preserve_keys_split_holds_and_stop_at_the_last_frame() {
 }
 
 #[test]
+fn deleting_a_cel_hands_its_exposures_to_one_same_named_sibling_on_every_timeline() {
+    use crate::{doc, figure, three};
+
+    let (mut arena, mut history, picture, folder) = animated(16, 8);
+    let (edit, blank) = new_cel(&arena, picture, folder, 0).unwrap();
+    history.apply(&mut arena, edit).unwrap();
+    let row = timeline(&arena, picture).unwrap();
+    let gap = assign(row, 0, 2, None, picture, 8);
+    let mut repeats = assign(&gap, 0, 5, Some(blank), picture, 8);
+    repeats.tracks[0].clips_mut()[2]
+        .properties
+        .set("test.note", "Loop");
+    history
+        .apply(&mut arena, set(picture, repeats, "Repeat"))
+        .unwrap();
+    let label = setup::set_label(&arena, picture, 5, Some("Return")).unwrap();
+    history.apply(&mut arena, label).unwrap();
+    let edit = setup::create_timeline(&arena, picture, 12, 8, &Settings::named("Take 2"));
+    history.apply(&mut arena, edit).unwrap();
+    let aside = setup::timelines(&arena, picture)[0].aside.unwrap();
+    let row = timeline(&arena, picture).unwrap();
+    let track = track_of(row, folder).unwrap();
+    let keyed = assign(row, track, 0, Some(blank), picture, 8);
+    history
+        .apply(&mut arena, set(picture, keyed, "Expose"))
+        .unwrap();
+
+    let model = figure::new_model("Actor");
+    let (edit, actor) = three::new_layer(&arena, picture, Some(blank), "Pose", model).unwrap();
+    history.apply(&mut arena, edit).unwrap();
+    history
+        .apply(&mut arena, sue_core::txn::Rename::new(actor, "1"))
+        .unwrap();
+    let mut expected = timeline(&arena, aside).unwrap().clone();
+    expected.tracks[0].clips_mut()[0].source = actor;
+    expected.tracks[0].clips_mut()[2].source = actor;
+    let delete = doc::delete_layers(&arena, picture, &[blank]).unwrap();
+    let (edit, next) = cels::without_layers(&arena, picture, &[blank], delete);
+    assert_eq!(next, Some(actor));
+    undo_pair(&mut arena, &mut history, edit);
+    assert!(arena.get_by_id(blank).is_err());
+    assert_eq!(timeline(&arena, aside), Some(&expected));
+    assert_eq!(setup::labels(&arena, aside)[0].name, "Return");
+    assert!(cels::shows_at(
+        timeline(&arena, picture).unwrap(),
+        folder,
+        actor,
+        7
+    ));
+    let (edit, next) = new_cel(&arena, picture, folder, 0).unwrap();
+    undo_pair(&mut arena, &mut history, edit);
+    assert!(three::is_3d(&arena, next));
+}
+
+#[test]
+fn deleting_a_cel_never_guesses_between_siblings_or_across_folders() {
+    use crate::doc;
+
+    let (mut arena, mut history, picture, folder) = animated(4, 6);
+    let (edit, first) = new_cel(&arena, picture, folder, 0).unwrap();
+    history.apply(&mut arena, edit).unwrap();
+    let (edit, other, _) = add_folder(&arena, picture, Some(folder));
+    history.apply(&mut arena, edit).unwrap();
+    let (edit, outside) = new_cel(&arena, picture, other, 0).unwrap();
+    history.apply(&mut arena, edit).unwrap();
+    for matches in [0, 2] {
+        for _ in 0..matches {
+            let (spawn, _) =
+                doc::add_raster_layer(&arena, picture, Some(folder), "1".into(), None).unwrap();
+            history.apply(&mut arena, spawn).unwrap();
+        }
+        let delete = doc::delete_layers(&arena, picture, &[first]).unwrap();
+        let (edit, next) = cels::without_layers(&arena, picture, &[first], delete);
+        assert_eq!(next, None);
+        undo_pair(&mut arena, &mut history, edit);
+        let row = timeline(&arena, picture).unwrap();
+        assert_eq!(keys(&row.tracks[0], row.rate), [(0, None)]);
+        assert_eq!(row.tracks[0].clips()[0].source, picture);
+        assert!(cels::shows_at(row, other, outside, 0));
+        history.undo(&mut arena).unwrap();
+    }
+}
+
+#[test]
+fn new_cels_continue_the_exposed_3d_pose_and_can_be_posed_independently() {
+    use crate::{doc, figure, three};
+    use cels::drawing::{self, Role};
+
+    let (mut arena, mut history, picture, folder) = animated(32, 8);
+    let walk = figure::preset(2);
+    let model = figure::new_model("Actor").with_property(figure::POSE, walk.to_text());
+    let original = model.id();
+    let (edit, first) = three::new_layer(&arena, picture, Some(folder), "1", model).unwrap();
+    history.apply(&mut arena, edit).unwrap();
+    let row = timeline(&arena, picture).unwrap();
+    let keyed = assign(row, 0, 0, Some(first), picture, 8);
+    history
+        .apply(&mut arena, set(picture, keyed, "Expose"))
+        .unwrap();
+    let mark = drawing::mark(&arena, picture, 0, 0, Some(Role::Key)).unwrap();
+    history.apply(&mut arena, mark).unwrap();
+
+    let (edit, second, frame) = cels::new_cel_with_frame(&arena, picture, folder, 0).unwrap();
+    assert_eq!(frame, 1);
+    undo_pair(&mut arena, &mut history, edit);
+    let copy = figure::of_layer(&arena, second).unwrap();
+    assert_ne!(copy, original);
+    assert!(three::is_3d(&arena, second));
+    assert_eq!(cels(&arena, picture, folder), [first, second]);
+    assert_eq!(arena.get_by_id(second).unwrap().name(), "2");
+    assert_eq!(Role::of(arena.get_by_id(second).unwrap()), None);
+    let pose = |arena: &Arena, id| figure::Pose::of(arena.get_by_id(id).unwrap());
+    assert_eq!(pose(&arena, copy), walk);
+    let pixels = |id| doc::raster(&arena, id).unwrap().bytes().unwrap().as_ptr();
+    assert_eq!(pixels(first), pixels(second), "the drawing starts shared");
+
+    let run = figure::preset(3);
+    let edit = figure::set_pose(&arena, second, &run, "Run").unwrap();
+    undo_pair(&mut arena, &mut history, edit);
+    assert_eq!(pose(&arena, original), walk);
+    assert_eq!(pose(&arena, copy), run);
+
+    // Continue a hold in place, using the pose from the second cel.
+    let (edit, third, frame) = cels::new_cel_with_frame(&arena, picture, folder, 4).unwrap();
+    assert_eq!(frame, 4);
+    undo_pair(&mut arena, &mut history, edit);
+    let held = figure::of_layer(&arena, third).unwrap();
+    assert_ne!(held, copy);
+    assert_eq!(pose(&arena, held), run);
+    let row = timeline(&arena, picture).unwrap();
+    assert_eq!(
+        keys(&row.tracks[0], row.rate),
+        [(0, Some(first)), (1, Some(second)), (4, Some(third))]
+    );
+
+    // Advance past the second key, but start with the selected pose.
+    let (edit, between, frame) = cels::new_cel_with_frame(&arena, picture, folder, 0).unwrap();
+    assert_eq!(frame, 2);
+    undo_pair(&mut arena, &mut history, edit);
+    assert_eq!(
+        cels(&arena, picture, folder),
+        [first, second, between, third]
+    );
+    assert_eq!(arena.get_by_id(between).unwrap().name(), "2a");
+    assert_eq!(
+        pose(&arena, figure::of_layer(&arena, between).unwrap()),
+        walk
+    );
+}
+
+#[test]
+fn new_cels_freeze_the_shown_actor_and_camera_but_duplicate_keeps_the_motion() {
+    use crate::{figure, three};
+    use motion::figure as actor;
+    let (mut arena, mut history, picture, folder) = animated(64, 10);
+    let model = figure::new_model("Model");
+    let (make, first) = three::new_layer(&arena, picture, Some(folder), "1", model).unwrap();
+    history.apply(&mut arena, make).unwrap();
+    let sequence = timeline(&arena, picture).unwrap();
+    let at = |index| Time::from_frames(index, Rate::new(10, 1));
+    let row = assign(sequence, 0, 2, Some(first), picture, 10);
+    history
+        .apply(&mut arena, set(picture, row, "Expose"))
+        .unwrap();
+
+    // The first exposure is between keys. Pressing New Cel there
+    // advances to frame index 3, but it must sample frame index 2.
+    for (frame, preset, x, yaw) in [(0, 2, -0.12, -20.), (6, 3, 0.12, 40.)] {
+        let mut pose = actor::current(&arena, first, at(frame)).unwrap();
+        pose.pose = figure::preset(preset);
+        pose.place.position[0] = x;
+        pose.place.turn[1] = yaw / 2.;
+        let key = actor::key(&arena, first, at(frame), &pose, Ease::Linear).unwrap();
+        history.apply(&mut arena, key).unwrap();
+        let mut view = three::View3D::of(arena.get_by_id(first).unwrap());
+        view.yaw = yaw;
+        view.pan[0] = x;
+        let key = motion::key_camera(&arena, first, at(frame), &view, Ease::Linear);
+        history.apply(&mut arena, key).unwrap();
+    }
+    let draw = |arena: &Arena, frame| {
+        let view = frame_view(arena, picture, frame, None, None).unwrap();
+        let flat = flatten_view(arena, picture, RenderOptions::default(), Some(&view)).unwrap();
+        flat.bytes().unwrap().to_vec()
+    };
+    let pose = actor::sample(&arena, first, at(2)).unwrap();
+    let camera = motion::camera_at(&arena, first, at(2)).unwrap();
+    let expected = draw(&arena, 2);
+    assert_ne!(pose, actor::sample(&arena, first, at(3)).unwrap());
+    assert_ne!(camera, motion::camera_at(&arena, first, at(3)).unwrap());
+    assert_ne!(expected, draw(&arena, 6));
+    let original = arena.get_by_id(first).unwrap().clone();
+
+    let (edit, identical, target) = cels::duplicate_cel(&arena, picture, folder, 2).unwrap();
+    assert_eq!(target, 3);
+    undo_pair(&mut arena, &mut history, edit);
+    assert_eq!(
+        arena.get_by_id(identical).unwrap().ext::<Animation>(),
+        original.ext::<Animation>()
+    );
+    assert_ne!(expected, draw(&arena, 6));
+    history.undo(&mut arena).unwrap();
+
+    let (edit, next, target) = cels::new_cel_with_frame(&arena, picture, folder, 2).unwrap();
+    assert_eq!(target, 3);
+    undo_pair(&mut arena, &mut history, edit);
+    let check = |arena: &Arena| {
+        let layer = arena.get_by_id(next).unwrap();
+        assert!(layer.ext::<Animation>().is_none());
+        assert!(!motion::keyframes_on(layer));
+        assert_ne!(
+            figure::of_layer(arena, next),
+            figure::of_layer(arena, first)
+        );
+        assert_eq!(three::View3D::of(layer), camera);
+        assert_eq!(actor::current(arena, next, at(8)).unwrap(), pose);
+        assert_eq!(
+            arena.get_by_id(first).unwrap().ext::<Animation>(),
+            original.ext::<Animation>()
+        );
+        assert_eq!(draw(arena, 3), expected);
+        assert_eq!(draw(arena, 8), expected);
+    };
+    check(&arena);
+    let mut file = sue_core::SueFile::new();
+    file.set_arena(&arena);
+    let loaded = sue_core::SueFile::from_bytes(&file.to_bytes())
+        .unwrap()
+        .arena(&sue_model::registry())
+        .unwrap();
+    check(&loaded);
+
+    let edit = figure::set_pose(&arena, next, &figure::preset(1), "Pose").unwrap();
+    undo_pair(&mut arena, &mut history, edit);
+    assert_ne!(draw(&arena, 8), expected);
+    assert_eq!(draw(&arena, 2), expected);
+    history.undo(&mut arena).unwrap();
+    check(&arena);
+    history.undo(&mut arena).unwrap();
+
+    // A separately keyed slide and fade must stay visible too.
+    for (frame, x, alpha) in [(0, 0., 0.2), (6, 9., 0.8)] {
+        let key = motion::key(
+            &arena,
+            first,
+            at(frame),
+            &[(motion::POSITION_X, x), (motion::OPACITY, alpha)],
+            Ease::Linear,
+        );
+        history.apply(&mut arena, key).unwrap();
+    }
+    let expected = draw(&arena, 2);
+    let (edit, next, _) = cels::new_cel_with_frame(&arena, picture, folder, 2).unwrap();
+    undo_pair(&mut arena, &mut history, edit);
+    assert_eq!(motion::key_times(&arena, next), [at(3)]);
+    assert_eq!(draw(&arena, 3), expected);
+    assert_eq!(draw(&arena, 8), expected);
+}
+
+#[test]
+fn new_cels_include_keyed_prop_views_without_carrying_a_hidden_or_redundant_track() {
+    use crate::{doc, three};
+    let (mut arena, mut history, picture, folder) = animated(40, 7);
+    let cube = sue_core::Entity::empty("Cube", sue_model::class::MODEL).with_ext(three::shape(0));
+    let (make, first) = three::new_layer(&arena, picture, Some(folder), "1", cube).unwrap();
+    history.apply(&mut arena, make).unwrap();
+    let sequence = timeline(&arena, picture).unwrap();
+    let rate = sequence.rate;
+    let at = |frame| Time::from_frames(frame, rate);
+    let row = assign(sequence, 0, 0, Some(first), picture, 7);
+    history
+        .apply(&mut arena, set(picture, row, "Expose"))
+        .unwrap();
+    let base = three::View3D::of(arena.get_by_id(first).unwrap());
+    let still = motion::Pose::still([40; 2]);
+    let start = motion::key_pose(&arena, first, at(0), &still, Ease::Linear);
+    history.apply(&mut arena, start).unwrap();
+    let end = three::View3D {
+        yaw: -10.,
+        pitch: -15.,
+        pan: [0.1, 0.2],
+        ..base
+    };
+    let key = motion::key_camera(&arena, first, at(6), &end, Ease::Linear);
+    history.apply(&mut arena, key).unwrap();
+    let seen = motion::camera_at(&arena, first, at(3)).unwrap();
+    assert_ne!(seen, base);
+
+    for enabled in [true, false] {
+        if !enabled {
+            history
+                .apply(&mut arena, motion::enable_keyframes(first, false))
+                .unwrap();
+        }
+        let (edit, next, frame) = cels::new_cel_with_frame(&arena, picture, folder, 3).unwrap();
+        assert_eq!(frame, 3);
+        undo_pair(&mut arena, &mut history, edit);
+        let copy = arena.get_by_id(next).unwrap();
+        assert_eq!(three::View3D::of(copy), if enabled { seen } else { base });
+        assert!(!motion::keyframes_on(copy));
+        assert!(motion::key_times(&arena, next).is_empty());
+        assert_eq!(motion::key_times(&arena, first), [at(0), at(6)]);
+        let bytes = |id| doc::raster(&arena, id).unwrap().bytes().unwrap();
+        assert_eq!(bytes(first) != bytes(next), enabled);
+        history.undo(&mut arena).unwrap();
+    }
+}
+
+#[test]
+fn new_cels_never_pick_a_3d_layer_through_a_blank_or_before_its_first_key() {
+    use crate::{figure, three};
+
+    let (mut arena, mut history, picture, folder) = animated(8, 6);
+    let model = figure::new_model("Actor");
+    let (edit, actor) = three::new_layer(&arena, picture, Some(folder), "1", model).unwrap();
+    history.apply(&mut arena, edit).unwrap();
+    let row = timeline(&arena, picture).unwrap();
+    let keyed = assign(row, 0, 2, Some(actor), picture, 6);
+    let blank = assign(&keyed, 0, 4, None, picture, 6);
+    history
+        .apply(&mut arena, set(picture, blank, "Blank"))
+        .unwrap();
+    for at in [0, 4, 5] {
+        let (edit, cel, frame) = cels::new_cel_with_frame(&arena, picture, folder, at).unwrap();
+        assert_eq!(frame, at);
+        history.apply(&mut arena, edit).unwrap();
+        assert_eq!(
+            arena.get_by_id(cel).unwrap().class(),
+            sue_model::class::LAYER
+        );
+        assert_eq!(seen(&arena, picture, frame, [1, 1]), [255; 3]);
+        history.undo(&mut arena).unwrap();
+    }
+}
+
+#[test]
 fn duplicate_cel_reads_the_original_before_advancing_and_splits_holds() {
     let (mut arena, mut history, picture, folder) = animated(8, 8);
     let (edit, first) = new_cel(&arena, picture, folder, 0).unwrap();
@@ -172,6 +508,11 @@ fn duplicate_cel_reads_the_original_before_advancing_and_splits_holds() {
     fill(&mut arena, first, [206, 30, 70, 255]);
     let (edit, second) = new_cel(&arena, picture, folder, 1).unwrap();
     history.apply(&mut arena, edit).unwrap();
+    assert_eq!(
+        seen(&arena, picture, 1, [1, 1]),
+        [255; 3],
+        "new raster cels start clear"
+    );
     fill(&mut arena, second, [19, 50, 242, 255]);
     let row = timeline(&arena, picture).unwrap();
     let later = assign(row, 0, 7, Some(first), picture, 8);

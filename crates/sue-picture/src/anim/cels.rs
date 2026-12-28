@@ -4,7 +4,10 @@
 //! a cel made between two is named like `1a`, and the cels can be named
 //! again in timeline or layer order.
 
+mod deletion;
 pub mod drawing;
+
+pub use deletion::without_layers;
 
 use std::collections::HashSet;
 
@@ -207,10 +210,12 @@ fn empty_structure(
 
 /// The edit that makes a new cel in the animation folder `folder` and
 /// shows it at the first free frame from `frame` (New Animation Cel), as
-/// Clip Studio Paint does: a folder cel when the cel before it is one
-/// (its folders and layers, empty); between two cels on the timeline it
-/// is named after the one before (`1a`) and sits right above it, else it
-/// takes the next number and goes on top of the folder. Returns the cel.
+/// Clip Studio Paint does. An exposed 3D layer continues with its own model
+/// at the pose and camera seen at the playhead. Use Duplicate Animation
+/// Cel to keep motion. A folder cel supplies its folders and layers, empty.
+/// Between two cels, the new cel takes the previous one's name with a
+/// suffix (`1a`) and sits right above it. Otherwise it takes the next
+/// number and goes on top of the folder. Returns the cel.
 ///
 /// # Errors
 /// If there is no editable frame left, the picture has no timeline or
@@ -306,13 +311,9 @@ fn add_cel(
     // Read the original before advancing. A later occupied frame can
     // belong to another drawing entirely. Never copy a previous drawing
     // through an explicit blank or a stale link to a different folder.
+    let exposure = cel_at(row, sequence.rate, frame);
     let source = if duplicate {
-        Some(duplicate_source(
-            arena,
-            picture,
-            folder,
-            cel_at(row, sequence.rate, frame),
-        )?)
+        Some(duplicate_source(arena, picture, folder, exposure)?)
     } else {
         None
     };
@@ -333,6 +334,7 @@ fn add_cel(
     if target >= length {
         return Err(tr!("no-free-cel-frame"));
     }
+    let playhead = frame;
     let frame = target;
     let existing = cels(arena, picture, folder);
     let name_of = |cel: EntityId| {
@@ -389,14 +391,40 @@ fn add_cel(
             )
         }
     };
+    // Only a model actually exposed at the playhead carries its pose
+    // forward. `before` can reach past a blank or pick an unassigned layer.
+    let model = exposure.filter(|&id| {
+        crate::three::is_3d(arena, id)
+            && crate::three::model_of(arena, id).is_some()
+            && duplicate_source(arena, picture, folder, exposure).is_ok()
+    });
     let structure = before.filter(|cel| crate::doc::is_folder(arena, *cel));
-    let (mut edit, cel) = match structure {
-        Some(source) => {
+    let (mut edit, cel) = match (model, structure) {
+        (Some(source), _) => {
+            let roots = std::collections::HashMap::from([(source, (Some(folder), name))]);
+            let orders = keys_between(low, high, 1);
+            let time = |at| sue_core::Time::from_frames(i64::from(at), sequence.rate);
+            let freeze = super::motion::cel::freeze(arena, source, time(playhead), time(frame));
+            let (copy, ids) = crate::doc::duplicate_block_with(
+                arena,
+                picture,
+                &[source],
+                orders,
+                &roots,
+                &freeze,
+            )?;
+            let cel = ids[&source];
+            let edit = Edit::new(tr!("new-animation-cel"))
+                .then(copy)
+                .then(sue_core::txn::SetProperty::remove(cel, drawing::PROPERTY));
+            (edit, cel)
+        }
+        (None, Some(source)) => {
             let count = crate::doc::with_members(arena, picture, &[source]).len();
             let mut orders = keys_between(low, high, count).into_iter();
             empty_structure(arena, picture, folder, source, &name, &mut orders)?
         }
-        None => {
+        (None, None) => {
             let order = keys_between(low, high, 1).pop().unwrap_or_default();
             let (spawn, cel) = crate::doc::add_raster_layer_at(arena, picture, order, name, None)?;
             (

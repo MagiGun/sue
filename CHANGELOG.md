@@ -13,6 +13,13 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Set up a 2D camera with a named folder and an output frame. Check the
+  guides and the result through the camera. Prepare frames before
+  playback and choose an output frame rate for image sequences.
+- Copy an animation cycle by dragging with Alt. Choose how new
+  keyframes interpolate. Keep the displayed pose when creating the
+  next 3D drawing.
+
 - Review conversion warnings under File > Import Report. Keep brush,
   profile and placed layer details in reach without a stream of pop-ups.
   Prevent Merge Down and Merge Selected Layers from flattening an

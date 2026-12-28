@@ -86,6 +86,7 @@ pub(crate) const TREE: &[Entry] = &[
             Item("anim.loop"),
             Item("anim.audio.scrub"),
             Item("anim.playback.camera"),
+            Item("anim.playback.render_first"),
             Sub(
                 || tr!("preview-3d-playback"),
                 &[

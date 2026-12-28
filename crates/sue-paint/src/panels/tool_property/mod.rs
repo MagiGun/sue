@@ -978,7 +978,7 @@ impl SuePaint {
             return None;
         }
         if tool == Tool::Operation
-            && let Some(folder) = self.camera_folder(arena)
+            && let Some(folder) = self.object_camera(arena)
         {
             return self.camera_properties(ui, folder, arena, theme);
         }

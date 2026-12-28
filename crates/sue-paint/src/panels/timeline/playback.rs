@@ -1,6 +1,7 @@
 //! The timeline in the studio: the cel being drawn, the frame shown,
 //! playing with its sound, and the light table's file.
 
+pub(super) mod prepare;
 pub(super) mod target;
 pub(super) mod world;
 
@@ -134,15 +135,109 @@ impl SuePaint {
         }
     }
 
-    /// Keeps the shown frame up to date: plays, and tells the compositor
-    /// which cels this frame shows.
+    /// Only Object works with a camera frame. Select layer, Light table
+    /// and Edit timeline still use their own settings on a camera track.
+    pub(crate) fn object_camera(&self, arena: &sue_core::Arena) -> Option<EntityId> {
+        let sub = self.toolbox.current();
+        if sub.tool != crate::tools::Tool::Operation
+            || sub.mode != 0
+            || sub.objects & crate::tools::PICKS_CAMERA == 0
+        {
+            return None;
+        }
+        self.camera_folder(arena)
+    }
+
+    /// Canvas, overlay and hit testing must agree on whether the frame
+    /// being edited is visible. Playback never has editable handles.
+    pub(crate) fn camera_guides(&self, arena: &sue_core::Arena) -> Option<EntityId> {
+        if self.doc()?.playing.is_some() {
+            return None;
+        }
+        self.object_camera(arena)
+            .filter(|folder| self.anim_ui.camera_preview != Some(*folder))
+    }
+
+    /// Apply the paused display mode to just the selected folder. This
+    /// also previews a number being dragged in Tool Property before its
+    /// key is committed. Other cameras keep their own frame samples.
+    fn display_camera(&self, arena: &sue_core::Arena, view: &mut crate::composite::FrameView) {
+        if let Some(folder) = self.camera_guides(arena) {
+            // Keep the animated fade visible beneath the field guides.
+            view.cameras.retain(|(id, _)| *id != folder);
+            return;
+        }
+        let Some(folder) = self.anim_ui.camera_preview else {
+            return;
+        };
+        if self.camera_pending.is_none() && view.cameras.iter().any(|(id, _)| *id == folder) {
+            // Render 2D Camera already supplied the authored view.
+            return;
+        }
+        let Some(size) = self
+            .picture()
+            .and_then(|id| arena.get_by_id(id).ok())
+            .and_then(sue_model::picture::size)
+        else {
+            return;
+        };
+        let camera = self.camera_now(arena, folder);
+        view.cameras.retain(|(id, _)| *id != folder);
+        view.cameras.push((folder, camera.map(size)));
+        let (frame, time) = self.frame_time(arena);
+        let opacity = match self.camera_value {
+            Some((id, at, crate::camera::OPACITY, value)) if id == folder && at == frame => {
+                Some(value as f32)
+            }
+            _ => crate::camera::Camera::opacity(arena, folder, time),
+        };
+        if let Some(alpha) = opacity {
+            view.opacities.retain(|(id, _)| *id != folder);
+            view.opacities.push((folder, alpha));
+        }
+    }
+
+    /// Compare the camera maps before replacing the view so a change of
+    /// framing alone can repaint a saved picture without marking it dirty.
+    fn set_animation_view(&mut self, view: Option<crate::composite::FrameView>) -> bool {
+        let Some(doc) = self.doc_mut() else {
+            return false;
+        };
+        let before = doc
+            .compositor
+            .view()
+            .map(|v| v.cameras.as_slice())
+            .unwrap_or_default();
+        let after = view
+            .as_ref()
+            .map(|v| v.cameras.as_slice())
+            .unwrap_or_default();
+        let reframed = before != after;
+        doc.compositor.set_view(view);
+        reframed
+    }
+
+    /// Play and show this frame's cels. Returns whether the 2D camera
+    /// framing changed on the canvas.
     pub(crate) fn animate(
         &mut self,
         cx: &mut AppletContext<'_>,
         ctx: &egui::Context,
         blend_preview: Option<(EntityId, sue_model::BlendMode)>,
-    ) {
+    ) -> bool {
+        self.stop_inactive_buffer();
         let now = cx.view.now;
+        if self.anim_ui.camera_preview.is_some()
+            && self.anim_ui.camera_preview != self.object_camera(&cx.world.arena)
+        {
+            self.anim_ui.camera_preview = None;
+        }
+        if let Some((folder, frame, _)) = self.camera_pending
+            && (self.writable_camera(&cx.world.arena) != Some(folder)
+                || self.doc().is_none_or(|doc| doc.frame != frame))
+        {
+            self.discard_camera_edit();
+        }
         if self.doc().is_some_and(|doc| doc.cel_lock.is_some())
             && self.locked_cel(&cx.world.arena).is_none()
         {
@@ -171,16 +266,19 @@ impl SuePaint {
         let Some((picture, sequence, length)) = timeline.filter(|_| self.timeline_on) else {
             self.cel_peek = None;
             let mut still = self.static_world_view(&cx.world.arena);
+            if self.anim_ui.camera_preview.is_some() {
+                self.display_camera(&cx.world.arena, still.get_or_insert_default());
+            }
             if blend_preview.is_some() {
                 still.get_or_insert_default().blend_preview = blend_preview;
             }
             if let Some(doc) = self.doc_mut() {
                 doc.playing = None;
-                doc.compositor.set_view(still);
             }
             self.anim_ui.sound.reset(cx);
             self.anim_ui.peaks.clear();
-            return;
+            self.anim_ui.buffer = None;
+            return self.set_animation_view(still);
         };
         let looping = self.looping;
         let onion = self.onion;
@@ -195,6 +293,13 @@ impl SuePaint {
             && let Some(doc) = self.doc_mut()
         {
             doc.playing = None;
+        }
+        if self.prepare_playback(cx, ctx, picture, sequence, range) {
+            self.anim_ui.clock = None;
+            self.anim_ui.measured = 0.0;
+            self.anim_ui.sound.reset(cx);
+            ctx.request_repaint();
+            return false;
         }
         if let Some(doc) = self.doc_mut()
             && let Some((started, from)) = doc.playing
@@ -280,21 +385,7 @@ impl SuePaint {
         let light_color = self
             .light_color
             .then_some(self.light_tint.map(|channel| f32::from(channel) / 255.0));
-        // The camera folders at the frame shown.
-        let (arena, picture) = (&cx.world.arena, self.picture());
-        let size = picture
-            .and_then(|picture| arena.get_by_id(picture).ok())
-            .and_then(sue_model::picture::size)
-            .unwrap_or([0, 0]);
-        // The camera being set up shows its layers as they are, with its
-        // frame over them, as in Clip Studio Paint.
-        let editing = (self.toolbox.tool() == crate::tools::Tool::Operation)
-            .then(|| self.camera_folder(arena))
-            .flatten();
-        // Playback Settings, Render 2D Camera off: the whole canvas, the
-        // cameras' frames over it.
-        let render_camera =
-            picture.is_some_and(|picture| anim::setup::Playback::of(arena, picture).render_camera);
+        let arena = &cx.world.arena;
         // Check Cel Motion and Check Surrounding Cels by Key Input:
         // another frame shows a moment, the playhead staying where it is.
         let peeked = self.peek_frame(now, sequence, ctx);
@@ -324,23 +415,25 @@ impl SuePaint {
         let preview_step = self
             .anim_ui
             .preview_3d
-            .step(size, &self.anim_ui.world_quality);
-        if let Some(doc) = self.doc_mut() {
+            .step(size_now, &self.anim_ui.world_quality);
+        let preview_step = self.buffered_step().unwrap_or(preview_step);
+        let mut reframed = false;
+        if let Some(doc) = self.doc() {
             let playing = doc.playing.is_some();
             let shown = peeked.unwrap_or(doc.frame);
             let onion = (onion && !playing && peeked.is_none()).then_some(&settings);
             // The frame as it plays: layer keyframes, clips and folder
             // cels, with onion skin while it stands still.
-            let mut view = anim::frame_view(arena, doc.picture, shown, onion, Some(render_camera))
+            // Playback always uses Render 2D Camera, even with Object
+            // selected. Display mode only changes the paused canvas.
+            let mut view = anim::frame_view(arena, doc.picture, shown, onion, None)
                 .unwrap_or_else(|| anim::view_in(arena, doc.picture, sequence, shown, onion));
-            // Keep the animated camera opacity in step with export.
-            // Only the transform being edited has an overlay.
-            view.cameras.retain(|(folder, _)| Some(*folder) != editing);
             view.blend_preview = blend_preview;
             if playing {
                 world::preview(arena, doc.picture, &mut view, preview_step);
             }
             if !playing && peeked.is_none() {
+                self.display_camera(arena, &mut view);
                 view.world_edit = world_edit;
                 if let Some((layer, sample)) = actor_preview {
                     view.figures.retain(|(id, _)| *id != layer);
@@ -370,7 +463,7 @@ impl SuePaint {
                 frame: shown,
                 hidden: view.hidden.clone(),
             });
-            doc.compositor.set_view(Some(view));
+            reframed = self.set_animation_view(Some(view));
         }
         if let Some(doc) = self.doc() {
             let current = (doc.picture, doc.frame);
@@ -378,6 +471,7 @@ impl SuePaint {
                 .sound
                 .sync(cx, current, cursor, self.anim_ui.scrub);
         }
+        reframed
     }
 
     /// When the number keys belong to the surrounding cel preview.

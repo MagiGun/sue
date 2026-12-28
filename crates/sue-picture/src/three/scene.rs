@@ -347,13 +347,16 @@ pub(crate) fn duplicate_model(
     arena: &Arena,
     mut edit: Edit,
     mut link: Relation,
+    prepare: &dyn Fn(&mut sue_core::Entity) -> Result<(), String>,
 ) -> Result<Edit, String> {
     let original = arena
         .get_by_id(link.to)
         .map_err(|error| error.to_string())?;
     let new = EntityId::new();
     link.to = new;
-    edit = edit.then(SpawnEntity::new(original.clone().with_id(new)).with_relation(link));
+    let mut copy = original.clone();
+    prepare(&mut copy)?;
+    edit = edit.then(SpawnEntity::new(copy.with_id(new)).with_relation(link));
     for mut tie in arena.relations().involving(original.id()) {
         if tie.from != original.id() || tie.kind != REF {
             continue;

@@ -692,6 +692,14 @@ pub fn menus() -> Vec<Menu> {
                         SEP,
                         item("anim.keyframes"),
                         item("anim.key.layer"),
+                        sub(
+                            &tr!("keyframe-interpolation"),
+                            vec![
+                                item("anim.key.new.hold"),
+                                item("anim.key.new.linear"),
+                                item("anim.key.new.smooth"),
+                            ],
+                        ),
                         item("anim.key.ease.hold"),
                         item("anim.key.ease.linear"),
                         item("anim.key.ease.smooth"),
@@ -729,6 +737,7 @@ pub fn menus() -> Vec<Menu> {
                         item("anim.loop"),
                         item("anim.audio.scrub"),
                         item("anim.playback.camera"),
+                        item("anim.playback.render_first"),
                         sub(
                             &tr!("preview-3d-playback"),
                             vec![

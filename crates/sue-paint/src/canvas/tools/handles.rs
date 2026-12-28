@@ -6,6 +6,7 @@ use egui::{Modifiers, Pos2, Rect, pos2};
 use sue_wm::AppletContext;
 
 use super::Press;
+use crate::canvas::camera_frame::CameraFrame;
 use crate::studio::{Gesture, SuePaint};
 use crate::view::View;
 
@@ -234,8 +235,11 @@ impl SuePaint {
         if let Some(mut shown) = preview.take() {
             let _ = sue_core::ReversibleTransaction::revert(&mut *shown, arena);
         }
-        let ease = crate::anim::motion::ease_at(arena, *layer, time)
-            .unwrap_or(crate::anim::motion::Ease::Linear);
+        let ease = crate::anim::motion::ease_at(arena, *layer, time).unwrap_or(
+            self.anim_ui
+                .new_key_ease
+                .unwrap_or(crate::anim::motion::Ease::Smooth),
+        );
         let mut edit = crate::anim::motion::key_transform(arena, *layer, time, &pose, ease);
         if sue_core::ReversibleTransaction::apply(&mut edit, arena).is_ok() {
             *preview = Some(Box::new(edit));
@@ -600,11 +604,15 @@ impl SuePaint {
         let Some(doc) = self.docs.get(self.active) else {
             return;
         };
-        let Some(folder) = self.camera_folder(&cx.world.arena) else {
+        let Some(folder) = self.camera_guides(&cx.world.arena) else {
             return;
         };
+        if self.writable_camera(&cx.world.arena) != Some(folder) {
+            return;
+        }
         let base = self.camera_now(&cx.world.arena, folder);
-        let quad = base.frame(size).map(|corner| {
+        let frame = CameraFrame::of(&cx.world.arena, doc.picture, size);
+        let quad = frame.quad(base).map(|corner| {
             doc.view
                 .to_screen(viewport, size, pos2(corner[0], corner[1]))
         });
@@ -621,8 +629,13 @@ impl SuePaint {
     /// The camera frame dragged to `pos`: pending until it is let go. Alt
     /// zooms about the middle instead of the other side; Shift keeps a
     /// move along one axis and turns in steps of 15 degrees.
-    pub(super) fn camera_drag(&mut self, pos: Pos2, viewport: Rect, size: [u32; 2]) {
-        use crate::transform_ui::{FrameGrip, constrained, grip_points, scale_ratio};
+    pub(super) fn camera_drag(
+        &mut self,
+        pos: Pos2,
+        viewport: Rect,
+        size: [u32; 2],
+        arena: &sue_core::Arena,
+    ) {
         let Some(Gesture::Camera {
             folder,
             start,
@@ -635,43 +648,29 @@ impl SuePaint {
         let Some(doc) = self.docs.get(self.active) else {
             return;
         };
-        let p = doc.view.to_picture(viewport, size, pos);
-        let frame = doc.frame;
-        let (alt, shift) = (self.modifiers.alt, self.modifiers.shift);
-        let mut camera = base;
-        let center = base.center;
-        match grip {
-            FrameGrip::Inside | FrameGrip::Centre => {
-                let by = constrained([p.x - start[0], p.y - start[1]], shift);
-                camera.center = [center[0] + by[0], center[1] + by[1]];
-            }
-            FrameGrip::Turn => {
-                let step = if shift { 15_f32.to_radians() } else { 0.0 };
-                camera.angle =
-                    base.angle + crate::transform::drag_angle(center, start, [p.x, p.y], step);
-            }
-            FrameGrip::Corner(_) | FrameGrip::Edge(_) => {
-                // A bigger frame sees more: the camera zooms out.
-                let Some((held, anchor)) = grip_points(&base.frame(size), grip, alt) else {
-                    return;
-                };
-                let k = scale_ratio(anchor, held, [p.x, p.y]);
-                camera.scale = (base.scale / k).clamp(0.01, 20.0);
-                let k = base.scale / camera.scale;
-                camera.center = [
-                    anchor[0] + (center[0] - anchor[0]) * k,
-                    anchor[1] + (center[1] - anchor[1]) * k,
-                ];
-            }
+        if self.camera_guides(arena) != Some(folder) || self.writable_camera(arena) != Some(folder)
+        {
+            self.discard_camera_edit();
+            return;
         }
-        self.camera_pending = Some((folder, frame, camera));
+        let p = doc.view.to_picture(viewport, size, pos);
+        let frame = CameraFrame::of(arena, doc.picture, size);
+        let camera = frame.dragged(base, grip, start, [p.x, p.y], self.modifiers);
+        self.camera_pending = Some((folder, doc.frame, camera));
     }
 
     /// The camera frame let go.
     pub(super) fn camera_release(&mut self, cx: &mut AppletContext<'_>) {
         // Keyed at this frame, as one step.
-        if self.camera_pending.is_some() {
-            self.run("anim.camera.key", cx);
+        if let Some((folder, at, _)) = self.camera_pending {
+            if self.camera_guides(&cx.world.arena) == Some(folder)
+                && self.writable_camera(&cx.world.arena) == Some(folder)
+                && self.doc().is_some_and(|doc| doc.frame == at)
+            {
+                self.run("anim.camera.key", cx);
+            } else {
+                self.discard_camera_edit();
+            }
         }
     }
 
@@ -721,8 +720,7 @@ impl SuePaint {
         arena: &sue_core::Arena,
     ) -> Option<(Option<crate::transform_ui::Hovered>, egui::CursorIcon)> {
         use crate::tools::{
-            OPERATION_EDIT_TIMELINE, OPERATION_LIGHT_TABLE, PICKS_3D, PICKS_CAMERA, PICKS_COMIC,
-            Tool,
+            OPERATION_EDIT_TIMELINE, OPERATION_LIGHT_TABLE, PICKS_3D, PICKS_COMIC, Tool,
         };
         use crate::transform_ui::{
             FrameGrip, FrameOf, Handle, Hovered, frame_cursor, frame_grip, handle_cursor, stalk_of,
@@ -781,11 +779,13 @@ impl SuePaint {
         {
             return None;
         }
-        let (of, shown) = if picks(PICKS_CAMERA)
-            && let Some(folder) = self.camera_folder(arena)
-        {
+        let (of, shown) = if let Some(folder) = self.camera_guides(arena) {
+            if self.writable_camera(arena) != Some(folder) {
+                return Some((None, egui::CursorIcon::NotAllowed));
+            }
             let camera = self.camera_now(arena, folder);
-            (FrameOf::Camera, on_screen(camera.frame(size)))
+            let frame = CameraFrame::of(arena, self.picture()?, size);
+            (FrameOf::Camera, on_screen(frame.quad(camera)))
         } else {
             let (_, _, quad, _) = self.keyed_box(arena)?;
             (FrameOf::Keyed, on_screen(quad))

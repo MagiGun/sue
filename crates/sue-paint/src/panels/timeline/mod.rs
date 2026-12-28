@@ -36,7 +36,10 @@ use sue_wm::export::{ExportDialog, SoundSettings};
 use sue_wm::ui::Density;
 use sue_wm::{AppletContext, Theme};
 
-use crate::anim::editing::{Selection, range::Frames};
+use crate::anim::editing::{
+    Selection,
+    range::{Frames, Keyframes},
+};
 use crate::dock::Palette;
 use crate::panels::header;
 use crate::studio::SuePaint;
@@ -87,6 +90,7 @@ pub(crate) const MENU: &[&str] = &[
     "anim.loop",
     "anim.audio.scrub",
     "anim.playback.camera",
+    "anim.playback.render_first",
     "anim.preview3d.auto",
     "anim.preview3d.full",
     "anim.preview3d.half",
@@ -249,22 +253,28 @@ pub(crate) struct Press {
     pub frame: u32,
     /// It started on a picked frame: the drag moves what is picked.
     pub moving: bool,
+    /// Alt was down when the drag began on the cel strip.
+    pub copy_cels: bool,
     /// It started on the first frame of a cel picked alone: the drag
     /// moves where that cel starts, between the keys around it (the
     /// frames it may start on), so the holds around it change.
     pub key: Option<(u32, u32)>,
-    /// It started on the mark of a keyframe of this layer, folder or
-    /// camera folder: the drag moves that keyframe along the track.
-    pub keyframe: Option<EntityId>,
+    /// Layer under the diamond, and whether Alt was held as the drag
+    /// started. Releasing Alt before the pointer still leaves a copy.
+    pub keyframe: Option<(EntityId, bool)>,
 }
 
 /// What the Timeline palette keeps between frames besides its view.
 #[derive(Default)]
 pub(crate) struct AnimUi {
+    /// The selected interpolation for the next keys, before any key exists.
+    pub new_key_ease: Option<crate::anim::motion::Ease>,
     /// The timeline's curve view, including any uncommitted gesture.
     pub graph: graph::Graph,
     /// The frames picked, on their tracks.
     pub selection: Option<Selection>,
+    /// Exact motion marks picked with Shift, independent of cel ranges.
+    pub picked_keys: Keyframes,
     /// Selection row numbers are local to this picture.
     pub selection_picture: Option<EntityId>,
     /// What Cut or Copy took.
@@ -308,7 +318,11 @@ pub(crate) struct AnimUi {
     pub clock: Option<(sue_platform::time::Instant, u32)>,
     /// The frames a second playback reached.
     pub measured: f64,
+    /// Object's Show camera's field of view, while this folder stays selected.
+    pub camera_preview: Option<EntityId>,
     world_quality: playback::world::Quality,
+    /// Retained only for the active play session.
+    buffer: Option<playback::prepare::Buffer>,
     pub(crate) preview_3d: Preview3d,
     /// The Animation Cels palette's picked entry, held slider and drop
     /// places.

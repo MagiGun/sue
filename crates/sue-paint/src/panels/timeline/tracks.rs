@@ -165,6 +165,38 @@ fn keyed(track: &Track) -> Option<EntityId> {
     anim::track_folder(track).or_else(|| anim::setup::track_layer(track))
 }
 
+/// Folding a row, disabling its motion or undoing a copy can leave marks
+/// that must not participate in the next gesture.
+fn live_mark(
+    arena: &sue_core::Arena,
+    sequence: &Sequence,
+    layout: &[Row],
+    layer: EntityId,
+    frame: u32,
+) -> bool {
+    let Some(row) = layout
+        .iter()
+        .find(|row| keyed(&sequence.tracks[row.track]) == Some(layer))
+    else {
+        return false;
+    };
+    let Ok(entity) = arena.get_by_id(layer) else {
+        return false;
+    };
+    let time = sue_core::Time::from_frames(i64::from(frame), sequence.rate);
+    (row.kind == Kind::Camera || anim::motion::keyframes_on(entity))
+        && entity
+            .ext::<sue_model::Animation>()
+            .is_some_and(|animation| {
+                animation.channels().any(|(_, curve)| {
+                    curve
+                        .keys()
+                        .binary_search_by_key(&time, |key| key.time)
+                        .is_ok()
+                })
+            })
+}
+
 /// A key's mark at `at`: Smooth a diamond, Linear a diamond outline, Hold
 /// a square, so the three read apart without color.
 fn key_mark(painter: &egui::Painter, at: Pos2, size: f32, ease: Ease, ink: egui::Color32) {
@@ -301,6 +333,7 @@ impl SuePaint {
             None
         };
         if let Some(to) = to {
+            self.anim_ui.picked_keys.clear();
             self.anim_ui.selection = Some(Selection::dragged(vec![track], to, to));
             let motion = ui.data(|data| data.get_temp::<EntityId>(response.id.with("motion")));
             actions.push(if motion.is_some() {
@@ -310,6 +343,7 @@ impl SuePaint {
             });
         }
         if pick {
+            self.anim_ui.picked_keys.clear();
             self.anim_ui.selection = Some(Selection::dragged(vec![track], frame, frame));
         }
         if wm_ui::focus_visible(ui.ctx()) && cell.is_positive() {
@@ -1025,6 +1059,7 @@ impl SuePaint {
             && (ruler_response.clicked() || ruler_response.dragged())
             && let Some(pos) = ruler_response.interact_pointer_pos()
         {
+            self.anim_ui.picked_keys.clear();
             self.go_to_frame(&cx.world.arena, i64::from(at_pointer(pos).min(length - 1)));
         }
 
@@ -1046,9 +1081,29 @@ impl SuePaint {
             self.anim_ui.selection = None;
             self.anim_ui.press = None;
         }
+        if self.anim_ui.selection.is_none()
+            || self.anim_ui.picked_keys.iter().any(|&(layer, at)| {
+                at >= length || !live_mark(arena, &sequence, &layout, layer, at)
+            })
+        {
+            self.anim_ui.picked_keys.clear();
+            if self
+                .anim_ui
+                .press
+                .is_some_and(|press| press.keyframe.is_some())
+            {
+                self.anim_ui.press = None;
+            }
+        }
         let selection = self.anim_ui.selection.clone();
         let press = self.anim_ui.press;
         let hover_frame = hover.filter(|pos| below.contains(*pos)).map(at_pointer);
+        let key_preview = press.and_then(|press| {
+            let (_, duplicate) = press.keyframe?;
+            let offset = i64::from(hover_frame?.min(length - 1)) - i64::from(press.frame);
+            anim::editing::range::shifted_keys(&self.anim_ui.picked_keys, length, offset, duplicate)
+                .map(|_| offset)
+        });
         let row_at = |y: f32| {
             layout.iter().position(|row| {
                 y >= rows_top + row.top - down && y < rows_top + row.top - down + row.height
@@ -1472,6 +1527,24 @@ impl SuePaint {
                     key_mark(&cells_painter, center, size, ease, theme.text);
                     let spot = Rect::from_center_size(center, egui::Vec2::splat(size.max(pad)));
                     key_spots.push((layer, at, spot));
+                    if self.anim_ui.picked_keys.contains(&(layer, at)) {
+                        cells_painter.rect_stroke(
+                            spot.expand(half_pad),
+                            CornerRadius::ZERO,
+                            Stroke::new(thick, theme.focus()),
+                            egui::StrokeKind::Inside,
+                        );
+                        if let Some(offset) = key_preview.filter(|&offset| offset != 0) {
+                            let to = (i64::from(at) + offset) as u32;
+                            key_mark(
+                                &cells_painter,
+                                pos2(column(to) + step / 2.0, y),
+                                size,
+                                ease,
+                                theme.focus(),
+                            );
+                        }
+                    }
                     if below.contains(center) {
                         crate::launchers::note_palette_mark(
                             ui.ctx(),
@@ -1480,7 +1553,7 @@ impl SuePaint {
                         );
                     }
                     if hover.is_some_and(|pos| below.contains(pos) && spot.contains(pos)) {
-                        key_tip = Some(tr!(
+                        let title = tr!(
                             "keyframe-at-frame",
                             frame = self.anim_ui.unit.show(at, fps),
                             ease = match ease {
@@ -1488,6 +1561,11 @@ impl SuePaint {
                                 Ease::Linear => tr!("keyframe-linear"),
                                 Ease::Hold => tr!("keyframe-hold"),
                             }
+                        );
+                        key_tip = Some(format!(
+                            "{title}\n{}\n{}",
+                            tr!("drag-keyframe-help"),
+                            tr!("timeline-pick-keys-help")
                         ));
                     }
                 }
@@ -1656,7 +1734,12 @@ impl SuePaint {
                     && let Some(at) = hover_frame.filter(|&at| at < length)
                     && hover.is_some_and(|pos| pos.y >= top + row.band)
                 {
-                    key_tip = Some(describe(at));
+                    let mut tip = describe(at);
+                    if anim::cel_at(track, sequence.rate, at).is_some() {
+                        tip.push('\n');
+                        tip.push_str(&tr!("drag-cel-copy-help"));
+                    }
+                    key_tip = Some(tip);
                 }
             }
             let response = match key_tip {
@@ -1683,6 +1766,12 @@ impl SuePaint {
             }
             let shift_held = ui.input(|input| input.modifiers.shift);
             let motion_id = response.id.with("motion");
+            let key_at = |pos: Pos2| {
+                key_spots
+                    .iter()
+                    .find(|(_, _, spot)| spot.contains(pos))
+                    .map(|(layer, frame, _)| (*layer, *frame))
+            };
             let in_key_band = |pos: Pos2| {
                 row.kind == Kind::Cels && pos.y >= top + row.notes && pos.y < top + row.band
             };
@@ -1721,7 +1810,15 @@ impl SuePaint {
                         && selection.start == at
                         && selection.span() == 1
                 });
-                let key = if !shift_held
+                // Copying a drawing can cross other assignments. Only a
+                // plain drag must stay between the neighbouring keys.
+                let copy_cels = !shift_held
+                    && ui.input(|input| input.modifiers.alt)
+                    && row.kind == Kind::Cels
+                    && pos.y >= top + row.band
+                    && at < length;
+                let key = if !copy_cels
+                    && !shift_held
                     && (!moving || alone)
                     && row.kind == Kind::Cels
                     && pos.y >= top + row.band
@@ -1731,15 +1828,16 @@ impl SuePaint {
                 } else {
                     None
                 };
-                // A press on a keyframe's mark drags that keyframe.
-                let keyframe = key_spots
-                    .iter()
-                    .find(|(_, _, spot)| !shift_held && spot.contains(pos))
-                    .map(|(layer, frame, _)| (*layer, *frame));
+                // Dragging any picked key carries the other picked marks.
+                let keyframe = key_at(pos).filter(|_| !shift_held);
+                if keyframe.is_none_or(|key| !self.anim_ui.picked_keys.contains(&key)) {
+                    self.anim_ui.picked_keys.clear();
+                }
                 // A clamped or locked drag may make no edit. In that
                 // case Delete must still target the source, never a
                 // range or playhead left over from a previous gesture.
                 if let Some((layer, frame)) = keyframe {
+                    self.anim_ui.picked_keys.insert((layer, frame));
                     ui.data_mut(|data| data.insert_temp(motion_id, layer));
                     self.anim_ui.selection =
                         Some(Selection::dragged(vec![row.track], frame, frame));
@@ -1747,7 +1845,7 @@ impl SuePaint {
                         track: row.track,
                         frame,
                     });
-                } else if key.is_some() {
+                } else if key.is_some() || (copy_cels && !moving) {
                     self.anim_ui.selection = Some(Selection::dragged(vec![row.track], at, at));
                     actions.push(Action::Go {
                         track: row.track,
@@ -1759,13 +1857,15 @@ impl SuePaint {
                         track: index,
                         frame,
                         moving: false,
+                        copy_cels: false,
                         key: None,
-                        keyframe: Some(layer),
+                        keyframe: Some((layer, ui.input(|input| input.modifiers.alt))),
                     },
                     None => Press {
                         track: index,
                         frame: at,
                         moving,
+                        copy_cels,
                         key,
                         keyframe: None,
                     },
@@ -1778,7 +1878,20 @@ impl SuePaint {
                 // step on from the frame picked.
                 response.request_focus();
                 let at = at_pointer(pos).min(length - 1);
-                if shift_held {
+                let picked = key_at(pos);
+                if !shift_held || picked.is_none() {
+                    self.anim_ui.picked_keys.clear();
+                }
+                if let Some((layer, frame)) = picked {
+                    self.anim_ui.picked_keys.insert((layer, frame));
+                    ui.data_mut(|data| data.insert_temp(motion_id, layer));
+                    self.anim_ui.selection =
+                        Some(Selection::dragged(vec![row.track], frame, frame));
+                    actions.push(Action::GoKey {
+                        track: row.track,
+                        frame,
+                    });
+                } else if shift_held {
                     ui.data_mut(|data| data.remove::<EntityId>(motion_id));
                     // Shift and a click picks a run of frames from the
                     // frame shown, across the tracks between.
@@ -1825,6 +1938,7 @@ impl SuePaint {
             if response.secondary_clicked()
                 && let Some(pos) = response.interact_pointer_pos()
             {
+                self.anim_ui.picked_keys.clear();
                 let at = at_pointer(pos).min(length - 1);
                 let inside = selection
                     .as_ref()
@@ -1854,7 +1968,7 @@ impl SuePaint {
             let held = ui.input(|input| input.pointer.primary_down());
             let at = hover_frame.unwrap_or(press.frame);
             let row_now = hovered_row.unwrap_or(press.track);
-            if let Some(layer) = press.keyframe {
+            if let Some((layer, duplicate)) = press.keyframe {
                 // Where the keyframe would go: a line and its frame.
                 let to = at.min(length - 1);
                 let x = column(to);
@@ -1862,16 +1976,75 @@ impl SuePaint {
                 cells_painter.text(
                     pos2(x + pad / 2.0, below.top() + pad),
                     Align2::LEFT_TOP,
-                    self.anim_ui.unit.show(to, fps),
+                    if key_preview.is_none() && to != press.frame {
+                        ui.ctx().set_cursor_icon(CursorIcon::NotAllowed);
+                        String::new()
+                    } else if duplicate {
+                        ui.ctx().set_cursor_icon(egui::CursorIcon::Copy);
+                        format!("+ {}", self.anim_ui.unit.show(to, fps))
+                    } else {
+                        self.anim_ui.unit.show(to, fps)
+                    },
                     micro.clone(),
                     theme.text,
                 );
                 if !held {
-                    actions.push(Action::MoveKeyframe {
+                    actions.push(Action::DragKeyframe {
                         layer,
+                        duplicate,
                         from: press.frame,
                         to,
                     });
+                    self.anim_ui.press = None;
+                }
+            } else if press.copy_cels {
+                // Keep the grabbed frame under the pointer, even when
+                // the drag started in the middle of a selected cycle.
+                let target = selection.as_ref().and_then(|source| {
+                    let row = layout.get(press.track)?;
+                    if hovered_row != Some(press.track) || !source.contains(row.track, press.frame)
+                    {
+                        return None;
+                    }
+                    let to = hover_frame?.checked_sub(press.frame - source.start)?;
+                    Some((source, to))
+                });
+                if let Some((source, to)) = target
+                    && anim::editing::range::can_copy_cels(arena, &sequence, length, source, to)
+                        .is_ok()
+                {
+                    ui.ctx().set_cursor_icon(CursorIcon::Copy);
+                    let x = column(to);
+                    let stroke = Stroke::new(thick, theme.focus());
+                    for row in &layout {
+                        if source.tracks.contains(&row.track) {
+                            let top = rows_top + row.top - down;
+                            let span = Rect::from_min_max(
+                                pos2(x, top + row.band),
+                                pos2(column(to + source.span()), top + row.height),
+                            );
+                            cells_painter.rect_stroke(
+                                span,
+                                CornerRadius::ZERO,
+                                stroke,
+                                egui::StrokeKind::Inside,
+                            );
+                        }
+                    }
+                    cells_painter.text(
+                        pos2(x + pad / 2.0, below.top() + pad),
+                        Align2::LEFT_TOP,
+                        format!("+ {}", self.anim_ui.unit.show(to, fps)),
+                        micro.clone(),
+                        theme.text,
+                    );
+                } else {
+                    ui.ctx().set_cursor_icon(CursorIcon::NotAllowed);
+                }
+                if !held {
+                    if let Some((_, to)) = target {
+                        actions.push(Action::CopyCelsTo(to));
+                    }
                     self.anim_ui.press = None;
                 }
             } else if let Some((low, high)) = press.key {

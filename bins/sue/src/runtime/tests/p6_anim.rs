@@ -175,6 +175,7 @@ fn camera_picked(paint: &mut PaintDriver) -> sue_core::EntityId {
     folder_with_cels(paint, 1, 1);
     paint.command("anim.layer.camera");
     paint.settle(2);
+    paint.click_text("OK");
     let camera = named(paint, "Camera 1");
     let texts = paint.settle(2);
     let row = texts
@@ -201,6 +202,71 @@ fn canvas_size(paint: &PaintDriver) -> [u32; 2] {
 }
 
 // TRV-11 (and ABV-20): the camera's Tool Property.
+
+#[test]
+fn camera_object_reframing_keeps_a_hold_and_locks_disable_keys_and_fields() {
+    use sue_paint::anim::motion::{Ease, ease_at};
+
+    let mut paint = PaintDriver::new("camera-hold-lock");
+    let camera = camera_picked(&mut paint);
+    paint.command("anim.camera.key");
+    paint.command("anim.key.ease.hold");
+    paint.settle(3);
+    let now = sue_paint::camera::time_of(0, timeline(&paint).rate);
+    assert_eq!(ease_at(arena(&paint), camera, now), Some(Ease::Hold));
+    let center = mark(&paint, "mark.camera.middle").unwrap();
+    undo_pair(&mut paint, "reframing a held camera", |paint| {
+        paint.drag(center, center + vec2(24., 0.), egui::PointerButton::Primary);
+    });
+    assert_eq!(ease_at(arena(&paint), camera, now), Some(Ease::Hold));
+    paint.command("layer.toggle.lock");
+    paint.settle(3);
+    assert!(sue_model::picture::is_locked(
+        arena(&paint).get_by_id(camera).unwrap()
+    ));
+    let before = arena_bytes(&paint);
+    let depth = paint.runtime.engine.history.depth();
+    let center = mark(&paint, "mark.camera.middle").unwrap();
+    paint.drag(center, center + vec2(24., 0.), egui::PointerButton::Primary);
+    let field = field_under(&mut paint, "Position X").center();
+    paint.drag(field, field + vec2(16., 0.), egui::PointerButton::Primary);
+    let key = mark(&paint, "mark.camera.key.camera.x").unwrap();
+    click_at(&mut paint, key);
+    paint.command("anim.camera.unkey");
+    paint.settle(3);
+    assert_eq!(paint.runtime.engine.history.depth(), depth);
+    assert!(arena_bytes(&paint) == before);
+}
+
+#[test]
+fn camera_display_buttons_hide_the_frame_and_block_invisible_drags() {
+    let mut paint = PaintDriver::new("camera-display");
+    let camera = camera_picked(&mut paint);
+    assert!(paint.rect_of("Display mode").is_some());
+    let center = mark(&paint, "mark.camera.middle").unwrap();
+    let view = mark(&paint, "mark.camera.view").unwrap();
+    let before = arena_bytes(&paint);
+    let steps = paint.runtime.engine.history.depth();
+    click_at(&mut paint, view);
+    assert!(mark(&paint, "mark.camera.corner.3").is_none());
+    assert!(mark(&paint, "mark.camera.middle").is_none());
+    paint.drag(center, center + vec2(25., 0.), egui::PointerButton::Primary);
+    assert_eq!(paint.runtime.engine.history.depth(), steps);
+    assert!(arena_bytes(&paint) == before);
+
+    let guides = mark(&paint, "mark.camera.guides").unwrap();
+    click_at(&mut paint, guides);
+    assert!(mark(&paint, "mark.camera.corner.3").is_some());
+    paint.command("anim.play");
+    paint.settle(4);
+    assert!(mark(&paint, "mark.camera.corner.3").is_none());
+    paint.command("anim.play");
+    paint.settle(4);
+    let center = mark(&paint, "mark.camera.middle").unwrap();
+    assert_eq!(paint.runtime.engine.history.depth(), steps);
+    paint.drag(center, center + vec2(25., 0.), egui::PointerButton::Primary);
+    assert_eq!(sue_paint::camera::keys(arena(&paint), camera).len(), 1);
+}
 
 #[test]
 fn trv_11_camera_tool_property_keys_each_value_with_its_own_button() {
@@ -847,6 +913,8 @@ fn trv_8_a_stroke_under_a_rendered_2d_camera_lands_where_the_cel_shows() {
     paint.new_timeline();
     folder_with_cels(&mut paint, 1, 1);
     paint.command("anim.layer.camera");
+    paint.settle(2);
+    paint.click_text("OK");
     let camera = named(&paint, "Camera 1");
     let folder = named(&paint, "Folder 1");
     let row = |paint: &mut PaintDriver, name: &str| {

@@ -263,6 +263,188 @@ impl Mixed {
 }
 
 #[test]
+fn dragging_sparse_diamonds_preserves_skipped_rows_other_channels_and_handles() {
+    let mut scene = Mixed::new();
+    let (layer, camera) = (scene.layer, scene.camera);
+    // The folder exposes drawings and moves independently at these times.
+    shape(&mut scene.arena, scene.folder);
+    let folder_curve = curve(&scene.arena, scene.folder, POSITION_X).clone();
+    let before = timeline(&scene.arena, scene.picture).unwrap().clone();
+    camera::key_value(&scene.arena, camera, camera::Y, time(7), 31.0, Ease::Linear)
+        .apply(&mut scene.arena)
+        .unwrap();
+    let other = curve(&scene.arena, camera, camera::Y).clone();
+    let keys = Keyframes::from([(layer, 1), (camera, 1), (camera, 4)]);
+    let edit = drag_keyframes(&scene.arena, scene.picture, &keys, 6, true)
+        .unwrap()
+        .unwrap();
+    check_undo(&mut scene.arena, edit);
+    assert_eq!(
+        motion::key_times(&scene.arena, layer),
+        [time(1), time(4), time(7), time(13)]
+    );
+    let channel = curve(&scene.arena, camera, camera::X);
+    assert_eq!(channel.sample(time(7)), Some(3.0));
+    assert_eq!(channel.sample(time(10)), Some(8.0));
+    assert_eq!(curve(&scene.arena, camera, camera::Y), &other);
+    assert!(graph::manual(
+        scene.arena.get_by_id(camera).unwrap(),
+        camera::X,
+        time(7)
+    ));
+
+    // Move into the other selected key on the same channel. Both values
+    // must survive their former positions being overwritten.
+    let edit = drag_keyframes(&scene.arena, scene.picture, &keys, 3, false)
+        .unwrap()
+        .unwrap();
+    check_undo(&mut scene.arena, edit);
+    let channel = curve(&scene.arena, camera, camera::X);
+    assert_eq!(channel.sample(time(4)), Some(3.0));
+    assert_eq!(channel.sample(time(7)), Some(8.0));
+    assert_eq!(
+        motion::key_times(&scene.arena, layer),
+        [time(4), time(7), time(13)]
+    );
+    assert_eq!(curve(&scene.arena, camera, camera::Y), &other);
+    assert_eq!(curve(&scene.arena, scene.folder, POSITION_X), &folder_curve);
+    assert_eq!(timeline(&scene.arena, scene.picture), Some(&before));
+}
+
+#[test]
+fn invalid_or_locked_diamonds_never_move_part_of_a_group() {
+    let mut scene = Mixed::new();
+    let keys = Keyframes::from([(scene.layer, 1), (scene.camera, 1), (scene.camera, 4)]);
+    let before = bytes(&scene.arena);
+    for offset in [-2, 12, i64::MAX] {
+        assert!(drag_keyframes(&scene.arena, scene.picture, &keys, offset, false).is_err());
+    }
+    assert!(drag_keyframes(&scene.arena, scene.picture, &keys, 3, true).is_err());
+    let stale = Keyframes::from([(scene.layer, 1), (scene.camera, 2)]);
+    assert!(drag_keyframes(&scene.arena, scene.picture, &stale, 5, true).is_err());
+    assert!(bytes(&scene.arena) == before);
+    SetProperty::new(scene.camera, picture::LOCKED, true)
+        .apply(&mut scene.arena)
+        .unwrap();
+    let before = bytes(&scene.arena);
+    for duplicate in [false, true] {
+        assert!(drag_keyframes(&scene.arena, scene.picture, &keys, 6, duplicate).is_err());
+    }
+    assert!(bytes(&scene.arena) == before);
+}
+
+#[test]
+fn copying_an_assignment_reuses_the_drawing_until_the_next_key() {
+    let mut scene = Mixed::new();
+    let row = scene.tracks[2];
+    let source = Selection::dragged(vec![row], 1, 1);
+    let count = doc::layers(&scene.arena, scene.picture).len();
+    scene.apply(&source, Operation::CopyCels(8));
+    assert_eq!(scene.shown(1), Some(scene.a));
+    assert_eq!(scene.shown(7), Some(scene.b));
+    assert_eq!(scene.shown(8), Some(scene.a));
+    assert_eq!(scene.shown(15), Some(scene.a));
+
+    // Replacing an occupied assignment must leave later assignments intact.
+    let second = Selection::dragged(vec![row], 4, 4);
+    scene.apply(&second, Operation::CopyCels(1));
+    assert_eq!(scene.shown(1), Some(scene.b));
+    assert_eq!(scene.shown(2), Some(scene.b));
+    assert_eq!(scene.shown(3), None);
+    assert_eq!(scene.shown(4), Some(scene.b));
+    assert_eq!(scene.shown(8), Some(scene.a));
+    assert_eq!(doc::layers(&scene.arena, scene.picture).len(), count);
+}
+
+#[test]
+fn copying_cel_rows_keeps_holds_gaps_and_the_folders_own_motion() {
+    let mut scene = Mixed::new();
+    let (mut made, other, second) = anim::add_folder(&scene.arena, scene.picture, None);
+    made.apply(&mut scene.arena).unwrap();
+    for frame in [0, 3, 6] {
+        let (mut made, _) = anim::new_cel(&scene.arena, scene.picture, other, frame).unwrap();
+        made.apply(&mut scene.arena).unwrap();
+    }
+    shape(&mut scene.arena, scene.folder);
+    let motion = curve(&scene.arena, scene.folder, POSITION_X).clone();
+    let first = scene.tracks[2];
+    let selection = Selection::dragged(vec![first, second], 0, 3);
+    let before = timeline(&scene.arena, scene.picture).unwrap().clone();
+    scene.apply(&selection, Operation::CopyCels(8));
+    let after = timeline(&scene.arena, scene.picture).unwrap();
+    assert_eq!(length(&scene.arena, scene.picture), 16);
+    assert_eq!(curve(&scene.arena, scene.folder, POSITION_X), &motion);
+    for index in [first, second] {
+        for frame in 0..16 {
+            let source = if (8..12).contains(&frame) {
+                frame - 8
+            } else {
+                frame
+            };
+            assert_eq!(
+                anim::cel_at(&after.tracks[index], after.rate, frame),
+                anim::cel_at(&before.tracks[index], before.rate, source),
+                "row {index}, frame {frame}"
+            );
+        }
+    }
+}
+
+#[test]
+fn copying_cels_rejects_invalid_drops_and_locked_rows_as_one_edit() {
+    let mut scene = Mixed::new();
+    let (mut made, other, second) = anim::add_folder(&scene.arena, scene.picture, None);
+    made.apply(&mut scene.arena).unwrap();
+    let (mut made, _) = anim::new_cel(&scene.arena, scene.picture, other, 1).unwrap();
+    made.apply(&mut scene.arena).unwrap();
+    let row = scene.tracks[2];
+    let source = Selection::dragged(vec![row, second], 1, 4);
+    let copy = |scene: &Mixed, selection: &Selection, to| {
+        change(
+            &scene.arena,
+            scene.picture,
+            selection,
+            Operation::CopyCels(to),
+        )
+    };
+    let before = bytes(&scene.arena);
+    assert!(copy(&scene, &source, 1).unwrap().is_none());
+    for to in [0, 2, 4, 13, u32::MAX] {
+        assert!(copy(&scene, &source, to).is_err());
+    }
+    for invalid in [
+        Selection::dragged(vec![row], 3, 3),
+        Selection::dragged(vec![row], 15, 16),
+        Selection::dragged(vec![row, row], 1, 4),
+        Selection::dragged(vec![row, scene.tracks[0]], 1, 4),
+        Selection::dragged(vec![usize::MAX], 1, 4),
+    ] {
+        assert!(copy(&scene, &invalid, 8).is_err());
+    }
+    assert!(copy(&scene, &source, 12).unwrap().is_some());
+    assert!(bytes(&scene.arena) == before);
+
+    let first = Selection::dragged(vec![row], 1, 1);
+    for layer in [other, scene.a, scene.b] {
+        let mut lock = SetProperty::new(layer, picture::LOCKED, true);
+        lock.apply(&mut scene.arena).unwrap();
+        assert!(copy(&scene, &source, 8).is_err());
+        if layer != other {
+            assert!(copy(&scene, &first, 8).is_err());
+        }
+        lock.revert(&mut scene.arena).unwrap();
+    }
+    let mut sequence = timeline(&scene.arena, scene.picture).unwrap().clone();
+    sequence.tracks[second].locked = true;
+    anim::set(scene.picture, sequence, "Lock track")
+        .apply(&mut scene.arena)
+        .unwrap();
+    let before = bytes(&scene.arena);
+    assert!(copy(&scene, &source, 8).is_err());
+    assert!(bytes(&scene.arena) == before);
+}
+
+#[test]
 fn exposure_only_api_pastes_the_leading_blank_onto_the_matching_row() {
     let scene = Mixed::new();
     let sequence = timeline(&scene.arena, scene.picture).unwrap();

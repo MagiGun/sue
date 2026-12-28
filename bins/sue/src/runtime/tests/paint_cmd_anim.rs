@@ -60,6 +60,9 @@ fn every_animation_command_runs_and_each_change_undoes_and_redoes() {
                 start,
             );
             step(&mut runtime, Vec::new());
+            if name == "anim.layer.camera" {
+                step(&mut runtime, vec![key(egui::Key::Enter, plain)]);
+            }
             let message = runtime.shell.message().map(|(text, _)| text.to_owned());
             assert!(
                 !message.as_deref().is_some_and(|text| {
@@ -334,6 +337,8 @@ fn light_table_and_camera_commands_undo_and_redo() {
 
     // The 2D camera: a key on frame 1, then taken away.
     command(&mut runtime, "anim.layer.camera");
+    step(&mut runtime, Vec::new());
+    step(&mut runtime, vec![key(egui::Key::Enter, plain)]);
     one_step(&mut runtime, "anim.camera.key");
     one_step(&mut runtime, "anim.camera.unkey");
     let _ = std::fs::remove_dir_all(&root);

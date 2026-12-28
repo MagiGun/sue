@@ -5,7 +5,7 @@ use super::*;
 use crate::anim::{self, motion, setup};
 use crate::doc;
 use motion::range as movement;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use sue_model::{SequenceEdit, picture};
 
 mod copied;
@@ -227,6 +227,8 @@ pub enum Operation<'a> {
     Delete,
     /// Move the selection on its own tracks to this frame.
     Move(u32),
+    /// Reuse the selected drawings on their own tracks, leaving motion alone.
+    CopyCels(u32),
     /// Paste the copied rows from this frame.
     Paste(u32, &'a Frames),
     /// Paste exposures onto animation folders using independent drawings.
@@ -241,6 +243,7 @@ impl Operation<'_> {
             Self::Cut => tr!("cut-frames"),
             Self::Delete => tr!("delete-frames"),
             Self::Move(_) => tr!("timeline-move-frames"),
+            Self::CopyCels(_) => tr!("timeline-copy-cels"),
             Self::Paste(..) => tr!("paste-frames"),
             Self::PasteCopies(..) => tr!("paste-copied-cels"),
             Self::Repeat(_) => tr!("repeat-selection"),
@@ -374,6 +377,183 @@ fn overlay(
     durations(track, rate, length);
 }
 
+/// A diamond identifies one layer and one exact frame. Keep this sparse:
+/// selecting two rows must never take keys from a row between them.
+pub type Keyframes = BTreeSet<(EntityId, u32)>;
+
+/// Check every destination, including keys earlier or later than the
+/// grabbed one. Copies must not replace another selected source.
+#[must_use]
+pub fn shifted_keys(
+    keys: &Keyframes,
+    length: u32,
+    offset: i64,
+    duplicate: bool,
+) -> Option<Keyframes> {
+    keys.iter()
+        .map(|&(layer, frame)| {
+            let to = u32::try_from(i64::from(frame).checked_add(offset)?).ok()?;
+            (frame < length && to < length && !(duplicate && keys.contains(&(layer, to))))
+                .then_some((layer, to))
+        })
+        .collect()
+}
+
+/// One transaction for a whole keyframe gesture. Prepare one edit per
+/// layer so multiple keys on the same curve cannot overwrite each other.
+pub fn drag_keyframes(
+    arena: &Arena,
+    picture: EntityId,
+    keys: &Keyframes,
+    offset: i64,
+    duplicate: bool,
+) -> Result<Option<Edit>, String> {
+    if offset == 0 || keys.is_empty() {
+        return Ok(None);
+    }
+    let sequence = timeline(arena, picture).ok_or_else(|| tr!("timeline-select-frames"))?;
+    let targets = shifted_keys(keys, length(arena, picture), offset, duplicate)
+        .ok_or_else(|| tr!("timeline-keys-drop"))?;
+    let time = |frame: u32| Time::from_frames(i64::from(frame), sequence.rate);
+    let mut layers = BTreeMap::<EntityId, Vec<_>>::new();
+    // Translation preserves the sorted order of (layer, frame) pairs.
+    for (&(layer, from), (_, to)) in keys.iter().zip(targets) {
+        layers
+            .entry(layer)
+            .or_default()
+            .push((time(from), time(to)));
+    }
+    let label = match (duplicate, keys.len()) {
+        (true, 1) => tr!("duplicate-keyframe"),
+        (false, 1) => tr!("move-keyframe"),
+        (true, _) => tr!("timeline-duplicate-keys"),
+        (false, _) => tr!("timeline-move-keys"),
+    };
+    let mut edit = Edit::new(label);
+    for (layer, mut times) in layers {
+        let row = setup::track_of_layer(sequence, layer)
+            .or_else(|| anim::track_of(sequence, layer))
+            .ok_or_else(|| tr!("timeline-incompatible-rows"))?;
+        if !editable(arena, &sequence.tracks[row]) || !layer_editable(arena, layer) {
+            return Err(tr!("timeline-locked-rows"));
+        }
+        let available = motion::key_times(arena, layer);
+        if times
+            .iter()
+            .any(|(from, _)| available.binary_search(from).is_err())
+        {
+            return Err(tr!("no-keyframe-on-this-frame"));
+        }
+        if offset > 0 {
+            times.reverse();
+        }
+        if let Some(changed) = motion::drag_keys(arena, layer, &times, duplicate) {
+            edit = edit.then(changed);
+        }
+    }
+    Ok((!edit.is_empty()).then_some(edit))
+}
+
+/// Check an Alt-drag before drawing its preview. A copy must leave all
+/// its source frames intact and fit on the existing timeline.
+pub fn can_copy_cels(
+    arena: &Arena,
+    sequence: &Sequence,
+    length: u32,
+    selection: &Selection,
+    to: u32,
+) -> Result<(), String> {
+    validate(sequence, length, selection)?;
+    if to > length - selection.span()
+        || (to < selection.end && to + selection.span() > selection.start)
+    {
+        return Err(tr!("timeline-copy-cels-range"));
+    }
+    if selection
+        .tracks
+        .iter()
+        .any(|&i| sequence.tracks[i].kind != CELS)
+    {
+        return Err(tr!("timeline-incompatible-rows"));
+    }
+    check_targets(arena, sequence, &selection.tracks, None)?;
+    let mut assigned = false;
+    for &index in &selection.tracks {
+        let track = &sequence.tracks[index];
+        // A key can displace a locked drawing held from an earlier frame.
+        for start in [selection.start, to] {
+            let span = start..start + selection.span();
+            for (_, cel, _) in anim::visible_keys(track, sequence.rate, span) {
+                let Some(cel) = cel else { continue };
+                let Ok(entity) = arena.get_by_id(cel) else {
+                    return Err(tr!("timeline-incompatible-rows"));
+                };
+                if picture::is_locked(entity) {
+                    return Err(tr!("timeline-locked-rows"));
+                }
+                assigned |= start == selection.start;
+            }
+        }
+    }
+    if !assigned {
+        return Err(tr!("duplicate-cel-no-drawing"));
+    }
+    Ok(())
+}
+
+/// A single assignment holds to the next key. A selected span includes
+/// its holds and blanks and restores what followed the destination.
+fn copy_cels(
+    arena: &Arena,
+    picture: EntityId,
+    sequence: &Sequence,
+    length: u32,
+    selection: &Selection,
+    to: u32,
+) -> Result<Option<Edit>, String> {
+    if to == selection.start {
+        return Ok(None);
+    }
+    can_copy_cels(arena, sequence, length, selection, to)?;
+    let rate = sequence.rate;
+    let mut out = sequence.clone();
+    for &index in &selection.tracks {
+        let track = &mut out.tracks[index];
+        let source = runs(track, selection, rate, picture);
+        if source
+            .iter()
+            .filter_map(|(_, clip)| anim::key_cel(clip))
+            .any(|cel| {
+                arena.get_by_id(cel).is_err() || !anim::may_show(arena, sequence, index, cel)
+            })
+        {
+            return Err(tr!("timeline-incompatible-rows"));
+        }
+        if selection.span() == 1 {
+            let clip = &source[0].1;
+            if anim::key_cel(clip).is_some() {
+                track
+                    .clips_mut()
+                    .retain(|old| anim::key_frame(old, rate) != to);
+                place(track, clip.clone(), to, rate, picture);
+                durations(track, rate, length);
+            }
+        } else {
+            overlay(
+                track,
+                to..to + selection.span(),
+                &source,
+                rate,
+                length,
+                picture,
+            );
+        }
+    }
+    let label = Operation::CopyCels(to).label();
+    Ok(SequenceEdit::between(picture, &label, sequence, &out)
+        .map(|change| Edit::new(label).then(change)))
+}
+
 fn repeat_cels(
     track: &mut Track,
     selection: &Selection,
@@ -493,6 +673,9 @@ pub fn change(
     validate(sequence, length, selection)?;
     let moved;
     let mut destination = match operation {
+        Operation::CopyCels(to) => {
+            return copy_cels(arena, picture, sequence, length, selection, to);
+        }
         Operation::PasteCopies(at, frames) => {
             if !frames.has_copied_cels() || at >= length {
                 return Err(tr!("paste-copied-cels-selection"));

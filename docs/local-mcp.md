@@ -408,10 +408,13 @@ of retained fitted pixels. Decoding failures leave the old timeline intact.
 `sue_state.timeline.playback` gives the first and last playback frame,
 inclusive. The full timeline can be longer than this range.
 
-To render a shot, call `sue_file` once. Sue streams full canvas PNGs into
-a new ZIP, including the camera, figures and attached artwork at each frame.
+To render a shot, call `sue_file` once. Sue streams PNGs into a new ZIP.
 The timeline playhead stays where it was. Set `paper` to false to omit the
-paper layer. Other layers can still cover the background.
+paper layer. Other layers can still cover the background. A configured
+output frame crops the canvas by default. Set `crop` to false to retain
+overflow. The `camera` option defaults to true and applies 2D camera
+motion. Set it to false for artwork without the 2D camera transform.
+World Space cameras, figures and attached artwork retain their own motion.
 
 ```json
 {"action":"export_frames","name":"Lift.zip","frame":6,"last_frame":23,"paper":false}
@@ -420,11 +423,22 @@ paper layer. Other layers can still cover the background.
 Both endpoints are inclusive and zero based. Omit both for the playback
 range. This example writes 18 images named `000007.png` through
 `000024.png`, matching the frame numbers in the timeline. The answer
-includes the original frame rate in `fps`, the canvas `size`, the number
-of images in `frames` and how many needed rendering in `rendered`. Held
+includes the original frame rate in `source_fps`, the output rate in
+`fps`, the output `size`, the number of images in `frames` and how many
+needed rendering in `rendered`. Held
 drawings still have a file for every frame. A request can cover up to
 4096 frames of 33,554,432 pixels each, within the classic ZIP size limit
 of 4 GiB. Split longer shots into ranges. Audio is separate.
+
+For an export at a different rate, set `fps` to a whole number between
+1 and 240. The original rate is retained when omitted. The following
+request samples 24 frames at 12 fps and writes 60 images at 30 fps.
+Each output uses the drawing visible at its timestamp. No new drawings
+are generated. File numbering starts at the first selected frame.
+
+```json
+{"action":"export_frames","name":"Tide.zip","frame":0,"last_frame":23,"fps":30}
+```
 
 For an ordinary layered canvas, save the native project first, then export
 a fresh handoff copy. `frame` is zero based. The default is the playback

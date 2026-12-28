@@ -310,7 +310,7 @@ impl SuePaint {
         let previous = self
             .doc()
             .and_then(|doc| doc.compositor.view()?.blend_preview);
-        self.animate(cx, &ui.ctx().clone(), preview);
+        let reframed = self.animate(cx, &ui.ctx().clone(), preview);
         if previous.is_none() {
             self.record_timelapse(cx, &ui.ctx().clone());
         }
@@ -351,7 +351,7 @@ impl SuePaint {
             // A preview changes the display version used by tabs and
             // Save. Carry a clean mark across the repaint only when all
             // document revisions still match, even on the GPU path.
-            let clean = previous != preview
+            let clean = (previous != preview || reframed)
                 && self.clean.get(&doc.picture) == Some(&doc.compositor.display().2)
                 && doc.compositor.same_document(&cx.world.arena);
             let within =

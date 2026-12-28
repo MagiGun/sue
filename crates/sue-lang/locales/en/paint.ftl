@@ -6005,3 +6005,36 @@ import-review-brush-skip = These brushes could not be added. Check the source pa
 import-review-check-clip = Open the original as a separate canvas to check its layers and any settings that belong to the whole picture.
 import-review-check-psd = Compare the imported layers with the original Photoshop file before editing.
 import-review-check-profile = Sue could not apply the embedded color profile. Check the colors against the original before exporting.
+
+duplicate-keyframe = Duplicate Keyframe
+drag-keyframe-help = Drag to move, Alt-drag to copy
+
+camera-display-mode = Display mode
+camera-show-view = Show camera's field of view
+
+render-before-playback = Render Before Starting Playback
+timeline-render-progress = Rendering { $progress }
+
+camera-folder-name = Folder name
+camera-folder-name-required = Enter a name for the camera folder.
+camera-output-locked = All 2D camera folders share the same output frame.
+
+new-keys-smooth = Smooth Interpolation for New Keys
+new-keys-linear = Linear Interpolation for New Keys
+new-keys-hold = Hold Interpolation for New Keys
+
+sequence-match-timeline = Match timeline
+sequence-output-count = { $count ->
+    [one] One image, { $seconds } s
+   *[other] { $count } images, { $seconds } s
+}
+sequence-output-limit = Choose a shorter range or a lower frame rate to export up to 100,000 images.
+sequence-number-limit = Choose a smaller first number so each image has its own number.
+
+timeline-copy-cels = Copy Cel Assignments
+timeline-copy-cels-range = Drop the copy inside the timeline without overlapping the source frames.
+drag-cel-copy-help = Alt-drag to reuse the same drawings at another frame.
+timeline-keys-drop = Keep all keyframes on the timeline and avoid copying over another selected keyframe.
+timeline-duplicate-keys = Duplicate Keyframes
+timeline-move-keys = Move Keyframes
+timeline-pick-keys-help = Shift-click to add another keyframe to the selection.

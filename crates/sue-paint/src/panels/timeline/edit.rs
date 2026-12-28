@@ -38,12 +38,19 @@ pub(crate) enum Action {
     Select(Selection),
     /// Move what is picked to start at `frame`.
     MoveTo(u32),
+    /// Alt-drag repeats the drawings, keeping their original assignments.
+    CopyCelsTo(u32),
     /// Move the key of `track` that starts on `from` to start on `to`
     /// (a drag of a picked cel's first frame): the holds around it change.
     MoveKey { track: usize, from: u32, to: u32 },
     /// Move the keyframe of `layer` (a layer, folder or camera folder) on
     /// frame `from` to frame `to` (a drag of its mark).
-    MoveKeyframe { layer: EntityId, from: u32, to: u32 },
+    DragKeyframe {
+        layer: EntityId,
+        from: u32,
+        to: u32,
+        duplicate: bool,
+    },
     /// Show or hide a track's layer or folder.
     Eye(usize, bool),
     /// Move an audio track's clip to start at a frame.
@@ -141,15 +148,25 @@ impl SuePaint {
                 }
                 self.anim_ui.selection = Some(selection);
             }
-            Action::MoveTo(to) => {
+            Action::MoveTo(to) | Action::CopyCelsTo(to) => {
                 let selection = self.timeline_selection(&cx.world.arena, &sequence);
-                if Self::apply_frame_range(cx, picture, &selection, Operation::Move(to)) {
+                let copying = matches!(action, Action::CopyCelsTo(_));
+                let operation = if copying {
+                    Operation::CopyCels(to)
+                } else {
+                    Operation::Move(to)
+                };
+                if Self::apply_frame_range(cx, picture, &selection, operation) {
                     self.anim_ui.selection = Some(Selection {
                         tracks: selection.tracks.clone(),
                         start: to,
                         end: to + selection.span(),
                     });
-                    self.go_to_frame(&cx.world.arena, i64::from(to));
+                    if copying {
+                        self.pick_timing(&cx.world.arena, selection.tracks[0], to, false);
+                    } else {
+                        self.go_to_frame(&cx.world.arena, i64::from(to));
+                    }
                 }
             }
             Action::MoveKey { track, from, to } => {
@@ -174,23 +191,34 @@ impl SuePaint {
                     self.timeline_action(cx, Action::Go { track, frame: to });
                 }
             }
-            Action::MoveKeyframe { layer, from, to } => {
+            Action::DragKeyframe {
+                layer,
+                from,
+                to,
+                duplicate,
+            } => {
                 let Some(track) = anim::setup::track_of_layer(&sequence, layer)
                     .or_else(|| anim::track_of(&sequence, layer))
                 else {
                     return;
                 };
-                if !range::editable(&cx.world.arena, &sequence.tracks[track]) {
-                    cx.fail(tr!("timeline-locked-rows"));
+                let keys = &self.anim_ui.picked_keys;
+                if !keys.contains(&(layer, from)) {
                     return;
                 }
-                let time = |frame: u32| Time::from_frames(i64::from(frame), sequence.rate);
-                if let Some(edit) =
-                    anim::motion::move_key(&cx.world.arena, layer, time(from), time(to))
-                    && Self::apply(cx, edit)
-                {
-                    self.anim_ui.selection = Some(Selection::dragged(vec![track], to, to));
-                    self.timeline_action(cx, Action::GoKey { track, frame: to });
+                let offset = i64::from(to) - i64::from(from);
+                match range::drag_keyframes(&cx.world.arena, picture, keys, offset, duplicate) {
+                    Ok(Some(edit)) => {
+                        if Self::apply(cx, edit) {
+                            self.anim_ui.picked_keys =
+                                range::shifted_keys(keys, length, offset, duplicate)
+                                    .unwrap_or_default();
+                            self.anim_ui.selection = Some(Selection::dragged(vec![track], to, to));
+                            self.pick_timing(&cx.world.arena, track, to, true);
+                        }
+                    }
+                    Ok(None) => {}
+                    Err(reason) => cx.fail(reason),
                 }
             }
             Action::Eye(track, visible) => {
@@ -850,7 +878,7 @@ impl SuePaint {
         }
     }
 
-    /// Keys the current layer at the frame shown: its pose there, Smooth.
+    /// Keys the current layer at the frame shown: its pose there, with the selected interpolation.
     /// Keyframes are switched on for it first when they were off.
     pub(crate) fn key_layer_here(&mut self, cx: &mut AppletContext<'_>) {
         let (Some(picture), Some(layer)) =
@@ -866,8 +894,17 @@ impl SuePaint {
         if crate::camera::is_camera(&cx.world.arena, layer) {
             let camera = self.camera_now(&cx.world.arena, layer);
             let (_, time) = self.frame_time(&cx.world.arena);
-            Self::apply(cx, crate::camera::key(&cx.world.arena, layer, time, camera));
-            self.camera_pending = None;
+            Self::apply(
+                cx,
+                crate::camera::key_new(
+                    &cx.world.arena,
+                    layer,
+                    time,
+                    camera,
+                    self.creation_ease(&cx.world.arena),
+                ),
+            );
+            self.discard_camera_edit();
             return;
         }
         let arena = &cx.world.arena;
@@ -880,7 +917,7 @@ impl SuePaint {
         let time = Time::from_frames(i64::from(frame), sequence.rate);
         let pose = anim::motion::pose(arena, layer, time, size)
             .unwrap_or_else(|| anim::motion::Pose::still(size));
-        let key = anim::motion::key_pose(arena, layer, time, &pose, Ease::Smooth);
+        let key = anim::motion::key_pose(arena, layer, time, &pose, self.creation_ease(arena));
         if !key.is_empty() {
             let edit = anim::setup::with_layer_track(arena, picture, layer, key);
             Self::apply(cx, edit);
@@ -933,7 +970,7 @@ impl SuePaint {
         match edit {
             Some(edit) => {
                 Self::apply(cx, edit);
-                self.camera_pending = None;
+                self.discard_camera_edit();
             }
             None => cx.notify(tr!("no-keyframe-on-this-frame")),
         }

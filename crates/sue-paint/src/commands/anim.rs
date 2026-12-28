@@ -191,17 +191,9 @@ fn layer_folder(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
     }
 }
 
-/// New Camera Folder, made the current layer.
+/// Choose the camera name and, for the first camera, the output frame.
 fn layer_camera(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
-    let Some(here) = paint.here(&cx.world.arena) else {
-        return;
-    };
-    let (edit, folder) = crate::camera::new_camera(&cx.world.arena, here.picture, paint.layer());
-    if SuePaint::apply(cx, edit)
-        && let Some(doc) = paint.doc_mut()
-    {
-        doc.layer = Some(folder);
-    }
+    paint.ask_camera_folder(&cx.world.arena);
 }
 
 // ----- Run: cels and keys ----------------------------------------------------
@@ -238,6 +230,10 @@ fn cel_new(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
     match anim::cels::new_cel_with_frame(&cx.world.arena, here.picture, folder, here.frame) {
         Ok((edit, cel, frame)) => {
             if SuePaint::apply(cx, edit) {
+                // A continued pose looks identical until the artist moves it.
+                if crate::three::is_3d(&cx.world.arena, cel) {
+                    paint.clean.insert(here.picture, u64::MAX);
+                }
                 let track = anim::timeline(&cx.world.arena, here.picture)
                     .and_then(|sequence| anim::track_of(sequence, folder));
                 // The old range must not keep targeting a different cel.
@@ -534,32 +530,36 @@ fn cel_lock(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
 
 // ----- Run: the 2D camera ----------------------------------------------------
 
+fn camera_edit_state(paint: &SuePaint, facts: &Facts<'_>, _: Call<'_>) -> ItemState {
+    super::when(paint.writable_camera(facts.arena).is_some())
+}
+
 /// A camera key at the current frame, from the camera as it is shown.
 fn camera_key(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
-    if paint.here(&cx.world.arena).is_none() {
-        return;
-    }
-    if let Some(folder) = paint.camera_folder(&cx.world.arena) {
+    if let Some(folder) = paint.writable_camera(&cx.world.arena) {
         let camera = paint.camera_now(&cx.world.arena, folder);
         let (_, time) = paint.frame_time(&cx.world.arena);
-        let edit = crate::camera::key(&cx.world.arena, folder, time, camera);
+        let edit = crate::camera::key_new(
+            &cx.world.arena,
+            folder,
+            time,
+            camera,
+            paint.creation_ease(&cx.world.arena),
+        );
         SuePaint::apply(cx, edit);
-        paint.camera_pending = None;
     }
+    paint.discard_camera_edit();
 }
 
 /// The camera key at the current frame goes.
 fn camera_unkey(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
-    if paint.here(&cx.world.arena).is_none() {
-        return;
-    }
-    if let Some(folder) = paint.camera_folder(&cx.world.arena) {
+    if let Some(folder) = paint.writable_camera(&cx.world.arena) {
         let (_, time) = paint.frame_time(&cx.world.arena);
         if let Some(edit) = crate::camera::delete_key(&cx.world.arena, folder, time) {
             SuePaint::apply(cx, edit);
         }
-        paint.camera_pending = None;
     }
+    paint.discard_camera_edit();
 }
 
 /// The camera value Tool Property set: keyed alone at its frame, as one
@@ -570,11 +570,14 @@ fn camera_value_set(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_
     };
     paint.camera_pending = None;
     let arena = &cx.world.arena;
-    if paint.here(arena).is_none() || paint.doc().is_none_or(|doc| doc.frame != frame) {
+    if paint.writable_camera(arena) != Some(folder)
+        || paint.doc().is_none_or(|doc| doc.frame != frame)
+    {
         return;
     }
     let (_, time) = paint.frame_time(arena);
-    let ease = anim::motion::ease_at(arena, folder, time).unwrap_or(anim::motion::Ease::Linear);
+    let ease =
+        anim::motion::ease_at(arena, folder, time).unwrap_or_else(|| paint.creation_ease(arena));
     let edit = crate::camera::key_value(arena, folder, channel, time, value, ease);
     SuePaint::apply(cx, edit);
 }
@@ -590,10 +593,8 @@ fn camera_value_key(paint: &mut SuePaint, cx: &mut AppletContext<'_>, call: Call
     else {
         return;
     };
-    if paint.here(&cx.world.arena).is_none() {
-        return;
-    }
-    let Some(folder) = paint.camera_folder(&cx.world.arena) else {
+    let Some(folder) = paint.writable_camera(&cx.world.arena) else {
+        paint.discard_camera_edit();
         return;
     };
     let arena = &cx.world.arena;
@@ -631,7 +632,8 @@ fn camera_value_key(paint: &mut SuePaint, cx: &mut AppletContext<'_>, call: Call
             .iter()
             .position(|key| *key == channel)
             .unwrap_or(0);
-        let ease = anim::motion::ease_at(arena, folder, time).unwrap_or(anim::motion::Ease::Linear);
+        let ease = anim::motion::ease_at(arena, folder, time)
+            .unwrap_or_else(|| paint.creation_ease(arena));
         Some(crate::camera::key_value(
             arena,
             folder,
@@ -644,8 +646,7 @@ fn camera_value_key(paint: &mut SuePaint, cx: &mut AppletContext<'_>, call: Call
     if let Some(edit) = edit {
         SuePaint::apply(cx, edit);
     }
-    paint.camera_value = None;
-    paint.camera_pending = None;
+    paint.discard_camera_edit();
 }
 
 // ----- Run: onion skin and playback ----------------------------------------
@@ -672,13 +673,7 @@ fn play(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
     if paint.here(&cx.world.arena).is_none() {
         return;
     }
-    let now = cx.view.now;
-    if let Some(doc) = paint.doc_mut() {
-        doc.playing = match doc.playing {
-            Some(_) => None,
-            None => Some((now, doc.frame)),
-        };
-    }
+    paint.toggle_playback(cx);
 }
 
 /// Loop playback, and back.
@@ -1210,6 +1205,23 @@ fn key_layer(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
 }
 
 /// How the current layer's key at the frame shown moves on.
+fn new_key_ease(paint: &mut SuePaint, _: &mut AppletContext<'_>, call: Call<'_>) {
+    if let Some(ease) = anim::motion::Ease::from_name(call.name.trim_start_matches("anim.key.new."))
+    {
+        paint.anim_ui.new_key_ease = Some(ease);
+    }
+}
+
+fn new_key_state(paint: &SuePaint, facts: &Facts<'_>, call: Call<'_>) -> ItemState {
+    let selected = paint.creation_ease(facts.arena);
+    let mut state = flag(selected.name() == call.name.trim_start_matches("anim.key.new."));
+    state.enabled = paint
+        .picture()
+        .and_then(|p| anim::timeline(facts.arena, p))
+        .is_some();
+    state
+}
+
 fn key_ease(paint: &mut SuePaint, cx: &mut AppletContext<'_>, call: Call<'_>) {
     paint.ease_here(cx, call.name.trim_start_matches("anim.key.ease."));
 }
@@ -1500,13 +1512,14 @@ pub(super) const COMMANDS: &[Command<SuePaint>] = &[
     c("anim.prev", "go-to-previous-frame", "frame-prev", go),
     c("anim.next", "go-to-next-frame", "frame-next", go),
     c("anim.loop", "loop", "loop", looping).state(loop_on),
-    c("anim.camera.key", "camera-keyframe", "plus", camera_key),
+    c("anim.camera.key", "camera-keyframe", "plus", camera_key).state(camera_edit_state),
     c(
         "anim.camera.unkey",
         "delete-camera-keyframe",
         "minus",
         camera_unkey,
-    ),
+    )
+    .state(camera_edit_state),
     c(
         "anim.light_table.reverse",
         "reverse-layers-vertically-light-table",
@@ -1838,6 +1851,30 @@ pub(super) const COMMANDS: &[Command<SuePaint>] = &[
     c("anim.key.layer", "add-layer-keyframe", "plus", key_layer)
         .state(keyframe_edit_state)
         .with(Flags::PALETTE),
+    c(
+        "anim.key.new.smooth",
+        "new-keys-smooth",
+        "keyframe-add",
+        new_key_ease,
+    )
+    .state(new_key_state)
+    .with(Flags::PALETTE),
+    c(
+        "anim.key.new.linear",
+        "new-keys-linear",
+        "keyframe-add",
+        new_key_ease,
+    )
+    .state(new_key_state)
+    .with(Flags::PALETTE),
+    c(
+        "anim.key.new.hold",
+        "new-keys-hold",
+        "keyframe-add",
+        new_key_ease,
+    )
+    .state(new_key_state)
+    .with(Flags::PALETTE),
     c("anim.key.ease.smooth", "keyframe-smooth", "edit", key_ease)
         .state(keyframe_edit_state)
         .with(Flags::PALETTE),
@@ -1955,6 +1992,14 @@ pub(super) const COMMANDS: &[Command<SuePaint>] = &[
     )
     .state(render_camera_state)
     .with(Flags::PALETTE),
+    c(
+        "anim.playback.render_first",
+        "render-before-playback",
+        "film",
+        render_first,
+    )
+    .state(render_first_state)
+    .with(Flags::PALETTE),
     c("anim.preview3d.auto", "preview-3d-auto", "film", preview_3d)
         .state(preview_3d_state)
         .with(Flags::PALETTE),
@@ -1981,7 +2026,7 @@ pub(super) const COMMANDS: &[Command<SuePaint>] = &[
         camera_value_key,
     )
     .icon("keyframe")
-    .state(doc_open)
+    .state(camera_edit_state)
     .with(Flags::RECORDABLE)
     .with(Flags::HIDDEN),
     c(
@@ -1990,6 +2035,7 @@ pub(super) const COMMANDS: &[Command<SuePaint>] = &[
         "keyframe",
         camera_value_set,
     )
+    .state(camera_edit_state)
     .with(Flags::HIDDEN),
     // Animation, Edit Track: the rest of Clip Studio Paint's entries.
     c(
@@ -2111,6 +2157,25 @@ fn playback_camera(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>
     SuePaint::apply(cx, playback.apply(here.picture));
 }
 
+fn render_first(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
+    let Some(here) = paint.here(&cx.world.arena) else {
+        return;
+    };
+    let mut settings = anim::setup::Playback::of(&cx.world.arena, here.picture);
+    settings.render_first = !settings.render_first;
+    if SuePaint::apply(cx, settings.apply(here.picture)) && !settings.render_first {
+        paint.stop_preparation(cx.view.now);
+    }
+}
+
+fn render_first_state(paint: &SuePaint, facts: &Facts<'_>, _: Call<'_>) -> ItemState {
+    flag(
+        paint
+            .picture()
+            .is_some_and(|picture| anim::setup::Playback::of(facts.arena, picture).render_first),
+    )
+}
+
 fn preview_3d(paint: &mut SuePaint, _: &mut AppletContext<'_>, call: Call<'_>) {
     if let Some(mode) = crate::panels::timeline::Preview3d::of(call.name) {
         paint.anim_ui.preview_3d = mode;
@@ -2181,6 +2246,83 @@ fn timeline_step_state(paint: &SuePaint, facts: &Facts<'_>, call: Call<'_>) -> I
 mod tests {
     use super::COMMANDS;
     use sue_wm::Flags;
+
+    #[test]
+    fn camera_commands_respect_track_and_parent_locks_and_discard_stale_fields() {
+        use super::{Facts, SuePaint, anim};
+        use crate::{camera, doc};
+        use sue_model::picture;
+
+        crate::canvas::with_test_layers(vec![], |paint, cx, _| {
+            let pic = paint.picture().unwrap();
+            let timeline = anim::new_timeline(&cx.world.arena, pic, 12, 12);
+            assert!(SuePaint::apply(cx, timeline));
+            let (create, parent) = doc::new_folder(&cx.world.arena, pic, None, false);
+            assert!(SuePaint::apply(cx, create));
+            let (create, cam) = camera::new_camera(&cx.world.arena, pic, None);
+            assert!(SuePaint::apply(cx, create));
+            let nest = doc::set_folder(&cx.world.arena, cam, Some(parent)).unwrap();
+            assert!(SuePaint::apply(cx, nest));
+            let mut seq = anim::timeline(&cx.world.arena, pic).unwrap().clone();
+            let cam_row = anim::setup::track_of_layer(&seq, cam).unwrap();
+            let parent_row = seq.tracks.len();
+            seq.tracks
+                .push(anim::setup::layer_track("Folder", parent, seq.rate, 12));
+            assert!(SuePaint::apply(cx, anim::set(pic, seq.clone(), "Tracks")));
+            paint.timeline_on = true;
+            paint.doc_mut().unwrap().layer = Some(cam);
+            paint.doc_mut().unwrap().track = cam_row;
+            paint.run("anim.camera.key", cx);
+            assert!(camera::keyed(
+                &cx.world.arena,
+                cam,
+                camera::X,
+                sue_core::Time::ZERO
+            ));
+
+            let mut row_lock = seq.clone();
+            row_lock.tracks[cam_row].locked = true;
+            let mut parent_lock = seq;
+            parent_lock.tracks[parent_row].locked = true;
+            for lock in [
+                doc::set(cam, picture::LOCKED, true),
+                doc::set(parent, picture::LOCKED, true),
+                anim::set(pic, row_lock, "Lock"),
+                anim::set(pic, parent_lock, "Lock"),
+            ] {
+                assert!(SuePaint::apply(cx, lock));
+                assert!(paint.writable_camera(&cx.world.arena).is_none());
+                let depth = cx.history.depth();
+                let before = cx.world.arena.get_by_id(cam).unwrap().clone();
+                for command in [
+                    "anim.camera.key",
+                    "anim.camera.unkey",
+                    "anim.camera.value_key.camera.x",
+                    "anim.camera.value_set",
+                ] {
+                    paint.camera_pending = Some((cam, 0, camera::Camera::still([80, 40])));
+                    paint.camera_value = Some((cam, 0, camera::X, 17.0));
+                    assert!(!paint.state(command, &Facts::of(cx)).enabled, "{command}");
+                    paint.run(command, cx);
+                    assert!(
+                        paint.camera_pending.is_none() && paint.camera_value.is_none(),
+                        "{command}"
+                    );
+                    assert_eq!(cx.history.depth(), depth, "{command}");
+                    assert_eq!(cx.world.arena.get_by_id(cam).unwrap(), &before, "{command}");
+                }
+                assert!(cx.undo(false).unwrap());
+                assert_eq!(paint.writable_camera(&cx.world.arena), Some(cam));
+            }
+
+            let depth = cx.history.depth();
+            paint.camera_value = Some((cam, 0, camera::X, 17.0));
+            paint.doc_mut().unwrap().frame = 1;
+            paint.run("anim.camera.value_set", cx);
+            assert!(paint.camera_value.is_none());
+            assert_eq!(cx.history.depth(), depth);
+        });
+    }
 
     #[test]
     fn every_entry_is_of_the_group_with_a_real_icon() {

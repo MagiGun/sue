@@ -228,6 +228,18 @@ impl SuePaint {
             .filter(|layer| crate::camera::is_camera(arena, *layer))
     }
 
+    /// Camera framing, numeric values and the timeline honor the same
+    /// track, layer and parent locks. The guides can still be inspected.
+    pub(crate) fn writable_camera(&self, arena: &Arena) -> Option<EntityId> {
+        self.camera_folder(arena)
+            .filter(|&id| crate::anim::editing::range::layer_editable(arena, id))
+    }
+
+    pub(crate) fn discard_camera_edit(&mut self) {
+        self.camera_pending = None;
+        self.camera_value = None;
+    }
+
     /// The frame shown and the time it is at, by the timeline's rate.
     pub(crate) fn frame_time(&self, arena: &Arena) -> (u32, sue_core::Time) {
         let frame = self.doc().map_or(0, |doc| doc.frame);

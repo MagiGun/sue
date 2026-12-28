@@ -272,12 +272,29 @@ pub fn opacities(arena: &Arena, picture: EntityId, time: Time) -> Vec<(EntityId,
 /// camera gets its track.
 #[must_use]
 pub fn new_camera(arena: &Arena, picture: EntityId, layer: Option<EntityId>) -> (Edit, EntityId) {
-    let count = doc::layers(arena, picture)
-        .iter()
-        .filter(|info| is_camera(arena, info.id))
+    let (name, _) = next_camera(arena, picture);
+    new_camera_named(arena, picture, layer, &name)
+}
+
+/// The proposed name and whether an existing camera locks the output size.
+#[must_use]
+pub fn next_camera(arena: &Arena, picture: EntityId) -> (String, bool) {
+    let count = sue_model::picture::layers(arena, picture)
+        .into_iter()
+        .filter(|&id| is_camera(arena, id))
         .count();
-    let name = tr!("camera", value = count + 1);
-    let folder = Entity::empty(name.clone(), sue_model::class::FOLDER)
+    (tr!("camera", value = count + 1), count != 0)
+}
+
+/// Like [`new_camera`], using the chosen name on both the folder and its track.
+#[must_use]
+pub fn new_camera_named(
+    arena: &Arena,
+    picture: EntityId,
+    layer: Option<EntityId>,
+    name: &str,
+) -> (Edit, EntityId) {
+    let folder = Entity::empty(name, sue_model::class::FOLDER)
         .with_property(doc::OPEN, true)
         .with_property(CAMERA, true);
     let id = folder.id();
@@ -294,16 +311,16 @@ pub fn new_camera(arena: &Arena, picture: EntityId, layer: Option<EntityId>) -> 
     if let Some(sequence) = crate::anim::timeline(arena, picture) {
         let mut out: Sequence = sequence.clone();
         let length = crate::anim::length(arena, picture);
-        out.tracks.push(crate::anim::setup::camera_track(
-            &name, id, out.rate, length,
-        ));
+        out.tracks
+            .push(crate::anim::setup::camera_track(name, id, out.rate, length));
         edit = edit.then(SetExtension::set(picture, out));
     }
     (edit, id)
 }
 
 /// The edit that keys one value (`channel`, one of [`VALUES`]) of
-/// `folder`'s camera at `time` with `ease` (a key button per value).
+/// `folder`'s camera at `time` (a key button per value). New keys use
+/// `ease`. An existing value keeps its interpolation.
 #[must_use]
 pub fn key_value(
     arena: &Arena,
@@ -318,9 +335,19 @@ pub fn key_value(
         folder,
         time,
         &[(channel, value)],
-        ease,
+        retained_ease(time, ease),
         tr!("camera-keyframe"),
     )
+}
+
+/// Reframing a hold should never turn a cut into a pan. A single
+/// diamond can also hold a smooth zoom and a linear rotation.
+fn retained_ease(time: Time, fallback: Ease) -> impl Fn(&sue_model::Curve) -> Ease {
+    move |curve| {
+        let keys = curve.keys();
+        keys.binary_search_by_key(&time, |key| key.time)
+            .map_or(fallback, |index| Ease::of(keys[index].interpolation))
+    }
 }
 
 /// The edit that switches `folder`'s camera keys at `time` to `ease`;
@@ -365,6 +392,13 @@ pub fn unswung_at(arena: &Arena, folder: EntityId, time: Time, camera: &Camera) 
 /// The edit that keys `folder`'s camera at `time` standing as `camera`.
 #[must_use]
 pub fn key(arena: &Arena, folder: EntityId, time: Time, camera: Camera) -> Edit {
+    key_new(arena, folder, time, camera, Ease::Linear)
+}
+
+/// Preserve the interpolation of already keyed channels and give newly
+/// recorded values the type picked on the Timeline.
+#[must_use]
+pub fn key_new(arena: &Arena, folder: EntityId, time: Time, camera: Camera, ease: Ease) -> Edit {
     // Keep the middle of the view before its swing about the pivot.
     let center = unswung_at(arena, folder, time, &camera);
     let values = [
@@ -378,7 +412,7 @@ pub fn key(arena: &Arena, folder: EntityId, time: Time, camera: Camera) -> Edit 
         folder,
         time,
         &values,
-        Ease::Linear,
+        retained_ease(time, ease),
         tr!("camera-keyframe"),
     )
 }
@@ -421,6 +455,74 @@ mod tests {
 
     fn near(a: [f32; 2], b: [f32; 2]) -> bool {
         (a[0] - b[0]).hypot(a[1] - b[1]) < 1e-2
+    }
+
+    #[test]
+    fn camera_reframing_keeps_mixed_holds_and_curved_zoom_on_the_same_key() {
+        use sue_core::ReversibleTransaction;
+
+        let mut arena = Arena::new();
+        let (mut make, picture) = create(&NewPicture {
+            width: 80,
+            height: 40,
+            ..NewPicture::default()
+        })
+        .unwrap();
+        make.apply(&mut arena).unwrap();
+        let (mut make, folder) = new_camera(&arena, picture, None);
+        make.apply(&mut arena).unwrap();
+        let rate = sue_core::Rate::new(12, 1);
+        let at = |frame| time_of(frame, rate);
+        for (channel, value, ease) in [
+            (X, 40.0, Ease::Hold),
+            (Y, 20.0, Ease::Linear),
+            (SCALE, 1.0, Ease::Smooth),
+        ] {
+            key_value(&arena, folder, channel, at(0), value, ease)
+                .apply(&mut arena)
+                .unwrap();
+        }
+        let end = Camera {
+            center: [70.0, 28.0],
+            scale: 3.0,
+            angle: 0.0,
+        };
+        key(&arena, folder, at(12), end).apply(&mut arena).unwrap();
+        let before = arena.get_by_id(folder).unwrap().ext::<Animation>().cloned();
+        let start = Camera {
+            center: [45.0, 12.0],
+            scale: 1.5,
+            angle: 0.0,
+        };
+        let mut moved = key(&arena, folder, at(0), start);
+        moved.apply(&mut arena).unwrap();
+        let mode = |arena: &Arena, channel: &str| {
+            let keys = arena
+                .get_by_id(folder)
+                .unwrap()
+                .ext::<Animation>()
+                .unwrap()
+                .channel(channel)
+                .unwrap()
+                .keys();
+            Ease::of(keys[0].interpolation)
+        };
+        assert_eq!(mode(&arena, X), Ease::Hold);
+        assert_eq!(mode(&arena, Y), Ease::Linear);
+        assert_eq!(mode(&arena, SCALE), Ease::Smooth);
+        assert_eq!(mode(&arena, ANGLE), Ease::Linear);
+        let mid = Camera::of(&arena, folder, Some(at(6)), [80, 40]);
+        assert!(near(mid.center, [45.0, 20.0]), "{mid:?}");
+
+        let mut numeric = key_value(&arena, folder, SCALE, at(0), 1.6, Ease::Linear);
+        numeric.apply(&mut arena).unwrap();
+        assert_eq!(mode(&arena, SCALE), Ease::Smooth);
+        numeric.revert(&mut arena).unwrap();
+        moved.revert(&mut arena).unwrap();
+        assert_eq!(
+            arena.get_by_id(folder).unwrap().ext::<Animation>(),
+            before.as_ref()
+        );
     }
 
     #[test]

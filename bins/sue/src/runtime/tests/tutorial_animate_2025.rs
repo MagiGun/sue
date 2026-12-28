@@ -658,6 +658,104 @@ fn step_009_overflow_frame_of_a_set_size_moved_down_8_px() {
     assert_eq!(frame.rect(), [164, 273, 2005, 1128]);
 }
 
+#[test]
+fn top_anchored_camera_handles_zoom_the_part_that_exports() {
+    let mut paint = PaintDriver::new("camera-overflow");
+    open_new(&mut paint);
+    click_named(&mut paint, "Animation");
+    fill_named(&mut paint, "Width", "320");
+    fill_named(&mut paint, "Height", "180");
+    click_named(&mut paint, "Overflow frame");
+    fill_named(&mut paint, "Overflow width", "320");
+    fill_named(&mut paint, "Overflow height", "540");
+    click_named(&mut paint, "Top");
+    paint.click_text("OK");
+    paint.settle(10);
+    let pic = picture(&paint);
+    let size = sue_model::picture::size(arena(&paint).get_by_id(pic).unwrap()).unwrap();
+    assert_eq!(size, [320, 540]);
+    let output = sue_paint::anim::setup::OutputFrame::of(arena(&paint), pic).unwrap();
+    assert_eq!(output.rect(), [0, 0, 320, 180]);
+
+    // Map known artwork coordinates through the fitted viewport, without
+    // inferring the zoom from the handles under test.
+    let fit = |paint: &mut PaintDriver| {
+        paint.command("view.fit");
+        paint.settle(3);
+        let viewport = paint
+            .runtime
+            .applets
+            .get(&AppletId::new(sue_paint::ID).unwrap())
+            .and_then(|applet| applet.notice_room())
+            .unwrap();
+        let mut view = sue_paint::view::View::default();
+        view.fit(viewport, size);
+        move |x, y| view.to_screen(viewport, size, Pos2::new(x, y))
+    };
+    let screen = fit(&mut paint);
+    filled_box(&mut paint, screen(130., 65.), screen(150., 85.));
+    let folder = first_folder(&paint);
+    paint.command("anim.layer.camera");
+    paint.settle(2);
+    press_key(&mut paint, egui::Key::Enter, Modifiers::NONE);
+    let camera = layer(&paint, "Camera 1");
+    let name = name_of(&paint, folder);
+    let from = row(&mut paint, &name).center();
+    let to = row(&mut paint, "Camera 1").center();
+    paint.drag(from, to, PointerButton::Primary);
+    assert_eq!(
+        sue_paint::doc::folder_of(arena(&paint), folder),
+        Some(camera)
+    );
+    let at = row(&mut paint, "Camera 1").center();
+    click(&mut paint, at);
+    press_key(&mut paint, egui::Key::O, Modifiers::NONE);
+    let screen = fit(&mut paint);
+    let mark = |paint: &PaintDriver, id: &str| {
+        sue_paint::shown_buttons(&paint.ctx)
+            .into_iter()
+            .find(|(name, _)| name == id)
+            .unwrap_or_else(|| panic!("camera mark {id}"))
+            .1
+            .center()
+    };
+    let corner = mark(&paint, "mark.camera.corner.2");
+    assert!(corner.distance(screen(320., 180.)) < 1.);
+    assert!(mark(&paint, "mark.camera.middle").distance(screen(160., 90.)) < 1.);
+    undo_pair(&mut paint, "zoom from the output corner", |paint| {
+        drag_with(paint, corner, screen(160., 90.), Modifiers::NONE);
+    });
+    assert!(mark(&paint, "mark.camera.corner.0").distance(screen(0., 0.)) < 1.);
+    assert!(mark(&paint, "mark.camera.corner.2").distance(screen(160., 90.)) < 1.);
+    assert!(mark(&paint, "mark.camera.middle").distance(screen(80., 45.)) < 1.);
+
+    // A 2x zoom about the top left puts the ink at (280, 150).
+    let root = paint.root.join("shot");
+    std::fs::create_dir_all(&root).unwrap();
+    paint.command("file.export.sequence");
+    paint.settle(3);
+    paint.click_text("OK");
+    picked(&mut paint, "anim-sequence", &root.join("Shot.png"));
+    let first = std::fs::read_dir(root)
+        .unwrap()
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| path.extension().is_some_and(|ext| ext == "png"))
+        .min()
+        .expect("an exported frame");
+    let tile = sue_io::decode_png(&std::fs::read(first).unwrap())
+        .unwrap()
+        .tile;
+    assert_eq!([tile.width(), tile.height()], [320, 180]);
+    let pixels = tile.bytes().unwrap();
+    let pixel = |x: usize, y: usize| {
+        let start = (y * 320 + x) * 4;
+        &pixels[start..start + 4]
+    };
+    assert_eq!(pixel(140, 75), pixel(40, 40));
+    assert_ne!(pixel(280, 150), pixel(40, 40));
+}
+
 // ----- 02:42 to 04:15: the layout template, locks, palette colors ------------
 
 /// A filled box on the current layer from `from` to `to` (screen),

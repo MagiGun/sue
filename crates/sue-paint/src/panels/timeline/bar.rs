@@ -104,7 +104,30 @@ pub(super) fn cel_choices(
     choices
 }
 
+fn interpolation_command(ease: anim::motion::Ease) -> (&'static str, String) {
+    use anim::motion::Ease;
+    match ease {
+        Ease::Hold => ("anim.key.new.hold", tr!("keyframe-hold")),
+        Ease::Linear => ("anim.key.new.linear", tr!("keyframe-linear")),
+        Ease::Smooth => ("anim.key.new.smooth", tr!("keyframe-smooth")),
+    }
+}
+
 impl SuePaint {
+    /// Before a method is chosen, use the default for the active track.
+    pub(crate) fn creation_ease(&self, arena: &sue_core::Arena) -> anim::motion::Ease {
+        self.anim_ui.new_key_ease.unwrap_or_else(|| {
+            if self
+                .timeline_key_layer(arena)
+                .is_some_and(|layer| crate::camera::is_camera(arena, layer))
+            {
+                anim::motion::Ease::Linear
+            } else {
+                anim::motion::Ease::Smooth
+            }
+        })
+    }
+
     /// The name a button of `command` shows on hover, with the keys of
     /// [`SuePaint::command_keys`] beside it.
     pub(crate) fn button_name(command: &str) -> String {
@@ -153,6 +176,8 @@ impl SuePaint {
             ))
         });
         let playing = self.doc().is_some_and(|doc| doc.playing.is_some());
+        let active_ease = self.creation_ease(&cx.world.arena);
+        let (interpolation, choice) = interpolation_command(active_ease);
         let keyed = self.layer().is_some_and(|layer| {
             cx.world
                 .arena
@@ -164,7 +189,8 @@ impl SuePaint {
         let touch = density == Density::Touch;
         let transport_first = touch && here.is_some();
         let graph = self.anim_ui.graph.open && here.is_some();
-        let edits: [Button; 12] = [
+        let has_timing = here.is_some();
+        let edits: [Button; 13] = [
             None,
             Some(("cel-new", "anim.cel.new", false)),
             Some(("cel-specify", "anim.cel.list", false)),
@@ -176,6 +202,7 @@ impl SuePaint {
             // The layer's own keys, as Clip Studio Paint's bar: Add
             // Keyframe, and Enable Keyframes on This Layer at its right.
             Some(("keyframe-add", "anim.key.layer", false)),
+            Some(("caret-down", interpolation, false)),
             Some(("keyframes", "anim.keyframes", keyed)),
             None,
             Some(("onion-skin", "anim.onion", self.onion)),
@@ -198,6 +225,20 @@ impl SuePaint {
                 tr!("to"),
                 unit.show(end, fps),
             );
+            if let Some((done, total)) = self.preparing_frames() {
+                let progress = format!("{done}/{total}");
+                text = tr!("timeline-render-progress", progress = progress.clone());
+                let reserved = touch_readout(bar.width(), side, gap, group);
+                let width = |s: &str| {
+                    wm_ui::button("timeline-goto", s)
+                        .size(ui.painter(), theme, density)
+                        .x
+                };
+                let cap = if touch { reserved } else { bar.width() * 0.42 };
+                let label = if width(&text) <= cap { text } else { progress };
+                let used = if touch { reserved } else { width(&label) };
+                return ((width(&label) <= cap).then_some(label), used);
+            }
             if playing && self.anim_ui.measured > 0.0 {
                 text = format!(
                     "{text}   {}",
@@ -261,6 +302,43 @@ impl SuePaint {
                 x += group;
                 continue;
             };
+            if command == interpolation {
+                // Keep the choice adjacent to Add Keyframe. When room runs
+                // short, keep a compact arrow or use the same submenu in More.
+                let title = tr!("keyframe-interpolation");
+                let hint = format!("{title} ({choice})");
+                let label = wm_ui::button("timeline-interpolation", &choice)
+                    .hint(&hint)
+                    .enabled(has_timing);
+                let width = label.size(ui.painter(), theme, density).x;
+                let (response, used) = if width + side + gap <= limit - x {
+                    let rect = Rect::from_min_size(pos2(x, top), vec2(width, side));
+                    (label.show_at(ui, rect, theme), width)
+                } else {
+                    let rect = Rect::from_min_size(pos2(x, top), egui::Vec2::splat(side));
+                    (
+                        wm_ui::icon_button("timeline-interpolation", icon(icon_name), &hint)
+                            .enabled(has_timing)
+                            .show_at(ui, rect, theme),
+                        side,
+                    )
+                };
+                egui::Popup::menu(&response).show(|ui| {
+                    ui.label(title);
+                    for ease in anim::motion::Ease::ALL {
+                        let (action, name) = interpolation_command(ease);
+                        if ui
+                            .add(egui::Button::selectable(ease == active_ease, name))
+                            .clicked()
+                        {
+                            run = Some(action.to_owned());
+                            ui.close();
+                        }
+                    }
+                });
+                x += used + gap;
+                continue;
+            }
             let rect = Rect::from_min_size(pos2(x, top), egui::Vec2::splat(side));
             // Specify Cels opens the list of the folder's cels; it is the
             // palette's own, not a command.
@@ -391,6 +469,18 @@ impl SuePaint {
                 }
                 continue;
             };
+            if command.starts_with("anim.key.new.") {
+                let choices = anim::motion::Ease::ALL
+                    .into_iter()
+                    .map(|ease| {
+                        let (action, label) = interpolation_command(ease);
+                        MenuItem::action(label, action)
+                            .key(self.command_keys(action, &cx.world.rice))
+                    })
+                    .collect();
+                items.push(MenuItem::sub(tr!("keyframe-interpolation"), choices));
+                continue;
+            }
             if *command == "anim.cel.list" {
                 items.push(MenuItem::sub(tr!("specify-cels-list"), self.cel_items(cx)));
                 continue;

@@ -189,18 +189,19 @@ pub(super) fn only(tour: &mut Tour<'_>) -> Result<(), String> {
     tour.paint_command("edit.transform.cancel");
     tour.settle();
     // The animation camera's turn, in Tool Property with the Object
-    // tool. New Timeline's dialog takes what it offers with Enter.
-    tour.paint_command("anim.timeline.new");
-    tour.settle();
-    tour.camera.input.push(vec![egui::Event::Key {
-        key: egui::Key::Enter,
-        physical_key: None,
-        pressed: true,
-        repeat: false,
-        modifiers: egui::Modifiers::NONE,
-    }]);
-    tour.settle();
-    tour.paint_command("anim.layer.camera");
+    // tool. Enter accepts the timeline and camera defaults.
+    for command in ["anim.timeline.new", "anim.layer.camera"] {
+        tour.paint_command(command);
+        tour.settle();
+        tour.camera.input.push(vec![egui::Event::Key {
+            key: egui::Key::Enter,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        }]);
+        tour.settle();
+    }
     tour.paint_command("tool.operation");
     tour.paint_go(&["tab/tool/1"]);
     tour.settle();

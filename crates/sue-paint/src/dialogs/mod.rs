@@ -659,7 +659,7 @@ impl SuePaint {
         // window would come up behind the working window.
         .host(
             if matches!(dialog, Dialog::Pressure(_))
-                || matches!(&dialog, Dialog::Anim(anim) if matches!(**anim, AnimDialog::Cels(_) | AnimDialog::GoToFrame(_)))
+                || matches!(&dialog, Dialog::Anim(anim) if matches!(**anim, AnimDialog::Cels(_) | AnimDialog::GoToFrame(_) | AnimDialog::Camera(_)))
             {
                 DialogHost::Embedded
             } else {
@@ -673,10 +673,12 @@ impl SuePaint {
         if let Some(label) = &look.footer.accept {
             host = host.accept(label.clone());
         }
-        if let Dialog::Anim(anim) = &dialog
-            && let AnimDialog::GoToFrame(form) = anim.as_ref()
-        {
-            host = host.accept_enabled(form.valid());
+        if let Dialog::Anim(anim) = &dialog {
+            match anim.as_ref() {
+                AnimDialog::GoToFrame(form) => host = host.accept_enabled(form.valid()),
+                AnimDialog::Camera(form) => host = host.accept_enabled(form.valid()),
+                _ => {}
+            }
         }
         if let Dialog::MaterialPack(review) = &dialog {
             host = host.accept_enabled(review.has_selection());

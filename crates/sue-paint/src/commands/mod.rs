@@ -132,9 +132,9 @@ impl SuePaint {
             }
             return;
         }
-        // Record this effect only when it opened a review. A disabled
-        // or unsupported source must leave no playback step behind.
-        if command != "edit.shading" {
+        // Shading and camera setup record only when their dialog opens.
+        // The timeline can also open camera setup directly.
+        if !matches!(command, "edit.shading" | "anim.layer.camera") {
             self.record_auto(command);
         }
         if command.starts_with("anim.") && self.anim_command(command, cx) {

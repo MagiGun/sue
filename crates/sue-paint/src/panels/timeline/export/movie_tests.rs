@@ -18,7 +18,6 @@ fn movie(arena: Arena, picture: EntityId) -> Frames {
         picture,
         frames: 0..36,
         camera: true,
-        fps: 24.0,
         sequence,
     }
 }
@@ -391,6 +390,32 @@ fn sequence_writes_held_frames_and_switches_at_a_new_exposure() {
         })
         .unwrap();
     assert_eq!(written, 36);
+}
+
+#[test]
+fn sequence_numbers_a_retimed_subrange_from_its_own_start() {
+    let (mut frames, _) = two_holds(8, 8);
+    let range = Range::Frames(13, 21);
+    frames.frames = range.frames(36, (0, 35));
+    // Black from frame 13 to 18, red from frame 19 to 21, at 24 fps.
+    for (fps, total, red) in [(30, 11, 8), (12, 5, 3)] {
+        let form = super::SequenceForm {
+            range,
+            fps: Some(fps),
+            ..Default::default()
+        };
+        let mut written = 0;
+        frames
+            .write_sequence(&form, "png", Steps::NOW, |index, bytes| {
+                assert_eq!(index, written);
+                let tile = sue_io::decode_png(bytes).unwrap().tile;
+                assert_eq!(tile.bytes().unwrap()[0], if index < red { 0 } else { 255 });
+                written += 1;
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(written, total);
+    }
 }
 
 #[test]

@@ -5,7 +5,7 @@
 use super::*;
 use std::collections::{BTreeMap, BTreeSet};
 
-const MANUAL: &str = "anim.manual_handles";
+pub(super) const MANUAL: &str = "anim.manual_handles";
 
 /// Which control point of a segment is being moved.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -523,6 +523,43 @@ mod tests {
         assert!(loaded.get_by_id(layer).unwrap().property(MANUAL).is_none());
         reset.revert(&mut loaded).unwrap();
         assert_eq!(sample(&loaded, layer).keys()[0].interpolation, before);
+    }
+
+    #[test]
+    fn alt_drag_keeps_the_source_and_its_handles_and_only_replaces_matching_channels() {
+        let (mut arena, layer) = shaped();
+        key(&arena, layer, at(11), &[(OPACITY, 0.35)], Ease::Linear)
+            .apply(&mut arena)
+            .unwrap();
+        let before = arena.get_by_id(layer).unwrap().clone();
+        assert!(duplicate_key(&arena, layer, at(0), at(0)).is_none());
+        assert!(duplicate_key(&arena, layer, at(5), at(11)).is_none());
+        let mut duplicate = duplicate_key(&arena, layer, at(0), at(11)).unwrap();
+        duplicate.apply(&mut arena).unwrap();
+        let entity = arena.get_by_id(layer).unwrap();
+        for frame in [0, 11] {
+            assert!(manual(entity, POSITION_X, at(frame)));
+            let k = sample(&arena, layer)
+                .keys()
+                .iter()
+                .find(|k| k.time == at(frame))
+                .copied()
+                .unwrap();
+            let Interpolation::Bezier { out, .. } = k.interpolation else {
+                panic!()
+            };
+            assert_eq!(out[1], 37.5);
+        }
+        let opacity = pose(&arena, layer, at(11), [64, 64])
+            .unwrap()
+            .opacity
+            .unwrap();
+        assert!((opacity - 0.35).abs() < 1e-5);
+        let after = entity.clone();
+        duplicate.revert(&mut arena).unwrap();
+        assert_eq!(arena.get_by_id(layer).unwrap(), &before);
+        duplicate.apply(&mut arena).unwrap();
+        assert_eq!(arena.get_by_id(layer).unwrap(), &after);
     }
 
     #[test]

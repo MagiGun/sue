@@ -5361,3 +5361,20 @@ destination picture, and separately records issues with brush imports.
 The project replacement path clears the old picture references. The
 existing report and copy action include these details even when routine
 notifications are hidden.
+
+### Reusing drawings and checking a camera move
+
+The playback buffer renders in slices before the audio and transport
+clock start. Shared prepared frames stay within an 80 MiB desktop or
+20 MiB mobile and web budget. The remainder composites on demand. A playback
+session belongs to one document, view, range and sampling step.
+
+Export resampling uses integer ratios and samples the source exposure
+at each output timestamp. Round duration once. For zip sequences,
+write every numbered image and reuse the encoded pixels of adjacent
+unchanged views. Frame and camera toggles are independent. The local
+file tool reports source and output frame rates and the cropped size.
+
+Cycle copies preserve the exposure references. Sparse key selections
+are checked as a group. A newly created 3D drawing samples the current
+camera and rig before removing the source animation channels.

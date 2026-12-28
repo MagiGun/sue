@@ -26,6 +26,7 @@ mod gpu_tests;
 #[cfg(test)]
 mod layer_ops_tests;
 mod painted;
+mod prepared;
 mod preview;
 mod rows;
 mod scene;
@@ -38,6 +39,7 @@ mod view;
 pub use bend::{PinWarp, SampleMap};
 pub(crate) use gather::has_clipped_layer;
 pub use painted::painted_in;
+pub use prepared::PreparedFrame;
 pub use preview::{
     preview, preview_frame, preview_rows, reduced_view, sampled, sampled_view, signature, thumbnail,
 };

@@ -215,6 +215,20 @@ pub(crate) fn duplicate_block(
     keys: Vec<sue_core::OrderKey>,
     roots: &HashMap<EntityId, (Option<EntityId>, String)>,
 ) -> Result<(Edit, HashMap<EntityId, EntityId>), String> {
+    duplicate_block_with(arena, picture, block, keys, roots, &|_| Ok(()))
+}
+
+/// Prepare a new layer and its own 3D model before assigning fresh ids.
+/// This lets a continued cel keep the pose visible at the playhead
+/// while an ordinary duplicate keeps all of its motion.
+pub(crate) fn duplicate_block_with(
+    arena: &Arena,
+    picture: EntityId,
+    block: &[EntityId],
+    keys: Vec<sue_core::OrderKey>,
+    roots: &HashMap<EntityId, (Option<EntityId>, String)>,
+    prepare: &dyn Fn(&mut sue_core::Entity) -> Result<(), String>,
+) -> Result<(Edit, HashMap<EntityId, EntityId>), String> {
     let mut edit = Edit::new(tr!("duplicate-layer"));
     let mut map: HashMap<EntityId, EntityId> = HashMap::new();
     for id in block {
@@ -228,7 +242,9 @@ pub(crate) fn duplicate_block(
     for (id, order) in block.iter().zip(keys) {
         let source = arena.get_by_id(*id).map_err(|error| error.to_string())?;
         let new = map[id];
-        let mut copy = source.clone().with_id(new);
+        let mut copy = source.clone();
+        prepare(&mut copy)?;
+        let mut copy = copy.with_id(new);
         copy.remap_entities(&mut remap);
         // A duplicate may keep the native artwork, but its source row
         // and the links to that row still belong to the original.
@@ -295,7 +311,7 @@ pub(crate) fn duplicate_block(
                 && crate::three::is_3d(arena, *id)
                 && crate::three::model_of(arena, *id) == Some(relation.to)
             {
-                edit = crate::three::scene::duplicate_model(arena, edit, tie)?;
+                edit = crate::three::scene::duplicate_model(arena, edit, tie, prepare)?;
                 continue;
             }
             edit = edit.then(Relate::new(tie));

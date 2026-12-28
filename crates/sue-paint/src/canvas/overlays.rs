@@ -545,23 +545,14 @@ impl SuePaint {
                 painter.add(Shape::line(points, Stroke::new(marks::firm(theme), violet)));
             }
         }
-        if tool == Tool::Operation
-            && let Some(folder) = doc
-                .layer
-                .filter(|layer| crate::camera::is_camera(&cx.world.arena, *layer))
+        if let Some(folder) = self.camera_guides(&cx.world.arena)
+            && let Some(doc) = self.doc()
         {
             // The camera's frame on the layers it sees, with its handles
             // and the way it goes.
             let arena = &cx.world.arena;
-            let (frame, time) = {
-                let rate = crate::anim::timeline(arena, doc.picture)
-                    .map_or(sue_core::Rate::new(24, 1), |sequence| sequence.rate);
-                (doc.frame, crate::camera::time_of(doc.frame, rate))
-            };
-            let camera = match self.camera_pending {
-                Some((pending, at, camera)) if pending == folder && at == frame => camera,
-                _ => crate::camera::Camera::of(arena, folder, Some(time), size),
-            };
+            let (_, time) = self.frame_time(arena);
+            let camera = self.camera_now(arena, folder);
             // The handle dragged, or else the one under the pointer.
             let grip = match (&self.gesture, self.hovered) {
                 (Some(Gesture::Camera { grip, .. }), _) => Some(*grip),
@@ -586,7 +577,7 @@ impl SuePaint {
                     folder,
                     camera,
                     time,
-                    size,
+                    frame: super::camera_frame::CameraFrame::of(arena, doc.picture, size),
                     grip,
                     name: &name,
                 },
@@ -1114,13 +1105,13 @@ struct CameraView<'a> {
     /// Where it stands at the frame shown (or as it is being dragged).
     camera: crate::camera::Camera,
     time: sue_core::Time,
-    size: [u32; 2],
+    frame: super::camera_frame::CameraFrame,
     /// The handle being dragged.
     grip: Option<crate::transform_ui::FrameGrip>,
     name: &'a str,
 }
 
-/// The camera's frame on the canvas: faint guides from the canvas's
+/// The camera's frame on the canvas: faint guides from the output frame's
 /// corners to the frame's, the path its middle takes through its keys and
 /// the frames at the keys before and after this one, the frame with its
 /// corner and edge handles, the turning handle on its stalk, its middle,
@@ -1133,18 +1124,24 @@ fn camera_marks(
 ) {
     use super::marks;
     use crate::transform_ui::FrameGrip;
-    let (w, h) = (view.size[0] as f32, view.size[1] as f32);
-    let quad = view.camera.frame(view.size).map(screen);
-    let canvas = [[0.0, 0.0], [w, 0.0], [w, h], [0.0, h]].map(screen);
+    let mapped = view.frame.quad(view.camera);
+    let pivot = screen(crate::transform::middle(&mapped));
+    let quad = mapped.map(screen);
+    let output = view.frame.output.map(screen);
     for corner in 0..4 {
-        marks::faint(painter, vec![canvas[corner], quad[corner]], false, theme);
+        marks::faint(painter, vec![output[corner], quad[corner]], false, theme);
     }
     let keys = crate::camera::keys(view.arena, view.folder);
     let at = |time: sue_core::Time| {
-        crate::camera::Camera::of(view.arena, view.folder, Some(time), view.size)
+        let camera =
+            crate::camera::Camera::of(view.arena, view.folder, Some(time), view.frame.canvas);
+        view.frame.quad(camera)
     };
     if keys.len() > 1 {
-        let path: Vec<Pos2> = keys.iter().map(|time| screen(at(*time).center)).collect();
+        let path: Vec<Pos2> = keys
+            .iter()
+            .map(|time| screen(crate::transform::middle(&at(*time))))
+            .collect();
         marks::faint(painter, path.clone(), false, theme);
         for (index, point) in path.into_iter().enumerate() {
             marks::dot(painter, point, false, theme);
@@ -1154,7 +1151,7 @@ fn camera_marks(
     let before = keys.iter().rev().find(|time| **time < view.time);
     let after = keys.iter().find(|time| **time > view.time);
     for time in [before, after].into_iter().flatten() {
-        let frame = at(*time).frame(view.size).map(screen);
+        let frame = at(*time).map(screen);
         marks::faint(painter, frame.to_vec(), true, theme);
     }
     marks::guide(painter, quad.to_vec(), true, theme);
@@ -1180,7 +1177,7 @@ fn camera_marks(
         crate::launchers::note_mark(painter.ctx(), &format!("camera.corner.{corner}"), *at);
     }
     crate::launchers::note_mark(painter.ctx(), "camera.stalk", stalk);
-    crate::launchers::note_mark(painter.ctx(), "camera.middle", screen(view.camera.center));
+    crate::launchers::note_mark(painter.ctx(), "camera.middle", pivot);
     marks::stalk(
         painter,
         from,
@@ -1188,12 +1185,7 @@ fn camera_marks(
         view.grip == Some(FrameGrip::Turn),
         theme,
     );
-    marks::pivot(
-        painter,
-        screen(view.camera.center),
-        view.grip == Some(FrameGrip::Inside),
-        theme,
-    );
+    marks::pivot(painter, pivot, view.grip == Some(FrameGrip::Inside), theme);
     if !view.name.is_empty() {
         let corner = quad
             .iter()

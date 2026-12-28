@@ -5,10 +5,10 @@
 
 use std::path::Path;
 
-use sue_core::{EntityId, PixelFormat, RasterTile2D};
+use sue_core::{EntityId, PixelFormat, RasterTile2D, Rate};
 use sue_wm::{AppletContext, FilePick, FileType, ShellRequest};
 
-use super::forms::{Animated, AnimatedForm, CelsForm, MovieForm, Range, SequenceForm};
+use super::forms::{Animated, AnimatedForm, CelsForm, MovieForm, Range, SequenceForm, retimed};
 use crate::anim;
 use crate::composite::{self, RenderOptions};
 use crate::dialogs::{AnimDialog, Dialog};
@@ -51,43 +51,7 @@ fn scaled(tile: RasterTile2D, size: [u32; 2]) -> RasterTile2D {
     RasterTile2D::from_bytes(width, height, PixelFormat::Rgba8, resized).unwrap_or(tile)
 }
 
-/// Which of `count` frames played at `from` frames a second each frame of
-/// a movie at `to` frames a second shows, so the movie lasts as long as
-/// the timeline and stays with its sound: at a lower rate frames are left
-/// out, at a higher one they show for longer.
-fn retimed(count: usize, from: f64, to: u32) -> impl ExactSizeIterator<Item = usize> {
-    let (from, to) = (from.max(1.0), f64::from(to.max(1)));
-    let total = if count == 0 {
-        0
-    } else {
-        (count as f64 / from * to).round().max(1.0) as usize
-    };
-    (0..total).map(move |index| ((index as f64 / to * from + 1e-9).floor() as usize).min(count - 1))
-}
-
-/// The part `[x, y, width, height]` of `tile`, outside it transparent.
-fn cropped(tile: &RasterTile2D, [x, y, width, height]: [i64; 4]) -> Option<RasterTile2D> {
-    let (w, h) = (u32::try_from(width).ok()?, u32::try_from(height).ok()?);
-    if x == 0 && y == 0 && (w, h) == (tile.width(), tile.height()) {
-        return Some(tile.clone());
-    }
-    let pixels = tile.bytes()?;
-    let (tw, th) = (i64::from(tile.width()), i64::from(tile.height()));
-    let mut tile = RasterTile2D::new(w, h, PixelFormat::Rgba8).ok()?;
-    // Intersect once and copy whole scanlines. A large overflow frame
-    // otherwise costs a bounds test and a tiny copy per output pixel.
-    let (left, right) = (x.max(0), x.saturating_add(width).min(tw));
-    if left < right {
-        let out = tile.bytes_mut()?;
-        let bytes = ((right - left) * 4) as usize;
-        for sy in y.max(0)..y.saturating_add(height).min(th) {
-            let from = ((sy * tw + left) * 4) as usize;
-            let to = (((sy - y) * width + (left - x)) * 4) as usize;
-            out[to..to + bytes].copy_from_slice(&pixels[from..from + bytes]);
-        }
-    }
-    Some(tile)
-}
+use crate::anim::setup::cropped;
 
 /// The frames of an export: a snapshot of the document, and which of its
 /// timeline's frames go out, rendered one at a time as the export needs
@@ -102,9 +66,7 @@ pub(crate) struct Frames {
     camera: bool,
     /// The output frame's rect, when there is one.
     output: Option<[i64; 4]>,
-    /// The timeline's frames a second.
-    pub fps: f64,
-    /// The timeline, for its sound.
+    /// The timeline, for its exact frame rate and sound.
     sequence: sue_model::Sequence,
 }
 
@@ -143,16 +105,23 @@ impl Frames {
         steps: Steps<'_>,
         mut write: impl FnMut(usize, &[u8]) -> Result<(), String>,
     ) -> Result<(), String> {
+        let order = form.indices(self.len() as u32, self.sequence.rate)?;
+        let total = order.len();
         let area = if form.crop { self.output } else { None };
         let mut render = self.renderer(area, form.paper);
         let scale = u64::from(form.scale.clamp(1, 400));
         let mut previous = None;
+        let mut last_source = None;
         let mut bytes = Vec::new();
-        for index in 0..self.len() {
+        for (index, source) in order.enumerate() {
             steps.go_on()?;
-            steps.part(index, self.len(), 0.95);
+            steps.part(index, total, 0.95);
+            if last_source == Some(source) {
+                write(index, &bytes)?;
+                continue;
+            }
             let failed = || tr!("sequence-frame-failed", value = index + 1);
-            let view = self.view(index).ok_or_else(failed)?;
+            let view = self.view(source as usize).ok_or_else(failed)?;
             if previous.as_ref() != Some(&view) {
                 let frame = render(&view).ok_or_else(failed)?;
                 let size = [frame.width(), frame.height()]
@@ -167,9 +136,10 @@ impl Frames {
                 })?;
                 previous = Some(view);
             }
+            last_source = Some(source);
             write(index, &bytes)?;
         }
-        Ok(())
+        steps.go_on()
     }
 
     fn renderer(
@@ -224,12 +194,20 @@ fn encode_movie(
     steps: Steps<'_>,
     mut send: impl FnMut(&RasterTile2D, &[f32]) -> Result<(), sue_io::MovieError>,
 ) -> Result<usize, String> {
-    let order = retimed(frames.len(), frames.fps, settings.rate.0);
+    // Preserve the movie exporter's minimum source rate of one fps.
+    let source = frames.sequence.rate;
+    let source = Rate::new(
+        source.numerator().max(source.denominator()),
+        source.denominator(),
+    );
+    let target = Rate::new(settings.rate.0.max(1), settings.rate.1.max(1));
+    let order = retimed(frames.len() as u32, source, target);
     let total = order.len();
     let mut render = frames.renderer(frames.output, true);
     let mut last: Option<(usize, composite::FrameView, RasterTile2D)> = None;
     let mut sound = Vec::new();
     for (at, index) in order.enumerate() {
+        let index = index as usize;
         steps.go_on()?;
         steps.part(at, total, 0.95);
         if last.as_ref().is_none_or(|(was, ..)| *was != index) {
@@ -395,13 +373,11 @@ impl SuePaint {
         let arena = &cx.world.arena;
         let size = self.export_size(arena);
         let fps = anim::fps(&sequence).round().max(1.0) as u32;
-        let range = {
-            let (start, end) = anim::setup::Settings::of(arena, picture).range(length);
-            if (start, end) == (0, length.saturating_sub(1)) {
-                Range::All
-            } else {
-                Range::Played
-            }
+        let played = anim::setup::Settings::of(arena, picture).range(length);
+        let range = if played == (0, length.saturating_sub(1)) {
+            Range::All
+        } else {
+            Range::Played
         };
         let dialog = if command == "file.export.movie" {
             let has_sound = anim::audio::Mixer::new(arena, &sequence)
@@ -434,6 +410,9 @@ impl SuePaint {
         } else {
             let mut form = self.anim_ui.pending.sequence.clone().unwrap_or_default();
             form.range = range;
+            form.source_rate = sequence.rate;
+            form.length = length;
+            form.played = played;
             form.output = anim::setup::OutputFrame::of(arena, picture);
             AnimDialog::Sequence(form)
         };
@@ -573,7 +552,6 @@ impl SuePaint {
             frames: range.frames(length, played),
             camera,
             output: anim::setup::OutputFrame::of(arena, picture).map(|frame| frame.rect()),
-            fps: anim::fps(&sequence),
             sequence,
         })
     }
@@ -647,9 +625,16 @@ impl SuePaint {
             .parent()
             .filter(|_| !form.archive)
             .unwrap_or_else(|| Path::new(""));
-        let mut targets = Vec::with_capacity(frames.len());
-        for index in 0..frames.len() {
-            let number = form.first_number.saturating_add(index as u32);
+        let total = match form.indices(frames.len() as u32, frames.sequence.rate) {
+            Ok(order) => order.len(),
+            Err(error) => {
+                cx.fail(error);
+                return;
+            }
+        };
+        let mut targets = Vec::with_capacity(total);
+        for index in 0..total {
+            let number = form.first_number + index as u32;
             let name = form.file_name(&stem, number, &extension);
             if !super::forms::valid_component(&name) {
                 cx.fail(tr!("sequence-invalid-prefix"));
@@ -736,7 +721,6 @@ mod tests {
             frames: 0..2,
             camera: false,
             output: None,
-            fps: anim::fps(&sequence),
             sequence,
         };
         let render = |movie: &super::Frames| {
@@ -755,18 +739,20 @@ mod tests {
 
     #[test]
     fn a_movie_at_another_frame_rate_lasts_as_long_as_the_timeline() {
-        let retimed = |n, from, to| retimed(n, from, to).collect::<Vec<_>>();
+        use sue_core::Rate;
+        let retimed =
+            |n, from, to| retimed(n, Rate::new(from, 1), Rate::new(to, 1)).collect::<Vec<_>>();
         // The same rate: every frame once.
-        assert_eq!(retimed(4, 24.0, 24), vec![0, 1, 2, 3]);
+        assert_eq!(retimed(4, 24, 24), vec![0, 1, 2, 3]);
         // Half the rate: every other frame, half as many.
-        assert_eq!(retimed(6, 24.0, 12), vec![0, 2, 4]);
+        assert_eq!(retimed(6, 24, 12), vec![0, 2, 4]);
         // Twice the rate: each frame twice.
-        assert_eq!(retimed(3, 12.0, 24), vec![0, 0, 1, 1, 2, 2]);
+        assert_eq!(retimed(3, 12, 24), vec![0, 0, 1, 1, 2, 2]);
         // 24 frames at 24 a second make one second at 30 a second.
-        let thirty = retimed(24, 24.0, 30);
+        let thirty = retimed(24, 24, 30);
         assert_eq!(thirty.len(), 30);
         assert_eq!((thirty[0], thirty[29]), (0, 23));
-        assert!(retimed(0, 24.0, 30).is_empty());
+        assert!(retimed(0, 24, 30).is_empty());
     }
 
     fn card(width: u32, height: u32) -> RasterTile2D {

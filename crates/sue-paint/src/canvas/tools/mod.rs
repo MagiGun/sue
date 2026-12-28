@@ -166,7 +166,7 @@ impl SuePaint {
             Some(Gesture::Pose { .. }) => self.pose_drag(pos, viewport, size, cx),
             Some(Gesture::Surface { .. }) => self.surface_drag(pos, viewport, size),
             Some(Gesture::Orbit { .. }) => self.orbit_drag(pos, viewport, size, cx),
-            Some(Gesture::Camera { .. }) => self.camera_drag(pos, viewport, size),
+            Some(Gesture::Camera { .. }) => self.camera_drag(pos, viewport, size, &cx.world.arena),
             Some(Gesture::Correct { .. }) => self.correct_drag(pos, viewport, size, cx),
             Some(Gesture::Transform { .. }) => self.transform_box_drag(pos, viewport, size, cx),
             Some(Gesture::RulerHandle { .. }) => self.ruler_handle_drag(pos, viewport, size, cx),

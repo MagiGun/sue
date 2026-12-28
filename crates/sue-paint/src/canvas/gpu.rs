@@ -475,6 +475,12 @@ impl SuePaint {
         cx: &mut AppletContext<'_>,
     ) {
         let key = self.docs.get(index).map(|doc| doc.gpu_key);
+        if self.show_buffered_frame(index, &cx.world.arena) {
+            if let Some(show) = key.and_then(|key| self.gpu.shows.get_mut(&key)) {
+                show.shown = false;
+            }
+            return;
+        }
         let (wanted, why) = self.gpu.wanted(cx, key);
         let use_gpu = wanted && !self.proof_on && !self.timelapse_recording(index, cx);
         let Some(doc) = self.docs.get_mut(index) else {

@@ -2149,6 +2149,8 @@ fn sue_paint_timeline_menus_insert_frames_and_timelapse_ask_first() {
         "in the Animation menu"
     );
     paint.command("anim.layer.camera");
+    paint.settle(2);
+    paint.click_text("OK");
     let texts = paint.settle(4);
     let row = |name: &str| {
         texts

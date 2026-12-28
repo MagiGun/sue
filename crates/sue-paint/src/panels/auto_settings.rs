@@ -23,6 +23,10 @@ pub(crate) fn of_dialog(dialog: &Dialog) -> Option<String> {
         Dialog::Correction(_, filter, ..) => Some(format!("filter:{}", filter_text(filter)?)),
         Dialog::SelectBy(kind, amount) => Some(format!("select:{kind},{amount}")),
         Dialog::Gamut(tolerance, all) => Some(format!("gamut:{tolerance},{}", u8::from(*all))),
+        Dialog::Anim(dialog) => match dialog.as_ref() {
+            crate::dialogs::AnimDialog::Camera(form) => Some(form.action()),
+            _ => None,
+        },
         _ => None,
     }
 }
@@ -64,6 +68,10 @@ pub(crate) fn apply(dialog: &mut Dialog, settings: &str) -> bool {
                 *all = *every != 0.0;
                 true
             }
+            _ => false,
+        },
+        ("camera", Dialog::Anim(dialog)) => match dialog.as_mut() {
+            crate::dialogs::AnimDialog::Camera(form) => form.replay(text),
             _ => false,
         },
         _ => false,

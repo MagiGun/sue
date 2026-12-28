@@ -431,6 +431,190 @@ mod tests {
     }
 
     #[test]
+    fn object_camera_preview_scrubs_independently_of_playback_and_export() {
+        // Left and right halves differ so a pan changes the sampled pixels.
+        let mut pixels = vec![0; 80 * 40 * 4];
+        for (index, rgba) in pixels.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+            rgba.copy_from_slice(if index % 80 < 40 {
+                &[255, 0, 0, 255]
+            } else {
+                &[0, 0, 255, 255]
+            });
+        }
+        with_test_layers(vec![(pixels, false)], |paint, cx, ids| {
+            let pic = paint.picture().unwrap();
+            let timeline = anim::new_timeline(&cx.world.arena, pic, 24, 24);
+            assert!(SuePaint::apply(cx, timeline));
+            let (create, cam) = camera::new_camera(&cx.world.arena, pic, Some(ids[0]));
+            assert!(SuePaint::apply(cx, create));
+            let nest = doc::set_folder(&cx.world.arena, ids[0], Some(cam)).unwrap();
+            assert!(SuePaint::apply(cx, nest));
+            let rate = anim::timeline(&cx.world.arena, pic).unwrap().rate;
+            let zoomed = camera::Camera {
+                center: [56., 16.],
+                scale: 2.,
+                angle: 0.,
+            };
+            for (index, pose) in [(0, camera::Camera::still([80, 40])), (12, zoomed)] {
+                let edit = camera::key(&cx.world.arena, cam, Time::from_frames(index, rate), pose);
+                assert!(SuePaint::apply(cx, edit));
+            }
+            paint.doc_mut().unwrap().layer = Some(cam);
+            paint.toolbox.pick(crate::tools::Tool::Operation);
+            paint.timeline_on = true;
+            let ctx = egui::Context::default();
+            let sample = |arena: &Arena, view: &crate::composite::FrameView| {
+                crate::composite::render_view(
+                    arena,
+                    pic,
+                    [20, 20, 21, 21],
+                    Default::default(),
+                    Some(view),
+                )
+            };
+            let exported = anim::frame_view(&cx.world.arena, pic, 12, None, Some(true)).unwrap();
+            assert_eq!(exported.cameras, [(cam, zoomed.map([80, 40]))]);
+            let plain = anim::frame_view(&cx.world.arena, pic, 12, None, Some(false)).unwrap();
+            assert_ne!(
+                sample(&cx.world.arena, &exported),
+                sample(&cx.world.arena, &plain)
+            );
+
+            for render_camera in [true, false] {
+                let settings = anim::setup::Playback {
+                    render_camera,
+                    ..Default::default()
+                };
+                assert!(SuePaint::apply(cx, settings.apply(pic)));
+                for preview in [false, true] {
+                    paint.anim_ui.camera_preview = preview.then_some(cam);
+                    paint.go_to_frame(&cx.world.arena, 12);
+                    paint.animate(cx, &ctx, None);
+                    let paused = paint.doc().unwrap().compositor.view().unwrap();
+                    let expected = if preview { &exported } else { &plain };
+                    assert_eq!(paused.cameras, expected.cameras);
+                    assert_eq!(
+                        sample(&cx.world.arena, paused),
+                        sample(&cx.world.arena, expected)
+                    );
+                    assert_eq!(
+                        paint.camera_guides(&cx.world.arena),
+                        (!preview).then_some(cam)
+                    );
+
+                    paint.doc_mut().unwrap().playing = Some((cx.view.now, 12));
+                    paint.animate(cx, &ctx, None);
+                    let playing = paint.doc().unwrap().compositor.view().unwrap();
+                    let expected = if render_camera { &exported } else { &plain };
+                    assert_eq!(playing.cameras, expected.cameras);
+                    assert_eq!(
+                        sample(&cx.world.arena, playing),
+                        sample(&cx.world.arena, expected)
+                    );
+                    assert_eq!(paint.camera_guides(&cx.world.arena), None);
+
+                    // Scrub back to an in-between. The same paused mode
+                    // returns, and export still has its own camera switch.
+                    paint.go_to_frame(&cx.world.arena, 6);
+                    paint.animate(cx, &ctx, None);
+                    let halfway =
+                        anim::frame_view(&cx.world.arena, pic, 6, None, Some(preview)).unwrap();
+                    assert_eq!(
+                        paint.doc().unwrap().compositor.view().unwrap().cameras,
+                        halfway.cameras
+                    );
+                    assert_eq!(paint.layer(), Some(cam));
+                    assert_eq!(paint.anim_ui.camera_preview, preview.then_some(cam));
+                    assert_eq!(
+                        anim::setup::Playback::of(&cx.world.arena, pic).render_camera,
+                        render_camera
+                    );
+                    assert_eq!(
+                        anim::frame_view(&cx.world.arena, pic, 12, None, Some(true))
+                            .unwrap()
+                            .cameras,
+                        exported.cameras
+                    );
+                }
+            }
+
+            // A live field edit only affects the paused preview.
+            paint.camera_pending = Some((cam, 6, zoomed));
+            paint.animate(cx, &ctx, None);
+            assert_eq!(
+                paint.doc().unwrap().compositor.view().unwrap().cameras,
+                exported.cameras
+            );
+            paint.camera_pending = None;
+            paint.doc_mut().unwrap().layer = Some(ids[0]);
+            paint.animate(cx, &ctx, None);
+            assert!(paint.anim_ui.camera_preview.is_none());
+            assert!(
+                paint
+                    .doc()
+                    .unwrap()
+                    .compositor
+                    .view()
+                    .unwrap()
+                    .cameras
+                    .is_empty()
+            );
+            paint.doc_mut().unwrap().layer = Some(cam);
+            paint.animate(cx, &ctx, None);
+            assert_eq!(paint.camera_guides(&cx.world.arena), Some(cam));
+        });
+    }
+
+    #[test]
+    fn camera_display_alone_keeps_the_picture_clean_and_resets_on_tool_change() {
+        with_test_layers(vec![sample()], |paint, cx, ids| {
+            let pic = paint.picture().unwrap();
+            let (create, cam) = camera::new_camera(&cx.world.arena, pic, Some(ids[0]));
+            assert!(SuePaint::apply(cx, create));
+            let nest = doc::set_folder(&cx.world.arena, ids[0], Some(cam)).unwrap();
+            assert!(SuePaint::apply(cx, nest));
+            let (_, time) = paint.frame_time(&cx.world.arena);
+            let pose = camera::Camera {
+                center: [54., 10.],
+                scale: 0.5,
+                angle: 0.,
+            };
+            let key = camera::key(&cx.world.arena, cam, time, pose);
+            assert!(SuePaint::apply(cx, key));
+            paint.doc_mut().unwrap().layer = Some(cam);
+            paint.toolbox.pick(crate::tools::Tool::Operation);
+            let ctx = egui::Context::default();
+            let sync = |paint: &mut SuePaint, cx: &mut sue_wm::AppletContext<'_>| {
+                ctx.run_ui(Default::default(), |ui| {
+                    paint.sync_canvas_frame(ui, cx, None)
+                })
+                .drop_without_applying_deltas();
+            };
+            sync(paint, cx);
+            let start = paint.doc().unwrap().compositor.pixel(0, 0);
+            assert!(!paint.modified(0));
+            let depth = cx.history.depth();
+            paint.anim_ui.camera_preview = Some(cam);
+            sync(paint, cx);
+            assert_ne!(paint.doc().unwrap().compositor.pixel(0, 0), start);
+            assert!(!paint.modified(0));
+            paint.toolbox.pick(crate::tools::Tool::Pen);
+            sync(paint, cx);
+            assert_eq!(paint.anim_ui.camera_preview, None);
+            assert_eq!(paint.doc().unwrap().compositor.pixel(0, 0), start);
+            assert_eq!(cx.history.depth(), depth);
+            assert!(!paint.modified(0));
+
+            // A real edit in the same pass as a preview still needs Save.
+            paint.toolbox.pick(crate::tools::Tool::Operation);
+            paint.anim_ui.camera_preview = Some(cam);
+            assert!(SuePaint::apply(cx, doc::set(ids[0], picture::OPACITY, 0.5)));
+            sync(paint, cx);
+            assert!(paint.modified(0));
+        });
+    }
+
+    #[test]
     fn camera_fades_use_the_same_frame_in_the_canvas_and_export() {
         with_test_layers(vec![sample()], |paint, cx, ids| {
             let pic = paint.picture().unwrap();

@@ -1351,6 +1351,10 @@ impl SuePaint {
         };
         ui.spacing_mut().item_spacing.y = theme.space(Space::P4);
         let (frame, time) = self.frame_time(arena);
+        let editable = self.writable_camera(arena) == Some(folder);
+        if !editable {
+            self.discard_camera_edit();
+        }
         let size = self
             .picture()
             .and_then(|picture| arena.get_by_id(picture).ok())
@@ -1377,6 +1381,32 @@ impl SuePaint {
             values[index] = value;
         }
         ui.label(caption(&tr!("camera-at-frame", value = frame + 1)));
+        ui.horizontal_wrapped(|ui| {
+            ui.label(tr!("camera-display-mode"));
+            for (id, icon, name, mode) in [
+                (
+                    "camera.guides",
+                    Icon::Transform,
+                    tr!("pref-show-field-guides"),
+                    None,
+                ),
+                (
+                    "camera.view",
+                    Icon::Eye,
+                    tr!("camera-show-view"),
+                    Some(folder),
+                ),
+            ] {
+                let response = ui::icon_button(id, icon, &name)
+                    .selected(self.anim_ui.camera_preview == mode)
+                    .show(ui, theme);
+                crate::launchers::note_palette_mark(ui.ctx(), id, response.rect.center());
+                if ui::tooltip(response, &Tip::new(&name), theme).clicked() {
+                    self.anim_ui.camera_preview = mode;
+                    ui.ctx().request_repaint();
+                }
+            }
+        });
         // The whole camera keyed at once, over the values each keyed alone.
         let mut command = None;
         let keys = crate::camera::keys(arena, folder);
@@ -1390,7 +1420,9 @@ impl SuePaint {
             let key = self
                 .bound
                 .first_chord(crate::commands::shortcut_table(), run);
-            let response = ui::button("sue-paint-camera-key", &name).show(ui, theme);
+            let response = ui::button("sue-paint-camera-key", &name)
+                .enabled(editable)
+                .show(ui, theme);
             if ui::tooltip(response, &Tip::new(&name).shortcut(&key), theme).clicked() {
                 command = Some(run);
             }
@@ -1399,7 +1431,9 @@ impl SuePaint {
                 let key = self
                     .bound
                     .first_chord(crate::commands::shortcut_table(), "anim.camera.unkey");
-                let response = ui::button("sue-paint-camera-unkey", &name).show(ui, theme);
+                let response = ui::button("sue-paint-camera-unkey", &name)
+                    .enabled(editable)
+                    .show(ui, theme);
                 if ui::tooltip(response, &Tip::new(&name).shortcut(&key), theme).clicked() {
                     command = Some("anim.camera.unkey");
                 }
@@ -1494,6 +1528,7 @@ impl SuePaint {
                         let place = ui.allocate_exact_size(vec2(side, side), Sense::hover()).0;
                         ui::angle_dial(("sue-paint-camera-dial", *channel), &mut shown)
                             .wheel(false)
+                            .enabled(editable)
                             .range(range.clone())
                             .label(name)
                             .show_at(ui, place, theme)
@@ -1501,6 +1536,7 @@ impl SuePaint {
                     });
                     let response = ui::number_field(("sue-paint-camera", *channel), &mut shown)
                         .label(name)
+                        .enabled(editable)
                         .suffix(suffix)
                         .range(range.clone())
                         .decimals(1)
@@ -1533,6 +1569,7 @@ impl SuePaint {
                     let response =
                         ui::icon_button(("sue-paint-camera-key", *channel), Icon::Keyframe, &tip)
                             .selected(keyed)
+                            .enabled(editable)
                             .show(ui, theme);
                     crate::launchers::note_palette_mark(
                         ui.ctx(),
@@ -1545,7 +1582,7 @@ impl SuePaint {
                 });
             }
         });
-        if let Some((channel, value, finished)) = set {
+        if editable && let Some((channel, value, finished)) = set {
             let index = crate::camera::VALUES
                 .iter()
                 .position(|key| *key == channel)
@@ -1578,7 +1615,11 @@ impl SuePaint {
         } else {
             tr!("keyframes-at-frames", value = frames.join(", "))
         }));
-        ui.label(caption(&tr!("drag-inside-frame-move-camera-corner")));
+        if !editable {
+            ui.label(caption(&tr!("timeline-locked-rows")));
+        } else if self.camera_guides(arena).is_some() {
+            ui.label(caption(&tr!("drag-inside-frame-move-camera-corner")));
+        }
         command
     }
 }

@@ -1156,6 +1156,41 @@ fn step_22_a_box_over_several_cels_picks_them_and_they_drag_together() {
 }
 
 #[test]
+fn alt_drag_reuses_a_cel_across_another_assignment_without_taking_the_clipboard() {
+    let mut paint = two_cels("tab-copy-cel");
+    let grid = Grid::read(&mut paint);
+    let cell = |frame| grid.cell("Folder 1", frame);
+    let original = shown(&paint, 2);
+    let (a, b) = (original[0], original[1]);
+    click_at(&mut paint, cell(2));
+    run(&mut paint, "anim.edit.copy");
+    undo_pair(&mut paint, "reuse cel 1", |paint| {
+        drag_with(paint, cell(1), cell(5), egui::Modifiers::ALT);
+    });
+    assert_eq!(shown(&paint, 7), [a, b, b, b, a, a, a]);
+    assert_eq!(frame_shown(&mut paint), 5);
+    click_at(&mut paint, cell(7));
+    run(&mut paint, "anim.edit.paste");
+    assert_eq!(shown(&paint, 8), [a, b, b, b, a, a, b, a]);
+}
+
+#[test]
+fn alt_drag_from_inside_a_selected_cycle_duplicates_its_timing_in_one_step() {
+    let mut paint = two_cels("tab-copy-cycle");
+    let grid = Grid::read(&mut paint);
+    let cell = |frame| grid.cell("Folder 1", frame);
+    let original = shown(&paint, 12);
+    drag_with(&mut paint, cell(1), cell(12), egui::Modifiers::SHIFT);
+    undo_pair(&mut paint, "reuse a twelve frame cycle", |paint| {
+        drag_with(paint, cell(2), cell(14), egui::Modifiers::ALT);
+    });
+    assert_eq!(frame_shown(&mut paint), 13);
+    let repeated = shown(&paint, 24);
+    assert_eq!(&repeated[..12], original.as_slice());
+    assert_eq!(&repeated[12..], original.as_slice());
+}
+
+#[test]
 fn step_22_shift_and_a_click_picks_a_run_of_cels() {
     // ABV-12: Shift and a click from frame 1 to frame 2, then Delete
     // Frames empties both.
@@ -1987,6 +2022,69 @@ fn delete_after_a_folder_motion_drag_keeps_the_cel_under_it() {
 }
 
 #[test]
+fn shift_picked_diamonds_copy_and_move_together_across_tracks() {
+    let mut paint = PaintDriver::new("tab-drag-keys-together");
+    paint.new_timeline();
+    for _ in 0..7 {
+        run(&mut paint, "anim.next");
+    }
+    let mut layers = Vec::new();
+    for _ in 0..2 {
+        let before = stack(&paint);
+        run(&mut paint, "layer.new");
+        let layer = stack(&paint)
+            .into_iter()
+            .find(|id| !before.contains(id))
+            .unwrap();
+        run(&mut paint, "anim.key.layer");
+        assert_eq!(key_frames(&paint, layer), [7]);
+        let track = sue_paint::anim::setup::track_of_layer(&timeline(&paint), layer).unwrap();
+        layers.push((layer, track));
+    }
+    let grid = Grid::read(&mut paint);
+    let first = mark(&paint, &format!("keyframe.{}.7", layers[0].1));
+    let second = mark(&paint, &format!("keyframe.{}.7", layers[1].1));
+    click_at(&mut paint, first);
+    press_at(
+        &mut paint,
+        second,
+        egui::PointerButton::Primary,
+        egui::Modifiers::SHIFT,
+    );
+    // Grab the first mark, even though the second one has focus.
+    undo_pair(&mut paint, "copy two marks from 8 to 16", |paint| {
+        drag_with(
+            paint,
+            first,
+            first + vec2(8.0 * grid.step, 0.0),
+            egui::Modifiers::ALT,
+        );
+    });
+    for &(layer, _) in &layers {
+        assert_eq!(key_frames(&paint, layer), [7, 15]);
+    }
+    let first = mark(&paint, &format!("keyframe.{}.7", layers[0].1));
+    let second = mark(&paint, &format!("keyframe.{}.7", layers[1].1));
+    click_at(&mut paint, first);
+    press_at(
+        &mut paint,
+        second,
+        egui::PointerButton::Primary,
+        egui::Modifiers::SHIFT,
+    );
+    undo_pair(&mut paint, "move both original marks earlier", |paint| {
+        paint.drag(
+            second,
+            second - vec2(3.0 * grid.step, 0.0),
+            egui::PointerButton::Primary,
+        );
+    });
+    for (layer, _) in layers {
+        assert_eq!(key_frames(&paint, layer), [4, 15]);
+    }
+}
+
+#[test]
 fn step_54_keyframes_switch_copy_paste_drag_and_delete() {
     // AB-1, AB-2, ABV-14.
     let (mut paint, folder) = ball("tab-54");
@@ -2023,6 +2121,19 @@ fn step_54_keyframes_switch_copy_paste_drag_and_delete() {
     let diamond = mark(&paint, &format!("keyframe.{track}.7"));
     let grid = Grid::read(&mut paint);
     let to = Pos2::new(grid.cell("Folder 1", 10).x, diamond.y);
+    undo_pair(&mut paint, "Alt-drag copies the key", |paint| {
+        drag_with(paint, diamond, to, egui::Modifiers::ALT);
+    });
+    assert_eq!(
+        key_frames(&paint, folder),
+        [0, 7, 9],
+        "copy kept the source"
+    );
+    assert_eq!(frame_shown(&mut paint), 10);
+    undo(&mut paint);
+    assert_eq!(key_frames(&paint, folder), [0, 7]);
+    paint.settle(4);
+    let diamond = mark(&paint, &format!("keyframe.{track}.7"));
     undo_pair(&mut paint, "a keyframe dragged", |paint| {
         paint.drag(diamond, to, egui::PointerButton::Primary);
     });
@@ -2045,9 +2156,38 @@ fn step_55_new_2d_camera_folder_is_empty_with_its_track_on_top() {
         sue_paint::registry().label("anim.layer.camera").as_deref(),
         Some("2D Camera Folder")
     );
+    let (before, steps) = (arena_bytes(&paint), depth(&paint));
+    let dialog = run(&mut paint, "anim.layer.camera");
+    for label in [
+        "2D Camera Folder",
+        "Folder name",
+        "Size of output frame",
+        "Width",
+        "Height",
+        "OK",
+        "Cancel",
+    ] {
+        assert!(
+            dialog.iter().any(|(text, _)| text == label),
+            "{label}: {dialog:?}"
+        );
+    }
+    fill(&mut paint, "Folder name", "Pan");
+    fill(&mut paint, "Width", "320");
+    fill(&mut paint, "Height", "180");
+    paint.click_text("Cancel");
+    assert!(arena_bytes(&paint) == before);
+    assert_eq!(depth(&paint), steps);
     undo_pair(&mut paint, "2D Camera Folder", |paint| {
         run(paint, "anim.layer.camera");
+        fill(paint, "Width", "640");
+        fill(paint, "Height", "360");
+        paint.click_text("OK");
     });
+    let output =
+        sue_paint::anim::setup::OutputFrame::of(arena(&paint), open_picture(&paint)).unwrap();
+    assert_eq!(output.size, [640, 360]);
+    assert_eq!(output.canvas_size(), size(&paint));
     let camera = named(&paint, "Camera 1");
     assert!(sue_paint::camera::is_camera(arena(&paint), camera));
     assert!(
@@ -2066,6 +2206,7 @@ fn step_56_everything_shift_picked_and_dragged_into_the_camera_folder() {
     // AB-15.
     let mut paint = two_cels("tab-56");
     run(&mut paint, "anim.layer.camera");
+    paint.click_text("OK");
     let camera = named(&paint, "Camera 1");
     let folder = named(&paint, "Folder 1");
     let layer = named(&paint, "Layer 1");
@@ -2098,6 +2239,7 @@ fn step_56_everything_shift_picked_and_dragged_into_the_camera_folder() {
 fn camera(tag: &str) -> (PaintDriver, EntityId) {
     let mut paint = two_cels(tag);
     run(&mut paint, "anim.layer.camera");
+    paint.click_text("OK");
     let camera = named(&paint, "Camera 1");
     (paint, camera)
 }

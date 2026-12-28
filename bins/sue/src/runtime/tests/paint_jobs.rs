@@ -23,11 +23,14 @@ fn pick(paint: &mut PaintDriver, purpose: &str, path: &Path) {
     paint.settle(2);
 }
 
-/// Runs `command`, takes what its settings dialog offers, and picks
-/// `path` for it.
+/// Runs `command`, exporting image sequences at 30 fps so cancellation
+/// also covers repeated pictures, and picks `path` for it.
 fn start_export(paint: &mut PaintDriver, command: &str, purpose: &str, path: &Path) {
     paint.command(command);
     paint.settle(3);
+    if purpose == "anim-sequence" {
+        super::paint_anim::fill(paint, "Frame rate", "30");
+    }
     paint.click_text("OK");
     pick(paint, purpose, path);
 }
@@ -62,9 +65,23 @@ fn names_in(dir: &Path) -> Vec<String> {
     names
 }
 
+fn export_notices(paint: &mut PaintDriver, on: bool) {
+    paint
+        .runtime
+        .engine
+        .world
+        .rice
+        .set("display.show_notifications", sue_rice::RiceValue::Bool(on))
+        .unwrap();
+    paint.settle(3);
+    assert_eq!(paint.runtime.shell.config().show_notifications, on);
+}
+
 #[test]
 fn sue_paint_keeps_drawing_while_an_export_runs_and_exports_what_was_there() {
     let mut paint = PaintDriver::new("paint-jobs-live");
+    // This case also tests the optional completion notice and its reveal action.
+    export_notices(&mut paint, true);
     walk(&mut paint);
     let root = paint.root.clone();
     // What the animation is now, made at once.
@@ -149,7 +166,10 @@ fn sue_paint_keeps_drawing_while_an_export_runs_and_exports_what_was_there() {
 fn sue_paint_cancelling_an_export_leaves_no_file() {
     let mut paint = PaintDriver::new("paint-jobs-cancel");
     walk(&mut paint);
-    let root = paint.root.clone();
+    // Keep the export destination separate from writes to the test profile
+    // when switching completion notices during this test.
+    let root = paint.root.join("exports");
+    std::fs::create_dir(&root).unwrap();
     let before = names_in(&root);
     sue_paint::hold_exports_to(&root, true);
     let mp4 = sue_platform::movie::mp4_available();
@@ -163,6 +183,9 @@ fn sue_paint_cancelling_an_export_leaves_no_file() {
         ),
         ("file.export.cels", "anim-cels", root.join("Cels.png")),
     ] {
+        // A working export always offers Cancel. Completion notices are optional.
+        let show = purpose == "anim-sequence";
+        export_notices(&mut paint, show);
         start_export(&mut paint, command, purpose, &path);
         frame(&mut paint);
         assert!(
@@ -174,9 +197,19 @@ fn sue_paint_cancelling_an_export_leaves_no_file() {
         paint.finish_exports();
         assert!(
             paint
+                .runtime
+                .shell
+                .message()
+                .is_some_and(|(message, error)| !error && message.contains("nothing was written")),
+            "{command}: {:?}",
+            paint.runtime.shell.message()
+        );
+        assert_eq!(
+            paint
                 .texts
                 .iter()
                 .any(|(text, _)| text.contains("nothing was written")),
+            show,
             "{command}: {:?}",
             paint.texts
         );
@@ -194,7 +227,13 @@ fn sue_paint_cancelling_an_export_leaves_no_file() {
         &root.join("Walk.png"),
     );
     paint.finish_exports();
-    assert!(names_in(&root).iter().any(|name| name.ends_with(".png")));
+    let pngs = names_in(&root)
+        .into_iter()
+        .filter(|name| name.starts_with("Walk-") && name.ends_with(".png"))
+        .collect::<Vec<_>>();
+    assert_eq!(pngs.len(), 30);
+    assert_eq!(pngs[0], "Walk-0001.png");
+    assert_eq!(pngs[29], "Walk-0030.png");
     assert!(
         !names_in(&root)
             .iter()

@@ -17,6 +17,7 @@ use super::Edit;
 
 mod camera3d;
 pub use camera3d::{camera_at, key_camera};
+pub(super) mod cel;
 pub mod figure;
 pub mod graph;
 pub mod pins;
@@ -318,7 +319,7 @@ fn animation_of(arena: &Arena, layer: EntityId) -> Animation {
 /// keyframe does in Clip Studio Paint.
 #[must_use]
 pub fn key(arena: &Arena, layer: EntityId, time: Time, values: &[(&str, f64)], ease: Ease) -> Edit {
-    let mut edit = put_keys(arena, layer, time, values, ease, tr!("add-keyframe"));
+    let mut edit = put_keys(arena, layer, time, values, |_| ease, tr!("add-keyframe"));
     if !arena.get_by_id(layer).is_ok_and(keyframes_on) {
         edit = edit.then(SetProperty::new(layer, KEYFRAMES, true));
     }
@@ -330,7 +331,7 @@ pub(crate) fn put_keys(
     layer: EntityId,
     time: Time,
     values: &[(&str, f64)],
-    ease: Ease,
+    ease: impl Fn(&Curve) -> Ease,
     label: String,
 ) -> Edit {
     let mut tracks = graph::Tracks::new(arena, layer);
@@ -338,10 +339,16 @@ pub(crate) fn put_keys(
     tracks.finish(arena, layer, label)
 }
 
-fn write_values(tracks: &mut graph::Tracks, time: Time, values: &[(&str, f64)], ease: Ease) {
+fn write_values(
+    tracks: &mut graph::Tracks,
+    time: Time,
+    values: &[(&str, f64)],
+    ease: impl Fn(&Curve) -> Ease,
+) {
     for &(channel, value) in values {
         tracks.update(channel, |data| {
-            data.put(time, value, ease);
+            let interpolation = ease(&data.curve);
+            data.put(time, value, interpolation);
             true
         });
     }
@@ -384,7 +391,7 @@ pub fn key_pose(arena: &Arena, layer: EntityId, time: Time, pose: &Pose, ease: E
                     .filter(|(name, _)| flight || *name != crate::three::TRAVEL),
             );
         }
-        write_values(&mut tracks, time, &values, ease);
+        write_values(&mut tracks, time, &values, |_| ease);
     }
     let mut edit = tracks.finish(arena, layer, label);
     if !keyframes_on(entity) {
@@ -467,15 +474,74 @@ pub(crate) fn delete_where(
 /// track; `None` when there is none at `from` or it would not move.
 #[must_use]
 pub fn move_key(arena: &Arena, layer: EntityId, from: Time, to: Time) -> Option<Edit> {
-    if from == to {
-        return None;
-    }
+    drag_keys(arena, layer, &[(from, to)], false)
+}
+
+/// Alt-drag copies only the exact keys under one diamond. Keep unrelated
+/// channels at the destination, manual curve handles and the clipboard.
+#[must_use]
+pub fn duplicate_key(arena: &Arena, layer: EntityId, from: Time, to: Time) -> Option<Edit> {
+    drag_keys(arena, layer, &[(from, to)], true)
+}
+
+/// Translate one layer's selected marks together. The caller orders the
+/// outermost key first in the direction of travel, so a shift by one
+/// frame can safely land on a selected neighbour's former position.
+pub(in crate::anim) fn drag_keys(
+    arena: &Arena,
+    layer: EntityId,
+    times: &[(Time, Time)],
+    duplicate: bool,
+) -> Option<Edit> {
     let mut tracks = graph::Tracks::new(arena, layer);
     let mut any = false;
     for name in tracks.names() {
-        any |= tracks.update(&name, |data| data.move_to(from, to, None));
+        any |= tracks.update(&name, |data| {
+            let mut changed = false;
+            for &(from, to) in times {
+                if from == to {
+                    continue;
+                }
+                changed |= if duplicate {
+                    copy_key(data, from, to)
+                } else {
+                    data.move_to(from, to, None)
+                };
+            }
+            changed
+        });
     }
-    any.then(|| tracks.finish(arena, layer, tr!("move-keyframe")))
+    any.then(|| {
+        let label = if duplicate {
+            tr!("duplicate-keyframe")
+        } else {
+            tr!("move-keyframe")
+        };
+        tracks.finish(arena, layer, label)
+    })
+}
+
+fn copy_key(data: &mut graph::Channel, from: Time, to: Time) -> bool {
+    let keys = data.curve.keys();
+    let Ok(index) = keys.binary_search_by_key(&from, |k| k.time) else {
+        return false;
+    };
+    let mut key = keys[index];
+    key.time = to;
+    let manual = data.manual.contains(&from);
+    if let Ok(other) = keys.binary_search_by_key(&to, |k| k.time)
+        && keys[other] == key
+        && data.manual.contains(&to) == manual
+    {
+        return false;
+    }
+    data.curve.insert(key);
+    if manual {
+        data.manual.insert(to);
+    } else {
+        data.manual.remove(&to);
+    }
+    true
 }
 
 /// The edit that takes every key of `layer` away (Delete all keyframes).

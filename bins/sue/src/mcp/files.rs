@@ -30,15 +30,17 @@ impl Drop for Private {
 pub(super) fn tool_spec() -> Tool {
     tool(
         "sue_file",
-        "List workspace inputs, open a private copy, drop an image into the current canvas or a .suebrush or .suepack for review with sue_ui, save a new .sue checkpoint, export a new .clip/.psd/.psb with a frame preview and conversion report, import_frames from files in playback order, export_frames as a .zip of full-resolution PNGs with camera motion (up to 4096 frames, playback range by default), export_sheet or import_sheet (.csv or .xdts), or answer/cancel the pending file picker. CSV frame numbers start at 1. XDTS cel timing and key or breakdown marks use zero-based frame numbers. Review omitted_marks on XDTS export. Import replaces each listed animation folder in full, using existing drawings. Empty entries hold, x clears. Use single filenames. Native Save works in private storage. Use this tool to publish a copy before disconnecting.",
+        "List workspace inputs, open a private copy, drop an image into the current canvas or a .suebrush or .suepack for review with sue_ui, save a new .sue checkpoint, export a new .clip/.psd/.psb with a frame preview and conversion report, import_frames from files in playback order, export_frames as a .zip of full-resolution PNGs with camera motion and output framing (up to 4096 frames, playback range by default), export_sheet or import_sheet (.csv or .xdts), or answer/cancel the pending file picker. CSV frame numbers start at 1. XDTS cel timing and key or breakdown marks use zero-based frame numbers. Review omitted_marks on XDTS export. Import replaces each listed animation folder in full, using existing drawings. Empty entries hold, x clears. Use single filenames. Native Save works in private storage. Use this tool to publish a copy before disconnecting.",
         json!({
             "action":{"enum":["list","open","drop","save","export","import_frames","export_frames","export_sheet","import_sheet","answer","cancel"]},"name":{"type":"string"},
             "x":{"type":"number"},"y":{"type":"number"},
             "frame":{"type":"integer","minimum":0,"description":"Zero-based preview frame on export or first frame on export_frames. Defaults to the playback range start."},
             "last_frame":{"type":"integer","minimum":0,"description":"Inclusive zero-based end of export_frames. Defaults to the playback range end."},
             "paper":{"type":"boolean","description":"Include paper on export_frames. Defaults to true."},
+            "crop":{"type":"boolean","description":"Use the animation output rectangle on export_frames. Defaults to true. Use false to retain overflow."},
+            "camera":{"type":"boolean","description":"Render 2D camera motion on export_frames. Defaults to true."},
+            "fps":{"type":"integer","minimum":1,"maximum":240,"description":"Export frames at 1 to 240 fps or omit to preserve the source rate. Limit 4096 images. With import_frames supply 1 to 120 fps for a new timeline. Defaults to 12 on import."},
             "files":{"type":"array","items":{"type":"string"},"minItems":1,"maxItems":4096,"description":"Workspace filenames for import_frames. Use name as the animation folder name."},
-            "fps":{"type":"integer","minimum":1,"maximum":120,"description":"New timeline only. Defaults to 12."},
             "hold_identical":{"type":"boolean","description":"Retain one drawing per consecutive run of identical frames."}
         }),
         &["action"],

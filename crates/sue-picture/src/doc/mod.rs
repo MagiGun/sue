@@ -56,11 +56,11 @@ pub use order::{key_below, keys_above, landing, move_block, reorder};
 pub use palette::{
     PALETTE_COLOR, PALETTE_COLORS, named_palette_color, palette_color, set_palette_color,
 };
-pub(crate) use picked::duplicate_block;
 pub use picked::{
     check_world_selection, delete_layers, duplicate_layers, folder_insert, move_layers, outermost,
     rasterize_any, rasterizes, set_layers, with_members,
 };
+pub(crate) use picked::{duplicate_block, duplicate_block_with};
 
 use sue_core::txn::{Batch, RasterEdit, RasterPatch, Relate, SetProperty, SpawnEntity};
 use sue_core::{

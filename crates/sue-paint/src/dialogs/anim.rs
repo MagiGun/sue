@@ -10,6 +10,7 @@ use super::{Outcome, ok_cancel};
 use crate::doc;
 use crate::studio::SuePaint;
 
+mod camera;
 mod goto;
 
 /// Onion Skin Settings, as Clip Studio Paint lays them out: how many cels
@@ -157,6 +158,8 @@ use sue_wm::ui::{self as wm_ui, TextRole};
 pub(crate) enum AnimDialog {
     /// Move the playhead without changing the timeline.
     GoToFrame(goto::Form),
+    /// The name and output frame of a new 2D camera folder.
+    Camera(camera::Form),
     /// New Timeline, or Change Settings of the one shown.
     Timeline(TimelineForm),
     /// File, Export Animation, Movie.
@@ -195,6 +198,7 @@ impl AnimDialog {
     pub(super) fn title(&self) -> String {
         match self {
             Self::GoToFrame(_) => tr!("go-to-frame"),
+            Self::Camera(_) => tr!("camera-folder-2d"),
             Self::Timeline(form) if form.new => tr!("new-timeline-2"),
             Self::Timeline(_) => tr!("change-settings"),
             Self::Movie(_) => tr!("movie-export-settings"),
@@ -224,9 +228,10 @@ impl AnimDialog {
         let row = wm_ui::Density::Regular.row();
         let rows: f32 = match self {
             Self::GoToFrame(_) => return egui::Vec2::new(row * 11., row * 6.),
+            Self::Camera(_) => 5.5,
             Self::Timeline(_) => 11.5,
             Self::Movie(_) => 10.5,
-            Self::Sequence(_) => 14.0,
+            Self::Sequence(_) => 16.0,
             Self::Animated(_) => 9.0,
             Self::Cels(_) => return egui::Vec2::new(row * 19.0, row * 11.0),
             Self::AudioClip(_) => 14.0,
@@ -244,6 +249,7 @@ impl AnimDialog {
     pub(super) fn ui(&mut self, ui: &mut Ui, theme: &Theme, arena: &sue_core::Arena) -> Outcome {
         match self {
             Self::GoToFrame(form) => form.ui(ui, theme),
+            Self::Camera(form) => form.ui(ui, theme),
             Self::Timeline(form) => timeline_form_ui(ui, form, theme),
             Self::Movie(form) => movie_ui(ui, form, theme),
             Self::Sequence(form) => sequence_ui(ui, form, theme),
@@ -280,6 +286,7 @@ impl SuePaint {
     pub(super) fn anim_dialog_ok(&mut self, cx: &mut AppletContext<'_>, dialog: AnimDialog) {
         match dialog {
             AnimDialog::GoToFrame(form) => form.apply(self, &cx.world.arena),
+            AnimDialog::Camera(form) => form.apply(self, cx),
             AnimDialog::Timeline(form) => self.timeline_form_ok(cx, &form),
             AnimDialog::Movie(form) => self.ask_movie_file(cx, form),
             AnimDialog::Sequence(form) => self.ask_sequence_file(cx, form),
@@ -593,7 +600,7 @@ fn movie_ui(ui: &mut Ui, form: &mut MovieForm, theme: &Theme) -> Outcome {
     outcome
 }
 
-/// The image sequence settings: file names, format, size and range.
+/// The image sequence settings: file names, format, size, rate and range.
 fn sequence_ui(ui: &mut Ui, form: &mut SequenceForm, theme: &Theme) -> Outcome {
     let mut outcome = Outcome::Open;
     let formats = picture_formats();
@@ -655,6 +662,27 @@ fn sequence_ui(ui: &mut Ui, form: &mut SequenceForm, theme: &Theme) -> Outcome {
                 theme,
             );
         });
+        grid.row(&tr!("form-frame-rate"), |ui| {
+            // Focusing and leaving a 29.97 field must keep the exact rate.
+            let mut fps = (form.output_fps() * 1000.0).round() / 1000.0;
+            let decimals = if fps.fract() == 0.0 { 0 } else { 3 };
+            let changed = wm_ui::number_field("anim-sequence-fps", &mut fps)
+                .range(1.0..=240.0)
+                .decimals(decimals)
+                .suffix(&tr!("fps"))
+                .label(&tr!("form-frame-rate"))
+                .show(ui, theme)
+                .changed();
+            let mut timeline = form.fps.is_none() && !changed;
+            tick(
+                ui,
+                "anim-sequence-timeline-rate",
+                &tr!("sequence-match-timeline"),
+                &mut timeline,
+                theme,
+            );
+            form.fps = (!timeline).then(|| fps.round().clamp(1.0, 240.0) as u32);
+        });
         grid.row("", |ui| {
             tick(
                 ui,
@@ -669,14 +697,27 @@ fn sequence_ui(ui: &mut Ui, form: &mut SequenceForm, theme: &Theme) -> Outcome {
     if !form.paper && matches!(form.extension(), "jpg" | "jpeg" | "ppm") {
         help(ui, &tr!("sequence-no-alpha"), theme);
     }
-    let valid = form.valid_prefix();
-    let note = if valid {
-        tr!(
-            "first-file-will-be",
-            name = form.file_name(&tr!("animation"), form.first_number, form.extension())
-        )
-    } else {
-        tr!("sequence-invalid-prefix")
+    let count = form.range.frames(form.length, form.played).len() as u32;
+    let order = form.indices(count, form.source_rate);
+    let valid = form.valid_prefix() && order.is_ok();
+    let note = match order {
+        Err(error) => error,
+        Ok(_) if !valid => tr!("sequence-invalid-prefix"),
+        Ok(order) => {
+            help(
+                ui,
+                &tr!(
+                    "sequence-output-count",
+                    count = order.len(),
+                    seconds = sue_lang::number(order.len() as f64 / form.output_fps(), 3)
+                ),
+                theme,
+            );
+            tr!(
+                "first-file-will-be",
+                name = form.file_name(&tr!("animation"), form.first_number, form.extension())
+            )
+        }
     };
     help(ui, &note, theme);
     ok_cancel(ui, &mut outcome);

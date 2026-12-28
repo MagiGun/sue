@@ -12,7 +12,8 @@
 
 use sue_core::txn::{SetExtension, SetProperty, SpawnEntity};
 use sue_core::{
-    Arena, Entity, EntityId, Rate, Relation, ReversibleTransaction, Time, TxnError, Value,
+    Arena, Entity, EntityId, PixelFormat, RasterTile2D, Rate, Relation, ReversibleTransaction,
+    Time, TxnError, Value,
 };
 use sue_model::{Clip, Sequence, Track};
 
@@ -576,6 +577,35 @@ pub struct OutputFrame {
     pub title_safe: bool,
     /// The overflow frame, if any.
     pub overflow: Option<Overflow>,
+}
+
+/// Select an animation output rectangle from a rendered RGBA frame.
+/// The GUI and automation use identical transparent padding outside the canvas.
+#[must_use]
+pub fn cropped(tile: &RasterTile2D, [x, y, width, height]: [i64; 4]) -> Option<RasterTile2D> {
+    if tile.format() != PixelFormat::Rgba8 {
+        return None;
+    }
+    let (w, h) = (u32::try_from(width).ok()?, u32::try_from(height).ok()?);
+    if x == 0 && y == 0 && (w, h) == (tile.width(), tile.height()) {
+        return Some(tile.clone());
+    }
+    let pixels = tile.bytes()?;
+    let (tw, th) = (i64::from(tile.width()), i64::from(tile.height()));
+    let mut tile = RasterTile2D::new(w, h, PixelFormat::Rgba8).ok()?;
+    // Intersect once and copy whole scanlines. A large overflow frame
+    // otherwise costs a bounds test and a tiny copy per output pixel.
+    let (left, right) = (x.max(0), x.saturating_add(width).min(tw));
+    if left < right {
+        let out = tile.bytes_mut()?;
+        let bytes = ((right - left) * 4) as usize;
+        for sy in y.max(0)..y.saturating_add(height).min(th) {
+            let from = ((sy * tw + left) * 4) as usize;
+            let to = (((sy - y) * width + (left - x)) * 4) as usize;
+            out[to..to + bytes].copy_from_slice(&pixels[from..from + bytes]);
+        }
+    }
+    Some(tile)
 }
 
 impl OutputFrame {

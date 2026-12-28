@@ -1791,26 +1791,9 @@ pub fn drop_layer_at(
 /// and, for an animation folder, its timeline track.
 #[must_use]
 pub fn delete_folder(arena: &Arena, picture: EntityId, folder: EntityId) -> Edit {
-    let mut edit = crate::doc::delete_folder(arena, picture, folder);
-    if let Some(sequence) = timeline(arena, picture) {
-        // Every track standing for the folder or a layer in it goes too
-        // (a cel track, a camera track, a layer track).
-        let mut gone = crate::doc::members(arena, picture, folder);
-        gone.push(folder);
-        let mut out = sequence.clone();
-        out.tracks.retain(|track| {
-            let stands_for = setup::track_layer(track).or_else(|| {
-                (track.kind == CELS || track.kind == setup::CAMERA)
-                    .then(|| track_folder(track))
-                    .flatten()
-            });
-            stands_for.is_none_or(|id| !gone.contains(&id))
-        });
-        if out != *sequence {
-            edit = edit.then(SetExtension::set(picture, out));
-        }
-    }
-    edit
+    let edit = crate::doc::delete_folder(arena, picture, folder);
+    let gone = crate::doc::with_members(arena, picture, &[folder]);
+    cels::without_layers(arena, picture, &gone, edit).0
 }
 
 /// The edit that puts the cels of an older project's animation folders

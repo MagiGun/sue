@@ -266,40 +266,34 @@ impl SuePaint {
         };
         let ids = self.picked_layers(&cx.world.arena);
         let arena = &cx.world.arena;
-        let edit = match ids[..] {
+        let gone = doc::with_members(arena, picture, &ids);
+        let (edit, replacement) = match ids[..] {
             [] => return,
             [folder] if doc::is_folder(arena, folder) => {
-                Ok(crate::anim::delete_folder(arena, picture, folder))
+                (crate::anim::delete_folder(arena, picture, folder), None)
             }
-            _ => doc::delete_layers(arena, picture, &ids).map(|edit| {
-                match timeline_without(arena, picture, &doc::with_members(arena, picture, &ids)) {
-                    Some(sequence) => {
-                        edit.then(sue_core::txn::SetExtension::set(picture, sequence))
-                    }
-                    None => edit,
-                }
-            }),
+            _ => match doc::delete_layers(arena, picture, &ids) {
+                Ok(edit) => crate::anim::cels::without_layers(arena, picture, &gone, edit),
+                Err(error) => return cx.fail(error),
+            },
         };
         let stack = doc::layers(arena, picture);
-        let gone = doc::with_members(arena, picture, &ids);
-        // What is current after: the layer under the lowest one deleted.
+        // Fall back to the layer under the lowest one deleted.
         let next = stack
             .iter()
             .position(|info| gone.contains(&info.id))
             .and_then(|lowest| stack[..lowest].last())
             .or_else(|| stack.iter().find(|info| !gone.contains(&info.id)))
             .map(|info| info.id);
-        match edit {
-            Ok(edit) => {
-                if Self::apply(cx, edit)
-                    && let Some(doc) = self.doc_mut()
-                {
-                    doc.layer = next;
-                    doc.picked.clear();
-                    doc.mask_edit = false;
-                }
+        if Self::apply(cx, edit)
+            && let Some(doc) = self.doc_mut()
+        {
+            doc.layer = replacement.or(next);
+            doc.picked.clear();
+            doc.mask_edit = false;
+            if replacement.is_some() {
+                self.clean.insert(picture, u64::MAX);
             }
-            Err(error) => cx.fail(error),
         }
     }
 }
@@ -317,24 +311,4 @@ impl SuePaint {
             Self::apply(cx, edit);
         }
     }
-}
-
-/// `picture`'s timeline without the tracks that stand for any layer of
-/// `gone` (a cel, camera or layer track), or `None` when none does.
-fn timeline_without(
-    arena: &sue_core::Arena,
-    picture: EntityId,
-    gone: &[EntityId],
-) -> Option<sue_model::Sequence> {
-    let sequence = crate::anim::timeline(arena, picture)?;
-    let mut out = sequence.clone();
-    out.tracks.retain(|track| {
-        let stands_for = crate::anim::setup::track_layer(track).or_else(|| {
-            (track.kind == crate::anim::CELS || track.kind == crate::anim::setup::CAMERA)
-                .then(|| crate::anim::track_folder(track))
-                .flatten()
-        });
-        stands_for.is_none_or(|id| !gone.contains(&id))
-    });
-    (out != *sequence).then_some(out)
 }

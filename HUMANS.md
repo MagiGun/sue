@@ -2592,3 +2592,21 @@ When a blank exposure selects the whole animation folder, step to the
 drawing you want to work on before merging. Merge Selected Layers can
 still turn one unlocked drawing folder into a single cel. The rest of
 the drawings and their timing stay available. Undo restores the group.
+
+### Reusing drawings and checking a camera move
+
+Choose Animation > New Animation Layer > 2D Camera Folder. Give it a
+name and the dimensions of the shot. Move your drawings inside.
+Check the camera frame and switch between the guides and the rendered
+view. Try changing the output size while keeping room around the shot.
+
+For a repeated movement, Alt-drag a range of exposures. The copies
+share the drawings. Change the ink on one and check the other. To
+duplicate keys from several tracks, Shift-select individual diamonds
+and Alt-drag them together. Pick the interpolation before placing a
+new key. Undo returns the copied selection in one step.
+
+Use Animation > Playback Settings > Render Before Starting Playback
+when a shot stutters. You can stop during preparation. For delivery,
+set a different frame rate in Image Sequence. A two-second shot drawn
+at 12 fps exports as 60 images at 30 fps. It still lasts two seconds.

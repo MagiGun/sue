@@ -1273,6 +1273,7 @@ fn pa_0357_a_camera_folder_holds_the_animation_and_keys_by_dragging() {
     );
     paint.command("anim.layer.camera");
     paint.settle(2);
+    paint.click_text("OK");
     let camera = named(&paint, "Camera 1");
     let folder = animation_folder(&paint);
     // The Layer palette: Folder 1 dropped onto Camera 1.
