@@ -35,7 +35,7 @@ impl Model {
     pub(super) fn draw(
         arena: &Arena,
         layer: &Entity,
-        figure: Option<&crate::anim::motion::figure::Sample>,
+        frame: Option<&crate::composite::FrameView>,
         at: &Placement,
         camera: &View3D,
         size: [u32; 2],
@@ -44,7 +44,12 @@ impl Model {
         cull: bool,
     ) -> Option<Self> {
         let model = arena.get_by_id(three::model_of(arena, layer.id())?).ok()?;
+        let figure = frame.and_then(|f| f.figure(layer.id()));
         let own = View3D::of(layer);
+        // The scene owns the lens. Each model keeps its own light and fog.
+        let own = frame
+            .and_then(|f| f.view_3d(layer.id()))
+            .map_or(own, |view| crate::anim::motion::light::apply(view, own));
         let view = View3D {
             yaw: camera.yaw,
             pitch: camera.pitch,

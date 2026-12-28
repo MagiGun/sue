@@ -102,6 +102,8 @@ struct Source<'a> {
     size: [u32; 2],
     camera: bool,
     world: Option<EntityId>,
+    /// Presence and edit permission are constant across this graph draw.
+    lighting: Option<bool>,
     locked: bool,
     channel: usize,
     joint: Option<joints::Joint<'a>>,
@@ -138,6 +140,7 @@ impl<'a> Source<'a> {
                 .unwrap_or([0, 0]),
             camera: camera::is_camera(arena, layer),
             world,
+            lighting: motion::light::keyed(entity).then(|| motion::light::editable(arena, layer)),
             locked: joints::locked(arena, sequence, picture, entity, joint),
             channel,
             joint,
@@ -175,16 +178,41 @@ impl<'a> Source<'a> {
                 x, y, z, yaw, pitch, roll, scale, u, v, zoom, angle, cx, cy, opacity,
             ]
         };
+        // Append to the original fourteen axes only after lighting has
+        // been keyed. The World camera keeps its own travel axis instead.
+        const fn lit(base: &[&'static str]) -> [&'static str; 20] {
+            let mut names = [""; 20];
+            let mut i = 0;
+            while i < names.len() {
+                names[i] = if i < 14 {
+                    base[i]
+                } else {
+                    motion::light::CHANNELS[i - 14]
+                };
+                i += 1;
+            }
+            names
+        }
+        const LIT_MODEL: [&str; 20] = lit(&LAYER_3D);
+        const LIT_MEMBER: [&str; 20] = lit(&MEMBER);
         if let Some(joint) = &self.joint {
             &joint.names
         } else if self.camera {
             &camera::VALUES
         } else if self.world.is_some() {
-            &MEMBER
+            if self.lighting.is_some() {
+                &LIT_MEMBER
+            } else {
+                &MEMBER
+            }
         } else if three::world::is_camera(self.entity) {
             &LAYER_3D
         } else if self.entity.class() == three::CLASS {
-            &LAYER_3D[..14]
+            if self.lighting.is_some() {
+                &LIT_MODEL
+            } else {
+                &LAYER_3D[..14]
+            }
         } else {
             &motion::VALUES
         }
@@ -210,7 +238,9 @@ impl<'a> Source<'a> {
     }
 
     fn read_only(self) -> bool {
-        self.locked || self.joint.is_some_and(|joint| joint.fixed(self.channel))
+        self.locked
+            || self.joint.is_some_and(|joint| joint.fixed(self.channel))
+            || (self.lighting == Some(false) && motion::light::CHANNELS.contains(&self.name()))
     }
 
     fn curve(self) -> Option<&'a Curve> {
@@ -228,6 +258,10 @@ impl<'a> Source<'a> {
             | motion::OPACITY
             | camera::OPACITY
             | three::MANGA
+            | three::INTENSITY
+            | three::AMBIENT
+            | three::FOG
+            | three::FOG_HEIGHT
             | three::OBJECT_SCALE => 100.0,
             camera::ANGLE => 1.0_f64.to_degrees(),
             _ => 1.0,
@@ -244,11 +278,17 @@ impl<'a> Source<'a> {
             | motion::OPACITY
             | camera::OPACITY
             | three::MANGA
+            | three::INTENSITY
+            | three::AMBIENT
+            | three::FOG
+            | three::FOG_HEIGHT
             | three::OBJECT_SCALE => "%",
             camera::ANGLE
             | motion::ROTATION
             | three::YAW
             | three::PITCH
+            | three::LIGHT
+            | three::LIGHT_HEIGHT
             | three::FOV
             | three::OBJECT_YAW
             | three::OBJECT_PITCH
@@ -268,8 +308,14 @@ impl<'a> Source<'a> {
             return joint.bound(self.channel, value);
         }
         match self.name() {
-            motion::OPACITY | camera::OPACITY | three::MANGA => value.clamp(0.0, 1.0),
-            three::PITCH => value.clamp(-89.0, 89.0),
+            motion::OPACITY
+            | camera::OPACITY
+            | three::MANGA
+            | three::AMBIENT
+            | three::FOG
+            | three::FOG_HEIGHT => value.clamp(0.0, 1.0),
+            three::PITCH | three::LIGHT_HEIGHT => value.clamp(-89.0, 89.0),
+            three::INTENSITY => value.clamp(0.0, 2.0),
             three::DISTANCE => value.max(0.5),
             three::FOV => value.clamp(5.0, 150.0),
             three::OBJECT_SCALE => value.clamp(
@@ -327,6 +373,12 @@ impl<'a> Source<'a> {
             three::FOV => f64::from(view().fov),
             three::MANGA => f64::from(view().manga),
             three::TRAVEL => f64::from(view().travel),
+            three::LIGHT => f64::from(view().light),
+            three::LIGHT_HEIGHT => f64::from(view().light_height),
+            three::INTENSITY => f64::from(view().intensity),
+            three::AMBIENT => f64::from(view().ambient),
+            three::FOG => f64::from(view().fog),
+            three::FOG_HEIGHT => f64::from(view().fog_height),
             motion::CENTER_X => f64::from(self.size[0]) / 2.0,
             motion::CENTER_Y => f64::from(self.size[1]) / 2.0,
             motion::SCALE => 1.0,

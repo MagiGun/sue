@@ -4820,6 +4820,19 @@ rotation count. The release path and the preview check compatibility
 before changing the selected model. Short builds gain torso and limb
 width below six heads, with the same adjustment on joint endpoints.
 
+### Animated model lighting
+
+The six lighting channels use project time, including for World members
+and actors sampled on a slower clock. The model owns its lighting. The
+World camera overrides the member lens. Evaluate both at their intended
+times before comparing render keys. A held pose can still change shading.
+
+Use `anim::motion::light` to capture the sampled values in one edit.
+For a simultaneous camera and light gesture on a standalone model, use
+`key_with_camera`. Two independent edits built from the same starting
+animation could overwrite each other's channels. An existing key keeps
+its outgoing interpolation and handles on replacement.
+
 ### Animating a 3D view
 
 The existing Animation component stores seven 3D camera channels on

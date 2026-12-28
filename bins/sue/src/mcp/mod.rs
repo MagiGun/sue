@@ -8,6 +8,7 @@ mod document;
 mod files;
 mod ink;
 mod layers;
+mod light;
 mod limb;
 mod motion;
 mod paths;
@@ -91,6 +92,7 @@ fn registry() -> Vec<Tool> {
         timing::tool_spec(),
         playback::tool_spec(),
         motion::tool_spec(),
+        light::tool_spec(),
         avatar::tool_spec(),
         swatches::tool_spec(),
         timeline_effects::tool_spec(),
@@ -350,6 +352,8 @@ impl Session {
                 ))
             || (name == "sue_swatches"
                 && !matches!(args["action"].as_str(), Some("list" | "inspect" | "looks")))
+            || (name == "sue_light"
+                && !matches!(args["action"].as_str(), Some("list" | "inspect")))
             || (name == "sue_vector" && args["action"] != "inspect")
             || (matches!(
                 name,

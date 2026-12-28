@@ -422,17 +422,32 @@ impl SuePaint {
             .filter(|_| arena.get_by_id(layer).is_ok_and(motion::keyframes_on))
     }
 
-    /// The lens shared by the controls, joint projection and live previews.
-    /// During a keyed drag the new camera exists only in the draft.
+    /// Lighting belongs to a selected model even in the World camera view.
+    pub(crate) fn light_target(&self, arena: &Arena) -> Option<EntityId> {
+        let layer = self.layer()?;
+        let id = if crate::three::world::is_world(arena, layer) {
+            self.extras
+                .world
+                .selected
+                .filter(|&id| crate::three::world::owner(arena, id) == Some(layer))?
+        } else {
+            layer
+        };
+        crate::three::model_of(arena, id).map(|_| id)
+    }
+
+    /// The lens and light shared by the controls, projection and live previews.
+    /// During a keyed drag the new view exists only in the draft.
     pub(crate) fn view3d_now(&self, arena: &Arena, layer: EntityId) -> Option<View3D> {
         if let Some(draft) = &self.three_draft
             && draft.layer == layer
+            && draft.lighting_current(self, arena)
             && let Some((_, view)) = draft.camera
         {
             return Some(view);
         }
         self.timeline_time_3d(arena)
-            .and_then(|time| motion::camera_at(arena, layer, time))
+            .and_then(|time| motion::light::view_at(arena, layer, time))
             .or_else(|| arena.get_by_id(layer).ok().map(View3D::of))
     }
 
@@ -440,6 +455,9 @@ impl SuePaint {
     /// the layer's pixels or compositing a second, older camera over it.
     pub(crate) fn preview_camera_3d(&self, arena: &Arena) -> Option<(EntityId, View3D)> {
         let draft = self.three_draft.as_ref()?;
+        if !draft.lighting_current(self, arena) {
+            return None;
+        }
         let (_, view) = draft.camera?;
         let tile = doc::raster(arena, draft.layer)?;
         Some((
@@ -684,11 +702,9 @@ impl SuePaint {
                 .filter(|(id, _, _)| *id == layer)
                 .map(|(_, _, before)| before),
         };
-        let camera = self.camera_time_3d(arena, layer).and_then(|time| {
-            let view = motion::camera_at(arena, layer, time)
-                .or_else(|| arena.get_by_id(layer).ok().map(View3D::of))?;
-            Some((time, view))
-        });
+        let camera = self
+            .camera_time_3d(arena, layer)
+            .and_then(|time| Some((time, motion::light::view_at(arena, layer, time)?)));
         let pixels = doc::raster(arena, layer)
             .filter(|_| camera.is_none() && !crate::three::world::is_world(arena, layer))
             .and_then(|raster| raster.bytes())
@@ -700,6 +716,10 @@ impl SuePaint {
             layer,
             model,
             camera,
+            light_revision: camera.and_then(|_| {
+                let entity = arena.get_by_id(layer).ok()?;
+                motion::light::active(entity).then(|| entity.revision())
+            }),
             layer_props: snapshot(arena, layer, &view_keys()),
             model_props: model
                 .map(|model| snapshot(arena, model, &MODEL_KEYS))
@@ -847,6 +867,12 @@ impl SuePaint {
             return;
         };
         let arena = &cx.world.arena;
+        if !draft.lighting_current(self, arena) {
+            if draft.shown == shown_now(arena, layer, draft.model) {
+                self.restore_draft(cx, &draft, before);
+            }
+            return;
+        }
         let Some(raster) = doc::raster(arena, layer) else {
             return;
         };
@@ -866,10 +892,19 @@ impl SuePaint {
                 .filter_map(|((key, now), _)| now.map(|now| (key, now)))
                 .collect::<Vec<_>>()
         };
-        // A timed preview leaves the stored view alone. Keep any edits
-        // to the light or drawing style, with the original static lens.
+        // Never bake an interpolated lens or light into the stored view
+        // when the artist edits the drawing style or shadow switches.
+        let keyed_light = draft.light_revision.is_some();
+        let light = draft
+            .camera
+            .filter(|(_, shown)| keyed_light && motion::light::apply(*shown, base) != base);
         let (view, layer_changed) = if let Some((_, shown)) = draft.camera {
             let still = Match::Camera.apply(view, shown);
+            let still = if keyed_light {
+                motion::light::apply(view, still)
+            } else {
+                still
+            };
             let edits = view
                 .values()
                 .into_iter()
@@ -902,7 +937,9 @@ impl SuePaint {
         };
         // Back as it was.
         self.restore_draft(cx, &draft, before);
-        if (redraw && !live_world && drawn.is_none()) || (!redraw && camera.is_none()) {
+        if (redraw && !live_world && drawn.is_none())
+            || (!redraw && camera.is_none() && light.is_none())
+        {
             return;
         }
         let shaped = model_changed.iter().any(|(key, _)| BODY_KEYS.contains(key));
@@ -911,6 +948,8 @@ impl SuePaint {
             tr!("body-shape")
         } else if looks {
             tr!("model-look")
+        } else if light.is_some() {
+            tr!("light-key-add")
         } else if model_changed.is_empty() {
             tr!("move-camera")
         } else {
@@ -928,7 +967,20 @@ impl SuePaint {
         if let Some(drawn) = drawn {
             edit = edit.then(ReplaceComponent::new(layer, drawn, &label));
         }
-        if let Some((time, view)) = camera {
+        if let Some((time, view)) = light {
+            let step = motion::light::key_with_camera(
+                &cx.world.arena,
+                layer,
+                time,
+                &view,
+                motion::Ease::Smooth,
+                camera.map(|_| self.extras.world.shots.for_camera(layer)),
+            );
+            match step {
+                Ok(step) => edit = edit.then(step),
+                Err(error) => return cx.fail(error),
+            }
+        } else if let Some((time, view)) = camera {
             edit = edit.then(motion::key_camera(
                 &cx.world.arena,
                 layer,
@@ -1463,8 +1515,10 @@ impl SuePaint {
 pub(crate) struct Draft3d {
     layer: EntityId,
     model: Option<EntityId>,
-    /// Playhead and live view when the layer's camera is animated.
+    /// Playhead and live view for a timed gesture.
     camera: Option<(Time, View3D)>,
+    /// A timed lighting drag never mutates the source model layer.
+    light_revision: Option<u64>,
     layer_props: Vec<(&'static str, Option<Value>)>,
     model_props: Vec<(&'static str, Option<Value>)>,
     /// Only present for a replacement draft or a caller without an
@@ -1473,6 +1527,18 @@ pub(crate) struct Draft3d {
     /// The properties as the drag last showed them, to tell a draft whose
     /// drag never ended from one still going.
     shown: Shown,
+}
+
+impl Draft3d {
+    fn lighting_current(&self, paint: &SuePaint, arena: &Arena) -> bool {
+        self.light_revision.is_none_or(|revision| {
+            self.camera.map(|(time, _)| time) == paint.camera_time_3d(arena, self.layer)
+                && paint.light_target(arena) == Some(self.layer)
+                && arena
+                    .get_by_id(self.layer)
+                    .is_ok_and(|layer| layer.revision() == revision)
+        })
+    }
 }
 
 /// A 3D layer's view properties and its model's, as [`snapshot`] reads

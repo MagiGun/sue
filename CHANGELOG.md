@@ -13,6 +13,7 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Animate model lighting and fog at the project frame rate, including on held poses in World Space. Edit curves on the timeline or use `sue_light`.
 - Play Every Frame (Silent) slows the preview to show every drawing. Half and quarter resolution previews fit longer shots in memory. Use `sue_playback` to inspect and change these settings locally.
 - Choose Plume, Single Turn, Nocturne or Daybreak in Settings > Appearance > Icons. Small sizes use artwork drawn for the toolbar. Plume is the default.
 - Set a drawing grid and movement rate for part of an actor's row. Use 12 fps holds and 60 fps action in one shot. Agents can preview timing and batch layer keys with `sue_timing` and `sue_motion`.

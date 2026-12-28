@@ -91,7 +91,7 @@ impl LinesTonesDialog {
         let raster = doc::raster(arena, layer)?;
         let size = [raster.width(), raster.height()];
         let mut view = time
-            .and_then(|time| crate::anim::motion::camera_at(arena, layer, time))
+            .and_then(|time| crate::anim::motion::light::view_at(arena, layer, time))
             .unwrap_or(View3D::of(arena.get_by_id(layer).ok()?));
         let actor =
             time.and_then(|time| crate::anim::motion::figure::displayed(arena, layer, time));

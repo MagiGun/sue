@@ -2,15 +2,17 @@ use super::*;
 use sue_core::ReversibleTransaction;
 
 fn source(arena: &Arena, layer: EntityId) -> Source<'_> {
+    let entity = arena.get_by_id(layer).unwrap();
     Source {
         arena,
-        entity: arena.get_by_id(layer).unwrap(),
+        entity,
         rate: Rate::new(12, 1),
         length: 24,
         frame: 3,
         size: [64, 64],
         camera: false,
         world: three::world::owner(arena, layer),
+        lighting: motion::light::keyed(entity).then(|| motion::light::editable(arena, layer)),
         locked: false,
         channel: 0,
         joint: None,
@@ -112,6 +114,61 @@ fn graph_camera_values_use_degrees_model_units_and_percent_alongside_2d_keys() {
         .channels(),
         &camera::VALUES
     );
+}
+
+#[test]
+fn light_axes_appear_only_after_keying_and_keep_their_limits_in_world_space() {
+    let mut arena = Arena::new();
+    let (mut create, picture) = doc::create(&doc::NewPicture {
+        width: 32,
+        height: 32,
+        ..Default::default()
+    })
+    .unwrap();
+    create.apply(&mut arena).unwrap();
+    let (mut create, camera) = three::world::create(&arena, picture, None).unwrap();
+    create.apply(&mut arena).unwrap();
+    let (mut create, model) = three::world::add_object(&arena, picture, camera, 0).unwrap();
+    create.apply(&mut arena).unwrap();
+    anim::new_timeline(&arena, picture, 12, 24)
+        .apply(&mut arena)
+        .unwrap();
+    let time = source(&arena, model).time(3);
+    let still = three::View3D::of(arena.get_by_id(model).unwrap());
+    assert!(!source(&arena, model).channels().contains(&three::FOG));
+    motion::light::key(&arena, model, Time::ZERO, &still, motion::Ease::Linear)
+        .unwrap()
+        .apply(&mut arena)
+        .unwrap();
+    assert!(!source(&arena, camera).channels().contains(&three::FOG));
+    for (axis, value, unit) in [
+        (three::LIGHT, 80., "°"),
+        (three::LIGHT_HEIGHT, 130., "°"),
+        (three::INTENSITY, 250., "%"),
+        (three::AMBIENT, 50., "%"),
+        (three::FOG, 75., "%"),
+        (three::FOG_HEIGHT, -20., "%"),
+    ] {
+        let field = channel(&arena, model, axis);
+        assert_eq!(field.suffix(), unit);
+        let mut action = Action::default();
+        field.add([3., value], &mut action).unwrap();
+        action.edit.unwrap().apply(&mut arena).unwrap();
+    }
+    let actual = motion::light::view_at(&arena, model, time).unwrap();
+    assert_eq!(
+        actual,
+        three::View3D {
+            light: 80.,
+            light_height: 89.,
+            intensity: 2.,
+            ambient: 0.5,
+            fog: 0.75,
+            fog_height: 0.,
+            ..still
+        }
+    );
+    assert!(motion::camera_at(&arena, model, time).is_none());
 }
 
 #[test]

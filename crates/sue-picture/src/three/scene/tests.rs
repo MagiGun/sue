@@ -39,6 +39,67 @@ fn copy(arena: &mut Arena, picture: EntityId, layer: EntityId) -> EntityId {
 }
 
 #[test]
+fn match_light_uses_the_shown_source_without_baking_either_lens() {
+    let cube = Entity::empty("Cube", sue_model::class::MODEL).with_ext(three::shape(0));
+    let (mut arena, picture, source) = scene(cube);
+    let animated = copy(&mut arena, picture, source);
+    let fixed = copy(&mut arena, picture, source);
+    let (mut add, camera) = three::world::create(&arena, picture, None).unwrap();
+    add.apply(&mut arena).unwrap();
+    let camera_view = View3D::of(arena.get_by_id(camera).unwrap());
+    crate::anim::new_timeline(&arena, picture, 60, 24)
+        .apply(&mut arena)
+        .unwrap();
+    let still = View3D::of(arena.get_by_id(source).unwrap());
+    let time = Time::from_frames(4, sue_core::Rate::FPS_60);
+    let end = Time::from_frames(8, sue_core::Rate::FPS_60);
+    let sun = View3D {
+        light: 95.,
+        fog: 0.5,
+        ..still
+    };
+    let lens = View3D { yaw: 73., ..still };
+    motion::light::key(&arena, source, end, &sun, motion::Ease::Linear)
+        .unwrap()
+        .apply(&mut arena)
+        .unwrap();
+    motion::light::key(&arena, animated, Time::ZERO, &still, motion::Ease::Hold)
+        .unwrap()
+        .apply(&mut arena)
+        .unwrap();
+    for layer in [animated, fixed] {
+        motion::key_camera(&arena, layer, time, &lens, motion::Ease::Linear)
+            .apply(&mut arena)
+            .unwrap();
+    }
+    let before = snapshot(&arena);
+    let mut edit = match_view_at(
+        &arena,
+        source,
+        &[animated, camera, fixed],
+        Match::Lighting,
+        Some(time),
+    )
+    .unwrap()
+    .unwrap();
+    edit.apply(&mut arena).unwrap();
+    let mid = motion::light::view_at(&arena, source, time).unwrap();
+    assert_eq!(mid.fog, 0.25);
+    assert_eq!(View3D::of(arena.get_by_id(camera).unwrap()), camera_view);
+    assert_eq!(View3D::of(arena.get_by_id(animated).unwrap()), still);
+    assert_eq!(View3D::of(arena.get_by_id(fixed).unwrap()), mid);
+    assert!(!motion::light::active(arena.get_by_id(fixed).unwrap()));
+    for layer in [animated, fixed] {
+        assert_eq!(
+            motion::light::view_at(&arena, layer, time),
+            Some(motion::light::apply(mid, lens))
+        );
+    }
+    edit.revert(&mut arena).unwrap();
+    assert!(before == snapshot(&arena));
+}
+
+#[test]
 fn camera_matching_and_grabs_follow_the_playhead_without_moving_the_still_camera() {
     let model = Entity::empty("Cube", sue_model::class::MODEL).with_ext(three::shape(0));
     let (mut arena, picture, source) = scene(model);

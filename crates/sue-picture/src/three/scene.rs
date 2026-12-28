@@ -263,8 +263,9 @@ pub fn match_view(
     match_view_at(arena, source, targets, group, None)
 }
 
-/// Match at the playhead. Camera changes on keyframed targets go into
-/// the timeline. Lighting edits always redraw the stored view.
+/// Match at the playhead. An animated group changes only at the playhead.
+/// A static edit redraws the stored view with the original lens and light
+/// of any untouched animated group.
 ///
 /// # Errors
 /// A missing source or failed render cancels the entire operation.
@@ -280,9 +281,8 @@ pub fn match_view_at(
     if !is_3d(arena, source) || model_of(arena, source).is_none() {
         return Err(missing());
     }
-    let time = time.filter(|_| group == Match::Camera);
     let view_at = |id| {
-        time.and_then(|time| motion::camera_at(arena, id, time))
+        time.and_then(|time| motion::light::view_at(arena, id, time))
             .or_else(|| arena.get_by_id(id).ok().map(View3D::of))
             .ok_or_else(missing)
     };
@@ -298,6 +298,7 @@ pub fn match_view_at(
         if id == source
             || !seen.insert(id)
             || !editable(arena, id)
+            || (group == Match::Lighting && !motion::light::editable(arena, id))
             || picture::picture_of(arena, id) != Some(picture)
         {
             continue;
@@ -307,7 +308,8 @@ pub fn match_view_at(
         if old == new {
             continue;
         }
-        if let Some(time) = time
+        if group == Match::Camera
+            && let Some(time) = time
             && arena.get_by_id(id).is_ok_and(motion::keyframes_on)
         {
             edit = edit.then(motion::key_camera(
@@ -320,12 +322,35 @@ pub fn match_view_at(
             changed = true;
             continue;
         }
+        let target = arena.get_by_id(id).map_err(|_| missing())?;
+        let still = View3D::of(target);
+        let mut new = group.apply(view, still);
+        if group == Match::Lighting
+            && let Some(time) = time
+            && motion::light::active(target)
+        {
+            if motion::light::apply(view, old) != old {
+                edit = edit.then(motion::light::key(
+                    arena,
+                    id,
+                    time,
+                    &view,
+                    motion::Ease::Smooth,
+                )?);
+                changed = true;
+            }
+            // Follow Camera and shadow switches still belong to the model.
+            new = motion::light::apply(still, new);
+        }
+        if new == still {
+            continue;
+        }
         let tile = doc::raster(arena, id).ok_or_else(missing)?;
         let size = [tile.width(), tile.height()];
         let drawn = super::buffers_of(arena, id, &new, size)
             .and_then(|buffers| super::draw(&buffers, &new))
             .ok_or_else(|| tr!("cannot-draw-the-model"))?;
-        for ((_, old), (key, next)) in old.values().into_iter().zip(new.values()) {
+        for ((_, old), (key, next)) in still.values().into_iter().zip(new.values()) {
             if old != next {
                 edit = edit.then(SetProperty::new(id, key, next));
             }

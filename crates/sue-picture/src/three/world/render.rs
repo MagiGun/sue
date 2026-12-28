@@ -183,7 +183,7 @@ impl<'a> Shot<'a> {
                 let Some(model) = model::Model::draw(
                     arena,
                     arena.get_by_id(id).ok()?,
-                    frame.and_then(|f| f.figure(id)),
+                    frame,
                     &self.place(id)?,
                     &self.view,
                     self.size,

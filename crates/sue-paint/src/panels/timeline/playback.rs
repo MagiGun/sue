@@ -451,6 +451,13 @@ impl SuePaint {
             if let Some((layer, camera)) = camera_preview {
                 view.views_3d.retain(|(id, _)| *id != layer);
                 view.views_3d.push((layer, camera));
+                // A member light drag redraws the World camera, whose
+                // own preview scale is separate from the model's lens.
+                if view.world_edit != Some(layer)
+                    && crate::three::world::owner(arena, layer).is_some()
+                {
+                    world::preview_actor(arena, &mut view, layer);
+                }
             } else if let Some(layer) = preview {
                 view.views_3d.retain(|(id, _)| *id != layer);
             }

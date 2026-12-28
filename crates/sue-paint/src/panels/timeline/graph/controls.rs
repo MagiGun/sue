@@ -93,6 +93,12 @@ impl Graph {
                         three::FOV => tr!("perspective"),
                         three::MANGA => tr!("manga-perspective"),
                         three::TRAVEL => tr!("world-flight-distance"),
+                        three::LIGHT => tr!("light"),
+                        three::LIGHT_HEIGHT => tr!("light-height"),
+                        three::INTENSITY => tr!("light-intensity"),
+                        three::AMBIENT => tr!("ambient-light"),
+                        three::FOG => tr!("fog"),
+                        three::FOG_HEIGHT => tr!("fog-height"),
                         three::OBJECT_X => {
                             format!("{} {}", tr!("world-model-name"), tr!("position-x"))
                         }

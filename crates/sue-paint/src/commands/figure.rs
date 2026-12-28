@@ -22,7 +22,7 @@ use crate::studio::SuePaint;
 /// its photo. A test holds it to the flags of the table, which Auto
 /// Actions read.
 #[cfg_attr(not(test), allow(dead_code))]
-pub(super) const RECORDABLE: [&str; 33] = [
+pub(super) const RECORDABLE: [&str; 39] = [
     "figure.key",
     "figure.key.previous",
     "figure.key.next",
@@ -30,6 +30,12 @@ pub(super) const RECORDABLE: [&str; 33] = [
     "figure.key.linear",
     "figure.key.hold",
     "figure.key.remove",
+    "figure.light.key",
+    "figure.light.reset",
+    "figure.light.remove",
+    "figure.light.smooth",
+    "figure.light.linear",
+    "figure.light.hold",
     "figure.register_pose",
     "figure.pose_scanner",
     "figure.hand_scanner",
@@ -74,6 +80,78 @@ fn can_key_figure(paint: &SuePaint, facts: &Facts<'_>, _: Call<'_>) -> ItemState
             .active_figure(facts.arena)
             .is_some_and(|id| crate::anim::motion::figure::editable(facts.arena, id)),
     )
+}
+
+fn available_light_action(paint: &SuePaint, facts: &Facts<'_>, call: Call<'_>) -> ItemState {
+    use crate::anim::{self, motion::light};
+    let arena = facts.arena;
+    let active = paint.light_target(arena).is_some_and(|id| {
+        let Ok(entity) = arena.get_by_id(id) else {
+            return false;
+        };
+        if !light::editable(arena, id) || anim::motion::keyframes_paused(entity) {
+            return false;
+        }
+        let Some(time) = paint.timeline_time_3d(arena) else {
+            return call.name == "figure.light.key"
+                && paint
+                    .picture()
+                    .is_some_and(|pic| anim::timeline(arena, pic).is_none());
+        };
+        match call.name {
+            "figure.light.key" => true,
+            "figure.light.reset" => light::active(entity),
+            _ => light::has_key(entity, time),
+        }
+    });
+    super::when(active)
+}
+
+fn light_action(paint: &mut SuePaint, cx: &mut AppletContext<'_>, call: Call<'_>) {
+    use crate::anim::{
+        self,
+        motion::{Ease, light},
+    };
+    let arena = &cx.world.arena;
+    let (Some(layer), Some(picture)) = (paint.light_target(arena), paint.picture()) else {
+        return;
+    };
+    if anim::timeline(arena, picture).is_none() {
+        paint.run("anim.timeline.new", cx);
+        return;
+    }
+    let Some(time) = paint.timeline_time_3d(arena) else {
+        return cx.notify(tr!("world-timeline-off"));
+    };
+    let edit = match call.name.trim_start_matches("figure.light.") {
+        "key" => {
+            let Some(view) = light::view_at(arena, layer, time) else {
+                return;
+            };
+            light::key(arena, layer, time, &view, Ease::Smooth)
+        }
+        "reset" => light::reset(arena, layer, time, Ease::Smooth),
+        "remove" => light::remove(arena, layer, time),
+        name => {
+            let Some(ease) = Ease::from_name(name) else {
+                return;
+            };
+            light::set_ease(arena, layer, time, ease)
+        }
+    };
+    match edit {
+        Ok(edit) => {
+            if let Some(doc) = paint.doc_mut() {
+                doc.playing = None;
+            }
+            if SuePaint::apply(cx, edit) {
+                // An outgoing segment can change without changing this frame.
+                paint.clean.insert(picture, u64::MAX);
+                paint.panels.timeline = true;
+            }
+        }
+        Err(reason) => cx.fail(reason),
+    }
 }
 
 fn available_pose_action(paint: &SuePaint, facts: &Facts<'_>, call: Call<'_>) -> ItemState {
@@ -493,6 +571,54 @@ pub(super) const COMMANDS: &[Command<SuePaint>] = &[
         Icon::Delete,
         pose_action,
         available_pose_action,
+    )
+    .with(Flags::PALETTE),
+    c(
+        "figure.light.key",
+        "light-key-add",
+        Icon::KeyframeAdd,
+        light_action,
+        available_light_action,
+    )
+    .with(Flags::PALETTE),
+    c(
+        "figure.light.reset",
+        "light-key-reset",
+        Icon::Reset,
+        light_action,
+        available_light_action,
+    )
+    .with(Flags::PALETTE),
+    c(
+        "figure.light.remove",
+        "light-key-remove",
+        Icon::Delete,
+        light_action,
+        available_light_action,
+    )
+    .with(Flags::PALETTE),
+    c(
+        "figure.light.smooth",
+        "light-key-smooth",
+        Icon::PressureCurve,
+        light_action,
+        available_light_action,
+    )
+    .with(Flags::PALETTE),
+    c(
+        "figure.light.linear",
+        "light-key-linear",
+        Icon::Keyframes,
+        light_action,
+        available_light_action,
+    )
+    .with(Flags::PALETTE),
+    c(
+        "figure.light.hold",
+        "light-key-hold",
+        Icon::Keyframe,
+        light_action,
+        available_light_action,
     )
     .with(Flags::PALETTE),
     c(

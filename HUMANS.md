@@ -2021,6 +2021,32 @@ before dragging or pasting it. The pose file contains rotations. You
 still need the original model. New poses check the joint names and
 hierarchy. Older pose files can only check the number of joints.
 
+### Moving a light across a held pose
+
+Select the model with **Object** and open **Lighting**. In World Space,
+select the model in the camera's layer list and open **Selected model
+lighting**. Use a shaded style to see the light on the model.
+
+1. Choose **Key Lighting** at the start of the shot. If timeline setup
+   opens, finish setup and choose **Key Lighting** again.
+2. Move the playhead and change the direction, elevation, intensity,
+   ambient light, fog or fog height. Check the frame number above the
+   sliders. Several changes on the same frame update one lighting key.
+3. Go back to the first key. Choose **Smooth**, **Linear** or **Hold**
+   for the transition to the next key. Open the graph editor to adjust
+   individual curves.
+
+Try moving the light over five frames of a 60 fps project with the actor
+held at 12 fps. The actor stays still while the shading changes. Light
+direction takes the shorter path around the dial. Add intermediate keys
+for a longer turn. Follow Camera and the shadow switches apply throughout.
+
+**Reset Lighting Here** places a key with the model's stored lighting.
+**Remove Lighting Key** removes just the lighting and fog at the playhead.
+Removing the last key returns the sliders to static editing. If your first
+key is later than frame one, Sue also keeps the original lighting at the
+start of the shot.
+
 ### Animating a 3D view
 
 Start a timeline, select a 3D layer and use Add Keyframe to Layer for

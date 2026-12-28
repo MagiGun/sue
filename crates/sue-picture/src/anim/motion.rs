@@ -3,7 +3,8 @@
 //! fades along the timeline. The keys are the shared [`Animation`] on the
 //! layer (the camera folder's use the same), one curve a value
 //! ([`POSITION_X`] to [`OPACITY`]), each key with its own [`Ease`].
-//! A 3D layer can also animate its [camera](camera_at) on the same track.
+//! A 3D layer can also animate its [camera](camera_at) and [lighting](light)
+//! independently on the same track.
 //! A World Space source can animate its [placement](placement_at).
 //!
 //! The keys count only while the layer's [`KEYFRAMES`] flag is on, so
@@ -21,6 +22,7 @@ pub(super) mod cel;
 pub mod figure;
 pub mod fx;
 pub mod graph;
+pub mod light;
 pub mod limb;
 pub mod pins;
 mod placement;
@@ -156,6 +158,15 @@ pub fn smoothed(curve: &Curve) -> Curve {
 #[must_use]
 pub fn keyframes_on(entity: &Entity) -> bool {
     entity.property(KEYFRAMES).and_then(Value::as_bool) == Some(true)
+}
+
+/// Enabling one channel would also resume these saved keys on the layer.
+#[must_use]
+pub fn keyframes_paused(entity: &Entity) -> bool {
+    !keyframes_on(entity)
+        && entity
+            .ext::<Animation>()
+            .is_some_and(|a| a.channels().any(|(_, curve)| !curve.keys().is_empty()))
 }
 
 /// The edit that turns keyframes on `layer` on or off (the keys stay).
@@ -327,7 +338,8 @@ pub(super) fn collect_poses<'a>(
             if let Some(sample) = figure::sample(arena, info.id, local) {
                 frame.figures.push((info.id, sample));
             }
-            if let Some(view) = camera_at(arena, info.id, time) {
+            // Both the lens and lighting follow the project, even on a held actor.
+            if let Some(view) = light::animated_view(arena, info.id, time) {
                 frame.views_3d.push((info.id, view));
             }
             // Hiding a drawing does not stop its children's 3D motion.
@@ -727,6 +739,10 @@ pub(super) fn accepts(arena: &Arena, layer: EntityId, keys: &[CopiedKey]) -> boo
     pins::accepts(arena, layer, keys)
         && limb::accepts(arena, layer, keys)
         && figure::accepts(arena, layer, keys)
+        && (!keys
+            .iter()
+            .any(|key| light::CHANNELS.contains(&key.channel.as_str()))
+            || crate::three::model_of(arena, layer).is_some())
         && (!keys
             .iter()
             .any(|key| PLACEMENT_VALUES.contains(&key.channel.as_str()))

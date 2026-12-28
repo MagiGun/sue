@@ -135,7 +135,7 @@ impl Ink3D {
             return Err(tr!("move-layer-back-into-place-merge"));
         }
         let mut view = time
-            .and_then(|time| crate::anim::motion::camera_at(arena, layer, time))
+            .and_then(|time| crate::anim::motion::light::view_at(arena, layer, time))
             .unwrap_or_else(|| View3D::of(entity));
         let actor =
             time.and_then(|time| crate::anim::motion::figure::displayed(arena, layer, time));

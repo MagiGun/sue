@@ -151,7 +151,9 @@ pub(super) fn accepts(arena: &Arena, layer: EntityId, keys: &[CopiedKey]) -> boo
 /// inserts, moves, pastes and deletions, even when keys arrive backwards.
 /// Handle offsets are relative and follow their key without modification.
 pub(super) fn unwrap_angles(name: &str, curve: &mut Curve) {
-    if !name.starts_with(PREFIX) || (!name.contains(".joint.") && !name.contains(".turn.")) {
+    if name != crate::three::LIGHT
+        && (!name.starts_with(PREFIX) || (!name.contains(".joint.") && !name.contains(".turn.")))
+    {
         return;
     }
     if !curve
@@ -174,7 +176,7 @@ pub(super) fn unwrap_angles(name: &str, curve: &mut Curve) {
     *curve = out;
 }
 
-fn angle(value: f32) -> f32 {
+pub(super) fn angle(value: f32) -> f32 {
     if value.abs() <= 180.0 {
         value
     } else {

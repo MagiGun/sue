@@ -1,5 +1,5 @@
 //! The camera curves on a 3D layer use its existing view property names.
-//! Lighting, ink and the rest of the look always come from the layer.
+//! The lighting curves are sampled independently in the light module.
 
 use super::{Ease, Edit, KEYFRAMES, graph, keyframes_on};
 use crate::three::{self, DISTANCE, FOV, MANGA, PAN_X, PAN_Y, PITCH, View3D, YAW};
@@ -96,11 +96,34 @@ pub(super) fn current_values(arena: &Arena, layer: EntityId, time: Time) -> Opti
 #[must_use]
 pub fn key_camera(arena: &Arena, layer: EntityId, time: Time, view: &View3D, ease: Ease) -> Edit {
     let label = tr!("add-keyframe");
-    let (Ok(entity), Some(target)) = (arena.get_by_id(layer), values(*view)) else {
+    let Ok(entity) = arena.get_by_id(layer) else {
         return Edit::new(label);
     };
-    if entity.class() != three::CLASS {
+    let mut tracks = graph::Tracks::new(arena, layer);
+    if !write(&mut tracks, entity, time, view, ease) {
         return Edit::new(label);
+    }
+    let mut edit = tracks.finish(arena, layer, label);
+    if !keyframes_on(entity) {
+        edit = edit.then(SetProperty::new(layer, KEYFRAMES, true));
+    }
+    edit
+}
+
+// A single gesture can change lens and light together. Stage both on
+// one Animation so one SetExtension cannot overwrite the other.
+pub(super) fn write(
+    tracks: &mut graph::Tracks,
+    entity: &sue_core::Entity,
+    time: Time,
+    view: &View3D,
+    ease: Ease,
+) -> bool {
+    let Some(target) = values(*view) else {
+        return false;
+    };
+    if entity.class() != three::CLASS {
+        return false;
     }
     // The graph may already contain a key on only one axis.
     let start = if time > Time::ZERO {
@@ -108,7 +131,6 @@ pub fn key_camera(arena: &Arena, layer: EntityId, time: Time, view: &View3D, eas
     } else {
         None
     };
-    let mut tracks = graph::Tracks::new(arena, layer);
     for (i, (name, value)) in target.into_iter().enumerate() {
         if name == three::TRAVEL && !three::world::is_camera(entity) {
             continue;
@@ -129,11 +151,7 @@ pub fn key_camera(arena: &Arena, layer: EntityId, time: Time, view: &View3D, eas
             true
         });
     }
-    let mut edit = tracks.finish(arena, layer, label);
-    if !keyframes_on(entity) {
-        edit = edit.then(SetProperty::new(layer, KEYFRAMES, true));
-    }
-    edit
+    true
 }
 
 #[cfg(test)]

@@ -98,6 +98,82 @@ fn scrub(arena: &Arena, picture: EntityId, screen: &mut Compositor, view: &Frame
 }
 
 #[test]
+fn lighting_scrubs_at_sixty_while_a_twelve_fps_actor_holds_under_a_world_lens() {
+    let (mut arena, picture, actor) = scene();
+    anim::edit_timeline(&arena, picture, 60, 60)
+        .unwrap()
+        .apply(&mut arena)
+        .unwrap();
+    let (camera, _) = attach(&mut arena, picture, actor);
+    let _ = reach(&mut arena, actor);
+    let seq = anim::timeline(&arena, picture).unwrap();
+    let row = setup::track_of_layer(seq, actor).unwrap();
+    let request = anim::cadence::Request {
+        tracks: vec![row],
+        frames: 0..60,
+        drawings: None,
+        motion: Some(12),
+        respace: false,
+    };
+    anim::cadence::plan(&arena, picture, &request)
+        .unwrap()
+        .edit
+        .unwrap()
+        .apply(&mut arena)
+        .unwrap();
+    let at = |n| Time::from_frames(n, Rate::FPS_60);
+    let still = View3D::of(arena.get_by_id(actor).unwrap());
+    let dark = View3D {
+        intensity: 0.,
+        ambient: 0.,
+        light: -60.,
+        fog: 0.55,
+        fog_height: 0.9,
+        ..still
+    };
+    assert!(motion::light::key(&arena, camera, at(4), &dark, Ease::Linear).is_err());
+    let mut lock = doc::set(camera, sue_model::picture::LOCKED, true);
+    lock.apply(&mut arena).unwrap();
+    assert!(motion::light::key(&arena, actor, at(4), &dark, Ease::Linear).is_err());
+    lock.revert(&mut arena).unwrap();
+    let mut edit = motion::light::key(&arena, actor, at(4), &dark, Ease::Linear).unwrap();
+    edit.apply(&mut arena).unwrap();
+    let a = frame(&arena, picture, 0);
+    let b = frame(&arena, picture, 2);
+    let c = frame(&arena, picture, 4);
+    assert!(a.figure(actor).is_some());
+    assert_eq!(a.figure(actor), c.figure(actor));
+    assert_ne!(a.figure(actor), frame(&arena, picture, 5).figure(actor));
+    assert_ne!(a.view_3d(actor), b.view_3d(actor));
+    assert_eq!(c.view_3d(actor), Some(dark));
+    assert_eq!(a.view_3d(camera), c.view_3d(camera));
+    let mut screen = Compositor::new(picture);
+    let start = scrub(&arena, picture, &mut screen, &a);
+    let mid = scrub(&arena, picture, &mut screen, &b);
+    let end = scrub(&arena, picture, &mut screen, &c);
+    assert!(start != mid && mid != end && start != end);
+    assert!(mid == scrub(&arena, picture, &mut screen, &b));
+    edit.revert(&mut arena).unwrap();
+    assert!(start == scrub(&arena, picture, &mut screen, &frame(&arena, picture, 4)));
+    edit.apply(&mut arena).unwrap();
+    let lens = View3D {
+        yaw: world::home().yaw + 24.,
+        ..world::home()
+    };
+    motion::key_camera(&arena, camera, at(4), &lens, Ease::Linear)
+        .apply(&mut arena)
+        .unwrap();
+    let moving = frame(&arena, picture, 2);
+    assert_eq!(moving.view_3d(actor), b.view_3d(actor));
+    assert_eq!(moving.figure(actor), a.figure(actor));
+    assert_eq!(
+        moving.view_3d(camera),
+        motion::camera_at(&arena, camera, at(2))
+    );
+    assert!(mid != scrub(&arena, picture, &mut screen, &moving));
+}
+
+#[test]
 fn pose_only_scrub_matches_a_baked_still_and_layered_export_through_undo() {
     let (mut arena, picture, actor) = scene();
     let mut edit = reach(&mut arena, actor);

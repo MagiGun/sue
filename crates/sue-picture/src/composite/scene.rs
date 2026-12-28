@@ -87,6 +87,19 @@ fn shot_frame(view: &FrameView, ids: &HashSet<EntityId>) -> FrameView {
             .filter(|(id, _)| include(id))
             .cloned()
             .collect(),
+        // The lens of a member is ignored in World Space, but its lighting
+        // can change on every project frame during an actor hold.
+        views_3d: view
+            .views_3d
+            .iter()
+            .filter(|(id, _)| include(id))
+            .map(|&(id, view)| {
+                (
+                    id,
+                    crate::anim::motion::light::apply(view, View3D::default()),
+                )
+            })
+            .collect(),
         opacities: view
             .opacities
             .iter()

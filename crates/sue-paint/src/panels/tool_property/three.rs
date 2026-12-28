@@ -6,6 +6,7 @@
 //! height, head to body ratio and the body shape chart) and pose. Also
 //! the Object tool's settings for a 2D camera folder.
 
+mod lighting;
 pub(super) mod timing;
 
 use egui::{Pos2, Rect, Sense, Ui, Vec2, pos2, vec2};
@@ -569,6 +570,7 @@ impl SuePaint {
         let mut place = place_now;
         let camera = self.pose_controls.camera(layer).is_some() || self.surface_tool.move_objects;
         if world {
+            slid |= self.world_light_rows(ui, theme, arena);
             slid |= self.camera_rows(ui, theme, layer, &mut view);
         } else {
             self.extras
@@ -605,7 +607,9 @@ impl SuePaint {
                             slid |= self.object_rows(ui, theme, &view, place);
                         }
                     }
-                    Group::Lighting => slid |= light_rows(ui, theme, &mut view),
+                    Group::Lighting => {
+                        slid |= self.light_controls(ui, theme, arena, layer, &mut view);
+                    }
                     Group::Effects => {
                         slid |= outline_rows(ui, theme, &mut view);
                         self.three_command_button(
@@ -676,18 +680,7 @@ impl SuePaint {
         if !self.three_held_back
             && (view != now || place_changed || shape_changed || look.is_some())
         {
-            if self
-                .view3d_before
-                .as_ref()
-                .is_none_or(|(id, _, _)| *id != layer)
-            {
-                let before = crate::doc::raster(arena, layer)
-                    .filter(|_| self.camera_time_3d(arena, layer).is_none())
-                    .and_then(|raster| raster.bytes())
-                    .map(<[u8]>::to_vec)
-                    .unwrap_or_default();
-                self.view3d_before = Some((layer, now, before));
-            }
+            self.stage_view(arena, layer, now, view);
             if let Some(place) = place.filter(|_| place_changed) {
                 self.pending_place = Some((layer, place));
             }
@@ -697,7 +690,6 @@ impl SuePaint {
             if let Some(look) = look {
                 self.pending_look = Some((layer, look));
             }
-            self.pending_view3d = Some((layer, view));
         }
         // Kept when let go: by a control that says so, or as soon as no
         // pointer is held any more (a drag that ended outside its
@@ -705,6 +697,28 @@ impl SuePaint {
         if self.view3d_before.is_some() && (slid.released || !held(ui)) {
             self.view3d_release = true;
         }
+    }
+
+    fn stage_view(
+        &mut self,
+        arena: &sue_core::Arena,
+        layer: sue_core::EntityId,
+        now: crate::three::View3D,
+        view: crate::three::View3D,
+    ) {
+        if self
+            .view3d_before
+            .as_ref()
+            .is_none_or(|(id, _, _)| *id != layer)
+        {
+            let before = crate::doc::raster(arena, layer)
+                .filter(|_| self.camera_time_3d(arena, layer).is_none())
+                .and_then(|raster| raster.bytes())
+                .map(<[u8]>::to_vec)
+                .unwrap_or_default();
+            self.view3d_before = Some((layer, now, before));
+        }
+        self.pending_view3d = Some((layer, view));
     }
 
     /// The object: buttons that move, turn and slide it along the ground
@@ -1657,7 +1671,7 @@ fn light_rows(ui: &mut Ui, theme: &Theme, view: &mut crate::three::View3D) -> Sl
             "sue-paint-3d-light-height",
             &tr!("light-height"),
             &mut view.light_height,
-            -80.0..=89.0,
+            -89.0..=89.0,
             &tr!("deg"),
             0,
         );

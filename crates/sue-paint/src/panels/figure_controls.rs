@@ -194,6 +194,9 @@ impl Group {
             }
             Self::Lighting => any(&[
                 tr!("light-source"),
+                tr!("light-key-add"),
+                tr!("light-key-reset"),
+                tr!("light-key-remove"),
                 tr!("light-height"),
                 tr!("light-intensity"),
                 tr!("ambient-light"),

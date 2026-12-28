@@ -67,6 +67,7 @@ tool errors without a separate library.
 | `sue_path` | Paint lines, curves, pressure contours and antialiased fills as one raster edit. |
 | `sue_ink` | Search built-in presets and paint real pressure-sensitive strokes on a raster layer. |
 | `sue_cel` | Create, inspect, expose, hold and reuse animation drawings. |
+| `sue_light` | Inspect and key light and fog on standalone 3D models and World members. |
 | `sue_playback` | Inspect playback markers and set frame preparation, preview size, timing and the 2D camera view. |
 | `sue_timing` | Inspect actor timing and set independent drawing and movement rates for a range. |
 | `sue_motion` | Inspect, preview, add and clear 2D layer and folder keys. |
@@ -732,6 +733,40 @@ take. A batch can set up to 512 different frames. Merge edits at one
 frame into one item. Include `"replace":true` when overwriting keys, and
 omit ease to preserve their manual handles. A clear request only removes
 keys on its specified channels inside the half-open range.
+
+### Light a held character
+
+Use `sue_light` on a picture with a timeline. Run `list` and replace
+`MODEL` with a returned `layer` UUID. In World Space this is the model's
+`member` from `sue_world`. On a 60 fps shot, a character moving at 12 fps
+can hold its pose for five frames while a moving light changes every frame.
+
+```json
+{"action":"list"}
+{"action":"key","layer":"MODEL","frame":0,"light":-75,"intensity":0.25,"ease":"linear"}
+{"action":"key","layer":"MODEL","frame":10,"light":45,"intensity":1.5,"fog":0.3}
+{"action":"inspect","layer":"MODEL","frame":7}
+```
+
+Frame numbers start at zero. For a 12 fps movement span starting at zero,
+expect `motion_frame` 5 and lighting at `frame` 7. Check `values` or call
+`sue_preview` for the same canvas frame. Each edit is one undo step.
+Use the last reply's `revision` as `if_revision` to reject stale edits.
+
+Each key captures six controls. Omitted values keep their sampled settings.
+`light` is azimuth from -180 to 180 degrees and `light_height` is elevation
+from -89 to 89 degrees. `intensity` runs from 0 to 2. The ranges for
+`ambient`, `fog` and `fog_height` are 0 to 1. Fog height is a fraction of
+the model's height. Shadows and Follow Camera remain static.
+
+A first key after frame zero anchors the stored lighting at zero.
+`reset` keys the stored settings at the requested frame. Add
+`"replace":true` to `key` or `reset` to overwrite an occupied frame.
+Replacement keeps outgoing easing and manual handles. Use `set_ease`
+with `hold`, `linear` or `smooth` to change interpolation. Confirm with
+`"replace":true` when this would reset manual handles. `remove` clears only
+the light and fog keys at that frame. Use `next_offset` as `offset` for
+additional models or pages of `inspect` key frames.
 
 ### Auto Paint Frames
 
