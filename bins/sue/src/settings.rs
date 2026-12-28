@@ -173,6 +173,11 @@ fn matches(entry: &RiceEntry, needle: &str, words: &[(String, String)]) -> bool 
         || words
             .iter()
             .any(|(path, words)| path == entry.path() && words.to_lowercase().contains(needle))
+        || (entry.path() == sue_wm::brand::KEY
+            && ("logo".contains(needle)
+                || sue_wm::brand::CHOICES
+                    .iter()
+                    .any(|v| choice_of(entry.path(), v).to_lowercase().contains(needle))))
         || entry.label().to_lowercase().contains(needle)
         || label_of(entry).to_lowercase().contains(needle)
         || description_of(entry).is_some_and(|text| text.to_lowercase().contains(needle))
@@ -761,7 +766,130 @@ impl Settings {
         }
     }
 
+    /// Large and toolbar-size artwork share one focusable choice. Keep
+    /// all four buttons on the page, stacking pairs in narrow panes.
+    fn app_icons(&mut self, ui: &mut Ui, entry: &RiceEntry, cx: &mut AppletContext<'_>) {
+        use sue_wm::brand::AppIcon;
+        let theme = cx.theme;
+        let density = Density::of(ui);
+        let mut edit = None;
+        ui.horizontal_wrapped(|ui| {
+            words(ui, &label_of(entry), TextRole::Body, false, theme);
+            edit = Self::reset_button(ui, entry, cx);
+        });
+        if let Some(description) = description_of(entry) {
+            words(ui, &description, TextRole::Caption, true, theme);
+        }
+        let current = AppIcon::from_rice(cx.rice());
+        let gap = theme.space(Space::P8);
+        let pad = theme.space(Space::P4);
+        let side = theme.space(Space::P48);
+        let tiny = density.icon();
+        let available = ui.available_width();
+        let options = AppIcon::ALL.map(|icon| (icon, choice_of(entry.path(), icon.id())));
+        let widest = options
+            .iter()
+            .map(|(_, name)| {
+                ui.painter()
+                    .layout_no_wrap(
+                        name.clone(),
+                        theme.text_font(TextRole::BodyStrong),
+                        theme.text,
+                    )
+                    .size()
+                    .x
+            })
+            .fold(side, f32::max);
+        let min = (widest + tiny + gap * 3.).ceil();
+        let columns = if available >= min * 4. + gap * 3. {
+            4
+        } else if available >= min * 2. + gap {
+            2
+        } else {
+            1
+        };
+        let width = ((available - gap * (columns - 1) as f32) / columns as f32)
+            .floor()
+            .max(1.);
+        let h = side + gap * 3. + tiny.max(theme.line_height(TextRole::BodyStrong));
+        ui.add_space(pad);
+        for (line, row) in options.chunks(columns).enumerate() {
+            if line > 0 {
+                ui.add_space(gap);
+            }
+            let (_, row_rect) = ui.allocate_space(vec2(available, h));
+            for (n, (icon, name)) in row.iter().enumerate() {
+                let at = row_rect.min + egui::Vec2::X * ((width + gap) * n as f32);
+                let rect = egui::Rect::from_min_size(at, vec2(width, h));
+                let selected = *icon == current;
+                let response = ui::toggle_button(("sue-app-icon", icon.id()), "", selected)
+                    .hint(name)
+                    .show_at(ui, rect, theme);
+                response.widget_info(|| {
+                    egui::WidgetInfo::selected(egui::Role::Button, ui.is_enabled(), selected, name)
+                });
+                if response.gained_focus() {
+                    response.scroll_to_me(None);
+                }
+                if ui.is_rect_visible(rect) {
+                    let paint = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
+                    let center = rect.center();
+                    let large = egui::Rect::from_center_size(
+                        egui::pos2(center.x, rect.top() + gap + side * 0.5),
+                        egui::Vec2::splat(side),
+                    );
+                    let shown = icon.paint(&paint, &mut *cx.textures, large);
+                    if selected {
+                        let mark = egui::Rect::from_min_size(
+                            rect.min + egui::Vec2::splat(pad),
+                            egui::Vec2::splat(tiny),
+                        );
+                        sue_wm::icons::paint(&paint, mark, Icon::Check, theme.text);
+                    }
+                    let words = paint.layout_no_wrap(
+                        name.clone(),
+                        theme.text_font(TextRole::BodyStrong),
+                        theme.text,
+                    );
+                    let y = if shown {
+                        large.bottom() + gap + tiny.max(words.size().y) * 0.5
+                    } else {
+                        center.y
+                    };
+                    let mut left = center.x - words.size().x * 0.5;
+                    if shown && words.size().x + tiny + gap * 2. <= rect.width() {
+                        left += (tiny + gap) * 0.5;
+                        let small = egui::Rect::from_center_size(
+                            egui::pos2(left - gap - tiny * 0.5, y),
+                            egui::Vec2::splat(tiny),
+                        );
+                        icon.paint(&paint, &mut *cx.textures, small);
+                    }
+                    paint.galley(
+                        egui::pos2(left.round(), (y - words.size().y * 0.5).round()),
+                        words,
+                        theme.text,
+                    );
+                }
+                if response.clicked() && !selected {
+                    edit = Some(Edit::Set(
+                        entry.path().to_owned(),
+                        RiceValue::Text(icon.id().to_owned()),
+                    ));
+                }
+            }
+        }
+        ui.add_space(gap + pad);
+        if let Some(edit) = edit {
+            self.apply(cx, edit);
+        }
+    }
+
     fn param_row(&mut self, ui: &mut Ui, entry: &RiceEntry, cx: &mut AppletContext<'_>) {
+        if entry.path() == sue_wm::brand::KEY {
+            self.app_icons(ui, entry, cx);
+            return;
+        }
         let theme = cx.theme.clone();
         let width = ui.available_width();
         let mut edit = None;

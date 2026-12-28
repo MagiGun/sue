@@ -101,7 +101,11 @@ impl Shell {
         let response = dialog.show(ctx, |ui| {
             ui.vertical_centered(|ui| {
                 let (rect, _) = ui.allocate_exact_size(Vec2::splat(LOGO), egui::Sense::hover());
-                crate::brand::mark(ui.painter(), &mut *io.textures, rect, theme.text);
+                crate::brand::AppIcon::from_rice(&io.world.rice).paint(
+                    ui.painter(),
+                    &mut *io.textures,
+                    rect,
+                );
                 ui.add_space(theme.space(Space::P8));
                 line(ui, theme, NAME, TextRole::Heading, theme.text);
                 line(ui, theme, LONG_NAME, TextRole::Body, theme.text_muted());

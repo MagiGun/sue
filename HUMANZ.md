@@ -2124,6 +2124,25 @@ picture dropped on the canvas is noted for that frame
 (`Chrome::drops`), so the file the shell hands back as `import` becomes
 a layer; anything else handed to Sue Paint opens as a canvas.
 
+**App icon preference.** The editable masters in `assets/icons` have a 576 by
+576 viewBox. `sue_icon.svg` is Plume. Each alternate has its own file.
+Use the dedicated small artwork up to 32 physical pixels. Regenerate
+the eleven Windows entries and platform sizes with
+`python tools/app_icons.py` using resvg-py 0.6.0 and FFmpeg with libjxl.
+The Android themed mask has a separate vector source. Package launchers
+use Plume. The older monochrome and inverted assets remain available.
+
+`display.app_icon` is a profile preference. The shell uses
+`sue_wm::brand::AppIcon` and caches textures by choice and size.
+The Windows host refreshes application windows on a settings or scale
+change. X11 receives the current large icon. The browser keeps the
+packaged PNG and adds a single local SVG link for the current choice.
+`bins/sue/build.rs` embeds the default multi-size icon in Windows
+executables. Changing the setting never rewrites packages or shortcuts.
+
+The following description covers the original six-size assets and the
+legacy monochrome path. Current shell surfaces use the choice above.
+
 **Sue's icon.** `assets/icons` holds the app icon and the bare silhouette,
 each as SVG (the source), PNG and JPEG XL at 1024 pixels, and a Windows
 `.ico` with six sizes, plus inverted and black versions. `sue_wm::brand`

@@ -30,7 +30,7 @@ impl Shell {
             theme.hairline(),
         );
 
-        // The Sue button: Sue's silhouette ("Sue" without a GPU).
+        // The Sue button uses the current app icon, or text without a GPU.
         let button = layout.sue_button;
         let response = root
             .interact(button, Id::unique("sue-button"), Sense::click())
@@ -47,7 +47,11 @@ impl Shell {
         }
         let side = Density::of(root).icon().min(face.height());
         let mark = snap_rect(Rect::from_center_size(face.center(), Vec2::splat(side)));
-        if !crate::brand::mark(&painter, &mut *io.textures, mark, theme.text) {
+        if !crate::brand::AppIcon::from_rice(&io.world.rice).paint(
+            &painter,
+            &mut *io.textures,
+            mark,
+        ) {
             painter.text(
                 face.center(),
                 Align2::CENTER_CENTER,

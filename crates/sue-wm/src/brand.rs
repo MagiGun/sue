@@ -1,21 +1,129 @@
-//! Sue's own icon (`assets/icons`): the app icon for the window and the
-//! taskbar, and the silhouette that marks Sue in the interface, tinted to
-//! the theme's text color so it stays monochrome in every theme.
+//! Artwork choices for shell surfaces, desktop windows and browser tabs.
+//! Raster entries are generated from the editable SVGs in assets/icons.
+//! The OS launcher uses the package's default independently of this setting.
 
 use std::sync::OnceLock;
 
 use egui::{Color32, Painter, Pos2, Rect};
 use sue_platform::TextureUpload;
+use sue_rice::RiceSchema;
 use zune_core::bytestream::ZCursor;
 use zune_core::colorspace::ColorSpace;
 use zune_core::options::DecoderOptions;
+
+pub const KEY: &str = "display.app_icon";
+pub const CHOICES: [&str; 4] = ["plume", "single-turn", "nocturne", "daybreak"];
+
+/// The default matches the launcher, shortcut and binary resource.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum AppIcon {
+    #[default]
+    Plume,
+    SingleTurn,
+    Nocturne,
+    Daybreak,
+}
+
+impl AppIcon {
+    pub const ALL: [Self; 4] = [
+        Self::Plume,
+        Self::SingleTurn,
+        Self::Nocturne,
+        Self::Daybreak,
+    ];
+
+    #[must_use]
+    pub fn from_rice(rice: &RiceSchema) -> Self {
+        rice.get_str(KEY).and_then(Self::named).unwrap_or_default()
+    }
+
+    #[must_use]
+    pub fn named(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|item| item.id() == name)
+    }
+
+    #[must_use]
+    pub const fn id(self) -> &'static str {
+        CHOICES[self as usize]
+    }
+
+    /// Native SVGs with a more open silhouette up to 32 physical pixels.
+    #[must_use]
+    pub const fn svg(self, side: u32) -> &'static str {
+        if side <= 32 {
+            match self {
+                Self::Plume => include_str!("../../../assets/icons/plume-small.svg"),
+                Self::SingleTurn => include_str!("../../../assets/icons/single-turn-small.svg"),
+                Self::Nocturne => include_str!("../../../assets/icons/nocturne-small.svg"),
+                Self::Daybreak => include_str!("../../../assets/icons/daybreak-small.svg"),
+            }
+        } else {
+            match self {
+                Self::Plume => include_str!("../../../assets/icons/sue_icon.svg"),
+                Self::SingleTurn => include_str!("../../../assets/icons/single-turn.svg"),
+                Self::Nocturne => include_str!("../../../assets/icons/nocturne.svg"),
+                Self::Daybreak => include_str!("../../../assets/icons/daybreak.svg"),
+            }
+        }
+    }
+
+    /// A multi-resolution file for the selected design.
+    #[must_use]
+    pub const fn ico(self) -> &'static [u8] {
+        match self {
+            Self::Plume => APP_ICON,
+            Self::SingleTurn => include_bytes!("../../../assets/icons/single-turn.ico"),
+            Self::Nocturne => include_bytes!("../../../assets/icons/nocturne.ico"),
+            Self::Daybreak => include_bytes!("../../../assets/icons/daybreak.ico"),
+        }
+    }
+
+    /// Pixels owned by the windowing host. No background file access.
+    #[must_use]
+    pub fn pixels(self, side: u32) -> Option<(Vec<u8>, u32)> {
+        pixels(self.ico(), side)
+    }
+
+    /// Decode each selected resolution once. The upload key distinguishes
+    /// both size and artwork so dialogs and main windows can coexist.
+    pub fn paint(self, painter: &Painter, textures: &mut dyn TextureUpload, rect: Rect) -> bool {
+        let side = rect.width().min(rect.height());
+        if !side.is_finite() || side <= 0. {
+            return false;
+        }
+        const COUNT: usize = AppIcon::ALL.len() * SIZES.len();
+        static CACHE: [OnceLock<Option<Square>>; COUNT] = [const { OnceLock::new() }; COUNT];
+        let need = (side * painter.ctx().pixels_per_point()).ceil() as u32;
+        let slot = SIZES.partition_point(|&n| n < need).min(SIZES.len() - 1);
+        let index = self as usize * SIZES.len() + slot;
+        let Some((rgba, width)) = CACHE[index]
+            .get_or_init(|| self.pixels(SIZES[slot]))
+            .as_ref()
+        else {
+            return false;
+        };
+        let key = 0x5355_4549_434f_4e00 | index as u64;
+        let Some(texture) = textures.texture(key, 1, [*width, *width], 4, rgba, false) else {
+            return false;
+        };
+        let square = Rect::from_center_size(rect.center(), egui::Vec2::splat(side));
+        painter.image(
+            texture,
+            square,
+            Rect::from_min_max(Pos2::ZERO, Pos2::new(1., 1.)),
+            Color32::WHITE,
+        );
+        true
+    }
+}
+
+const SIZES: [u32; 11] = [16, 20, 24, 28, 32, 40, 48, 64, 96, 128, 256];
 
 /// Sue's application id. Linux desktops match the window to
 /// `io.github.MagiGun.Sue.desktop` by it, and the Flatpak is named after it.
 pub const APP_ID: &str = "io.github.MagiGun.Sue";
 
-/// The app icon: a white silhouette on a black rounded square, at every
-/// size its `.ico` holds.
+/// The default application icon at all shipped sizes.
 pub const APP_ICON: &[u8] = include_bytes!("../../../assets/icons/sue_icon.ico");
 /// The silhouette alone, white on clear, to tint.
 pub const SILHOUETTE: &[u8] = include_bytes!("../../../assets/icons/sue_silhouette_white.ico");
@@ -132,6 +240,49 @@ mod tests {
     use super::*;
 
     #[test]
+    fn icon_sources_decode_and_profile_choice_round_trips() {
+        use sue_rice::RiceValue;
+        let load = |src: &str| {
+            let mut rice = RiceSchema::parse(src).unwrap();
+            crate::register_rice(&mut rice).unwrap();
+            rice
+        };
+        let mut rice = load(sue_rice::DEFAULT_RICE);
+        assert_eq!(AppIcon::from_rice(&rice), AppIcon::Plume);
+        assert_eq!(
+            AppIcon::from_rice(&load("[display]\ninterface = \"phone\"\n")),
+            AppIcon::Plume
+        );
+        let mut distinct = std::collections::HashSet::new();
+        for icon in AppIcon::ALL {
+            rice.set(KEY, RiceValue::Text(icon.id().to_owned()))
+                .unwrap();
+            let reopened = load(&rice.to_suerice());
+            assert_eq!(AppIcon::from_rice(&reopened), icon);
+            assert_ne!(icon.svg(32), icon.svg(33));
+            for source in [icon.svg(16), icon.svg(512)] {
+                assert!(source.contains("viewBox=\"0 0 576 576\""));
+                assert!(
+                    !source.contains("<image")
+                        && !source.contains("data:image")
+                        && !source.contains("<script")
+                );
+            }
+            for n in SIZES {
+                let (rgba, w) = icon.pixels(n).unwrap();
+                assert_eq!(w, n);
+                assert_eq!(rgba.len(), (n * n * 4) as usize);
+                assert!(rgba[3] < 6);
+                assert_eq!(rgba[((n / 2 * n + n / 2) * 4 + 3) as usize], 255);
+                if n == 16 {
+                    assert!(distinct.insert(rgba));
+                }
+            }
+        }
+        assert_eq!(distinct.len(), AppIcon::ALL.len());
+    }
+
+    #[test]
     fn the_icons_decode_at_every_size() {
         for ico in [APP_ICON, SILHOUETTE] {
             for side in SIDES {
@@ -140,7 +291,10 @@ mod tests {
                 assert_eq!(rgba.len(), (side * side * 4) as usize);
             }
             // Between sizes, the next one up; past the largest, the largest.
-            assert_eq!(ico_entry(ico, 20).unwrap().1, 32);
+            assert_eq!(
+                ico_entry(ico, 20).unwrap().1,
+                if ico == APP_ICON { 20 } else { 32 }
+            );
             assert_eq!(ico_entry(ico, 999).unwrap().1, 256);
         }
         // The silhouette is white on clear, so tinting gives the theme's color.

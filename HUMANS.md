@@ -277,6 +277,16 @@ back or bring again: Undo G-pen, Redo Fill, Undo Layer Opacity.
 
 ### Settings
 
+Open **Settings > Appearance > Icons** to change the app icon. Choose
+Plume, Single Turn, Nocturne or Daybreak. Try the small preview next
+to each name to see how the shape reads on the toolbar. Reset returns
+to Plume. This preference belongs to your profile and leaves drawings
+and tool icon packs alone.
+
+The Sue button, Sue START, About, browser tab and supported window icons
+follow the choice. A pinned shortcut, the phone's home screen and other
+launchers that use the installed package can still show Plume.
+
 **Settings, Packages** lists the optional downloads: files Sue can use
 but does not ship, such as the Hand Scanner's hand tracking models. Each
 is a card with what it is for, its size, its licence and where it comes

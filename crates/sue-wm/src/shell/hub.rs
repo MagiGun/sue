@@ -429,7 +429,7 @@ impl Shell {
         let mut walk = Vec::new();
         let mut side = Vec::new();
         density.scope(&mut ui, |ui| {
-            Self::start_sidebar(ui, &plan, &make, &about, theme, &mut acts, &mut side);
+            Self::start_sidebar(ui, &plan, (&make, &about), theme, io, &mut acts, &mut side);
         });
         let mut scrolled = ui.new_child(UiBuilder::new().max_rect(plan.scroll));
         scrolled.set_clip_rect(plan.scroll.intersect(area));
@@ -501,13 +501,14 @@ impl Shell {
     fn start_sidebar(
         ui: &mut Ui,
         plan: &Plan,
-        make: &[Side],
-        about: &[Side],
+        actions: (&[Side], &[Side]),
         theme: &Theme,
+        io: &mut ShellIo<'_>,
         acts: &mut Vec<HubRow>,
         side: &mut Vec<(StartButton, egui::Response)>,
     ) {
         use crate::ui::{ButtonKind, button, icon_button};
+        let (make, about) = actions;
         let bar = plan.bar;
         ui.painter()
             .rect_filled(bar, egui::CornerRadius::ZERO, theme.surface(1));
@@ -548,7 +549,7 @@ impl Shell {
                         vec2(width, theme.line_height(TextRole::Display)),
                     )
                     .shrink2(Vec2::X * gap);
-                    Self::wordmark(ui, logo, theme);
+                    Self::wordmark(ui, logo, theme, io);
                 }
                 let mut y = origin.y + top + head;
                 for action in make.iter().chain(about) {
@@ -592,22 +593,49 @@ impl Shell {
     }
 
     /// The wordmark scales with the rest of Sue's type.
-    fn wordmark(ui: &Ui, row: Rect, theme: &Theme) {
+    fn wordmark(ui: &Ui, row: Rect, theme: &Theme, io: &mut ShellIo<'_>) {
         let painter = ui.painter();
-        let size = TextRole::Display.size();
-        let font = theme.text_font(TextRole::Display);
-        let top = cap_centered_top(row.center().y, size);
-        let sue = painter.layout_no_wrap(tr!("start-title-sue"), font.clone(), theme.text);
-        let space = painter
-            .layout_no_wrap(" ".to_owned(), font.clone(), theme.text)
-            .size()
-            .x;
+        let gap = theme.space(Space::P8);
+        let side = row.height().min(Density::of(ui).control_height() + gap);
+        // Fit the selected mark beside the name on the standard rail.
+        // With less space leave the full title legible on its own.
+        let layout = |role| {
+            let font = theme.text_font(role);
+            let sue = painter.layout_no_wrap(tr!("start-title-sue"), font.clone(), theme.text);
+            let space = painter
+                .layout_no_wrap(" ".to_owned(), font.clone(), theme.text)
+                .size()
+                .x;
+            let start = painter.layout_no_wrap(tr!("start-title-start"), font, theme.silver());
+            let needed = side + gap + sue.size().x + space + start.size().x;
+            (role, sue, space, start, needed)
+        };
+        let large = layout(TextRole::Display);
+        let (role, sue, space, start, needed) = if large.4 <= row.width() {
+            large
+        } else {
+            layout(TextRole::Heading)
+        };
+        let top = cap_centered_top(row.center().y, role.size());
         let sue_width = sue.size().x;
-        painter.galley(pos2(row.left(), top), sue, theme.text);
+        let mark = Rect::from_center_size(
+            pos2(row.left() + side * 0.5, row.center().y),
+            Vec2::splat(side),
+        );
+        let left = if row.width() >= needed
+            && crate::brand::AppIcon::from_rice(&io.world.rice).paint(
+                painter,
+                &mut *io.textures,
+                mark,
+            ) {
+            mark.right() + gap
+        } else {
+            row.left()
+        };
+        painter.galley(pos2(left, top), sue, theme.text);
         // START in silver: the lower tone, then the shine over its upper
         // half, clipped, so the word looks like polished metal.
-        let start = painter.layout_no_wrap(tr!("start-title-start"), font, theme.silver());
-        let at = pos2(snap(row.left() + sue_width + space), top);
+        let at = pos2(snap(left + sue_width + space), top);
         let word = Rect::from_min_size(at, start.size());
         let shine = Rect::from_min_max(word.min, pos2(word.max.x, snap(word.center().y)));
         painter.galley(at, start.clone(), theme.silver());

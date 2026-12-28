@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="576" height="576" viewBox="0 0 576 576" role="img">
+  <title>Sue | Plume | Monochrome</title>
+  <desc>Three separate strokes. The opening in the feather follows the wave over the color wheel.</desc>
+  <g fill="#fff">
+    <path id="tail" d="M64 119C112 78 161 81 189 101C79 209 72 340 193 426C208 437 220 447 226 459C200 454 183 465 153 464C107 462 89 422 109 385C43 312 50 224 102 166C137 127 111 103 64 119Z"/>
+    <path id="plume" fill-rule="evenodd" d="M254 519C327 416 112 423 141 257C159 154 232 41 371 61C319 149 402 213 497 132C551 226 509 293 451 327C478 326 501 345 508 371C379 326 418 498 254 519Z
+      M226 195C286 200 327 255 395 243C432 329 354 414 266 396C173 378 148 256 226 195Z"/>
+    <circle id="pearl" cx="422" cy="104" r="35"/>
+  </g>
+</svg>

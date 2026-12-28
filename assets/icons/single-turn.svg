@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="576" height="576" viewBox="0 0 576 576">
+  <title>Sue | Single Turn</title>
+  <defs>
+    <linearGradient id="onyx" x1=".25" y1="0" x2=".75" y2="1">
+      <stop stop-color="#22232b"/>
+      <stop offset="1" stop-color="#121318"/>
+    </linearGradient>
+    <linearGradient id="satin" gradientUnits="userSpaceOnUse" x1="143" y1="126" x2="416" y2="450">
+      <stop stop-color="#fff"/>
+      <stop offset=".46" stop-color="#f3f6ff"/>
+      <stop offset=".74" stop-color="#d8dfed"/>
+      <stop offset="1" stop-color="#8993b0"/>
+    </linearGradient>
+    <linearGradient id="prism" gradientUnits="userSpaceOnUse" x1="124" y1="496" x2="375" y2="353">
+      <stop stop-color="#68fdeb"/>
+      <stop offset=".25" stop-color="#67b7ff"/>
+      <stop offset=".52" stop-color="#ab83ff"/>
+      <stop offset=".78" stop-color="#ff74ba"/>
+      <stop offset="1" stop-color="#ffc582"/>
+    </linearGradient>
+  </defs>
+  <rect width="576" height="576" rx="150" fill="url(#onyx)"/>
+  <g id="ribbon">
+    <path fill="url(#prism)" d="M84 348C140 445 287 467 358 399C395 364 397 328 370 289C445 340 434 422 407 463C300 562 107 500 84 348Z"/>
+    <path fill="url(#satin)" d="M370 65C299 76 244 119 244 169C244 213 287 234 348 254C465 292 490 386 407 463C416 392 362 365 278 342C188 317 125 285 125 205C125 113 240 36 370 65Z"/>
+  </g>
+  <circle id="glint" cx="387" cy="155" r="61" fill="white"/>
+</svg>

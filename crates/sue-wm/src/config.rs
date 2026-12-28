@@ -58,6 +58,11 @@ pub fn rice_declarations() -> Vec<RiceDeclaration> {
         )
         .labeled("Interface"),
         declare(
+            crate::brand::KEY,
+            choice("plume",&crate::brand::CHOICES),
+            "Choose the icon in Sue, its browser tab and supported windows. Installed shortcuts keep the default icon.",
+        ).labeled("App icon"),
+        declare(
             "display.show_notifications",
             RiceParameter::Bool { value: false },
             "Show popups after saves, copies and other routine actions. Errors, undo and transfer controls stay visible.",

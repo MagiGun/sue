@@ -31,8 +31,8 @@ bundle() {
   cp "target/$target/release/sue" "$app/sue"
   sed -e "s/@VERSION@/$version/g" -e "s/@BUILD@/${build%%[-+]*}/g" packaging/ios/Info.plist > "$app/Info.plist"
   cp LICENSE NOTICE "$app/"
-  sips -z 120 120 assets/icons/sue_icon.png --out "$app/AppIcon60x60@2x.png" >/dev/null
-  sips -z 152 152 assets/icons/sue_icon.png --out "$app/AppIcon76x76@2x~ipad.png" >/dev/null
+  # Opaque RGB icons with square corners. iOS supplies the mask.
+  cp packaging/ios/icons/AppIcon*.png "$app/"
 }
 
 bundle aarch64-apple-ios "$work/device/Payload/Sue.app"

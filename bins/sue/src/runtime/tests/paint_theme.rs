@@ -233,7 +233,11 @@ fn wearing(paint: &mut PaintDriver, id: &str, scene: Scene) -> (Painted, sue_wm:
     match scene {
         Scene::Canvas => {}
         Scene::Menu => {
+            let title = paint.rect_of("File").unwrap();
             paint.click_text("File");
+            // At 900 pixels high, the menu now scrolls. Bring both
+            // reference entries into the contrast check together.
+            paint.scroll_menu_to(title, "Quit Sue").unwrap();
         }
         Scene::Dialog => {
             paint.step(vec![key(egui::Key::N, egui::Modifiers::COMMAND)]);

@@ -33,6 +33,8 @@ pub mod companion;
 pub mod companion;
 mod desktop;
 mod device;
+#[path = "web/favicon.rs"]
+mod favicon;
 pub mod fs;
 mod gpu;
 #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -119,6 +121,7 @@ pub use desktop::{
 pub use device::{
     FormFactor, GpuTier, GpuVendor, GraphicsApi, HardwareCapabilities, OsFamily, PowerSource,
 };
+pub use favicon::set_tab_icon;
 pub use fs::{DirEntryInfo, hidden_by_os, list_dir, write_atomic, write_atomic_with};
 pub use gpu::{GpuContext, GpuPreference, WindowSurface, describe_adapter, device_kind};
 pub use gpu_canvas::{

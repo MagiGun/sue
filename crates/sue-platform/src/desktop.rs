@@ -71,9 +71,8 @@ pub struct DesktopOptions {
     pub height: f32,
     /// Which GPU draws the window (from rice).
     pub gpu: GpuPreference,
-    /// The window's and the taskbar's icon: square RGBA8 pixels and their
-    /// side. On Windows the icon built into the program (its first icon
-    /// resource) is used instead when it has one.
+    /// Initial square RGBA8 pixels and their side. Windows prefers the
+    /// first icon resource unless the app calls [`DesktopHost::set_window_icons`].
     pub icon: Option<(Vec<u8>, u32)>,
     /// The application's id in reverse domain form, such as
     /// `io.github.MagiGun.Sue`. Linux and BSD desktops (Wayland's app id,
@@ -167,25 +166,36 @@ fn system_attributes(
     attributes
 }
 
-/// The icon built into the program (its first icon resource, which
-/// `bins/sue/build.rs` puts there), at the two sizes this window's scale
-/// wants: Windows picks the closest size the file holds instead of
-/// shrinking one big picture, so both stay sharp. A program without the
-/// resource keeps the pixels it was given. The window is still hidden
-/// here.
 #[cfg(target_os = "windows")]
-fn resource_icons(window: &Window) {
+type IconSource = dyn Fn(u32) -> Option<(Vec<u8>, u32)>;
+
+#[cfg(any(target_os = "windows", test))]
+fn icon_sizes(scale: f64) -> [u32; 2] {
+    let scale = if scale.is_finite() && scale > 0. {
+        scale
+    } else {
+        1.
+    };
+    [16., 32.].map(|points| (points * scale).round().clamp(16., 256.) as u32)
+}
+
+/// Ask for each optical size separately. Fall back to the corresponding
+/// frame of the executable icon if the app cannot supply one.
+#[cfg(target_os = "windows")]
+fn windows_icons(window: &Window, scale: f64, source: Option<&IconSource>) {
     use winit::dpi::PhysicalSize;
     use winit::platform::windows::{IconExtWindows, WindowExtWindows};
-    let scale = window.scale_factor();
-    let sized = |points: u32| {
-        let pixels = (f64::from(points) * scale).round().clamp(16.0, 256.0) as u32;
-        PhysicalSize::new(pixels, pixels)
+    let icon = |side| {
+        source
+            .and_then(|pixels| pixels(side))
+            .and_then(|(rgba, size)| Icon::from_rgba(rgba, size, size).ok())
+            .or_else(|| Icon::from_resource(1, Some(PhysicalSize::new(side, side))).ok())
     };
-    if let Ok(small) = Icon::from_resource(1, Some(sized(16))) {
+    let [small, big] = icon_sizes(scale);
+    if let Some(small) = icon(small) {
         window.set_window_icon(Some(small));
     }
-    if let Ok(big) = Icon::from_resource(1, Some(sized(32))) {
+    if let Some(big) = icon(big) {
         window.set_taskbar_icon(Some(big));
     }
 }
@@ -285,8 +295,6 @@ fn create_window(
         .create_window(attributes)
         .map(Arc::new)
         .map_err(|error| PlatformError::Window(error.to_string()))?;
-    #[cfg(target_os = "windows")]
-    resource_icons(&window);
     Ok(OpenedWindow {
         // Winit panics on an incompatible COM apartment. If registration
         // fails, keep this window usable with the ordinary Open command.
@@ -300,6 +308,8 @@ fn create_window(
 pub struct DesktopHost {
     #[cfg(target_os = "windows")]
     drops: Option<windows_drop::Drops>,
+    #[cfg(target_os = "windows")]
+    icon_source: Option<Box<IconSource>>,
     window: Arc<Window>,
     gpu: GpuContext,
     /// `None` while the system has taken the window away.
@@ -674,6 +684,8 @@ impl DesktopHost {
         Ok(Self {
             #[cfg(target_os = "windows")]
             drops: opened.drops,
+            #[cfg(target_os = "windows")]
+            icon_source: None,
             window,
             gpu,
             surface: Some(surface),
@@ -816,6 +828,50 @@ impl DesktopHost {
             .collect();
         screens.sort_by_key(|(main, _)| !*main);
         screens.into_iter().map(|(_, screen)| screen).collect()
+    }
+
+    /// Replace the main and extra application window icons. The provider
+    /// receives a requested side in physical pixels and returns square
+    /// RGBA8 pixels and their actual side. Call when the artwork changes.
+    /// Windows also requests new sizes on a change of monitor scale.
+    /// X11 takes one large bitmap. Other systems use the app package.
+    pub fn set_window_icons(&mut self, pixels: impl Fn(u32) -> Option<(Vec<u8>, u32)> + 'static) {
+        #[cfg(target_os = "windows")]
+        {
+            self.icon_source = Some(Box::new(pixels));
+            let source = self.icon_source.as_deref();
+            windows_icons(&self.window, self.window.scale_factor(), source);
+            for other in self.windows.iter() {
+                let window = &other.native.window;
+                windows_icons(window, window.scale_factor(), source);
+            }
+        }
+        #[cfg(not(any(
+            target_os = "windows",
+            target_arch = "wasm32",
+            target_os = "android",
+            target_os = "ios"
+        )))]
+        {
+            use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+            if self.window.window_handle().is_ok_and(|handle| {
+                matches!(
+                    handle.as_raw(),
+                    RawWindowHandle::Xlib(_) | RawWindowHandle::Xcb(_)
+                )
+            }) && let Some(bitmap) = pixels(256)
+                && self.options.icon.as_ref() != Some(&bitmap)
+                && let Ok(icon) = Icon::from_rgba(bitmap.0.clone(), bitmap.1, bitmap.1)
+            {
+                self.options.icon = Some(bitmap);
+                self.window.set_window_icon(Some(icon.clone()));
+                for other in self.windows.iter() {
+                    other.native.window.set_window_icon(Some(icon.clone()));
+                }
+            }
+        }
+        #[cfg(any(target_arch = "wasm32", target_os = "android", target_os = "ios"))]
+        let _ = pixels;
     }
 
     /// The color behind everything egui draws.
@@ -1313,11 +1369,15 @@ impl DesktopHost {
         if let Some([x, y]) = spec.at {
             attributes = attributes.with_position(winit::dpi::PhysicalPosition::new(x, y));
         }
-        // The main window waits hidden for its first frame; these show at
-        // once.
-        let attributes = system_attributes(attributes, &self.options).with_visible(true);
+        let attributes = system_attributes(attributes, &self.options);
         let opened = create_window(event_loop, attributes)?;
         let window = opened.window;
+        // Set both icons before the taskbar first sees the new window.
+        #[cfg(target_os = "windows")]
+        {
+            windows_icons(&window, window.scale_factor(), self.icon_source.as_deref());
+            window.set_visible(true);
+        }
         let physical = window.inner_size();
         let surface = self
             .gpu
@@ -1413,6 +1473,12 @@ impl DesktopHost {
             OsWindowEvent::ScaleFactorChanged { scale_factor, .. } => {
                 // Moved to a screen of another scale: `Resized` follows
                 // with its size in pixels there.
+                #[cfg(target_os = "windows")]
+                windows_icons(
+                    &tracked.native.window,
+                    *scale_factor,
+                    self.icon_source.as_deref(),
+                );
                 let scale = *scale_factor as f32;
                 let size = tracked.native.window.inner_size();
                 resized = Some((
@@ -1960,6 +2026,11 @@ impl<A: DesktopApp> Runner<A> {
                     // when the taskbar asks it for its icon.
                     #[cfg(target_os = "windows")]
                     {
+                        // A runtime choice made during start wins over
+                        // the executable's default.
+                        if host.icon_source.is_none() {
+                            windows_icons(&host.window, host.window.scale_factor(), None);
+                        }
                         host.frame(&mut self.app);
                         self.last_frame = Some(Instant::now());
                         host.window.set_visible(true);
@@ -2321,6 +2392,10 @@ impl<A: DesktopApp> ApplicationHandler<Wake> for Runner<A> {
             host.window.request_redraw();
         }
         match event {
+            #[cfg(target_os = "windows")]
+            OsWindowEvent::ScaleFactorChanged { scale_factor, .. } => {
+                windows_icons(&host.window, scale_factor, host.icon_source.as_deref());
+            }
             OsWindowEvent::CloseRequested => {
                 if self.app.close_requested(host) {
                     self.finish(event_loop);
@@ -2410,6 +2485,16 @@ fn file_point_in_window(point: [i32; 2], origin: [i32; 2], scale: f32) -> Option
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn window_and_taskbar_icons_follow_the_monitor_scale() {
+        assert_eq!(icon_sizes(1.), [16, 32]);
+        assert_eq!(icon_sizes(1.25), [20, 40]);
+        assert_eq!(icon_sizes(1.5), [24, 48]);
+        assert_eq!(icon_sizes(2.), [32, 64]);
+        assert_eq!(icon_sizes(10.), [160, 256]);
+        assert_eq!(icon_sizes(f64::NAN), [16, 32]);
+    }
 
     #[test]
     fn file_drop_uses_window_local_points_across_monitors_and_dpi() {

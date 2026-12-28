@@ -13,6 +13,7 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Choose Plume, Single Turn, Nocturne or Daybreak in Settings > Appearance > Icons. Small sizes use artwork drawn for the toolbar. Plume is the default.
 - Set a drawing grid and movement rate for part of an actor's row. Use 12 fps holds and 60 fps action in one shot. Agents can preview timing and batch layer keys with `sue_timing` and `sue_motion`.
 - Teeth, tongue and lip highlights can share one speech motion. Clip irises to eyes now looks at painted coverage, and avatar setup skips draft and reference groups.
 - Animate a World Space plane without changing its timing in other takes. Move a group of drawings between animation folders in one undo step. Agents can now target the active canvas after panning, rotating or flipping the view.

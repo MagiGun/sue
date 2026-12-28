@@ -256,7 +256,7 @@ impl Shell {
         let hit = Density::Touch.control_height();
         let row = |at, h| Rect::from_min_size(pos2(plan.left, at), vec2(w, h));
         if plan.icons_only {
-            Self::wordmark(ui, row(y, 34.), theme);
+            Self::wordmark(ui, row(y, 34.), theme, io);
             y += 46.;
         }
         if let Some(studio) = &studio {

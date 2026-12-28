@@ -43,13 +43,20 @@ fi
 sed -e "s/@VERSION@/$version/g" -e "s/@BUILD@/${build%%[-+]*}/g" packaging/macos/Info.plist > "$app/Contents/Info.plist"
 cp LICENSE NOTICE "$app/Contents/Resources/"
 
-# The icon, every size iconutil wants, from the PNG.
+# Match the optical drawing to the physical size, including 16pt at 2x.
+icon_png() {
+  local pixels="$1" target="$2"
+  case "$pixels" in
+    16|32|512) cp "assets/icons/sue_icon_${pixels}.png" "$target" ;;
+    1024) cp assets/icons/sue_icon.png "$target" ;;
+    *) sips -z "$pixels" "$pixels" assets/icons/sue_icon.png --out "$target" >/dev/null ;;
+  esac
+}
 iconset="$work/sue.iconset"
 mkdir -p "$iconset"
 for size in 16 32 128 256 512; do
-  sips -z "$size" "$size" assets/icons/sue_icon.png --out "$iconset/icon_${size}x${size}.png" >/dev/null
-  double=$((size * 2))
-  sips -z "$double" "$double" assets/icons/sue_icon.png --out "$iconset/icon_${size}x${size}@2x.png" >/dev/null
+  icon_png "$size" "$iconset/icon_${size}x${size}.png"
+  icon_png "$((size * 2))" "$iconset/icon_${size}x${size}@2x.png"
 done
 iconutil -c icns "$iconset" -o "$app/Contents/Resources/sue.icns"
 

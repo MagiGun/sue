@@ -373,3 +373,43 @@ fn narrowing_settings_keeps_the_shortcut_draft_and_cancel_in_reach() {
     );
     paint.runtime.shell.close_window();
 }
+
+#[test]
+fn app_icons_can_be_found_by_name_and_switched_from_settings() {
+    use sue_wm::brand::AppIcon;
+    let _english = sue_lang::scope(sue_lang::ENGLISH);
+    let mut paint = PaintDriver::new("settings-app-icons");
+    paint.settings("appearance");
+    paint.filter("", "Nocturne");
+    assert!(
+        paint.shows("App icon"),
+        "no icon picker in search {:?}",
+        paint.texts
+    );
+    assert_eq!(
+        AppIcon::from_rice(&paint.runtime.engine.world.rice),
+        AppIcon::Plume
+    );
+    // A search term matching a whole button label would itself be
+    // the first occurrence of that label in the UI driver.
+    paint.filter("Nocturne", "logo");
+    assert!(paint.shows("App icon"));
+    for (name, icon) in [
+        ("Single Turn", AppIcon::SingleTurn),
+        ("Nocturne", AppIcon::Nocturne),
+        ("Daybreak", AppIcon::Daybreak),
+        ("Plume", AppIcon::Plume),
+    ] {
+        assert!(paint.shows(name), "{name} missing {:?}", paint.texts);
+        paint.click_text(name);
+        paint.settle(4);
+        assert_eq!(AppIcon::from_rice(&paint.runtime.engine.world.rice), icon);
+        if let Some(write) = paint.runtime.persist() {
+            write.unwrap();
+        }
+        let source = std::fs::read_to_string(paint.runtime.engine.rice_path()).unwrap();
+        let saved = sue_rice::RiceSchema::parse(&source).unwrap();
+        assert_eq!(AppIcon::from_rice(&saved), icon);
+    }
+    paint.runtime.shell.close_window();
+}

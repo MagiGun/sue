@@ -6,6 +6,7 @@ use sue_platform::{
     PlatformPaths, WindowSpec, audio_output_devices, run_desktop, write_atomic,
 };
 use sue_rice::{DEFAULT_RICE, RiceSchema};
+use sue_wm::brand::AppIcon;
 
 use crate::engine::{BootOptions, Engine, RICE_FILE};
 use crate::runtime::Runtime;
@@ -16,6 +17,22 @@ pub const TITLE: &str = "Sue";
 #[derive(Default)]
 struct DesktopShell {
     runtime: Option<Runtime>,
+    icon: Option<AppIcon>,
+}
+
+impl DesktopShell {
+    // The setting is a borrowed lookup. Decode pixels only when the
+    // choice changes, a window opens, or the OS asks for a new scale.
+    fn sync_icon(&mut self, host: &mut DesktopHost) {
+        if let Some(runtime) = &self.runtime {
+            let icon = AppIcon::from_rice(&runtime.engine.world.rice);
+            if self.icon != Some(icon) {
+                host.set_window_icons(move |side| icon.pixels(side));
+                sue_platform::set_tab_icon(icon.id(), icon.svg(32));
+                self.icon = Some(icon);
+            }
+        }
+    }
 }
 
 impl DesktopApp for DesktopShell {
@@ -42,6 +59,7 @@ impl DesktopApp for DesktopShell {
         runtime.shell.set_window_support(host.window_support());
         host.set_clear_color(runtime.theme().void);
         self.runtime = Some(runtime);
+        self.sync_icon(host);
         Ok(())
     }
 
@@ -54,12 +72,16 @@ impl DesktopApp for DesktopShell {
         if runtime.wants_exit() {
             host.request_exit();
         }
+        self.sync_icon(host);
     }
 
     fn timer(&mut self, host: &mut DesktopHost) -> bool {
-        self.runtime
+        let redraw = self
+            .runtime
             .as_mut()
-            .is_some_and(|runtime| runtime.timer(host.textures(), Instant::now()))
+            .is_some_and(|runtime| runtime.timer(host.textures(), Instant::now()));
+        self.sync_icon(host);
+        redraw
     }
 
     fn pacing(&mut self, now: Instant) -> FramePacing {
@@ -92,6 +114,7 @@ impl DesktopApp for DesktopShell {
         if runtime.wants_exit() {
             host.request_exit();
         }
+        self.sync_icon(host);
     }
 
     fn window_close_requested(&mut self, key: &str, host: &mut DesktopHost) {
@@ -132,14 +155,15 @@ pub fn run() -> Result<(), String> {
         Ok("tablet") => (1180., 820.),
         _ => (1440., 900.),
     };
+    let (gpu, icon) = startup_preferences();
     run_desktop(
         DesktopShell::default(),
         DesktopOptions {
             title: TITLE.to_owned(),
             width,
             height,
-            gpu: gpu_preference(),
-            icon: sue_wm::brand::pixels(sue_wm::brand::APP_ICON, 256),
+            gpu,
+            icon: icon.pixels(256),
             app_id: sue_wm::brand::APP_ID.to_owned(),
             decorations: !sue_platform::own_frames(),
         },
@@ -147,17 +171,24 @@ pub fn run() -> Result<(), String> {
     .map_err(|error| error.to_string())
 }
 
-/// `display.gpu_preference` from the live rice file. The GPU is chosen before
-/// the engine boots, so this reads the file itself; a missing file or key
-/// means `auto`.
+/// The same GPU preference used by the live window, for snapshot comparisons.
 pub(crate) fn gpu_preference() -> GpuPreference {
+    startup_preferences().0
+}
+
+/// A window can be visible before the engine boots. Read the initial
+/// icon and GPU choice together, falling back to their shipped defaults.
+fn startup_preferences() -> (GpuPreference, AppIcon) {
     PlatformPaths::detect()
         .ok()
         .and_then(|paths| sue_platform::fs::read_to_string(paths.rice_dir().join(RICE_FILE)).ok())
         .and_then(|text| RiceSchema::parse(&text).ok())
-        .and_then(|rice| {
-            rice.get_str("display.gpu_preference")
+        .map(|rice| {
+            let gpu = rice
+                .get_str("display.gpu_preference")
                 .map(GpuPreference::from_setting)
+                .unwrap_or_default();
+            (gpu, AppIcon::from_rice(&rice))
         })
         .unwrap_or_default()
 }

@@ -1,0 +1,107 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 576 576" width="576" height="576" role="img">
+  <title>Sue | Plume | Small</title>
+  <defs>
+    <linearGradient id="slate" x1="0.35" y1="0" x2="0.65" y2="1">
+      <stop stop-color="#202126"/>
+      <stop offset="1" stop-color="#0c0c0f"/>
+    </linearGradient>
+    <linearGradient id="shell" gradientUnits="userSpaceOnUse" x1="200" y1="140" x2="405" y2="515">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="0.5" stop-color="#fafcff"/>
+      <stop offset="1" stop-color="#afb4ca"/>
+    </linearGradient>
+    <linearGradient id="ink" gradientUnits="userSpaceOnUse" x1="79" y1="464" x2="182" y2="83">
+      <stop offset="0" stop-color="#505366"/>
+      <stop offset="0.5" stop-color="#7c8094"/>
+      <stop offset="1" stop-color="#9396a8"/>
+    </linearGradient>
+    <radialGradient id="hue0" cx="0.983" cy="0.6294" r=".48">
+      <stop stop-color="#ff008c"/>
+      <stop offset=".22" stop-color="#ff008c"/>
+      <stop offset="1" stop-color="#ff008c" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="hue1" cx="0.8536" cy="0.8536" r=".48">
+      <stop stop-color="#ff1337"/>
+      <stop offset=".22" stop-color="#ff1337"/>
+      <stop offset="1" stop-color="#ff1337" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="hue2" cx="0.6294" cy="0.983" r=".48">
+      <stop stop-color="#ff9811"/>
+      <stop offset=".22" stop-color="#ff9811"/>
+      <stop offset="1" stop-color="#ff9811" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="hue3" cx="0.3706" cy="0.983" r=".48">
+      <stop stop-color="#fff802"/>
+      <stop offset=".22" stop-color="#fff802"/>
+      <stop offset="1" stop-color="#fff802" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="hue4" cx="0.1464" cy="0.8536" r=".48">
+      <stop stop-color="#94ff0f"/>
+      <stop offset=".22" stop-color="#94ff0f"/>
+      <stop offset="1" stop-color="#94ff0f" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="hue5" cx="0.017" cy="0.6294" r=".48">
+      <stop stop-color="#19f668"/>
+      <stop offset=".22" stop-color="#19f668"/>
+      <stop offset="1" stop-color="#19f668" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="hue6" cx="0.017" cy="0.3706" r=".48">
+      <stop stop-color="#00f9e9"/>
+      <stop offset=".22" stop-color="#00f9e9"/>
+      <stop offset="1" stop-color="#00f9e9" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="hue7" cx="0.1464" cy="0.1464" r=".48">
+      <stop stop-color="#00bdf7"/>
+      <stop offset=".22" stop-color="#00bdf7"/>
+      <stop offset="1" stop-color="#00bdf7" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="hue8" cx="0.3706" cy="0.017" r=".48">
+      <stop stop-color="#314dff"/>
+      <stop offset=".22" stop-color="#314dff"/>
+      <stop offset="1" stop-color="#314dff" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="hue9" cx="0.6294" cy="0.017" r=".48">
+      <stop stop-color="#8c11ff"/>
+      <stop offset=".22" stop-color="#8c11ff"/>
+      <stop offset="1" stop-color="#8c11ff" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="hue10" cx="0.8536" cy="0.1464" r=".48">
+      <stop stop-color="#ce16ff"/>
+      <stop offset=".22" stop-color="#ce16ff"/>
+      <stop offset="1" stop-color="#ce16ff" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="hue11" cx="0.983" cy="0.3706" r=".48">
+      <stop stop-color="#ff00a0"/>
+      <stop offset=".22" stop-color="#ff00a0"/>
+      <stop offset="1" stop-color="#ff00a0" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="light">
+      <stop offset="0.1" stop-color="#fff"/>
+      <stop offset=".67" stop-color="#fff" stop-opacity="0.21"/>
+      <stop offset=".97" stop-color="#fff" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect id="tile" width="576" height="576" rx="165" fill="url(#slate)"/>
+
+  <path id="tail" fill="url(#ink)" d="M47 125C123 36 263 94 223 200C173 326 243 399 338 366Q368 489 249 538C285 433 71 519 80 386C30 316 42 232 88 178C123 137 100 108 47 125Z"/>
+  <path id="plume" fill="url(#shell)" d="M249 538C295 443 104 447 110 282C116 162 193 45 341 54C302 203 471 267 517 132C552 197 538 267 494 313Q525 316 536 354C396 351 466 503 249 538Z"/>
+  <path id="rim" fill="#fff" d="M111 283C113 179 223 111 365 201C464 263 469 411 346 452C230 491 108 417 111 283Z"/>
+  <g id="spectrum" transform="translate(289 300) scale(1.33)">
+    <circle r="100" fill="#fff"/>
+    <circle r="100" fill="url(#hue0)"/>
+    <circle r="100" fill="url(#hue1)"/>
+    <circle r="100" fill="url(#hue2)"/>
+    <circle r="100" fill="url(#hue3)"/>
+    <circle r="100" fill="url(#hue4)"/>
+    <circle r="100" fill="url(#hue5)"/>
+    <circle r="100" fill="url(#hue6)"/>
+    <circle r="100" fill="url(#hue7)"/>
+    <circle r="100" fill="url(#hue8)"/>
+    <circle r="100" fill="url(#hue9)"/>
+    <circle r="100" fill="url(#hue10)"/>
+    <circle r="100" fill="url(#hue11)"/>
+    <circle r="100" fill="url(#light)"/>
+  </g>
+  <path id="crest" fill="#fff" d="M136 203C155 125 223 49 341 54C302 203 471 267 517 132C485 243 411 249 335 218C241 180 194 177 136 203Z"/>
+  <circle id="pearl" cx="429" cy="106" r="48" fill="#fff"/>
+</svg>
