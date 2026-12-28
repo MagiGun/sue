@@ -1609,7 +1609,7 @@ fn step_39_the_three_toggles_and_enable_light_table() {
     let mut paint = cels_open("tab-39");
     for (command, label) in [
         ("anim.light_table", "Enable Light Table"),
-        ("anim.light_table.tool", "Enable/disable light table tool"),
+        ("anim.light_table.tool", "Enable/Disable Light Table Tool"),
         ("anim.light_table.cel", "Show cel-specific light table"),
         ("anim.light_table.general", "Show general light table"),
     ] {
@@ -1623,7 +1623,7 @@ fn step_39_the_three_toggles_and_enable_light_table() {
     let controls = told(&mut paint);
     for label in [
         "Enable Light Table",
-        "Enable/disable light table tool",
+        "Enable/Disable Light Table Tool",
         "Show cel-specific light table",
         "Show general light table",
     ] {

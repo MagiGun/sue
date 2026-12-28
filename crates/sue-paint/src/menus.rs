@@ -680,6 +680,7 @@ pub fn menus() -> Vec<Menu> {
                 item("anim.cel.new"),
                 item("anim.cel.duplicate"),
                 item("anim.color_pins"),
+                item("anim.between"),
                 sub(
                     &tr!("edit-track"),
                     vec![
@@ -809,11 +810,26 @@ pub fn menus() -> Vec<Menu> {
                     ],
                 ),
                 sub(
+                    &tr!("shift-and-trace"),
+                    vec![
+                        item("anim.light_table.previous"),
+                        item("anim.light_table.next"),
+                        item("anim.light_table.all"),
+                        SEP,
+                        item("anim.light_table.tool"),
+                        item("anim.light_table.reset"),
+                        item("anim.light_table.reset_all"),
+                        SEP,
+                        item("anim.light_table"),
+                    ],
+                ),
+                sub(
                     &tr!("light-table"),
                     vec![
                         item("anim.light_table"),
                         SEP,
                         item("anim.light_table.register"),
+                        item("anim.light_table.deregister"),
                         item("anim.light_table.clear"),
                     ],
                 ),

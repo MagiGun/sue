@@ -142,11 +142,12 @@ impl Row<'_> {
     }
 }
 
-/// The hit area spans the row's entire width. Round symmetrical thirds
-/// to whole points. A 40 point row has bands of 13, 14 and 13 points.
+/// The name is on the upper line, above the row center. Both lines
+/// should offer an inside drop. Reserve the outside fifth on either
+/// edge for a sibling, across the full row width.
 fn zone(rect: Rect, y: f32, accepts_children: bool) -> DropPlace {
     if accepts_children {
-        let edge = (rect.height() / 3.).round();
+        let edge = (rect.height() * 0.2).round();
         if y < rect.top() + edge {
             DropPlace::Above
         } else if y >= rect.bottom() - edge {
@@ -262,11 +263,13 @@ mod tests {
         let bounds = row(120.);
         for (y, place) in [
             (118., Above),
-            (132.9, Above),
-            (133., Into),
+            (127.9, Above),
+            (128., Into),
+            (131., Into),
             (140., Into),
-            (146.9, Into),
-            (147., Below),
+            (149., Into),
+            (151.9, Into),
+            (152., Below),
             (162., Below),
         ] {
             assert_eq!(zone(bounds, y, true), place, "{y}");
@@ -365,7 +368,12 @@ mod tests {
             assert_eq!(over(&app, src, neck_cel, 101.), Target::Blocked);
             assert_eq!(over(&app, src, neck_cel, 139.), Target::Blocked);
         }
-        assert_eq!(over(&app, hair_cel, neck, 120.), Target::Place(neck, Into));
+        // A cel or an ordinary layer dropped on the name of a track
+        // becomes a drawing in it. Whole tracks use half-rows above.
+        for y in [110., 112., 120., 130.] {
+            assert_eq!(over(&app, hair_cel, neck, y), Target::Place(neck, Into));
+            assert_eq!(over(&app, paint, neck, y), Target::Place(neck, Into));
+        }
         for folder in [group, camera] {
             assert_eq!(
                 over(&app, wrapper, folder, 120.),

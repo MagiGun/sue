@@ -174,8 +174,8 @@ impl SuePaint {
         }
     }
 
-    /// Keep only the changed track in history. The recording may also
-    /// belong to another clip or another studio.
+    /// Keep the audio changes and optional mouth track in one undo.
+    /// The recording may also belong to another clip or another studio.
     pub(crate) fn audio_clip_ok(&mut self, cx: &mut AppletContext<'_>, form: &AudioClipForm) {
         let arena = &cx.world.arena;
         let Some(before) =

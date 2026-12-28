@@ -116,6 +116,7 @@ impl SuePaint {
         {
             self.closed.insert(current);
             self.docs.retain(|doc| doc.picture != current);
+            self.leave_trace();
         }
         self.activate(&cx.world.arena, page);
     }

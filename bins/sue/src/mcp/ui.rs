@@ -97,7 +97,7 @@ fn page(mut rows: Vec<Json>, args: &Json) -> Json {
 }
 
 impl Session {
-    pub(super) fn drop_on_canvas(&mut self, path: PathBuf, a: &Json) -> Result<bool, String> {
+    pub(super) fn drop_on_canvas(&mut self, paths: Vec<PathBuf>, a: &Json) -> Result<bool, String> {
         #[derive(Debug)]
         struct DropFile(PathBuf);
         impl egui::DroppedFile for DropFile {
@@ -124,7 +124,11 @@ impl Session {
         let before = self.runtime.revision();
         let error = self.runtime.shell.last_error().0;
         self.frame(vec![Event::PointerMoved(point)], false)?;
-        self.draw_frame(vec![], false, vec![Arc::new(DropFile(path))])?;
+        let files = paths
+            .into_iter()
+            .map(|path| Arc::new(DropFile(path)) as egui::DroppedFileHandle)
+            .collect();
+        self.draw_frame(vec![], false, files)?;
         self.frames(6);
         let (serial, message) = self.runtime.shell.last_error();
         if error != serial {
@@ -171,12 +175,8 @@ impl Session {
             .accesskit_update
             .iter()
             .flat_map(|u| modal::visible_nodes(&self.ctx, u))
-            .filter_map(|node| {
-                let b = node.bounds()?;
-                let rect = bounds.intersect(Rect::from_min_max(
-                    pos2(b.x0 as f32, b.y0 as f32),
-                    pos2(b.x1 as f32, b.y1 as f32),
-                ));
+            .filter_map(|(node, visible)| {
+                let rect = bounds.intersect(visible?);
                 let label = readable_label(node)?;
                 if !rect.is_positive() {
                     return None;
@@ -415,13 +415,16 @@ impl Session {
                     .ok_or("Unknown key")?;
                 for pressed in [true, false] {
                     self.frame(
-                        vec![Event::Key {
-                            key,
-                            physical_key: None,
-                            pressed,
-                            repeat: false,
-                            modifiers: mods,
-                        }],
+                        vec![
+                            Event::ModifiersChanged(mods),
+                            Event::Key {
+                                key,
+                                physical_key: None,
+                                pressed,
+                                repeat: false,
+                                modifiers: mods,
+                            },
+                        ],
                         false,
                     )?;
                 }
@@ -453,15 +456,22 @@ impl Session {
                     pressed,
                     modifiers: mods,
                 };
-                self.frame(vec![Event::PointerMoved(start)], false)?;
-                if action == "scroll" {
-                    let delta = a["delta"].as_f64().ok_or("Supply scroll delta in points")? as f32;
+                // Keep modifiers down through the entire drag, including
+                // PointerMoved events that have no modifier field.
+                let delta = (action == "scroll")
+                    .then(|| a["delta"].as_f64().ok_or("Supply scroll delta in points"))
+                    .transpose()?;
+                self.frame(
+                    vec![Event::ModifiersChanged(mods), Event::PointerMoved(start)],
+                    false,
+                )?;
+                if let Some(delta) = delta {
                     self.frame(
                         vec![Event::MouseWheel {
                             unit: egui::MouseWheelUnit::Point,
                             phase: egui::TouchPhase::Move,
                             source: egui::MouseWheelSource::Wheel,
-                            delta: vec2(0., delta),
+                            delta: vec2(0., delta as f32),
                             modifiers: mods,
                         }],
                         false,
@@ -482,6 +492,13 @@ impl Session {
                 }
             }
             _ => return Err("Unknown UI action".into()),
+        }
+        // Keyboard shortcuts and range selections read InputState as well
+        // as the flags on each event. Release before the next MCP action.
+        if mods != Modifiers::NONE
+            && matches!(action, "key" | "click" | "drag" | "hover" | "scroll")
+        {
+            self.frame(vec![Event::ModifiersChanged(Modifiers::NONE)], false)?;
         }
         self.frames(4);
         Ok(json!({"input":action,"picture":self.picture().ok().map(|p|p.to_string())}))

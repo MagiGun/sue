@@ -1,5 +1,6 @@
 //! A local headless Sue session. Only sue-cli explicitly starts this
 //! service. The regular app and its live documents are never attached.
+mod between;
 mod camera2d;
 mod cels;
 mod document;
@@ -10,6 +11,7 @@ mod paths;
 mod pins;
 mod protocol;
 mod ui;
+mod vector_ink;
 mod world;
 
 use super::{
@@ -76,6 +78,8 @@ fn registry() -> Vec<Tool> {
         ),
         document::canvas_tool(),
         camera2d::tool_spec(),
+        vector_ink::tool_spec(),
+        between::tool_spec(),
         cels::cel_tool(),
         pins::pins_tool(),
         document::preview_tool(),
@@ -323,6 +327,8 @@ impl Session {
             return Err("A file picker is open. Use sue_file to answer or cancel.".into());
         }
         let data_edit = matches!(name, "sue_canvas" | "sue_action" | "sue_path")
+            || (name == "sue_vector" && args["action"] != "inspect")
+            || (name == "sue_between" && args["action"] == "apply")
             || (name == "sue_color_pins"
                 && matches!(
                     args["action"].as_str(),
@@ -395,6 +401,7 @@ impl Session {
         for (index, step) in steps.iter().enumerate() {
             let name = step["tool"].as_str().unwrap_or_default();
             if matches!(name, "sue_batch" | "sue_preview")
+                || (name == "sue_between" && step["arguments"].get("size").is_some())
                 || (name == "sue_color_pins" && step["arguments"]["image"] == true)
             {
                 return Err(format!(

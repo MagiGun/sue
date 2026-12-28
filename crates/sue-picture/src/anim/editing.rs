@@ -97,6 +97,60 @@ fn key_clip(cel: Option<EntityId>, frame: u32, blank_source: EntityId, rate: Rat
     clip
 }
 
+/// Show an ordered series of existing cels until `end` (exclusive).
+/// The caller checks folder membership and permission to replace. Splice
+/// once so a long series only moves the following keys once. Retain the
+/// drawing, named blank or empty space that was showing at the right edge.
+#[must_use]
+pub fn replace_cels(
+    track: &mut Track,
+    rate: Rate,
+    length: u32,
+    keys: &[(u32, EntityId)],
+    end: u32,
+    picture: EntityId,
+) -> bool {
+    let Some(&(start, _)) = keys.first() else {
+        return false;
+    };
+    if track.kind != CELS
+        || track.locked
+        || end > length
+        || keys.last().is_some_and(|&(frame, _)| frame >= end)
+        || keys.windows(2).any(|pair| pair[0].0 >= pair[1].0)
+    {
+        return false;
+    }
+    let time = |frame: u32| Time::from_frames(i64::from(frame), rate);
+    let clips = track.clips_mut();
+    let lo = clips.partition_point(|clip| super::key_frame(clip, rate) < start);
+    let hi = clips.partition_point(|clip| super::key_frame(clip, rate) < end);
+    let mut insert = Vec::with_capacity(keys.len() + 1);
+    for &(at, cel) in keys {
+        insert.push(key_clip(Some(cel), at, picture, rate));
+    }
+    if end < length
+        && clips
+            .get(hi)
+            .is_none_or(|c| super::key_frame(c, rate) > end)
+    {
+        let mut restore = clips[..hi]
+            .last()
+            .cloned()
+            .unwrap_or_else(|| key_clip(None, end, picture, rate));
+        restore.id = 0;
+        restore.start = time(end);
+        insert.push(restore);
+    }
+    let mut until = clips.get(hi).map_or(time(length), |clip| clip.start);
+    for clip in insert.iter_mut().rev().chain(clips[..lo].last_mut()) {
+        clip.duration = super::hold_duration(clip.start, until, rate);
+        until = clip.start;
+    }
+    clips.splice(lo..hi, insert);
+    true
+}
+
 /// `track` (of an animation folder) with its keys in frames `start` up
 /// to `end` replaced by `new` (frame and key), keeping what showed at
 /// `end` and after.

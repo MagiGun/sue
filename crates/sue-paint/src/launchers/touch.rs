@@ -300,14 +300,15 @@ impl Band {
 
 impl SuePaint {
     fn action_kind(&mut self, cx: &AppletContext<'_>) -> Option<Kind> {
+        // Match press_keys. Shift takes the press even without handles.
+        if self.light_tool {
+            return Some(Kind::Light);
+        }
         if self.transform.is_some() {
             return Some(Kind::Transform);
         }
         if self.warp.is_some() {
             return Some(Kind::Pins);
-        }
-        if self.light_tool && self.light_table_box(&cx.world.arena).is_some() {
-            return Some(Kind::Light);
         }
         let doc = self.doc()?;
         if self.launcher && doc.selection.as_ref().is_some_and(|s| !s.is_empty()) {
@@ -328,11 +329,8 @@ impl SuePaint {
         if let Some(kind) = self.touch_3d_kind(&cx.world.arena) {
             return Some(kind);
         }
-        (self.object_launcher
-            && tool == Tool::Operation
-            && !self.light_tool
-            && self.object_area(cx).is_some())
-        .then_some(Kind::Object)
+        (self.object_launcher && tool == Tool::Operation && self.object_area(cx).is_some())
+            .then_some(Kind::Object)
     }
 
     pub(crate) fn touch_room(

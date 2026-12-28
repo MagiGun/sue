@@ -1,0 +1,138 @@
+//! Compact numeric proofs for text-only clients. Pair objects contain only
+//! valid request fields, so the caller can reuse or edit them verbatim.
+use super::*;
+
+const PAGE: usize = 16;
+
+fn endpoints(plan: &Plan, arena: &Arena, from: usize, last: bool) -> Result<Vec<[f32; 2]>, String> {
+    (0..=4)
+        .map(|i| {
+            plan.point(arena, from, last, i as f32 * 0.25)
+                .ok_or_else(|| "Could not resolve this stroke on the source drawing.".into())
+        })
+        .collect()
+}
+
+fn sample(line: &vector::Line, stroke: &mut Json) -> Result<(), String> {
+    let count = line.samples.len();
+    if count == 0 {
+        return Err("The sampled stroke has no points.".into());
+    }
+    // Keep the actual recorded points, including the first and last.
+    // Avoid inventing an interpolated pressure at a stationary pen lift.
+    let n = count.min(9);
+    let indices = (0..n).map(|i| i * (count - 1) / (n - 1).max(1));
+    let points: Vec<_> = indices.clone().map(|i| line.samples[i].at).collect();
+    let pressure: Vec<_> = indices.map(|i| line.samples[i].pressure).collect();
+    let bounds = vector::transform::ink_bounds(std::slice::from_ref(line), &[0])
+        .ok_or("Could not bound the sampled stroke.")?;
+    stroke["point_count"] = count.into();
+    stroke["points"] = json!(points);
+    stroke["pressure"] = json!(pressure);
+    stroke["ink_bounds"] = json!(bounds);
+    stroke["diameter"] = json!(line.tip.size);
+    stroke["rgb"] = json!(line.colors[0].map(|c| (c * 255.).round() as u8));
+    Ok(())
+}
+
+fn proof(
+    arena: &Arena,
+    plan: &Plan,
+    weight: f32,
+    size: [u32; 2],
+    reply: &mut Json,
+) -> Result<(), String> {
+    let image = plan.bitmap(arena, weight, size)?;
+    let png = sue_io::encode_png_rgba(image.size[0], image.size[1], &image.rgba)?;
+    if png.len() > 6 * 1024 * 1024 {
+        return Err("Inline image too large. Reduce the preview size.".into());
+    }
+    reply["size"] = json!(image.size);
+    reply["proof_bounds"] = json!(image.bounds);
+    reply["image_block"] = json!({
+        "type":"image","mimeType":"image/png","data":sue_io::publish::base64(&png)
+    });
+    Ok(())
+}
+
+pub(super) fn review(
+    arena: &Arena,
+    plan: &Plan,
+    frames: &[u32],
+    timing: Timing,
+    a: &Json,
+    reply: &mut Json,
+) -> Result<(), String> {
+    let offset = a.get("offset").map_or(Ok(0), |v| {
+        v.as_u64()
+            .filter(|&n| n < plan.pairs.len() as u64)
+            .map(|n| n as usize)
+            .ok_or("Use the returned next_offset for another page of pairs.")
+    })?;
+    let size = input::size(a)?;
+    let middle = plan.start + (plan.end - plan.start) / 2;
+    let preview_frame = a
+        .get("preview_frame")
+        .map_or(Ok(middle.max(frames[0])), input::frame)?;
+    if !(plan.start..=plan.end).contains(&preview_frame) {
+        return Err(format!(
+            "Choose preview_frame from {} through {}.",
+            plan.start, plan.end
+        ));
+    }
+    let held = if preview_frame == plan.end {
+        plan.end
+    } else {
+        frames
+            .iter()
+            .rev()
+            .copied()
+            .find(|&f| f <= preview_frame)
+            .unwrap_or(plan.start)
+    };
+    let weight = timing.weight((held - plan.start) as f32 / (plan.end - plan.start) as f32);
+    let preview = a["action"] == "preview";
+    // The same native validation runs on a plan even when only reporting
+    // endpoints. Invalid anchors must fail before an agent accepts a plan.
+    let lines = plan.preview(arena, weight)?;
+    let mut pairs = Vec::new();
+    let mut strokes = Vec::new();
+    for pair in plan.pairs.iter().skip(offset).take(PAGE) {
+        let anchors = pair
+            .anchors
+            .iter()
+            .map(|p| json!({"from":p.from, "to":p.to, "offset":p.offset}))
+            .collect::<Vec<_>>();
+        pairs.push(json!({
+            "from":pair.from,"to":pair.to,"reverse":pair.reverse,"anchors":anchors
+        }));
+        let mut stroke = json!({
+            "from":pair.from,"to":pair.to,
+            "closed":plan.loop_pair(pair.from),"dot":plan.dot_pair(pair.from),
+            "first_points":endpoints(plan, arena, pair.from, false)?,
+            "last_points":endpoints(plan, arena, pair.from, true)?
+        });
+        if preview {
+            // The last key preserves its native order and pen direction.
+            // Intermediate cels and the first key use the first order.
+            let index = if weight == 1. { pair.to } else { pair.from };
+            sample(&lines[index], &mut stroke)?;
+        }
+        strokes.push(stroke);
+    }
+    drop(lines);
+    let end = offset + pairs.len();
+    reply["offset"] = offset.into();
+    reply["next_offset"] = json!((end < plan.pairs.len()).then_some(end));
+    reply["pairs"] = Json::Array(pairs);
+    reply["strokes"] = Json::Array(strokes);
+    if preview {
+        reply["preview_frame"] = preview_frame.into();
+        reply["held_frame"] = held.into();
+        reply["weight"] = json!(weight);
+        if let Some(size) = size {
+            proof(arena, plan, weight, size, reply)?;
+        }
+    }
+    Ok(())
+}

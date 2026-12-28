@@ -1,9 +1,13 @@
 //! Optional mouth timing guides on an animation folder. Audio Clip Settings
-//! previews the same edit it accepts. A cue is an ordinary ranged track
-//! label, so it never changes exposures or needs its own project format.
+//! previews either ordinary ranged notes or a run of existing mouth cels.
+//! The sound and the selected track share a single sequence edit.
+
+mod controls;
+mod mouth;
 
 use super::{audio, forms::AudioClipForm};
 use crate::anim::{self, audio::Window, editing};
+use mouth::{Mode, Mouth};
 use std::fmt::Write;
 use std::sync::Arc;
 use sue_core::{Arena, EntityId, PCMFloat1D, Rate, Value};
@@ -17,6 +21,7 @@ const SAMPLE_LIMIT: usize = 8_000_000;
 pub(crate) struct LipCues {
     folder: Option<(usize, EntityId)>,
     threshold: f64,
+    mouth: Box<Mouth>,
     // The clip's original signature is checked before each preview and OK.
     // Cache only the derived envelope, never the source recording.
     peaks: Option<Arc<Peaks>>,
@@ -27,6 +32,7 @@ impl Default for LipCues {
         Self {
             folder: None,
             threshold: -24.0,
+            mouth: Box::default(),
             peaks: None,
         }
     }
@@ -143,68 +149,13 @@ struct Run {
 
 fn destination(arena: &Arena, track: &Track) -> Option<EntityId> {
     let folder = anim::track_folder(track)?;
-    let entity = arena.get_by_id(folder).ok()?;
-    let locked = entity
-        .property(sue_model::picture::LOCKED)
-        .and_then(Value::as_bool)
-        == Some(true);
     (track.kind == anim::CELS
-        && !track.locked
-        && !locked
+        && editing::range::editable(arena, track)
         && anim::is_animation_folder(arena, folder))
     .then_some(folder)
 }
 
 impl AudioClipForm {
-    pub(crate) fn lip_controls(&mut self, ui: &mut egui::Ui, theme: &Theme, arena: &Arena) -> bool {
-        let Some(sequence) = anim::timeline(arena, self.picture) else {
-            return self.lips.folder.is_none();
-        };
-        let mut names = vec![tr!("off")];
-        let mut targets = vec![None];
-        for (i, track) in sequence.tracks.iter().enumerate() {
-            if let Some(folder) = destination(arena, track) {
-                names.push(format!("{}. {}", i + 1, anim::track_name(arena, track)));
-                targets.push(Some((i, folder)));
-            }
-        }
-        if targets.len() == 1 && self.lips.folder.is_none() {
-            return true;
-        }
-        let mut selected = targets
-            .iter()
-            .position(|&id| id == self.lips.folder)
-            .unwrap_or(0);
-        wm::form_grid(ui, "lip-controls", theme, |grid| {
-            grid.row(&tr!("lip-folder"), |ui| {
-                wm::dropdown("lip-target", &mut selected, &names).show(ui, theme);
-                self.lips.folder = targets[selected];
-            });
-            if self.lips.folder.is_some() {
-                grid.row(&tr!("lip-threshold"), |ui| {
-                    wm::number_field("lip-level", &mut self.lips.threshold)
-                        .range(-54.0..=0.0)
-                        .decimals(0)
-                        .step(1.0)
-                        .suffix(" dB")
-                        .show(ui, theme);
-                });
-            }
-        });
-        if self.lips.folder.is_none() {
-            return true;
-        }
-        let preview = self.preview_lips(arena, sequence);
-        let valid = preview.is_ok();
-        let text = preview.unwrap_or_else(|error| error);
-        ui.label(
-            egui::RichText::new(text)
-                .font(theme.text_font(wm::TextRole::Caption))
-                .color(theme.text_muted()),
-        );
-        valid
-    }
-
     fn preview_lips(&mut self, arena: &Arena, sequence: &Sequence) -> Result<String, String> {
         let mut clip = sequence
             .tracks
@@ -228,6 +179,14 @@ impl AudioClipForm {
         if self.lips.peaks.as_ref().is_none_or(|p| p.key != key) {
             self.lips.peaks = Some(Arc::new(Peaks::read(&clip, pcm, key)?));
         }
+        if self.lips.mouth.mode != Mode::Notes {
+            let (index, plan) = self
+                .lips
+                .drawings(arena, self.picture, sequence, &clip, key)?;
+            let text = plan.summary();
+            self.lips.mouth.review(&sequence.tracks[index], plan);
+            return Ok(text);
+        }
         let (_, runs) = self.lips.plan(arena, sequence, &clip, key)?;
         let open = tr!("lip-open");
         let closed = tr!("lip-closed");
@@ -248,26 +207,19 @@ impl AudioClipForm {
 }
 
 impl LipCues {
-    fn plan(
-        &self,
+    fn inputs<'a>(
+        &'a self,
         arena: &Arena,
-        sequence: &Sequence,
+        sequence: &'a Sequence,
         clip: &Clip,
         key: (u64, Rate, u32),
-    ) -> Result<(usize, Vec<Run>), String> {
+    ) -> Result<(usize, &'a Track, &'a Peaks, f32), String> {
         let (index, id) = self.folder.ok_or_else(|| tr!("lip-changed"))?;
         let track = sequence
             .tracks
             .get(index)
             .filter(|t| destination(arena, t) == Some(id))
             .ok_or_else(|| tr!("lip-changed"))?;
-        if track
-            .properties
-            .get(editing::TRACK_NOTES)
-            .is_some_and(|v| v.as_str().is_none())
-        {
-            return Err(tr!("lip-changed"));
-        }
         let gain = anim::volume_of(clip);
         if gain == 0.0 || !clip.enabled {
             return Err(tr!("lip-muted"));
@@ -277,6 +229,24 @@ impl LipCues {
             .as_ref()
             .filter(|p| p.key == key)
             .ok_or_else(|| tr!("lip-changed"))?;
+        Ok((index, track, peaks, gain))
+    }
+
+    fn plan(
+        &self,
+        arena: &Arena,
+        sequence: &Sequence,
+        clip: &Clip,
+        key: (u64, Rate, u32),
+    ) -> Result<(usize, Vec<Run>), String> {
+        let (index, track, peaks, gain) = self.inputs(arena, sequence, clip, key)?;
+        if track
+            .properties
+            .get(editing::TRACK_NOTES)
+            .is_some_and(|v| v.as_str().is_none())
+        {
+            return Err(tr!("lip-changed"));
+        }
         let runs = peaks.runs(track, gain, AudioClipForm::factor(self.threshold));
         if runs.is_empty() {
             return Err(tr!("lip-full"));
@@ -303,6 +273,15 @@ impl AudioClipForm {
             sequence.rate,
             anim::length(arena, self.picture),
         );
+        if self.lips.mouth.mode != Mode::Notes {
+            let (index, plan) = self
+                .lips
+                .drawings(arena, self.picture, sequence, clip, key)?;
+            return self
+                .lips
+                .mouth
+                .commit(&mut sequence.tracks[index], self.picture, plan);
+        }
         let (index, runs) = self.lips.plan(arena, sequence, clip, key)?;
         // Append in one pass. Repeated with_track_note would copy the sequence
         // for every cue and reserialize the artist's existing rows.
@@ -328,6 +307,7 @@ impl AudioClipForm {
 
 #[cfg(test)]
 mod tests {
+    mod mouth_tests;
     use super::*;
     use sue_core::{Entity, Time, UndoStack};
     use sue_model::SequenceEdit;

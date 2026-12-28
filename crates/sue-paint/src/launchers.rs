@@ -738,6 +738,18 @@ impl SuePaint {
         self.clipboard = kept;
     }
 
+    fn trace_done(&self, cx: &AppletContext<'_>) -> Slot {
+        let id = "anim.light_table.tool";
+        Slot::Button(Button {
+            id: id.to_owned(),
+            icon: Icon::Confirm,
+            name: tr!("done"),
+            keys: keys_of(&self.menus, id, cx),
+            on: false,
+            enabled: true,
+        })
+    }
+
     /// While the Light table tool is out: the box around what the light
     /// table's layers show, with its corner and edge handles, the turning
     /// handle on its stalk and its middle, and a launcher under it (flip
@@ -757,6 +769,22 @@ impl SuePaint {
             return;
         }
         let Some((layers, quad)) = self.light_table_box(&cx.world.arena) else {
+            // A hidden reference or a frame with no registration still
+            // owns pointer presses. Keep the exit within reach.
+            if self.gesture.is_none()
+                && let Some(command) = self
+                    .action_bar(
+                        touch::Kind::Light,
+                        ui,
+                        viewport,
+                        &[viewport.center_bottom()],
+                        &[self.trace_done(cx)],
+                        theme,
+                    )
+                    .0
+            {
+                self.run(&command, cx);
+            }
             return;
         };
         let Some(view) = self.docs.get(self.active).map(|doc| doc.view) else {
@@ -823,12 +851,10 @@ impl SuePaint {
             Icon::FlipHorizontal,
             tr!("light-table-flip"),
         ))];
-        slots.extend(
-            ["anim.light_table.reset", "anim.light_table.tool"]
-                .iter()
-                .filter_map(|command| self.launcher_button(command, &facts, cx))
-                .map(Slot::Button),
-        );
+        if let Some(reset) = self.launcher_button("anim.light_table.reset", &facts, cx) {
+            slots.push(Slot::Button(reset));
+        }
+        slots.push(self.trace_done(cx));
         match self
             .action_bar(touch::Kind::Light, ui, viewport, &shown, &slots, theme)
             .0
@@ -842,16 +868,15 @@ impl SuePaint {
                 else {
                     return;
                 };
-                let layers = Self::with_kept(&cx.world.arena, layers);
-                for (layer, was, _) in &layers {
-                    if let Ok(entity) = cx.world.arena.get_by_id_mut(*layer) {
-                        let flipped = was.then(middle, 0.0, 1.0, true, size);
-                        entity
-                            .properties_mut()
-                            .set(crate::anim::PLACE, flipped.text());
-                    }
+                let edit = crate::anim::shift_places(
+                    &cx.world.arena,
+                    &layers,
+                    &tr!("light-table-flip"),
+                    |place| place.then(middle, 0.0, 1.0, true, size),
+                );
+                if !edit.is_empty() {
+                    Self::apply(cx, edit);
                 }
-                Self::light_table_step(cx, &layers);
                 if let Some(doc) = self.docs.get_mut(self.active) {
                     doc.compositor
                         .refresh(&cx.world.arena, [0, 0, u32::MAX, u32::MAX]);

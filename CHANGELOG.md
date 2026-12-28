@@ -13,6 +13,10 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Generate editable vector inbetweens on ones, twos or a custom interval. Pair strokes, adjust their direction and motion, and fill the new lines from saved Auto Paint Frames marks.
+- Shift and Trace for neighboring drawings, block timing and linked Paste in the Exposure Sheet, mouth drawing assignments from loudness or pasted timing, and reviewed cleanup and registration of paper scans.
+- Local MCP tools for drawing vector cels, planning and generating inbetweens and reviewing groups of imported pictures. Headless Shift and Ctrl actions and scrolled controls follow the on-screen input.
+
 - Added All Layers playback to Auto Paint Frames. Check a fill through holds, blanks and reused drawings before painting. Improved tracking when one eye disappears or several groups move separately.
 - Move an animation folder in one step using the Layer palette, ordering commands or phone buttons. The preview shows whether a drop goes above, inside or below a folder. Moving one animation track past another preserves their drawings and timing.
 - Agents can check proposed paint by pixel or image, move complete animation folders into a 2D camera and work with the active dialog without selecting controls behind it.

@@ -171,7 +171,7 @@ impl SuePaint {
         }
         self.tab_menu_ui(ui, cx, theme);
         if let Some(place) = output.chosen {
-            self.active = main[place];
+            self.switch_canvas(main[place]);
         }
         if let Some((from, to)) = output.moved {
             let (a, b) = (main[from], main[to]);
@@ -185,7 +185,7 @@ impl SuePaint {
             }
         }
         if let Some(place) = output.closed {
-            self.active = main[place];
+            self.switch_canvas(main[place]);
             self.run("file.close", cx);
         } else if let Some((place, _)) = output.torn {
             self.float_canvas(main[place], cx);
@@ -224,7 +224,7 @@ impl SuePaint {
             MenuEvent::Picked(command) => {
                 self.chrome.tab_menu = None;
                 if index < self.docs.len() {
-                    self.active = index;
+                    self.switch_canvas(index);
                     if command == "window.float" {
                         self.float_canvas(index, cx);
                     } else {
@@ -337,7 +337,7 @@ impl SuePaint {
             }
         }
         if let Some(index) = pick {
-            self.active = index;
+            self.switch_canvas(index);
         }
         let own = cell(own.unwrap_or_default());
         ui.painter().rect_stroke(

@@ -5410,3 +5410,24 @@ The Layer palette resolves top, middle and bottom targets to DropPlace. The anim
 Auto Paint Frames can render a proposed fill in a transient composite using the frame view, including held drawing IDs. The still cache holds one frame and playback limits the longest edge to 512 pixels. The compositor bounds intermediate masks, checks generated layers for edits, and rejects unsupported stacks. Changing only a paint color can reuse region spans. The tracker checks a nested pair against a separate landmark. For separately moving shapes it compares local transforms from bounded neighbor pairs, requires independent supporting contours and rejects competing predictions. Anchor marks retain priority.
 
 The MCP proof action returns sampled colors and an optional image. Its frame refers to the requested exposure, even when the same drawing first appeared earlier. Pagination limits individual report sizes. Modal control discovery uses the current egui widget layers and accessibility hierarchy to filter blocked controls.
+
+### Make, time and check a shot
+
+The animation folder owns the keys. A generated drawing has its own
+vector lines and raster cache. The matcher reads through an ordinary
+Auto Paint Frames wrapper to the original ink. It rejects ambiguous
+stacks and leaves linked masks on their original drawings. Generation
+uses a bounded request, a stroke pairing and the source revision. The
+first application checks the revision again before committing the
+group. The local MCP entry points are `sue_vector` and `sue_between`.
+An MCP `sue_file` drop may also take a group of workspace pictures.
+
+Cel ranges use the same frame rounding as playback. Holds span the
+difference between successive boundaries, including at rates where
+one frame is a fractional number of flicks. Timing changes and newly
+imported sequences can extend a full-length parent. A trimmed or locked
+parent is protected. Drawing substitutions preserve the hold following
+the clip. Shift and Trace changes registration of references without
+rewriting the cel. Auto Paint Frames uses local motion to distinguish
+moving neighbors and requires more support for a distant match after
+a disappearance.

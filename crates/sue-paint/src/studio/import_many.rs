@@ -2,6 +2,8 @@
 //! dialog, or dropped together on a canvas), and layers that come to be
 //! cels of an animation folder: they show on its timeline at once.
 
+mod scan;
+
 use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -38,6 +40,7 @@ pub(crate) struct ImportMany {
     /// Only Frames uses these. Existing timelines keep their frame rate.
     pub timing: anim::SequenceTiming,
     pub new_timeline: bool,
+    scan: scan::Scan,
 }
 
 /// File names in the order people count them: `img2` before `img10`,
@@ -129,6 +132,9 @@ pub(crate) fn import_many_ui(ui: &mut Ui, many: &mut ImportMany, theme: &Theme) 
             .show(ui, theme)
             .clicked()
         {
+            if many.how != choice {
+                many.scan.invalidate();
+            }
             many.how = choice;
         }
     }
@@ -151,6 +157,7 @@ pub(crate) fn import_many_ui(ui: &mut Ui, many: &mut ImportMany, theme: &Theme) 
                 });
             });
         }
+        return many.scan.show(ui, &many.paths, theme);
     }
     Outcome::Open
 }
@@ -173,6 +180,12 @@ impl SuePaint {
             how: ImportAs::Layers,
             at,
             timing: anim::SequenceTiming::default(),
+            scan: scan::Scan::new(
+                self.picture()
+                    .and_then(|picture| cx.world.arena.get_by_id(picture).ok())
+                    .and_then(sue_model::picture::size)
+                    .unwrap_or_default(),
+            ),
             new_timeline: self
                 .picture()
                 .is_some_and(|picture| anim::timeline(&cx.world.arena, picture).is_none()),
@@ -192,6 +205,7 @@ impl SuePaint {
     pub(crate) fn add_to_import_many(&mut self, cx: &mut AppletContext<'_>, path: &Path) {
         if let Some(Dialog::ImportMany(many)) = &mut self.dialog {
             if !many.paths.iter().any(|known| known == path) {
+                many.scan.invalidate();
                 many.paths.push(path.to_path_buf());
                 many.paths.sort_by(|a, b| natural_order(a, b));
             }
@@ -241,15 +255,36 @@ impl SuePaint {
             .filter(|base| !base.is_empty())
             .unwrap_or_else(|| tr!("imported"));
         let below = self.doc().and_then(|doc| doc.layer);
-        let built = anim::import_sequence(
-            &cx.world.arena,
-            picture,
-            below,
-            &folder,
-            many.paths.iter().map(|path| read_cel(path)),
-            many.timing,
-            &label,
-        );
+        let size = cx
+            .world
+            .arena
+            .get_by_id(picture)
+            .ok()
+            .and_then(sue_model::picture::size);
+        let built = match many.scan.checked(many.paths.len(), size) {
+            Ok(None) => anim::import_sequence(
+                &cx.world.arena,
+                picture,
+                below,
+                &folder,
+                many.paths.iter().map(|path| read_cel(path)),
+                many.timing,
+                &label,
+            ),
+            Ok(Some(review)) => anim::import_sequence(
+                &cx.world.arena,
+                picture,
+                below,
+                &folder,
+                review.pictures(),
+                many.timing,
+                &tr!(
+                    "import-pictures",
+                    count = many.paths.len() - review.rejected
+                ),
+            ),
+            Err(error) => return cx.fail(error),
+        };
         let (edit, row) = match built {
             Ok(done) => done,
             Err(error) => {

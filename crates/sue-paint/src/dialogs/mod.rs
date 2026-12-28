@@ -12,6 +12,7 @@
 
 mod anim;
 pub(crate) mod assets;
+mod between;
 mod brush_install;
 mod canvas;
 mod color;
@@ -207,6 +208,8 @@ pub(crate) enum Dialog {
     Shade(Box<shading::Review>),
     /// Paint regions on successive cels using editable color hints.
     ColorPins(Box<color_pins::Review>),
+    /// Review vector strokes and guide inserted drawings.
+    Between(Box<between::Review>),
     Companion,
     /// The Hand Scanner: the camera poses the 3D hand (its camera,
     /// tracker and the pose to go back to live on the studio).
@@ -425,9 +428,13 @@ impl Dialog {
             .fixed(BINDING_SIZE.y)
             .enter_is_the_bodys(),
             Dialog::Comps(_) => Look::new(tr!("layer-comps"), Form, Footer::close()),
-            Dialog::Exposure => Look::new(tr!("exposure-sheet"), Wide, Footer::none())
-                .room(14.0)
-                .enter_is_the_bodys(),
+            // A virtual sheet fills its viewport. Give it a definite initial
+            // height so its content cannot grow the dialog on every pass.
+            Dialog::Exposure => {
+                Look::new(tr!("exposure-sheet"), Width::Points(780.), Footer::none())
+                    .fixed(560.)
+                    .enter_is_the_bodys()
+            }
             Dialog::Frame(_) => Look::new(tr!("new-frame-border-folder"), Form, ok()),
             Dialog::RemoveMaterials(_) => Look::new(
                 tr!("delete-material"),
@@ -608,6 +615,9 @@ impl Dialog {
             Dialog::Companion => {
                 Look::new(tr!("companion-title"), Form, Footer::close()).enter_is_the_bodys()
             }
+            Dialog::Between(review) => {
+                Look::new(tr!("between-title"), Width::Points(820.), review.footer()).fixed(520.)
+            }
             Dialog::ColorPins(review) => Look::new(
                 tr!("color-pins-title"),
                 Width::Points(884.),
@@ -667,7 +677,7 @@ impl SuePaint {
         // Show cel settings over the canvas, even when a separate export
         // window would come up behind the working window.
         .host(
-            if matches!(dialog, Dialog::Pressure(_) | Dialog::ColorPins(_))
+            if matches!(dialog, Dialog::Pressure(_) | Dialog::Between(_) | Dialog::ColorPins(_))
                 || matches!(&dialog, Dialog::Anim(anim) if matches!(**anim, AnimDialog::Cels(_) | AnimDialog::GoToFrame(_) | AnimDialog::Camera(_)))
             {
                 DialogHost::Embedded
@@ -681,6 +691,9 @@ impl SuePaint {
         .resizable();
         if let Some(label) = &look.footer.accept {
             host = host.accept(label.clone());
+        }
+        if let Dialog::Between(review) = &dialog {
+            host = host.accept_enabled(review.can_apply());
         }
         if let Dialog::ColorPins(review) = &dialog {
             host = host.accept_enabled(review.can_apply());
@@ -707,7 +720,11 @@ impl SuePaint {
             let room = screen.height() - theme.space(Space::P48) * 4.0;
             let height = if matches!(
                 dialog,
-                Dialog::Poses(_) | Dialog::Views(_) | Dialog::ColorPins(_)
+                Dialog::Poses(_)
+                    | Dialog::Views(_)
+                    | Dialog::Between(_)
+                    | Dialog::ColorPins(_)
+                    | Dialog::Exposure
             ) && screen.width().min(screen.height()) < 640.
             {
                 // Keep both the gallery and the confirmation row in reach
@@ -845,6 +862,7 @@ impl SuePaint {
             Dialog::Perspective(perspective) => perspective_ui(ui, perspective, theme),
             Dialog::Correction(_, filter, ..) => self.correction_dialog_ui(ui, filter, cx, theme),
             Dialog::Companion => self.companion_panel(ui, cx, theme),
+            Dialog::Between(review) => review.show(ui, theme, &cx.world.arena),
             Dialog::ColorPins(review) => review.show(ui, theme, &cx.world.arena),
             Dialog::Shade(review) => review.show(ui, theme),
             Dialog::Colorize(colorize) => colorize_ui(ui, colorize, theme),
@@ -896,6 +914,15 @@ impl SuePaint {
 
     /// What OK (or Enter) does, for each kind of dialog.
     pub(crate) fn dialog_ok(&mut self, cx: &mut AppletContext<'_>, mut dialog: Dialog) {
+        if let Dialog::Between(review) = &mut dialog {
+            if !self.between_ok(cx, review) {
+                self.auto.queue.clear();
+                self.dialog = Some(dialog);
+            } else {
+                self.record_dialog_closed(None);
+            }
+            return;
+        }
         if let Dialog::ColorPins(review) = &mut dialog {
             let applied = self.color_pins_ok(cx, review);
             if !applied {
@@ -975,6 +1002,7 @@ impl SuePaint {
                 self.companion_dismiss();
                 cx.notify(tr!("companion-on"));
             }
+            Dialog::Between(_) => unreachable!("reviewed before recording"),
             Dialog::ColorPins(_) => unreachable!("color pins complete before recording"),
             Dialog::Shade(_) => unreachable!("shade completes before recording"),
             Dialog::Colorize(colorize) => self.colorize_ok(cx, &colorize),
@@ -1052,6 +1080,7 @@ impl SuePaint {
             | Dialog::DivideFrame(_)
             | Dialog::SimpleTone(_)
             | Dialog::Anim(_)
+            | Dialog::Between(_)
             | Dialog::ColorPins(_)
             | Dialog::Shade(_)
             | Dialog::Colorize(_) => {}

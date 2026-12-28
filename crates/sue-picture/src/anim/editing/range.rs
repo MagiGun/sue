@@ -9,6 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use sue_model::{SequenceEdit, picture};
 
 mod copied;
+pub mod sheet;
 
 /// Extra passes inserted immediately after the picked frames.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -168,8 +169,11 @@ fn validate(sequence: &Sequence, length: u32, selection: &Selection) -> Result<(
 }
 
 fn holds(track: &Track, frame: u32, rate: Rate, picture: EntityId) -> Clip {
-    let time = Time::from_frames(i64::from(frame), rate);
-    let index = track.clips().partition_point(|clip| clip.start <= time);
+    // Read the same key as cel_at, including older edits whose start is
+    // a flick either side of the nominal frame boundary.
+    let index = track
+        .clips()
+        .partition_point(|clip| anim::key_frame(clip, rate) <= frame);
     index.checked_sub(1).map_or_else(
         || key_clip(None, frame, picture, rate),
         |i| track.clips()[i].clone(),
@@ -335,12 +339,7 @@ fn place(track: &mut Track, mut clip: Clip, frame: u32, rate: Rate, picture: Ent
 
 fn durations(track: &mut Track, rate: Rate, length: u32) {
     track.sort();
-    let one = Time::from_frames(1, rate);
-    let mut end = Time::from_frames(i64::from(length), rate);
-    for clip in track.clips_mut().iter_mut().rev() {
-        clip.duration = (end - clip.start).max(one);
-        end = clip.start;
-    }
+    anim::update_holds(track, rate, length);
 }
 
 /// Replace exposure runs, restoring the old hold at the far edge.
@@ -352,9 +351,12 @@ fn overlay(
     length: u32,
     picture: EntityId,
 ) {
-    let end = Time::from_frames(i64::from(range.end), rate);
     let after = holds(track, range.end, rate, picture);
-    let restore = range.end < length && !track.clips().iter().any(|clip| clip.start == end);
+    let restore = range.end < length
+        && !track
+            .clips()
+            .iter()
+            .any(|clip| anim::key_frame(clip, rate) == range.end);
     track
         .clips_mut()
         .retain(|clip| !range.contains(&crate::anim::key_frame(clip, rate)));
@@ -567,13 +569,16 @@ fn repeat_cels(
     let stride = cycle.stride(span);
     let skip = span - stride;
     let added = cycle.extra(span);
-    let at = Time::from_frames(i64::from(selection.end), rate);
     let after = holds(track, selection.end, rate, picture);
-    let restore = selection.end < length && !track.clips().iter().any(|clip| clip.start == at);
-    let shift = Time::from_frames(i64::from(added), rate);
+    let restore = selection.end < length
+        && !track
+            .clips()
+            .iter()
+            .any(|clip| anim::key_frame(clip, rate) == selection.end);
     for clip in track.clips_mut() {
-        if clip.start >= at {
-            clip.start = clip.start + shift;
+        let frame = anim::key_frame(clip, rate);
+        if frame >= selection.end {
+            clip.start = Time::from_frames(i64::from(frame) + i64::from(added), rate);
         }
     }
     if restore {
@@ -606,8 +611,11 @@ fn repeat_cels(
 /// A layer that runs through the insertion stays visible during the new
 /// frames. Explicit gaps, trims and split boundaries remain intentional.
 pub(in crate::anim) fn extend(track: &mut Track, at: u32, added: u32, rate: Rate) {
+    // Use rounded frame boundaries. At 13 fps adding two four-frame
+    // durations would leave a full-length clip one flick short.
+    let end = Time::from_frames(i64::from(at) + i64::from(added), rate);
     let at = Time::from_frames(i64::from(at), rate);
-    let duration = Time::from_frames(i64::from(added), rate);
+    let duration = end - at;
     for clip in track.clips_mut() {
         if clip.start >= at {
             clip.start = clip.start + duration;
@@ -615,6 +623,75 @@ pub(in crate::anim) fn extend(track: &mut Track, at: u32, added: u32, rate: Rate
             clip.duration = clip.duration + duration;
         }
     }
+}
+
+/// Standalone folder clips gate playback of every cel beneath them.
+/// Follow the old sheet end once per ancestor, leaving intentionally
+/// edited boundaries to the artist and explicitly selected rows to the
+/// ordinary range operation.
+fn extend_ancestors(
+    arena: &Arena,
+    sequence: &mut Sequence,
+    indices: &[usize],
+    length: u32,
+    new_length: u32,
+) -> Result<(), String> {
+    if new_length <= length {
+        return Ok(());
+    }
+    let ancestors: BTreeSet<_> = indices
+        .iter()
+        .map(|&i| &sequence.tracks[i])
+        .filter(|track| track.kind == CELS)
+        .filter_map(anim::track_folder)
+        .flat_map(|folder| doc::folders_around(arena, folder))
+        .collect();
+    cover_ancestors(arena, sequence, &ancestors, indices, length, new_length)
+}
+
+// New scan tracks do not exist in the arena yet. Let their intended
+// parents use the same coverage check as a retimed exposure.
+pub(in crate::anim) fn cover_ancestors(
+    arena: &Arena,
+    sequence: &mut Sequence,
+    ancestors: &BTreeSet<EntityId>,
+    indices: &[usize],
+    length: u32,
+    new_length: u32,
+) -> Result<(), String> {
+    if ancestors.is_empty() {
+        return Ok(());
+    }
+    let rate = sequence.rate;
+    let old_end = Time::from_frames(i64::from(length), rate);
+    let new_end = Time::from_frames(i64::from(new_length), rate);
+    for (i, track) in sequence.tracks.iter_mut().enumerate() {
+        let Some(layer) = setup::track_layer(track) else {
+            continue;
+        };
+        if !ancestors.contains(&layer)
+            || indices.contains(&i)
+            || !setup::standalone_layer(arena, layer)
+        {
+            continue;
+        }
+        if !editable(arena, track) {
+            return Err(tr!("timeline-locked-rows"));
+        }
+        match track.clips() {
+            [clip] if clip.start == Time::ZERO && clip.end() >= new_end => continue,
+            [clip]
+                if clip.source == layer
+                    && clip.start == Time::ZERO
+                    && clip.source_in == Time::ZERO
+                    && clip.end() == old_end =>
+            {
+                extend(track, length, new_length - length, rate)
+            }
+            _ => return Err(tr!("sheet-trimmed-ancestor", name = track.name.as_str())),
+        }
+    }
+    Ok(())
 }
 
 /// Check the whole selection before offering to repeat it. A span that
@@ -738,6 +815,9 @@ pub fn change(
     // sequence clip intact. Skip copying even the selected rows then.
     let mut out = (new_length > length || indices.iter().any(|&i| sequence.tracks[i].kind == CELS))
         .then(|| sequence.clone());
+    if let Some(sequence) = &mut out {
+        extend_ancestors(arena, sequence, &indices, length, new_length)?;
+    }
     for (row, index) in indices.into_iter().enumerate() {
         if let Some(sequence) = &mut out {
             let track = &mut sequence.tracks[index];

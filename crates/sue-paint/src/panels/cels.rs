@@ -10,8 +10,11 @@
 //! color mode. A layer dragged from the Layer palette and let go over a
 //! table is registered to it.
 
+use std::cell::RefCell;
+use std::collections::HashMap;
+
 use egui::{Align2, CornerRadius, Rect, Sense, Stroke, Ui, pos2, vec2};
-use sue_core::EntityId;
+use sue_core::{Arena, EntityId};
 use sue_wm::ui::{self as wm_ui, Density, Space, TextRole};
 use sue_wm::{AppletContext, Theme};
 
@@ -23,6 +26,9 @@ use crate::studio::SuePaint;
 /// A button of the palette: its row and column, its icon's stable name,
 /// its command, whether it can be used and whether it is lit.
 type Button = (usize, usize, &'static str, &'static str, bool, bool);
+
+/// Entity revision and the bounds of its ink, before light table placement.
+type InkBounds = HashMap<EntityId, (u64, Option<[f32; 4]>)>;
 
 /// One light table: a cel's own, or the picture's general one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -58,9 +64,44 @@ pub(crate) struct CelsUi {
     pub drawn: Vec<(Rect, Table)>,
     /// How tall the picked entry's settings were drawn last time.
     pub foot: f32,
+    bounds: RefCell<InkBounds>,
 }
 
 impl CelsUi {
+    /// A shift on a cel only changes a link. Keep the ink bounds across
+    /// those updates so moving handles doesn't repeatedly scan the raster.
+    pub(crate) fn reference_bounds(&self, arena: &Arena, layer: EntityId) -> Option<[f32; 4]> {
+        let entity = arena.get_by_id(layer).ok()?;
+        let mut cache = self.bounds.borrow_mut();
+        if let Some((revision, found)) = cache.get(&layer)
+            && *revision == entity.revision()
+        {
+            return *found;
+        }
+        let raster = crate::doc::raster(arena, layer)?;
+        if raster.format() != sue_core::PixelFormat::Rgba8 {
+            return None;
+        }
+        let [dx, dy] = sue_model::picture::LayerStyle::of(entity)
+            .offset
+            .map(|v| v as f32);
+        let found = crate::warp::bounds(raster.bytes()?, raster.width(), raster.height()).map(
+            |[x0, y0, x1, y1]| {
+                [
+                    x0 as f32 + dx,
+                    y0 as f32 + dy,
+                    x1 as f32 + dx,
+                    y1 as f32 + dy,
+                ]
+            },
+        );
+        if cache.len() >= 256 && !cache.contains_key(&layer) {
+            cache.clear();
+        }
+        cache.insert(layer, (entity.revision(), found));
+        found
+    }
+
     /// A new frame: what was drawn becomes where layers drop.
     pub(crate) fn next_frame(&mut self) {
         self.drop = std::mem::take(&mut self.drawn);
@@ -95,6 +136,181 @@ enum Did {
 }
 
 impl SuePaint {
+    /// A choice belongs to one picture and, for a local table, one
+    /// editing cel. It can outlive a frame change or an undo.
+    pub(crate) fn picked_light(&self, arena: &Arena) -> Option<(Table, EntityId)> {
+        let (table, layer) = self.anim_ui.cels.picked?;
+        let from = if table.general {
+            self.picture()
+        } else {
+            self.editing_cel(arena)
+        };
+        if from != Some(table.from) {
+            return None;
+        }
+        arena.relations().get(table.from, table.kind(), layer)?;
+        Some((table, layer))
+    }
+
+    pub(crate) fn pick_light(&mut self, entry: Option<(Table, EntityId)>) {
+        if self.anim_ui.cels.picked != entry {
+            self.light_centre = [0.0; 2];
+            self.anim_ui.cels.live = None;
+            self.anim_ui.cels.picked = entry;
+        }
+    }
+
+    /// Read the same tables for the canvas and the handles. A reference
+    /// on both tables is drawn once, from the picked table or the cel's
+    /// table by default. Never shift the drawing being worked on.
+    pub(crate) fn visible_light_tables(
+        &self,
+        arena: &Arena,
+        size: [u32; 2],
+    ) -> (Vec<anim::Traced>, Vec<anim::Traced>) {
+        if !self.light_table {
+            return (Vec::new(), Vec::new());
+        }
+        self.trace_tables(arena, size, self.picked_light(arena))
+    }
+
+    fn trace_tables(
+        &self,
+        arena: &Arena,
+        size: [u32; 2],
+        picked: Option<(Table, EntityId)>,
+    ) -> (Vec<anim::Traced>, Vec<anim::Traced>) {
+        let cel = self.editing_cel(arena);
+        let read = |from: Option<EntityId>, general: bool| {
+            let Some(from) = from else { return Vec::new() };
+            let table = Table { from, general };
+            let mut layers = anim::traced_on(arena, from, table.kind(), size);
+            layers.retain_mut(|one| {
+                one.opacity = self.anim_ui.cels.opacity(table, one.layer, one.opacity);
+                let current = cel.is_some_and(|cel| {
+                    cel == one.layer
+                        || (crate::doc::is_folder(arena, cel)
+                            && crate::doc::folders_around(arena, one.layer).contains(&cel))
+                        || (crate::doc::is_folder(arena, one.layer)
+                            && crate::doc::folders_around(arena, cel).contains(&one.layer))
+                });
+                !current
+                    && sue_model::picture::picture_of(arena, one.layer) == self.picture()
+                    && (one.only
+                        || arena.get_by_id(one.layer).is_ok_and(|entity| {
+                            let style = sue_model::picture::LayerStyle::of(entity);
+                            style.visible && style.opacity > 0.0
+                        }))
+            });
+            layers
+        };
+        let mut local = read(cel.filter(|_| self.light_cel), false);
+        let mut general = read(self.picture().filter(|_| self.light_general), true);
+        if !local.is_empty() && !general.is_empty() {
+            if let Some((table, layer)) = picked
+                && table.general
+                && general.iter().any(|one| one.layer == layer)
+            {
+                local.retain(|one| one.layer != layer);
+            }
+            general.retain(|one| !local.iter().any(|other| other.layer == one.layer));
+        }
+        (local, general)
+    }
+
+    /// Shift All enables the light table and clears the picked entry.
+    /// Test exactly that scope, even if the current pick is hidden.
+    pub(crate) fn can_shift_all(&self, arena: &Arena) -> bool {
+        self.picture().is_some_and(|picture| {
+            anim::timeline(arena, picture).is_some()
+                && !self.trace_targets(arena, picture, None).is_empty()
+        })
+    }
+
+    /// Scope a gesture to the picked entry, or all shown entries when
+    /// nothing is picked. Only the explicit reset-all includes hidden ones.
+    pub(crate) fn light_placements(
+        &self,
+        arena: &Arena,
+        reset_all: bool,
+    ) -> Vec<anim::LightPlacement> {
+        let Some(picture) = self.picture() else {
+            return Vec::new();
+        };
+        if reset_all {
+            let cel = self.editing_cel(arena);
+            let local = cel
+                .map(|cel| anim::light_table(arena, cel))
+                .unwrap_or_default();
+            return local
+                .into_iter()
+                .map(|layer| (cel, layer))
+                .chain(
+                    anim::general_light_table(arena, picture)
+                        .into_iter()
+                        .map(|layer| (None, layer)),
+                )
+                .filter(|(_, layer)| sue_model::picture::picture_of(arena, *layer) == Some(picture))
+                .filter_map(|(from, layer)| anim::LightPlacement::read(arena, from, layer))
+                .collect();
+        }
+        if !self.light_table {
+            return Vec::new();
+        }
+        self.trace_targets(arena, picture, self.picked_light(arena))
+    }
+
+    fn trace_targets(
+        &self,
+        arena: &Arena,
+        picture: EntityId,
+        picked: Option<(Table, EntityId)>,
+    ) -> Vec<anim::LightPlacement> {
+        let Some(size) = arena
+            .get_by_id(picture)
+            .ok()
+            .and_then(sue_model::picture::size)
+        else {
+            return Vec::new();
+        };
+        let (local, general) = self.trace_tables(arena, size, picked);
+        [
+            (self.editing_cel(arena), local, self.light_opacity),
+            (None, general, self.general_opacity),
+        ]
+        .into_iter()
+        .flat_map(|(from, layers, opacity)| {
+            layers.into_iter().filter_map(move |one| {
+                if opacity * one.opacity <= 0.0
+                    || picked.is_some_and(|(table, layer)| {
+                        table.general != from.is_none() || layer != one.layer
+                    })
+                {
+                    return None;
+                }
+                anim::LightPlacement::read(arena, from, one.layer)
+            })
+        })
+        .collect()
+    }
+
+    /// Follow the exposure of the locked cel even in another folder.
+    pub(crate) fn trace_neighbor(&self, arena: &Arena, next: bool) -> Option<(EntityId, EntityId)> {
+        let doc = self.doc()?;
+        let cel = self.editing_cel(arena)?;
+        let sequence = anim::timeline(arena, doc.picture)?;
+        let track = match anim::cel_folder(arena, cel) {
+            Some(folder)
+                if sequence.tracks.get(doc.track).and_then(anim::track_folder) != Some(folder) =>
+            {
+                anim::track_of(sequence, folder)?
+            }
+            _ => doc.track,
+        };
+        let layer = anim::adjacent_cel(arena, sequence, track, doc.frame, cel, next)?;
+        Some((cel, layer))
+    }
+
     /// The Animation Cels palette, as Clip Studio Paint's: three rows of
     /// light table and cel buttons with the opacity and color mode on the
     /// first, then the cel being drawn and an entry for each layer on its
@@ -121,9 +337,11 @@ impl SuePaint {
     ) {
         let cel = self.editing_cel(&cx.world.arena);
         let has = cel.is_some();
-        let registered = cel.zip(self.layer()).is_some_and(|(cel, layer)| {
-            crate::anim::light_table(&cx.world.arena, cel).contains(&layer)
-        });
+        let picked = self.picked_light(&cx.world.arena);
+        let registered = picked.is_some()
+            || cel.zip(self.layer()).is_some_and(|(cel, layer)| {
+                crate::anim::light_table(&cx.world.arena, cel).contains(&layer)
+            });
         let gap = theme.space(Space::P2);
         let edge = theme.space(Space::P8);
         // Nine buttons on the second row: they shrink to fit a narrow
@@ -142,7 +360,7 @@ impl SuePaint {
                 egui::Vec2::splat(side),
             )
         };
-        let buttons: [Button; 14] = [
+        let buttons: [Button; 17] = [
             (
                 0,
                 0,
@@ -220,6 +438,30 @@ impl SuePaint {
                 true,
                 self.light_general,
             ),
+            (
+                2,
+                4,
+                "frame-prev",
+                "anim.light_table.previous",
+                self.trace_neighbor(&cx.world.arena, false).is_some(),
+                false,
+            ),
+            (
+                2,
+                5,
+                "frame-next",
+                "anim.light_table.next",
+                self.trace_neighbor(&cx.world.arena, true).is_some(),
+                false,
+            ),
+            (
+                2,
+                6,
+                "select-all",
+                "anim.light_table.all",
+                self.can_shift_all(&cx.world.arena),
+                self.light_tool && picked.is_none(),
+            ),
         ];
         let mut run = None;
         for (row, column, name, command, enabled, lit) in buttons {
@@ -287,13 +529,13 @@ impl SuePaint {
         }
         let [red, green, blue] = self.light_tint;
         let mut tint = [red, green, blue, 255];
-        let picked = ui
+        let tint_pick = ui
             .scope_builder(egui::UiBuilder::new().max_rect(tint_rect), |ui| {
                 ui.spacing_mut().interact_size.y = side;
                 sue_wm::color_button(ui, "cels-light-tint", &mut tint, false, theme)
             })
             .inner;
-        if picked.changed {
+        if tint_pick.changed {
             self.light_tint = [tint[0], tint[1], tint[2]];
             // Picking a color shows it.
             self.light_color = true;
@@ -301,19 +543,6 @@ impl SuePaint {
 
         // The entries: the cel being drawn, its light table, then the
         // general one.
-        // The entry picked, while it is still on its table: its settings
-        // sit at the foot of the palette, apart from the list that scrolls.
-        // Only an entry of a table the palette shows: the cel's, or the
-        // general one.
-        let picked = self.anim_ui.cels.picked.filter(|(table, layer)| {
-            (table.general || Some(table.from) == cel)
-                && cx
-                    .world
-                    .arena
-                    .relations()
-                    .get(table.from, table.kind(), *layer)
-                    .is_some()
-        });
         // A held opacity belongs to the entry picked: once another is
         // picked (or none), it no longer shows anywhere.
         if self
@@ -415,11 +644,7 @@ impl SuePaint {
         }
         match did {
             Some((table, layer, Did::Pick)) => {
-                self.anim_ui.cels.picked = if self.anim_ui.cels.picked == Some((table, layer)) {
-                    None
-                } else {
-                    Some((table, layer))
-                };
+                self.pick_light((picked != Some((table, layer))).then_some((table, layer)));
             }
             Some((table, layer, Did::Off)) => {
                 let edit = if table.general {
@@ -429,7 +654,7 @@ impl SuePaint {
                 };
                 Self::apply(cx, edit);
                 if self.anim_ui.cels.picked == Some((table, layer)) {
-                    self.anim_ui.cels.picked = None;
+                    self.pick_light(None);
                 }
             }
             Some((table, layer, Did::Set(entry))) => {
@@ -791,9 +1016,12 @@ impl SuePaint {
             if layer == table.from || on.contains(&layer) {
                 continue;
             }
-            edit = edit.then(sue_core::txn::Relate::new(
-                sue_core::Relation::new(table.from, table.kind(), layer).ordered(order.clone()),
-            ));
+            let link = if table.general {
+                sue_core::Relation::new(table.from, table.kind(), layer)
+            } else {
+                anim::light_link(table.from, layer)
+            };
+            edit = edit.then(sue_core::txn::Relate::new(link.ordered(order.clone())));
             order = sue_core::OrderKey::between(Some(&order), None);
             last = Some(layer);
         }
@@ -801,7 +1029,7 @@ impl SuePaint {
             Some(layer) => {
                 if Self::apply(cx, edit) {
                     // The entry made is picked, its settings at hand.
-                    self.anim_ui.cels.picked = Some((table, layer));
+                    self.pick_light(Some((table, layer)));
                 }
             }
             None => cx.notify(tr!("already-on-this-light-table")),

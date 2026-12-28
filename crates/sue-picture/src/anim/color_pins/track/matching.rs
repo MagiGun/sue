@@ -274,6 +274,11 @@ impl History {
             let growth = r.area / old.area;
             let (support, turn) = self.agreement(frame, label, growth.sqrt());
             if support < 0.45 {
+                // After an occlusion a distant lookalike needs corroboration.
+                // Do not penalize isolated marks without usable surroundings.
+                if self.missed > 0 && distance > 1.15 && self.neighbors.len() >= 2 {
+                    continue;
+                }
                 // A larger, stretched area is often a missing divider.
                 // Reject jumps to a stationary lookalike during a blink.
                 let sibling = self.neighbors.iter().any(|other| {

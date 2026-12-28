@@ -236,3 +236,61 @@ fn losing_an_entire_group_never_recolors_a_remote_copy() {
     assert!(hits[0].problem.is_some());
     assert!(hits[0].spans.is_empty());
 }
+
+fn cuff(x: u32, visible: bool) -> Vec<u8> {
+    let mut ink = blank();
+    if visible {
+        outline(&mut ink, x - 13, 44, x + 13, 62)
+    }
+    outline(&mut ink, x - 12, 65, x + 12, 81);
+    outline(&mut ink, x - 42, 26, x - 29, 55);
+    outline(&mut ink, x - 28, 19, x - 2, 35);
+    outline(&mut ink, x + 23, 25, x + 31, 41);
+    outline(&mut ink, x + 23, 59, x + 42, 92);
+    ink
+}
+
+#[test]
+fn a_hidden_ornament_cannot_claim_a_similar_button_without_local_support() {
+    let mut line = blank();
+    outline(&mut line, 38, 16, 69, 24);
+    outline(&mut line, 27, 63, 49, 97);
+    let mut visible = line.clone();
+    outline(&mut visible, 50, 40, 67, 57);
+    let mut tracker = Tracker::new();
+    tracker
+        .step(&visible, W, H, &[pin(1, 59., 48.)], 0)
+        .unwrap();
+    let covered = tracker.step(&line, W, H, &[], 0).unwrap();
+    assert!(covered[0].problem.is_some());
+    outline(&mut line, 85, 58, 102, 75);
+    let elsewhere = tracker.step(&line, W, H, &[], 0).unwrap();
+    assert!(elsewhere[0].problem.is_some() && elsewhere[0].spans.is_empty());
+    let back = tracker.step(&visible, W, H, &[], 0).unwrap();
+    check_hit(&back[0], 59, 48);
+}
+
+#[test]
+fn cuff_keeps_its_color_when_a_matching_stripe_slides_beside_it() {
+    let mut tracker = Tracker::new();
+    tracker
+        .step(&cuff(53, true), W, H, &[pin(1, 53., 53.)], 0)
+        .unwrap();
+    for x in [76, 99, 122] {
+        let hits = tracker.step(&cuff(x, true), W, H, &[], 0).unwrap();
+        check_hit(&hits[0], x, 53);
+        assert!(!contains(&hits[0], x, 73));
+    }
+}
+
+#[test]
+fn missing_stripe_cannot_claim_its_neighbor_as_the_cuff_moves() {
+    let mut tracker = Tracker::new();
+    tracker
+        .step(&cuff(53, true), W, H, &[pin(1, 53., 53.)], 0)
+        .unwrap();
+    let hidden = tracker.step(&cuff(76, false), W, H, &[], 0).unwrap();
+    assert!(hidden[0].problem.is_some() && hidden[0].spans.is_empty());
+    let back = tracker.step(&cuff(99, true), W, H, &[], 0).unwrap();
+    check_hit(&back[0], 99, 53);
+}

@@ -277,15 +277,10 @@ impl SuePaint {
     /// click: with the Light table sub tool in hand and its Click set to
     /// reset, the layers go back where they were.
     pub(super) fn light_table_let_go(&mut self, gesture: Gesture, cx: &mut AppletContext<'_>) {
-        let Gesture::LightTable { layers, .. } = &gesture else {
+        let Gesture::LightTable { preview, .. } = &gesture else {
             return;
         };
-        let still = layers.iter().all(|(layer, before, _)| {
-            cx.world
-                .arena
-                .get_by_id(*layer)
-                .is_ok_and(|entity| crate::anim::Place::of(entity) == *before)
-        });
+        let still = preview.is_none();
         let sub = self.toolbox.current();
         let resets = self.toolbox.tool() == Tool::Operation
             && sub.mode == OPERATION_LIGHT_TABLE

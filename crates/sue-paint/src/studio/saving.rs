@@ -621,13 +621,17 @@ impl SuePaint {
     }
 
     fn close_picture(&mut self, picture: EntityId) {
-        if self.picture() == Some(picture) {
+        let before = self.picture();
+        if before == Some(picture) {
             self.companion_unlink();
         }
         self.files.close_question = None;
         self.closed.insert(picture);
         self.docs.retain(|doc| doc.picture != picture);
         self.active = self.active.min(self.docs.len().saturating_sub(1));
+        if self.picture() != before {
+            self.leave_trace();
+        }
     }
 
     fn close_question_ui(

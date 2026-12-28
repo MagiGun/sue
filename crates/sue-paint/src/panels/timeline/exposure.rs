@@ -1,23 +1,29 @@
 //! Exposure sheet editing and timing exchange.
 
+mod controls;
 mod grid;
+mod selection;
+
+#[cfg(test)]
+mod tests;
 
 use std::io::Read;
 use std::path::Path;
 
 use sue_core::EntityId;
-use sue_model::SequenceEdit;
 use sue_platform::write_atomic;
 use sue_wm::AppletContext;
 
 use crate::anim;
+use crate::anim::editing::range::sheet::{self, Command};
 use crate::studio::SuePaint;
+use selection::{Cell, State};
 
 impl SuePaint {
     /// The exposure sheet (Clip Studio Paint EX's timesheet): a row for
     /// each frame and a column for each animation folder, each cell what
-    /// that folder shows from that frame. Select a cel, blank or hold
-    /// from a cell menu, or choose a frame by its number.
+    /// that folder shows from that frame. Keep the timeline's selection,
+    /// clipboard and editing target in sync with the vertical view.
     pub(crate) fn exposure_ui(
         &mut self,
         ui: &mut egui::Ui,
@@ -29,38 +35,99 @@ impl SuePaint {
         let Some((picture, sequence, length)) = self.current_timeline(&cx.world.arena) else {
             return Outcome::Cancel;
         };
+        let tracks = anim::folders(sequence);
+        let (now, track) = self.doc().map_or((0, 0), |doc| (doc.frame, doc.track));
+        let id = egui::Id::unique(("sheet-pick", picture));
+        let frame = ui.ctx().cumulative_frame_nr();
+        let mut state = ui
+            .data_mut(|data| data.remove_temp::<State>(id))
+            .filter(|s| {
+                s.seen.saturating_add(1) >= frame
+                    && *s.rows().end() < length
+                    && *s.columns().end() < tracks.len().max(1)
+            })
+            .unwrap_or_else(|| {
+                let selection = self
+                    .anim_ui
+                    .selection
+                    .as_ref()
+                    .filter(|_| self.anim_ui.selection_picture == Some(picture));
+                State::open(&tracks, track, now, length, selection)
+            });
+        state.seen = frame;
+        let prior = (state.anchor, state.cursor);
         let grid = grid::Grid {
             arena: &cx.world.arena,
             picture,
             sequence,
             length,
-            now: self.doc().map_or(0, |doc| doc.frame),
+            now,
+            tracks: &tracks,
+            paste: sheet::can_paste(&self.anim_ui.clipboard),
         };
-        let grid::Choice {
-            close,
-            seek: go,
-            change: wanted,
-        } = grid.show(ui, theme);
-        if let Some((track, frame, content)) = wanted
-            && anim::editing::range::editable(&cx.world.arena, &sequence.tracks[track])
-        {
-            let changed = match content {
-                Some(cel) => anim::assign(sequence, track, frame, cel, picture, length),
-                None => anim::unassign(sequence, track, frame, length),
-            };
-            if let Some(edit) =
-                SequenceEdit::between(picture, tr!("exposure-sheet"), sequence, &changed)
-            {
-                Self::apply(cx, edit);
+        let choice = grid.show(ui, theme, &mut state);
+        let mut update = choice.picked || (state.anchor, state.cursor) != prior;
+        if choice.copy {
+            let selected = state.selection(&tracks);
+            match sheet::copy(&cx.world.arena, picture, &selected) {
+                Ok(frames) => {
+                    self.anim_ui.clipboard = frames;
+                    cx.notify(tr!("sheet-copied", count = selected.span()));
+                }
+                Err(error) => cx.fail(error),
             }
-            self.pick_timing(&cx.world.arena, track, frame, false);
+        } else if let Some(command) = choice.command {
+            let advance = matches!(command, Command::Name(_));
+            let selection = state.selection(&tracks);
+            let change = sheet::change(
+                &cx.world.arena,
+                picture,
+                &selection,
+                command,
+                &self.anim_ui.clipboard,
+            );
+            match change {
+                Ok((edit, selected)) => {
+                    if edit.is_none_or(|edit| Self::apply(cx, edit)) {
+                        if advance {
+                            let row = selected.end.min(length.saturating_sub(1));
+                            state.extend = false;
+                            state.pick(
+                                Cell {
+                                    col: state.cursor.col,
+                                    row,
+                                },
+                                false,
+                            );
+                            state.focus_entry = true;
+                            state.reveal = true;
+                        } else if selection != selected {
+                            state.restore(&tracks, &selected);
+                        }
+                        update = true;
+                    }
+                }
+                Err(error) => {
+                    state.focus_entry = advance;
+                    cx.fail(error);
+                }
+            }
         }
-        if let Some(frame) = go {
-            self.go_to_frame(&cx.world.arena, i64::from(frame));
+        if update {
+            if let Some(&track) = tracks.get(state.cursor.col) {
+                self.anim_ui.selection_picture = Some(picture);
+                self.anim_ui.selection = Some(state.selection(&tracks));
+                self.anim_ui.picked_keys.clear();
+                self.pick_timing(&cx.world.arena, track, state.cursor.row, false);
+            } else {
+                self.go_to_frame(&cx.world.arena, i64::from(state.cursor.row));
+            }
+            ui.ctx().request_repaint();
         }
-        if close {
+        if choice.close {
             Outcome::Cancel
         } else {
+            ui.data_mut(|data| data.insert_temp(id, state));
             Outcome::Open
         }
     }

@@ -37,6 +37,7 @@ pub(crate) const TREE: &[Entry] = &[
     Item("anim.cel.new"),
     Item("anim.cel.duplicate"),
     Item("anim.color_pins"),
+    Item("anim.between"),
     Sub(
         || tr!("edit-track"),
         &[
@@ -161,12 +162,27 @@ pub(crate) const TREE: &[Entry] = &[
         &[Item("anim.onion"), Item("anim.onion_settings")],
     ),
     Sub(
+        || tr!("shift-and-trace"),
+        &[
+            Item("anim.light_table.previous"),
+            Item("anim.light_table.next"),
+            Item("anim.light_table.all"),
+            Line,
+            Item("anim.light_table.tool"),
+            Item("anim.light_table.reset"),
+            Item("anim.light_table.reset_all"),
+            Line,
+            Item("anim.light_table"),
+        ],
+    ),
+    Sub(
         || tr!("light-table"),
         &[
             Item("anim.light_table"),
             Line,
             Item("anim.light_table.register"),
             Item("anim.light_table.register_general"),
+            Item("anim.light_table.deregister"),
             Item("anim.light_table.clear"),
         ],
     ),
@@ -266,6 +282,7 @@ mod tests {
                 "anim.cel.new",
                 "anim.cel.duplicate",
                 "anim.color_pins",
+                "anim.between",
                 "[Edit Track]",
                 "-",
                 "anim.play",
@@ -275,6 +292,7 @@ mod tests {
                 "-",
                 "[Timeline]",
                 "[Show Animation Cels]",
+                "[Shift and Trace]",
                 "[Light Table]",
                 "[Show Palette Color]",
                 "-",
@@ -286,7 +304,7 @@ mod tests {
         // The Timeline submenu as Clip Studio Paint's: Enable, New,
         // previous and next, Change settings, Change frame rate (Edit
         // Timeline), Insert and Delete frame.
-        let Some(Sub(_, timeline)) = TREE.get(11) else {
+        let Some(Sub(_, timeline)) = TREE.get(12) else {
             panic!("a Timeline submenu");
         };
         assert_eq!(

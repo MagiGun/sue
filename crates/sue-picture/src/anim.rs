@@ -20,6 +20,7 @@
 //! output frame). `docs/animation-data.md` describes the data.
 
 pub mod audio;
+pub mod between;
 pub mod cels;
 pub mod color_pins;
 pub mod editing;
@@ -186,8 +187,9 @@ impl Onion {
 /// The relation from a picture to a layer on its general light table,
 /// shown on every cel.
 pub const GENERAL_LIGHT_TABLE: &str = "sue.paint.light_table.general";
-/// Where a layer sits on a light table, moved and turned by the Light
-/// table tool without changing it: `dx,dy,degrees` (`Text`).
+/// Where a layer sits on a light table, moved without changing the art.
+/// A cel keeps it on its link. The general table and old files keep it
+/// on the layer. See [`Place`] for the text format.
 pub const PLACE: &str = "light_table.place";
 /// A layer that shows only on light tables (a file registered with Select
 /// and register file), never in the picture itself (`Bool`).
@@ -431,17 +433,89 @@ pub fn deregister_general(picture: EntityId, layers: &[EntityId]) -> Edit {
 /// position of layers on light table).
 #[must_use]
 pub fn reset_places(arena: &Arena, layers: &[EntityId]) -> Edit {
-    layers
+    let placed: Vec<_> = layers
         .iter()
-        .filter(|layer| {
-            arena
-                .get_by_id(**layer)
-                .is_ok_and(|entity| !Place::of(entity).is_still())
-        })
-        .fold(
-            Edit::new(tr!("reset-position-layers-light-table")),
-            |edit, layer| edit.then(SetProperty::new(*layer, PLACE, place_text([0.0; 3]))),
-        )
+        .filter_map(|layer| LightPlacement::read(arena, None, *layer))
+        .collect();
+    shift_places(
+        arena,
+        &placed,
+        &tr!("reset-position-layers-light-table"),
+        |_| Place::default(),
+    )
+}
+
+/// One reference as a shift begins. The same drawing may be registered
+/// on several cels, with its own registration on each one.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LightPlacement {
+    /// The cel being drawn, or None for the general light table.
+    pub cel: Option<EntityId>,
+    /// The drawing to trace.
+    pub layer: EntityId,
+    /// Its position at the start of the gesture.
+    pub place: Place,
+}
+
+fn link_place(link: &Relation) -> Option<Place> {
+    link.properties
+        .get(PLACE)
+        .and_then(Value::as_str)
+        .map(Place::parse)
+}
+
+impl LightPlacement {
+    /// Read a registration, falling back to the layer for older files.
+    #[must_use]
+    pub fn read(arena: &Arena, cel: Option<EntityId>, layer: EntityId) -> Option<Self> {
+        let entity = arena.get_by_id(layer).ok()?;
+        let place = match cel {
+            Some(cel) => link_place(&arena.relations().get(cel, LIGHT_TABLE, layer)?)
+                .unwrap_or_else(|| Place::of(entity)),
+            None => Place::of(entity),
+        };
+        Some(Self { cel, layer, place })
+    }
+}
+
+/// Move only the given registrations as one undoable step. The drawing's
+/// position, animation keys and pixels are independent of these settings.
+#[must_use]
+pub fn shift_places(
+    arena: &Arena,
+    layers: &[LightPlacement],
+    label: &str,
+    change: impl Fn(Place) -> Place,
+) -> Edit {
+    let mut edit = Edit::new(label);
+    for &LightPlacement { cel, layer, place } in layers {
+        let now = change(place);
+        if now == place {
+            continue;
+        }
+        if let Some(cel) = cel {
+            if let Some(mut link) = arena.relations().get(cel, LIGHT_TABLE, layer) {
+                link.properties.set(PLACE, now.text());
+                edit = edit.then(Relate::new(link));
+            }
+        } else {
+            // Before changing a shared placement from an older file,
+            // preserve it for every cel that still relies on it.
+            for from in arena.relations().sources(layer, LIGHT_TABLE) {
+                if let Some(mut link) = arena.relations().get(from, LIGHT_TABLE, layer)
+                    && link.properties.get(PLACE).is_none()
+                    && !layers
+                        .iter()
+                        .any(|other| other.cel == Some(from) && other.layer == layer)
+                {
+                    link.properties.set(PLACE, place.text());
+                    edit = edit.then(Relate::new(link));
+                }
+            }
+            edit = edit.then(SetProperty::new(layer, PLACE, now.text()));
+        }
+    }
+    edit
 }
 
 /// A layer as a light table shows it.
@@ -465,7 +539,7 @@ pub struct Traced {
 pub fn traced(arena: &Arena, layers: &[EntityId], size: [u32; 2]) -> Vec<Traced> {
     layers
         .iter()
-        .filter_map(|layer| traced_one(arena, *layer, LightEntry::default(), size))
+        .filter_map(|layer| traced_one(arena, *layer, LightEntry::default(), None, size))
         .collect()
 }
 
@@ -480,20 +554,27 @@ pub fn traced_on(arena: &Arena, from: EntityId, kind: &str, size: [u32; 2]) -> V
         .targets(from, kind)
         .into_iter()
         .filter_map(|layer| {
-            let entry = entry(arena, from, kind, layer);
-            entry
-                .shown
-                .then(|| traced_one(arena, layer, entry, size))
-                .flatten()
+            let link = arena.relations().get(from, kind, layer)?;
+            let entry = link_entry(&link);
+            if !entry.shown {
+                return None;
+            }
+            traced_one(arena, layer, entry, link_place(&link), size)
         })
         .collect()
 }
 
-fn traced_one(arena: &Arena, layer: EntityId, entry: LightEntry, size: [u32; 2]) -> Option<Traced> {
+fn traced_one(
+    arena: &Arena,
+    layer: EntityId,
+    entry: LightEntry,
+    place: Option<Place>,
+    size: [u32; 2],
+) -> Option<Traced> {
     let entity = arena.get_by_id(layer).ok()?;
     Some(Traced {
         layer,
-        place: Place::of(entity).map(size),
+        place: place.unwrap_or_else(|| Place::of(entity)).map(size),
         only: entity.property(ONLY).and_then(Value::as_bool) == Some(true),
         opacity: entry.opacity,
         mode: entry.mode,
@@ -588,6 +669,10 @@ pub fn entry(arena: &Arena, from: EntityId, kind: &str, layer: EntityId) -> Ligh
     let Some(link) = arena.relations().get(from, kind, layer) else {
         return LightEntry::default();
     };
+    link_entry(&link)
+}
+
+fn link_entry(link: &Relation) -> LightEntry {
     let properties = &link.properties;
     LightEntry {
         shown: properties
@@ -640,12 +725,18 @@ pub fn light_table(arena: &Arena, cel: EntityId) -> Vec<EntityId> {
     arena.relations().targets(cel, LIGHT_TABLE)
 }
 
+/// A new registration starts on peg, independent of the general table.
+#[must_use]
+pub fn light_link(cel: EntityId, layer: EntityId) -> Relation {
+    let mut link = Relation::new(cel, LIGHT_TABLE, layer);
+    link.properties.set(PLACE, Place::default().text());
+    link
+}
+
 /// The edit that puts `layer` on `cel`'s light table.
 #[must_use]
 pub fn register(cel: EntityId, layer: EntityId) -> Edit {
-    Edit::new(tr!("register-to-light-table")).then(sue_core::txn::Relate::new(
-        sue_core::Relation::new(cel, LIGHT_TABLE, layer),
-    ))
+    Edit::new(tr!("register-to-light-table")).then(Relate::new(light_link(cel, layer)))
 }
 
 /// The edit that turns `cel`'s light table upside down: its layers in
@@ -694,21 +785,57 @@ impl FrameView {
         color: Option<[f32; 3]>,
     ) -> Self {
         for traced in layers {
-            // A file on the light table shows only here; a moved layer
-            // shows moved.
-            if traced.only || traced.place.is_some() {
-                self.hidden.insert(traced.layer);
+            self.trace(*traced, opacity, color);
+        }
+        self
+    }
+
+    fn trace(&mut self, traced: Traced, opacity: f32, color: Option<[f32; 3]>) {
+        if traced.only || traced.place.is_some() {
+            self.hidden.insert(traced.layer);
+        }
+        let color = traced.mode.tint(color);
+        let skin = Skin {
+            cel: traced.layer,
+            color: color.unwrap_or([0.0; 3]),
+            tint: if color.is_some() { 1.0 } else { 0.0 },
+            opacity: opacity * traced.opacity,
+            place: traced.place,
+            force: traced.only,
+        };
+        // Onion skin may already be showing this drawing. Replace that
+        // skin so the trace takes effect immediately, exactly once.
+        if let Some(old) = self.onion.iter_mut().find(|old| old.cel == skin.cel) {
+            *old = skin;
+        } else {
+            self.onion.push(skin);
+        }
+    }
+
+    /// Apply a table after the frame has expanded folder cels. A folder
+    /// needs the same placement on each drawing inside it, even when
+    /// onion skin has already added those drawings to the frame.
+    #[must_use]
+    pub fn with_light_folders(
+        mut self,
+        arena: &Arena,
+        picture: EntityId,
+        layers: &[Traced],
+        opacity: f32,
+        color: Option<[f32; 3]>,
+    ) -> Self {
+        for &traced in layers {
+            if !crate::doc::is_folder(arena, traced.layer) {
+                self.trace(traced, opacity, color);
+                continue;
             }
-            if !self.onion.iter().any(|skin| skin.cel == traced.layer) {
-                let color = traced.mode.tint(color);
-                self.onion.push(Skin {
-                    cel: traced.layer,
-                    color: color.unwrap_or([0.0; 3]),
-                    tint: if color.is_some() { 1.0 } else { 0.0 },
-                    opacity: opacity * traced.opacity,
-                    place: traced.place,
-                    force: traced.only,
-                });
+            self.hidden.remove(&traced.layer);
+            for layer in crate::doc::members(arena, picture, traced.layer) {
+                if crate::doc::is_folder(arena, layer) {
+                    self.hidden.remove(&layer);
+                } else {
+                    self.trace(Traced { layer, ..traced }, opacity, color);
+                }
             }
         }
         self
@@ -789,6 +916,59 @@ pub fn cel_at(track: &Track, rate: Rate, frame: u32) -> Option<EntityId> {
     let clips = track.clips();
     let end = clips.partition_point(|clip| key_frame(clip, rate) <= frame);
     clips[..end].last().and_then(key_cel)
+}
+
+/// The distinct drawing before or after the one being edited. Skip
+/// repeated holds, blanks, planned cels and broken assignments. A locked
+/// drawing can be away from the playhead, so start at its nearest hold.
+#[must_use]
+pub fn adjacent_cel(
+    arena: &Arena,
+    sequence: &Sequence,
+    track: usize,
+    frame: u32,
+    cel: EntityId,
+    next: bool,
+) -> Option<EntityId> {
+    let row = sequence.tracks.get(track).filter(|row| row.kind == CELS)?;
+    let picture = sue_model::picture::picture_of(arena, cel)?;
+    let clips = row.clips();
+    let at = |clip: &Clip| key_frame(clip, sequence.rate);
+    let end = clips.partition_point(|clip| at(clip) <= frame);
+    // At tied starts only the last assignment is actually exposed.
+    let exposed = |index: usize| {
+        let clip = &clips[index];
+        if clips
+            .get(index + 1)
+            .is_some_and(|next| at(next) == at(clip))
+        {
+            return None;
+        }
+        key_cel(clip)
+    };
+    let anchor = if clips[..end].last().and_then(key_cel) == Some(cel) {
+        end - 1
+    } else {
+        (0..clips.len())
+            .filter(|&i| exposed(i) == Some(cel))
+            .min_by_key(|&i| {
+                let start = at(&clips[i]);
+                let last = clips
+                    .get(i + 1)
+                    .map_or(u32::MAX, |next| at(next).saturating_sub(1));
+                frame.abs_diff(frame.clamp(start, last))
+            })?
+    };
+    let valid = |id: &EntityId| {
+        *id != cel
+            && sue_model::picture::picture_of(arena, *id) == Some(picture)
+            && may_show(arena, sequence, track, *id)
+    };
+    if next {
+        (anchor + 1..clips.len()).filter_map(exposed).find(valid)
+    } else {
+        (0..anchor).rev().filter_map(exposed).find(valid)
+    }
 }
 
 /// Keys crossing the visible columns, including the hold from the left.
@@ -882,16 +1062,22 @@ fn tidy(track: &Track, rate: Rate, length: u32) -> Track {
     out
 }
 
+/// Consecutive frame boundaries can be a flick closer together than
+/// frame zero and frame one. Only tied or invalid keys need a fallback.
+fn hold_duration(start: Time, end: Time, rate: Rate) -> Time {
+    if end > start {
+        end - start
+    } else {
+        Time::from_frames(1, rate)
+    }
+}
+
 /// The clips are already ordered. Reuse them so changing one assignment
 /// leaves the other keys, track settings and layer links intact.
 fn update_holds(track: &mut Track, rate: Rate, length: u32) {
     let mut end = Time::from_frames(i64::from(length), rate);
     for clip in track.clips_mut().iter_mut().rev() {
-        clip.duration = Time(
-            end.flicks()
-                .saturating_sub(clip.start.flicks())
-                .max(Time::from_frames(1, rate).flicks()),
-        );
+        clip.duration = hold_duration(clip.start, end, rate);
         end = clip.start;
     }
 }
@@ -913,7 +1099,8 @@ pub fn assign(
     };
     let rate = out.rate;
     let start = Time::from_frames(i64::from(frame), rate);
-    row.clips_mut().retain(|clip| clip.start != start);
+    row.clips_mut()
+        .retain(|clip| key_frame(clip, rate) != frame);
     let mut clip = Clip::new(
         cel.unwrap_or(blank_source),
         start,
@@ -935,9 +1122,9 @@ pub fn unassign(sequence: &Sequence, track: usize, frame: u32, length: u32) -> S
         return out;
     };
     let rate = out.rate;
-    let start = Time::from_frames(i64::from(frame), rate);
     let count = row.clips().len();
-    row.clips_mut().retain(|clip| clip.start != start);
+    row.clips_mut()
+        .retain(|clip| key_frame(clip, rate) != frame);
     if row.clips().len() != count {
         update_holds(row, rate, length);
     }
@@ -1348,6 +1535,12 @@ pub fn import_sequence(
         .ok()
         .and_then(sue_model::picture::size)
         .ok_or(tr!("the-picture-has-no-size"))?;
+    if arena
+        .get_by_id(picture)
+        .is_ok_and(sue_model::picture::is_locked)
+    {
+        return Err(tr!("timeline-locked-rows"));
+    }
     let mut cels = Vec::new();
     let mut starts = Vec::new();
     let mut count = 0_u32;
@@ -1417,6 +1610,22 @@ pub fn import_sequence(
         }
     };
     let mut sequence = sequence.clone();
+    if let Some(parent) = outer {
+        if !color_pins::editable(arena, picture, parent) {
+            return Err(tr!("timeline-locked-rows"));
+        }
+        let ancestors = std::iter::once(parent)
+            .chain(crate::doc::folders_around(arena, parent))
+            .collect();
+        editing::range::cover_ancestors(
+            arena,
+            &mut sequence,
+            &ancestors,
+            &[],
+            self::length(arena, picture),
+            count,
+        )?;
+    }
     let track = sequence.tracks.len();
     sequence
         .tracks
@@ -1963,6 +2172,166 @@ mod tests {
         assert!(
             timeline(&arena, picture).is_none(),
             "undo takes it all away"
+        );
+    }
+
+    #[test]
+    fn trace_neighbors_skip_repeats_blanks_and_missing_drawings() {
+        let (mut arena, picture) = small_picture();
+        new_timeline(&arena, picture, 12, 16)
+            .apply(&mut arena)
+            .unwrap();
+        let folder = track_folder(&timeline(&arena, picture).unwrap().tracks[0]).unwrap();
+        let [a, b, c] = [0, 3, 11].map(|frame| {
+            let (mut edit, cel) = new_cel(&arena, picture, folder, frame).unwrap();
+            edit.apply(&mut arena).unwrap();
+            cel
+        });
+        let mut sequence = timeline(&arena, picture).unwrap().clone();
+        let outside = crate::doc::layers(&arena, picture)[0].id;
+        for (frame, cel) in [
+            (2, None),
+            (6, Some(b)),
+            (7, None),
+            (8, Some(EntityId::new())),
+            (9, Some(outside)),
+        ] {
+            sequence = assign(&sequence, 0, frame, cel, picture, 16);
+        }
+        let neighbor = |frame, cel, next| adjacent_cel(&arena, &sequence, 0, frame, cel, next);
+        assert_eq!(neighbor(5, b, false), Some(a));
+        assert_eq!(neighbor(5, b, true), Some(c));
+        assert_eq!(neighbor(6, b, false), Some(a));
+        assert_eq!(neighbor(13, b, true), Some(c), "locked to b");
+        assert_eq!(neighbor(1, a, false), None);
+        assert_eq!(neighbor(13, c, true), None);
+        assert_eq!(neighbor(5, EntityId::new(), true), None);
+    }
+
+    #[test]
+    fn shifted_folder_replaces_an_onion_skin_and_leaves_the_frame_untouched() {
+        use crate::composite::{RenderOptions, render_view};
+        let (mut arena, picture) = small_picture();
+        new_timeline(&arena, picture, 12, 4)
+            .apply(&mut arena)
+            .unwrap();
+        let folder = track_folder(&timeline(&arena, picture).unwrap().tracks[0]).unwrap();
+        let (mut first, ink) = new_cel(&arena, picture, folder, 0).unwrap();
+        first.apply(&mut arena).unwrap();
+        crate::doc::raster_mut(&mut arena, ink)
+            .unwrap()
+            .bytes_mut()
+            .unwrap()[20..24]
+            .copy_from_slice(&[255, 0, 0, 255]); // (1, 1)
+        let (mut second, current) = new_cel(&arena, picture, folder, 2).unwrap();
+        second.apply(&mut arena).unwrap();
+        let (mut wrap, source) = crate::doc::new_folder(&arena, picture, Some(ink), true);
+        wrap.apply(&mut arena).unwrap();
+        let sequence = assign(
+            timeline(&arena, picture).unwrap(),
+            0,
+            0,
+            Some(source),
+            picture,
+            4,
+        );
+        set(picture, sequence, "Expose folder")
+            .apply(&mut arena)
+            .unwrap();
+        register(current, source).apply(&mut arena).unwrap();
+        let local = LightPlacement::read(&arena, Some(current), source).unwrap();
+        let mut shift = shift_places(&arena, &[local], "Trace", |place| Place {
+            dx: 1.0,
+            ..place
+        });
+        shift.apply(&mut arena).unwrap();
+        let pixel = |view: &FrameView, x| {
+            render_view(
+                &arena,
+                picture,
+                [x, 1, x + 1, 2],
+                RenderOptions {
+                    paper: false,
+                    drafts: true,
+                },
+                Some(view),
+            )
+        };
+        let refs = traced_on(&arena, current, LIGHT_TABLE, [4, 4]);
+        for onion in [None, Some(Onion::default())] {
+            let view = frame_view(&arena, picture, 2, onion.as_ref(), None)
+                .unwrap()
+                .with_light_folders(&arena, picture, &refs, 1.0, None);
+            assert_eq!(view.onion.iter().filter(|skin| skin.cel == ink).count(), 1);
+            assert_eq!(pixel(&view, 1)[3], 0, "no duplicate at the old position");
+            assert_eq!(pixel(&view, 2), [255, 0, 0, 255]);
+        }
+        let original = frame_view(&arena, picture, 0, None, None).unwrap();
+        assert_eq!(pixel(&original, 1), [255, 0, 0, 255]);
+        assert_eq!(pixel(&original, 2)[3], 0);
+        let current_frame = frame_view(&arena, picture, 2, None, None).unwrap();
+        assert_eq!(pixel(&current_frame, 2)[3], 0);
+        shift.revert(&mut arena).unwrap();
+        assert_eq!(
+            LightPlacement::read(&arena, Some(current), source),
+            Some(local)
+        );
+    }
+
+    #[test]
+    fn separate_registrations_keep_their_places_across_a_general_shift_and_undo() {
+        let (mut arena, picture) = small_picture();
+        let layer = crate::doc::layers(&arena, picture).last().unwrap().id;
+        let [a, b] = ["a", "b"].map(|name| {
+            let entity = Entity::empty(name, "sue.layer");
+            let id = entity.id();
+            arena.insert_keep_id(entity).unwrap();
+            id
+        });
+        // A link saved before individual placement lived on the link.
+        arena.relate(Relation::new(a, LIGHT_TABLE, layer)).unwrap();
+        arena
+            .get_by_id_mut(layer)
+            .unwrap()
+            .properties_mut()
+            .set(PLACE, "3,2,0");
+        register(b, layer).apply(&mut arena).unwrap();
+        register_general(picture, layer).apply(&mut arena).unwrap();
+        let read = |arena: &Arena, cel| LightPlacement::read(arena, cel, layer).unwrap();
+        let mut general = shift_places(&arena, &[read(&arena, None)], "General", |p| Place {
+            dx: 9.0,
+            ..p
+        });
+        general.apply(&mut arena).unwrap();
+        assert_eq!(read(&arena, None).place.dx, 9.0);
+        assert_eq!(read(&arena, Some(a)).place.dx, 3.0);
+        assert!(read(&arena, Some(b)).place.is_still());
+        let mut local = shift_places(&arena, &[read(&arena, Some(b))], "Local", |p| Place {
+            dx: -4.0,
+            ..p
+        });
+        local.apply(&mut arena).unwrap();
+        assert_eq!(read(&arena, Some(b)).place.dx, -4.0);
+        assert_eq!(read(&arena, Some(a)).place.dx, 3.0);
+        assert_eq!(read(&arena, None).place.dx, 9.0);
+        local.revert(&mut arena).unwrap();
+        general.revert(&mut arena).unwrap();
+        assert_eq!(
+            arena
+                .get_by_id(layer)
+                .unwrap()
+                .property(PLACE)
+                .and_then(Value::as_str),
+            Some("3,2,0")
+        );
+        assert!(
+            arena
+                .relations()
+                .get(a, LIGHT_TABLE, layer)
+                .unwrap()
+                .properties
+                .get(PLACE)
+                .is_none()
         );
     }
 

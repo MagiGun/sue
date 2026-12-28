@@ -234,7 +234,7 @@ impl AnimDialog {
             Self::Sequence(_) => 16.0,
             Self::Animated(_) => 9.0,
             Self::Cels(_) => return egui::Vec2::new(row * 19.0, row * 11.0),
-            Self::AudioClip(_) => 14.0,
+            Self::AudioClip(_) => return egui::Vec2::new(row * 18.0, row * 20.0),
             Self::Label(_) | Self::StopTimelapse(..) => 4.0,
             Self::Insert(_) | Self::TrackNote(_) => 5.5,
             Self::Repeat(_) => 6.5,
@@ -838,7 +838,7 @@ fn cels_ui(ui: &mut Ui, form: &mut CelsForm, theme: &Theme) -> Outcome {
     outcome
 }
 
-/// Audio Clip Settings: volume, cuts and fades.
+/// Audio Clip Settings, including optional lip timing on a cel track.
 fn audio_clip_ui(
     ui: &mut Ui,
     form: &mut AudioClipForm,
@@ -848,6 +848,9 @@ fn audio_clip_ui(
     let mut outcome = Outcome::Open;
     let length = form.seconds;
     wm_ui::form_grid(ui, "anim-audio-form", theme, |grid| {
+        if !form.show_sound_controls(grid) {
+            return;
+        }
         grid.row(&tr!("volume"), |ui| {
             wm_ui::number_field("anim-audio-volume", &mut form.volume_db)
                 .range(AudioClipForm::QUIETEST_DB..=AudioClipForm::LOUDEST_DB)

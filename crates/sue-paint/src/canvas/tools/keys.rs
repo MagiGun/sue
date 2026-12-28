@@ -134,7 +134,12 @@ impl SuePaint {
             .as_ref()
             .is_some_and(|(tool, _)| matches!(tool, Tool::Hand | Tool::Zoom));
         if !view_tool {
-            if self.light_tool && !space && self.light_table_press(p, modifiers, cx) {
+            if self.light_tool && !space {
+                // A hidden or removed reference must not send this drag
+                // through to the brush on the actual drawing.
+                if !self.light_table_press(p, modifiers, cx) {
+                    cx.notify(tr!("light-table-nothing-to-move"));
+                }
                 return None;
             }
             // Picking the layer under the pointer and sizing the brush

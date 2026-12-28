@@ -175,11 +175,18 @@ impl SuePaint {
         f: impl FnOnce(&mut Self, &mut Ui, &mut AppletContext<'_>),
     ) {
         let (active, count) = (self.active, self.docs.len());
-        self.active = index;
+        // Drawing another picture temporarily must neither capture a
+        // press there nor retire the current picture's handles.
+        let previous = self.picture();
+        let trace = (self.light_tool, self.light_centre);
+        self.switch_canvas(index);
         self.bring_screen(index, None, cx);
         f(self, ui, cx);
         let took = pressed_in(ui, area);
         if !took && self.active == index && self.docs.len() == count {
+            if self.picture() != previous {
+                (self.light_tool, self.light_centre) = trace;
+            }
             self.active = active;
         }
     }
@@ -280,7 +287,7 @@ impl SuePaint {
                 id
             }
         };
-        self.active = index;
+        self.switch_canvas(index);
         cx.request(ShellRequest::OpenView {
             applet: me_id(),
             view: view_name(id),
@@ -294,7 +301,7 @@ impl SuePaint {
     pub(crate) fn dock_canvas(&mut self, id: u64, close: bool, cx: &mut AppletContext<'_>) {
         if let Some(index) = self.docs.iter().position(|doc| doc.window == Some(id)) {
             self.docs[index].window = None;
-            self.active = index;
+            self.switch_canvas(index);
         }
         self.chrome.windows.retain(|(open, _)| *open != id);
         if close {
@@ -405,7 +412,7 @@ impl SuePaint {
                 .get(index)
                 .is_some_and(|doc| doc.window == Some(id))
         {
-            self.active = index;
+            self.switch_canvas(index);
         }
         (self.hide, self.cover, self.ready) = (kept.0, kept.1, kept.2);
         if self.doc().is_none_or(|doc| doc.window != Some(id)) {
@@ -551,7 +558,7 @@ impl SuePaint {
             Some(at) => {
                 let (_, index) = self.chrome.drops.remove(at);
                 if index < self.docs.len() {
-                    self.active = index;
+                    self.switch_canvas(index);
                 }
                 true
             }

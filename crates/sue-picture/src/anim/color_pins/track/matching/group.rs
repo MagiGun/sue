@@ -243,22 +243,46 @@ impl History {
             {
                 return None;
             }
+            // A nearby stripe can resemble the missing target. See if its
+            // position and shape fit its own previous location better
+            // after the same motion, before assigning a new color.
+            if self.neighbors.iter().any(|&n| {
+                let distance = (t.origin + t.delta(n.center - self.region.center) - next.center)
+                    .length()
+                    / span;
+                let (g, a, q) = ratios(n, next);
+                distance < d * 0.73
+                    && distance < 0.42
+                    && (g - t.area).abs() <= 0.52
+                    && a < 0.32
+                    && q < 0.062
+            }) {
+                return None;
+            }
             let score =
-                (0.88 - 0.24 * d - 0.08 * aspect - 0.07 * (growth - t.area).abs() - 0.45 * density)
-                    .max(0.51);
-            Some(Match {
-                label,
-                point: self.carry(point, next, t.s.atan2(t.c)),
-                score,
-            })
+                0.88 - 0.24 * d - 0.08 * aspect - 0.07 * (growth - t.area).abs() - 0.45 * density;
+            Some((score, d, label))
         });
-        let Some(hit) = hits.next() else {
+        let Some(mut best) = hits.next() else {
             return Some(Err(Problem::Lost));
         };
-        Some(if hits.next().is_some() {
-            Err(Problem::Ambiguous)
-        } else {
-            Ok(hit)
-        })
+        // Separate a leading match only if its center also lands within
+        // half a width. Leave close calls for the artist to review.
+        let mut runner = 0.0_f32;
+        for mut option in hits {
+            if option.0 > best.0 {
+                std::mem::swap(&mut best, &mut option);
+            }
+            runner = runner.max(option.0);
+        }
+        let (score, d, label) = best;
+        if runner > 0. && (d > 0.48 || score - runner < 0.15) {
+            return Some(Err(Problem::Ambiguous));
+        }
+        Some(Ok(Match {
+            label,
+            point: self.carry(point, frame.regions[label], t.s.atan2(t.c)),
+            score: score.max(0.51),
+        }))
     }
 }

@@ -46,6 +46,9 @@ impl SuePaint {
             .or_else(|| current.and_then(|id| self.docs.iter().position(|doc| doc.picture == id)))
             .unwrap_or(0)
             .min(self.docs.len().saturating_sub(1));
+        if self.picture() != current {
+            self.leave_trace();
+        }
         for (index, doc) in self.docs.iter_mut().enumerate() {
             // The version drives the modified dot and quit prompt even
             // when another picture is active. Track only changed linked
@@ -103,7 +106,7 @@ impl SuePaint {
         self.closed.remove(&picture);
         self.sync_docs(arena);
         if let Some(index) = self.docs.iter().position(|doc| doc.picture == picture) {
-            self.active = index;
+            self.switch_canvas(index);
         }
     }
 

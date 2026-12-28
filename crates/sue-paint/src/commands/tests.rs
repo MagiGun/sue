@@ -61,7 +61,7 @@ fn every_menu_command_is_registered() {
 /// Animation Cels and light table palettes, and the 3D drawing figure's
 /// tool property, and Quick Access's palette menu. Named one by one, so a command no one can reach cannot
 /// hide behind a prefix.
-const IN_PALETTES: [&str; 90] = [
+const IN_PALETTES: [&str; 87] = [
     "anim.camera.key",
     "anim.camera.unkey",
     "anim.light_table.reverse",
@@ -69,11 +69,8 @@ const IN_PALETTES: [&str; 90] = [
     "anim.light_table.cel",
     "anim.light_table.general",
     "anim.light_table.opacity_target",
-    "anim.light_table.tool",
-    "anim.light_table.reset",
     "anim.light_table.file",
     "anim.light_table.register_general",
-    "anim.light_table.deregister",
     "figure.register_pose",
     "figure.pose_scanner",
     "figure.hand_scanner",
@@ -461,12 +458,16 @@ fn the_palette_offers_what_it_offered() {
             "anim.storyboard.prev",
             "anim.storyboard.next",
             "anim.color_pins",
+            "anim.between",
             "anim.drawing.key",
             "anim.drawing.breakdown",
             "anim.drawing.between",
             "anim.drawing.clear",
             "anim.drawing.prev",
             "anim.drawing.next",
+            "anim.light_table.previous",
+            "anim.light_table.next",
+            "anim.light_table.all",
             "anim.cel.rename_timeline",
             "anim.cel.rename_layer",
             // The Timeline palette's own commands (its menu and right

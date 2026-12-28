@@ -655,6 +655,68 @@ before export. Inspection does not seek. Existing keys require
 `replace:true`. Use `remove_camera_key` to remove all camera channels
 at one exact frame. For 3D drawing planes use `sue_world`.
 
+## Draw and animate vector ink
+
+Use `sue_vector` to create strokes you can still reshape in Correct Line. Make a
+new animation folder with `sue_cel`. This example uses a 240 by 180 canvas and
+a timeline of at least 15 frames. Keep the folder ID in `track`.
+
+```python
+for frame, x in [(0, 85), (12, 145)]:
+    s.call("vector", action="new_cel", folder=track, frame=frame,
+           strokes=[{"color": "#302146", "width": 3.5, "closed": True,
+                     "corners": True, "points": [[x, 44], [x + 20, 78],
+                                                 [x, 112], [x - 20, 78]]}])
+
+opts = dict(layer=track, frame=0, frames=[2, 4, 6, 8, 10], timing="smooth")
+plan = s.call("between", action="plan", **opts)
+assert len(plan["pairs"]) == 1
+s.call("between", action="apply", if_revision=plan["revision"], **opts)
+```
+
+`new_layer` creates a regular vector layer. Use `convert` with a blank raster
+`layer` or a new cel's ink ID to retain its identity. Conversion refuses any
+existing pixel data. `append` adds strokes. Points are layer pixels and can
+include a third number for pressure between 0 and 1. A single point is a dot.
+Use `inspect` first. Page through the strokes using `next_offset` and request
+a particular `stroke` and `point_offset` for full precision.
+
+### Check a match before generating drawings
+
+The playhead can sit anywhere on the first hold. Use the absolute frame
+numbers for the new exposures. Pairs use zero-based stroke indices. To guide
+a bend, send the same `pairs` to plan, preview and apply.
+
+```json
+[{"from":0,"to":0,"reverse":false,"anchors":[{"from":0.5,"to":0.5,"offset":[0,-8]}]}]
+```
+
+Anchor positions are fractions of the length of each stroke. The offset
+guides the middle of the motion in picture pixels. Use a negative Y to bend
+up. The returned `first_points` and `last_points` provide numeric samples.
+Use `action: "preview"` with `preview_frame` to inspect the intermediate
+drawing. Its `held_frame` identifies the drawing shown on a hold. Include
+`size: [480,360]` for an image outside of `sue_batch`. The preview clips
+at the canvas edge. Stroke geometry outside the canvas stays editable.
+
+Both keys need the same number of compatible strokes. Use `frame_limit` to
+check how many drawings fit. Generated drawings have independent geometry.
+Undo once to restore the original hold. For keys colored with Auto Paint
+Frames, `first` and `last` identify the cel folders, and `ink_layers`
+identifies the two original vector layers. If `ink_only` is true, review the
+new drawings with `sue_color_pins`, then apply the saved marks to extend
+the fills. The inbetween step never copies a painted mask to a new shape.
+
+### Import several pictures for review
+
+Drop a group with `sue_file` and one `files` array. Keep the files in the
+session workspace and omit `name`. The same Import Pictures dialog used on
+the canvas lets the artist choose layers, animation drawings or separate
+canvases. Inspect controls with `sue_ui` before choosing. Use a group of 2 to
+4096 picture files, up to 512 MiB combined. For one file use `name`.
+For a known sequence in a specific playback order without a dialog, use
+`import_frames`.
+
 ## Exchange cel timing
 
 On an open Paint canvas use `sue_file`. Start with an export to learn

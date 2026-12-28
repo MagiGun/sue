@@ -399,6 +399,7 @@ impl SueApplet for SuePaint {
         self.docs.clear();
         self.closed.clear();
         self.active = 0;
+        self.leave_trace();
         self.page_view = None;
         self.gesture = None;
         self.bvh_target = None;
@@ -509,7 +510,7 @@ impl SueApplet for SuePaint {
             .iter()
             .position(|doc| doc.picture.to_string() == key)
         {
-            self.active = index;
+            self.switch_canvas(index);
         }
         self.run("file.save", cx);
     }

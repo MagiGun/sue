@@ -2645,3 +2645,39 @@ Choose Animation > Auto Paint Frames. Add a mark to the ink drawing. Select All 
 Drag a folder near the top or bottom edge of another folder to place the whole stack in front or behind it. Use the middle of an ordinary folder to put something inside. Animation tracks stay separate when dragged across one another. On a phone, open Layers, then Actions to move the selected row. A folder moves with all of its contents. Move Up and Move Down can step ordinary layers through regular folder edges. Use a deliberate drag to move a drawing out of its animation track, since doing so blanks its old exposures.
 
 If two parts move separately, check areas that pass behind other artwork. The tracker can follow nearby details, yet a large turn or a change in the line art can still need a correction. Review uncertain marks and play the shot through before applying.
+
+### Make, time and check a shot
+
+For a turn or a blink, start with an animation folder. Put one vector
+drawing at each end of a hold. Keep the same number and kinds of strokes.
+Select a frame before the second drawing and open **Animation > Generate
+Inbetweens**. Scrub to the middle. Use **Match** to swap a pairing or
+reverse a stroke. In **Bend**, move the handle to guide a point along an arc.
+Choose **Twos** for a new drawing every two frames. A short final hold
+is possible. **Generate** adds editable drawings in one undo step. A
+painted key keeps its fills. Run **Auto Paint Frames** again to color
+the new line art and review any overlap before applying.
+
+To trace a neighboring cel by hand, use **Animation > Shift and Trace**.
+Choose the previous or next cel and align its reference on the canvas.
+The tool can be turned off to draw without losing the alignment.
+Reset one reference or all of them to see their original positions.
+
+Open **Animation > Timeline > Exposure Sheet**. Drag over cells or tap
+**Extend** and then the opposite corner. **Fill Down** holds the top
+drawing of each column. Copy and paste linked exposures to reuse a
+drawing. Use **Timing** for ones, twos, threes and repeats. Small screens
+put the commands in the three-dot menu. A pasted drawing still shares
+edits with every other appearance of the same cel.
+
+For dialogue, prepare separate mouth drawings. Open **Audio Clip Settings**
+and choose their animation folder. Use loudness for broad opening and
+closing or paste one frame and symbol per line. Frame 1 is the first
+frame of the trimmed clip. Match each symbol to a cel. Check the ranges
+and give permission to replace existing assignments only when intended.
+
+For a scanned sequence, drop the pictures together and choose **Frames
+of a new animation folder**. Turn on **Prepare scanned drawings**. Choose
+the punched edge and any cleanup options. **Prepare and Review** shows
+the alignment before import. Check failures before deciding to skip a
+sheet. The original files stay untouched.

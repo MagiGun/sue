@@ -30,7 +30,7 @@ impl Drop for Private {
 pub(super) fn tool_spec() -> Tool {
     tool(
         "sue_file",
-        "List workspace inputs, open a private copy, drop an image into the current canvas or a .suebrush or .suepack for review with sue_ui, save a new .sue checkpoint, export a new .clip/.psd/.psb with a frame preview and conversion report, import_frames from files in playback order, export_frames as a .zip of full-resolution PNGs with camera motion and output framing (up to 4096 frames, playback range by default), export_sheet or import_sheet (.csv or .xdts), or answer/cancel the pending file picker. CSV frame numbers start at 1. XDTS cel timing and key or breakdown marks use zero-based frame numbers. Review omitted_marks on XDTS export. Import replaces each listed animation folder in full, using existing drawings. Empty entries hold, x clears. Use single filenames. Native Save works in private storage. Use this tool to publish a copy before disconnecting.",
+        "List workspace inputs, open a private copy, drop an image into the current canvas (or 2 to 4096 pictures together via files for Import Pictures review) or a .suebrush or .suepack for review with sue_ui, save a new .sue checkpoint, export a new .clip/.psd/.psb with a frame preview and conversion report, import_frames from files in playback order, export_frames as a .zip of full-resolution PNGs with camera motion and output framing (up to 4096 frames, playback range by default), export_sheet or import_sheet (.csv or .xdts), or answer/cancel the pending file picker. CSV frame numbers start at 1. XDTS cel timing and key or breakdown marks use zero-based frame numbers. Review omitted_marks on XDTS export. Import replaces each listed animation folder in full, using existing drawings. Empty entries hold, x clears. Use single filenames. Native Save works in private storage. Use this tool to publish a copy before disconnecting.",
         json!({
             "action":{"enum":["list","open","drop","save","export","import_frames","export_frames","export_sheet","import_sheet","answer","cancel"]},"name":{"type":"string"},
             "x":{"type":"number"},"y":{"type":"number"},
@@ -40,7 +40,7 @@ pub(super) fn tool_spec() -> Tool {
             "crop":{"type":"boolean","description":"Use the animation output rectangle on export_frames. Defaults to true. Use false to retain overflow."},
             "camera":{"type":"boolean","description":"Render 2D camera motion on export_frames. Defaults to true."},
             "fps":{"type":"integer","minimum":1,"maximum":240,"description":"Export frames at 1 to 240 fps or omit to preserve the source rate. Limit 4096 images. With import_frames supply 1 to 120 fps for a new timeline. Defaults to 12 on import."},
-            "files":{"type":"array","items":{"type":"string"},"minItems":1,"maxItems":4096,"description":"Workspace filenames for import_frames. Use name as the animation folder name."},
+            "files":{"type":"array","items":{"type":"string"},"minItems":1,"maxItems":4096,"description":"For import_frames, list filenames in playback order and use name for the animation folder. For drop, list 2 to 4096 picture files up to 512 MiB combined and omit name."},
             "hold_identical":{"type":"boolean","description":"Retain one drawing per consecutive run of identical frames."}
         }),
         &["action"],
@@ -75,6 +75,36 @@ pub(super) fn filename(name: &str) -> Result<&str, String> {
     Ok(name)
 }
 
+const MAX_INPUT: u64 = 512 * 1024 * 1024;
+
+fn drop_names(args: &Json) -> Result<Vec<&str>, String> {
+    if let Some(files) = args.get("files") {
+        if args.get("name").is_some() {
+            return Err("Use name for one file or files for a group.".into());
+        }
+        let files = files
+            .as_array()
+            .filter(|v| (2..=4096).contains(&v.len()))
+            .ok_or("Use files for 2 to 4096 pictures. For one file, use name.")?;
+        files
+            .iter()
+            .map(|item| {
+                let name = filename(item.as_str().ok_or("Supply filenames only.")?)?;
+                if !sue_paint::opens_picture(Path::new(name)) {
+                    return Err("Only pictures can be dropped as a group.".into());
+                }
+                Ok(name)
+            })
+            .collect()
+    } else {
+        let name = filename(args["name"].as_str().ok_or("Supply a filename.")?)?;
+        if name.to_ascii_lowercase().ends_with(".sue") {
+            return Err("Open projects in a fresh session.".into());
+        }
+        Ok(vec![name])
+    }
+}
+
 impl Session {
     pub(super) fn picker(&self) -> Option<Json> {
         self.runtime.pending_pick().map(|p|json!({
@@ -82,17 +112,21 @@ impl Session {
         }))
     }
 
-    fn input_copy(&self, name: &str) -> Result<PathBuf, String> {
+    fn input_path(&self, name: &str) -> Result<(PathBuf, u64), String> {
         let path = self.workspace.join(filename(name)?);
         let metadata = fs::symlink_metadata(&path).map_err(err)?;
         if !metadata.is_file()
             || !fs::canonicalize(&path)
                 .map_err(err)?
                 .starts_with(&self.workspace)
-            || metadata.len() > 512 * 1024 * 1024
+            || metadata.len() > MAX_INPUT
         {
             return Err("Use a regular workspace file up to 512 MiB.".into());
         }
+        Ok((path, metadata.len()))
+    }
+    fn input_copy(&self, name: &str) -> Result<PathBuf, String> {
+        let (path, _) = self.input_path(name)?;
         let private = self.root.stage(name)?;
         fs::copy(path, &private).map_err(err)?;
         Ok(private)
@@ -115,6 +149,38 @@ impl Session {
         }
         Ok(json!({"file":name,"bytes":out.metadata().map_err(err)?.len()}))
     }
+    fn drop_inputs(&mut self, a: &Json) -> Answer {
+        self.picture()?;
+        let names = drop_names(a)?;
+        // Resolve every workspace entry and check the total before staging
+        // any file. Never let a rejected batch send a partial drop.
+        let mut budget = MAX_INPUT;
+        let mut files = Vec::with_capacity(names.len());
+        for name in names {
+            let (path, size) = self.input_path(name)?;
+            budget = budget
+                .checked_sub(size)
+                .ok_or("Drop up to 512 MiB of pictures at once.")?;
+            files.push((name, path));
+        }
+        let mut staged = Vec::with_capacity(files.len());
+        let mut remaining = MAX_INPUT;
+        for (name, source) in files {
+            let target = self.root.stage(name)?;
+            let bytes = fs::copy(source, &target).map_err(err)?;
+            remaining = remaining
+                .checked_sub(bytes)
+                .ok_or("The selected files grew beyond 512 MiB.")?;
+            staged.push(target);
+        }
+        let review = self.drop_on_canvas(staged, a)?;
+        let mut state = self.state(&json!({}))?;
+        if review {
+            state["pending_review"] = true.into();
+        }
+        Ok(state)
+    }
+
     fn file(&mut self, a: &Json) -> Answer {
         let action = a["action"].as_str().unwrap_or_default();
         if action == "list" {
@@ -133,6 +199,12 @@ impl Session {
         }
         if action == "cancel" {
             return Ok(json!({"cancelled":self.runtime.cancel_pick()}));
+        }
+        if action == "drop" {
+            if self.runtime.pending_pick().is_some() {
+                return Err("Answer or cancel the pending file choice first.".into());
+            }
+            return self.drop_inputs(a);
         }
         if action == "import_frames" && self.runtime.pending_pick().is_none() {
             return self.import_frames(a);
@@ -208,19 +280,6 @@ impl Session {
                 }
                 self.state(&json!({}))
             }
-            "drop" => {
-                if name.to_ascii_lowercase().ends_with(".sue") {
-                    return Err("Open projects in a fresh session.".into());
-                }
-                self.picture()?;
-                let target = self.input_copy(name)?;
-                let review = self.drop_on_canvas(target, a)?;
-                let mut state = self.state(&json!({}))?;
-                if review {
-                    state["pending_review"] = true.into();
-                }
-                Ok(state)
-            }
             "export" => self.exchange(a, name),
             "save" => {
                 if !name.to_lowercase().ends_with(".sue") {
@@ -245,6 +304,32 @@ impl Session {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn grouped_drop_checks_each_picture_before_opening_a_dialog() {
+        use super::drop_names;
+        use serde_json::json;
+        assert_eq!(
+            drop_names(&json!({"files":["cut 9.PNG","横 2.tif","cam.psd"]})).unwrap(),
+            ["cut 9.PNG", "横 2.tif", "cam.psd"]
+        );
+        assert_eq!(
+            drop_names(&json!({"name":"brush.suepack"})).unwrap(),
+            ["brush.suepack"]
+        );
+        for invalid in [
+            json!({"files":[]}),
+            json!({"files":["a.png"]}),
+            json!({"files":["a.png","../b.png"]}),
+            json!({"name":"a.png","files":["a.jpg","b.png"]}),
+            json!({"files":["a.png","b.sue"]}),
+            json!({"files":["a.png","b.suepack"]}),
+            json!({"files":["a.png",42]}),
+            json!({"files":vec!["p.png";4097]}),
+            json!({"name":"test.sue"}),
+        ] {
+            assert!(drop_names(&invalid).is_err());
+        }
+    }
     #[test]
     fn agent_outputs_are_flat_workspace_files() {
         for unsafe_name in [

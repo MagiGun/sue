@@ -7,12 +7,13 @@
 //! entries are found by name here as well as through the registry.
 
 use sue_core::txn::{Relate, SetProperty};
-use sue_core::{Arena, EntityId, Relation};
+use sue_core::{Arena, EntityId};
 use sue_model::Sequence;
 use sue_wm::{AppletContext, Call, Command, Facts, FilePick, Flags, ItemState, ShellRequest};
 
 use super::{doc_open, flag};
 use crate::anim;
+use crate::panels::cels::Table;
 use crate::panels::timeline::Edit;
 use crate::panels::tool_property::world::CelAction;
 use crate::studio::SuePaint;
@@ -156,6 +157,9 @@ fn graph_state(paint: &SuePaint, facts: &Facts<'_>, _: Call<'_>) -> ItemState {
 fn timeline_enable(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
     if paint.here(&cx.world.arena).is_some() {
         paint.timeline_on = !paint.timeline_on;
+        if !paint.timeline_on {
+            paint.light_tool = false;
+        }
         // A still shows the first exposure. Keep the timeline playhead
         // parked so enabling it again returns to the same drawing.
         let arena = &cx.world.arena;
@@ -707,7 +711,83 @@ fn go(paint: &mut SuePaint, cx: &mut AppletContext<'_>, call: Call<'_>) {
 fn light_table(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
     if paint.here(&cx.world.arena).is_some() {
         paint.light_table = !paint.light_table;
+        if !paint.light_table {
+            paint.light_tool = false;
+        }
     }
+}
+
+/// Register once, or show the existing entry with its color and opacity
+/// intact. Repeatedly switching handles between neighbors adds no undo.
+fn register_trace(
+    paint: &mut SuePaint,
+    cx: &mut AppletContext<'_>,
+    cel: EntityId,
+    layer: EntityId,
+) -> bool {
+    let arena = &cx.world.arena;
+    let edit = if arena
+        .relations()
+        .get(cel, anim::LIGHT_TABLE, layer)
+        .is_some()
+    {
+        let mut entry = anim::entry(arena, cel, anim::LIGHT_TABLE, layer);
+        entry.shown = true;
+        anim::set_entry(arena, cel, anim::LIGHT_TABLE, layer, entry)
+    } else {
+        let order = arena.relations().next_order(cel, anim::LIGHT_TABLE);
+        Some(
+            Edit::new(tr!("register-to-light-table"))
+                .then(Relate::new(anim::light_link(cel, layer).ordered(order))),
+        )
+    };
+    if edit.is_some_and(|edit| !SuePaint::apply(cx, edit)) {
+        return false;
+    }
+    paint.light_table = true;
+    paint.light_cel = true;
+    paint.pick_light(Some((
+        Table {
+            from: cel,
+            general: false,
+        },
+        layer,
+    )));
+    true
+}
+
+fn shift_on(paint: &mut SuePaint) {
+    paint.timeline_on = true;
+    paint.cel_peek = None;
+    if let Some(doc) = paint.doc_mut() {
+        doc.playing = None;
+    }
+    paint.light_table = true;
+    paint.light_tool = true;
+}
+
+/// Bring a neighbor onto the editing cel's table without changing the
+/// playhead, the picked drawing layer, its transform or its animation.
+fn trace_neighbor(paint: &mut SuePaint, cx: &mut AppletContext<'_>, call: Call<'_>) {
+    let next = call.name == "anim.light_table.next";
+    let Some((cel, layer)) = paint.trace_neighbor(&cx.world.arena, next) else {
+        cx.notify(tr!("trace-no-neighbor"));
+        return;
+    };
+    if register_trace(paint, cx, cel, layer) {
+        shift_on(paint);
+        cx.notify(tr!("trace-position-help"));
+    }
+}
+
+fn trace_all(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
+    if !paint.can_shift_all(&cx.world.arena) {
+        cx.notify(tr!("light-table-nothing-to-move"));
+        return;
+    }
+    paint.pick_light(None);
+    shift_on(paint);
+    cx.notify(tr!("trace-position-help"));
 }
 
 /// The picked layer goes on the light table of the cel being drawn.
@@ -724,27 +804,7 @@ fn light_register(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>)
     } else if anim::light_table(&cx.world.arena, cel).contains(&layer) {
         cx.notify(tr!("layer-cels-light-table-already"));
     } else {
-        // Last on the table, after the layers already on it.
-        let order = cx
-            .world
-            .arena
-            .relations()
-            .next_order(cel, anim::LIGHT_TABLE);
-        let edit = Edit::new(tr!("register-to-light-table")).then(Relate::new(
-            Relation::new(cel, anim::LIGHT_TABLE, layer).ordered(order),
-        ));
-        if SuePaint::apply(cx, edit) {
-            paint.light_table = true;
-            // Its entry is picked in the Animation Cels palette, its
-            // opacity and colors at hand.
-            paint.anim_ui.cels.picked = Some((
-                crate::panels::cels::Table {
-                    from: cel,
-                    general: false,
-                },
-                layer,
-            ));
-        }
+        register_trace(paint, cx, cel, layer);
     }
 }
 
@@ -788,26 +848,30 @@ fn light_opacity_target(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Cal
 
 /// The Light Table tool, and back.
 fn light_tool(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
-    if paint.here(&cx.world.arena).is_none() {
-        return;
-    }
-    paint.light_tool = !paint.light_tool;
     if paint.light_tool {
+        paint.light_tool = false;
+    } else if paint
+        .picture()
+        .and_then(|picture| anim::timeline(&cx.world.arena, picture))
+        .is_some()
+    {
+        shift_on(paint);
         cx.notify(tr!("light-table-tool-handles"));
+    } else {
+        cx.notify(tr!("edit-timeline-needs-a-timeline"));
     }
 }
 
-/// Every layer on the light tables back where it was placed first.
-fn light_reset(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
-    let Some(here) = paint.here(&cx.world.arena) else {
-        return;
-    };
-    let mut layers = paint
-        .editing_cel(&cx.world.arena)
-        .map(|cel| anim::light_table(&cx.world.arena, cel))
-        .unwrap_or_default();
-    layers.extend(anim::general_light_table(&cx.world.arena, here.picture));
-    let edit = anim::reset_places(&cx.world.arena, &layers);
+/// The handles' targets back on peg, or the whole of both light tables.
+fn light_reset(paint: &mut SuePaint, cx: &mut AppletContext<'_>, call: Call<'_>) {
+    let layers = paint.light_placements(&cx.world.arena, call.name == "anim.light_table.reset_all");
+    let edit = anim::shift_places(
+        &cx.world.arena,
+        &layers,
+        &tr!("reset-position-layers-light-table"),
+        |_| anim::Place::default(),
+    );
+    paint.light_centre = [0.0; 2];
     if !edit.is_empty() {
         SuePaint::apply(cx, edit);
     }
@@ -827,6 +891,13 @@ fn light_register_general(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: C
     } else if SuePaint::apply(cx, anim::register_general(here.picture, layer)) {
         paint.light_table = true;
         paint.light_general = true;
+        paint.pick_light(Some((
+            Table {
+                from: here.picture,
+                general: true,
+            },
+            layer,
+        )));
     }
 }
 
@@ -867,7 +938,16 @@ fn light_deregister(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_
     if paint.here(&cx.world.arena).is_none() {
         return;
     }
-    if let (Some(cel), Some(layer)) = (paint.editing_cel(&cx.world.arena), paint.layer())
+    if let Some((table, layer)) = paint.picked_light(&cx.world.arena) {
+        let edit = if table.general {
+            anim::deregister_general(table.from, &[layer])
+        } else {
+            anim::deregister(table.from, &[layer])
+        };
+        if SuePaint::apply(cx, edit) {
+            paint.pick_light(None);
+        }
+    } else if let (Some(cel), Some(layer)) = (paint.editing_cel(&cx.world.arena), paint.layer())
         && anim::light_table(&cx.world.arena, cel).contains(&layer)
     {
         SuePaint::apply(cx, anim::deregister(cel, &[layer]));
@@ -1025,6 +1105,22 @@ fn opacity_general_on(paint: &SuePaint, _: &Facts<'_>, _: Call<'_>) -> ItemState
 /// Checked while the Light Table tool is on.
 fn light_tool_on(paint: &SuePaint, _: &Facts<'_>, _: Call<'_>) -> ItemState {
     flag(paint.light_tool)
+}
+
+fn can_trace(paint: &SuePaint, facts: &Facts<'_>, call: Call<'_>) -> ItemState {
+    ItemState {
+        enabled: paint
+            .trace_neighbor(facts.arena, call.name == "anim.light_table.next")
+            .is_some(),
+        checked: None,
+    }
+}
+
+fn tracing_all(paint: &SuePaint, facts: &Facts<'_>, _: Call<'_>) -> ItemState {
+    ItemState {
+        enabled: paint.can_shift_all(facts.arena),
+        checked: Some(paint.light_tool && paint.picked_light(facts.arena).is_none()),
+    }
 }
 
 /// Checked while a cel is locked as the editing target.
@@ -1422,6 +1518,14 @@ pub(super) const COMMANDS: &[Command<SuePaint>] = &[
     )
     .with(Flags::PALETTE)
     .search_as("auto-paint-terms"),
+    c(
+        "anim.between",
+        "between-title",
+        "keyframe-add",
+        |paint, cx, _| paint.open_between(cx),
+    )
+    .with(Flags::PALETTE)
+    .search_as("inbetween-terms"),
     c("anim.cel.new", "new-animation-cel", "cel-new", cel_new),
     c(
         "anim.cel.duplicate",
@@ -1503,6 +1607,33 @@ pub(super) const COMMANDS: &[Command<SuePaint>] = &[
     )
     .state(light_table_on),
     c(
+        "anim.light_table.previous",
+        "trace-previous-cel",
+        "frame-prev",
+        trace_neighbor,
+    )
+    .state(can_trace)
+    .with(Flags::PALETTE)
+    .search_as("shift-and-trace"),
+    c(
+        "anim.light_table.next",
+        "trace-next-cel",
+        "frame-next",
+        trace_neighbor,
+    )
+    .state(can_trace)
+    .with(Flags::PALETTE)
+    .search_as("shift-and-trace"),
+    c(
+        "anim.light_table.all",
+        "trace-all-visible",
+        "select-all",
+        trace_all,
+    )
+    .state(tracing_all)
+    .with(Flags::PALETTE)
+    .search_as("shift-and-trace"),
+    c(
         "anim.light_table.register",
         "register-selected-layer",
         "light-table-add",
@@ -1572,6 +1703,12 @@ pub(super) const COMMANDS: &[Command<SuePaint>] = &[
     c(
         "anim.light_table.reset",
         "reset-position-layers-light-table",
+        "reset",
+        light_reset,
+    ),
+    c(
+        "anim.light_table.reset_all",
+        "trace-reset-all",
         "reset",
         light_reset,
     ),

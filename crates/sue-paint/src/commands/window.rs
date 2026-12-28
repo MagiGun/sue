@@ -113,13 +113,13 @@ const fn family(
 /// Next Canvas: the canvas after the current one, round to the first.
 fn next_tab(paint: &mut SuePaint, _: &mut AppletContext<'_>, _: Call<'_>) {
     let count = paint.docs.len().max(1);
-    paint.active = (paint.active + 1) % count;
+    paint.switch_canvas((paint.active + 1) % count);
 }
 
 /// Previous Canvas: the canvas before the current one, round to the last.
 fn prev_tab(paint: &mut SuePaint, _: &mut AppletContext<'_>, _: Call<'_>) {
     let count = paint.docs.len().max(1);
-    paint.active = (paint.active + count - 1) % count;
+    paint.switch_canvas((paint.active + count - 1) % count);
 }
 
 /// Next and Previous Canvas work while there is another canvas to go to.
@@ -138,7 +138,7 @@ fn canvas_index(paint: &SuePaint, call: Call<'_>) -> Option<usize> {
 /// One canvas of the Window, Canvas list: it becomes the current one.
 fn canvas(paint: &mut SuePaint, _: &mut AppletContext<'_>, call: Call<'_>) {
     if let Some(index) = canvas_index(paint, call) {
-        paint.active = index;
+        paint.switch_canvas(index);
     }
 }
 

@@ -337,49 +337,6 @@ impl SuePaint {
             .and_then(|picture| cx.world.arena.get_by_id(picture).ok())
             .and_then(sue_model::picture::size)
             .unwrap_or([0, 0]);
-        let traced = if self.light_table && self.light_cel {
-            self.editing_cel(&cx.world.arena)
-                .map(|cel| anim::traced_on(&cx.world.arena, cel, anim::LIGHT_TABLE, size_now))
-                .unwrap_or_default()
-        } else {
-            Vec::new()
-        };
-        let general = match self.picture() {
-            Some(picture) if self.light_table && self.light_general => anim::traced_on(
-                &cx.world.arena,
-                picture,
-                anim::GENERAL_LIGHT_TABLE,
-                size_now,
-            ),
-            _ => Vec::new(),
-        };
-        // An entry's opacity shows at once while its slider is held.
-        let held = |table: crate::panels::cels::Table, mut traced: Vec<anim::Traced>| {
-            for one in &mut traced {
-                one.opacity = self.anim_ui.cels.opacity(table, one.layer, one.opacity);
-            }
-            traced
-        };
-        let traced = match self.editing_cel(&cx.world.arena) {
-            Some(cel) => held(
-                crate::panels::cels::Table {
-                    from: cel,
-                    general: false,
-                },
-                traced,
-            ),
-            None => traced,
-        };
-        let general = match self.picture() {
-            Some(picture) => held(
-                crate::panels::cels::Table {
-                    from: picture,
-                    general: true,
-                },
-                general,
-            ),
-            None => general,
-        };
         let general_opacity = self.general_opacity;
         let opacity = self.light_opacity;
         let light_color = self
@@ -455,9 +412,10 @@ impl SuePaint {
                 target::show_target(arena, doc.picture, &mut view, cel);
             }
             if !playing && peeked.is_none() {
+                let (traced, general) = self.visible_light_tables(arena, size_now);
                 view = view
-                    .with_light_table(&traced, opacity, light_color)
-                    .with_light_table(&general, general_opacity, light_color);
+                    .with_light_folders(arena, doc.picture, &general, general_opacity, light_color)
+                    .with_light_folders(arena, doc.picture, &traced, opacity, light_color);
             }
             crate::studio::saw_view(crate::studio::ViewSeen {
                 frame: shown,
@@ -563,6 +521,13 @@ impl SuePaint {
         if Self::apply(cx, edit) {
             self.light_table = true;
             self.light_cel = true;
+            self.pick_light(Some((
+                crate::panels::cels::Table {
+                    from: cel,
+                    general: false,
+                },
+                layer,
+            )));
         }
     }
 

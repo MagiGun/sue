@@ -11,71 +11,59 @@ use crate::studio::{Gesture, SuePaint};
 use crate::view::View;
 
 impl SuePaint {
-    /// The layers the Light table tool moves (the light table of the cel
-    /// being drawn, and the general one while it is on), each with its
-    /// place, and the box around what they show: the frame its handles
-    /// are on (canvas pixels). `None` with no layer on a light table.
+    /// The handles enclose exactly the references the gesture will move.
+    /// Union their corners in the first reference's coordinates so a
+    /// group of independently aligned cels turns as a single box.
     pub(crate) fn light_table_box(
         &self,
         arena: &sue_core::Arena,
-    ) -> Option<(
-        Vec<(sue_core::EntityId, crate::anim::Place)>,
-        crate::transform::Quad,
-    )> {
-        let mut layers = self
-            .editing_cel(arena)
-            .map(|cel| crate::anim::light_table(arena, cel))
-            .unwrap_or_default();
-        if self.light_general
-            && let Some(picture) = self.picture()
+    ) -> Option<(Vec<crate::anim::LightPlacement>, crate::transform::Quad)> {
+        let doc = self.doc()?;
+        if !self.light_table
+            || !self.timeline_on
+            || doc.playing.is_some()
+            || self.cel_peek.is_some()
         {
-            layers.extend(crate::anim::general_light_table(arena, picture));
+            return None;
         }
-        let placed: Vec<(sue_core::EntityId, crate::anim::Place)> = layers
-            .into_iter()
-            .filter_map(|layer| Some((layer, crate::anim::Place::of(arena.get_by_id(layer).ok()?))))
-            .collect();
-        let (_, first) = placed.first()?;
-        let size = self
-            .picture()
-            .and_then(|picture| arena.get_by_id(picture).ok())
+        let placed = self.light_placements(arena, false);
+        let first = placed.first()?.place;
+        let size = arena
+            .get_by_id(doc.picture)
+            .ok()
             .and_then(sue_model::picture::size)?;
-        // What the layers show, where they are on their own.
-        let mut bounds: Option<[f32; 4]> = None;
-        for (layer, _) in &placed {
-            let Some(raster) = crate::doc::raster(arena, *layer) else {
-                continue;
-            };
-            let Some(bytes) = raster.bytes() else {
-                continue;
-            };
-            let Some([x0, y0, x1, y1]) =
-                crate::warp::bounds(bytes, raster.width(), raster.height())
-            else {
-                continue;
-            };
-            let offset = crate::doc::layers(arena, self.picture()?)
-                .into_iter()
-                .find(|info| info.id == *layer)
-                .map_or([0, 0], |info| info.style.offset)
-                .map(|value| value as f32);
-            let found = [
-                x0 as f32 + offset[0],
-                y0 as f32 + offset[1],
-                x1 as f32 + offset[0],
-                y1 as f32 + offset[1],
-            ];
-            bounds = Some(bounds.map_or(found, |b| {
-                [
-                    b[0].min(found[0]),
-                    b[1].min(found[1]),
-                    b[2].max(found[2]),
-                    b[3].max(found[3]),
-                ]
-            }));
+        let inverse = first.map(size);
+        let mut bounds = Rect::NOTHING;
+        for reference in &placed {
+            let members = crate::doc::is_folder(arena, reference.layer)
+                .then(|| crate::doc::members(arena, doc.picture, reference.layer));
+            for &layer in members
+                .as_deref()
+                .unwrap_or(std::slice::from_ref(&reference.layer))
+            {
+                let Some([x0, y0, x1, y1]) = self.anim_ui.cels.reference_bounds(arena, layer)
+                else {
+                    continue;
+                };
+                for [x, y] in [[x0, y0], [x1, y0], [x1, y1], [x0, y1]] {
+                    let [x, y] = reference.place.forward([x, y], size);
+                    bounds.extend_with(match inverse {
+                        Some([a, b, c, d, tx, ty]) => pos2(a * x + b * y + tx, c * x + d * y + ty),
+                        None => pos2(x, y),
+                    });
+                }
+            }
         }
-        let [x0, y0, x1, y1] = bounds.unwrap_or([0.0, 0.0, size[0] as f32, size[1] as f32]);
-        let quad = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]].map(|at| first.forward(at, size));
+        if !bounds.is_positive() {
+            bounds = Rect::from_min_max(Pos2::ZERO, pos2(size[0] as f32, size[1] as f32));
+        }
+        let quad = [
+            bounds.left_top(),
+            bounds.right_top(),
+            bounds.right_bottom(),
+            bounds.left_bottom(),
+        ]
+        .map(|at| first.forward([at.x, at.y], size));
         Some((placed, quad))
     }
 
@@ -300,9 +288,9 @@ impl SuePaint {
             FrameGrip::Inside if modifiers.shift => FrameGrip::Turn,
             grip => grip,
         };
-        let layers = Self::with_kept(&cx.world.arena, layers);
         self.gesture = Some(Gesture::LightTable {
             layers,
+            preview: None,
             centre: self.light_centre,
             start: p,
             grip,
@@ -327,13 +315,14 @@ impl SuePaint {
         let (
             Some(Gesture::LightTable {
                 layers,
+                preview,
                 start,
                 grip,
                 quad,
                 ..
             }),
             Some(doc),
-        ) = (self.gesture.as_ref(), self.docs.get_mut(self.active))
+        ) = (self.gesture.as_mut(), self.docs.get_mut(self.active))
         else {
             return;
         };
@@ -374,13 +363,20 @@ impl SuePaint {
                 }
             }
         };
-        for (layer, was, _) in layers {
-            let place = change(*was);
-            if let Ok(entity) = cx.world.arena.get_by_id_mut(*layer) {
-                entity
-                    .properties_mut()
-                    .set(crate::anim::PLACE, place.text());
+        let arena = &mut cx.world.arena;
+        if let Some(mut old) = preview.take()
+            && let Err(error) = sue_core::ReversibleTransaction::revert(&mut *old, arena)
+        {
+            cx.fail(crate::why(&error));
+            return;
+        }
+        let mut edit = crate::anim::shift_places(arena, layers, &tr!("light-table-tool"), change);
+        if !edit.is_empty() {
+            if let Err(error) = sue_core::ReversibleTransaction::apply(&mut edit, arena) {
+                cx.fail(crate::why(&error));
+                return;
             }
+            *preview = Some(Box::new(edit));
         }
         doc.compositor
             .refresh(&cx.world.arena, [0, 0, u32::MAX, u32::MAX]);
@@ -390,7 +386,11 @@ impl SuePaint {
     pub(super) fn light_table_release(&mut self, gesture: Gesture, cx: &mut AppletContext<'_>) {
         use crate::transform_ui::FrameGrip;
         let Gesture::LightTable {
-            layers, grip, quad, ..
+            layers,
+            grip,
+            quad,
+            preview,
+            ..
         } = gesture
         else {
             return;
@@ -408,77 +408,23 @@ impl SuePaint {
                 }
             }
             FrameGrip::Corner(_) | FrameGrip::Edge(_) => {
-                if let Some((layer, before, _)) = layers.first()
-                    && let Ok(entity) = cx.world.arena.get_by_id(*layer)
+                if let Some(first) = layers.first()
+                    && let Some(now) =
+                        crate::anim::LightPlacement::read(&cx.world.arena, first.cel, first.layer)
                 {
-                    let ratio = crate::anim::Place::of(entity).scale / before.scale.max(0.001);
+                    let ratio = now.place.scale / first.place.scale.max(0.001);
                     self.light_centre = self.light_centre.map(|value| value * ratio);
                 }
             }
             FrameGrip::Inside | FrameGrip::Centre => {}
         }
-        Self::light_table_step(cx, &layers);
-    }
-
-    /// `layers` with the value each keeps its place in now.
-    pub(crate) fn with_kept(
-        arena: &sue_core::Arena,
-        layers: Vec<(sue_core::EntityId, crate::anim::Place)>,
-    ) -> Vec<(
-        sue_core::EntityId,
-        crate::anim::Place,
-        Option<sue_core::Value>,
-    )> {
-        layers
-            .into_iter()
-            .map(|(layer, place)| {
-                let kept = arena
-                    .get_by_id(layer)
-                    .ok()
-                    .and_then(|entity| entity.property(crate::anim::PLACE).cloned());
-                (layer, place, kept)
-            })
-            .collect()
-    }
-
-    /// The light table's layers, placed in place already, as one undo
-    /// step from where they were (`layers`: each one's place then and the
-    /// value it was kept as).
-    pub(crate) fn light_table_step(
-        cx: &mut AppletContext<'_>,
-        layers: &[(
-            sue_core::EntityId,
-            crate::anim::Place,
-            Option<sue_core::Value>,
-        )],
-    ) {
-        // Back to where they began, exactly, then the move as one step.
-        let mut edit = crate::doc::Edit::new(tr!("light-table-tool"));
-        for (layer, was, kept) in layers {
-            let Ok(entity) = cx.world.arena.get_by_id_mut(*layer) else {
-                continue;
-            };
-            let now = crate::anim::Place::of(entity);
-            match kept {
-                Some(value) => {
-                    entity
-                        .properties_mut()
-                        .set(crate::anim::PLACE, value.clone());
+        if let Some(mut edit) = preview {
+            match sue_core::ReversibleTransaction::revert(&mut *edit, &mut cx.world.arena) {
+                Ok(()) => {
+                    Self::apply(cx, *edit);
                 }
-                None => {
-                    entity.properties_mut().remove(crate::anim::PLACE);
-                }
+                Err(error) => cx.fail(crate::why(&error)),
             }
-            if now != *was {
-                edit = edit.then(sue_core::txn::SetProperty::new(
-                    *layer,
-                    crate::anim::PLACE,
-                    now.text(),
-                ));
-            }
-        }
-        if !edit.is_empty() {
-            Self::apply(cx, edit);
         }
     }
 

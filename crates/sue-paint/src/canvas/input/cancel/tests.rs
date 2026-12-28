@@ -202,7 +202,8 @@ fn interrupted_ruler_light_table_and_key_preview_restore_raw_properties() {
 
         let quad = [[0., 0.], [80., 0.], [80., 40.], [0., 40.]];
         paint.gesture = Some(Gesture::LightTable {
-            layers: vec![(layer, crate::anim::Place::default(), None)],
+            layers: vec![crate::anim::LightPlacement::read(&cx.world.arena, None, layer).unwrap()],
+            preview: None,
             centre: [3.25, -2.],
             start: pos2(12., 12.),
             grip: FrameGrip::Inside,
@@ -233,6 +234,227 @@ fn interrupted_ruler_light_table_and_key_preview_restore_raw_properties() {
         paint.abandon_touch(cx);
         assert_eq!(position(cx, layer), before);
         assert_eq!(cx.history.cursor(), cursor);
+    });
+}
+
+#[test]
+fn shift_and_trace_changes_only_the_picked_reference_and_cancels_cleanly() {
+    use crate::anim;
+    with_layers(vec![], |paint, cx, _| {
+        let picture = paint.picture().unwrap();
+        let edit = anim::new_timeline(&cx.world.arena, picture, 12, 12);
+        assert!(SuePaint::apply(cx, edit));
+        let sequence = anim::timeline(&cx.world.arena, picture).unwrap();
+        let folder = anim::track_folder(&sequence.tracks[0]).unwrap();
+        let [a, b, c] = [0, 4, 8].map(|frame| {
+            let (edit, cel) = anim::new_cel(&cx.world.arena, picture, folder, frame).unwrap();
+            assert!(SuePaint::apply(cx, edit));
+            cel
+        });
+        let doc = paint.doc_mut().unwrap();
+        doc.layer = Some(b);
+        doc.frame = 5;
+        doc.track = 0;
+        paint.viewport = viewport();
+        let original = [a, b, c].map(|id| (position(cx, id), pixels(cx, id)));
+        let depth = cx.history.depth();
+        for command in [
+            "anim.light_table.previous",
+            "anim.light_table.next",
+            "anim.light_table.previous",
+        ] {
+            assert!(paint.anim_command(command, cx));
+        }
+        assert_eq!(
+            cx.history.depth(),
+            depth + 2,
+            "register each reference once"
+        );
+        assert_eq!(anim::light_table(&cx.world.arena, b), [a, c]);
+        assert_eq!(paint.layer(), Some(b));
+        assert_eq!(paint.doc().unwrap().frame, 5);
+        assert!(paint.light_tool && paint.light_cel && paint.light_table);
+        let place = |arena: &Arena, id| {
+            anim::LightPlacement::read(arena, Some(b), id)
+                .unwrap()
+                .place
+        };
+        let drag = |paint: &mut SuePaint, cx: &mut AppletContext<'_>| {
+            paint.press(pos2(40., 20.), Modifiers::NONE, false, viewport(), SIZE, cx);
+            paint.drag(pos2(43., 21.), viewport(), SIZE, cx);
+            paint.drag(pos2(50., 22.), viewport(), SIZE, cx);
+        };
+        drag(paint, cx);
+        assert_eq!(place(&cx.world.arena, a).dx, 10.0);
+        assert!(place(&cx.world.arena, c).is_still());
+        paint.abandon_touch(cx);
+        assert!(place(&cx.world.arena, a).is_still());
+        assert_eq!(cx.history.depth(), depth + 2);
+        drag(paint, cx);
+        paint.release(viewport(), SIZE, cx);
+        assert_eq!(
+            cx.history.depth(),
+            depth + 3,
+            "two drag updates are one step"
+        );
+        cx.history.undo(cx.world).unwrap();
+        assert!(place(&cx.world.arena, a).is_still());
+        cx.history.redo(cx.world).unwrap();
+        assert_eq!(place(&cx.world.arena, a).dx, 10.0);
+        assert!(paint.anim_command("anim.light_table.all", cx));
+        assert_eq!(paint.light_placements(&cx.world.arena, false).len(), 2);
+        drag(paint, cx);
+        paint.release(viewport(), SIZE, cx);
+        assert_eq!(place(&cx.world.arena, a).dx, 20.0);
+        assert_eq!(place(&cx.world.arena, c).dx, 10.0);
+        assert!(paint.anim_command("anim.light_table.next", cx));
+        assert!(paint.anim_command("anim.light_table.reset", cx));
+        assert_eq!(place(&cx.world.arena, a).dx, 20.0);
+        assert!(place(&cx.world.arena, c).is_still());
+        let hidden = anim::LightEntry {
+            shown: false,
+            opacity: 0.25,
+            mode: anim::EntryMode::Own,
+        };
+        let edit = anim::set_entry(&cx.world.arena, b, anim::LIGHT_TABLE, c, hidden).unwrap();
+        assert!(SuePaint::apply(cx, edit));
+        assert!(paint.light_table_box(&cx.world.arena).is_none());
+        drag(paint, cx);
+        assert!(
+            paint.gesture.is_none(),
+            "no fallthrough to the drawing tool"
+        );
+        assert!(paint.anim_command("anim.light_table.all", cx));
+        assert_eq!(paint.light_placements(&cx.world.arena, false).len(), 1);
+        assert!(paint.anim_command("anim.light_table.next", cx));
+        assert_eq!(
+            anim::entry(&cx.world.arena, b, anim::LIGHT_TABLE, c),
+            anim::LightEntry {
+                shown: true,
+                ..hidden
+            }
+        );
+        assert!(paint.anim_command("anim.light_table.reset_all", cx));
+        assert!(place(&cx.world.arena, a).is_still());
+        assert!(paint.anim_command("anim.light_table.tool", cx));
+        assert!(
+            !paint.light_tool && paint.light_table,
+            "draw while the reference stays up"
+        );
+        assert!(paint.anim_command("anim.light_table", cx));
+        assert!(paint.light_table_box(&cx.world.arena).is_none());
+        assert_eq!(
+            [a, b, c].map(|id| (position(cx, id), pixels(cx, id))),
+            original
+        );
+    });
+}
+
+#[test]
+fn shift_all_needs_a_target_and_switching_pictures_frees_the_pen() {
+    use crate::anim;
+    with_layers(vec![], |paint, cx, _| {
+        let still = paint.picture().unwrap();
+        let (create, shot) = doc::create(&doc::NewPicture {
+            width: SIZE[0],
+            height: SIZE[1],
+            ..Default::default()
+        })
+        .unwrap();
+        assert!(SuePaint::apply(cx, create));
+        paint.activate(&cx.world.arena, shot);
+        let timeline = anim::new_timeline(&cx.world.arena, shot, 12, 12);
+        assert!(SuePaint::apply(cx, timeline));
+        let row = &anim::timeline(&cx.world.arena, shot).unwrap().tracks[0];
+        let folder = anim::track_folder(row).unwrap();
+        let [_, current] = [0, 4].map(|at| {
+            let (edit, cel) = anim::new_cel(&cx.world.arena, shot, folder, at).unwrap();
+            assert!(SuePaint::apply(cx, edit));
+            cel
+        });
+        let doc = paint.doc_mut().unwrap();
+        doc.frame = 5;
+        doc.track = 0;
+        doc.layer = Some(current);
+        paint.toolbox.pick(Tool::Pen);
+        let all = "anim.light_table.all";
+        assert!(!paint.state(all, &sue_wm::Facts::of(cx)).enabled);
+        paint.run(all, cx);
+        assert!(!paint.light_tool);
+        paint.run("anim.light_table.previous", cx);
+        assert!(paint.light_tool && paint.state(all, &sue_wm::Facts::of(cx)).enabled);
+        let depth = cx.history.depth();
+        paint.light_opacity = 0.;
+        assert!(!paint.state(all, &sue_wm::Facts::of(cx)).enabled);
+        let picked = paint.picked_light(&cx.world.arena);
+        paint.run(all, cx);
+        assert_eq!(paint.picked_light(&cx.world.arena), picked);
+        paint.press(pos2(40., 20.), Modifiers::NONE, false, viewport(), SIZE, cx);
+        assert!(paint.gesture.is_none());
+        assert!(paint.light_tool);
+        paint.run("window.next_tab", cx);
+        assert_eq!(paint.picture(), Some(still));
+        assert!(!paint.light_tool);
+        paint.press(pos2(40., 20.), Modifiers::NONE, false, viewport(), SIZE, cx);
+        assert!(matches!(paint.gesture, Some(Gesture::Engine(_))));
+        paint.abandon_touch(cx);
+        paint.activate(&cx.world.arena, shot);
+        assert!(!paint.light_tool);
+        assert_eq!(cx.history.depth(), depth);
+    });
+}
+
+#[test]
+fn missing_trace_target_keeps_done_clickable_on_desktop_and_touch() {
+    use egui::{Event, PointerButton, RawInput};
+    with_layers(vec![], |paint, cx, _| {
+        let picture = paint.picture().unwrap();
+        let timeline = crate::anim::new_timeline(&cx.world.arena, picture, 12, 12);
+        assert!(SuePaint::apply(cx, timeline));
+        let depth = cx.history.depth();
+        for touch in [false, true] {
+            let command = "anim.light_table.tool";
+            paint.run(command, cx);
+            assert!(paint.light_tool);
+            assert!(paint.light_table_box(&cx.world.arena).is_none());
+            let ctx = egui::Context::default();
+            let theme = cx.theme;
+            theme.apply(&ctx, None, None);
+            sue_wm::widgets::set_touch(&ctx, touch);
+            let area = Rect::from_min_size(Pos2::ZERO, vec2(320., 440.));
+            let mut frame = |events| {
+                let input = RawInput {
+                    screen_rect: Some(area),
+                    events,
+                    ..Default::default()
+                };
+                ctx.run_ui(input, |ui| {
+                    let _ = crate::launchers::take(ui.ctx());
+                    let viewport = paint.touch_room(ui, area, cx, theme);
+                    paint.light_table_launcher(ui, viewport, SIZE, cx, theme);
+                })
+                .drop_without_applying_deltas();
+            };
+            frame(vec![]);
+            let shown = crate::launchers::shown_buttons(&ctx);
+            let [(name, rect)] = shown.as_slice() else {
+                panic!("Expected only Done, got {shown:?}")
+            };
+            assert_eq!(name, command);
+            let pos = rect.center();
+            assert!(area.contains(pos));
+            frame(vec![Event::PointerMoved(pos)]);
+            for pressed in [true, false] {
+                frame(vec![Event::PointerButton {
+                    pos,
+                    pressed,
+                    button: PointerButton::Primary,
+                    modifiers: Modifiers::NONE,
+                }]);
+            }
+            assert!(!paint.light_tool && paint.light_table);
+            assert_eq!(cx.history.depth(), depth);
+        }
     });
 }
 

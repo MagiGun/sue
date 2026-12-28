@@ -46,10 +46,14 @@ impl SuePaint {
                 Self::restore_property(arena, picture, handle.key(), before);
                 return;
             }
-            Gesture::LightTable { layers, centre, .. } => {
+            Gesture::LightTable {
+                preview, centre, ..
+            } => {
                 self.light_centre = centre;
-                for (layer, _, kept) in layers {
-                    Self::restore_property(arena, layer, crate::anim::PLACE, kept);
+                if let Some(mut edit) = preview
+                    && let Err(error) = edit.revert(arena)
+                {
+                    cx.fail(crate::why(&error));
                 }
             }
             Gesture::Keyed {

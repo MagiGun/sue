@@ -115,7 +115,8 @@ fn canvas_import(path: &Path) -> Option<CanvasImport> {
 }
 
 /// `true` for a picture file Sue Paint opens as a canvas.
-pub(crate) fn opens(path: &Path) -> bool {
+#[must_use]
+pub fn opens(path: &Path) -> bool {
     has_extension(path, OPENS)
 }
 
@@ -484,11 +485,12 @@ pub(crate) enum Gesture {
         points: Vec<[f32; 2]>,
     },
     /// The Light table tool moving, scaling or turning the light table's
-    /// layers: each one's place as the drag began (and the value it was
-    /// kept as, for an exact undo), where the drag began
+    /// layers: each one's place as the drag began and the reversible
+    /// preview now shown, where the drag began
     /// (picture pixels), the handle of the box it grabbed and the box.
     LightTable {
-        layers: Vec<(EntityId, crate::anim::Place, Option<Value>)>,
+        layers: Vec<crate::anim::LightPlacement>,
+        preview: Option<Box<crate::doc::Edit>>,
         centre: [f32; 2],
         start: Pos2,
         grip: crate::transform_ui::FrameGrip,
@@ -1577,6 +1579,21 @@ impl SuePaint {
 
     pub(crate) fn picture(&self) -> Option<EntityId> {
         self.doc().map(|doc| doc.picture)
+    }
+
+    /// Shift and Trace captures brush presses only in its own picture.
+    /// Another view of that picture can keep the same references.
+    pub(crate) fn switch_canvas(&mut self, index: usize) {
+        let before = self.picture();
+        self.active = index;
+        if self.picture() != before {
+            self.leave_trace();
+        }
+    }
+
+    pub(crate) fn leave_trace(&mut self) {
+        self.light_tool = false;
+        self.light_centre = [0.0; 2];
     }
 
     pub(crate) fn layer(&self) -> Option<EntityId> {
