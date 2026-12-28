@@ -266,6 +266,8 @@ impl SuePaint {
                 tr!("simple-create-animation"),
                 "anim.timeline.new",
             ),
+            (Icon::KeyframeAdd, tr!("avatar-rig"), "anim.avatar"),
+            (Icon::FileNew, tr!("avatar-new"), "file.new_avatar"),
             (
                 Icon::Info,
                 tr!("simple-canvas-setting"),

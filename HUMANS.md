@@ -2699,3 +2699,11 @@ For a lock of hair crossing a collar, choose Operation > Select layer. Click nor
 Choose Layer > Change Selected Layer > Reveal Active Layer to open the folders containing the active drawing. Collapse All Folders closes the list without hiding paint. A folded group can contain the active layer. On touch layouts open the layer list and use its Actions menu.
 
 In Animation > Edit Track, Select Previous Assigned Drawing and Select Next Assigned Drawing move between exposures instead of visiting every frame in a hold. Check which drawings you want to edit before recording an Auto Action. An assignment, layer or track may be locked in a different timeline. Unlock the intended drawing before replacing it. To keep the original cels while making a snapshot, merge the visible result to a new layer.
+
+### A 2D avatar for streaming
+
+Start with File > New Avatar Drawing or import a layered picture. Place the back hair below the neck. Draw the eye whites, irises, lids, brows, mouth shapes and accessories on their own layers. Hide the closed lids, smiling mouth and talking mouth in the normal drawing.
+
+Open Animation > 2D Avatar. Try a wink, then check the parts. Drag to turn the head. In Parts, tap the portrait again to reach a drawing behind the first one. Use Warp to bend a strand out of the way or center its rotation on a new pivot. Save expressions, check speech and choose Keep Rig. Save the picture as a Sue project to keep editing.
+
+Export an Inochi puppet for Inochi Session or load the offline HTML as a local Browser Source. Press H in the player for controls. The microphone and VTube Studio link start off. Use the PSD option to make source artwork for rigging in Live2D Cubism Editor. The [avatar guide](docs/avatars.md) covers each player and PNGtuber setup.

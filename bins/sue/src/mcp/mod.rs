@@ -1,5 +1,6 @@
 //! A local headless Sue session. Only sue-cli explicitly starts this
 //! service. The regular app and its live documents are never attached.
+mod avatar;
 mod between;
 mod camera2d;
 mod cels;
@@ -84,6 +85,7 @@ fn registry() -> Vec<Tool> {
         vector_ink::tool_spec(),
         between::tool_spec(),
         limb::tool_spec(),
+        avatar::tool_spec(),
         swatches::tool_spec(),
         timeline_effects::tool_spec(),
         cels::cel_tool(),
@@ -177,6 +179,7 @@ struct Session {
     generation: u64,
     catalog: Vec<Json>,
     auto_paint_pages: Option<pins::Pages>,
+    avatar_cache: Option<sue_paint::avatar::Studio>,
 }
 
 struct Graphics {
@@ -241,6 +244,7 @@ impl Session {
             generation: 0,
             catalog: vec![],
             auto_paint_pages: None,
+            avatar_cache: None,
         };
         session.ctx.enable_accesskit();
         session.frames(5);
@@ -333,6 +337,11 @@ impl Session {
             return Err("A file picker is open. Use sue_file to answer or cancel.".into());
         }
         let data_edit = matches!(name, "sue_canvas" | "sue_action" | "sue_path")
+            || (name == "sue_avatar"
+                && matches!(
+                    args["action"].as_str(),
+                    Some("apply" | "export" | "template")
+                ))
             || (name == "sue_swatches"
                 && !matches!(args["action"].as_str(), Some("list" | "inspect" | "looks")))
             || (name == "sue_vector" && args["action"] != "inspect")
@@ -380,9 +389,13 @@ impl Session {
             obj.remove("if_revision");
         }
         let previous_error = self.runtime.shell.last_error().0;
+        if !matches!(name, "sue_avatar" | "sue_state" | "sue_batch") {
+            self.avatar_cache = None;
+        }
         let output = (cmd.run)(self, &clean);
         if before != self.runtime.revision() {
             self.auto_paint_pages = None;
+            self.avatar_cache = None;
             self.controls.clear();
             self.generation += 1;
         }
@@ -413,6 +426,10 @@ impl Session {
                 || (matches!(name, "sue_between" | "sue_timeline_effects")
                     && step["arguments"].get("size").is_some())
                 || (name == "sue_limb" && step["arguments"].get("side").is_some())
+                || (name == "sue_avatar"
+                    && step["arguments"]["action"] == "preview"
+                    && (step["arguments"]["image"] == true
+                        || step["arguments"].get("edge").is_some()))
                 || (name == "sue_color_pins" && step["arguments"]["image"] == true)
             {
                 return Err(format!(

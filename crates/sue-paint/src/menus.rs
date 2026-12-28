@@ -392,6 +392,7 @@ pub fn menus() -> Vec<Menu> {
             vec![
                 item("file.new"),
                 item("file.new_clipboard"),
+                item("file.new_avatar"),
                 named(&tr!("open-ellipsis"), "file.open"),
                 item("file.comic_pages"),
                 sub(&tr!("open-recent"), vec![item("file.recent.clear")]),
@@ -681,6 +682,7 @@ pub fn menus() -> Vec<Menu> {
                 item("anim.cel.duplicate"),
                 item("anim.color_pins"),
                 item("anim.limb"),
+                item("anim.avatar"),
                 item("anim.effects"),
                 item("anim.between"),
                 sub(

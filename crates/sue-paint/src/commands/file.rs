@@ -608,6 +608,14 @@ pub(super) const COMMANDS: &[Command<SuePaint>] = &[
     on("file.new", "new-ellipsis", "file-new", new)
         .keys("Ctrl+N")
         .with(Flags::PALETTE),
+    on(
+        "file.new_avatar",
+        "avatar-new",
+        "file-new",
+        |paint, cx, _| paint.new_avatar(cx),
+    )
+    .with(Flags::PALETTE)
+    .search_as("avatar-terms"),
     c(
         "file.new_clipboard",
         "create-new-from-clipboard",

@@ -5447,3 +5447,11 @@ Use the normal composite hit test for both canvas input and agent point queries.
 When a layer changes identity, update the physical layer tree and its dependent timing in the same transaction. Check rows on every stored timeline before editing. A single replacement keeps the appropriate row and its source exposures. A merge into a surviving base removes tracks of the retired layers. Do not silently detach a direct cel from its track, rewrite blank frames or delete off-frame sources in Merge Visible.
 
 For MCP, sue_layer at is a non-mutating lookup in front-to-back order. Use samples_only with sue_inspect for sparse colors. The CPU compositor gathers the view once, prepares the border effects near each group of points and returns straight RGBA8 bytes in the requested order. Projection and timeline effects may still need a full render surface.
+
+### 2D avatar authoring and playback
+
+The picture property `paint.avatar.rig` is a versioned list of layer IDs, roles, normalized anchors and keyform offsets, control samples and named expressions. Keep Rig sets that single property in a reversible transaction. Mesh data and player textures are derived from the raster and its masks. Untouched excluded layers take no additional storage. The editor and local MCP share the validation, bounds, movement, CPU rendering and export code in `sue-picture::avatar`.
+
+The Inochi writer uses the 0.8 INP layout. Scalar axes have normalized stops and UUID-linked offsets. Its PNGs are premultiplied for the reference runtime. The browser player uses straight-alpha source art and a self-contained renderer with optional voice and local tracking. Test all three renderers against the same poses, including a combined blink and mouth change. Check the tracking and event extensions separately from the SDK. A model can render even when a player discards its controls.
+
+Use `sue_avatar` with picture and revision guards. Inspect returns layer IDs and mesh positions for clients without vision. See [MCP](docs/local-mcp.md#rig-a-2d-avatar) and the [player guide](docs/avatars.md). Keep the external SDKs, development probes and built avatars outside the source tree.

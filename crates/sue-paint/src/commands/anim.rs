@@ -1662,6 +1662,14 @@ pub(super) const COMMANDS: &[Command<SuePaint>] = &[
         "keyframe-add",
         |paint, cx, _| paint.ask_timeline_fx(cx),
     ),
+    c(
+        "anim.avatar",
+        "avatar-rig",
+        "keyframe-add",
+        |paint, cx, _| paint.open_avatar(cx),
+    )
+    .with(Flags::PALETTE)
+    .search_as("avatar-terms"),
     c("anim.limb", "limb-open", "keyframe-add", |paint, cx, _| {
         paint.open_limb(cx)
     }),

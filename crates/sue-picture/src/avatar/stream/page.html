@@ -1,0 +1,193 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; form-action 'none'; img-src data:; script-src 'sha256-@@HASH@@'; style-src 'unsafe-inline'; connect-src ws://127.0.0.1:*">
+<meta name="referrer" content="no-referrer">
+<link rel="icon" href="data:,">
+<title>Sue | Stream avatar</title>
+<style>
+:root { --ink: #f5f6fb; --sub: #b4b8c8; --line: #363945; --jade: #89f1d2; --surface: #292c38; }
+#tray { color-scheme: dark; }
+* { box-sizing: border-box; }
+html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: transparent; }
+body { display: flex; font: 14px/1.4 system-ui, sans-serif; color: var(--ink); }
+[hidden] { display: none !important; }
+#stage { flex: 1; min-width: 0; min-height: 0; position: relative; overflow: hidden; touch-action: none; outline: none; user-select: none; }
+canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+body.inspect { background: #101119; }
+.inspect #stage { margin: 12px; border-radius: 15px; background: radial-gradient(ellipse at 53% 44%, #444763 0%, #272b3c 52%, #202231 100%); }
+.inspect #stage.light { background-color: #eeeef3; background-image: conic-gradient(#d9dbe5 25%, transparent 0 50%, #d9dbe5 0 75%, transparent 0); background-size: 28px 28px; }
+#backdrop { position: absolute; bottom: 12px; left: 12px; background: #101119d9; color: var(--ink); padding: 8px 12px; font-size: 12px; }
+#backdrop::before { content: ""; width: 13px; height: 13px; border-radius: 50%; background: linear-gradient(90deg, white 50%, #566073 50%); }
+#tray { display: flex; flex-direction: column; width: clamp(314px, 36vw, 376px); min-height: 0; margin: 12px 12px 12px 0; border: 1px solid var(--line); border-radius: 16px; background: #1b1d26; overflow: hidden; }
+header, footer, .row { display: flex; align-items: center; gap: 8px; }
+header { padding: 15px; background: linear-gradient(112deg, #25393e, #1d212d 74%); border-bottom: 1px solid var(--line); }
+header svg { color: var(--jade); width: 34px; height: 34px; flex: none; }
+.brand { flex: 1; min-width: 0; }
+h1 { font-size: 17px; font-weight: 660; letter-spacing: -.02em; margin: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.brand small { color: var(--jade); font-size: 10px; font-weight: 700; letter-spacing: .14em; }
+.scroll { padding: 0 16px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+section, details { padding: 16px 0; }
+section + section, details { border-top: 1px solid var(--line); }
+h2, summary { font: 650 14px/1.4 system-ui, sans-serif; margin: 0; }
+h2 { flex: 1; }
+section > .row:first-child { margin-bottom: 11px; }
+summary { cursor: pointer; }
+p { margin: 10px 0 0; }
+small, p, #notice, #engine, #keys { font-size: 12px; color: var(--sub); }
+#problem { color: #ffaca7; }
+button, summary, label { touch-action: manipulation; user-select: none; }
+button, summary, input { -webkit-tap-highlight-color: transparent; }
+button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 36px; padding: 7px 10px; border: 1px solid transparent; border-radius: 9px; color: var(--ink); background: var(--surface); font: 600 13px/1.25 system-ui, sans-serif; cursor: pointer; }
+button:hover { background: #363b4a; }
+button:active, button[aria-pressed="true"] { color: var(--jade); background: #263e40; border-color: #6ad9bc; }
+button:disabled { opacity: .6; cursor: default; }
+button:focus-visible, input:focus-visible, summary:focus-visible { outline: 2px solid var(--jade); outline-offset: 2px; }
+#hide { background: #11162080; }
+kbd { color: var(--sub); padding: 1px 4px; border: 1px solid #ffffff28; border-bottom-width: 2px; border-radius: 4px; font: 500 11px/1.25 system-ui, sans-serif; }
+#expressions { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 5px; }
+#expressions button { flex-direction: column; font-size: 11px; padding: 9px 0; gap: 5px; }
+svg { fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+#expressions svg { width: 24px; height: 24px; }
+#custom { margin-top: 13px; }
+#custom small { display: block; margin-bottom: 7px; }
+#named { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px; max-height: 144px; overflow-y: auto; scrollbar-width: thin; padding: 3px; margin: -3px; }
+#named button { justify-content: start; text-align: start; font-size: 12px; }
+#named span { min-width: 0; overflow-wrap: anywhere; }
+#mic, #talk { flex: 1; min-height: 40px; }
+#mic { border-color: #515666; background: transparent; }
+#mic[aria-pressed="true"] { color: #ffc2bd; border-color: #e48d89; background: #462f37; }
+#talk { touch-action: none; }
+#talk[aria-pressed="true"] { background: var(--jade); color: #0c332e; }
+#talk[aria-pressed="true"] kbd { color: inherit; border-color: #0c332e55; }
+#meter { width: 44%; border-radius: 3px; height: 5px; overflow: hidden; background: #404554; }
+#level { height: 100%; background: var(--jade); transform: scaleX(0); transform-origin: left; }
+.toggles { display: flex; flex-wrap: wrap; gap: 14px; }
+.toggles label { flex: auto; display: flex; gap: 7px; align-items: center; font-weight: 520; font-size: 13px; cursor: pointer; }
+input[type="checkbox"] { appearance: none; margin: 0; width: 32px; height: 19px; background: #515667; border-radius: 20px; cursor: pointer; }
+input[type="checkbox"]::before { content: ""; display: block; margin: 3px; border-radius: 50%; height: 13px; width: 13px; background: #f9faff; }
+input[type="checkbox"]:checked { background: var(--jade); }
+input[type="checkbox"]:checked::before { background: #173730; transform: translateX(13px); }
+.slider { display: grid; grid-template-columns: minmax(76px, .92fr) minmax(70px, 1fr) 43px; gap: 8px; align-items: center; font-size: 12px; margin-top: 12px; }
+.slider span { overflow-wrap: anywhere; }
+.slider output { font-variant-numeric: tabular-nums; color: var(--jade); text-align: right; }
+input[type="range"] { width: 100%; margin: 0; accent-color: var(--jade); cursor: pointer; }
+#pose { margin-top: 12px; border-top: 1px solid var(--line); }
+#tracking .row { margin-top: 12px; }
+#tracking summary span { float: right; color: var(--sub); font-weight: 500; font-size: 12px; }
+#tracking[data-active] summary span { color: var(--jade); }
+#tracking label { display: inline-flex; align-items: center; gap: 7px; font-size: 13px; }
+#vtsPort { width: 83px; color: var(--ink); background: #14161f; border: 1px solid var(--line); border-radius: 7px; padding: 7px; font: inherit; }
+#vtsConnect, #vtsCenter { flex: 1; }
+#vtsMirror { margin-left: 5px; }
+#keys { line-height: 1.8; }
+footer { flex-wrap: wrap; padding: 10px 14px; border-top: 1px solid var(--line); }
+footer button { font-size: 12px; min-height: 34px; }
+#save { margin-left: auto; color: #132e28; background: var(--jade); }
+#notice { width: 100%; }
+@media (max-width: 680px) and (orientation: portrait) {
+    body { flex-direction: column; }
+    .inspect #stage { margin: 7px; }
+    #tray { width: auto; height: 54%; margin: 0 7px max(7px,env(safe-area-inset-bottom)); }
+    header { padding: 9px 13px; }
+    section, details { padding: 12px 0; }
+    footer { padding: 8px 12px; }
+}
+@media (max-height: 480px) and (orientation: landscape) {
+    #tray { width: min(300px, 58%); margin: 5px 5px 5px 0; }
+    .inspect #stage { margin: 5px; }
+    .scroll { padding: 0 10px; }
+    header, footer { padding: 7px 10px; }
+}
+</style>
+</head>
+<body>
+<main id="stage" tabindex="0" aria-label="Avatar. Click or press H for controls. Hold Space to talk.">
+    <canvas id="avatar"></canvas>
+    <button id="backdrop" hidden aria-pressed="false">Backdrop</button>
+</main>
+<aside id="tray" hidden aria-label="Avatar controls">
+    <header>
+        <svg viewBox="0 0 36 36" aria-hidden="true">
+            <path d="M3 16V9a6 6 0 0 1 6-6h7M20 33h7a6 6 0 0 0 6-6v-7"/>
+            <path d="M8 15a10 10 0 0 0 19 7M13 16v2m7-3v2m-6 5q3 2 6-1"/>
+            <path d="M26 3q0 7-6 7 6 0 6 6 1-6 7-6-6 0-7-7z"/>
+        </svg>
+        <div class="brand"><small>SUE AVATAR</small><h1 id="name" dir="auto"></h1></div>
+        <button id="hide">Hide <kbd>Esc</kbd></button>
+    </header>
+    <div class="scroll">
+        <p id="problem" role="alert" hidden></p>
+        <section>
+            <div class="row"><h2>Expression</h2><small>Keys 1 to 5</small></div>
+            <div id="expressions" role="group" aria-label="Expression">
+                <button data-pose="neutral"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M8 9v2m8-2v2m-7 5h6"/></svg>Neutral</button>
+                <button data-pose="smile"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M6 11q2-4 4 0m4 0q2-4 4 0M8 15q4 5 8 0"/></svg>Smile</button>
+                <button data-pose="wow"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M7 7l2-1m8 1-2-1M8 10v1m8-1v1"/><ellipse cx="12" cy="16" rx="2" ry="2.7"/></svg>Wow</button>
+                <button data-pose="focus"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M6 8l4 2m8-2-4 2M8 10v2m8-2v2m-7 5q3-2 6 0"/></svg>Focus</button>
+                <button data-pose="wink"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M6 11q2-3 4 0m6-2v2m-7 4q4 5 7-1"/></svg>Wink</button>
+            </div>
+            <div id="custom" hidden>
+                <small>Saved faces &nbsp; <kbd>[</kbd> <kbd>]</kbd> Previous / next</small>
+                <div id="named" role="group" aria-label="Saved expressions"></div>
+            </div>
+        </section>
+        <section>
+            <div class="row"><h2>Mouth</h2><div id="meter" aria-hidden="true"><div id="level"></div></div></div>
+            <div class="row">
+                <button id="mic" aria-pressed="false">Enable mic</button>
+                <button id="talk" aria-pressed="false">Hold to talk <kbd>Space</kbd></button>
+            </div>
+            <p role="status" id="micStatus"></p>
+            <div id="sensitivity" hidden></div>
+        </section>
+        <section class="toggles">
+            <label><input id="motion" type="checkbox" role="switch">Idle motion</label>
+            <label><input id="follow" type="checkbox" role="switch">Follow pointer</label>
+        </section>
+        <details id="tracking">
+            <summary>VTube Studio <span id="vtsState">Off</span></summary>
+            <p>Start face tracking in VTube Studio on this computer. Turn on Allow Plugin API access, check the port and connect. Approve Sue Avatar in VTube Studio.</p>
+            <div class="row">
+                <label>Port <input id="vtsPort" type="number" min="1" max="65535" step="1" value="8001" autocomplete="off"></label>
+                <button id="vtsConnect" aria-pressed="false">Connect</button>
+            </div>
+            <p id="vtsStatus" role="status">Off. This page reads local tracking values only after you connect.</p>
+            <div class="row">
+                <button id="vtsCenter" disabled>Set neutral</button>
+                <label><input id="vtsMirror" type="checkbox" role="switch">Mirror</label>
+            </div>
+            <p>Look ahead with open eyes and relaxed lips, then set neutral. Use Mirror to reverse left and right.</p>
+            <p>The link uses no camera or mic in this page. It retries twice after an interruption. Press T or hide the source to disconnect and discard the token. Revoke access in VTube Studio.</p>
+        </details>
+        <details>
+            <summary>Framing and pose</summary>
+            <div id="framing"></div>
+            <div id="pose"></div>
+            <p>Turn off idle motion and pointer tracking to set a still pose.</p>
+        </details>
+        <details>
+            <summary>Keyboard and capture</summary>
+            <p id="keys"><kbd>H</kbd> Controls &nbsp; <kbd>Esc</kbd> Hide &nbsp; <kbd>R</kbd> Reset<br>
+            <kbd>Space</kbd> Talk &nbsp; <kbd>B</kbd> Blink &nbsp; <kbd>X</kbd> Stop mic<br>
+            <kbd>T</kbd> Stop face tracking<br>
+            <kbd>1</kbd> to <kbd>5</kbd> Expression &nbsp; <kbd>Arrows</kbd> Turn</p>
+            <p>Click the avatar to show or hide this panel. Drag to turn. The preview backdrop disappears when you hide the controls.</p>
+            <p>In a browser source, load this local HTML file and use Interact to focus it. Keyboard controls work while the page has focus.</p>
+            <p>Saving keeps your pose, framing, motion and mic sensitivity only in this browser. The mic and tracking always start off.</p>
+            <p id="engine"></p>
+        </details>
+    </div>
+    <footer>
+        <button id="reset">Reset</button>
+        <button id="forget" hidden>Forget</button>
+        <button id="save">Save locally</button>
+        <div id="notice" hidden role="status"></div>
+    </footer>
+</aside>
+<script id="puppet" type="application/json">@@PUPPET@@</script>
+<script>@@PLAYER@@</script>
+</body>
+</html>

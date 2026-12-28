@@ -438,6 +438,7 @@ fn the_palette_offers_what_it_offered() {
         names,
         [
             "file.new",
+            "file.new_avatar",
             "file.open",
             "file.comic_pages",
             "file.recover_lettering",
@@ -459,6 +460,7 @@ fn the_palette_offers_what_it_offered() {
             "anim.storyboard.next",
             "anim.color_pins",
             "anim.between",
+            "anim.avatar",
             "anim.drawing.key",
             "anim.drawing.breakdown",
             "anim.drawing.between",
@@ -605,11 +607,12 @@ fn the_palette_offers_what_it_offered() {
     );
     // Beside the shell's Open File, the studio's Open says what it opens;
     // the File menu keeps the short "Open...".
-    assert_eq!(palette[1].label, "Open Picture...");
-    assert_eq!(palette[2].label, "Open Comic Pages...");
-    assert_eq!(palette[3].label, "Recover Imported Lettering...");
-    assert_eq!(palette[4].label, "Import Report");
-    assert_eq!(palette[5].label, "Export as PNG...");
+    assert_eq!(palette[1].label, "New Avatar Drawing");
+    assert_eq!(palette[2].label, "Open Picture...");
+    assert_eq!(palette[3].label, "Open Comic Pages...");
+    assert_eq!(palette[4].label, "Recover Imported Lettering...");
+    assert_eq!(palette[5].label, "Import Report");
+    assert_eq!(palette[6].label, "Export as PNG...");
     let menus = crate::menus::menus();
     assert_eq!(crate::menus::label_of(&menus, "file.open"), Some("Open..."));
 }

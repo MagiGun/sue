@@ -13,6 +13,10 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Make a layered character in File > New Avatar Drawing or open a layered picture. Use Animation > 2D Avatar to assign parts, shape a turn, preview speech and save expressions.
+- Export for Inochi Session, browser sources, veadotube mini, PNGTuber Plus and PNGTube Remix. Prepare a layered PSD for Cubism, four PNG states or a transparent still.
+- Build, inspect and adjust avatar rigs through the local sue_avatar tool with optional image previews.
+
 - In Operation > Select layer, choose Top layer, Cycle below or All at point. Use Reveal Active Layer to find a drawing in a folded folder, or Collapse All Folders to shorten the list.
 - Step to assigned drawings and record those steps in an Auto Action. Check locks before assigning, deleting, dragging and importing drawings.
 - Keep the timing of shared layers when wrapping, rasterizing and merging a drawing. Check inactive timelines before replacing a layer. Merge Visible protects layers outside their exposure.

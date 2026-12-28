@@ -123,8 +123,17 @@ pub fn create(spec: &NewPicture) -> Result<(Edit, EntityId), String> {
 /// Invalid canvas dimensions or a layer of the wrong size or format.
 pub fn create_with_layers(
     spec: &NewPicture,
-    mut layers: Vec<(String, RasterTile2D)>,
+    layers: Vec<(String, RasterTile2D)>,
 ) -> Result<(Edit, EntityId), String> {
+    create_stack(spec, layers).map(|(edit, id, _)| (edit, id))
+}
+
+/// Like create_with_layers, retaining the IDs in input order so a template
+/// can bind new drawings in the very same reversible transaction.
+pub(crate) fn create_stack(
+    spec: &NewPicture,
+    mut layers: Vec<(String, RasterTile2D)>,
+) -> Result<(Edit, EntityId, Vec<EntityId>), String> {
     if spec.width == 0 || spec.height == 0 || spec.width > MAX_SIDE || spec.height > MAX_SIDE {
         return Err(tr!(
             "picture-must-1-pixels-side-not",
@@ -156,6 +165,7 @@ pub fn create_with_layers(
                 .with_relation(Relation::new(id, CHILD, paper_id).ordered(order)),
         );
     }
+    let mut ids = Vec::with_capacity(layers.len());
     for (name, raster) in layers {
         if raster.width() != spec.width || raster.height() != spec.height {
             return Err(tr!("layer-not-pictures-size"));
@@ -165,13 +175,14 @@ pub fn create_with_layers(
         }
         let layer = Entity::new(name, raster).with_class(class::LAYER);
         let layer_id = layer.id();
+        ids.push(layer_id);
         let order = keys.next().unwrap_or_default();
         edit = edit.then(
             SpawnEntity::new(layer)
                 .with_relation(Relation::new(id, CHILD, layer_id).ordered(order)),
         );
     }
-    Ok((edit, id))
+    Ok((edit, id, ids))
 }
 
 /// Makes a picture of `layer`'s size whose one layer is `layer` itself (a

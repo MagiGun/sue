@@ -12,6 +12,7 @@
 
 mod anim;
 pub(crate) mod assets;
+mod avatar;
 mod between;
 mod brush_install;
 mod canvas;
@@ -212,6 +213,8 @@ pub(crate) enum Dialog {
     ColorPins(Box<color_pins::Review>),
     /// Pose a two-part 2D character rig.
     Limb(Box<limb::Review>),
+    /// Bind drawing layers to a 2D performance rig.
+    Avatar(Box<avatar::Review>),
     /// Animate an ordered list of image effects.
     TimelineFx(Box<timeline_fx::Form>),
     /// Review vector strokes and guide inserted drawings.
@@ -630,6 +633,11 @@ impl Dialog {
                 Footer::ok_cancel(),
             )
             .fixed(562.),
+            Dialog::Avatar(review) => {
+                Look::new(tr!("avatar-rig"), Width::Points(900.), review.footer())
+                    .fixed(584.)
+                    .enter_is_the_bodys()
+            }
             Dialog::Limb(review) => {
                 Look::new(tr!("limb-title"), Width::Points(840.), review.footer()).fixed(560.)
             }
@@ -692,7 +700,7 @@ impl SuePaint {
         // Show cel settings over the canvas, even when a separate export
         // window would come up behind the working window.
         .host(
-            if matches!(dialog, Dialog::Pressure(_) | Dialog::Limb(_) | Dialog::Between(_) | Dialog::ColorPins(_) | Dialog::TimelineFx(_))
+            if matches!(dialog, Dialog::Pressure(_) | Dialog::Avatar(_) | Dialog::Limb(_) | Dialog::Between(_) | Dialog::ColorPins(_) | Dialog::TimelineFx(_))
                 || matches!(&dialog, Dialog::Anim(anim) if matches!(**anim, AnimDialog::Cels(_) | AnimDialog::GoToFrame(_) | AnimDialog::Camera(_)))
             {
                 DialogHost::Embedded
@@ -708,6 +716,9 @@ impl SuePaint {
             host = host.accept(label.clone());
         }
         if let Dialog::Between(review) = &dialog {
+            host = host.accept_enabled(review.can_apply());
+        }
+        if let Dialog::Avatar(review) = &dialog {
             host = host.accept_enabled(review.can_apply());
         }
         if let Dialog::Limb(review) = &dialog {
@@ -740,6 +751,7 @@ impl SuePaint {
                 dialog,
                 Dialog::Poses(_)
                     | Dialog::Views(_)
+                    | Dialog::Avatar(_)
                     | Dialog::Limb(_)
                     | Dialog::TimelineFx(_)
                     | Dialog::Between(_)
@@ -884,6 +896,7 @@ impl SuePaint {
             Dialog::Companion => self.companion_panel(ui, cx, theme),
             Dialog::Between(review) => review.show(ui, theme, &cx.world.arena),
             Dialog::TimelineFx(form) => form.ui(ui, theme, &cx.world.arena),
+            Dialog::Avatar(review) => review.show(ui, theme, cx, self),
             Dialog::Limb(review) => review.show(ui, theme, &cx.world.arena),
             Dialog::ColorPins(review) => review.show(ui, theme, &cx.world.arena),
             Dialog::Shade(review) => review.show(ui, theme),
@@ -938,6 +951,15 @@ impl SuePaint {
     pub(crate) fn dialog_ok(&mut self, cx: &mut AppletContext<'_>, mut dialog: Dialog) {
         if let Dialog::Between(review) = &mut dialog {
             if !self.between_ok(cx, review) {
+                self.auto.queue.clear();
+                self.dialog = Some(dialog);
+            } else {
+                self.record_dialog_closed(None);
+            }
+            return;
+        }
+        if let Dialog::Avatar(review) = &dialog {
+            if !self.avatar_ok(cx, review) {
                 self.auto.queue.clear();
                 self.dialog = Some(dialog);
             } else {
@@ -1035,7 +1057,7 @@ impl SuePaint {
             }
             Dialog::Between(_) => unreachable!("reviewed before recording"),
             Dialog::TimelineFx(form) => self.timeline_fx_ok(cx, *form),
-            Dialog::Limb(_) => unreachable!("reviewed before recording"),
+            Dialog::Avatar(_) | Dialog::Limb(_) => unreachable!("reviewed before recording"),
             Dialog::ColorPins(_) => unreachable!("color pins complete before recording"),
             Dialog::Shade(_) => unreachable!("shade completes before recording"),
             Dialog::Colorize(colorize) => self.colorize_ok(cx, &colorize),
@@ -1114,6 +1136,7 @@ impl SuePaint {
             | Dialog::SimpleTone(_)
             | Dialog::Anim(_)
             | Dialog::Between(_)
+            | Dialog::Avatar(_)
             | Dialog::Limb(_)
             | Dialog::TimelineFx(_)
             | Dialog::ColorPins(_)

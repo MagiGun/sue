@@ -72,6 +72,7 @@ tool errors without a separate library.
 | `sue_color_pins` | Place color marks and exclusions, review an Auto Paint Frames pass and paint linked masks. |
 | `sue_camera2d` | Frame a shot and key a 2D camera. |
 | `sue_limb` | Set up and pose a two-part arm or leg and an optional hand or foot. |
+| `sue_avatar` | Rig layered character art, inspect a pose and export a VTuber avatar or source art. |
 | `sue_swatches` | Edit Project Colors, place color keys and save or apply a named look. |
 | `sue_timeline_effects` | Sample, preview and key an ordered set of layer effects. |
 | `sue_world` | Inspect cameras, planes, models and exposures. Add models and planes, set orientation, animate cels or write keys. |
@@ -764,6 +765,133 @@ canvases. Inspect controls with `sue_ui` before choosing. Use a group of 2 to
 4096 picture files, up to 512 MiB combined. For one file use `name`.
 For a known sequence in a specific playback order without a dialog, use
 `import_frames`.
+
+## Rig a 2D avatar
+
+Call `sue_avatar` with `{"action":"list"}` for role IDs, control axes,
+built-in expressions and export formats. Open a layered picture in Paint or start
+a new blank one with `{"action":"template","name":"Host","width":1200,"height":1350}`.
+Template creates a picture with 30 named parts and an excluded draft
+guide. It returns their IDs and opens the Face layer. Use the returned
+`picture` as a guard in later calls. Dimensions can be 128 to 4096 on
+each side. A new template has no paint yet, so preview and export will
+report an empty rig until you draw on a bound layer.
+
+Call `{"action":"inspect"}` to get raster UUIDs from `layers`, in source
+order from the back. A new picture initially shows suggestions based on
+layer and folder names. Hidden alternate mouth and blink drawings can be
+included. A saved rig keeps its own assignments. Newly added layers start
+as `ignore` in a saved rig. An ignored part keeps its pivot, mesh and
+forms when disabled. To clear those settings explicitly, include
+`"replace":true` with `"role":"ignore"`.
+
+Use `{"action":"inspect","layer":"EYE_UUID"}` to see the part, its custom
+forms and the raw raster's alpha bounds when available. Replace example
+UUIDs with the actual IDs from your picture. Pass `next_offset` back as
+`offset` for more layers or, with a layer selected, more forms. A
+`capture_issue` explains why a rig cannot yet render. Check for empty
+drawings, unusable clipping bases or a missing active role. When the
+irises overlap unmasked eyes, `suggested_eye_clips` provides candidate
+`bindings` for a preview. Existing clips stay untouched.
+
+```json
+{"action":"preview","bindings":[{"layer":"FACE_UUID","role":"face"},{"layer":"EYE_UUID","role":"eye_l","grid":12},{"layer":"IRIS_UUID","role":"iris_l","clip":"EYE_UUID"}],"quick":"smile","pose":{"head_yaw":15},"edge":640}
+```
+
+Positions and shifts are original picture pixels from the top left, x right
+and y down. Left and right refer to the canvas sides. Rectangles are
+`[left,top,right,bottom]` with exclusive right and bottom edges. The player
+texture `bounds` include padding. `posed_bounds` cover deformed vertices
+before clipping. `index` gives player draw order from the back. An enabled
+clip needs an earlier, nonempty and unclipped base. Set `clip`, `pivot`
+or `head` to null to clear an override. `sort:true` uses suggested role order.
+
+For a numerical preview omit `edge` and `image`. `samples:[[30,26],[42,26]]`
+returns exact straight RGBA at full-size picture pixels even with a smaller
+PNG. `edge` requests a transparent image up to 1024 pixels on the long side.
+`image:true` defaults to 768. Keep image previews outside `sue_batch`.
+
+Send the proposal again with `action:"apply"`, omit `edge`, `image` and
+`samples`, and use the preview's `revision` as `if_revision`. Set `picture`
+to the active UUID for a focus guard. Applying makes one undo step and leaves
+source pixels and visibility intact. Save the editable picture with
+`sue_file` as a `.sue` project. `suggest` previews fresh assignments.
+`reset:true` starts a proposal from those suggestions, discarding saved
+bindings, pivots, head and forms while retaining the pose and named expressions.
+
+### Shape and pose
+
+```json
+{"action":"preview","layer":"IRIS_UUID","forms":[{"layer":"IRIS_UUID","channel":"head_yaw","stop":4,"shift":[3,-1],"angle":5,"pins":[{"position":[52,36],"shift":[1,0],"radius":8}]}],"pose":{"head_yaw":30},"save_expression":"Side glance","samples":[[52,36]]}
+```
+
+A form adds local movement at a zero-based control axis `stop`. For
+`head_yaw` the five stops are -30, -15, 0, 15 and 30 degrees. Angles are
+clockwise. A pin moves nearby vertices with a pixel falloff radius. Use
+`replace:true` within a form to change only the supplied fields, `pins:[]`
+to clear its pins, or `remove:true` with only layer, channel and stop to
+delete it.
+
+Start from the stored pose, a built-in `quick` expression or a named
+`recall`. The tool then applies `pose` overrides and finally samples optional
+`perform` movement. `perform.follow` is a canvas point and `talk` runs from
+0 to 1. Applying stores the sampled pose. Use `save_expression` to keep it
+under a name, `replace_expression:true` to overwrite an existing name, or
+`remove_expression` to remove one by exact name.
+
+```json
+{"action":"preview","recall":"Side glance","perform":{"seconds":1.25,"follow":[60,40],"talk":0.6},"image":true}
+```
+
+### Export an avatar
+
+```json
+{"action":"export","name":"Host.inp"}
+```
+
+```json
+{"action":"export","name":"Host.html"}
+```
+
+```json
+{"action":"export","name":"Host.veado","edge":1024,"include_expressions":true}
+```
+
+Use a new simple filename inside the configured workspace. The file
+extension selects one of the following outputs.
+
+| Extension | Output |
+| --- | --- |
+| `.inp` | Inochi2D puppet, tracking assignments, idle and named animation clips |
+| `.html` | Local OBS browser source with all saved poses |
+| `.psd` | Layered source artwork for rigging in Cubism Editor |
+| `.veado` | veadotube mini, optionally with up to 15 saved poses plus the current one |
+| `.save` | PNGTuber Plus, default maximum edge 648 |
+| `.pngRemix` | PNGTube Remix, maximum edge 2048 |
+| `.zip` | Four transparent PNGs, with idle and talking variants of open and blinking eyes |
+| `.png` | The displayed pose on transparency |
+
+The last five take a maximum `edge` and optional pose overrides. Include
+`include_expressions:true` only for mini. The reply gives the effective
+size. Export uses the active picture's saved rig or its suggestions
+and leaves the picture unchanged. Use `apply` first to include new mesh
+edits. See [2D avatars](avatars.md) for player setup and limitations.
+
+### Batch export without opening a window
+
+With Python 3.10 or newer, run this from the repository root. The output
+folder must be new or empty. Keep the two Python files together if you move
+them from `tools/`.
+
+```sh
+python tools/mcp_avatar.py path/to/sue-cli new-empty-folder path/to/Mira.sue --only inp html pngRemix
+```
+
+Omit `--only` to write every format in Sue's live catalog. Add
+`--mini-poses` to include the saved expressions in the mini avatar.
+`--pose Wink` selects a named expression for the raster outputs.
+The script copies the drawing into the output folder and writes
+`Parts.json` and `Exports.json` for inspection. It leaves the source alone.
 
 ## Pose cutout layers
 

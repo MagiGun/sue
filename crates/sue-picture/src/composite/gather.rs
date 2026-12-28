@@ -719,6 +719,53 @@ fn gather_group<'a>(
 }
 
 impl FrameView {
+    /// Contents of one part before the rig moves it. Preserve layer and folder
+    /// masks and bake layer effects, including inherited colors. Group opacity
+    /// is carried separately. Hidden expression drawings are intentional.
+    pub(crate) fn avatar_pixels<'a>(
+        arena: &'a Arena,
+        page: &sue_core::Entity,
+        id: EntityId,
+    ) -> Option<Cow<'a, [u8]>> {
+        let [w, h] = picture::size(page)?;
+        let how = Gathering {
+            options: RenderOptions {
+                paper: false,
+                drafts: false,
+            },
+            view: None,
+            dpi: page
+                .property(picture::DPI)
+                .and_then(sue_core::Value::as_f64)
+                .unwrap_or(72.0),
+        };
+        let mut layer = gather_layer(arena, arena.get_by_id(id).ok()?, &how, None)?;
+        layer.style.visible = true;
+        layer.style.blend = sue_model::BlendMode::Normal;
+        layer.style.clip = false;
+        layer.style.opacity = 1.;
+        layer.outer = crate::doc::folders_around(arena, id)
+            .into_iter()
+            .filter_map(|i| mask_raster(arena, i))
+            .collect();
+        if layer.mask.is_none()
+            && layer.outer.is_empty()
+            && layer.effects.is_plain()
+            && let Source::Raster {
+                raster: Cow::Borrowed(tile),
+                offset: [0, 0],
+            } = &layer.source
+            && tile.format() == PixelFormat::Rgba8
+            && [tile.width(), tile.height()] == [w, h]
+        {
+            return tile.bytes().map(Cow::Borrowed);
+        }
+        Some(Cow::Owned(super::view::render_layers(
+            vec![layer],
+            [0, 0, w, h],
+        )))
+    }
+
     /// Render a single animated raster for a still layered document.
     /// Keep the original blend mode, opacity, clipping and mask out of
     /// the color plane. These belong to the receiving layer. Sample a
