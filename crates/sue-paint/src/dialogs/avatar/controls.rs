@@ -135,6 +135,22 @@ impl Review {
             };
             note(&mut proof, &tip, theme);
         }
+        // Keep the file action in reach while options scroll on small
+        // screens. Leave one full row for the settings above it. Tall
+        // inspectors can keep the button next to the selected options.
+        let available = tools.available_height().max(0.);
+        let pinned =
+            self.page == Page::Export && (2. * unit + gap..13. * unit).contains(&available);
+        let action = pinned.then(|| {
+            let mut row = panel;
+            row.min.y = row.max.y - unit;
+            section(ui, row, "avatar-write-row")
+        });
+        let settings_height = if pinned {
+            available - unit - gap
+        } else {
+            available
+        };
         let scroll = tools.spacing().scroll;
         tools.spacing_mut().scroll = egui::style::ScrollStyle::solid();
         egui::ScrollArea::vertical()
@@ -142,7 +158,7 @@ impl Review {
             .scroll_source(egui::scroll_area::ScrollSource::ALL)
             .auto_shrink([false, false])
             .min_scrolled_height(0.)
-            .max_height(tools.available_height().max(0.))
+            .max_height(settings_height)
             .show(&mut tools, |ui| {
                 ui.spacing_mut().scroll = scroll;
                 ui.spacing_mut().item_spacing.x = theme.space(Space::P4);
@@ -155,7 +171,7 @@ impl Review {
                     Page::Parts => self.parts_panel(ui, theme, a),
                     Page::Warp => self.warp_panel(ui, theme),
                     Page::Motion => self.motion_panel(ui, theme, now),
-                    Page::Export => self.export_panel(ui, theme),
+                    Page::Export => self.export_panel(ui, theme, action),
                 }
             });
     }

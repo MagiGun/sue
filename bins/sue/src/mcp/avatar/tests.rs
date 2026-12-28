@@ -321,7 +321,24 @@ fn all_player_exports_use_workspace_and_keep_rig_untouched() {
                 assert_eq!(result["expressions"], json!(["Bright"]));
                 assert!(std::str::from_utf8(&bytes).unwrap().contains("Bright"));
             }
-            "Star.inp" => assert!(bytes.starts_with(b"TRNSRTS\0")),
+            "Star.inp" => {
+                assert!(bytes.starts_with(b"TRNSRTS\0"));
+                let meta = &result["inochi"];
+                assert_eq!(
+                    meta["clips"],
+                    json!(["tracking_lost", "Bright", "Live - Bright"])
+                );
+                assert_eq!(meta["live_count"], 1);
+                assert!(meta["texture_bytes"].as_u64().unwrap() > 0);
+                let still = call(
+                    &mut s,
+                    &json!({"action":"export","name":"Other.inp","inochi_live":false,"inochi_texture":64}),
+                );
+                assert_eq!(still["inochi"]["clips"], json!(["tracking_lost", "Bright"]));
+                assert_eq!(still["inochi"]["live_count"], 0);
+                assert!(still["inochi"]["largest_texture"].as_u64().unwrap() <= 64);
+                assert_eq!(still["size"], result["size"]);
+            }
             "Star.psd" => assert!(bytes.starts_with(b"8BPS")),
             "Star.png" => {
                 let png = sue_io::decode_png(&bytes).unwrap().tile;
@@ -363,6 +380,12 @@ fn all_player_exports_use_workspace_and_keep_rig_untouched() {
         &json!({"action":"export","name":"Rig.png","include_expressions":true}),
     );
     for request in [
+        json!({"action":"export","name":"Rig.png","inochi_live":false}),
+        json!({"action":"export","name":"Rig.inp","inochi_texture":63}),
+        json!({"action":"export","name":"Rig.inp","inochi_texture":8193}),
+        json!({"action":"export","name":"Rig.inp","inochi_live":1}),
+        json!({"action":"apply","inochi_texture":512}),
+        json!({"action":"preview","inochi_live":true}),
         json!({"action":"export","name":"Rig.inp","vrm_author":"Kiko"}),
         json!({"action":"export","name":"Rig.vrm","vrm_commercial":1}),
         json!({"action":"export","name":"Rig.vrm","vrm_author":"x".repeat(81)}),

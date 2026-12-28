@@ -9,7 +9,10 @@ use std::collections::BTreeSet;
 
 mod clips;
 mod rig;
+mod session;
 mod tracking;
+use session::Session;
+pub use session::{Options, Textures};
 
 #[cfg(test)]
 mod tests;
@@ -27,11 +30,15 @@ pub fn encode(puppet: &Puppet) -> Result<Vec<u8>, String> {
     write(puppet, None, None, None)
 }
 
-// Use a regular final texture slot as in the reference editor. The image
-// represents the default pose, regardless of the expression being edited.
-pub(super) fn with_performance(
+/// Encode the studio's rig and settings for Inochi Session. The thumbnail
+/// always represents the neutral pose, including while editing an expression.
+///
+/// # Errors
+/// Invalid artwork, bindings or rig settings prevent export.
+pub fn session(
     studio: &super::Studio,
     rig: &super::Rig,
+    options: Options,
 ) -> Result<Vec<u8>, String> {
     if !rig.valid() {
         return Err(tr!("avatar-inp-json"));
@@ -42,7 +49,7 @@ pub(super) fn with_performance(
     write(
         &studio.puppet,
         Some(&icon),
-        Some(rig),
+        Some(Session { rig, options }),
         Some(&studio.textures),
     )
 }
@@ -50,7 +57,7 @@ pub(super) fn with_performance(
 fn write(
     puppet: &Puppet,
     thumbnail: Option<&[u8]>,
-    performance: Option<&super::Rig>,
+    performance: Option<Session<'_>>,
     raw: Option<&[super::skin::Texture]>,
 ) -> Result<Vec<u8>, String> {
     validate(puppet)?;
@@ -77,9 +84,10 @@ fn write(
     let mut scratch = Vec::new();
     for (index, part) in puppet.parts.iter().enumerate() {
         let png = if let Some(image) = raw.and_then(|images| images.get(index)) {
-            scratch.clear();
-            scratch.extend_from_slice(&image.rgba);
-            premultiplied(image.size, &mut scratch)
+            performance
+                .map(|s| s.options)
+                .unwrap_or_default()
+                .png(image, &mut scratch)
         } else {
             texture(part)
         }
@@ -94,8 +102,8 @@ fn write(
         out.extend_from_slice(b"EXT_SECT");
         out.extend_from_slice(&size(1 + usize::from(performance.is_some()))?);
         write_vendor(&mut out, tracking::KEY, &payload)?;
-        if let Some(rig) = performance {
-            let events = clips::controls(rig).map_err(|_| tr!("avatar-inp-json"))?;
+        if let Some(session) = performance {
+            let events = clips::controls(session).map_err(|_| tr!("avatar-inp-json"))?;
             write_vendor(&mut out, clips::KEY, &events)?;
         }
     }

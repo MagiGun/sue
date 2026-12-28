@@ -2710,6 +2710,8 @@ Export an Inochi puppet for Inochi Session or load the offline HTML as a local B
 
 In Motion, set keys for a turn or a change of expression. Press Space to check the loop. Try Performance in Inochi Session, K in the HTML player or Animated Mini in veadotube mini. For an existing Cubism rig, take the motion and expressions from the Cubism motions archive.
 
+When exporting to Inochi Session, leave Include live expressions on. In Animations, choose a Live clip to smile or wink while you keep speaking and looking around. Use Shift + Stop to return to tracking immediately. Lower the texture size for a smaller puppet on a second computer.
+
 Choose Illustrated VRM in Export for a character that VSeeFace or Warudo can drive. Give the artist credit. Aim the player's camera at the face and shoulders. This is a front-facing portrait, so keep head turns small. Check both eyelids and talk while smiling.
 
 In Export, choose OBS and Streamlabs. Start a local source if your viewer needs a URL. Turn on Follow VMC motion first to follow VSeeFace or Warudo. Copy the address into your viewer and keep the editor open. To change the drawing in the source, stop it, start it again and copy the fresh address. Saving a plain HTML file works without a running copy of Sue.

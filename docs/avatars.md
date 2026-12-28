@@ -111,20 +111,58 @@ the eyes while retaining the rest of your expression.
 
 ### Inochi Session
 
-1. Load the `.inp` model into [Inochi Session](https://inochi2d.com/download/).
-   Choose your tracker in Session. Start facing forward. Check turn,
-   individual blinks, smile, mouth and gaze before going on air.
-2. The file targets the 0.8 generation. It includes editable starting
-   assignments for OpenSeeFace and the VTS adapter. Recalibrate a range or
-   invert the appropriate axis in Session if your camera is mirrored. The
-   body, hair and accessories have small delayed responses to head motion.
-3. In [Session 0.8.7](https://github.com/Inochi2D/inochi-session/releases/tag/v0.8.7)
-   use **Animations** to play a saved pose or choose **Performance**
-   for a keyed Motion loop. Stop the clip to return control
-   to your tracker. The automatic `tracking_lost` clip has a short lead-in,
-   a breathing and blink loop, and a release. The player starts it when the
-   active tracking zone goes to sleep. An older 0.8.1 installation can run
-   the idle loop but lacks the newer manual clip controls.
+1. Export an `.inp`. Open a copy with **File → Open** in
+   [Inochi Session](https://inochi2d.com/download/). Click the puppet to
+   select it. Keep the original export. Saving tracking or animation
+   changes from Session can write to the file you opened.
+2. Under [View → Virtual Space](https://github.com/Inochi2D/inochi-session/blob/v0.8.7/source/session/windows/spaceedit.d),
+   create and select a named zone. Add a source and choose the adapter.
+   Put your face tracker first. The [first source](https://github.com/Inochi2D/inochi-session/blob/v0.8.7/source/session/tracking/vspace.d)
+   determines whether the zone is awake.
+   - For [OpenSeeFace](https://github.com/emilianavt/OpenSeeFace/blob/master/facetracker.py)
+     on this computer, start the tracker separately. Set `osf_bind_ip` to
+     `127.0.0.1` and `osf_bind_port` to `11573` for its default sender.
+   - For the mobile [VTubeStudio adapter](https://github.com/Inochi2D/facetrack-d/blob/v0.8.0/source/ft/adaptors/vtsproto.d),
+     enter your phone's address in `phoneIP` and set `pollingFactor` to
+     `1`. Leaving that field blank can prevent the adapter from starting.
+     This connection is separate from the desktop plugin API below.
+3. Choose **Save Changes** for the source, then **Save** for the zone.
+   In **View → Tracking**, check turn, wink, smile, speech and gaze.
+   The file includes starting assignments. Adjust input ranges or invert
+   individual ratio controls as necessary. Body, hair and accessory
+   motion follow the head with a short delay.
+4. In [Session 0.8.7](https://github.com/Inochi2D/inochi-session/releases/tag/v0.8.7),
+   select the puppet and open **Animations**. Pick a clip to play.
+   - **Live - Wink** lets you wink while talking and turning your head.
+     This kind of clip adds the saved smile, brows and eyelid offsets
+     to the current tracking. The player limits the result to the rig's
+     range. The other eye can still blink. Stop the clip to clear it.
+   - **Wink** holds the complete saved pose. **Performance** plays your
+     keyed Motion loop. Each controls the full puppet. Try one at a time.
+     Pause holds the current frame. Stop can play through the remaining
+     loop. For an immediate release, hold **Shift** when you first click
+     [Stop](https://github.com/Inochi2D/inochi-session/blob/v0.8.7/source/session/panels/animations.d).
+   - **tracking_lost** breathes and blinks when the zone goes to sleep.
+     The idle loop resets the last tracked smile and raised brows.
+     Stop any manual clips to see the idle by itself. Session 0.8.1
+     supports idle playback but lacks the newer manual controls.
+
+**Export options.** Leave **Include live expressions** on to get an
+extra Live clip for each saved pose that changes a brow, eyelid or smile.
+The original full poses remain available. An expression called
+`Performance` becomes `expr.Performance` when your take also needs that
+name. Sue similarly protects `tracking_lost` and reserved clip prefixes.
+
+**Original textures** preserves full detail. On a lower-memory machine,
+try **Textures up to 1024 px**. The limit applies separately to each
+cropped part. Meshes, movement and drawing size stay the same. The memory
+estimate counts decoded artwork only. Allow extra room for the preview,
+player mipmaps and rendering. Go back to a larger size if fine lashes
+or stray hairs get too soft.
+
+For limited editing in [Inochi Creator 0.8.6](https://github.com/Inochi2D/inochi-creator/blob/v0.8.6/source/creator/widgets/mainmenu.d)
+use **File → Import → Inochi2D Puppet**, then save a new `.inx` project.
+Keep your source `.sue` drawing for repainting and rig edits.
 
 The model uses the [Inochi2D 0.8 container](https://github.com/Inochi2D/inochi2d/blob/v0.8.6/source/inochi2d/fmt/package.d)
 and Session's [tracking and animation sections](https://github.com/Inochi2D/inochi-session/blob/v0.8.7/source/session/scene/package.d).

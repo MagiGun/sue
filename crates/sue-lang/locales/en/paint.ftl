@@ -6756,3 +6756,9 @@ avatar-vrm-sheet = Textures will shrink to fit one 4096 px sheet. The drawing ke
 avatar-vrm-eyes = Separate both eyes and irises in Parts. Clip each iris to the matching eye for gaze and blinks.
 avatar-vrm-bust = Front view, head and shoulders
 avatar-vrm-springs = Hair and accessory motion
+
+avatar-inp-live = Include live expressions
+avatar-inp-original = Original textures
+avatar-inp-edge = Textures up to { $count } px
+avatar-inp-texture-info = Largest texture { $edge } px. About { $mb } MiB of decoded artwork.
+avatar-inp-live-hint = Choose a Live clip in Session to keep talking and turning your head. Use Shift + Stop to release it immediately.

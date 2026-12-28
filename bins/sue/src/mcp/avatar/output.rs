@@ -85,6 +85,8 @@ pub(super) fn publish(session: &mut Session, a: &Json, cache: &mut Option<Studio
             "name",
             "edge",
             "include_expressions",
+            "inochi_live",
+            "inochi_texture",
             "vrm_author",
             "vrm_commercial",
             "vrm_springs",
@@ -114,6 +116,22 @@ pub(super) fn publish(session: &mut Session, a: &Json, cache: &mut Option<Studio
             "Only a .vrm portrait accepts vrm_author, vrm_user, vrm_commercial or vrm_springs."
                 .into(),
         );
+    }
+    if format != Format::Inochi
+        && (a.get("inochi_live").is_some() || a.get("inochi_texture").is_some())
+    {
+        return Err("Only .inp accepts inochi_live and inochi_texture.".into());
+    }
+    let mut inochi = avatar::inp::Options::default();
+    if let Some(v) = a.get("inochi_texture") {
+        inochi.texture_edge = v
+            .as_u64()
+            .filter(|v| (64..=8192).contains(v))
+            .ok_or("Use a maximum texture edge between 64 and 8192 pixels.")?
+            as u32;
+    }
+    if let Some(v) = a.get("inochi_live") {
+        inochi.live_expressions = v.as_bool().ok_or("Use true or false for inochi_live.")?;
     }
     let vrm = avatar::VrmOptions {
         user: match a.get("vrm_user") {
@@ -203,7 +221,15 @@ pub(super) fn publish(session: &mut Session, a: &Json, cache: &mut Option<Studio
         if format == Format::States {
             reply["images"] = json!(avatar::State::ALL.map(avatar::State::filename));
         }
-        let bytes = if format == Format::Vrm {
+        let bytes = if format == Format::Inochi {
+            let textures = inochi.textures(&studio);
+            reply["inochi"] = json!({
+                "clips":inochi.clips(rig), "live_count":inochi.live_count(rig),
+                "largest_texture":textures.longest, "reduced_count":textures.reduced,
+                "texture_bytes":textures.pixels * 4,
+            });
+            avatar::inp::session(&studio, rig, inochi)?
+        } else if format == Format::Vrm {
             let file = studio.vrm(rig, &vrm)?;
             let absent = [
                 "A",

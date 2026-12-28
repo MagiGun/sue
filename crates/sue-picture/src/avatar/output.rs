@@ -268,7 +268,7 @@ impl Studio {
     ) -> Result<Vec<u8>, String> {
         let size = self.export_size(rig, format, edge, include_expressions);
         match format {
-            Format::Inochi => inp::with_performance(self, rig),
+            Format::Inochi => inp::session(self, rig, inp::Options::default()),
             Format::Browser => {
                 stream::encode_with_take(self.encoded()?, &rig.expressions, &rig.take)
             }

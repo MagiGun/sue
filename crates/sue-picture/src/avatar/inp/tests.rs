@@ -2,6 +2,7 @@ use super::{Binding, Form, Parameter, Part, Puppet, encode};
 use serde_json::{Value, json};
 
 mod performance;
+mod session;
 
 fn part(name: &str, offset: [f32; 2]) -> Part {
     let png = sue_io::encode_png_rgba(
@@ -151,7 +152,7 @@ fn tracking_loss_loops_with_a_release_and_artist_names_do_not_replace_it() {
     let mut studio = Studio::capture(&a, p, &rig).unwrap();
     let (model, _, _) = open(&studio.export(&rig, Format::Inochi, 0, false).unwrap());
     let clips = &model["animations"];
-    assert_eq!(clips.as_object().unwrap().len(), 4);
+    assert_eq!(clips.as_object().unwrap().len(), 7);
     let idle = &clips["tracking_lost"];
     let start = idle["leadIn"].as_u64().unwrap();
     let end = idle["leadOut"].as_u64().unwrap();

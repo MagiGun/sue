@@ -85,11 +85,28 @@ fn portrait_retains_pointer_priority_through_pose_pick_pin_and_history() {
             });
             out.textures_delta.clear();
             let name = tr!("avatar-proof");
-            let b = out
-                .platform_output
-                .accesskit_update
-                .unwrap()
-                .nodes
+            let nodes = out.platform_output.accesskit_update.unwrap().nodes;
+            if review.page == Page::Export {
+                let caption = tr!("avatar-write", extension = "inp");
+                let rect = nodes
+                    .iter()
+                    .find_map(|(_, node)| {
+                        (node.label() == Some(caption.as_str()))
+                            .then(|| node.bounds())
+                            .flatten()
+                    })
+                    .expect("visible export action");
+                let button = Rect::from_min_max(
+                    pos2(rect.x0 as f32, rect.y0 as f32),
+                    pos2(rect.x1 as f32, rect.y1 as f32),
+                );
+                assert!(
+                    body.expand(1.).contains_rect(button)
+                        && button.height() + 1. >= density.control_height(),
+                    "{w} x {h}, export {button:?}, body {body:?}"
+                );
+            }
+            let b = nodes
                 .into_iter()
                 .find_map(|(_, n)| {
                     (n.label() == Some(name.as_str()))

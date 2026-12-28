@@ -1,4 +1,4 @@
-use super::super::{clips, control_id};
+use super::super::{Options, Session, clips, control_id};
 use super::open;
 use crate::anim::motion::Ease;
 use crate::avatar::{Channel, Format, Pose, Rig, Studio, Take, tests::portrait};
@@ -81,7 +81,7 @@ fn manual_performance_preserves_expressions_and_tracking() {
     rig.take.configure(24, 11).unwrap();
     assert!(rig.take.is_empty());
     assert!(original == export(&rig));
-    assert_eq!(before["animations"].as_object().unwrap().len(), 3);
+    assert_eq!(before["animations"].as_object().unwrap().len(), 4);
     assert!(before["animations"]["Performance"].is_object());
 
     rig.take.put(1, turn, Ease::Hold).unwrap();
@@ -108,15 +108,20 @@ fn manual_performance_preserves_expressions_and_tracking() {
         before["animations"]["expr.expr.Performance"]
     );
     check_motion(&animations["Performance"], &rig.take);
-    let controls = clips::controls(&rig).unwrap();
+    let controls = clips::controls(Session {
+        rig: &rig,
+        options: Options::default(),
+    })
+    .unwrap();
     assert!(encoded.ends_with(&controls));
     let rows: Vec<Value> = serde_json::from_slice(&controls).unwrap();
-    assert_eq!(rows.len(), 4);
-    for (row, name) in
-        rows[1..]
-            .iter()
-            .zip(["Performance", "expr.Performance", "expr.expr.Performance"])
-    {
+    assert_eq!(rows.len(), 5);
+    for (row, name) in rows[1..].iter().zip([
+        "Performance",
+        "expr.Performance",
+        "expr.expr.Performance",
+        "Live - Performance",
+    ]) {
         assert_eq!(
             row,
             &json!({"name":name, "loop":true, "triggerType":"None"})

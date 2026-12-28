@@ -13,6 +13,7 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Use a saved smile or wink over live tracking in Inochi Session. Cap texture sizes for lighter puppets. A lost tracker now releases the last facial expression.
 - Export a front-facing VRM portrait from 2D Avatar. Separate eye and mouth drawings can follow gaze, blink and speech in VRM 0.x players.
 - Use VSeeFace or Warudo to drive a 2D avatar through an optional local VMC connection. Copy the player address to OBS or Warudo. Inochi loops now use a finer clock.
 - Keep a keyed performance moving in veadotube mini while you talk. Link a four-frame VTube Studio item to the HTML player, or transfer motion and expressions to an existing Cubism rig.

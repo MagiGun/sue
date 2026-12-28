@@ -9,7 +9,7 @@ pub(super) fn write(
     out: &mut Vec<u8>,
     puppet: &Puppet,
     thumbnail_id: u32,
-    performance: Option<&super::super::Rig>,
+    performance: Option<super::Session<'_>>,
 ) -> serde_json::Result<()> {
     out.extend_from_slice(br#"{"meta":"#);
     to_writer(

@@ -4,7 +4,7 @@ use super::controls::choice;
 use super::*;
 use std::{sync::OnceLock, time::Duration};
 use sue_core::{JobHandle, JobPool};
-use sue_picture::avatar::{Item, VrmUser, live::Live};
+use sue_picture::avatar::{Item, VrmUser, inp, live::Live};
 use sue_wm::ui;
 
 #[derive(Clone, Default)]
@@ -13,6 +13,7 @@ pub(super) struct Output {
     edge: usize,
     item_edge: usize,
     expressions: bool,
+    inochi: inp::Options,
     vrm: sue_picture::avatar::VrmOptions,
 }
 
@@ -106,6 +107,8 @@ impl Review {
                             !job.is_cancelled()
                         })
                     })
+                } else if out.format == Format::Inochi {
+                    inp::session(&studio, &rig, out.inochi)
                 } else if out.format == Format::Vrm {
                     studio.vrm(&rig, &out.vrm).map(|file| file.bytes)
                 } else {
@@ -175,7 +178,7 @@ impl Review {
         }
     }
 
-    pub(super) fn export_panel(&mut self, ui: &mut Ui, theme: &Theme) {
+    pub(super) fn export_panel(&mut self, ui: &mut Ui, theme: &Theme, mut action: Option<Ui>) {
         let names = Format::ALL.map(Format::label);
         let mut selected = self.output.format as usize;
         if choice(ui, theme, "avatar-format", &mut selected, &names) {
@@ -302,6 +305,44 @@ impl Review {
                 note(ui, &tr!("avatar-vrm-eyes"), theme);
             }
         }
+        if format == Format::Inochi {
+            let options = &mut self.output.inochi;
+            let n = inp::Options::default().live_count(&self.rig);
+            if n > 0
+                && ui::checkbox(
+                    "avatar-inp-live",
+                    &tr!("avatar-inp-live"),
+                    options.live_expressions,
+                )
+                .show(ui, theme)
+                .clicked()
+            {
+                options.live_expressions = !options.live_expressions;
+            }
+            // Keep the texture cap independent of still and movie sizes.
+            const EDGES: [u32; 5] = [0, 4096, 2048, 1024, 512];
+            let mut selected = EDGES
+                .iter()
+                .position(|&n| n == options.texture_edge)
+                .unwrap_or_default();
+            let mut names = EDGES.map(|count| tr!("avatar-inp-edge", count = count));
+            names[0] = tr!("avatar-inp-original");
+            if choice(ui, theme, "avatar-inp-resolution", &mut selected, &names) {
+                options.texture_edge = EDGES[selected];
+            }
+            let usage = options.textures(studio);
+            if options.texture_edge != 0 || usage.longest > 4096 {
+                note(
+                    ui,
+                    &tr!(
+                        "avatar-inp-texture-info",
+                        edge = usage.longest,
+                        mb = (usage.pixels * 4).div_ceil(1024 * 1024)
+                    ),
+                    theme,
+                );
+            }
+        }
         let dims = studio.export_size(
             &self.rig,
             format,
@@ -318,7 +359,7 @@ impl Review {
             ),
             theme,
         );
-        let needs_voice = format == Format::Vrm
+        let needs_voice = matches!(format, Format::Vrm | Format::Inochi)
             || format.raster() && !matches!(format, Format::Png | Format::Item);
         let can_talk = studio.parts().iter().any(|p| {
             self.rig.part(p.layer).is_some_and(|b| {
@@ -333,7 +374,7 @@ impl Review {
         .primary()
         .full_width()
         .enabled(valid)
-        .show(ui, theme)
+        .show(action.as_mut().unwrap_or(ui), theme)
         .clicked()
         {
             self.start_export(ui, false);
@@ -361,6 +402,9 @@ impl Review {
             }
         }
         note(ui, &format.help(), theme);
+        if format == Format::Inochi && self.output.inochi.live_count(&self.rig) > 0 {
+            note(ui, &tr!("avatar-inp-live-hint"), theme);
+        }
         if needs_voice && !can_talk {
             note(ui, &tr!("avatar-talk-hint"), theme);
         }

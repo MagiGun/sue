@@ -219,6 +219,8 @@ fn run(cx: &mut AppletContext<'_>, page: EntityId, a: &Json, cache: &mut Option<
         && [
             "name",
             "include_expressions",
+            "inochi_live",
+            "inochi_texture",
             "vrm_author",
             "vrm_commercial",
             "vrm_springs",

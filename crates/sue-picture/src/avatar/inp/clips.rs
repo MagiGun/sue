@@ -2,27 +2,27 @@
 //! empty. Its fade uses length minus leadOut, so always leave an outro.
 //! See <https://github.com/Inochi2D/inochi-session/blob/v0.8.1/source/session/scene/package.d>
 //! and the 0.8.2 SDK's core/animation/animation.d.
-use super::super::{Channel, Pose, Rig, Take};
-use super::{Puppet, control_id};
+use super::super::{Channel, Pose, Take};
+use super::{Puppet, Session, control_id};
 use crate::anim::motion::Ease;
 use serde_json::{Value, json, to_writer};
 use std::borrow::Cow;
 
 const FALLBACK: &str = "tracking_lost";
 const PERFORMANCE: &str = "Performance";
-const PREVIEW_STEP: f64 = 1.0 / 30.0;
+const LIVE: &str = "Live - ";
 pub(super) const KEY: &[u8] = b"com.inochi2d.inochi-session.animations";
 
 // Newer Session uses event masks instead of a special animation name.
 // Sleep (4) starts the idle loop. Idle (2) must release it immediately,
 // otherwise a returning performer waits through the rest of the loop.
 // Preserve the artist's order on the player's animation panel.
-pub(super) fn controls(rig: &Rig) -> serde_json::Result<Vec<u8>> {
+pub(super) fn controls(session: Session<'_>) -> serde_json::Result<Vec<u8>> {
     let mut rows = vec![json!({
         "name":FALLBACK,"loop":true,"triggerType":"Event",
         "playEvent":4,"stopEvent":0,"fullStopEvent":2
     })];
-    for (name, _) in manual(rig) {
+    for (name, _) in manual(session) {
         rows.push(json!({"name":name,"loop":true,"triggerType":"None"}));
     }
     serde_json::to_vec(&rows)
@@ -31,45 +31,78 @@ pub(super) fn controls(rig: &Rig) -> serde_json::Result<Vec<u8>> {
 enum Manual<'a> {
     Motion(&'a Take),
     Expression(Pose),
+    Live(Pose),
 }
 
 // Keep the SDK's animation names and Session's playback controls in sync.
 // Only reserve Performance when a take exists, preserving older exports.
-fn manual(rig: &Rig) -> impl Iterator<Item = (Cow<'_, str>, Manual<'_>)> {
+fn manual(session: Session<'_>) -> impl Iterator<Item = (Cow<'_, str>, Manual<'_>)> {
+    let rig = session.rig;
     let motion = !rig.take.is_empty();
+    let live = session.options.live_expressions;
     let first = motion.then_some((Cow::Borrowed(PERFORMANCE), Manual::Motion(&rig.take)));
-    first.into_iter().chain(
-        rig.expressions
-            .iter()
-            .map(move |(name, pose)| (clip_name(name, motion), Manual::Expression(*pose))),
-    )
+    let poses = rig
+        .expressions
+        .iter()
+        .map(move |(name, pose)| (clip_name(name, motion, live), Manual::Expression(*pose)));
+    // Full poses keep their places. Extra clips follow, in artist order.
+    let extras = rig.expressions.iter().filter_map(move |(name, pose)| {
+        if !live {
+            return None;
+        }
+        let face = live_pose(*pose)?;
+        Some((Cow::Owned(format!("{LIVE}{name}")), Manual::Live(face)))
+    });
+    first.into_iter().chain(poses).chain(extras)
 }
 
-fn clip_name(name: &str, motion: bool) -> Cow<'_, str> {
-    if name == FALLBACK || (motion && name == PERFORMANCE) || name.starts_with("expr.") {
+pub(super) fn names(session: Session<'_>) -> Vec<String> {
+    std::iter::once(FALLBACK.to_owned())
+        .chain(manual(session).map(|(name, _)| name.into_owned()))
+        .collect()
+}
+
+fn clip_name(name: &str, motion: bool, live: bool) -> Cow<'_, str> {
+    if name == FALLBACK
+        || (motion && name == PERFORMANCE)
+        || (live && name.starts_with(LIVE))
+        || name.starts_with("expr.")
+    {
         format!("expr.{name}").into()
     } else {
         name.into()
     }
 }
 
+// Overlay only the painted expression. A saved head tilt, open mouth or
+// gaze is useful in a still pose but would fight someone looking or talking.
+pub(super) fn live_pose(pose: Pose) -> Option<Pose> {
+    use Channel::{BlinkL, BlinkR, BrowL, BrowR, Smile};
+    let mut face = Pose::default();
+    for channel in [BlinkL, BlinkR, BrowL, BrowR, Smile] {
+        face.set(channel, pose.get(channel));
+    }
+    (face != Pose::default()).then_some(face)
+}
+
 pub(super) fn write(
     out: &mut Vec<u8>,
     puppet: &Puppet,
-    performance: Option<&Rig>,
+    performance: Option<Session<'_>>,
 ) -> serde_json::Result<()> {
     out.push(b'{');
-    if let Some(rig) = performance {
+    if let Some(session) = performance {
         to_writer(&mut *out, FALLBACK)?;
         out.push(b':');
         to_writer(&mut *out, &idle(puppet))?;
-        for (name, clip) in manual(rig) {
+        for (name, clip) in manual(session) {
             out.push(b',');
             to_writer(&mut *out, &name)?;
             out.push(b':');
             let animation = match clip {
                 Manual::Motion(take) => motion(puppet, take),
-                Manual::Expression(pose) => hold(puppet, pose),
+                Manual::Expression(pose) => hold(puppet, pose, false),
+                Manual::Live(pose) => hold(puppet, pose, true),
             };
             to_writer(&mut *out, &animation)?;
         }
@@ -84,7 +117,7 @@ fn animation(
     lead_in: u32,
     lead_out: u32,
     keys: &[(u32, Pose)],
-    all: bool,
+    additive: bool,
 ) -> Value {
     let lanes: Vec<_> = puppet
         .parameters
@@ -92,7 +125,9 @@ fn animation(
         .enumerate()
         .filter_map(|(i, p)| {
             let channel = Channel::named(&p.id)?;
-            if !all && keys.iter().all(|(_, sample)| sample.get(channel) == 0.) {
+            // Only an overlay may leave a channel in the tracker's hands.
+            // A disconnected source can keep reporting its last expression.
+            if additive && keys.iter().all(|(_, sample)| sample.get(channel) == 0.) {
                 return None;
             }
             let mut keyframes = Vec::new();
@@ -114,12 +149,12 @@ fn animation(
             }
             Some(json!({
                 "uuid":control_id(i),"target":0,"interpolation":"Linear",
-                "merge_mode":"Forced","keyframes":keyframes
+                "merge_mode":if additive {"Additive"} else {"Forced"},"keyframes":keyframes
             }))
         })
         .collect();
     json!({
-        "timestep":timestep,"additive":false,"animationWeight":1.,
+        "timestep":timestep,"additive":additive,"animationWeight":1.,
         "length":keys.last().map_or(1,|(frame,_)|frame+1),"leadIn":lead_in,"leadOut":lead_out,"lanes":lanes
     })
 }
@@ -237,20 +272,20 @@ fn motion(puppet: &Puppet, take: &Take) -> Value {
         start,
         end,
         &keys,
-        true,
+        false,
     )
 }
 
-fn hold(puppet: &Puppet, pose: Pose) -> Value {
+fn hold(puppet: &Puppet, pose: Pose, additive: bool) -> Value {
     let zero = Pose::default();
     // Let an external player play through once or hold until released.
     animation(
         puppet,
-        PREVIEW_STEP,
+        timestep(30),
         6,
         36,
         &[(0, zero), (6, pose), (36, pose), (42, zero)],
-        true,
+        additive,
     )
 }
 
@@ -285,5 +320,5 @@ fn idle(puppet: &Puppet) -> Value {
         keys.push((PRE + frame, pose));
     }
     keys.push((PRE + PERIOD + PRE, zero));
-    animation(puppet, PREVIEW_STEP, PRE, PRE + PERIOD, &keys, false)
+    animation(puppet, timestep(30), PRE, PRE + PERIOD, &keys, false)
 }

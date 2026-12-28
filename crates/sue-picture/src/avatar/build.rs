@@ -43,7 +43,7 @@ pub struct Studio {
 fn area([w, h]: [u32; 2]) -> u64 {
     u64::from(w) * u64::from(h)
 }
-fn fit([w, h]: [u32; 2], edge: u32) -> [u32; 2] {
+pub(super) fn fit([w, h]: [u32; 2], edge: u32) -> [u32; 2] {
     let longest = w.max(h);
     if longest <= edge {
         return [w, h];

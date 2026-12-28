@@ -17,6 +17,13 @@ pub(super) fn catalog() -> Json {
         format["motion_loop"] = (f.sequence()
             || matches!(f, Format::CubismMotion | Format::Inochi | Format::Browser))
         .into();
+        if f==Format::Inochi {
+            format["inochi"]=json!({
+                "options":["inochi_live","inochi_texture"],"inochi_live":true,
+                "texture_edge":[64,8192],
+                "inspect":"Use inochi.clips for the exact Session names. Live clips keep head, gaze and speech free. Texture bytes omit the thumbnail and mipmaps."
+            });
+        }
         if f==Format::Vrm {
             format["vrm"]=json!({"version":"0.0","view":"front_bust","options":["vrm_author","vrm_user","vrm_commercial","vrm_springs"],"users":avatar::VrmUser::ALL.map(avatar::VrmUser::id),
                 "default_author":"Anonymous","commercial":false,"use":"OnlyAuthor","redistribution":false,

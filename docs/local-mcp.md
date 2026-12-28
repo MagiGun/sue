@@ -942,6 +942,19 @@ size. Export uses the active picture's saved rig or its suggestions
 and leaves the picture unchanged. Use `apply` first to include new mesh
 edits. See [2D avatars](avatars.md) for player setup and limitations.
 
+To export an Inochi puppet with smaller individual textures, send
+`{"action":"export","name":"Host-small.inp","inochi_texture":1024}`.
+This option accepts 64 to 8192 pixels per part. Omit it for full detail.
+The rig and its canvas size are unchanged. `inochi.clips` lists the actual
+Session names, including the automatic idle, a keyed performance if
+present and the saved poses. With `inochi_live` enabled by default,
+expressions with brows, blinks or a smile receive extra additive Live
+clips for use during speech. Send `inochi_live:false` to omit those
+extras. Check `inochi.live_count`, `inochi.reduced_count`,
+`inochi.largest_texture` and `inochi.texture_bytes`. The byte estimate
+is decoded part art before mipmaps, thumbnail and player overhead.
+The Python example takes `--inochi-texture 1024` and `--inochi-poses-only`.
+
 For a front-facing portrait, send `{"action":"export","name":"Mira.vrm","vrm_author":"Artist name"}`.
 The optional artist credit is a single line up to 80 characters. Blank
 uses Anonymous. The export defaults to author use only, with commercial
