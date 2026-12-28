@@ -7,8 +7,13 @@ use sue_core::{Arena, EntityId, PixelFormat, RasterTile2D};
 use sue_model::picture;
 
 use super::gather::{gather_view, prepare};
-use super::rows::{pixel, rows};
+use super::rows::{
+    fold_picked, fold_plain_picked, pick_rows, picks_plain, pixel, rows, visible_picks,
+};
 use super::{Compositor, RenderOptions};
+
+#[cfg(test)]
+mod tests;
 
 /// How an animation frame shows the layers: the cels it hides, and the
 /// ones shown faintly around it (onion skin, the light table).
@@ -273,15 +278,35 @@ pub(super) fn render_layers(
     mut layers: Vec<super::gather::Layer<'_>>,
     [x0, y0, x1, y1]: [u32; 4],
 ) -> Vec<u8> {
-    prepare(&mut layers, [x0, y0, x1, y1]);
     let (width, height) = (
         x1.saturating_sub(x0) as usize,
         y1.saturating_sub(y0) as usize,
     );
-    let mut out = vec![0_u8; width * height * 4];
+    let bytes = width * height * 4;
+    if bytes == 0 {
+        return Vec::new();
+    }
+    // A shot can have hundreds of hidden drawings. Resolve each clipping
+    // base once before skipping those drawings, then borrow just the rows
+    // in use. Keep the same straight-alpha rounding on both paths.
+    let kept = visible_picks(&layers);
+    if kept.is_empty() {
+        return vec![0; bytes];
+    }
+    prepare(&mut layers, [x0, y0, x1, y1]);
+    let plain = picks_plain(&layers, &kept);
+    let mut out = vec![0_u8; bytes];
     rows(&mut out, width * 4, y0, width * height, |y, row| {
-        for (x, slot) in (x0..x1).zip(row.as_chunks_mut::<4>().0) {
-            *slot = straight_rgba(pixel(&layers, x, y));
+        let span = (x0..x1).zip(row.as_chunks_mut::<4>().0);
+        if plain {
+            let sources = pick_rows(&layers, &kept, y);
+            for (x, slot) in span {
+                *slot = straight_rgba(fold_plain_picked(&layers, &kept, &sources, x));
+            }
+        } else {
+            for (x, slot) in span {
+                *slot = straight_rgba(fold_picked(&layers, &kept, x, y));
+            }
         }
     });
     out

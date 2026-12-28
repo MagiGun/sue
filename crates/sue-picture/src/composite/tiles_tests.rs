@@ -555,3 +555,27 @@ fn what_a_stroke_showed_comes_exact_when_it_is_over() {
         "the image is what every layer at every pixel gives"
     );
 }
+
+#[test]
+fn a_playback_screen_honours_tiny_budgets_below_the_editing_threshold() {
+    let (arena, picture) = busy_picture([641, 361], &mut Dice(277));
+    let mut exact = Compositor::new(picture);
+    exact.sync(&arena);
+    let mut screen = Compositor::for_playback(picture);
+    assert_eq!(screen.tile_memory(), (0, 0));
+    assert_eq!(screen.small_change, 0);
+    let rect = [0, 0, 641, 361];
+    let mut passes = 0;
+    loop {
+        screen.sync_within(&arena, rect, 1, std::time::Duration::ZERO);
+        passes += 1;
+        assert!(passes <= 66);
+        if !screen.settling() {
+            break;
+        }
+    }
+    if super::workers() * 2 < 66 {
+        assert!(passes > 1);
+    }
+    assert_eq!(screen.display().0, exact.display().0);
+}

@@ -10,6 +10,8 @@ use sue_model::picture::{self, LayerKind, LayerStyle};
 
 use super::{Compositor, FrameView, LiveStroke, RenderOptions, split};
 
+#[cfg(test)]
+mod bilinear_tests;
 mod export;
 mod fx;
 pub(super) use fx::Cache as FxCache;
@@ -322,6 +324,30 @@ pub(super) fn prepare(layers: &mut [Layer<'_>], rect: [u32; 4]) {
     }
 }
 
+// A warped RGBA8 layer normally samples four adjacent pixels. Look up
+// the buffer and check the footprint once. A partial footprint still
+// needs the ordinary transparent-border sampler.
+#[inline]
+fn rgba_quad(raster: &RasterTile2D, offset: [i64; 2], x: i64, y: i64) -> Option<[[u8; 4]; 4]> {
+    let x = x.saturating_sub(offset[0]);
+    let y = y.saturating_sub(offset[1]);
+    let width = i64::from(raster.width());
+    let height = i64::from(raster.height());
+    if x < -1 || y < -1 || x >= width || y >= height {
+        return Some([[0; 4]; 4]);
+    }
+    if x < 0 || y < 0 || x + 1 >= width || y + 1 >= height {
+        return None;
+    }
+    // RasterTile2D validates the full pixel count against usize.
+    let stride = width as usize;
+    let at = y as usize * stride + x as usize;
+    let pixels = raster.bytes()?.as_chunks::<4>().0;
+    let top = &pixels[at..at + 2];
+    let bottom = &pixels[at + stride..at + stride + 2];
+    Some([top[0], top[1], bottom[0], bottom[1]])
+}
+
 impl Layer<'_> {
     /// `true` when the layer has nothing at picture pixel `(x, y)`, known
     /// without reading it: its tile there is empty, and nothing it does
@@ -346,27 +372,47 @@ impl Layer<'_> {
         let Some(m) = self.warp else {
             return self.texel(i64::from(x), i64::from(y));
         };
-        if !matches!(self.source, Source::Raster { .. }) {
+        let Source::Raster { raster, offset } = &self.source else {
             return self.texel(i64::from(x), i64::from(y));
-        }
+        };
         // Bilinear, premultiplied, at the point the camera sees.
         let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);
         let [wx, wy] = super::bend::map(m, self.bend.as_ref(), self.style.offset, [px, py]);
         let (wx, wy) = (wx - 0.5, wy - 0.5);
         let (x0, y0) = (wx.floor(), wy.floor());
         let (tx, ty) = (wx - x0, wy - y0);
+        let weights = [
+            (1.0 - tx) * (1.0 - ty),
+            tx * (1.0 - ty),
+            (1.0 - tx) * ty,
+            tx * ty,
+        ];
         let mut sum = [0.0_f32; 4];
-        for (dx, dy, weight) in [
-            (0, 0, (1.0 - tx) * (1.0 - ty)),
-            (1, 0, tx * (1.0 - ty)),
-            (0, 1, (1.0 - tx) * ty),
-            (1, 1, tx * ty),
-        ] {
-            let p = self.texel(x0 as i64 + dx, y0 as i64 + dy);
+        // Preserve tap and multiplication order, even on uniform areas.
+        // Regrouping weights can change a rounded export byte.
+        let mut add = |p: [f32; 4], weight: f32| {
             for channel in 0..3 {
                 sum[channel] += p[channel] * p[3] * weight;
             }
             sum[3] += p[3] * weight;
+        };
+        if self.live.is_none()
+            && raster.format() == PixelFormat::Rgba8
+            && let Some(pixels) = rgba_quad(raster, *offset, x0 as i64, y0 as i64)
+        {
+            if pixels[0][3] | pixels[1][3] | pixels[2][3] | pixels[3][3] == 0
+                && tx.is_finite()
+                && ty.is_finite()
+            {
+                return [0.0; 4];
+            }
+            for (pixel, weight) in pixels.into_iter().zip(weights) {
+                add(pixel.map(super::rows::unit), weight);
+            }
+        } else {
+            for ((dx, dy), weight) in [(0, 0), (1, 0), (0, 1), (1, 1)].into_iter().zip(weights) {
+                add(self.texel(x0 as i64 + dx, y0 as i64 + dy), weight);
+            }
         }
         if sum[3] <= 0.0 {
             return [0.0; 4];

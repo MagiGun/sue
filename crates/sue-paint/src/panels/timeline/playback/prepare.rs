@@ -19,6 +19,44 @@ const MAX_FRAMES: usize = 8192;
 const DESKTOP: usize = 80 << 20;
 const MOBILE: usize = 20 << 20;
 const SLICE: Duration = Duration::from_millis(9);
+const MAX_HOLDS: usize = 16;
+// Each distinct prepared frame is kept behind an Arc. Its value and
+// all shared backing strips are charged by Compositor::prepare_frame.
+const FRAME_LINK: usize = 2 * size_of::<usize>();
+
+// The last slice may take longer than a frame. Drop the renderer then
+// start the transport on the next repaint, with that repaint's timestamp.
+enum Stage {
+    Rendering(Box<Compositor>),
+    Starting,
+    Playing,
+    Paused(u32),
+}
+
+// One bounded cache, owned by this tab. The arena revision also catches
+// changes to hidden layers, linked sources, settings, undo and redo.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Inputs {
+    tab: u64,
+    revision: u64,
+    palette: bool,
+    budget: usize,
+}
+
+impl Inputs {
+    fn read(cx: &AppletContext<'_>, tab: u64) -> Self {
+        let desktop = cx.view.form_factor == FormFactor::Desktop && !cfg!(target_arch = "wasm32");
+        Self {
+            tab,
+            revision: cx.world.arena.revision(),
+            palette: cx
+                .rice()
+                .get_bool(crate::commands::PALETTE_ON_CANVAS)
+                .unwrap_or(false),
+            budget: if desktop { DESKTOP } else { MOBILE },
+        }
+    }
+}
 
 pub(in crate::panels::timeline) struct Buffer {
     picture: EntityId,
@@ -28,7 +66,8 @@ pub(in crate::panels::timeline) struct Buffer {
     mode: world::Preview,
     step: u32,
     remaining: usize,
-    renderer: Option<Box<Compositor>>,
+    stage: Stage,
+    inputs: Option<Inputs>,
     frames: Vec<Arc<PreparedFrame>>,
     // Set when a large frame takes several passes to draw.
     pending: bool,
@@ -50,8 +89,15 @@ impl Buffer {
         if bytes == 0 || range.1 < range.0 || bytes > memory {
             return None;
         }
-        let mut renderer = Box::new(Compositor::new(picture));
-        renderer.set_tile_memory(0);
+        // Charge the index once, including entries for shared holds.
+        // A timeline can be much longer than this bounded prefix.
+        let count = ((range.1 - range.0) as usize)
+            .saturating_add(1)
+            .min(MAX_FRAMES);
+        let mut frames = Vec::new();
+        frames.try_reserve_exact(count).ok()?;
+        let remaining = memory.checked_sub(frames.capacity() * size_of::<Arc<PreparedFrame>>())?;
+        let renderer = Box::new(Compositor::for_playback(picture));
         Some(Self {
             picture,
             session,
@@ -59,15 +105,24 @@ impl Buffer {
             size,
             mode,
             step: mode.step(size, &world::Quality::default()),
-            remaining: memory,
-            renderer: Some(renderer),
-            frames: Vec::new(),
+            remaining,
+            stage: Stage::Rendering(renderer),
+            inputs: None,
+            frames,
             pending: false,
         })
     }
 
     fn length(&self) -> usize {
         (self.range.1 - self.range.0) as usize + 1
+    }
+
+    fn preparing(&self) -> bool {
+        matches!(self.stage, Stage::Rendering(_) | Stage::Starting)
+    }
+
+    fn matches(&self, inputs: Inputs, mode: world::Preview, range: (u32, u32)) -> bool {
+        self.inputs.is_none_or(|old| old == inputs) && self.mode == mode && self.range == range
     }
 
     fn frame(&self, at: u32) -> Option<&PreparedFrame> {
@@ -83,21 +138,47 @@ impl Buffer {
     /// True while another pass is needed. Draw at most one changed frame
     /// per pass so a second press of Play can cancel expensive preparations.
     fn render(&mut self, arena: &Arena, sequence: &Sequence, palette: bool) -> bool {
-        let Some(renderer) = &mut self.renderer else {
+        self.render_batch(arena, sequence, palette, Duration::from_millis(1))
+    }
+
+    fn render_batch(
+        &mut self,
+        arena: &Arena,
+        sequence: &Sequence,
+        palette: bool,
+        hold_budget: Duration,
+    ) -> bool {
+        let limit = self.length().min(MAX_FRAMES);
+        let Stage::Rendering(renderer) = &mut self.stage else {
             return false;
         };
-        let at = self.range.0 + self.frames.len() as u32;
         if !self.pending {
-            let mut view = playback_view(arena, self.picture, sequence, at, self.step);
-            view.palette_colors = palette;
-            if renderer.view() == Some(&view)
-                && let Some(held) = self.frames.last().cloned()
-                && renderer.same_document(arena)
-            {
-                return self.keep(held);
+            let started = Instant::now();
+            let first = self.frames.len();
+            loop {
+                let at = self.range.0 + self.frames.len() as u32;
+                let mut view = playback_view(arena, self.picture, sequence, at, self.step);
+                view.palette_colors = palette;
+                // Sample every tick, including cameras and lighting on held
+                // drawings. The arena cannot change during this short batch,
+                // so equal views need one document check per pass.
+                if renderer.view() == Some(&view)
+                    && let Some(held) = self.frames.last().cloned()
+                    && (self.frames.len() != first || renderer.same_document(arena))
+                {
+                    self.frames.push(held);
+                    if self.frames.len() >= limit {
+                        return false;
+                    }
+                    if self.frames.len() - first >= MAX_HOLDS || started.elapsed() >= hold_budget {
+                        return true;
+                    }
+                    continue;
+                }
+                renderer.set_palette_colors(palette);
+                renderer.set_view(Some(view));
+                break;
             }
-            renderer.set_palette_colors(palette);
-            renderer.set_view(Some(view));
         }
         let [w, h] = self.size;
         renderer.sync_within(arena, [0, 0, w, h], 1, SLICE);
@@ -108,12 +189,13 @@ impl Buffer {
         if self.pending {
             return true;
         }
-        let Some((frame, cost)) =
-            renderer.prepare_frame(self.frames.last().map(Arc::as_ref), self.remaining)
-        else {
+        let Some((frame, cost)) = renderer.prepare_frame(
+            self.frames.last().map(Arc::as_ref),
+            self.remaining.saturating_sub(FRAME_LINK),
+        ) else {
             return false;
         };
-        self.remaining = self.remaining.saturating_sub(cost);
+        self.remaining = self.remaining.saturating_sub(cost + FRAME_LINK);
         self.keep(Arc::new(frame))
     }
 }
@@ -134,18 +216,40 @@ fn playback_view(
 impl SuePaint {
     pub(crate) fn toggle_playback(&mut self, cx: &AppletContext<'_>) {
         self.stop_inactive_buffer();
-        self.anim_ui.buffer = None;
         let Some(doc) = self.doc_mut() else {
             return;
         };
-        if doc.playing.take().is_some() {
-            return;
-        }
         let picture = doc.picture;
+        let inputs = Inputs::read(cx, doc.gpu_key);
         let session = (cx.view.now, doc.frame);
-        doc.playing = Some(session);
+        let prior = doc.playing.take();
+        if prior.is_none() {
+            doc.playing = Some(session);
+        }
         let arena = &cx.world.arena;
-        if !anim::setup::Playback::of(arena, picture).render_first {
+        let enabled = anim::setup::Playback::of(arena, picture).render_first;
+        let range = anim::setup::Settings::of(arena, picture).range(anim::length(arena, picture));
+        let mode = self.anim_ui.preview_3d;
+        if let Some(buffer) = self.anim_ui.buffer.as_mut()
+            && enabled
+            && buffer.matches(inputs, mode, range)
+        {
+            match (&buffer.stage, prior) {
+                (Stage::Playing, Some(old)) if old == buffer.session => {
+                    buffer.stage = Stage::Paused(session.1);
+                    return;
+                }
+                (Stage::Paused(frame), None) if *frame == session.1 => {
+                    buffer.stage = Stage::Playing;
+                    buffer.session = session;
+                    return;
+                }
+                _ => {}
+            }
+        }
+        // A second press during preparation cancels even a partial prefix.
+        self.anim_ui.buffer = None;
+        if prior.is_some() || !enabled {
             return;
         }
         let size = arena
@@ -153,36 +257,23 @@ impl SuePaint {
             .ok()
             .and_then(sue_model::picture::size)
             .unwrap_or_default();
-        let range = anim::setup::Settings::of(arena, picture).range(anim::length(arena, picture));
-        let budget = if cx.view.form_factor == FormFactor::Desktop && !cfg!(target_arch = "wasm32")
-        {
-            DESKTOP
-        } else {
-            MOBILE
-        };
-        self.anim_ui.buffer = Buffer::begin(
-            picture,
-            session,
-            range,
-            size,
-            self.anim_ui.preview_3d,
-            budget,
-        );
+        self.anim_ui.buffer = Buffer::begin(picture, session, range, size, mode, inputs.budget);
+        if let Some(buffer) = self.anim_ui.buffer.as_mut() {
+            buffer.inputs = Some(inputs);
+        }
     }
 
-    /// A buffer belongs to one picture and one Play press. Leaving its
-    /// tab must not add time spent preparing or away to the old playhead.
+    /// Leaving the owning tab must not add time spent preparing or away
+    /// to the old playhead.
     pub(super) fn stop_inactive_buffer(&mut self) {
-        if self
-            .anim_ui
-            .buffer
-            .as_ref()
-            .is_some_and(|b| self.picture() != Some(b.picture))
-            && let Some(buffer) = self.anim_ui.buffer.take()
-            && let Some(doc) = self
-                .docs
-                .iter_mut()
-                .find(|doc| doc.picture == buffer.picture)
+        if self.anim_ui.buffer.as_ref().is_some_and(|b| {
+            self.doc().is_none_or(|d| {
+                d.picture != b.picture || b.inputs.is_some_and(|inputs| inputs.tab != d.gpu_key)
+            })
+        }) && let Some(buffer) = self.anim_ui.buffer.take()
+            && let Some(doc) = self.docs.iter_mut().find(|doc| {
+                doc.picture == buffer.picture && buffer.inputs.is_none_or(|s| s.tab == doc.gpu_key)
+            })
             && doc.playing == Some(buffer.session)
         {
             doc.playing = None;
@@ -192,7 +283,7 @@ impl SuePaint {
     pub(crate) fn stop_preparation(&mut self, now: Instant) {
         self.stop_inactive_buffer();
         if let Some(buffer) = self.anim_ui.buffer.take()
-            && buffer.renderer.is_some()
+            && buffer.preparing()
             && let Some(doc) = self.doc_mut()
             && doc.picture == buffer.picture
             && doc.playing == Some(buffer.session)
@@ -203,14 +294,18 @@ impl SuePaint {
 
     pub(in crate::panels::timeline) fn preparing_frames(&self) -> Option<(usize, usize)> {
         let buffer = self.anim_ui.buffer.as_ref()?;
-        buffer.renderer.as_ref()?;
-        Some((buffer.frames.len(), buffer.length()))
+        buffer
+            .preparing()
+            .then(|| (buffer.frames.len(), buffer.length()))
     }
 
     pub(super) fn buffered_step(&self) -> Option<u32> {
         let b = self.anim_ui.buffer.as_ref()?;
         let doc = self.doc()?;
-        (doc.playing == Some(b.session) && b.frame(doc.frame).is_some()).then_some(b.step)
+        (matches!(b.stage, Stage::Playing)
+            && doc.playing == Some(b.session)
+            && b.frame(doc.frame).is_some())
+        .then_some(b.step)
     }
 
     pub(super) fn prepare_playback(
@@ -221,19 +316,23 @@ impl SuePaint {
         sequence: &Sequence,
         range: (u32, u32),
     ) -> bool {
-        let Some(buffer) = &self.anim_ui.buffer else {
+        let (Some(buffer), Some(doc)) = (&self.anim_ui.buffer, self.doc()) else {
             return false;
         };
+        let inputs = Inputs::read(cx, doc.gpu_key);
+        let active = match buffer.stage {
+            Stage::Paused(frame) => doc.playing.is_none() && doc.frame == frame,
+            _ => doc.playing == Some(buffer.session),
+        };
         if picture != buffer.picture
-            || self.doc().and_then(|d| d.playing) != Some(buffer.session)
-            || self.anim_ui.preview_3d != buffer.mode
-            || range != buffer.range
+            || !active
+            || !buffer.matches(inputs, self.anim_ui.preview_3d, range)
             || !anim::setup::Playback::of(&cx.world.arena, picture).render_first
         {
             self.stop_preparation(cx.view.now);
             return false;
         }
-        if buffer.renderer.is_none() {
+        if !buffer.preparing() {
             return false;
         }
         if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
@@ -243,17 +342,17 @@ impl SuePaint {
             }
             return false;
         }
-        let palette = cx
-            .rice()
-            .get_bool(crate::commands::PALETTE_ON_CANVAS)
-            .unwrap_or(false);
         let Some(buffer) = self.anim_ui.buffer.as_mut() else {
             return false;
         };
-        if buffer.render(&cx.world.arena, sequence, palette) {
+        if matches!(buffer.stage, Stage::Rendering(_)) {
+            buffer.inputs = Some(inputs);
+            if !buffer.render(&cx.world.arena, sequence, inputs.palette) {
+                buffer.stage = Stage::Starting;
+            }
             return true;
         }
-        buffer.renderer = None;
+        buffer.stage = Stage::Playing;
         buffer.session.0 = cx.view.now;
         let session = buffer.session;
         if buffer.frames.is_empty() {
@@ -272,13 +371,23 @@ impl SuePaint {
         let Some(buffer) = &self.anim_ui.buffer else {
             return false;
         };
-        if buffer.renderer.is_some() {
+        if buffer.preparing() {
             return false;
         }
         let Some(doc) = self.docs.get_mut(index) else {
             return false;
         };
-        if doc.playing != Some(buffer.session) || doc.picture != buffer.picture {
+        if buffer
+            .inputs
+            .is_none_or(|s| s.revision != arena.revision() || s.tab != doc.gpu_key)
+        {
+            self.anim_ui.buffer = None;
+            return false;
+        }
+        if !matches!(buffer.stage, Stage::Playing)
+            || doc.playing != Some(buffer.session)
+            || doc.picture != buffer.picture
+        {
             return false;
         }
         let Some(frame) = buffer.frame(doc.frame) else {
@@ -293,6 +402,12 @@ impl SuePaint {
         false
     }
 }
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod playback_probe;
+
+#[cfg(test)]
+mod resume_tests;
 
 #[cfg(test)]
 mod tests {
@@ -393,6 +508,87 @@ mod tests {
             paint.animate(cx, &ctx, None);
             assert!(paint.anim_ui.buffer.is_none());
             assert_eq!(paint.doc().unwrap().frame, 2);
+        });
+    }
+
+    #[test]
+    fn prerender_batches_exact_holds_and_stops_at_every_changed_opacity() {
+        with_test_layers(vec![(vec![128; 80 * 40 * 4], false)], |paint, cx, ids| {
+            let pic = paint.picture().unwrap();
+            let timeline = anim::setup::create_timeline(
+                &cx.world.arena,
+                pic,
+                60,
+                60,
+                &anim::setup::Settings::named("Holds"),
+            );
+            assert!(SuePaint::apply(cx, timeline));
+            let rate = anim::timeline(&cx.world.arena, pic).unwrap().rate;
+            for (at, opacity) in [(0, 1.), (5, 0.4), (10, 0.75)] {
+                let edit = anim::motion::key(
+                    &cx.world.arena,
+                    ids[0],
+                    Time::from_frames(at, rate),
+                    &[(anim::motion::OPACITY, opacity)],
+                    anim::motion::Ease::Hold,
+                );
+                assert!(SuePaint::apply(cx, edit));
+            }
+            let arena = &cx.world.arena;
+            let seq = anim::timeline(arena, pic).unwrap();
+            let mut b = Buffer::begin(
+                pic,
+                (cx.view.now, 0),
+                (0, 59),
+                [80, 40],
+                world::Preview::Full,
+                MOBILE,
+            )
+            .unwrap();
+            assert!(b.render(arena, seq, false));
+            assert_eq!(b.frames.len(), 1);
+            let remaining = b.remaining;
+            assert!(b.render_batch(arena, seq, false, Duration::ZERO));
+            assert_eq!(b.frames.len(), 2);
+            assert_eq!(b.remaining, remaining);
+            for expected in [6, 11, 11 + MAX_HOLDS] {
+                assert!(b.render_batch(arena, seq, false, Duration::MAX));
+                assert_eq!(b.frames.len(), expected);
+            }
+            while b.render_batch(arena, seq, false, Duration::MAX) {}
+            assert_eq!(b.frames.len(), 60);
+            assert!(Arc::ptr_eq(&b.frames[0], &b.frames[4]));
+            assert!(!Arc::ptr_eq(&b.frames[4], &b.frames[5]));
+            assert!(Arc::ptr_eq(&b.frames[5], &b.frames[9]));
+            assert!(!Arc::ptr_eq(&b.frames[9], &b.frames[10]));
+            assert!(Arc::ptr_eq(&b.frames[10], &b.frames[59]));
+            let mut screen = Compositor::new(pic);
+            for tick in 0..60 {
+                screen.set_view(Some(playback_view(arena, pic, seq, tick, b.step)));
+                assert!(screen.show_prepared(arena, b.frame(tick).unwrap()));
+            }
+
+            // A new pass must recheck the document even if all subsequent
+            // views in the hold are identical.
+            let mut edited = Buffer::begin(
+                pic,
+                (cx.view.now, 0),
+                (20, 29),
+                [80, 40],
+                world::Preview::Full,
+                MOBILE,
+            )
+            .unwrap();
+            assert!(edited.render(arena, seq, false));
+            assert!(SuePaint::apply(cx, doc::set(ids[0], "test.note", true)));
+            let arena = &cx.world.arena;
+            let seq = anim::timeline(arena, pic).unwrap();
+            assert!(edited.render_batch(arena, seq, false, Duration::MAX));
+            assert_eq!(edited.frames.len(), 2);
+            assert!(!Arc::ptr_eq(&edited.frames[0], &edited.frames[1]));
+            assert!(edited.render_batch(arena, seq, true, Duration::MAX));
+            assert_eq!(edited.frames.len(), 3);
+            assert!(!Arc::ptr_eq(&edited.frames[1], &edited.frames[2]));
         });
     }
 

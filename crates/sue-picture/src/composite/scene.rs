@@ -15,6 +15,8 @@ use crate::anim::motion::figure::Sample as FigureSample;
 use crate::three::{self, View3D};
 
 #[cfg(test)]
+mod cache_tests;
+#[cfg(test)]
 mod tests;
 
 /// A model and its painted textures can change independently of the
@@ -195,6 +197,14 @@ impl CameraRasters {
             if world {
                 entity.revision().hash(&mut stamp);
                 drafts.hash(&mut stamp);
+                // World planes evaluate their tone grid in source space.
+                // A DPI-only edit changes it without touching any member.
+                let dpi = arena
+                    .get_by_id(picture)
+                    .ok()
+                    .and_then(|page| page.properties().f64(sue_model::picture::DPI))
+                    .unwrap_or(72.);
+                dpi.to_bits().hash(&mut stamp);
                 for parent in three::world::members(arena, picture, id) {
                     // An empty exposure still drives any attached children.
                     // Watch its placement and links even with no raster.

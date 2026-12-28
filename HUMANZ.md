@@ -5402,6 +5402,27 @@ clock start. Shared prepared frames stay within an 80 MiB desktop or
 20 MiB mobile and web budget. The remainder composites on demand. A playback
 session belongs to one document, view, range and sampling step.
 
+The render-ahead compositor uses time slices even below the editing
+tile threshold. The last slice releases it. The next repaint starts
+the playhead and audio at the same time. A pause can retain one
+completed preview on the current tab. Render state, arena revision,
+tab identity, range, palette, device budget and playhead must still
+match to resume. The compositor also checks the frame view, source
+revisions and linked artwork when presenting a prepared frame.
+
+Each strip is stored verbatim, as pixel runs or as a reversible RGB
+stream. A difference strip points to one independent source. There
+are no chains to replay after a seek. A shared hold costs one index
+entry. The budget covers the frame index and charged frame storage.
+The live document, rendering workspace and display need their own
+memory. Nothing from the cache is serialized.
+
+The ignored native test `prepared_playback_from_project` reads the
+60 fps project named by `SUE_PLAYBACK_FILE`. It compares CPU playback
+and restored frames to the compositor, then measures wall-clock
+delivery after pausing and resuming. It excludes GPU upload and
+display refresh.
+
 Export resampling uses integer ratios and samples the source exposure
 at each output timestamp. Round duration once. For zip sequences,
 write every numbered image and reuse the encoded pixels of adjacent

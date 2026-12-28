@@ -72,17 +72,26 @@ impl Cache {
             let Some(fx) = frame.view.effects_on(id) else {
                 continue;
             };
+            // The filter sees the root's own mask and transformed pixels.
+            // Its opacity, blend, clip and Through-parent masks are applied
+            // afterward. Keep every child's style in the input signature.
+            let outer = std::mem::take(&mut layer.outer);
+            let mut style = layer.style;
+            layer.style = LayerStyle {
+                opacity: 1.,
+                blend: sue_model::BlendMode::Normal,
+                clip: false,
+                ..style
+            };
             let mut hasher = DefaultHasher::new();
             frame.size.hash(&mut hasher);
             let cacheable = stamp(frame.arena, layer, &mut hasher);
+            layer.style = style;
             let source = hasher.finish();
             let saved = previous
                 .held
                 .remove(&id)
                 .filter(|old| cacheable && old.source == source && old.fx == fx);
-            // The layer's own mask shapes the effect. A Through parent's
-            // mask clips the result, just as it clips unfiltered siblings.
-            let outer = std::mem::take(&mut layer.outer);
             let result = if let Some(held) = saved {
                 held
             } else if let Some(pixels) = render(layer, fx, frame.size) {
@@ -91,7 +100,6 @@ impl Cache {
                 layer.outer = outer;
                 continue;
             };
-            let mut style = layer.style;
             style.opacity = layer.effects.laid_opacity(style.opacity);
             style.offset = [0, 0];
             let image = Source::Raster {

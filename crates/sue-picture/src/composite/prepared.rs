@@ -7,6 +7,11 @@ use std::mem::{size_of, size_of_val};
 use std::sync::Arc;
 use sue_core::{Arena, EntityId};
 
+mod packing;
+#[cfg(test)]
+mod packing_tests;
+mod rgb;
+
 /// An immutable screen captured by [`Compositor::prepare_frame`].
 /// It can be used by another compositor of the same picture and view.
 pub struct PreparedFrame {
@@ -73,8 +78,66 @@ fn view_bytes(view: &FrameView) -> usize {
 // A copy to the screen is a sequence of small contiguous blits. Keep
 // horizontal alignment so that checkerboard, paper and held cels share
 // storage even on a canvas whose rows end part way through a strip.
-type Strip = Arc<[u8]>;
+/// Every strip can be reconstructed with its own bytes and at most one
+/// immutable anchor. Anchors never contain another reference. This bounds
+/// the work for a jump, a reverse pass or the first frame of the loop.
+#[derive(Clone)]
+struct Strip {
+    bytes: Arc<[u8]>,
+    anchor: Option<Arc<[u8]>>,
+}
 const STRIP: usize = 4096;
+
+impl Strip {
+    fn direct(bytes: Arc<[u8]>) -> Self {
+        Self {
+            bytes,
+            anchor: None,
+        }
+    }
+    fn full(&self) -> &Arc<[u8]> {
+        self.anchor.as_ref().unwrap_or(&self.bytes)
+    }
+
+    fn unpack<'a>(
+        &'a self,
+        len: usize,
+        out: &'a mut [u8; STRIP],
+        base: &mut [u8; STRIP],
+    ) -> &'a [u8] {
+        let Some(anchor) = &self.anchor else {
+            return packing::unpack(&self.bytes, len, out);
+        };
+        let reference = packing::unpack(anchor, len, base);
+        rgb::decode(&self.bytes, &mut out[..len]);
+        // Alpha stays opaque. Adjust only the three color channels.
+        for (dst, b) in out[..len]
+            .as_chunks_mut::<4>()
+            .0
+            .iter_mut()
+            .zip(reference.as_chunks::<4>().0)
+        {
+            for i in 0..3 {
+                dst[i] = dst[i].wrapping_add(b[i]).wrapping_sub(128);
+            }
+        }
+        &out[..len]
+    }
+}
+
+/// Store signed channel differences around 128 so small changes on both
+/// sides of zero stay contiguous. Never use this on a nonopaque surface.
+fn difference<'a>(raw: &[u8], reference: &[u8], dst: &'a mut [u8; STRIP]) -> Option<&'a [u8]> {
+    let mut diff = [0; STRIP];
+    for ((out, &a), &b) in diff.iter_mut().zip(raw).zip(reference) {
+        *out = a.wrapping_sub(b).wrapping_add(128);
+    }
+    for rgba in diff[..raw.len()].as_chunks_mut::<4>().0 {
+        rgba[3] = 255;
+    }
+    let n = rgb::encode(&diff[..raw.len()], dst)?;
+    Some(&dst[..n])
+}
 
 fn strips(
     display: &[u8],
@@ -87,38 +150,76 @@ fn strips(
     let pieces = display
         .chunks_exact(row)
         .flat_map(|line| line.chunks(STRIP));
-    // A true hold can keep the table itself, even with no space for a
-    // second table. All comparisons are byte exact.
-    if let Some(prior) = previous
-        && pieces.clone().eq(prior.iter().map(AsRef::as_ref))
-    {
-        return Some(Arc::clone(prior));
-    }
-
-    *left = left
-        .checked_sub(size_of::<Vec<Strip>>() + 2 * OVERHEAD)?
-        .checked_sub(count.checked_mul(size_of::<Strip>())?)?;
     let mut out = Vec::<Strip>::new();
-    out.try_reserve_exact(count).ok()?;
-    for (index, bytes) in pieces.enumerate() {
+    let mut scratch = [0; STRIP];
+    let mut base = [0; STRIP];
+    let mut temp = [0; STRIP];
+    for (index, raw) in pieces.enumerate() {
         let held = previous.and_then(|prior| prior.get(index));
-        let same = held
-            .into_iter()
-            .chain(
-                // A flat run, the row above, or the previous checker repeat.
-                [1, across, 16 * across]
-                    .into_iter()
-                    .filter_map(|back| index.checked_sub(back).map(|at| &out[at])),
-            )
-            .find(|other| other.as_ref() == bytes);
-        let strip = match same {
-            Some(shared) => Arc::clone(shared),
-            None => {
-                *left = left.checked_sub(bytes.len() + OVERHEAD)?;
-                Arc::from(bytes)
+        let mut bytes = if held.is_some_and(|old| old.anchor.is_none() && old.bytes.as_ref() == raw)
+        {
+            raw
+        } else {
+            packing::pack(raw, &mut scratch)
+        };
+        let mut anchor = None;
+        if let Some(prior) = held
+            && bytes.len() > raw.len() / 6
+            && prior.full().as_ref() != bytes
+            && rgb::opaque(raw)
+        {
+            let source = packing::unpack(prior.full(), raw.len(), &mut base);
+            if rgb::opaque(source)
+                && let Some(delta) = difference(raw, source, &mut temp)
+                && delta.len() * 3 < bytes.len() * 2
+            {
+                bytes = delta;
+                anchor = Some(prior.full());
+            }
+        }
+        if let Some(shared) = held
+            .filter(|old| old.anchor.is_some() == anchor.is_some() && old.bytes.as_ref() == bytes)
+        {
+            if !out.is_empty() {
+                out.push(shared.clone());
+            }
+            continue;
+        }
+        if out.is_empty() {
+            *left = left
+                .checked_sub(size_of::<Vec<Strip>>() + 2 * OVERHEAD)?
+                .checked_sub(count.checked_mul(size_of::<Strip>())?)?;
+            out.try_reserve_exact(count).ok()?;
+            if let Some(prior) = previous {
+                out.extend_from_slice(&prior[..index]);
+            }
+        }
+        // Reuse a returning anchor, a flat run, the previous row or checker repeat.
+        let same = if anchor.is_none() {
+            held.map(Strip::full)
+                .into_iter()
+                .chain(
+                    [1, across, 16 * across]
+                        .into_iter()
+                        .filter_map(|back| index.checked_sub(back).map(|at| out[at].full())),
+                )
+                .find(|&other| other.as_ref() == bytes)
+        } else {
+            None
+        };
+        let strip = if let Some(shared) = same {
+            Strip::direct(Arc::clone(shared))
+        } else {
+            *left = left.checked_sub(bytes.len() + OVERHEAD)?;
+            Strip {
+                bytes: Arc::from(bytes),
+                anchor: anchor.cloned(),
             }
         };
         out.push(strip);
+    }
+    if out.is_empty() {
+        return previous.cloned();
     }
     Some(Arc::new(out))
 }
@@ -248,13 +349,16 @@ impl Compositor {
         }
         self.display.resize(len, 0);
         let mut changed = resized || self.parked;
+        let mut scratch = [0; STRIP];
+        let mut base = [0; STRIP];
         for (dst, src) in self
             .display
             .chunks_exact_mut(row)
             .flat_map(|line| line.chunks_mut(STRIP))
             .zip(frame.strips.iter())
         {
-            if dst != src.as_ref() {
+            let src = src.unpack(dst.len(), &mut scratch, &mut base);
+            if dst != src {
                 dst.copy_from_slice(src);
                 changed = true;
             }
@@ -395,8 +499,11 @@ mod tests {
         assert!(charge < cost);
         assert!(source.prepare_frame(Some(&held), charge - 1).is_none());
         let last = next.strips.len() - 1;
-        assert!(Arc::ptr_eq(&first.strips[0], &next.strips[0]));
-        assert!(!Arc::ptr_eq(&first.strips[last], &next.strips[last]));
+        assert!(Arc::ptr_eq(&first.strips[0].bytes, &next.strips[0].bytes));
+        assert!(!Arc::ptr_eq(
+            &first.strips[last].bytes,
+            &next.strips[last].bytes
+        ));
         let mut screen = Compositor::new(id);
         assert!(screen.show_prepared(&arena, &next));
         assert_eq!(screen.display().0, source.display().0);

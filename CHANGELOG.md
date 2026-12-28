@@ -475,6 +475,7 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- Prepared animation previews share held drawings and compress changing frames. Pause and resume an unchanged shot without waiting for it to render again.
 - Sue checks for a changed palette layout before formatting it for saving.
 
 - The layer toolbar groups controls under New, Lock and Mask. A menu keeps

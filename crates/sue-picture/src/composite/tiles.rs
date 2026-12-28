@@ -513,6 +513,18 @@ impl Compositor {
         ]
     }
 
+    /// A render-ahead screen. Its caller keeps the finished frames, so
+    /// caching individual tiles again would compete with that budget.
+    /// Respect time slices even on a small canvas. Compositing one 720p
+    /// frame with camera moves and effects can take many paint passes.
+    #[must_use]
+    pub fn for_playback(picture: sue_core::EntityId) -> Self {
+        let mut screen = Self::new(picture);
+        screen.set_tile_memory(0);
+        screen.small_change = 0;
+        screen
+    }
+
     /// Lets the composited tiles kept take up to `bytes` of memory (96 MB
     /// unless told; 0 keeps none).
     pub fn set_tile_memory(&mut self, bytes: usize) {

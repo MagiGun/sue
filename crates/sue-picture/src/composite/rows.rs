@@ -256,6 +256,17 @@ pub(super) struct Pick {
 /// with no pixel in the tile, and a layer clipped to either. What is
 /// kept composites to exactly what all of `layers` do.
 pub(super) fn picks(layers: &[Layer<'_>], x: u32, y: u32) -> Vec<Pick> {
+    select(layers, Some([x, y]))
+}
+
+/// A single plan for a straight-alpha render of any rectangle. Visibility
+/// and clipping are constant across it. An empty tile cannot rule out a
+/// layer elsewhere in the rectangle.
+pub(super) fn visible_picks(layers: &[Layer<'_>]) -> Vec<Pick> {
+    select(layers, None)
+}
+
+fn select(layers: &[Layer<'_>], tile: Option<[u32; 2]>) -> Vec<Pick> {
     let mut out = Vec::new();
     // Whether the layer the next clipped ones clip to shows anything
     // here; clipped layers at the very bottom show as they are.
@@ -270,7 +281,7 @@ pub(super) fn picks(layers: &[Layer<'_>], x: u32, y: u32) -> Vec<Pick> {
             }
             continue;
         }
-        let shows = layer.style.visible && !layer.empty_at(x, y);
+        let shows = layer.style.visible && tile.is_none_or(|[x, y]| !layer.empty_at(x, y));
         if !layer.style.clip {
             base = shows;
         }
@@ -278,7 +289,7 @@ pub(super) fn picks(layers: &[Layer<'_>], x: u32, y: u32) -> Vec<Pick> {
             continue;
         }
         let members = match &layer.source {
-            Source::Group(members) => picks(members, x, y),
+            Source::Group(members) => select(members, tile),
             _ => Vec::new(),
         };
         out.push(Pick { index, members });
@@ -442,10 +453,12 @@ impl Layer<'_> {
 /// Row `y` of the picture in `raster` placed at `offset`: its pixels (empty
 /// when the row misses it) and the picture x of the first.
 fn raster_row(raster: &RasterTile2D, offset: [i64; 2], y: u32) -> (&[u8], i64) {
-    let ly = i64::from(y) - offset[1];
+    // A row entirely to the left must not wrap its byte index back into
+    // the image when the layer or mask offset is large.
+    let ly = i64::from(y).saturating_sub(offset[1]);
     let bytes = raster.bytes().unwrap_or_default();
-    if ly < 0 || ly >= i64::from(raster.height()) {
-        return (&[], offset[0]);
+    if offset[0] <= -i64::from(raster.width()) || ly < 0 || ly >= i64::from(raster.height()) {
+        return (&[], 0);
     }
     let stride = raster.width() as usize * raster.format().bytes_per_pixel();
     let start = ly as usize * stride;

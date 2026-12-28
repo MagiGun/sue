@@ -2634,6 +2634,13 @@ when a shot stutters. You can stop during preparation. For delivery,
 set a different frame rate in Image Sequence. A two-second shot drawn
 at 12 fps exports as 60 images at 30 fps. It still lasts two seconds.
 
+While Sue prepares the selected range, the timeline counts the frames.
+Press Play again or Escape to cancel. Once it starts playing, pause
+and press Play again without moving the playhead to reuse the preview.
+Editing, scrubbing or switching tabs releases it. If the whole shot
+doesn't fit, the remaining frames render as they play. Set the range
+markers around a shorter passage to check it at speed.
+
 ### Auto Paint Frames
 
 Open **Animation > Auto Paint Frames** on an animation folder. Start
