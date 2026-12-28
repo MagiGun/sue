@@ -85,6 +85,10 @@ pub(super) fn publish(session: &mut Session, a: &Json, cache: &mut Option<Studio
             "name",
             "edge",
             "include_expressions",
+            "vrm_author",
+            "vrm_commercial",
+            "vrm_springs",
+            "vrm_user",
             "pose",
             "quick",
             "recall",
@@ -100,6 +104,43 @@ pub(super) fn publish(session: &mut Session, a: &Json, cache: &mut Option<Studio
     let format = Format::for_filename(name).ok_or(
         "Choose a file extension from sue_avatar list, including .item.zip, .motion.veado or .cubism.zip."
     )?;
+    if format != Format::Vrm
+        && (a.get("vrm_author").is_some()
+            || a.get("vrm_commercial").is_some()
+            || a.get("vrm_springs").is_some()
+            || a.get("vrm_user").is_some())
+    {
+        return Err(
+            "Only a .vrm portrait accepts vrm_author, vrm_user, vrm_commercial or vrm_springs."
+                .into(),
+        );
+    }
+    let vrm = avatar::VrmOptions {
+        user: match a.get("vrm_user") {
+            None => avatar::VrmUser::default(),
+            Some(id) => avatar::VrmUser::ALL
+                .into_iter()
+                .find(|u| id == u.id())
+                .ok_or("Choose a vrm_user from sue_avatar list.")?,
+        },
+        author: a
+            .get("vrm_author")
+            .map(|v| v.as_str().ok_or("Use text for vrm_author."))
+            .transpose()?
+            .unwrap_or_default()
+            .into(),
+        commercial: a
+            .get("vrm_commercial")
+            .map(|v| v.as_bool().ok_or("Use true or false for vrm_commercial."))
+            .transpose()?
+            .unwrap_or(false),
+        springs: a
+            .get("vrm_springs")
+            .map(|v| v.as_bool().ok_or("Use true or false for vrm_springs."))
+            .transpose()?
+            .unwrap_or(true),
+    };
+    vrm.credit()?;
     if a.get("frame").is_some() && format != Format::Png {
         return Err("A single frame can only be exported as .png.".into());
     }
@@ -162,7 +203,36 @@ pub(super) fn publish(session: &mut Session, a: &Json, cache: &mut Option<Studio
         if format == Format::States {
             reply["images"] = json!(avatar::State::ALL.map(avatar::State::filename));
         }
-        let bytes = studio.export(rig, format, edge, include)?;
+        let bytes = if format == Format::Vrm {
+            let file = studio.vrm(rig, &vrm)?;
+            let absent = [
+                "A",
+                "I",
+                "U",
+                "E",
+                "O",
+                "Blink_L",
+                "Blink_R",
+                "LookLeft",
+                "LookRight",
+                "LookUp",
+                "LookDown",
+                "Brows up",
+                "Brows down",
+            ]
+            .into_iter()
+            .filter(|id| !file.groups.iter().any(|g| g == id))
+            .collect::<Vec<_>>();
+            reply["vrm"] = json!({
+                "version":"0.0","view":"front_bust","author":vrm.credit()?,
+                "commercial":vrm.commercial,"use":vrm.user.id(),"redistribution":false,
+                "springs":file.springs,"atlas":file.atlas,"reduced":file.reduced,
+                "expressions":file.groups,"missing_tracking":absent
+            });
+            file.bytes
+        } else {
+            studio.export(rig, format, edge, include)?
+        };
         *cache = Some(studio);
         Ok((bytes, reply))
     })?;

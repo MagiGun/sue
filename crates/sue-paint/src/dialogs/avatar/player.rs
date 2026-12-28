@@ -4,7 +4,7 @@ use super::controls::choice;
 use super::*;
 use std::{sync::OnceLock, time::Duration};
 use sue_core::{JobHandle, JobPool};
-use sue_picture::avatar::{Item, live::Live};
+use sue_picture::avatar::{Item, VrmUser, live::Live};
 use sue_wm::ui;
 
 #[derive(Clone, Default)]
@@ -13,6 +13,7 @@ pub(super) struct Output {
     edge: usize,
     item_edge: usize,
     expressions: bool,
+    vrm: sue_picture::avatar::VrmOptions,
 }
 
 pub(super) enum Product {
@@ -105,6 +106,8 @@ impl Review {
                             !job.is_cancelled()
                         })
                     })
+                } else if out.format == Format::Vrm {
+                    studio.vrm(&rig, &out.vrm).map(|file| file.bytes)
                 } else {
                     studio.export(&rig, out.format, out.edge(), out.expressions)
                 };
@@ -239,6 +242,66 @@ impl Review {
                 }
             }
         }
+        if format == Format::Vrm {
+            super::super::label(ui, &tr!("avatar-vrm-bust"), theme);
+            note(ui, &tr!("avatar-vrm-credit"), theme);
+            let options = &mut self.output.vrm;
+            ui::text_field("avatar-vrm-credit", &mut options.author)
+                .label(&tr!("avatar-vrm-credit"))
+                .show(ui, theme);
+            if let Err(message) = options.credit() {
+                note(ui, &message, theme);
+                valid = false;
+            }
+            note(ui, &tr!("avatar-vrm-perform"), theme);
+            let mut permission = options.user as usize;
+            if choice(
+                ui,
+                theme,
+                "avatar-vrm-user",
+                &mut permission,
+                &VrmUser::ALL.map(VrmUser::label),
+            ) {
+                options.user = VrmUser::ALL[permission];
+            }
+            if ui::checkbox(
+                "avatar-vrm-commercial",
+                &tr!("avatar-vrm-commercial"),
+                options.commercial,
+            )
+            .show(ui, theme)
+            .clicked()
+            {
+                options.commercial = !options.commercial;
+            }
+            note(ui, &tr!("avatar-vrm-note"), theme);
+            if ui::checkbox(
+                "avatar-vrm-springs",
+                &tr!("avatar-vrm-springs"),
+                options.springs,
+            )
+            .show(ui, theme)
+            .clicked()
+            {
+                options.springs = !options.springs;
+            }
+            if studio.vrm_reduced() {
+                note(ui, &tr!("avatar-vrm-sheet"), theme);
+            }
+            let has = |role| {
+                studio
+                    .parts()
+                    .iter()
+                    .any(|p| self.rig.part(p.layer).is_some_and(|b| b.role == role))
+            };
+            if ![Role::EyeL, Role::EyeR, Role::IrisL, Role::IrisR]
+                .into_iter()
+                .all(has)
+                || !studio.eye_clips(&self.rig).is_empty()
+            {
+                note(ui, &tr!("avatar-vrm-eyes"), theme);
+            }
+        }
         let dims = studio.export_size(
             &self.rig,
             format,
@@ -255,7 +318,8 @@ impl Review {
             ),
             theme,
         );
-        let needs_voice = format.raster() && !matches!(format, Format::Png | Format::Item);
+        let needs_voice = format == Format::Vrm
+            || format.raster() && !matches!(format, Format::Png | Format::Item);
         let can_talk = studio.parts().iter().any(|p| {
             self.rig.part(p.layer).is_some_and(|b| {
                 b.role == Role::MouthOpen || b.forms.iter().any(|f| f.channel == Channel::MouthOpen)

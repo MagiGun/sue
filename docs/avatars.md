@@ -95,6 +95,7 @@ the eyes while retaining the rest of your expression.
 
 | Use | File to choose | What moves |
 | --- | --- | --- |
+| VSeeFace or Warudo character | `.vrm` | Front-facing illustrated bust with tracked face and head movement |
 | Inochi Session | `.inp` | Deforming meshes, tracking, idle and pose clips |
 | OBS or Streamlabs Browser Source | `.html` | Live meshes, pointer, mic and optional VTube Studio tracking |
 | OBS or Warudo on this device | Local source URL | Optional VMC input from VSeeFace or Warudo |
@@ -166,6 +167,55 @@ Very long loops can still drift slightly with the player's update rate.
 [Cubism runtime model](https://github.com/DenchiSoft/VTubeStudio/wiki/Loading-your-own-Models).
 Sue's HTML player receives tracking from VTube Studio. The PSD route
 below is for artists who want to finish a native Cubism model.
+
+### Illustrated VRM for VSeeFace and Warudo
+
+Choose **Export > Illustrated VRM** to make a self-contained `.vrm`
+portrait for a VRM 0.x player. The character can nod, turn, lean, wink,
+look around and speak. It is a head-and-shoulders illustration on a
+shallow curved surface. Frame it from the front and keep turns modest.
+The skeleton has a rest pose for tracking, with no painted arms or legs.
+A side or rear camera can show thin edges or reversed expression pieces.
+
+1. In Parts, check the face, neck, separate eye whites, irises, brows
+   and mouth. Clip each iris to its eye. Put lashes above the irises,
+   with closed eyelids and the open mouth on their own hidden layers.
+   Paint the skin behind the eyes, including under the irises. Recheck
+   both half and full blinks. A rig with opaque skin and clipped irises
+   can move the lids over the round irises. Without these layers Sue
+   falls back to narrowing the eye drawings.
+2. Set an artist credit or leave it empty for **Anonymous**. The artist is
+   the only permitted performer by default. For a commission, choose
+   **With permission** to include performers the artist authorizes.
+   **Anyone** permits all performers. Redistribution stays prohibited.
+   Only enable commercial use when the artist has the necessary rights. These choices go into this export. Your computer's
+   account name is never used as a credit.
+3. In [VSeeFace](https://www.vseeface.icu/), add a local avatar and
+   select the file. In [Warudo](https://docs.warudo.app/docs/tutorials/getting-started),
+   copy it into the **Characters** folder in Warudo's data folder and
+   choose it as the character source. Zoom to the head and shoulders.
+4. Test each eye, look in both directions, talk, then try a smile while
+   talking. Use the player's ordinary VRM face tracking. The five vowel
+   shapes come from one open mouth drawing. The custom groups for brows
+   and surprise depend on the host. No 52-shape ARKit set is supplied.
+   Left and right in the file follow the character. In Sue, the layer
+   names refer to the left and right sides of the drawing.
+
+Hair, earrings and ribbons follow the head or chest in hosts with
+spring physics. Set the pivot at the attachment point. Set a part's
+strength to zero to keep it still or turn off **Hair and accessory
+motion** in Export to use the skeleton alone.
+
+The file carries the facial part of saved expressions under **Sue -**
+names, with brow motion averaged across the two sides. An expression
+that only turns the head has no facial controls to transfer. The host
+animates the skeleton. To play Sue's own Motion take and precisely
+reproduce the hand-edited head turns, choose Inochi Session or HTML.
+
+One unlit, transparent sheet keeps the layer order stable. Very large
+drawings are reduced to fit a 4096 by 4096 texture. The edit stays at
+its original resolution. Use a separate project copy if you want to
+simplify a dense drawing.
 
 ### Local source for VSeeFace, Warudo and OBS
 

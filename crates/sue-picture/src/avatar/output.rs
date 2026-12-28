@@ -26,13 +26,15 @@ pub enum Format {
     Cubism,
     /// Motion and pose sidecars for an already rigged Cubism model.
     CubismMotion,
+    /// A front-facing illustrated bust for VRM 0.x tracking hosts.
+    Vrm,
     /// A transparent still.
     Png,
 }
 
 impl Format {
     /// Available outputs in menu order.
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 12] = [
         Self::Inochi,
         Self::Browser,
         Self::Item,
@@ -43,6 +45,7 @@ impl Format {
         Self::States,
         Self::Cubism,
         Self::CubismMotion,
+        Self::Vrm,
         Self::Png,
     ];
     /// Stable scripting key and suggested file extension.
@@ -59,6 +62,7 @@ impl Format {
             Self::States => "zip",
             Self::Cubism => "psd",
             Self::CubismMotion => "cubism.zip",
+            Self::Vrm => "vrm",
             Self::Png => "png",
         }
     }
@@ -85,6 +89,7 @@ impl Format {
             Self::States => tr!("avatar-export-states"),
             Self::Cubism => tr!("avatar-export-cubism"),
             Self::CubismMotion => tr!("avatar-export-cubism-motion"),
+            Self::Vrm => tr!("avatar-export-vrm"),
             Self::Png => tr!("avatar-export-png"),
         }
     }
@@ -124,6 +129,7 @@ impl Format {
             Self::States => tr!("avatar-help-states"),
             Self::Cubism => tr!("avatar-help-cubism"),
             Self::CubismMotion => tr!("avatar-help-cubism-motion"),
+            Self::Vrm => tr!("avatar-help-vrm"),
             Self::Png => tr!("avatar-help-png"),
         }
     }
@@ -271,6 +277,9 @@ impl Studio {
             }
             Format::CubismMotion => cubism::motion::encode(rig),
             Format::Cubism => cubism::encode(self.encoded()?),
+            Format::Vrm => self
+                .vrm(rig, &super::VrmOptions::default())
+                .map(|file| file.bytes),
             Format::Png => self.png(rig.pose, size),
             Format::Plus | Format::Remix => {
                 let mut pixels = Vec::new();

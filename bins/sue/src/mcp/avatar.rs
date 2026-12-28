@@ -215,8 +215,19 @@ fn run(cx: &mut AppletContext<'_>, page: EntityId, a: &Json, cache: &mut Option<
         }
         _ => return Err("Choose a sue_avatar action such as inspect or preview.".into()),
     };
-    if !read && (a.get("name").is_some() || a.get("include_expressions").is_some()) {
-        return Err("Use name and include_expressions only on export.".into());
+    if !read
+        && [
+            "name",
+            "include_expressions",
+            "vrm_author",
+            "vrm_commercial",
+            "vrm_springs",
+            "vrm_user",
+        ]
+        .into_iter()
+        .any(|k| a.get(k).is_some())
+    {
+        return Err("Use filename and player options only on export.".into());
     }
     let arena = cx.arena();
     let mut model = Draft::open(arena, page, a)?;

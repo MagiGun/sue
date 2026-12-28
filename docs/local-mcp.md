@@ -926,6 +926,7 @@ extension selects one of the following outputs.
 | `.item.zip` | Folder of transparent animation frames for VTube Studio |
 | `.psd` | Layered source artwork for rigging in Cubism Editor |
 | `.veado` | veadotube mini, optionally with up to 15 saved poses plus the current one |
+| `.vrm` | A front-facing VRM 0.x portrait for external tracking. Read the returned expression list. |
 | `.motion.veado` | A synchronized loop in one Mini state, using the performance or idle |
 | `.cubism.zip` | Standard Cubism parameter motion and expressions for a separate runtime rig |
 | `.save` | PNGTuber Plus, default maximum edge 648 |
@@ -940,6 +941,27 @@ The `.inp` also includes Performance when the take has keys. Send
 size. Export uses the active picture's saved rig or its suggestions
 and leaves the picture unchanged. Use `apply` first to include new mesh
 edits. See [2D avatars](avatars.md) for player setup and limitations.
+
+For a front-facing portrait, send `{"action":"export","name":"Mira.vrm","vrm_author":"Artist name"}`.
+The optional artist credit is a single line up to 80 characters. Blank
+uses Anonymous. The export defaults to author use only, with commercial
+use and redistribution prohibited. Use `vrm_user` to set the performer
+permission to `OnlyAuthor`, `ExplicitlyLicensedPerson` or `Everyone`.
+The command-line example supports the same names after `--vrm-user`. Only send `vrm_commercial:true` at
+the artist's request. These fields apply only to `.vrm`.
+
+Read `vrm.expressions` and `vrm.missing_tracking` in the result. For
+missing gaze, check the iris roles and eye clipping. For missing vowels,
+check the mouth layers. VRM uses the character's left and right, opposite
+the layer labels in Sue. `vrm.atlas` gives the texture sheet dimensions
+and `vrm.reduced` reports downsampling. The top-level size remains the
+original drawing size. The CPU example accepts `--only vrm` with
+`--vrm-author "Artist name"` and optional `--vrm-commercial`.
+Loose hair, earrings and ribbons follow motion by default. Set
+`vrm_springs:false` or pass `--vrm-still` to keep them fixed to their
+parent. The result reports the number of active springs in `vrm.springs`.
+See [illustrated VRM](avatars.md#illustrated-vrm-for-vseeface-and-warudo)
+for support and camera limits.
 
 For a temporary local browser source, an artist can run
 `sue-cli avatar-live "drawing.sue"` separately from the MCP process.

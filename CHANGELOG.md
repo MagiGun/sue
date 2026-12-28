@@ -13,6 +13,7 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Export a front-facing VRM portrait from 2D Avatar. Separate eye and mouth drawings can follow gaze, blink and speech in VRM 0.x players.
 - Use VSeeFace or Warudo to drive a 2D avatar through an optional local VMC connection. Copy the player address to OBS or Warudo. Inochi loops now use a finer clock.
 - Keep a keyed performance moving in veadotube mini while you talk. Link a four-frame VTube Studio item to the HTML player, or transfer motion and expressions to an existing Cubism rig.
 - Key a performance in 2D Avatar > Motion and play it in Inochi Session or a browser source. Export a looping VTube Studio item as a folder of numbered transparent images. PNGTuber Plus exports include a centre handle for moving the whole character.

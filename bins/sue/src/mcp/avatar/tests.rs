@@ -276,6 +276,7 @@ fn all_player_exports_use_workspace_and_keep_rig_untouched() {
         &json!({"action":"apply","quick":"smile","save_expression":"Bright"}),
     );
     for name in [
+        "Star.vrm",
         "Star.html",
         "Star.inp",
         "Star.psd",
@@ -286,6 +287,11 @@ fn all_player_exports_use_workspace_and_keep_rig_untouched() {
         "Star.zip",
     ] {
         let mut a = json!({"action":"export","name":name});
+        if name.ends_with(".vrm") {
+            a["vrm_author"] = "Han".into();
+            a["vrm_user"] = "ExplicitlyLicensedPerson".into();
+            a["vrm_commercial"] = true.into();
+        }
         if name.ends_with(".veado") {
             a["include_expressions"] = true.into();
             a["edge"] = 48.into();
@@ -295,6 +301,22 @@ fn all_player_exports_use_workspace_and_keep_rig_untouched() {
         assert_eq!(result["bytes"], bytes.len());
         assert_eq!(result["file"], name);
         match name {
+            "Star.vrm" => {
+                assert!(bytes.starts_with(b"glTF"));
+                let meta = &result["vrm"];
+                assert_eq!(meta["author"], "Han");
+                assert_eq!(meta["use"], "ExplicitlyLicensedPerson");
+                assert_eq!(meta["commercial"], true);
+                assert_eq!(meta["redistribution"], false);
+                assert_eq!(meta["version"], "0.0");
+                assert!(
+                    meta["expressions"]
+                        .as_array()
+                        .unwrap()
+                        .contains(&json!("Neutral"))
+                );
+                assert!(!meta["missing_tracking"].as_array().unwrap().is_empty());
+            }
             "Star.html" => {
                 assert_eq!(result["expressions"], json!(["Bright"]));
                 assert!(std::str::from_utf8(&bytes).unwrap().contains("Bright"));
@@ -340,6 +362,21 @@ fn all_player_exports_use_workspace_and_keep_rig_untouched() {
         &mut s,
         &json!({"action":"export","name":"Rig.png","include_expressions":true}),
     );
+    for request in [
+        json!({"action":"export","name":"Rig.inp","vrm_author":"Kiko"}),
+        json!({"action":"export","name":"Rig.vrm","vrm_commercial":1}),
+        json!({"action":"export","name":"Rig.vrm","vrm_author":"x".repeat(81)}),
+        json!({"action":"export","name":"Rig.vrm","vrm_author":"x\ny"}),
+        json!({"action":"export","name":"Rig.vrm","edge":640}),
+        json!({"action":"preview","vrm_commercial":false}),
+        json!({"action":"apply","vrm_author":"Alien"}),
+        json!({"action":"export","name":"Rig.vrm","vrm_user":"public"}),
+        json!({"action":"export","name":"Rig.vrm","vrm_user":false}),
+        json!({"action":"export","name":"Rig.png","vrm_user":"Everyone"}),
+    ] {
+        reject(&mut s, &request);
+    }
+    assert!(!root.0.join("Rig.vrm").exists());
     assert!(!root.0.join("Rig.inp").exists());
 }
 

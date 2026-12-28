@@ -34,7 +34,7 @@ fn png([width, height]: [u32; 2], pixels: &[u8]) -> Result<Vec<u8>, String> {
 
 // Also used as the label in the players' asset panels. Avoid exposing a
 // local path if the document title is a filename supplied by an importer.
-fn title(name: &str) -> String {
+pub(super) fn title(name: &str) -> String {
     let leaf = name.rsplit(['/', '\\', ':']).next().unwrap_or_default();
     let clean: String = leaf
         .chars()

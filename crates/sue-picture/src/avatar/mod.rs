@@ -27,9 +27,11 @@ mod rig;
 mod skin;
 mod starter;
 mod take;
+mod vrm;
 pub use item::Item;
 pub use starter::template;
 pub use take::Take;
+pub use vrm::{VrmFile, VrmOptions, VrmUser};
 /// Self-contained transparent browser source.
 pub mod stream;
 

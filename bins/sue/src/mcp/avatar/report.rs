@@ -17,6 +17,11 @@ pub(super) fn catalog() -> Json {
         format["motion_loop"] = (f.sequence()
             || matches!(f, Format::CubismMotion | Format::Inochi | Format::Browser))
         .into();
+        if f==Format::Vrm {
+            format["vrm"]=json!({"version":"0.0","view":"front_bust","options":["vrm_author","vrm_user","vrm_commercial","vrm_springs"],"users":avatar::VrmUser::ALL.map(avatar::VrmUser::id),
+                "default_author":"Anonymous","commercial":false,"use":"OnlyAuthor","redistribution":false,
+                "inspect":"See vrm.expressions and vrm.missing_tracking in the export result."});
+        }
         if f.sequence() {
             format["default_edge"] = avatar::Item::DEFAULT_EDGE.into();
             format["max_edge"] = avatar::Item::MAX_EDGE.into();
