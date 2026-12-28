@@ -1,6 +1,7 @@
 //! Bind existing drawing layers, shape parameter stops and try a 2D avatar.
 //! Draft edits never change the layers. Keep Rig is one picture transaction.
 //! Player export uses this same draft and does not require committing it first.
+mod broadcast;
 mod canvas;
 mod controls;
 mod motion;
@@ -44,6 +45,7 @@ struct Cache {
     dirty: bool,
     error: Option<String>,
     job: Option<player::Pending>,
+    live: Option<sue_picture::avatar::live::Live>,
 }
 
 // Dialog snapshots need only the lightweight rig settings. A duplicate can
@@ -85,6 +87,7 @@ pub(crate) struct Review {
     recalling: bool,
     message: Option<String>,
     output: player::Output,
+    broadcast: broadcast::Broadcast,
 }
 
 impl std::fmt::Debug for Review {
@@ -143,6 +146,7 @@ impl Review {
             recalling: false,
             message: None,
             output: player::Output::default(),
+            broadcast: broadcast::Broadcast::default(),
         };
         review.rebuild(a);
         if review.cache.error.is_some() {

@@ -926,18 +926,33 @@ extension selects one of the following outputs.
 | `.item.zip` | Folder of transparent animation frames for VTube Studio |
 | `.psd` | Layered source artwork for rigging in Cubism Editor |
 | `.veado` | veadotube mini, optionally with up to 15 saved poses plus the current one |
+| `.motion.veado` | A synchronized loop in one Mini state, using the performance or idle |
+| `.cubism.zip` | Standard Cubism parameter motion and expressions for a separate runtime rig |
 | `.save` | PNGTuber Plus, default maximum edge 648 |
 | `.pngRemix` | PNGTube Remix, maximum edge 2048 |
 | `.zip` | Four transparent PNGs, with idle and talking variants of open and blinking eyes |
 | `.png` | The displayed pose on transparency |
 
 Image exports support `edge` and optional pose overrides. Omit the
-overrides for a keyed `.item.zip`. Use `frame` only on `.png` and preview.
+overrides for keyed `.item.zip` and `.motion.veado` loops. Use `frame` only on `.png` and preview.
 The `.inp` also includes Performance when the take has keys. Send
 `include_expressions:true` only for mini. The reply gives the effective
 size. Export uses the active picture's saved rig or its suggestions
 and leaves the picture unchanged. Use `apply` first to include new mesh
 edits. See [2D avatars](avatars.md) for player setup and limitations.
+
+For a temporary local browser source, an artist can run
+`sue-cli avatar-live "drawing.sue"` separately from the MCP process.
+Add `--vmc 39539` to receive local VMC pose data. The process prints a
+new local URL and stops on Enter or end of input. Keep the address out
+of shared logs. An ordinary avatar export starts no listeners. See
+[the setup steps](avatars.md#local-source-for-vseeface-warudo-and-obs).
+
+Each entry in `formats` includes `resizable` and `motion_loop`. Select the
+full suffix, such as `Host.motion.veado`. Both image loops use a default maximum of 512 px. Omit `edge` to fit the
+file budget even when the drawings compress poorly. They report the actual
+`size`, `frame_count` and `fps`. The `.cubism.zip` uses a separate rig's
+artwork. Its reported `size` refers to the source canvas.
 
 ### Batch export without opening a window
 

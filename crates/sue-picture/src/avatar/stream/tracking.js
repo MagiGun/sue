@@ -1,5 +1,5 @@
-// Optional, read-only use of the VTube Studio Public API v1. No discovery,
-// remote addresses, model controls, media devices or saved credentials.
+// Connecting reads tracking only. A separate opt-in in item.js can pause
+// and select frames on one item. Never save credentials or discover hosts.
 const vtsAPI = 'VTubeStudioPublicAPI';
 const plugin = { pluginName: 'Sue Avatar', pluginDeveloper: 'Sue' };
 const trackingText = {
@@ -32,6 +32,7 @@ function trackingStatus(mode) {
     $('vtsCenter').disabled = !tracking?.pose;
 }
 function closeLink(s) {
+    itemLink.disconnect();
     clearTimeout(s.timer);
     s.raw = s.pose = s.pending = null;
     const ws = s.ws;
@@ -107,7 +108,7 @@ function requestVTS(s, type, data) {
     }
 }
 
-// At most one pending request. Poll the large list at most 20 times per
+// At most one pending tracker request. Poll the list at most 20 times per
 // second and skip it entirely until the existing tracker sees a face.
 function pollVTS(s) {
     if (s !== tracking || !s.ws) return;
@@ -126,7 +127,7 @@ function receiveVTS(s, msg) {
     if (!msg || msg.apiName !== vtsAPI || msg.apiVersion !== '1.0' || typeof msg.requestID !== 'string') {
         return stopTracking('invalid');
     }
-    if (msg.requestID !== s.pending) return;
+    if (msg.requestID !== s.pending) return itemLink.receive(s, msg);
     clearTimeout(s.timer);
     s.pending = null;
     const data = msg.data;
@@ -157,6 +158,7 @@ function receiveVTS(s, msg) {
         case 'Authentication':
             if (data.authenticated !== true) return stopTracking('rejected');
             s.approved = true;
+            itemLink.connect(s);
             s.checkFace = s.nextSample = 0;
             trackingStatus('waiting');
             return pollVTS(s);
@@ -165,6 +167,7 @@ function receiveVTS(s, msg) {
             s.found = data.found;
             s.checkFace = performance.now() + 400;
             if (!s.found) {
+                s.retries = 0;
                 s.raw = s.pose = null;
                 trackingStatus('lost');
             }
@@ -172,6 +175,7 @@ function receiveVTS(s, msg) {
         case 'InputParameterList':
             s.raw = trackingInputs(data.defaultParameters);
             if (!s.raw) return stopTracking('invalid');
+            s.retries = 0;
             s.arrived = performance.now();
             mapTracking(s);
             return pollVTS(s);

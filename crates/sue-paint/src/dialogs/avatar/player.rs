@@ -4,7 +4,7 @@ use super::controls::choice;
 use super::*;
 use std::{sync::OnceLock, time::Duration};
 use sue_core::{JobHandle, JobPool};
-use sue_picture::avatar::Item;
+use sue_picture::avatar::{Item, live::Live};
 use sue_wm::ui;
 
 #[derive(Clone, Default)]
@@ -15,7 +15,16 @@ pub(super) struct Output {
     expressions: bool,
 }
 
-type Encoded = (Studio, Result<Vec<u8>, String>);
+pub(super) enum Product {
+    File(Vec<u8>),
+    Source(Live),
+}
+type Encoded = (Studio, Result<Product, String>);
+
+fn jobs() -> &'static JobPool {
+    static JOBS: OnceLock<JobPool> = OnceLock::new();
+    JOBS.get_or_init(|| JobPool::new(1))
+}
 pub(super) enum Pending {
     Worker(Box<JobHandle<Encoded>>),
     // A no-thread platform yields after each PNG. Never retain a whole
@@ -43,7 +52,7 @@ const LIMITS: [u32; 6] = [0, 2048, 1536, 1024, 768, 512];
 const ITEM_LIMITS: [u32; 5] = [0, 768, 384, 256, 128];
 impl Output {
     fn edge(&self) -> u32 {
-        if self.format == Format::Item {
+        if self.format.sequence() {
             ITEM_LIMITS[self.item_edge]
         } else {
             LIMITS[self.edge]
@@ -52,32 +61,54 @@ impl Output {
 }
 
 impl Review {
-    fn start_export(&mut self, ui: &Ui) {
+    pub(super) fn start_export(&mut self, ui: &Ui, source: bool) {
+        let receiver = if source {
+            self.broadcast.port()
+        } else {
+            Ok(None)
+        };
         let Some(mut studio) = self.cache.studio.take() else {
             return;
         };
-        static JOBS: OnceLock<JobPool> = OnceLock::new();
-        let queue = JOBS.get_or_init(|| JobPool::new(1));
+        let queue = jobs();
         let rig = Arc::clone(&self.rig);
         let out = self.output.clone();
         self.message = None;
-        self.cache.job = Some(if out.format == Format::Item && queue.threads() == 0 {
-            let item = Item::new(&studio, &rig, out.edge());
+        self.cache.job = Some(if out.format.sequence() && queue.threads() == 0 {
+            let item = match Item::start(&studio, &rig, out.format, out.edge()) {
+                Ok(item) => item,
+                Err(message) => {
+                    self.cache.studio = Some(studio);
+                    self.message = Some(message);
+                    return;
+                }
+            };
             Pending::Local(Box::new((Some(studio), item)))
         } else {
             Pending::Worker(Box::new(queue.spawn("paint-avatar", move |job| {
                 if job.is_cancelled() {
                     return Err(tr!("avatar-export-failed"));
                 }
-                let bytes = if out.format == Format::Item {
-                    Item::new(&studio, &rig, out.edge()).encode(&studio, |progress| {
-                        job.set_progress(progress);
-                        !job.is_cancelled()
+                if source {
+                    let result = receiver.and_then(|port| {
+                        if job.is_cancelled() {
+                            return Err(tr!("avatar-export-failed"));
+                        }
+                        Live::start(&mut studio, &rig, port).map(Product::Source)
+                    });
+                    return Ok((studio, result));
+                }
+                let bytes = if out.format.sequence() {
+                    Item::start(&studio, &rig, out.format, out.edge()).and_then(|item| {
+                        item.encode(&studio, |progress| {
+                            job.set_progress(progress);
+                            !job.is_cancelled()
+                        })
                     })
                 } else {
                     studio.export(&rig, out.format, out.edge(), out.expressions)
                 };
-                Ok((studio, bytes))
+                Ok((studio, bytes.map(Product::File)))
             })))
         });
         ui.ctx().request_repaint();
@@ -100,7 +131,10 @@ impl Review {
             }),
             Pending::Local(state) => {
                 let (studio, item) = &mut **state;
-                let bytes = item.advance(studio.as_ref()?).transpose();
+                let bytes = item
+                    .advance(studio.as_ref()?)
+                    .map(|bytes| bytes.map(Product::File))
+                    .transpose();
                 if bytes.is_some() {
                     self.cache.studio = studio.take();
                 }
@@ -108,7 +142,7 @@ impl Review {
             }
         };
         let Some(result) = outcome else {
-            let message = if self.output.format == Format::Item {
+            let message = if self.output.format.sequence() {
                 let frames = self.rig.take.frames();
                 let frame = ((pending.progress() * frames as f32).round() as u32 + 1).min(frames);
                 tr!("avatar-item-preparing", frame = frame, frames = frames)
@@ -126,7 +160,11 @@ impl Review {
         };
         ui.ctx().request_repaint();
         match result {
-            Ok(bytes) => Some((bytes, self.output.format)),
+            Ok(Product::File(bytes)) => Some((bytes, self.output.format)),
+            Ok(Product::Source(source)) => {
+                self.cache.live = Some(source);
+                None
+            }
             Err(error) => {
                 self.message = Some(error);
                 None
@@ -143,11 +181,15 @@ impl Review {
         }
         let format = self.output.format;
         let Some(studio) = &self.cache.studio else {
+            // The running source owns its snapshot independently of draft edits.
+            if self.cache.live.is_some() {
+                self.broadcast(ui, theme);
+            }
             return;
         };
         let mut valid = true;
 
-        if format == Format::Item {
+        if format.sequence() {
             let mut sizes = ITEM_LIMITS.map(|n| tr!("avatar-edge", count = n));
             sizes[0] = tr!("avatar-item-default");
             choice(
@@ -197,14 +239,11 @@ impl Review {
                 }
             }
         }
-        let dims = studio.output_size(
+        let dims = studio.export_size(
+            &self.rig,
             format,
             self.output.edge(),
-            if self.output.expressions {
-                self.rig.expressions.len()
-            } else {
-                0
-            },
+            self.output.expressions,
         );
         note(
             ui,
@@ -233,9 +272,9 @@ impl Review {
         .show(ui, theme)
         .clicked()
         {
-            self.start_export(ui);
+            self.start_export(ui, false);
         }
-        if format == Format::Item {
+        if format.sequence() || format == Format::CubismMotion {
             let fps = self.rig.take.fps();
             let frames = self.rig.take.frames();
             note(
@@ -246,12 +285,15 @@ impl Review {
             if self.rig.take.is_empty() {
                 note(ui, &tr!("avatar-item-idle"), theme);
             }
-            if fps >= 45 {
+            if format == Format::Item && fps >= 45 {
                 note(ui, &tr!("avatar-item-heavy"), theme);
             }
-            let mb = (dims[0] * dims[1] * frames * 4).div_ceil(1024 * 1024);
-            if mb > 128 {
-                note(ui, &tr!("avatar-item-memory", mb = mb), theme);
+            if format.sequence() {
+                let slots = if format == Format::MiniMotion { 4 } else { 1 };
+                let mb = (dims[0] * dims[1] * frames * 4 * slots).div_ceil(1024 * 1024);
+                if self.output.edge() != 0 && mb > 96 {
+                    note(ui, &tr!("avatar-item-memory", mb = mb), theme);
+                }
             }
         }
         note(ui, &format.help(), theme);
@@ -260,6 +302,9 @@ impl Review {
         }
         if non_normal {
             note(ui, &tr!("avatar-blend-hint"), theme);
+        }
+        if (format == Format::Browser && jobs().threads() > 0) || self.cache.live.is_some() {
+            self.broadcast(ui, theme);
         }
         if matches!(format, Format::Inochi | Format::Browser) {
             note(ui, &tr!("avatar-at-rest"), theme);

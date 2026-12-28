@@ -101,6 +101,31 @@ fn single_page_keeps_only_escaped_data_and_authenticates_the_exact_runtime() {
 }
 
 #[test]
+fn item_control_is_separate_from_connecting_and_never_embeds_a_target() {
+    let page = String::from_utf8(encode(&example()).unwrap()).unwrap();
+    let (inert, code) = page.split_once("<script>").unwrap();
+    assert!(inert.contains(r#"<details id="vtsItem">"#));
+    assert!(inert.contains(r#"<button id="itemScan" disabled>"#));
+    assert!(inert.contains(r#"<button id="itemLink" aria-pressed="false" disabled>"#));
+    assert!(inert.contains(r#"<option value="">Choose an item</option>"#));
+    assert!(!inert.contains("instanceID"));
+    assert_eq!(code.matches("new WebSocket(").count(), 1);
+    assert!(code.contains("itemLink.disconnect()"));
+    assert!(code.contains("includeAvailableItemFiles: false"));
+    assert!(code.contains("onlyItemsWithInstanceID: item.instanceID"));
+    assert!(code.contains("setAnimationPlayState: true, animationPlayState: false"));
+    for action in [
+        "ItemLoad",
+        "ItemUnload",
+        "ItemSort",
+        "ItemMove",
+        "InjectParameterData",
+    ] {
+        assert!(!code.contains(action));
+    }
+}
+
+#[test]
 fn artist_expressions_follow_parameter_ids_and_stay_in_the_inert_data_block() {
     use super::super::{Channel, MAX_EXPRESSIONS, Pose};
     let mut model = example();

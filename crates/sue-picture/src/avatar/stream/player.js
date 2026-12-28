@@ -62,6 +62,7 @@ function chooseRenderer(cpu) {
 
 function failure(message) {
     ready = false;
+    localInput?.sync();
     if (mic) stopMic();
     if (tracking) stopTracking();
     $('vtsConnect').disabled = true;
@@ -91,6 +92,7 @@ function tick(now) {
             chooseRenderer(true);
         }
     }
+    itemLink.sample();
     if (!playback?.paused) queue();
 }
 
@@ -98,6 +100,7 @@ function tick(now) {
 // hide, including a grant still waiting for a browser permission prompt.
 function visibility() {
     previous = null;
+    localInput?.sync();
     if (visible()) return invalidate();
     if (mic) stopMic('hidden');
     if (tracking) stopTracking('hidden');
@@ -145,5 +148,6 @@ window.addEventListener('hashchange', () => {
 loadParts().then(() => {
     chooseRenderer(force2D);
     ready = true;
+    localInput?.sync();
     invalidate();
 }).catch(() => failure(labels.failure));

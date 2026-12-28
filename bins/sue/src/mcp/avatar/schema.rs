@@ -106,7 +106,7 @@ pub(super) fn spec() -> Tool {
             "samples":{"type":"array","minItems":1,"maxItems":MAX_SAMPLES,
                 "items":{"type":"array","minItems":2,"maxItems":2,"items":{"type":"integer","minimum":0}},
                 "description":"Preview only. Sample original picture pixels [x,y] on transparency. Returns straight RGBA at full resolution."},
-            "name":{"type":"string","description":"Optional template title or required export filename. Choose .item.zip for a performance loop, .zip for four states, .png, .inp, .html, .psd, .veado, .save or .pngRemix."},
+            "name":{"type":"string","description":"Optional template title or required export filename. Choose .item.zip for a loop, .motion.veado for an animated PNGtuber, .cubism.zip for motion and expression files, .zip for four states, .png, .inp, .html, .psd, .veado, .save or .pngRemix."},
             "include_expressions":{"type":"boolean","description":"For .veado only. Include up to 15 saved expressions after the current state. HTML always includes saved expressions."}
         }),
         &["action"],

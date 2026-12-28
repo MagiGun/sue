@@ -188,6 +188,7 @@ function keyboard(event) {
         return;
     }
     if (event.altKey || event.metaKey || event.ctrlKey) return;
+    if (event.target === $('itemTarget')) return;
     if (event.target.type === 'number' && key !== 'escape') return;
     if (key.startsWith('arrow') && event.target.type === 'range') return;
     if (key === ' ' && (event.target.type === 'checkbox' || (playback && event.target.closest?.('#take button')))) return;

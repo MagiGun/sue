@@ -14,6 +14,8 @@ pub enum Format {
     Item,
     /// Native veadotube mini avatar.
     Mini,
+    /// veadotube mini avatar with a synchronized motion loop.
+    MiniMotion,
     /// PNGTuber Plus sprite file.
     Plus,
     /// PNGTube Remix project.
@@ -22,21 +24,25 @@ pub enum Format {
     States,
     /// Source drawing for rigging and exporting a model in Cubism Editor.
     Cubism,
+    /// Motion and pose sidecars for an already rigged Cubism model.
+    CubismMotion,
     /// A transparent still.
     Png,
 }
 
 impl Format {
     /// Available outputs in menu order.
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 11] = [
         Self::Inochi,
         Self::Browser,
         Self::Item,
         Self::Mini,
+        Self::MiniMotion,
         Self::Plus,
         Self::Remix,
         Self::States,
         Self::Cubism,
+        Self::CubismMotion,
         Self::Png,
     ];
     /// Stable scripting key and suggested file extension.
@@ -47,10 +53,12 @@ impl Format {
             Self::Browser => "html",
             Self::Item => "item.zip",
             Self::Mini => "veado",
+            Self::MiniMotion => "motion.veado",
             Self::Plus => "save",
             Self::Remix => "pngRemix",
             Self::States => "zip",
             Self::Cubism => "psd",
+            Self::CubismMotion => "cubism.zip",
             Self::Png => "png",
         }
     }
@@ -71,13 +79,37 @@ impl Format {
             Self::Browser => tr!("avatar-export-browser"),
             Self::Item => tr!("avatar-export-item"),
             Self::Mini => tr!("avatar-export-mini"),
+            Self::MiniMotion => tr!("avatar-export-mini-motion"),
             Self::Plus => tr!("avatar-export-plus"),
             Self::Remix => tr!("avatar-export-remix"),
             Self::States => tr!("avatar-export-states"),
             Self::Cubism => tr!("avatar-export-cubism"),
+            Self::CubismMotion => tr!("avatar-export-cubism-motion"),
             Self::Png => tr!("avatar-export-png"),
         }
     }
+    /// A rendered loop whose frames can be exported progressively.
+    #[must_use]
+    pub fn sequence(self) -> bool {
+        matches!(self, Self::MiniMotion | Self::Item)
+    }
+
+    /// Identify a filename by its longest extension. Companion formats
+    /// can share the last suffix with a different player.
+    #[must_use]
+    pub fn for_filename(name: &str) -> Option<Self> {
+        let lower = name.to_ascii_lowercase();
+        Self::ALL
+            .into_iter()
+            .filter(|f| {
+                let ext = f.extension().to_ascii_lowercase();
+                lower
+                    .strip_suffix(&ext)
+                    .is_some_and(|stem| stem.ends_with('.'))
+            })
+            .max_by_key(|f| f.extension().len())
+    }
+
     /// What to do with this file.
     #[must_use]
     pub fn help(self) -> String {
@@ -86,10 +118,12 @@ impl Format {
             Self::Browser => tr!("avatar-help-browser"),
             Self::Item => tr!("avatar-help-item"),
             Self::Mini => tr!("avatar-help-mini"),
+            Self::MiniMotion => tr!("avatar-help-mini-motion"),
             Self::Plus => tr!("avatar-help-plus"),
             Self::Remix => tr!("avatar-help-remix"),
             Self::States => tr!("avatar-help-states"),
             Self::Cubism => tr!("avatar-help-cubism"),
+            Self::CubismMotion => tr!("avatar-help-cubism-motion"),
             Self::Png => tr!("avatar-help-png"),
         }
     }
@@ -98,7 +132,13 @@ impl Format {
     pub fn raster(self) -> bool {
         matches!(
             self,
-            Self::Mini | Self::Plus | Self::Remix | Self::States | Self::Item | Self::Png
+            Self::Mini
+                | Self::MiniMotion
+                | Self::Plus
+                | Self::Remix
+                | Self::States
+                | Self::Item
+                | Self::Png
         )
     }
 }
@@ -150,23 +190,60 @@ impl State {
 
 impl Studio {
     /// Effective output dimensions. A zero edge selects the application default.
-    /// For Mini, expressions counts saved states beyond the current pose.
+    /// The count is extra expressions for Mini or frames for an image sequence.
     #[must_use]
-    pub fn output_size(&self, format: Format, edge: u32, expressions: usize) -> [u32; 2] {
+    pub fn output_size(&self, format: Format, edge: u32, count: usize) -> [u32; 2] {
         let limit = if edge == 0 { u32::MAX } else { edge };
         match format {
-            Format::Mini => self.mini_size(limit, expressions.saturating_add(1)),
+            Format::Mini if edge == 0 => {
+                // Leave room for each of the 64 thumbnails plus the poster.
+                let states = count.saturating_add(1).clamp(1, 16) as u64;
+                self.fit_pixels(2048, 90 * 1024 * 1024 / (16 * states))
+            }
+            Format::Mini => self.mini_size(limit, count.saturating_add(1)),
+            Format::MiniMotion | Format::Item => {
+                let frames = count.clamp(1, super::Take::MAX_FRAMES as usize) as u32;
+                let mini = format == Format::MiniMotion;
+                let (max_edge, pixels) = if edge == 0 {
+                    (
+                        super::Item::DEFAULT_EDGE,
+                        super::Item::automatic_pixels(frames, mini),
+                    )
+                } else {
+                    (limit.min(super::Item::MAX_EDGE), u64::MAX)
+                };
+                let budget = if mini {
+                    pixels.min(mini::max_frame_pixels(frames))
+                } else {
+                    pixels
+                };
+                self.fit_pixels(max_edge, budget)
+            }
             Format::Plus => self.fitted(if edge == 0 { 648 } else { limit.min(2048) }),
             Format::Remix => self.fitted(limit.min(2048)),
             Format::States => self.fitted(limit.min(4096)),
             Format::Png => self.fitted(limit),
-            Format::Item => self.fitted(if edge == 0 {
-                super::Item::DEFAULT_EDGE
-            } else {
-                limit.min(super::Item::MAX_EDGE)
-            }),
             _ => self.size(),
         }
+    }
+
+    /// Report effective dimensions using the same limits as export.
+    #[must_use]
+    pub fn export_size(
+        &self,
+        rig: &Rig,
+        format: Format,
+        edge: u32,
+        include_expressions: bool,
+    ) -> [u32; 2] {
+        let count = if format.sequence() {
+            rig.take.frames() as usize
+        } else if include_expressions {
+            rig.expressions.len()
+        } else {
+            0
+        };
+        self.output_size(format, edge, count)
     }
 
     /// Encode a player file. For Mini and PNG states, the displayed pose
@@ -183,21 +260,16 @@ impl Studio {
         edge: u32,
         include_expressions: bool,
     ) -> Result<Vec<u8>, String> {
-        let size = self.output_size(
-            format,
-            edge,
-            if include_expressions {
-                rig.expressions.len()
-            } else {
-                0
-            },
-        );
+        let size = self.export_size(rig, format, edge, include_expressions);
         match format {
             Format::Inochi => inp::with_performance(self, rig),
             Format::Browser => {
                 stream::encode_with_take(self.encoded()?, &rig.expressions, &rig.take)
             }
-            Format::Item => super::Item::new(self, rig, edge).encode(self, |_| true),
+            Format::Item | Format::MiniMotion => {
+                super::Item::start(self, rig, format, edge)?.encode(self, |_| true)
+            }
+            Format::CubismMotion => cubism::motion::encode(rig),
             Format::Cubism => cubism::encode(self.encoded()?),
             Format::Png => self.png(rig.pose, size),
             Format::Plus | Format::Remix => {
@@ -260,13 +332,17 @@ impl Studio {
     #[must_use]
     pub fn mini_size(&self, edge: u32, count: usize) -> [u32; 2] {
         let count = count.clamp(1, 16) as u64;
+        self.fit_pixels(edge, 16 * 1024 * 1024 / count)
+    }
+
+    fn fit_pixels(&self, edge: u32, pixels: u64) -> [u32; 2] {
         let max = if edge == 0 { 2048 } else { edge.min(2048) };
         let mut lo = 1;
         let mut hi = max;
         while lo < hi {
             let mid = (lo + hi).div_ceil(2);
             let [w, h] = self.fitted(mid);
-            if u64::from(w) * u64::from(h) * count > 16 * 1024 * 1024 {
+            if u64::from(w) * u64::from(h) > pixels {
                 hi = mid - 1;
             } else {
                 lo = mid;

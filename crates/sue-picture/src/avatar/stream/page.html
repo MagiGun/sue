@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; form-action 'none'; img-src data:; script-src 'sha256-@@HASH@@'; style-src 'unsafe-inline'; connect-src ws://127.0.0.1:*">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; form-action 'none'; img-src data:; script-src 'sha256-@@HASH@@'; style-src 'unsafe-inline'; connect-src ws://127.0.0.1:*@@SOURCE@@">
 <meta name="referrer" content="no-referrer">
 <link rel="icon" href="data:,">
 <title>Sue | Stream avatar</title>
@@ -75,13 +75,17 @@ input[type="checkbox"]:checked::before { background: #173730; transform: transla
 .slider output { font-variant-numeric: tabular-nums; color: var(--jade); text-align: right; }
 input[type="range"] { width: 100%; margin: 0; accent-color: var(--jade); cursor: pointer; }
 #pose { margin-top: 12px; border-top: 1px solid var(--line); }
-#tracking .row { margin-top: 12px; }
-#tracking summary span { float: right; color: var(--sub); font-weight: 500; font-size: 12px; }
-#tracking[data-active] summary span { color: var(--jade); }
+#tracking .row, #vtsItem .row { margin-top: 12px; }
+#tracking summary span, #vtsItem summary span { float: right; color: var(--sub); font-weight: 500; font-size: 12px; }
+#tracking[data-active] summary span, #vtsItem[data-active] summary span { color: var(--jade); }
 #tracking label { display: inline-flex; align-items: center; gap: 7px; font-size: 13px; }
 #vtsPort { width: 83px; color: var(--ink); background: #14161f; border: 1px solid var(--line); border-radius: 7px; padding: 7px; font: inherit; }
 #vtsConnect, #vtsCenter { flex: 1; }
 #vtsMirror { margin-left: 5px; }
+#vtsItem button { flex: 1; min-height: 40px; }
+#itemTarget { display: block; margin-top: 12px; min-height: 40px; width: 100%; border: 1px solid var(--line); border-radius: 8px; background: #14161f; color: var(--ink); padding: 7px; font: inherit; text-overflow: ellipsis; }
+#itemTarget:focus-visible { outline: 2px solid var(--jade); outline-offset: 2px; }
+#itemIdentity { display: block; margin-top: 6px; overflow-wrap: anywhere; }
 #keys { line-height: 1.8; }
 footer { flex-wrap: wrap; padding: 10px 14px; border-top: 1px solid var(--line); }
 footer button { font-size: 12px; min-height: 34px; }
@@ -121,6 +125,7 @@ footer button { font-size: 12px; min-height: 34px; }
     <div class="scroll">
         <p id="problem" role="alert" hidden></p>
 @@TAKE@@
+@@VMC@@
         <section>
             <div class="row"><h2>Expression</h2><small>Keys 1 to 5</small></div>
             <div id="expressions" role="group" aria-label="Expression">
@@ -150,18 +155,32 @@ footer button { font-size: 12px; min-height: 34px; }
         </section>
         <details id="tracking">
             <summary>VTube Studio <span id="vtsState">Off</span></summary>
-            <p>Start face tracking in VTube Studio on this computer. Turn on Allow Plugin API access, check the port and connect. Approve Sue Avatar in VTube Studio.</p>
+            <p>Turn on Allow Plugin API access in VTube Studio on this computer. Check the port, connect and approve Sue Avatar. Start face tracking there if you want to follow your face.</p>
             <div class="row">
                 <label>Port <input id="vtsPort" type="number" min="1" max="65535" step="1" value="8001" autocomplete="off"></label>
                 <button id="vtsConnect" aria-pressed="false">Connect</button>
             </div>
-            <p id="vtsStatus" role="status">Off. This page reads local tracking values only after you connect.</p>
+            <p id="vtsStatus" role="status">Off. Connecting reads tracking only. Item control is separate.</p>
             <div class="row">
                 <button id="vtsCenter" disabled>Set neutral</button>
                 <label><input id="vtsMirror" type="checkbox" role="switch">Mirror</label>
             </div>
             <p>Look ahead with open eyes and relaxed lips, then set neutral. Use Mirror to reverse left and right.</p>
             <p>The link uses no camera or mic in this page. It retries twice after an interruption. Press T or hide the source to disconnect and discard the token. Revoke access in VTube Studio.</p>
+        </details>
+        <details id="vtsItem">
+            <summary>Four-frame item <span id="itemState">Off</span></summary>
+            <p>Unzip Sue's Four PNG states export. Drag the folder with the four numbered PNGs into VTube Studio. Connect above, scan the scene and choose that folder.</p>
+            <select id="itemTarget" aria-label="Four-frame item in VTube Studio" autocomplete="off" disabled>
+                <option value="">Choose an item</option>
+            </select>
+            <small id="itemIdentity" hidden></small>
+            <p>Linking pauses this item and switches its frames with your avatar's mouth and eyes. Stopping leaves the last frame paused.</p>
+            <div class="row">
+                <button id="itemScan" disabled>Scan scene</button>
+                <button id="itemLink" aria-pressed="false" disabled>Link item</button>
+            </div>
+            <p id="itemStatus" role="status">Connect to VTube Studio first.</p>
         </details>
         <details>
             <summary>Framing and pose</summary>
@@ -173,11 +192,11 @@ footer button { font-size: 12px; min-height: 34px; }
             <summary>Keyboard and capture</summary>
             <p id="keys"><kbd>H</kbd> Controls &nbsp; <kbd>Esc</kbd> Hide &nbsp; <kbd>R</kbd> Reset<br>
             <kbd>Space</kbd> Talk &nbsp; <kbd>B</kbd> Blink &nbsp; <kbd>X</kbd> Stop mic<br>
-            <kbd>T</kbd> Stop face tracking<br>
+            <kbd>T</kbd> Disconnect VTube Studio and stop item control<br>
             <kbd>1</kbd> to <kbd>5</kbd> Expression &nbsp; <kbd>Arrows</kbd> Turn</p>
             <p>Click the avatar to show or hide this panel. Drag to turn. The preview backdrop disappears when you hide the controls.</p>
             <p>In a browser source, load this local HTML file and use Interact to focus it. Keyboard controls work while the page has focus.</p>
-            <p>Saving keeps your pose, framing, motion and mic sensitivity only in this browser. The mic and tracking always start off.</p>
+            <p>Saving keeps your pose, framing, motion and mic sensitivity only in this browser. The mic, tracking and item link always start off.</p>
             <p id="engine"></p>
         </details>
     </div>

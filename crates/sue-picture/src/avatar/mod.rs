@@ -11,6 +11,8 @@ pub mod cubism;
 /// Inochi2D model with Inochi Session tracking assignments.
 pub mod inp;
 mod item;
+/// Local streaming host for OBS, browser screens and VMC receivers.
+pub mod live;
 /// veadotube mini image states.
 pub mod mini;
 /// Data shared with the supported players.

@@ -1,18 +1,24 @@
-//! An animated VTube Studio item is a folder of PNG files in alphabetical
-//! order. Keep the zip portable and bound temporary work to a single frame.
-use super::{Format, Pose, Rig, Studio};
+//! Progressive image sequences. Both the VTube Studio PNG folder and the
+//! four synchronized animations in Mini yield between individual drawings.
+use super::{Format, Pose, Rig, State, Studio, mini};
 use sue_io::zip::ZipWriter;
 
 /// Encode a transparent animated item one frame at a time. Browser builds
 /// can yield to input and repaint between frames without a worker thread.
 #[derive(Debug)]
 pub struct Item {
-    files: ZipWriter,
+    writer: Writer,
     size: [u32; 2],
     poses: Vec<Pose>,
     fps: u32,
     written: usize,
     bytes: usize,
+}
+
+#[derive(Debug)]
+enum Writer {
+    Png(ZipWriter),
+    Mini(Box<mini::Animated>),
 }
 
 impl Item {
@@ -21,12 +27,20 @@ impl Item {
     /// Largest offered size for an animated item.
     pub const MAX_EDGE: u32 = 768;
 
+    // Reserve space for headers and thumbnails. Automatic sizing does
+    // not depend on the artwork compressing well. An explicit edge lets
+    // the artist use a larger portrait when the pictures compress enough.
+    pub(super) fn automatic_pixels(frames: u32, mini: bool) -> u64 {
+        let tracks = if mini { 4 } else { 1 };
+        94 * 1024 * 1024 / (4 * tracks * u64::from(frames.max(1)))
+    }
+
     /// Snapshot the poses, keeping textures in the caller's studio.
     #[must_use]
     pub fn new(studio: &Studio, rig: &Rig, edge: u32) -> Self {
         Self {
-            files: ZipWriter::new(),
-            size: studio.output_size(Format::Item, edge, 0),
+            writer: Writer::Png(ZipWriter::new()),
+            size: studio.export_size(rig, Format::Item, edge, false),
             poses: (1..=rig.take.frames())
                 .map(|i| rig.pose_at_frame(f64::from(i)))
                 .collect(),
@@ -36,17 +50,50 @@ impl Item {
         }
     }
 
+    /// Prepare a VTube Studio item or an animated veadotube mini file.
+    ///
+    /// # Errors
+    /// The format must support progressive output and fit player limits.
+    pub fn start(studio: &Studio, rig: &Rig, format: Format, edge: u32) -> Result<Self, String> {
+        let mut item = Self::new(studio, rig, edge);
+        if format == Format::MiniMotion {
+            item.size = studio.export_size(rig, format, edge, false);
+            let writer = mini::Animated::new(
+                item.size,
+                &tr!("avatar-loop-state"),
+                item.fps,
+                rig.take.frames(),
+            )?;
+            item.writer = Writer::Mini(Box::new(writer));
+        } else if format != Format::Item {
+            return Err(tr!("avatar-export-failed"));
+        }
+        Ok(item)
+    }
+
     /// Fraction of the item already encoded.
     #[must_use]
     pub fn progress(&self) -> f32 {
-        self.written as f32 / self.poses.len() as f32
+        match &self.writer {
+            Writer::Png(_) => self.written as f32 / self.poses.len() as f32,
+            Writer::Mini(writer) => writer.progress(),
+        }
     }
 
-    /// Append a single frame, returning the folder on its final frame.
+    /// Append one drawing, returning the player file upon completion.
     ///
     /// # Errors
     /// The encoder finished, a frame failed or the item is too large.
     pub fn advance(&mut self, studio: &Studio) -> Result<Option<Vec<u8>>, String> {
+        let files = match &mut self.writer {
+            Writer::Png(files) => files,
+            Writer::Mini(writer) => {
+                return writer.advance(|frame, slot| {
+                    let pose = self.poses[frame as usize - 1];
+                    studio.render(State::ALL[slot].pose(pose), self.size)
+                });
+            }
+        };
         let pose = *self
             .poses
             .get(self.written)
@@ -59,9 +106,9 @@ impl Item {
             return Err(tr!("avatar-item-size"));
         }
         let name = format!("Sue Avatar {} fps/Frame {frame:03}.png", self.fps);
-        self.files.add(&name, &image, true);
+        files.add(&name, &image, true);
         self.written = frame;
-        Ok((frame == self.poses.len()).then(|| std::mem::take(&mut self.files).finish()))
+        Ok((frame == self.poses.len()).then(|| std::mem::take(files).finish()))
     }
 
     /// Encode all frames on a worker. Return false from the progress
@@ -88,6 +135,20 @@ mod tests {
     use super::*;
     use crate::anim::motion::Ease;
     use crate::avatar::Channel;
+
+    #[test]
+    fn automatic_size_reserves_room_for_all_four_tracks_even_for_detailed_art() {
+        for frames in [1, 24, 60, 72, 80, 120, 180, 360] {
+            for mini in [false, true] {
+                let n = Item::automatic_pixels(frames, mini);
+                let bytes = n * u64::from(frames) * 4 * if mini { 4 } else { 1 };
+                assert!(bytes + 2 * 1024 * 1024 <= 96 * 1024 * 1024);
+                if mini {
+                    assert!(n <= mini::max_frame_pixels(frames) || frames == 1);
+                }
+            }
+        }
+    }
 
     #[test]
     fn idle_and_custom_item_frames_match_png_export_in_sort_order() {

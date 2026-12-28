@@ -14,9 +14,14 @@ pub(super) fn catalog() -> Json {
         let mut format = json!({
             "extension":f.extension(),"label":f.label(),"help":f.help(),"resizable":f.raster()
         });
-        if f == Format::Item {
+        format["motion_loop"] = (f.sequence()
+            || matches!(f, Format::CubismMotion | Format::Inochi | Format::Browser))
+        .into();
+        if f.sequence() {
             format["default_edge"] = avatar::Item::DEFAULT_EDGE.into();
             format["max_edge"] = avatar::Item::MAX_EDGE.into();
+            format["automatic_size"] =
+                "Omit edge to fit the complete animation under 96 MiB.".into();
         }
         format
     });

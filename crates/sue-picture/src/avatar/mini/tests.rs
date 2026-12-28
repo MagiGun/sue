@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::{State, encode, encode_limited};
+use super::{Animated, State, animate, encode, encode_limited, max_frame_pixels};
 
 struct Cursor<'a>(&'a [u8]);
 
@@ -80,12 +80,16 @@ impl<'a> Avatar<'a> {
     }
 
     fn state(&self, id: u32, name: &str) -> ([u32; 4], [u32; 4]) {
+        self.state_with_flags(id, name, 0)
+    }
+
+    fn state_with_flags(&self, id: u32, name: &str, flags: u32) -> ([u32; 4], [u32; 4]) {
         let mut state = self.get(b"MSTA", id);
         assert_eq!(state.text(), name);
         // Four-byte flags and three blink intervals, as in the published
         // ImHex fixture. These empty effects and shortcuts take five bytes.
         assert_eq!(state.0.len(), 69);
-        assert_eq!(state.word(), 0);
+        assert_eq!(state.word(), flags);
         let icons = std::array::from_fn(|_| state.word());
         let poses = std::array::from_fn(|_| state.word());
         assert_eq!(
@@ -113,7 +117,10 @@ impl<'a> Avatar<'a> {
     }
 
     fn rgba(&self, id: u32, size: [u32; 2]) -> Vec<u8> {
-        let mut tex = self.bitmap(id, size);
+        Self::pixels(self.bitmap(id, size), size)
+    }
+
+    fn pixels(mut tex: Cursor<'_>, size: [u32; 2]) -> Vec<u8> {
         let [w, h] = size.map(|n| n as usize);
         let bottom_up = match tex.take(4) {
             b"RAW." => tex.take(4 * w * h).to_vec(),
@@ -399,4 +406,125 @@ fn validates_the_whole_set_and_counts_the_file_terminator() {
     assert_eq!(valid, encode_limited([1, 1], &all, valid.len()).unwrap());
     assert!(encode_limited([1, 1], &all, valid.len() - 1).is_err());
     assert!(encode_limited([1, 1], &all, 10).is_err());
+}
+
+// Encode frame, slot and orientation in the pixels themselves. The last
+// slot requires raw data to preserve color under a fully transparent pixel.
+fn drawing(frame: u32, slot: usize) -> Vec<u8> {
+    let mut image = [frame as u8, (frame >> 8) as u8, slot as u8, 170].repeat(8 * 4);
+    image[..4].copy_from_slice(&[250, 45, 72, if slot == 3 { 0 } else { 255 }]);
+    image
+}
+
+#[test]
+fn animated_slots_resolve_every_frame_and_stay_in_sync_across_varint_boundaries() {
+    let size = [8, 4];
+    let name = "月".repeat(48);
+    for (fps, frames) in [(1, 1), (60, 127), (24, 128), (12, 360)] {
+        let bytes = animate(size, &name, fps, frames, |f, slot| Ok(drawing(f, slot))).unwrap();
+        let file = Avatar::read(&bytes);
+        let mut list = file.one(b"MLST");
+        let (icons, poses) = file.state_with_flags(list.word(), &name, 0x2);
+        list.done();
+        let poster = sue_io::decode_png(file.one(b"THMB").0).unwrap().tile;
+        assert_eq!(poster.bytes().unwrap(), drawing(1, 0));
+        let mut images: BTreeSet<_> = icons.into_iter().chain(poses).collect();
+        assert_eq!(images.len(), 8);
+        let mut assets = file.one(b"ASFD");
+        assert_eq!(assets.take(4), b"MINI");
+        while !assets.0.is_empty() {
+            let name = assets.text();
+            let id = assets.word();
+            assert_eq!(name, format!("image{id:08x}"));
+            assert!(images.remove(&id));
+            assert_eq!(assets.count(), 0);
+        }
+        assert!(images.is_empty());
+        for (slot, (icon, pose)) in icons.into_iter().zip(poses).enumerate() {
+            assert_eq!(file.rgba(icon, size), drawing(1, slot));
+            let mut table = file.get(b"AIMG", pose);
+            assert_eq!([table.word(), table.word()], size);
+            assert_eq!(table.count(), frames as usize);
+            if frames > 1 {
+                assert_eq!(table.count(), 0);
+            }
+            for frame in 1..=frames {
+                let mut bitmap = file.get(b"ABMP", table.word());
+                assert_eq!([table.word(), table.word()], [0, 0]);
+                assert_eq!(table.seconds(), 1.0 / f64::from(fps));
+                assert_eq!([bitmap.word(), bitmap.word()], size);
+                assert_eq!(Avatar::pixels(bitmap, size), drawing(frame, slot));
+            }
+            table.done();
+        }
+        assert_eq!(file.0.len(), 17 + frames as usize * 4);
+    }
+}
+
+#[test]
+fn animation_step_renders_one_drawing_and_yields_the_batch_file_only_at_the_end() {
+    let mut writer = Animated::new([8, 4], "Wave", 30, 3).unwrap();
+    let expected = animate([8, 4], "Wave", 30, 3, |f, s| Ok(drawing(f, s))).unwrap();
+    let mut calls = 0;
+    for step in 0..12 {
+        assert_eq!(writer.progress(), step as f32 / 12.0);
+        let result = writer
+            .advance(|f, s| {
+                calls += 1;
+                assert_eq!((f, s), (step / 4 + 1, (step % 4) as usize));
+                Ok(drawing(f, s))
+            })
+            .unwrap();
+        assert_eq!(calls, step + 1);
+        assert_eq!(result.as_ref(), (step == 11).then_some(&expected));
+    }
+    assert_eq!(writer.progress(), 1.0);
+    assert!(writer.advance(|_, _| unreachable!()).is_err());
+}
+
+#[test]
+fn animation_validates_timing_and_all_four_slots_before_rendering() {
+    for (fps, frames) in [(0, 1), (61, 1), (1, 0), (1, 361), (1, u32::MAX)] {
+        assert_eq!(
+            animate([1, 1], "Idle", fps, frames, |_, _| unreachable!()).unwrap_err(),
+            tr!("avatar-take-limits")
+        );
+    }
+    for name in ["", "Turn\n", &"a".repeat(513)] {
+        assert!(Animated::new([1, 1], name, 1, 1).is_err());
+    }
+    for size in [[0, 1], [1, 2049], [u32::MAX, u32::MAX]] {
+        assert!(Animated::new(size, "Idle", 1, 1).is_err());
+    }
+    assert_eq!(max_frame_pixels(0), 0);
+    assert_eq!(max_frame_pixels(361), 0);
+    assert_eq!(max_frame_pixels(1), 2048 * 2048);
+    assert_eq!(max_frame_pixels(360), 46_603);
+    for (edge, frames) in [(2048, 4), (215, 360)] {
+        assert!(Animated::new([edge; 2], "Idle", 60, frames).is_ok());
+    }
+    for (edge, frames) in [(2048, 5), (216, 360)] {
+        assert_eq!(
+            Animated::new([edge; 2], "Idle", 60, frames).unwrap_err(),
+            tr!("avatar-mini-pixels")
+        );
+    }
+}
+
+#[test]
+fn animation_rejects_bad_pixels_and_discards_partial_work_after_an_error() {
+    for len in [0, 3, 5] {
+        assert_eq!(
+            animate([1, 1], "Idle", 30, 2, |_, _| Ok(vec![0; len])).unwrap_err(),
+            tr!("avatar-mini-pose")
+        );
+    }
+    let mut writer = Animated::new([1, 1], "Idle", 12, 1).unwrap();
+    assert!(writer.advance(|_, _| Ok(vec![0; 4])).unwrap().is_none());
+    assert_eq!(
+        writer.advance(|_, _| Err("cancel".into())).unwrap_err(),
+        "cancel"
+    );
+    assert_eq!(writer.progress(), 0.25);
+    assert!(writer.advance(|_, _| unreachable!()).is_err());
 }

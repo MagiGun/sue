@@ -69,7 +69,7 @@ function perform(dt, now) {
     for (const p of puppet.parameters) {
         aim[p.id] = settings.pose[p.id] + (Object.prototype.hasOwnProperty.call(preset, p.id) ? preset[p.id] : 0);
     }
-    const live = trackingFrame(now);
+    const live = trackingFrame(now) ?? localInput?.pose(now);
     const idle = settings.motion ? wave(time / .85) : 0;
     const drift = live ? 0 : idle;
     const look = pointer.drag || (!live && settings.follow && pointer.until > now);

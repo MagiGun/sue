@@ -14,6 +14,7 @@ license.workspace = true
 # a picture without Sue Paint. Because of sue-type, sue-wm cannot depend
 # on the engine: the shell reaches pictures through the studios' hooks.
 [dependencies]
+getrandom.workspace = true
 sha2.workspace = true
 sue-brush.workspace = true
 sue-core.workspace = true

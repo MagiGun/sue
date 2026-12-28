@@ -2707,3 +2707,7 @@ Start with File > New Avatar Drawing or import a layered picture. Place the back
 Open Animation > 2D Avatar. Try a wink, then check the parts. Drag to turn the head. In Parts, tap the portrait again to reach a drawing behind the first one. Use Warp to bend a strand out of the way or center its rotation on a new pivot. Save expressions, check speech and choose Keep Rig. Save the picture as a Sue project to keep editing.
 
 Export an Inochi puppet for Inochi Session or load the offline HTML as a local Browser Source. Press H in the player for controls. The microphone and VTube Studio link start off. Use the PSD option to make source artwork for rigging in Live2D Cubism Editor. The [avatar guide](docs/avatars.md) covers each player and PNGtuber setup.
+
+In Motion, set keys for a turn or a change of expression. Press Space to check the loop. Try Performance in Inochi Session, K in the HTML player or Animated Mini in veadotube mini. For an existing Cubism rig, take the motion and expressions from the Cubism motions archive.
+
+In Export, choose OBS and Streamlabs. Start a local source if your viewer needs a URL. Turn on Follow VMC motion first to follow VSeeFace or Warudo. Copy the address into your viewer and keep the editor open. To change the drawing in the source, stop it, start it again and copy the fresh address. Saving a plain HTML file works without a running copy of Sue.

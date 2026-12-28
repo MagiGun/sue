@@ -4,6 +4,7 @@
 //! and the 0.8.2 SDK's core/animation/animation.d.
 use super::super::{Channel, Pose, Rig, Take};
 use super::{Puppet, control_id};
+use crate::anim::motion::Ease;
 use serde_json::{Value, json, to_writer};
 use std::borrow::Cow;
 
@@ -137,7 +138,7 @@ fn timestep(fps: u32) -> f64 {
 
 #[test]
 fn sdk_reads_the_authored_frame_rate() {
-    for fps in 1..=60 {
+    for fps in 1..=120 {
         let stored = f64::from(timestep(fps) as f32);
         // Both 0.8.2 and 0.8.6 truncate this expression in player.d.
         assert_eq!((1000. / (stored * 1000.)) as u32, fps);
@@ -145,19 +146,99 @@ fn sdk_reads_the_authored_frame_rate() {
     }
 }
 
-fn motion(puppet: &Puppet, take: &Take) -> Value {
-    // The SDK loops before rendering leadOut. Put Sue frame 1 at SDK
-    // key 1, bracket exactly N frame intervals and repeat frame 1 for
-    // subframe interpolation. Leave one neutral key outside each end.
-    let end = take.frames() + 1;
-    let mut keys = Vec::with_capacity(end as usize + 2);
-    keys.push((0, Pose::default()));
-    for frame in 1..end {
-        keys.push((frame, take.sample(f64::from(frame))));
+// Both 0.8 players round the cursor before testing leadOut. Use the
+// largest even number of ticks per source frame that fits in 120 Hz.
+// No extra samples are needed for the intervening ticks. On very long
+// takes, accumulated float error can skip the 0.8.2 stop tick even at
+// a steady 30 Hz, so keep that clock at or below the display rate.
+fn grid(fps: u32, frames: u32) -> (u32, u32, u32) {
+    let stride = if frames > 80 * fps {
+        30 / fps
+    } else {
+        2 * (60 / fps)
+    };
+    let rate = fps * stride;
+    let period = frames * stride;
+    // SDK 0.8.2 needs to land on the final rounded tick to stop. Align
+    // both the first release and releases after wrapping to the 30 Hz
+    // display grid. Prefer an extra refresh over a near half-tick tie.
+    let aligned = |refresh: u32| {
+        let remainder = refresh * rate % 30;
+        refresh + u32::from(remainder > 10 && remainder < 20)
+    };
+    let tick = |refresh: u32| (refresh * rate + 15) / 30;
+    let release = aligned(((period + 2) * 30).div_ceil(rate));
+    let finish = tick(release);
+    let lead = tick(aligned(release + 1)) - finish;
+    (stride, lead, finish - period)
+}
+
+#[test]
+fn sparse_ticks_preserve_the_loop_period_and_stop_at_common_refresh_rates() {
+    for fps in [1, 12, 16, 18, 24, 30, 60] {
+        for frames in [3, 72, 360] {
+            let (stride, start, tail) = grid(fps, frames);
+            let end = start + frames * stride;
+            let step = timestep(fps * stride) as f32;
+            for hz in [30, 60, 90, 120, 144] {
+                let delta = 1. / hz as f32;
+                for origin in [0, start] {
+                    let mut cursor = origin as f32 * step;
+                    let mut elapsed = 0;
+                    while (cursor / step).round() < end as f32 {
+                        cursor += delta;
+                        elapsed += 1;
+                    }
+                    if frames == 72 && origin == start {
+                        let duration = frames as f32 / fps as f32;
+                        assert!((elapsed as f32 * delta - duration).abs() <= delta + 0.00001);
+                    }
+                    while (cursor / step).round() < (end + tail) as f32 {
+                        cursor += delta;
+                    }
+                    assert_eq!(
+                        (cursor / step).round() as u32,
+                        end + tail,
+                        "{frames} at {fps}/{hz}"
+                    );
+                }
+            }
+        }
     }
-    keys.push((end, keys[1].1));
-    keys.push((end + 1, Pose::default()));
-    animation(puppet, timestep(take.fps()), 1, end, &keys, true)
+}
+
+fn motion(puppet: &Puppet, take: &Take) -> Value {
+    let (stride, start, tail) = grid(take.fps(), take.frames());
+    let end = start + take.frames() * stride;
+    let mut keys = Vec::with_capacity(take.frames() as usize + 4);
+    keys.push((0, Pose::default()));
+    let mut outgoing = take.keyframes().last().map(|key| key.2);
+    for index in 0..=take.frames() {
+        let frame = 1 + index % take.frames();
+        let tick = start + index * stride;
+        if let Some((_, ease)) = take.key(frame) {
+            // SDK Stepped returns the preceding value even on the exact
+            // key. Hold through the last tick of each outgoing Hold
+            // interval instead, including a cut across the loop seam.
+            if index > 0 && outgoing == Some(Ease::Hold) {
+                keys.push((tick - 1, keys.last().unwrap().1));
+            }
+            outgoing = Some(ease);
+        }
+        keys.push((tick, take.sample(f64::from(frame))));
+    }
+    // Leave a neutral plateau in case the last playback update rounds
+    // up from a fractional position just short of the final key.
+    keys.push((end + tail - 1, Pose::default()));
+    keys.push((end + tail, Pose::default()));
+    animation(
+        puppet,
+        timestep(take.fps() * stride),
+        start,
+        end,
+        &keys,
+        true,
+    )
 }
 
 fn hold(puppet: &Puppet, pose: Pose) -> Value {

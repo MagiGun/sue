@@ -4,6 +4,9 @@
 //! can move vertices in Sue, but must never reshape the source drawing.
 //! <https://docs.live2d.com/en/cubism-editor-manual/precautions-for-psd-data/>
 
+/// Timing and expression data for existing models with standard controls.
+pub mod motion;
+
 use super::model::{Part, Puppet};
 use std::collections::BTreeSet;
 use sue_io::psd::{self, PSD_MAX_SIDE, PixelBudget, Psd, PsdLayer};

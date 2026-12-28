@@ -1,6 +1,7 @@
 //! A portable browser source. Only the runtime itself is executable.
 //! Artwork and parameters live in a separate inert JSON block. The optional
-//! VTube Studio input uses its public API on loopback after a user click.
+//! VTube Studio connection uses its loopback API after a user click.
+//! Driving one loaded animation folder requires a separate selection and click.
 
 use std::collections::HashSet;
 use std::io::{self, Write};
@@ -30,8 +31,11 @@ const CODE: &str = concat!(
     "\n",
     include_str!("stream/tracking.js"),
     "\n",
+    include_str!("stream/item.js"),
+    "\n",
     include_str!("stream/controls.js"),
     "\n@@TAKE@@\n",
+    "\n@@VMC@@\n",
     include_str!("stream/player.js"),
     "\n})();"
 );
@@ -71,6 +75,15 @@ pub fn encode_with_take(
     expressions: &[(String, super::Pose)],
     take: &super::Take,
 ) -> Result<Vec<u8>, String> {
+    hosted(puppet, expressions, take, false)
+}
+
+pub(super) fn hosted(
+    puppet: &Puppet,
+    expressions: &[(String, super::Pose)],
+    take: &super::Take,
+    vmc: bool,
+) -> Result<Vec<u8>, String> {
     validate(puppet)?;
     let mut names = HashSet::new();
     if expressions.len() > super::MAX_EXPRESSIONS
@@ -80,7 +93,7 @@ pub fn encode_with_take(
     {
         return Err(tr!("avatar-stream-expressions"));
     }
-    build(puppet, expressions, take).map_err(|_| tr!("avatar-stream-limit"))
+    build(puppet, expressions, take, vmc).map_err(|_| tr!("avatar-stream-limit"))
 }
 
 fn validate(puppet: &Puppet) -> Result<(), String> {
@@ -163,6 +176,7 @@ fn build(
     puppet: &Puppet,
     expressions: &[(String, super::Pose)],
     take: &super::Take,
+    vmc: bool,
 ) -> io::Result<Vec<u8>> {
     let (controls, playback) = if take.is_empty() {
         ("", "")
@@ -173,7 +187,19 @@ fn build(
         )
     };
     // HTML parsing normalizes CRLF, including on Windows checkouts.
-    let code = CODE.replace("@@TAKE@@", playback).replace("\r\n", "\n");
+    let (bridge, panel, source) = if vmc {
+        (
+            include_str!("stream/vmc.js"),
+            include_str!("stream/vmc.html"),
+            " 'self'",
+        )
+    } else {
+        ("const localInput = null;", "", "")
+    };
+    let code = CODE
+        .replace("@@TAKE@@", playback)
+        .replace("@@VMC@@", bridge)
+        .replace("\r\n", "\n");
     let hash = base64(&Sha256::digest(code.as_bytes()));
     let (head, rest) = PAGE.split_once("@@PUPPET@@").expect("puppet slot");
     let (middle, tail) = rest.split_once("@@PLAYER@@").expect("runtime slot");
@@ -181,6 +207,8 @@ fn build(
     page.write_all(
         head.replace("@@HASH@@", &hash)
             .replace("@@TAKE@@", controls)
+            .replace("@@VMC@@", panel)
+            .replace("@@SOURCE@@", source)
             .as_bytes(),
     )?;
     page.write_all(br#"{"name":"#)?;

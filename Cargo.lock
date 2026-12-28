@@ -3840,6 +3840,7 @@ dependencies = [
 name = "sue-picture"
 version = "0.0.83"
 dependencies = [
+ "getrandom 0.4.3",
  "miniz_oxide 0.8.9",
  "serde_json",
  "sha2",

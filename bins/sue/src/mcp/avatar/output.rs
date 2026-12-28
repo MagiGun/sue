@@ -1,7 +1,7 @@
 //! Numerical probes use the native full-resolution renderer, independently
 //! of the optional downsampled PNG returned alongside them.
 use super::*;
-use std::{io::Write, path::Path};
+use std::io::Write;
 
 fn samples(a: &Json, [w, h]: [u32; 2]) -> Result<Vec<[u32; 2]>, String> {
     let Some(points) = a.get("samples") else {
@@ -97,16 +97,9 @@ pub(super) fn publish(session: &mut Session, a: &Json, cache: &mut Option<Studio
             .as_str()
             .ok_or("Choose a new workspace filename with its extension.")?,
     )?;
-    // Test the compound suffix first. A plain zip is four PNGtuber states.
-    let format = if name.to_ascii_lowercase().ends_with(".item.zip") {
-        Format::Item
-    } else {
-        Path::new(name)
-            .extension()
-            .and_then(|e| e.to_str())
-            .and_then(Format::named)
-            .ok_or("Choose .inp, .html, .psd, .veado, .save, .pngRemix, .item.zip, .zip or .png.")?
-    };
+    let format = Format::for_filename(name).ok_or(
+        "Choose a file extension from sue_avatar list, including .item.zip, .motion.veado or .cubism.zip."
+    )?;
     if a.get("frame").is_some() && format != Format::Png {
         return Err("A single frame can only be exported as .png.".into());
     }
@@ -130,10 +123,10 @@ pub(super) fn publish(session: &mut Session, a: &Json, cache: &mut Option<Studio
     let (bytes, mut reply) = session.context(|cx| -> Result<_, String> {
         let arena = cx.arena();
         let mut model = Draft::open(arena, page, a)?;
-        let keyed_item = format == Format::Item && !model.rig.take.is_empty();
+        let keyed_item = format.sequence() && !model.rig.take.is_empty();
         if keyed_item && take::overrides(a) {
             return Err(
-                "This .item.zip uses saved take keys. Omit pose overrides or edit the keys first."
+                "This animation uses saved take keys. Omit pose overrides or edit the keys first."
                     .into(),
             );
         }
@@ -142,7 +135,7 @@ pub(super) fn publish(session: &mut Session, a: &Json, cache: &mut Option<Studio
         let mut studio = model.capture(arena, cache.take())?;
         let rig = &model.rig;
         let extras = if include { rig.expressions.len() } else { 0 };
-        let size = studio.output_size(format, edge, extras);
+        let size = studio.export_size(rig, format, edge, include);
         let mut reply = json!({
             "action":"export","picture":page.to_string(),"saved":model.saved,
             "format":format.extension(),"size":size,"mesh_count":studio.parts().len(),
@@ -155,15 +148,15 @@ pub(super) fn publish(session: &mut Session, a: &Json, cache: &mut Option<Studio
         if let Some(frame) = a.get("frame") {
             reply["frame"] = frame.clone();
         }
-        if format == Format::Item {
+        if format.sequence() || format == Format::CubismMotion {
             reply["fps"] = rig.take.fps().into();
             reply["frame_count"] = rig.take.frames().into();
-            reply["source"] = if keyed_item { "take" } else { "idle" }.into();
+            reply["source"] = if rig.take.is_empty() { "idle" } else { "take" }.into();
         }
-        if format == Format::Browser || include {
+        if matches!(format, Format::Browser | Format::CubismMotion) || include {
             reply["expressions"] = report::names(rig);
         }
-        if format == Format::Mini {
+        if matches!(format, Format::Mini | Format::MiniMotion) {
             reply["state_count"] = (extras + 1).into();
         }
         if format == Format::States {

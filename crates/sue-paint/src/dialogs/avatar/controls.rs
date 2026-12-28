@@ -29,7 +29,9 @@ pub(super) fn choice(
     labels: &[String],
 ) -> bool {
     ui::input::dropdown_wheel_on_focus(ui, |ui| {
+        let current = labels.get(*selected).map_or("", String::as_str);
         ui::dropdown(id, selected, labels)
+            .label(current)
             .width(ui.available_width())
             .enabled(labels.len() > 1)
             .show(ui, theme)
@@ -357,7 +359,9 @@ impl Review {
                 }
             });
         }
-        ui::text_field("avatar-expression", &mut self.preset_name).show(ui, theme);
+        ui::text_field("avatar-expression", &mut self.preset_name)
+            .label(&tr!("avatar-expression-name"))
+            .show(ui, theme);
         let name = self.preset_name.trim();
         let available = !name.is_empty()
             && name.chars().count() <= 80

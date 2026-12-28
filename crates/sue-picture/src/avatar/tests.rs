@@ -396,3 +396,46 @@ fn invalid_data_is_not_erased_and_invalid_clip_cannot_escape_the_page() {
     assert!(Rig::load(&a, p).is_err());
     assert!(rig.edit(&a, p).is_err());
 }
+
+#[test]
+fn compound_player_suffixes_are_unambiguous_and_animation_uses_one_pose_per_frame() {
+    use crate::anim::motion::Ease;
+    for kind in Format::ALL {
+        let filename = format!("Mira.{}", kind.extension().to_uppercase());
+        assert_eq!(Format::for_filename(&filename), Some(kind));
+        assert_eq!(Format::named(kind.extension()), Some(kind));
+    }
+    for name in ["Loop", "No.ext", "itemzip", "rootveado"] {
+        assert_eq!(Format::for_filename(name), None);
+    }
+    let (a, p, _) = portrait();
+    let mut rig = Rig::load(&a, p).unwrap();
+    let mut studio = Studio::capture(&a, p, &rig).unwrap();
+    let smile = Pose::default().with(Channel::Smile, 1.);
+    rig.take.configure(15, 9).unwrap();
+    rig.take.put(1, Pose::default(), Ease::Smooth).unwrap();
+    rig.take.put(6, smile, Ease::Smooth).unwrap();
+    let mut stream = Item::start(&studio, &rig, Format::MiniMotion, 0).unwrap();
+    assert_eq!(stream.progress(), 0.);
+    let output = studio.export(&rig, Format::MiniMotion, 0, false).unwrap();
+    for i in 1..36 {
+        assert!(stream.advance(&studio).unwrap().is_none());
+        assert!((stream.progress() - i as f32 / 36.).abs() < 1e-6);
+    }
+    assert_eq!(stream.advance(&studio).unwrap().unwrap(), output);
+    assert_eq!(stream.progress(), 1.);
+    assert!(stream.advance(&studio).is_err());
+    let sidecars =
+        sue_io::zip::read_zip(&studio.export(&rig, Format::CubismMotion, 0, false).unwrap())
+            .unwrap();
+    assert!(
+        sidecars
+            .iter()
+            .any(|(name, _)| name.ends_with(".motion3.json"))
+    );
+    assert!(
+        sidecars
+            .iter()
+            .any(|(name, _)| name.ends_with(".exp3.json"))
+    );
+}
