@@ -16,11 +16,23 @@ the preview sits above the tools. Scroll the tool area separately.
    each side. Left and right are the sides you see on the canvas. Hide
    each closed lid in the ordinary drawing. In **Parts**, clip the iris to
    the matching eye white. **Clip irises to eyes** can match both sides
-   when their painted areas overlap. Use **Look** to check both extremes.
+   using their painted overlap, so an empty outline can sit above the
+   eye white. Review the suggested masks. Very little overlap, dark rims
+   and translucent artwork may need a manual choice. Use **Look** to
+   check both extremes.
 3. Draw the resting mouth, open mouth and smile in the same place. Hide
    the open and smiling drawings. Sue can use them when speaking and
    smiling. Only draw the parts you need. Empty layers are skipped.
-4. Hide or exclude guides and stray background layers. Save the layered
+   For separate teeth, tongue, glints and ink, group the layers by
+   expression. Name the folders **Mouth open** and **Mouth smile**.
+   Check that the pieces of each expression share the same mouth role.
+   The default deformation uses the full width and height of that
+   expression. Try 25% speech as well as an open mouth. If a part drifts,
+   check its strength, explicit pivot and Warp edits.
+4. Keep alternate drawings hidden in the ordinary portrait. Name reference
+   and sketch folders **Reference** or **Sketch** to exclude their contents
+   on initial setup. Marking a parent folder as draft also excludes it.
+   Hide or exclude guides and stray background layers. Save the layered
    drawing as a `.sue` file. A single flattened PNG has no separate eyes,
    mouth or hair. Cut those parts out and paint the missing areas first.
 

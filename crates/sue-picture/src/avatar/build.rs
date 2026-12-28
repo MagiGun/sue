@@ -14,6 +14,8 @@ use sue_model::{
     picture::{self, LayerStyle},
 };
 
+mod eyes;
+
 const MAX_PIXELS: u64 = 16 * 1024 * 1024;
 pub(super) const MAX_CROPS: u64 = 32 * 1024 * 1024;
 
@@ -25,6 +27,9 @@ pub struct PartInfo {
     pub bounds: [u32; 4],
     /// Pivot after applying any manual override.
     pub pivot: [f32; 2],
+    // Speech scales painted sublayers around a shared articulation point.
+    // Manual transformations still use the artist's own pivot above.
+    pub(super) articulation: [f32; 2],
     /// Layer or folder blend mode cannot be represented by all players.
     pub normal_only: bool,
 }
@@ -181,6 +186,7 @@ impl Studio {
                 layer,
                 bounds,
                 pivot: [0.; 2],
+                articulation: [0.; 2],
                 normal_only,
             });
             puppet.parts.push(Part {
@@ -214,7 +220,7 @@ impl Studio {
         let face = motion::Face::new(self.size(), head, &self.info, setups);
         self.head = face.head;
         for ((info, part), setup) in self.info.iter_mut().zip(&mut self.puppet.parts).zip(setups) {
-            info.pivot = face.bind(setup, info.bounds, part);
+            face.bind(setup, info, part);
         }
     }
     /// Rebuild the meshes after an editable parameter target, role, pivot or
@@ -291,40 +297,6 @@ impl Studio {
     #[must_use]
     pub fn parts(&self) -> &[PartInfo] {
         &self.info
-    }
-    /// Suggest iris masks for matching painted eyes. A candidate must
-    /// overlap, lie behind the iris and accept clipping without nesting.
-    /// Existing assignments, even unusual ones, belong to the artist.
-    #[must_use]
-    pub fn eye_clips(&self, rig: &Rig) -> Vec<(EntityId, EntityId)> {
-        use super::Role;
-        let mut suggestions = Vec::new();
-        for (i, item) in self.info.iter().enumerate() {
-            let Some(iris) = rig.part(item.layer) else {
-                continue;
-            };
-            let needed = match iris.role {
-                Role::IrisL => Role::EyeL,
-                Role::IrisR => Role::EyeR,
-                _ => continue,
-            };
-            if iris.clip.is_some() || self.puppet.parts.iter().any(|p| p.clip_to == Some(i)) {
-                continue;
-            }
-            let [l, t, r, b] = item.bounds;
-            let center = [(l + r) / 2, (t + b) / 2];
-            if let Some(base) = self.info[..i].iter().rev().find(|candidate| {
-                let [left, top, right, bottom] = candidate.bounds;
-                (left..right).contains(&center[0])
-                    && (top..bottom).contains(&center[1])
-                    && rig
-                        .part(candidate.layer)
-                        .is_some_and(|p| p.role == needed && p.clip.is_none())
-            }) {
-                suggestions.push((item.layer, base.layer));
-            }
-        }
-        suggestions
     }
     /// The head rectangle as [left, top, right, bottom] in pixels.
     #[must_use]

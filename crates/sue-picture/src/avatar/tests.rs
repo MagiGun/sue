@@ -1,5 +1,6 @@
 //! A small layered portrait exercises Sue's own document, history, layer
 //! visibility, player bindings and the four PNGtuber states together.
+pub(super) mod artwork;
 use super::*;
 use crate::doc;
 use sue_core::{

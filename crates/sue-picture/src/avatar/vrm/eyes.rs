@@ -37,7 +37,7 @@ impl Ink<'_> {
 
 pub(super) struct Lid<'a> {
     pub(super) clip: Clip,
-    iris: usize,
+    irises: Vec<usize>,
     eye: usize,
     lash: Option<usize>,
     closed: Option<usize>,
@@ -65,16 +65,35 @@ impl<'a> Lid<'a> {
                     .is_some_and(|p| p.role == role)
             })
         };
-        let (Some(face), Some(eye), Some(iris)) = (index(Face), index(eye), index(iris)) else {
+        let Some(face) = index(Face) else {
             return Ok(None);
         };
+        // Follow the binding the artist actually chose. A lower outline
+        // can share the white's role, and highlights can follow the iris.
+        let mut paired = page.tiles.iter().filter_map(|tile| {
+            let i = tile.part;
+            if rig.part(studio.parts()[i].layer)?.role != iris {
+                return None;
+            }
+            let base = studio.mesh(i)?.clip_to?;
+            (rig.part(studio.parts()[base].layer)?.role == eye).then_some((base, i))
+        });
+        let Some((eye, first)) = paired.next() else {
+            return Ok(None);
+        };
+        let mut irises = vec![first];
+        for (base, i) in paired {
+            if base != eye {
+                return Ok(None);
+            }
+            irises.push(i);
+        }
+        let iris = irises.last().copied().ok_or_else(too_large)?;
         let lash = index(lash).map(|t| t.part);
         let closed = index(closed).map(|t| t.part);
-        let (eye, iris) = (eye.part, iris.part);
-        if !(face.part < eye && eye < iris)
+        if !(face.part < eye && eye < first)
             || lash.is_some_and(|n| n <= iris)
             || closed.is_some_and(|n| n <= iris)
-            || studio.mesh(iris).ok_or_else(too_large)?.clip_to != Some(eye)
             || studio.mesh(face.part).ok_or_else(too_large)?.opacity < 0.999
         {
             return Ok(None);
@@ -145,7 +164,7 @@ impl<'a> Lid<'a> {
         }
         Ok(Some(Self {
             clip,
-            iris,
+            irises,
             eye,
             lash,
             closed,
@@ -156,11 +175,11 @@ impl<'a> Lid<'a> {
     }
 
     pub(super) fn after(&self, i: usize) -> bool {
-        self.iris == i
+        self.irises.last() == Some(&i)
     }
 
     pub(super) fn target(&self, i: usize, v: &mut [[f32; 2]]) -> bool {
-        if self.eye == i || self.iris == i {
+        if self.eye == i || self.irises.contains(&i) {
             return true;
         }
         if self.lash == Some(i) {

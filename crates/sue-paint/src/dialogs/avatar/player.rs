@@ -291,17 +291,7 @@ impl Review {
             if studio.vrm_reduced() {
                 note(ui, &tr!("avatar-vrm-sheet"), theme);
             }
-            let has = |role| {
-                studio
-                    .parts()
-                    .iter()
-                    .any(|p| self.rig.part(p.layer).is_some_and(|b| b.role == role))
-            };
-            if ![Role::EyeL, Role::EyeR, Role::IrisL, Role::IrisR]
-                .into_iter()
-                .all(has)
-                || !studio.eye_clips(&self.rig).is_empty()
-            {
+            if !studio.paired_eyes(&self.rig) {
                 note(ui, &tr!("avatar-vrm-eyes"), theme);
             }
         }

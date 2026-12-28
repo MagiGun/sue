@@ -55,7 +55,7 @@ impl Space {
                 .iter()
                 .zip(&roles)
                 .find(|(_, r)| **r == Role::MouthClosed)
-                .map(|(p, _)| p.pivot[1]),
+                .map(|(p, _)| p.articulation[1]),
         })
     }
     // A shallow curved surface gives the nose, cheeks and ears different
@@ -114,7 +114,7 @@ impl Space {
             let role = rig.part(info.layer).ok_or_else(too_large)?.role;
             let mesh = studio.mesh(i).ok_or_else(too_large)?;
             let mut rest = studio.posed(i, Pose::default()).ok_or_else(too_large)?.0;
-            let pivot = info.pivot;
+            let pivot = info.articulation;
             let start = output.vertices.len();
             let first = start as u32;
             self.rest(role, pivot, &mut rest);

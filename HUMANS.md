@@ -2721,6 +2721,13 @@ Open Animation > 2D Avatar. Try a wink, then check the parts. Drag to turn the h
 
 Export an Inochi puppet for Inochi Session or load the offline HTML as a local Browser Source. Press H in the player for controls. The microphone and VTube Studio link start off. Use the PSD option to make source artwork for rigging in Live2D Cubism Editor. The [avatar guide](docs/avatars.md) covers each player and PNGtuber setup.
 
+For layered expressions, put the teeth, tongue and lip ink of the open
+drawing in a folder called Mouth open. Use Mouth smile for the smiling
+version. Hide those two folders in the still portrait. Sue makes the pieces
+of each drawing speak together. The original mouth can stay visible.
+Draft layers and artwork in a Sketch or Reference folder are skipped
+when suggesting the rig.
+
 In Motion, set keys for a turn or a change of expression. Press Space to check the loop. Try Performance in Inochi Session, K in the HTML player or Animated Mini in veadotube mini. For an existing Cubism rig, take the motion and expressions from the Cubism motions archive.
 
 When exporting to Inochi Session, leave Include live expressions on. In Animations, choose a Live clip to smile or wink while you keep speaking and looking around. Use Shift + Stop to return to tracking immediately. Lower the texture size for a smaller puppet on a second computer.

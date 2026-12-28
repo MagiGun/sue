@@ -137,15 +137,29 @@ impl Face {
             _ => rect.center(),
         }
     }
-    pub(super) fn bind(&self, b: &Setup, bounds: [u32; 4], part: &mut Part) -> Point {
-        let rect = Box2(bounds.map(|v| v as f32));
-        let pivot = self.pivot(b, rect);
+    pub(super) fn bind(&self, b: &Setup, info: &mut PartInfo, part: &mut Part) {
+        let rect = Box2(info.bounds.map(|v| v as f32));
+        info.pivot = self.pivot(b, rect);
         grid(b, rect, part);
+        // Mouth ink, teeth and tongue are often separate tiny drawings.
+        // Keep their local mesh and manual Warp pivot, but articulate
+        // the entire state about the same lip line and horizontal axis.
+        let mouth = matches!(
+            b.role,
+            Role::MouthClosed | Role::MouthOpen | Role::MouthSmile
+        );
+        let rect = if mouth { self.groups[&b.role] } else { rect };
+        info.articulation = if mouth && b.pivot.is_none() {
+            rect.center()
+        } else {
+            info.pivot
+        };
         part.bindings.clear();
         let target = Target {
             setup: b,
             mask: part.clip_to.and_then(|i| self.roles.get(i)).copied(),
-            pivot,
+            pivot: info.articulation,
+            manual_pivot: info.pivot,
             rect,
             face: self,
         };
@@ -203,7 +217,6 @@ impl Face {
                 part.bindings.push(Binding { parameter, forms });
             }
         }
-        pivot
     }
 }
 
@@ -211,6 +224,7 @@ struct Target<'a> {
     setup: &'a Setup,
     mask: Option<Role>,
     pivot: Point,
+    manual_pivot: Point,
     rect: Box2,
     face: &'a Face,
 }
@@ -225,10 +239,10 @@ fn rotate([x, y]: Point, [cx, cy]: Point, degrees: f32) -> Point {
 impl Target<'_> {
     fn manual(&self, f: &Keyform, [x, y]: Point) -> Point {
         let [w, h] = self.face.size;
-        let [cx, cy] = self.pivot;
+        let [cx, cy] = self.manual_pivot;
         let u = (x - cx) * (f.scale[0] - 1.);
         let v = (y - cy) * (f.scale[1] - 1.);
-        let [dx, dy] = rotate([x + u, y + v], self.pivot, f.angle);
+        let [dx, dy] = rotate([x + u, y + v], self.manual_pivot, f.angle);
         let mut offset = [u + dx + w * f.shift[0], v + dy + h * f.shift[1]];
         for pin in &f.pins {
             let radius = pin.radius * w.min(h);

@@ -5468,6 +5468,12 @@ The picture property `paint.avatar.rig` is a versioned list of layer IDs, roles,
 
 The illustrated VRM writer builds one ordered transparent primitive from a single packed atlas. The 21-joint VRM 0.x skeleton drives a curved bust. Eye masks become moving surface strips, and facial blend shapes keep the player's left and right conventions. Verify with the 3D importer and a separate runtime. Check diagonal gaze during a partial blink, smile over lip sync and the position of the neck when the head turns.
 
+A speech role uses the union of its painted crops when generating mouth
+motion. The pressed lip line and the origin for VRM vowels are shared
+within one state. Individual pivots remain available for manual keyforms.
+Automatic iris masks score overlapping alpha in picture coordinates. The
+VRM eyelid follows the bound eye through the last clipped iris highlight.
+
 Inochi export keeps the UVs and mesh scale when it filters individual crops to a texture limit. The Session controls and animation keys share one iterator. Idle and full performances force every lane so stale input cannot hold a smile after a disconnect. Optional live clips use additive brow, smile and blink lanes, leaving the mouth and head to tracking. Export options do not change the stored rig.
 
 The Inochi writer uses the 0.8 INP layout. Scalar axes have normalized stops and UUID-linked offsets. Its PNGs are premultiplied for the reference runtime. The browser player uses straight-alpha source art and a self-contained renderer with optional voice and local tracking. Test all three renderers against the same poses, including a combined blink and mouth change. Check the tracking and event extensions separately from the SDK. A model can render even when a player discards its controls.

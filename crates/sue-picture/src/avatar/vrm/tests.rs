@@ -3,6 +3,56 @@ use super::*;
 use crate::{avatar::tests::portrait, figure::Body, model3d};
 use expressions::Clip;
 
+#[test]
+fn clip_source_and_last_highlight_control_the_same_lid() {
+    let (a, page, ids) = crate::avatar::tests::artwork::painted_eye();
+    let mut rig = Rig::suggest(&a, page);
+    for i in [4, 5] {
+        rig.part_mut(ids[i]).unwrap().clip = Some(ids[2]);
+    }
+    let s = Studio::capture(&a, page, &rig).unwrap();
+    let atlas = atlas::layout(&s).unwrap();
+    let lid = eyes::Lid::plan(&s, &rig, &atlas, true).unwrap().unwrap();
+    assert!(!lid.after(4));
+    assert!(lid.after(5));
+    for (index, paired) in [(1, false), (2, true), (3, false), (4, true), (5, true)] {
+        assert_eq!(lid.target(index, &mut []), paired);
+    }
+}
+
+#[test]
+fn every_vowel_scales_the_teeth_and_tongue_around_the_whole_drawing() {
+    let (a, page, _) = crate::avatar::tests::artwork::mouth();
+    let rig = Rig::suggest(&a, page);
+    let s = Studio::capture(&a, page, &rig).unwrap();
+    let atlas = atlas::layout(&s).unwrap();
+    let space = Space::new(&s, &rig).unwrap();
+    let joints = Springs::new(&s, &rig, &space, &mut bones::nodes(), false).unwrap();
+    let sheet = space.draw(&s, &rig, atlas, &joints).unwrap();
+    for vowel in [Clip::A, Clip::I, Clip::U, Clip::E, Clip::O] {
+        let [sx, sy] = vowel.vowel().unwrap();
+        for i in [2, 3, 4] {
+            let start = (0..i)
+                .map(|n| s.mesh(n).unwrap().vertices.len())
+                .sum::<usize>();
+            for (j, [x, y]) in s.posed(i, vowel.pose()).unwrap().0.into_iter().enumerate() {
+                let expected = space.point(
+                    [24. + (x - 24.) * sx, 32. + (y - 32.) * sy],
+                    Role::MouthOpen,
+                );
+                for (axis, target) in expected.into_iter().enumerate() {
+                    let actual =
+                        sheet.vertices[start + j][axis] + sheet.shapes[&vowel][start + j][axis];
+                    assert!(
+                        (target - actual).abs() < 0.00001,
+                        "{vowel:?} part {i} vertex {j}"
+                    );
+                }
+            }
+        }
+    }
+}
+
 fn sample() -> (Studio, Rig) {
     let (a, page, _) = portrait();
     let mut rig = Rig::load(&a, page).unwrap();

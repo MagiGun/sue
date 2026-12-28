@@ -168,11 +168,19 @@ impl Rig {
             let mut name = info.name.clone();
             let mut matched = Role::suggest(&name);
             let mut visible = info.style.visible;
-            let mut cel = false;
+            let mut excluded = info.style.draft || matched == Some(Role::Ignore);
+            let mut mouth_state = None;
             for &folder in &folders {
                 if let Ok(entity) = arena.get_by_id(folder) {
-                    visible &= sue_model::picture::LayerStyle::of(entity).visible;
-                    cel |= crate::anim::is_animation_folder(arena, folder);
+                    let style = sue_model::picture::LayerStyle::of(entity);
+                    visible &= style.visible;
+                    let group = Role::suggest(entity.name());
+                    excluded |= style.draft
+                        || group == Some(Role::Ignore)
+                        || crate::anim::is_animation_folder(arena, folder);
+                    if let Some(state @ (Role::MouthOpen | Role::MouthSmile)) = group {
+                        mouth_state.get_or_insert(state);
+                    }
                     if matched.is_none() {
                         name.push(' ');
                         name.push_str(entity.name());
@@ -180,11 +188,21 @@ impl Rig {
                     }
                 }
             }
+            // "Lips" and "Teeth" in an expression folder belong to
+            // that drawing. A nearby named state beats a generic leaf.
+            if let Some(state) = mouth_state
+                && matches!(
+                    matched,
+                    None | Some(Role::MouthClosed | Role::MouthOpen | Role::MouthSmile)
+                )
+            {
+                matched = Some(state);
+            }
             let alternate = matches!(
                 matched,
                 Some(Role::BlinkL | Role::BlinkR | Role::MouthOpen | Role::MouthSmile)
             );
-            let role = if cel || info.style.draft || (!visible && !alternate) {
+            let role = if excluded || (!visible && !alternate) {
                 Role::Ignore
             } else {
                 matched.unwrap_or(Role::Static)
