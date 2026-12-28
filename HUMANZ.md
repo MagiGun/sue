@@ -5446,6 +5446,27 @@ rewriting the cel. Auto Paint Frames uses local motion to distinguish
 moving neighbors and requires more support for a distant match after
 a disappearance.
 
+### Actor timing and movement samples
+
+Track properties `anim.track.cadence.drawings` and
+`anim.track.cadence.motion` are independent integer lists. Version 1
+stores sorted nonoverlapping records (start, exclusive end, local fps,
+anchor) in zero-based project frames. Preserve the anchor across trims
+and move it with a surviving suffix during ripple edits. A partial first
+hold never reaches across the cut. Sample against the rational project
+rate using integer arithmetic, including 24 on 60 and 12 on 60000/1001.
+
+The drawing grid is an authoring aid. Only an explicit respace request
+moves assignments. Validation includes incoming holds, blanks, planned
+names, locks and the available range before a single sequence edit.
+Motion is sampled when building the frame view for the relevant take.
+An animation folder supplies the movement time of its drawings. Camera,
+opacity and effects use the master time. A live transform edit uses the
+displayed tick, while the graph and explicit motion batches retain raw
+project times. A graph belongs to the layer and can be shared by takes.
+Verify both the displayed sample and the untouched keys after undo,
+save and reopen. The [local MCP guide](docs/local-mcp.md) includes a shot.
+
 ### Character animation and timed color
 
 The pose solver samples sibling layers in parent space. Standalone layers and folders retain their own drawings. The form previews an isolated draft and the regular compositor evaluates it for playback and export. Time is shared between color keys and held cels. Both the frame cache and the Auto Paint Frames preview account for sampled colors. Palette history validates the set of links at transaction time, including hidden layers in closed pictures and other timelines. Timeline effects are ordered curves with bounded radii and padded render regions. Newly added layer paint and effect parameters must participate in frame equality and display when scrubbing, rendering and exporting.

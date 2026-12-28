@@ -2,10 +2,12 @@
 //! same rectangles place the row's controls, text and pointer targets.
 
 use egui::{Align2, Color32, FontId, Painter, Rect, Vec2, pos2, vec2};
+use sue_model::Track;
 use sue_wm::Theme;
-use sue_wm::ui::{Density, TextRole};
+use sue_wm::ui::{Density, Space, TextRole};
 
 use super::{Kind, Row, icon};
+use crate::anim::cadence::{self, Lane};
 
 pub(super) fn width(available: f32, density: Density, touch: bool) -> f32 {
     let usual = density.row() * 7.0;
@@ -19,11 +21,82 @@ pub(super) fn width(available: f32, density: Density, touch: bool) -> f32 {
     usual.min(wanted).min((room / 2.0).floor())
 }
 
+/// A row can have timing elsewhere and still run at the shot rate here.
+#[derive(Clone, Copy)]
+pub(super) struct Timing {
+    drawings: Option<u32>,
+    motion: Option<u32>,
+}
+
+impl Timing {
+    pub fn at(track: &Track, frame: u32) -> Self {
+        Self {
+            drawings: cadence::fps(track, Lane::Drawings, frame),
+            motion: cadence::fps(track, Lane::Motion, frame),
+        }
+    }
+
+    pub fn help(self) -> Option<String> {
+        let drawings = self
+            .drawings
+            .map(|fps| tr!("actor-timing-drawing-ticks", fps = fps));
+        let motion = self
+            .motion
+            .map(|fps| tr!("actor-timing-motion-ticks", fps = fps));
+        match (drawings, motion) {
+            (Some(d), Some(m)) => Some(format!("{d}\n{m}")),
+            (d, m) => d.or(m),
+        }
+    }
+
+    fn caption(self) -> Option<String> {
+        match (self.drawings, self.motion) {
+            (Some(d), Some(m)) if d != m => {
+                Some(tr!("actor-timing-rate-pair", drawings = d, motion = m))
+            }
+            _ => self
+                .drawings
+                .or(self.motion)
+                .map(|fps| tr!("playback-fps-shown", fps = fps)),
+        }
+    }
+
+    /// Reserve only text space. Keep the name target, fold, lock and
+    /// thumbnails where they were. Never cut a digit off a rate.
+    fn paint(self, painter: &Painter, theme: &Theme, line: &mut Rect) {
+        let gap = theme.space(Space::P4);
+        let ink = theme.text_muted();
+        let room = line.width() - gap - Density::Touch.row();
+        if room > 0.
+            && let Some(text) = self.caption()
+        {
+            let caption = painter.layout_no_wrap(text, theme.text_font(TextRole::Caption), ink);
+            if caption.size().x <= room && caption.size().y <= line.height() {
+                let at = Align2::RIGHT_CENTER.anchor_size(line.right_center(), caption.size());
+                painter.galley(at.min, caption, ink);
+                line.max.x = at.left() - gap;
+                return;
+            }
+        }
+        let side = Density::Compact.icon();
+        if room >= side {
+            let rect = Align2::RIGHT_CENTER.anchor_size(line.right_center(), Vec2::splat(side));
+            sue_wm::icons::paint(painter, rect, icon("speed"), ink);
+            line.max.x = rect.left() - gap;
+        } else if line.width() >= gap * 2. {
+            let dot = theme.space(Space::P2);
+            painter.circle_filled(pos2(line.right() - dot, line.center().y), dot, ink);
+            line.max.x -= gap * 2.;
+        }
+    }
+}
+
 pub(super) struct Header {
     pub eye: Rect,
     pub fold: Rect,
     /// The thumbnail and name hit region start here.
     pub start: f32,
+    pub timing: Option<Timing>,
     symbol: Option<Rect>,
     lock: Option<Rect>,
     label: Rect,
@@ -93,6 +166,7 @@ impl Header {
             eye,
             fold,
             start,
+            timing: None,
             symbol,
             lock,
             label: Rect::from_min_size(pos2(left, rect.top()), vec2((right - left).max(0.), row)),
@@ -129,8 +203,11 @@ impl Header {
             theme.text_muted()
         };
         let title = theme.text_font(TextRole::Body);
-        let line = self.label;
-        let full = if self.narrow
+        let mut line = self.label;
+        if let Some(timing) = self.timing {
+            timing.paint(painter, theme, &mut line);
+        }
+        let mut full = if self.narrow
             && line.height() + 0.5 >= Density::Touch.row()
             && let Some(status) = &detail
         {
@@ -147,7 +224,7 @@ impl Header {
                 Some(status) => format!("{name} : {status}"),
                 None => name,
             };
-            if self.narrow {
+            if self.narrow || self.timing.is_some() {
                 text(painter, line, &full, title, ink);
             } else {
                 painter.with_clip_rect(line).text(
@@ -162,6 +239,14 @@ impl Header {
         };
         if let Some(rect) = self.lock {
             sue_wm::icons::paint(painter, rect, icon("lock"), theme.text_muted());
+        }
+        if let Some(timing) = self.timing {
+            full.push('\n');
+            full.push_str(
+                &timing
+                    .help()
+                    .unwrap_or_else(|| tr!("actor-timing-other-frames")),
+            );
         }
         full
     }

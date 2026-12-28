@@ -85,7 +85,7 @@ impl Grab {
             let offset = LayerStyle::of(target).offset;
             let tile = doc::raster(arena, layer)?;
             let camera = time.and_then(|time| motion::camera_at(arena, layer, time));
-            let figure = time.and_then(|time| motion::figure::sample(arena, layer, time));
+            let figure = time.and_then(|time| motion::figure::displayed(arena, layer, time));
             // A camera move or a raised arm can expose triangles outside
             // the stored silhouette. The layer and folder masks still apply.
             if (camera.is_none()

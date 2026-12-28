@@ -54,6 +54,124 @@ fn parent_and_camera_transform_round_trip_in_a_zoomed_preview() {
 }
 
 #[test]
+fn held_limb_drag_keys_the_upper_tick_without_retiming_the_forearm() {
+    use anim::{cadence, motion, setup};
+
+    let (mut arena, initial) = scene();
+    let picture = initial.draft.rig.picture();
+    let parts = initial.draft.rig.parts();
+    setup::create_timeline(&arena, picture, 60, 20, &setup::Settings::named("Reach"))
+        .apply(&mut arena)
+        .unwrap();
+    let row = setup::track_of_layer(anim::timeline(&arena, picture).unwrap(), parts.upper).unwrap();
+    cadence::plan(
+        &arena,
+        picture,
+        &cadence::Request {
+            tracks: vec![row],
+            frames: 0..10,
+            drawings: None,
+            motion: Some(12),
+            respace: false,
+        },
+    )
+    .unwrap()
+    .edit
+    .unwrap()
+    .apply(&mut arena)
+    .unwrap();
+    let at = |frame| Time::from_frames(frame, Rate::new(60, 1));
+    for (frame, x) in [(5, 1.), (7, 9.)] {
+        motion::key(
+            &arena,
+            parts.lower,
+            at(frame),
+            &[(motion::POSITION_X, x)],
+            Ease::Hold,
+        )
+        .apply(&mut arena)
+        .unwrap();
+    }
+
+    let mut rig = Rig::open(&arena, picture, parts.upper).unwrap();
+    // Swapping the upper part during binding also swaps the posing clock.
+    rig.assign(
+        &arena,
+        Parts {
+            upper: parts.lower,
+            lower: parts.upper,
+            end: None,
+        },
+    )
+    .unwrap();
+    assert_eq!(rig.movement_frame(7), 7);
+    rig.assign(&arena, parts).unwrap();
+    assert_eq!(rig.movement_frame(7), 5);
+    assert_eq!(rig.movement_frame(11), 11);
+    for (i, point) in REST.into_iter().enumerate() {
+        assert!(rig.bind(i, point));
+    }
+    let raw = [41., 107.];
+    let held = [90., 57.];
+    let target = |goal| Targets {
+        goal,
+        ..Targets::neutral(REST)
+    };
+    assert!(rig.key(at(5), target(held), Ease::Hold));
+    assert!(rig.key(at(7), target(raw), Ease::Linear));
+    rig.edit(&arena)
+        .unwrap()
+        .unwrap()
+        .apply(&mut arena)
+        .unwrap();
+
+    // The shot holds at 5 and 6, but a full-rate forearm moves at 7.
+    let mut cache = crate::panels::timeline::pins::PoseSource::default();
+    let mut source = |frame| cache.frame(&arena, picture, frame, rig.movement_frame(frame));
+    let five = source(5);
+    assert!(Arc::ptr_eq(&five, &source(6)));
+    assert!(!Arc::ptr_eq(&five, &source(7)));
+
+    // Reopen from the follower. Its own transform stays at frame 7.
+    let mut review = Review::new(&arena, picture, parts.lower, 7).unwrap();
+    assert_eq!(review.time(), at(5));
+    assert_eq!(review.ease(), Ease::Hold);
+    near(review.targets().goal, held);
+    let moved = [70., 84.];
+    review.position(2, moved, false, true);
+    review.grouping = false;
+    assert_eq!(review.draft.frame, 7);
+    near(review.draft.rig.targets(at(5)).goal, moved);
+    near(review.draft.rig.targets(at(7)).goal, raw);
+    review.remove_key();
+    assert_eq!(&*review.frames(), &[0, 7]);
+    review.recall(false);
+    assert_eq!(&*review.frames(), &[0, 5, 7]);
+
+    let rig = &review.draft.rig;
+    let mut preview = anim::frame_view(&arena, picture, 7, None, None).unwrap();
+    rig.preview(&arena, &mut preview, at(7), false);
+    rig.edit(&arena)
+        .unwrap()
+        .unwrap()
+        .apply(&mut arena)
+        .unwrap();
+    let rendered = anim::frame_view(&arena, picture, 7, None, None).unwrap();
+    let tick = anim::frame_view(&arena, picture, 5, None, None).unwrap();
+    for id in [parts.upper, parts.lower] {
+        assert_eq!(preview.warp(&arena, id), rendered.warp(&arena, id));
+    }
+    assert_eq!(
+        rendered.warp(&arena, parts.upper),
+        tick.warp(&arena, parts.upper)
+    );
+    assert_ne!(
+        rendered.warp(&arena, parts.lower),
+        tick.warp(&arena, parts.lower)
+    );
+}
+
+#[test]
 fn planted_feet_and_whole_arm_drags_are_each_a_single_undo_step() {
     let (arena, mut review) = scene();
     for (i, point) in REST.into_iter().enumerate() {

@@ -189,7 +189,7 @@ impl Review {
                     self.pose(self.targets(), false);
                 }
                 if ui::icon_button("limb-delete", Icon::Delete, &tr!("delete-keyframe"))
-                    .enabled(keys && frames.binary_search(&self.draft.frame).is_ok())
+                    .enabled(keys && frames.binary_search(&self.movement_frame()).is_ok())
                     .show(ui, theme)
                     .clicked()
                 {
@@ -197,6 +197,14 @@ impl Review {
                 }
             }
         });
+        let movement = self.movement_frame();
+        if self.draft.mode != Mode::Bind && movement != self.draft.frame {
+            crate::dialogs::note(
+                ui,
+                &tr!("actor-timing-pose-held", frame = movement + 1),
+                theme,
+            );
+        }
         if !frames.is_empty() {
             ui.horizontal_wrapped(|ui| {
                 if ui::button("limb-back", &tr!("pins-prev"))
@@ -255,10 +263,11 @@ impl Review {
         }
         let playhead = x(self.draft.frame);
         p.vline(playhead, area.y_range(), theme.selected_stroke());
+        let movement = self.movement_frame();
         let mut last = f32::NEG_INFINITY;
         for &frame in frames {
             let x = x(frame);
-            let selected = frame == self.draft.frame;
+            let selected = frame == movement;
             if !selected && x - last < theme.hairline().width {
                 continue;
             }
@@ -335,11 +344,18 @@ impl Review {
             && (stopped || response.dragged_by(primary))
             && let Some(cursor) = cursor
         {
-            let to = frame_at(cursor.x);
+            let frame = frame_at(cursor.x);
             if let Some((from, before)) = self.moving_key.clone() {
+                // The pressed diamond identifies an exact key, even when
+                // it was authored between ticks in the graph editor.
+                let to = if frame == from {
+                    from
+                } else {
+                    before.rig.movement_frame(frame)
+                };
                 let mut revised = before.clone();
                 if to != from && revised.rig.move_key(self.at(from), self.at(to)) {
-                    revised.frame = to;
+                    revised.frame = frame;
                     self.draft = revised;
                     self.warning = None;
                     self.record(before, true);
@@ -350,6 +366,8 @@ impl Review {
                     }
                     if to != from {
                         self.warning = Some(tr!("limb-collision"));
+                    } else {
+                        self.seek(frame);
                     }
                     if stopped && self.grouping {
                         self.undo.pop_back();
@@ -357,7 +375,7 @@ impl Review {
                     }
                 }
             } else {
-                self.seek(to);
+                self.seek(frame);
             }
             ui.ctx().request_repaint();
         }

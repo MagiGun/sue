@@ -45,6 +45,16 @@ pub fn placement_keyed(arena: &Arena, member: EntityId) -> bool {
 /// static placement. Smooth handles can send the scale past either limit.
 #[must_use]
 pub fn placement_at(arena: &Arena, member: EntityId, time: Time) -> Option<Placement> {
+    sample(
+        arena,
+        member,
+        crate::anim::cadence::movement_time(arena, member, time),
+    )
+}
+
+// Frame composition passes the selected take's sample directly. A
+// storyboard frame can come from a different take than the live canvas.
+pub(super) fn sample(arena: &Arena, member: EntityId, time: Time) -> Option<Placement> {
     let entity = arena.get_by_id(member).ok()?;
     if !keyframes_on(entity) {
         return None;

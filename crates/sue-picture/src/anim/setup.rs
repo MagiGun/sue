@@ -801,8 +801,14 @@ pub(super) fn frame_on(
         }
     }
     let mut view = stack.expand(view);
-    let (moves, opacities) =
-        super::motion::collect_poses(arena, stack.layers, time, size, Some(&mut view));
+    let (moves, opacities) = super::motion::collect_poses(
+        arena,
+        stack.layers,
+        time,
+        size,
+        Some(&mut view),
+        super::cadence::movement::Samples::new(arena, sequence, frame),
+    );
     view.moves = moves;
     view.opacities.extend(opacities);
     view

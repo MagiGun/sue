@@ -2695,6 +2695,34 @@ the punched edge and any cleanup options. **Prepare and Review** shows
 the alignment before import. Check failures before deciding to skip a
 sheet. The original files stay untouched.
 
+### Drawing at 12 fps in a 60 fps shot
+
+Make a 60 fps timeline. Give each character its own animation folder.
+Keep the train, camera, light effects and other continuous movement on
+separate rows. Drag across frames 1 through 25 of a character's row and
+choose Animation > Edit Track > Actor Timing. You can also open it from
+the timeline's context menu.
+
+- Choose 12 under Drawing grid. After a drawing, New Animation Cel moves
+  to the next mark. The lower ticks fall on frames 1, 6, 11, 16 and 21.
+  Existing cels stay in place. To put their starts on these marks, choose
+  Respace existing drawings and review the proposed changes. Blanks and
+  the first drawing after each blank stay put.
+- Choose 12 under Movement to hold the character's position and pose for
+  the same five frames. Use Full here for a smooth pan across held drawings.
+  The upper marks show when movement changes. A canvas drag during a hold
+  edits the pose you can see.
+- Leave frames 26 through 45 at Full for the fast turn. Use 12 again on
+  frames 46 through 60. To draw on every frame of a slow section instead,
+  select it and choose Full for the lanes you want to change. Keep leaves
+  a lane untouched. Undo restores the previous timing and any moved cels
+  together.
+
+The timeline and movie still run at 60 fps. Camera, fade, sound and effect
+keys are independent of the movement marks. The graph keeps every original
+key, including those between marks. Switch Movement to Full to see them
+on their original frames. Increasing the rate does not create new drawings.
+
 ### Character animation and timed color
 
 Draw each piece on its own layer. Put long hair behind the neck and collar. Keep the fringe above the face and leave overlap at elbows and wrists. Select the upper arm in the Layer palette, choose Animation > Animate Limbs and select the lower arm and hand from the same folder. Place the shoulder, elbow and wrist in Bind. In Pose drag the wrist to set a key, or tap the elbow to reverse the bend. Move a diamond on the strip to change the timing. Review the movement before applying. The hand or foot can follow the lower part and have a separate end angle. Apply saves the rig as one edit. Use the regular Undo for the rig, or the arrows in the editor to undo a trial pose.

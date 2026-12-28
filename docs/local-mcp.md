@@ -67,6 +67,8 @@ tool errors without a separate library.
 | `sue_path` | Paint lines, curves, pressure contours and antialiased fills as one raster edit. |
 | `sue_ink` | Search built-in presets and paint real pressure-sensitive strokes on a raster layer. |
 | `sue_cel` | Create, inspect, expose, hold and reuse animation drawings. |
+| `sue_timing` | Inspect actor timing and set independent drawing and movement rates for a range. |
+| `sue_motion` | Inspect, preview, add and clear 2D layer and folder keys. |
 | `sue_vector` | Create or inspect the editable strokes in a cel. |
 | `sue_between` | Check matches, preview and generate vector inbetweens. |
 | `sue_color_pins` | Place color marks and exclusions, review an Auto Paint Frames pass and paint linked masks. |
@@ -648,6 +650,55 @@ an independent copy use `duplicate`. A `blank` stops a hold. The `hold`
 action removes a boundary and extends the preceding drawing. An existing
 assignment needs `replace:true`. Check the key before replacing it.
 These edits leave the playhead in place.
+
+### Time an actor independently of the composite
+
+Start with a 60-frame, 60 fps timeline, an animation folder and a separate
+background layer. Ask `sue_timing` for `{"action":"list","frame":0}`.
+Match the folder's layer UUID with its row index. Use `next_offset` for
+more rows. Up to 64 rows can change together. Only animation folders
+support the drawing grid. Ordinary layers can use movement.
+
+For a folder on row 3, preview this edit. Review the ticks, exposures and
+moved assignments. Apply with the same parameters, supplying the returned
+revision as `if_revision`. Here 172 is an example revision. Inspect again
+after undo, a take change or any edit by the artist.
+
+```json
+{"action":"preview","rows":[3],"start":0,"end":25,"drawings":12,"motion":12}
+{"action":"apply","rows":[3],"start":0,"end":25,"drawings":12,"motion":12,"if_revision":172}
+```
+
+Repeat preview and apply on [45,60). Leave [25,45) at full speed. To clear
+an earlier override in this section, set its rates to 0. Omitting either
+rate preserves that lane. Local rates are integer fps up to the project
+rate. Each edited range starts a new beat. The grid changes New Animation
+Cel. Exact assignments from `sue_cel` keep their requested times. Include
+`"respace":true` with a drawings rate to move existing starts. If the
+drawings cannot fit before the next blank or the end, the edit fails
+without dropping a drawing. Check truncation flags on longer previews.
+
+Use `sue_motion` to key a layer or folder by UUID. All requests below
+are examples for this separate tool. Send the key preview as an apply
+request with the returned revision to commit it. Position offsets and
+centers use picture pixels, rotation uses clockwise degrees, scale 1 is
+normal size, and opacity runs from 0 to 1.
+
+```json
+{"action":"preview","layer":"FOLDER","keys":[{"frame":0,"x":0,"y":0,"ease":"smooth"},{"frame":25,"x":20},{"frame":45,"x":-32,"opacity":1},{"frame":59,"opacity":0}]}
+{"action":"list","layer":"FOLDER","frame":49}
+{"action":"preview","layer":"FOLDER","clear":{"start":45,"end":60,"channels":["opacity"]}}
+```
+
+On frame 49 the turn has settled. Expect `motion_frame` 45 and
+`opacity_frame` 49. Check `pose` for the displayed result. The paged
+`keys` array retains exact project times even between marks. To change
+the visible position while held, target the displayed movement frame.
+A layer's keys are shared across takes. Timing overrides are local to the
+take. A batch can set up to 512 different frames. Merge edits at one
+frame into one item. Include `"replace":true` when overwriting keys, and
+omit ease to preserve their manual handles. A clear request only removes
+keys on its specified channels inside the half-open range.
 
 ### Auto Paint Frames
 

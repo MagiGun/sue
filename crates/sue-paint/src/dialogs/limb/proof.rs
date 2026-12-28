@@ -1,7 +1,10 @@
 //! A clipped, resolution-bounded frame proof. Interaction uses the inverse
 //! common-parent transform, including any animated folder and camera.
 use super::*;
-use crate::{doc, panels::run_button::UNTINTED};
+use crate::{
+    doc,
+    panels::{run_button::UNTINTED, timeline::pins::PoseSource},
+};
 use egui::{
     Align2, Color32, ColorImage, CursorIcon, Painter, PointerButton, Pos2, Rect, Response, Sense,
     Shape, Stroke, TextureHandle, TextureOptions, Vec2, pos2, vec2,
@@ -17,7 +20,7 @@ use sue_wm::ui::{Density, FOCUS_RING_WIDTH, Space, TextRole};
 struct ImageKey {
     parts: Parts,
     stamp: u64,
-    frame: u32,
+    source: u64,
     crop: [i64; 4],
     resolution: [u32; 2],
     solo: bool,
@@ -37,7 +40,7 @@ pub(super) struct Card {
     zoom: f32,
     pan: Vec2,
     pinching: bool,
-    source: Option<(u32, Arc<FrameView>)>,
+    source: PoseSource,
     key: Option<ImageKey>,
     texture: Option<TextureHandle>,
     pub(super) hidden: bool,
@@ -185,7 +188,8 @@ impl Review {
             }
         }
         let rest = self.draft.mode == Mode::Bind || self.draft.release;
-        rig.preview(arena, &mut view, self.time(), rest);
+        let playhead = self.at(self.draft.frame);
+        rig.preview(arena, &mut view, playhead, rest);
         let layers = [Some(parts.upper), Some(parts.lower), parts.end];
         self.card.hidden = layers.into_iter().flatten().any(|id| {
             std::iter::once(id)
@@ -199,8 +203,7 @@ impl Review {
                 })
         });
         self.card.local = layers.into_iter().flatten().any(|id| {
-            anim::motion::pose(arena, id, self.time(), rig.size())
-                .is_some_and(|pose| !pose.is_still())
+            anim::motion::pose(arena, id, playhead, rig.size()).is_some_and(|pose| !pose.is_still())
         });
         let Some((rgba, [w, h])) =
             composite::preview_frame(arena, rig.picture(), key.resolution, &view, Some(key.crop))
@@ -228,16 +231,8 @@ impl Review {
             .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Image, true, tr!("limb-proof")));
         let picture = self.draft.rig.picture();
         let frame = self.draft.frame;
-        let source = match &self.card.source {
-            Some((cached, view)) if *cached == frame => view.clone(),
-            _ => {
-                let view = Arc::new(
-                    anim::frame_view(arena, picture, frame, None, None).unwrap_or_default(),
-                );
-                self.card.source = Some((frame, view.clone()));
-                view
-            }
-        };
+        let tick = self.movement_frame();
+        let source = self.card.source.frame(arena, picture, frame, tick);
         let parent = doc::folder_of(arena, self.draft.rig.parts().upper);
         let inverse = parent
             .and_then(|id| source.warp(arena, id))
@@ -273,7 +268,7 @@ impl Review {
         let key = ImageKey {
             parts: self.draft.rig.parts(),
             stamp,
-            frame,
+            source: self.card.source.stamp(),
             crop,
             solo: self.solo,
             resolution: std::array::from_fn(|i| resolution[i].clamp(1, cap[i])),
@@ -434,7 +429,8 @@ impl Review {
                     .filter_map(|i| {
                         let frame =
                             (u64::from(i) * u64::from(self.length - 1) / u64::from(n)) as u32;
-                        Some(map.screen(rig.solved(self.at(frame))?.joints[2]))
+                        let time = self.at(rig.movement_frame(frame));
+                        Some(map.screen(rig.solved(time)?.joints[2]))
                     })
                     .collect();
                 painter.add(Shape::line(

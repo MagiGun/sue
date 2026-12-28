@@ -441,14 +441,15 @@ impl Review {
 
     fn pose_ui(&mut self, ui: &mut Ui, theme: &Theme) {
         let time = self.time();
+        let frame = self.movement_frame() + 1;
         let has_key = self.draft.rig.ease(time).is_some();
         let grouped = ui.input(|i| i.pointer.primary_down());
         ui::heading(
             ui,
             &if has_key {
-                tr!("limb-keyed", frame = self.draft.frame + 1)
+                tr!("limb-keyed", frame = frame)
             } else {
-                tr!("limb-pose-at", frame = self.draft.frame + 1)
+                tr!("limb-pose-at", frame = frame)
             },
             theme,
         );

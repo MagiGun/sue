@@ -13,7 +13,7 @@ use std::collections::{HashMap, HashSet};
 use egui::{
     Align2, CornerRadius, CursorIcon, Pos2, Rect, Sense, Shape, Stroke, Ui, Vec2, pos2, vec2,
 };
-use sue_core::EntityId;
+use sue_core::{EntityId, Rate};
 use sue_model::{Sequence, Track};
 use sue_wm::MenuItem;
 use sue_wm::ui::{self as wm_ui, Density, Space, TextRole};
@@ -23,6 +23,7 @@ use super::bar::icon;
 use super::view::{playhead_tab, timeline_scrollbars};
 use super::{Action, Press, Thumbs};
 use crate::anim;
+use crate::anim::cadence::{self, Lane, Span};
 use crate::anim::editing::{Selection, TrackLabel};
 use crate::anim::motion::Ease;
 use crate::composite;
@@ -218,6 +219,61 @@ fn key_mark(painter: &egui::Painter, at: Pos2, size: f32, ease: Ease, ink: egui:
             painter.rect_filled(square, CornerRadius::ZERO, ink);
         }
     }
+}
+
+// Seek to the beat under the left edge, even in a hold that began far
+// off screen. Do not start a fresh grid at the viewport or after a cut.
+fn visible_ticks(span: Span, rate: Rate, shown: std::ops::Range<u32>) -> impl Iterator<Item = u32> {
+    let left = shown.start.max(span.start);
+    let right = shown.end.min(span.end);
+    let first = span.sample(rate, left);
+    std::iter::successors((left < right).then_some(first), move |&at| {
+        let next = span.next(rate, at);
+        (next < right).then_some(next)
+    })
+    .filter(move |&at| at >= left)
+}
+
+/// Motion ticks hang from the top of the key strip, drawing ticks rise
+/// from the bottom of the cel strip. Neither changes any pointer target.
+fn timing_marks(
+    track: &Track,
+    rate: Rate,
+    shown: std::ops::Range<u32>,
+    area: Rect,
+    column: impl Fn(u32) -> f32,
+    painter: &egui::Painter,
+    theme: &Theme,
+) -> bool {
+    if !matches!(track.kind.as_str(), anim::CELS | anim::setup::LAYER) {
+        return false;
+    }
+    let mut mapped = false;
+    for lane in [Lane::Drawings, Lane::Motion] {
+        if lane == Lane::Drawings && track.kind != anim::CELS
+            || track.properties.get(lane.key()).is_none()
+            || cadence::visible(track, lane, 0..u32::MAX).next().is_none()
+        {
+            continue;
+        }
+        mapped = true;
+        let inset = theme.space(Space::P2);
+        let (y, tip) = match lane {
+            Lane::Drawings => (area.bottom() - inset, area.bottom() - inset * 2.),
+            Lane::Motion => (area.top() + inset, area.top() + inset * 2.),
+        };
+        let rail = theme.hairline();
+        let tick = Stroke::new(theme.space(Space::P2), theme.text_muted());
+        for span in cadence::visible(track, lane, shown.clone()) {
+            let left = column(span.start.max(shown.start));
+            let right = column(span.end.min(shown.end));
+            painter.hline(left..=right, y, rail);
+            for at in visible_ticks(span, rate, shown.clone()) {
+                painter.vline(column(at), y.min(tip)..=y.max(tip), tick);
+            }
+        }
+    }
+    mapped
 }
 
 impl SuePaint {
@@ -575,6 +631,11 @@ impl SuePaint {
                 items.push(MenuItem::Separator);
             }
             Kind::Camera | Kind::Layer => {}
+        }
+        if matches!(row.kind, Kind::Layer | Kind::Cels)
+            && anim::cadence::owner(arena, picture, &sequence.tracks[row.track]).is_some()
+        {
+            items.push(item("anim.actor.timing"));
         }
         // The keyframe commands: on a camera or a layer's row, and on an
         // animation folder's whose keyframes are on.
@@ -1188,7 +1249,7 @@ impl SuePaint {
                 );
             }
             let folder = target.filter(|folder| parents.contains(folder));
-            let header = names::Header::new(
+            let mut header = names::Header::new(
                 name_rect,
                 density,
                 pad,
@@ -1197,6 +1258,18 @@ impl SuePaint {
                 folder.is_some(),
                 locked,
             );
+            let timed = timing_marks(
+                track,
+                sequence.rate,
+                first..last_seen.min(length),
+                Rect::from_min_max(pos2(cells.left(), top + row.notes), cells.max),
+                column,
+                &cells_painter,
+                theme,
+            );
+            if timed {
+                header.timing = Some(names::Timing::at(track, frame));
+            }
             if row.kind != Kind::Audio {
                 let eye = wm_ui::icon_button(
                     ("timeline-eye", row.track),
@@ -1742,6 +1815,18 @@ impl SuePaint {
                     key_tip = Some(tip);
                 }
             }
+            if timed
+                && hovered_row == Some(index)
+                && let Some(at) = hover_frame.filter(|&at| at < length)
+                && let Some(help) = names::Timing::at(track, at).help()
+            {
+                if let Some(tip) = &mut key_tip {
+                    tip.push('\n');
+                    tip.push_str(&help);
+                } else {
+                    key_tip = Some(help);
+                }
+            }
             let response = match key_tip {
                 Some(tip) => response.on_hover_text_at_pointer(tip),
                 None => response,
@@ -1944,6 +2029,7 @@ impl SuePaint {
                     .as_ref()
                     .is_some_and(|selection| selection.contains(row.track, at));
                 if !inside {
+                    self.anim_ui.selection_picture = Some(picture);
                     self.anim_ui.selection = Some(Selection::dragged(vec![row.track], at, at));
                 }
                 actions.push(focus_at(pos, at));
@@ -2187,5 +2273,24 @@ impl SuePaint {
         if let Some(command) = menu_picked {
             self.run(&command, cx);
         }
+    }
+}
+
+#[cfg(test)]
+mod timing_tests {
+    use super::*;
+
+    #[test]
+    fn ticks_keep_phase_under_scrolling_cuts_and_fractional_holds() {
+        let rate = Rate::FPS_60;
+        let span = Span::new(2, 32, 12).unwrap();
+        assert!(visible_ticks(span, rate, 5..17).eq([7, 12]));
+        assert!(visible_ticks(span, rate, 17..38).eq([17, 22, 27]));
+        assert!(visible_ticks(span, rate, 31..32).next().is_none());
+        assert!(visible_ticks(span, rate, 0..2).next().is_none());
+        let cut = Span { start: 14, ..span };
+        assert!(visible_ticks(cut, rate, 12..27).eq([14, 17, 22]));
+        let other = Span::new(7, 20, 24).unwrap();
+        assert!(visible_ticks(other, rate, 11..19).eq([12, 15, 17]));
     }
 }

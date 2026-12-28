@@ -12,10 +12,14 @@ use crate::{
 };
 use sue_model::picture;
 
+#[cfg(test)]
+mod tests;
+
 #[derive(Debug)]
 pub(crate) struct ActorDraft {
     layer: EntityId,
     model: EntityId,
+    playhead: Time,
     time: Time,
     revision: [u64; 2],
     from: Sample,
@@ -31,7 +35,8 @@ impl ActorDraft {
     }
     fn matches(&self, paint: &SuePaint, arena: &Arena, id: EntityId) -> bool {
         self.layer == id
-            && paint.timeline_time_3d(arena) == Some(self.time)
+            && paint.timeline_time_3d(arena) == Some(self.playhead)
+            && anim::cadence::movement_time(arena, id, self.playhead) == self.time
             && paint.active_figure(arena) == Some(id)
             && figure::of_layer(arena, id) == Some(self.model)
             && Self::revision(arena, id, self.model) == Some(self.revision)
@@ -53,8 +58,19 @@ impl SuePaint {
         figure::of_layer(arena, id).map(|_| id)
     }
 
-    pub(crate) fn figure_time(&self, arena: &Arena, layer: EntityId) -> Option<Time> {
+    /// Live pose and placement tools edit the tick they display. The
+    /// camera and timeline commands still address exact project frames.
+    pub(in crate::studio) fn movement_time_3d(
+        &self,
+        arena: &Arena,
+        layer: EntityId,
+    ) -> Option<Time> {
         self.timeline_time_3d(arena)
+            .map(|time| anim::cadence::movement_time(arena, layer, time))
+    }
+
+    pub(crate) fn figure_time(&self, arena: &Arena, layer: EntityId) -> Option<Time> {
+        self.movement_time_3d(arena, layer)
             .filter(|_| actor::animated(arena, layer))
     }
 
@@ -122,7 +138,7 @@ impl SuePaint {
             self.run("anim.timeline.new", cx);
             return;
         }
-        let Some(time) = self.timeline_time_3d(arena) else {
+        let Some(time) = self.movement_time_3d(arena, layer) else {
             return cx.notify(tr!("world-timeline-off"));
         };
         let Some(edit) = self
@@ -164,9 +180,10 @@ impl SuePaint {
         edit: impl FnOnce(&mut Sample),
     ) -> bool {
         if self.actor_draft.is_none() {
-            let Some(time) = self.timeline_time_3d(arena) else {
+            let Some(playhead) = self.timeline_time_3d(arena) else {
                 return false;
             };
+            let time = anim::cadence::movement_time(arena, layer, playhead);
             let Some(from) = actor::sample(arena, layer, time) else {
                 return actor::animated(arena, layer);
             };
@@ -182,6 +199,7 @@ impl SuePaint {
             self.actor_draft = Some(ActorDraft {
                 layer,
                 model,
+                playhead,
                 time,
                 revision,
                 shown: from.clone(),

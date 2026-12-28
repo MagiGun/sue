@@ -3,16 +3,61 @@
 
 mod controls;
 mod preview;
+#[cfg(test)]
+mod tests;
 
 use crate::anim;
 use crate::anim::motion::Ease;
 use crate::anim::motion::pins::{LIMIT, Rig, START_FPS, START_LENGTH};
+use crate::composite::FrameView;
 use crate::dialogs::{AnimDialog, Dialog};
 use crate::studio::SuePaint;
 use std::collections::VecDeque;
 use std::sync::Arc;
 use sue_core::{Arena, EntityId, Rate, Time};
 use sue_wm::AppletContext;
+
+/// One playhead view for the pin and limb proofs. Reuse the rendered
+/// texture across a hold only when the rest of the shot also matches.
+/// The same tick can have a new camera, fade, cel or other actor.
+#[derive(Clone, Default)]
+pub(crate) struct PoseSource {
+    current: Option<(u32, u32, Arc<FrameView>)>,
+    stamp: u64,
+}
+
+impl PoseSource {
+    pub(crate) fn stamp(&self) -> u64 {
+        self.stamp
+    }
+
+    pub(crate) fn frame(
+        &mut self,
+        arena: &Arena,
+        picture: EntityId,
+        frame: u32,
+        tick: u32,
+    ) -> Arc<FrameView> {
+        if let Some((prior, held, view)) = &self.current
+            && *prior == frame
+            && *held == tick
+        {
+            return view.clone();
+        }
+        let next = anim::frame_view(arena, picture, frame, None, None).unwrap_or_default();
+        if let Some((prior, held, view)) = &mut self.current
+            && *held == tick
+            && **view == next
+        {
+            *prior = frame;
+            return view.clone();
+        }
+        let view = Arc::new(next);
+        self.current = Some((frame, tick, view.clone()));
+        self.stamp = self.stamp.wrapping_add(1);
+        view
+    }
+}
 
 #[derive(Clone, Debug)]
 struct Draft {
@@ -87,8 +132,16 @@ impl Form {
         })
     }
 
+    fn at(&self, frame: u32) -> Time {
+        Time::from_frames(i64::from(frame), self.rate)
+    }
+
+    fn movement_frame(&self) -> u32 {
+        self.draft.rig.movement_frame(self.draft.frame)
+    }
+
     fn time(&self) -> Time {
-        Time::from_frames(i64::from(self.draft.frame), self.rate)
+        self.at(self.movement_frame())
     }
 
     fn ease(&self) -> Ease {
@@ -252,6 +305,33 @@ impl Form {
         let time = self.time();
         self.draft.rig.delete_key(self.draft.index, time);
         self.remember(before);
+    }
+
+    // Rebuild from the press so crossing another key never erases it.
+    // The diamond is an exact source key. The drop follows the visible
+    // tick, which can already be occupied even on an empty-looking frame.
+    fn drag_key(&mut self, frame: u32) {
+        let Some((from, before)) = &self.marker_drag else {
+            return;
+        };
+        let from = *from;
+        let mut next = before.clone();
+        let to = if frame == from {
+            from
+        } else {
+            next.rig.movement_frame(frame)
+        };
+        next.frame = frame;
+        self.error = None;
+        if to != from
+            && (next.rig.ease(next.index, self.at(to)).is_some()
+                || !next.rig.move_key(next.index, self.at(from), self.at(to)))
+        {
+            self.error = Some(tr!("limb-collision"));
+            next.frame = from;
+        }
+        self.draft = next;
+        self.preview.invalidate();
     }
 }
 

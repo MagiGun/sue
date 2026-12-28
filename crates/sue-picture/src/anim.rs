@@ -21,6 +21,7 @@
 
 pub mod audio;
 pub mod between;
+pub mod cadence;
 pub mod cels;
 pub mod color_pins;
 pub mod editing;
@@ -1163,6 +1164,9 @@ pub fn retimed(sequence: &Sequence, rate: Rate, length: u32) -> Sequence {
             moved.insert(clip);
         }
         out.tracks[index] = tidy(&moved, rate, length);
+    }
+    for track in &mut out.tracks {
+        cadence::shift(track, 0, 0, length);
     }
     out
 }

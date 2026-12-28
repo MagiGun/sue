@@ -227,6 +227,7 @@ fn figure_keys_keep_hidden_actors_separate_from_world_placement_and_preview() {
         at(3),
         [16, 16],
         Some(&mut frame),
+        Default::default(),
     );
     assert_eq!(frame.figures.len(), 1);
     assert_eq!(frame.figure(layer), Some(&body));

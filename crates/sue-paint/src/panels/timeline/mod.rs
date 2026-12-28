@@ -64,6 +64,7 @@ pub(crate) const MENU: &[&str] = &[
     "anim.edit.paste",
     "anim.edit.paste_copies",
     "anim.edit.repeat",
+    "anim.actor.timing",
     "anim.motion",
     "anim.cel.lock",
     "anim.cel.assign",

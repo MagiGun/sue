@@ -23,6 +23,7 @@ pub(crate) struct Arrange {
     view: View3D,
     mode: Mode,
     frame: u32,
+    movement: Option<sue_core::Time>,
 }
 
 impl SuePaint {
@@ -213,6 +214,7 @@ impl SuePaint {
             view,
             mode,
             frame,
+            movement: self.movement_time_3d(arena, member),
         })));
         true
     }
@@ -281,6 +283,7 @@ impl SuePaint {
             && self
                 .doc()
                 .is_some_and(|doc| doc.frame == drag.frame && doc.layer == Some(drag.world))
+            && self.movement_time_3d(&cx.world.arena, drag.member) == drag.movement
             && self.world_at(&cx.world.arena, drag.member) == Some(drag.base)
         {
             self.place_world(cx, drag.world, drag.member, drag.at, false, false);

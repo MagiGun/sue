@@ -701,6 +701,11 @@ pub fn shift_tracks(
         }
         out.tracks[index] = moved;
     }
+    for (i, track) in out.tracks.iter_mut().enumerate() {
+        if picked(i) {
+            super::cadence::shift(track, frame as u32, by, length);
+        }
+    }
     out
 }
 

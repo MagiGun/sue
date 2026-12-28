@@ -694,6 +694,7 @@ pub fn menus() -> Vec<Menu> {
                         item("anim.edit.paste"),
                         item("anim.edit.paste_copies"),
                         item("anim.edit.repeat"),
+                        item("anim.actor.timing"),
                         item("anim.motion"),
                         SEP,
                         item("anim.keyframes"),

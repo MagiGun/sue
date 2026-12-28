@@ -93,7 +93,8 @@ impl LinesTonesDialog {
         let mut view = time
             .and_then(|time| crate::anim::motion::camera_at(arena, layer, time))
             .unwrap_or(View3D::of(arena.get_by_id(layer).ok()?));
-        let actor = time.and_then(|time| crate::anim::motion::figure::sample(arena, layer, time));
+        let actor =
+            time.and_then(|time| crate::anim::motion::figure::displayed(arena, layer, time));
         view.shrink = size[0].max(size[1]).div_ceil(PREVIEW_SIDE).max(1);
         let buffers = crate::three::buffers_at(arena, layer, &view, size, actor.as_ref())?;
         Some(Self {

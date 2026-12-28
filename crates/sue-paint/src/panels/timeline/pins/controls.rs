@@ -305,6 +305,7 @@ impl Form {
             if let Some((_, before)) = self.marker_drag.take() {
                 self.draft = before;
             }
+            self.error = None;
             self.preview.invalidate();
             return;
         }
@@ -313,18 +314,8 @@ impl Form {
         {
             response.request_focus();
             let to = frame(pos.x);
-            if let Some((key, before)) = &self.marker_drag {
-                // Always restart at the press pose. Crossing a third
-                // marker cannot erase it on the way to a later frame.
-                let mut next = before.clone();
-                next.frame = to;
-                next.rig.move_key(
-                    next.index,
-                    Time::from_frames(i64::from(*key), self.rate),
-                    Time::from_frames(i64::from(to), self.rate),
-                );
-                self.draft = next;
-                self.preview.invalidate();
+            if self.marker_drag.is_some() {
+                self.drag_key(to);
             } else if response.clicked() {
                 self.seek(nearby(pos.x).unwrap_or(to));
             } else {
@@ -339,6 +330,7 @@ impl Form {
             && let Some((_, before)) = self.marker_drag.take()
         {
             self.draft = before;
+            self.error = None;
             self.preview.invalidate();
         }
     }
@@ -428,6 +420,7 @@ impl Form {
         for frame in (0..self.length).step_by(every as usize) {
             painter.vline(x(frame), tick_top..=tick_top + marker, tick);
         }
+        let movement = self.movement_frame();
         let mut previous = f32::NEG_INFINITY;
         for &frame in frames.iter() {
             if self
@@ -438,13 +431,13 @@ impl Form {
                 continue;
             }
             let center = pos2(x(frame), strip.center().y);
-            if center.x - previous < 3. && self.draft.frame != frame {
+            if center.x - previous < 3. && movement != frame {
                 continue;
             }
             previous = center.x;
             let a = Vec2::X * marker;
             let b = Vec2::Y * marker;
-            let color = if self.draft.frame == frame {
+            let color = if movement == frame {
                 theme.focus()
             } else {
                 theme.text_muted()
@@ -455,8 +448,13 @@ impl Form {
                 edge,
             ));
         }
-        if self.marker_drag.is_some() {
-            let center = pos2(x(self.draft.frame), strip.center().y);
+        if let Some((from, _)) = &self.marker_drag {
+            let target = if *from == self.draft.frame {
+                *from
+            } else {
+                movement
+            };
+            let center = pos2(x(target), strip.center().y);
             let raised = marker + Theme::STRONG_STROKE / 2.;
             let a = Vec2::X * raised;
             let b = Vec2::Y * raised;
@@ -481,6 +479,14 @@ impl Form {
         self.toolbar(ui, theme);
         self.transport(ui, theme, now);
         self.canvas(ui, theme, arena);
+        let movement = self.movement_frame();
+        if !self.draft.bind && movement != self.draft.frame {
+            caption(
+                ui,
+                theme,
+                tr!("actor-timing-pose-held", frame = movement + 1),
+            );
+        }
         ui.add_enabled_ui(self.playing.is_none(), |ui| self.inspector(ui, theme));
         if let Some(reason) = &self.error {
             ui.label(RichText::new(reason).color(theme.warning()));

@@ -17,7 +17,8 @@ pub(in crate::anim) fn freeze(
     from: Time,
     to: Time,
 ) -> impl Fn(&mut Entity) -> Result<(), String> + '_ {
-    let figure = figure::sample(arena, layer, from);
+    let motion = crate::anim::cadence::movement_time(arena, layer, from);
+    let figure = figure::sample(arena, layer, motion);
     let camera = camera_at(arena, layer, from);
     let asset = three::model_of(arena, layer);
     move |copy: &mut Entity| {
@@ -39,7 +40,7 @@ pub(in crate::anim) fn freeze(
                 }
                 // Add Keyframe also writes an identity layer transform.
                 // A redundant key would pin the layer selection on scrub.
-                unmoved = super::pose_of(copy, from, size).is_some_and(|pose| pose.is_still());
+                unmoved = super::pose_of(copy, motion, size).is_some_and(|pose| pose.is_still());
                 if let Some(view) = camera {
                     for (name, value) in view.values() {
                         if camera3d::CHANNELS.contains(&name) {
@@ -48,7 +49,7 @@ pub(in crate::anim) fn freeze(
                     }
                 }
             }
-            hold_layer(copy, from, to, unmoved);
+            hold_layer(copy, motion, from, to, unmoved);
         } else if Some(copy.id()) == asset
             && let Some(actor) = &figure
         {
@@ -64,7 +65,7 @@ pub(in crate::anim) fn freeze(
 /// A separate layer transform (for example, a slide or a fade) still
 /// needs its own sample, even after the camera and pose become editable
 /// static values. Never inherit later keys or their graph handles.
-fn hold_layer(copy: &mut Entity, from: Time, to: Time, unmoved: bool) {
+fn hold_layer(copy: &mut Entity, motion: Time, from: Time, to: Time, unmoved: bool) {
     let mut held = Animation::new();
     if keyframes_on(copy)
         && let Some(animation) = copy.ext::<Animation>()
@@ -73,9 +74,18 @@ fn hold_layer(copy: &mut Entity, from: Time, to: Time, unmoved: bool) {
             if unmoved && name != super::OPACITY && super::VALUES.contains(&name) {
                 continue;
             }
+            let sample = if (name != super::OPACITY && super::VALUES.contains(&name))
+                || super::placement::PLACEMENT_VALUES.contains(&name)
+                || name.starts_with(super::pins::PREFIX)
+                || name.starts_with(super::limb::PREFIX)
+            {
+                motion
+            } else {
+                from
+            };
             if !name.starts_with(figure::PREFIX)
                 && !camera3d::CHANNELS.contains(&name)
-                && let Some(value) = curve.sample(from)
+                && let Some(value) = curve.sample(sample)
             {
                 held.channel_mut(name).insert(Key {
                     time: to,

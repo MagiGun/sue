@@ -9,11 +9,13 @@ mod files;
 mod ink;
 mod layers;
 mod limb;
+mod motion;
 mod paths;
 mod pins;
 mod protocol;
 mod swatches;
 mod timeline_effects;
+mod timing;
 mod ui;
 mod vector_ink;
 mod world;
@@ -85,6 +87,8 @@ fn registry() -> Vec<Tool> {
         vector_ink::tool_spec(),
         between::tool_spec(),
         limb::tool_spec(),
+        timing::tool_spec(),
+        motion::tool_spec(),
         avatar::tool_spec(),
         swatches::tool_spec(),
         timeline_effects::tool_spec(),
@@ -345,8 +349,10 @@ impl Session {
             || (name == "sue_swatches"
                 && !matches!(args["action"].as_str(), Some("list" | "inspect" | "looks")))
             || (name == "sue_vector" && args["action"] != "inspect")
-            || (matches!(name, "sue_between" | "sue_limb" | "sue_timeline_effects")
-                && args["action"] == "apply")
+            || (matches!(
+                name,
+                "sue_between" | "sue_limb" | "sue_timing" | "sue_motion" | "sue_timeline_effects"
+            ) && args["action"] == "apply")
             || (name == "sue_color_pins"
                 && matches!(
                     args["action"].as_str(),

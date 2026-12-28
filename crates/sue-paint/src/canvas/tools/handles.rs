@@ -223,12 +223,16 @@ impl SuePaint {
         if let Some(mut shown) = preview.take() {
             let _ = sue_core::ReversibleTransaction::revert(&mut *shown, arena);
         }
-        let ease = crate::anim::motion::ease_at(arena, *layer, time).unwrap_or(
+        // A held pose can have a raw key at the playhead that the
+        // artist cannot see. Take the easing from the movement tick too.
+        let tick = crate::anim::cadence::movement_time(arena, *layer, time);
+        let ease = crate::anim::motion::ease_at(arena, *layer, tick).unwrap_or(
             self.anim_ui
                 .new_key_ease
                 .unwrap_or(crate::anim::motion::Ease::Smooth),
         );
-        let mut edit = crate::anim::motion::key_transform(arena, *layer, time, &pose, ease);
+        let mut edit =
+            crate::anim::motion::key_displayed_transform(arena, *layer, time, &pose, ease);
         if sue_core::ReversibleTransaction::apply(&mut edit, arena).is_ok() {
             *preview = Some(Box::new(edit));
         }
@@ -754,6 +758,9 @@ fn pose_forward(pose: &crate::anim::motion::Pose, at: [f32; 2]) -> [f32; 2] {
         cy + pose.position[1] + s * (sin * x + cos * y),
     ]
 }
+
+#[cfg(test)]
+mod held;
 
 #[cfg(test)]
 mod tests {

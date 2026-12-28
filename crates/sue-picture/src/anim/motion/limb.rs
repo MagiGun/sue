@@ -25,7 +25,7 @@ pub use solver::{Point, Solution, Targets, solve};
 const BIND: &str = "anim.limb";
 const OWNER: &str = "anim.limb.upper";
 const VERSION: i64 = 1;
-const PREFIX: &str = "layer.limb.";
+pub(super) const PREFIX: &str = "layer.limb.";
 const CHANNELS: [&str; 6] = [
     "layer.limb.root.x",
     "layer.limb.root.y",

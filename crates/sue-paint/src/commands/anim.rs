@@ -1967,6 +1967,14 @@ pub(super) const COMMANDS: &[Command<SuePaint>] = &[
     .state(on_timeline)
     .with(Flags::PALETTE),
     c(
+        "anim.actor.timing",
+        "actor-timing",
+        "keyframe-add",
+        |paint, cx, _| paint.ask_actor_timing(cx),
+    )
+    .state(on_timeline)
+    .with(Flags::PALETTE),
+    c(
         "anim.motion",
         "motion-presets-ellipsis",
         "keyframe-add",

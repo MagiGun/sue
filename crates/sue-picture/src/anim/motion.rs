@@ -31,6 +31,7 @@ pub use placement::{
 pub mod presets;
 pub(super) mod range;
 mod retime;
+pub mod transform;
 pub(super) use retime::retime_layer;
 
 /// Keyframes count on this layer (`Bool`): Enable keyframes on this
@@ -217,22 +218,50 @@ impl Pose {
 /// `None` when it has none that count.
 #[must_use]
 pub fn pose(arena: &Arena, layer: EntityId, time: Time, size: [u32; 2]) -> Option<Pose> {
-    pose_of(arena.get_by_id(layer).ok()?, time, size)
+    let entity = arena.get_by_id(layer).ok()?;
+    if !keyframes_on(entity) {
+        return None;
+    }
+    pose_on(
+        entity,
+        super::cadence::movement_time(arena, layer, time),
+        time,
+        size,
+    )
 }
 
 fn pose_of(entity: &Entity, time: Time, size: [u32; 2]) -> Option<Pose> {
     if !keyframes_on(entity) {
         return None;
     }
+    pose_on(entity, time, time, size)
+}
+
+// Caller has checked that keyframes are enabled. The compositing loop
+// can then skip the folder lookup entirely for unanimated layers.
+fn pose_on(entity: &Entity, time: Time, master: Time, size: [u32; 2]) -> Option<Pose> {
     let animation = entity.ext::<Animation>()?;
+    Some(sampled_pose(
+        |name| animation.channel(name),
+        time,
+        master,
+        size,
+    ))
+}
+
+fn sampled_pose<'a>(
+    curve: impl Fn(&str) -> Option<&'a Curve>,
+    time: Time,
+    master: Time,
+    size: [u32; 2],
+) -> Pose {
     let value = |channel: &str| {
-        animation
-            .channel(channel)
-            .and_then(|curve| curve.sample(time))
+        curve(channel)
+            .and_then(|curve| curve.sample(if channel == OPACITY { master } else { time }))
             .map(|value| value as f32)
     };
     let still = Pose::still(size);
-    Some(Pose {
+    Pose {
         position: [
             value(POSITION_X).unwrap_or(0.0),
             value(POSITION_Y).unwrap_or(0.0),
@@ -244,7 +273,7 @@ fn pose_of(entity: &Entity, time: Time, size: [u32; 2]) -> Option<Pose> {
             value(CENTER_Y).unwrap_or(still.center[1]),
         ],
         opacity: value(OPACITY).map(|opacity| opacity.clamp(0.0, 1.0)),
-    })
+    }
 }
 
 /// What keyframes do to the layers at a frame: each moved layer with the
@@ -261,6 +290,13 @@ pub fn poses(arena: &Arena, picture: EntityId, time: Time, size: [u32; 2]) -> Po
         time,
         size,
         None,
+        super::timeline(arena, picture)
+            .and_then(|seq| {
+                u32::try_from(super::frame_index(time, seq.rate))
+                    .ok()
+                    .map(|f| super::cadence::movement::Samples::new(arena, seq, f))
+            })
+            .unwrap_or_default(),
     )
 }
 
@@ -270,20 +306,25 @@ pub(super) fn collect_poses<'a>(
     time: Time,
     size: [u32; 2],
     mut frame: Option<&mut crate::composite::FrameView>,
+    actors: super::cadence::movement::Samples,
 ) -> Poses {
     let mut moves = Vec::new();
     let mut opacities = Vec::new();
     let mut chains = Vec::new();
     for info in layers {
-        let Some(pose) = pose_of(info.entity, time, size) else {
+        if !keyframes_on(info.entity) {
+            continue;
+        }
+        let local = actors.at(arena, info.id, time);
+        let Some(pose) = pose_on(info.entity, local, time, size) else {
             continue;
         };
-        if let Some(chain) = limb::sample(arena, info.id, info.entity, time, size) {
+        if let Some(chain) = limb::sample(arena, info.id, info.entity, local, size) {
             chains.push(chain);
         }
         if let Some(frame) = frame.as_mut() {
             // Hidden actors may still be visible through a World camera.
-            if let Some(sample) = figure::sample(arena, info.id, time) {
+            if let Some(sample) = figure::sample(arena, info.id, local) {
                 frame.figures.push((info.id, sample));
             }
             if let Some(view) = camera_at(arena, info.id, time) {
@@ -292,11 +333,11 @@ pub(super) fn collect_poses<'a>(
             // Hiding a drawing does not stop its children's 3D motion.
             if (!frame.hidden.contains(&info.id)
                 || !crate::three::world::children(arena, info.id).is_empty())
-                && let Some(at) = placement_at(arena, info.id, time)
+                && let Some(at) = placement::sample(arena, info.id, local)
             {
                 frame.world_placements.push((info.id, at));
             }
-            if let Some(bend) = pins::sample(arena, info.id, time) {
+            if let Some(bend) = pins::sample(arena, info.id, local) {
                 frame.pins.push((info.id, bend));
             }
         }
@@ -365,7 +406,8 @@ fn write_values(
 }
 
 /// Add Keyframe on a World Space member records its visible placement.
-/// Other layers key the layer pose and, for a 3D layer, its camera.
+/// Other layers key the visible pose on its movement tick. Camera and
+/// opacity keys always follow the actual playhead. Graph edits use [key].
 #[must_use]
 pub fn key_pose(arena: &Arena, layer: EntityId, time: Time, pose: &Pose, ease: Ease) -> Edit {
     let layer = crate::three::world::member(arena, layer);
@@ -377,6 +419,8 @@ pub fn key_pose(arena: &Arena, layer: EntityId, time: Time, pose: &Pose, ease: E
         return Edit::new(label);
     }
     let mut tracks = graph::Tracks::new(arena, layer);
+    let master = time;
+    let time = super::cadence::movement_time(arena, layer, master);
     if crate::figure::of_layer(arena, layer).is_some()
         && figure::current(arena, layer, time)
             .and_then(|actor| figure::write_pose(&mut tracks, arena, layer, time, &actor, ease))
@@ -392,8 +436,14 @@ pub fn key_pose(arena: &Arena, layer: EntityId, time: Time, pose: &Pose, ease: E
         }
         placement::write(&mut tracks, entity, time, &at.values(), ease);
     } else {
-        let mut values = transform_values(pose);
-        if let Some(camera) = camera3d::current_values(arena, layer, time) {
+        let mut displayed = *pose;
+        displayed.opacity = None;
+        write_values(&mut tracks, time, &transform_values(&displayed), |_| ease);
+        let mut values = Vec::new();
+        if let Some(alpha) = pose.opacity {
+            values.push((OPACITY, f64::from(alpha)));
+        }
+        if let Some(camera) = camera3d::current_values(arena, layer, master) {
             let flight = crate::three::world::is_world(arena, layer);
             values.extend(
                 camera
@@ -401,7 +451,7 @@ pub fn key_pose(arena: &Arena, layer: EntityId, time: Time, pose: &Pose, ease: E
                     .filter(|(name, _)| flight || *name != crate::three::TRAVEL),
             );
         }
-        write_values(&mut tracks, time, &values, |_| ease);
+        write_values(&mut tracks, master, &values, |_| ease);
     }
     let mut edit = tracks.finish(arena, layer, label);
     if !keyframes_on(entity) {
@@ -414,6 +464,24 @@ pub fn key_pose(arena: &Arena, layer: EntityId, time: Time, pose: &Pose, ease: E
 #[must_use]
 pub fn key_transform(arena: &Arena, layer: EntityId, time: Time, pose: &Pose, ease: Ease) -> Edit {
     key(arena, layer, time, &transform_values(pose), ease)
+}
+
+/// During a hold the canvas shows an earlier transform. Edit that key
+/// without stamping the current frame's opacity onto the held exposure.
+#[must_use]
+pub fn key_displayed_transform(
+    arena: &Arena,
+    layer: EntityId,
+    master: Time,
+    pose: &Pose,
+    ease: Ease,
+) -> Edit {
+    let time = super::cadence::movement_time(arena, layer, master);
+    let mut displayed = *pose;
+    if time != master {
+        displayed.opacity = None;
+    }
+    key_transform(arena, layer, time, &displayed, ease)
 }
 
 fn transform_values(pose: &Pose) -> Vec<(&'static str, f64)> {

@@ -247,10 +247,21 @@ pub fn animated(arena: &Arena, layer: EntityId) -> bool {
         .any(|(name, curve)| name.starts_with(&layout.stem) && !curve.keys().is_empty())
 }
 
+/// Sample only the keyed body seen in the active take. Camera controls
+/// and object lighting use their own time.
+#[must_use]
+pub fn displayed(arena: &Arena, layer: EntityId, time: Time) -> Option<Sample> {
+    sample(
+        arena,
+        layer,
+        crate::anim::cadence::movement_time(arena, layer, time),
+    )
+}
+
 /// The visible pose for editing, including an unanimated or disabled rig.
 #[must_use]
 pub fn current(arena: &Arena, layer: EntityId, time: Time) -> Option<Sample> {
-    sample(arena, layer, time).or_else(|| {
+    displayed(arena, layer, time).or_else(|| {
         if animated(arena, layer) {
             return None;
         }

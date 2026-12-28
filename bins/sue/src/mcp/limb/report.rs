@@ -51,11 +51,17 @@ pub(super) fn pose(
     reply: &mut Json,
 ) -> Result<(), String> {
     let parts = rig.parts();
-    let target = rig.targets(time);
+    // Keep explicit key addresses literal. Measurements and the image
+    // both follow the upper part's movement at the requested playhead.
+    let sampled_frame = rig.movement_frame(frame);
+    let movement = anim::timeline(arena, rig.picture()).map_or(time, |seq| {
+        Time::from_frames(i64::from(sampled_frame), seq.rate)
+    });
+    let target = rig.targets(movement);
     // Paint leaves unkeyed artwork at rest, even when a new bend limit
     // would clamp the neutral goal once animation starts.
     let solved = if rig.has_keys() {
-        rig.solved(time)
+        rig.solved(movement)
     } else {
         limb::solve(rig.rest(), target, 180., rig.follow())
     }
@@ -64,6 +70,9 @@ pub(super) fn pose(
     reply["key_frames"] = json!(&starts[range]);
     reply["at_key"] = starts.binary_search(&frame).is_ok().into();
     reply["ease"] = json!(rig.ease(time).map(Ease::name));
+    reply["sampled_frame"] = sampled_frame.into();
+    reply["sampled_at_key"] = starts.binary_search(&sampled_frame).is_ok().into();
+    reply["sampled_ease"] = json!(rig.ease(movement).map(Ease::name));
     reply["lower"] = parts.lower.to_string().into();
     reply["end"] = json!(parts.end.map(|id| id.to_string()));
     reply["rest"] = json!(rig.rest());

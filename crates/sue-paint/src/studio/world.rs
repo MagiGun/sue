@@ -486,7 +486,7 @@ impl SuePaint {
             }
         };
         let keyed = key || arena.get_by_id(member).is_ok_and(motion::keyframes_on);
-        if keyed && let Some(time) = self.timeline_time_3d(arena) {
+        if keyed && let Some(time) = self.movement_time_3d(arena, member) {
             edit = motion::key_placement(arena, member, time, &at, motion::Ease::Smooth);
         } else if key {
             cx.notify(tr!("world-timeline-off"));

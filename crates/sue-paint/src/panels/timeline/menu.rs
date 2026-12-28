@@ -49,6 +49,7 @@ pub(crate) const TREE: &[Entry] = &[
             Item("anim.edit.paste"),
             Item("anim.edit.paste_copies"),
             Item("anim.edit.repeat"),
+            Item("anim.actor.timing"),
             Item("anim.motion"),
             Line,
             Item("anim.cel.lock"),

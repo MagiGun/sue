@@ -1,6 +1,7 @@
 //! A lightweight, undoable draft. No cloning the picture or painting into it.
 use super::super::{graph::Tracks, pins, pose};
 use super::*;
+use crate::anim::cadence::movement::Clock;
 use sue_core::txn::SetProperty;
 
 fn locked(arena: &Arena, picture: EntityId, layer: EntityId) -> bool {
@@ -64,6 +65,7 @@ pub struct Rig {
     picture: EntityId,
     size: [u32; 2],
     revision: u64,
+    movement: Clock,
     choices: Arc<[EntityId]>,
     before: Option<Binding>,
     pub(super) binding: Binding,
@@ -138,6 +140,7 @@ impl Rig {
             picture,
             size,
             revision: arena.revision(),
+            movement: Clock::read(arena, picture, upper)?,
             choices,
             before,
             binding,
@@ -192,8 +195,18 @@ impl Rig {
                 .get_by_id(parts.upper)
                 .map_err(|_| tr!("limb-stale"))?,
         )?;
+        if parts.upper != self.parts().upper {
+            self.movement = Clock::read(arena, self.picture, parts.upper)?;
+        }
         self.binding.parts = parts;
         Ok(())
+    }
+
+    /// The upper part owns the pose. Followers may have different timing
+    /// for their own local transforms.
+    #[must_use]
+    pub fn movement_frame(&self, frame: u32) -> u32 {
+        self.movement.frame(frame)
     }
 
     #[must_use]
@@ -256,7 +269,8 @@ impl Rig {
 
     /// Start from the ordinary timeline view. Restore just this rig's
     /// previously linked layers to their local animation, then replace
-    /// the saved pose with the draft. Keep camera, pins and other rigs.
+    /// the saved pose with the draft. Pass the playhead time so each part
+    /// samples its own movement. Keep camera, pins and other rigs.
     pub fn preview(&self, arena: &Arena, view: &mut FrameView, time: Time, rest: bool) {
         if let Some(binding) = self.before {
             let upper = binding.parts.upper;
@@ -274,7 +288,9 @@ impl Rig {
         if !rest
             && self.linked()
             && self.has_keys()
-            && let Some(placement) = self.binding.placement(self.size, self.targets(time))
+            && let Some(placement) = self
+                .binding
+                .placement(self.size, self.targets(self.movement.at(time)))
         {
             placement.apply(&mut view.moves);
         }

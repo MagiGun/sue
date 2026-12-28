@@ -168,8 +168,15 @@ impl Review {
     fn at(&self, frame: u32) -> Time {
         Time::from_frames(i64::from(frame), self.rate)
     }
+
+    // The playhead and backdrop stay at draft.frame. Direct posing edits
+    // the movement the artist can actually see on that frame.
+    fn movement_frame(&self) -> u32 {
+        self.draft.rig.movement_frame(self.draft.frame)
+    }
+
     fn time(&self) -> Time {
-        self.at(self.draft.frame)
+        self.at(self.movement_frame())
     }
     fn targets(&self) -> Targets {
         self.draft.rig.targets(self.time())

@@ -384,7 +384,8 @@ fn add_cel(
             if at != target || (at == frame && cel.is_none() && wanted.is_none()) {
                 break;
             }
-            target += 1;
+            target =
+                super::cadence::next(row, super::cadence::Lane::Drawings, sequence.rate, target);
         }
     }
     if target >= length {

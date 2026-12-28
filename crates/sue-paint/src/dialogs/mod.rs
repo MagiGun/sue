@@ -10,6 +10,7 @@
 //! Each dialog says what it needs in [`Dialog::look`]; there is no table
 //! of fixed sizes.
 
+mod actor_timing;
 mod anim;
 pub(crate) mod assets;
 mod avatar;
@@ -217,6 +218,8 @@ pub(crate) enum Dialog {
     Avatar(Box<avatar::Review>),
     /// Animate an ordered list of image effects.
     TimelineFx(Box<timeline_fx::Form>),
+    /// Keep movement or drawing exposure on a local timing grid.
+    ActorTiming(Box<actor_timing::Form>),
     /// Review vector strokes and guide inserted drawings.
     Between(Box<between::Review>),
     Companion,
@@ -627,6 +630,12 @@ impl Dialog {
             Dialog::Between(review) => {
                 Look::new(tr!("between-title"), Width::Points(820.), review.footer()).fixed(520.)
             }
+            Dialog::ActorTiming(_) => Look::new(
+                tr!("actor-timing-title"),
+                Width::Points(530.),
+                Footer::ok_cancel(),
+            )
+            .fixed(412.),
             Dialog::TimelineFx(_) => Look::new(
                 tr!("timeline-fx-title"),
                 Width::Points(610.),
@@ -700,7 +709,7 @@ impl SuePaint {
         // Show cel settings over the canvas, even when a separate export
         // window would come up behind the working window.
         .host(
-            if matches!(dialog, Dialog::Pressure(_) | Dialog::Avatar(_) | Dialog::Limb(_) | Dialog::Between(_) | Dialog::ColorPins(_) | Dialog::TimelineFx(_))
+            if matches!(dialog, Dialog::Pressure(_) | Dialog::Avatar(_) | Dialog::Limb(_) | Dialog::Between(_) | Dialog::ColorPins(_) | Dialog::TimelineFx(_) | Dialog::ActorTiming(_))
                 || matches!(&dialog, Dialog::Anim(anim) if matches!(**anim, AnimDialog::Cels(_) | AnimDialog::GoToFrame(_) | AnimDialog::Camera(_)))
             {
                 DialogHost::Embedded
@@ -717,6 +726,9 @@ impl SuePaint {
         }
         if let Dialog::Between(review) = &dialog {
             host = host.accept_enabled(review.can_apply());
+        }
+        if let Dialog::ActorTiming(form) = &dialog {
+            host = host.accept_enabled(form.can_apply());
         }
         if let Dialog::Avatar(review) = &dialog {
             host = host.accept_enabled(review.can_apply());
@@ -753,6 +765,7 @@ impl SuePaint {
                     | Dialog::Views(_)
                     | Dialog::Avatar(_)
                     | Dialog::Limb(_)
+                    | Dialog::ActorTiming(_)
                     | Dialog::TimelineFx(_)
                     | Dialog::Between(_)
                     | Dialog::ColorPins(_)
@@ -895,6 +908,7 @@ impl SuePaint {
             Dialog::Correction(_, filter, ..) => self.correction_dialog_ui(ui, filter, cx, theme),
             Dialog::Companion => self.companion_panel(ui, cx, theme),
             Dialog::Between(review) => review.show(ui, theme, &cx.world.arena),
+            Dialog::ActorTiming(form) => form.ui(ui, theme, &cx.world.arena),
             Dialog::TimelineFx(form) => form.ui(ui, theme, &cx.world.arena),
             Dialog::Avatar(review) => review.show(ui, theme, cx, self),
             Dialog::Limb(review) => review.show(ui, theme, &cx.world.arena),
@@ -1056,6 +1070,7 @@ impl SuePaint {
                 cx.notify(tr!("companion-on"));
             }
             Dialog::Between(_) => unreachable!("reviewed before recording"),
+            Dialog::ActorTiming(form) => self.actor_timing_ok(cx, *form),
             Dialog::TimelineFx(form) => self.timeline_fx_ok(cx, *form),
             Dialog::Avatar(_) | Dialog::Limb(_) => unreachable!("reviewed before recording"),
             Dialog::ColorPins(_) => unreachable!("color pins complete before recording"),
@@ -1138,6 +1153,7 @@ impl SuePaint {
             | Dialog::Between(_)
             | Dialog::Avatar(_)
             | Dialog::Limb(_)
+            | Dialog::ActorTiming(_)
             | Dialog::TimelineFx(_)
             | Dialog::ColorPins(_)
             | Dialog::Shade(_)

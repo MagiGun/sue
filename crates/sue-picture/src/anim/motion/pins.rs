@@ -4,7 +4,7 @@
 
 use super::graph::{Channel, Tracks};
 use super::{CopiedKey, Ease, Edit, keyframes_on};
-use crate::anim::{setup, timeline};
+use crate::anim::{cadence::movement::Clock, setup, timeline};
 use crate::composite::{FrameView, PinWarp};
 use crate::doc;
 use crate::warp::Pin;
@@ -21,7 +21,7 @@ pub const START_FPS: u32 = 24;
 /// Two seconds of editable frames on a still page.
 pub const START_LENGTH: u32 = 48;
 const PROPERTY: &str = "anim.pins";
-const PREFIX: &str = "layer.pin.";
+pub(super) const PREFIX: &str = "layer.pin.";
 const VERSION: i64 = 1;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -162,6 +162,7 @@ pub struct Rig {
     picture: EntityId,
     layer: EntityId,
     revision: [u64; 2],
+    movement: Clock,
     size: [u32; 2],
     activated: bool,
     controls: Vec<Arc<Control>>,
@@ -226,9 +227,17 @@ impl Rig {
             layer,
             size: [raster.width(), raster.height()],
             revision: [page.revision(), entity.revision()],
+            movement: Clock::read(arena, picture, layer)?,
             activated,
             controls,
         })
+    }
+
+    /// The displayed movement tick at a playhead frame. Key operations
+    /// themselves accept exact times, including keys between ticks.
+    #[must_use]
+    pub fn movement_frame(&self, frame: u32) -> u32 {
+        self.movement.frame(frame)
     }
 
     /// The layer being posed.
@@ -415,10 +424,11 @@ impl Rig {
         changed
     }
 
-    /// Replace only the selected raster's pins in a draft frame.
+    /// Replace only the selected raster's pins at the given playhead time.
     pub fn preview(&self, view: &mut FrameView, time: Time, rest: bool) {
         view.pins.retain(|(id, _)| *id != self.layer);
         if !rest {
+            let time = self.movement.at(time);
             let pins = self
                 .controls
                 .iter()
@@ -436,7 +446,10 @@ impl Rig {
     /// Rejects a stale draft or a newly locked layer.
     pub fn edit(&self, arena: &Arena) -> Result<Option<Edit>, String> {
         let before = Self::open(arena, self.picture, self.layer)?;
-        if self.revision != before.revision || self.size != before.size {
+        if self.revision != before.revision
+            || self.size != before.size
+            || self.movement != before.movement
+        {
             return Err(tr!("pins-stale"));
         }
         if before == *self {

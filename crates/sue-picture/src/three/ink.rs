@@ -137,7 +137,8 @@ impl Ink3D {
         let mut view = time
             .and_then(|time| crate::anim::motion::camera_at(arena, layer, time))
             .unwrap_or_else(|| View3D::of(entity));
-        let actor = time.and_then(|time| crate::anim::motion::figure::sample(arena, layer, time));
+        let actor =
+            time.and_then(|time| crate::anim::motion::figure::displayed(arena, layer, time));
         // A line pass needs only geometry, normals and fog. Skip both
         // shadow passes when the artist only wants outlines.
         view.shadows &= settings.tones;

@@ -124,6 +124,70 @@ fn limb_preview_matches_pixels_after_one_edit_undo_redo_and_reopen() {
 }
 
 #[test]
+fn limb_report_keeps_raw_key_addresses_and_previews_the_visible_tick() {
+    let root = Private::new().unwrap();
+    let mut s = Session::boot(&root.0, true).unwrap();
+    let [upper, lower, hand] = scene(&mut s);
+    s.execute(
+        "sue_path",
+        &json!({"layer":hand,"paths":[
+            {"d":"M85 21 L91 21 91 27 85 27 Z","fill":"#ff0000"}
+        ]}),
+    )
+    .unwrap();
+    s.execute(
+        "sue_canvas",
+        &json!({"action":"timeline","fps":60,"frames":20}),
+    )
+    .unwrap();
+    let rows = s.execute("sue_timing", &json!({"action":"list"})).unwrap();
+    let row = rows["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["owner"] == upper)
+        .unwrap();
+    s.execute(
+        "sue_timing",
+        &json!({"action":"apply","rows":[row["index"]],
+        "start":0,"end":10,"motion":12}),
+    )
+    .unwrap();
+    let made = request(
+        &mut s,
+        &json!({"action":"apply","layer":upper,"lower":lower,"end":hand,
+        "rest":[[16,24],[48,24],[80,24]],"follow":false,"frame":7,
+        "keys":[{"frame":5,"goal":[48,56],"twist":90,"ease":"hold"},
+                {"frame":7,"goal":[80,24],"twist":0,"ease":"linear"}]}),
+    );
+    assert_eq!(made["frame"], 7);
+    assert_eq!(made["at_key"], true);
+    assert_eq!(made["ease"], "linear");
+    assert_eq!(made["sampled_frame"], 5);
+    assert_eq!(made["sampled_at_key"], true);
+    assert_eq!(made["sampled_ease"], "hold");
+    near(&made["goal"], [48., 56.]);
+    let proof = request(
+        &mut s,
+        &json!({"action":"preview","layer":hand,"frame":7,"side":64}),
+    );
+    assert_eq!(proof["joints"], made["joints"]);
+    let live = s
+        .execute(
+            "sue_preview",
+            &json!({"source":"canvas","side":64,"frame":7}),
+        )
+        .unwrap();
+    assert_eq!(proof["image_block"], live["image_block"]);
+    let after = request(
+        &mut s,
+        &json!({"action":"inspect","layer":upper,"frame":10}),
+    );
+    assert_eq!(after["sampled_frame"], 10);
+    near(&after["goal"], [80., 24.]);
+}
+
+#[test]
 fn limb_key_edits_preserve_holds_and_refuse_collisions_or_stale_replacement() {
     let root = Private::new().unwrap();
     let mut s = Session::boot(&root.0, true).unwrap();

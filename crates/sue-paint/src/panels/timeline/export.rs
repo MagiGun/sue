@@ -21,6 +21,8 @@ mod files;
 mod movie_tests;
 #[cfg(test)]
 mod retained;
+#[cfg(test)]
+mod speed67;
 
 /// What a picked file is exported with: the settings kept in the dialog
 /// before it.

@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::canvas::marks;
-use crate::composite::{self, FrameView};
+use crate::composite;
 use egui::{
     Align2, ColorImage, CursorIcon, Key, Modifiers, PointerButton, Pos2, Rect, Sense, Stroke,
     TextureHandle, TextureOptions, Ui, Vec2, pos2, vec2,
@@ -16,9 +16,9 @@ use sue_wm::ui::{self as wm_ui, TextRole};
 pub(super) struct Preview {
     zoom: f32,
     pan: Vec2,
-    source: Option<(u32, Arc<FrameView>)>,
+    source: PoseSource,
     image: Option<TextureHandle>,
-    cached: Option<(u32, bool, bool, [i64; 4])>,
+    cached: Option<(u64, bool, bool, [i64; 4])>,
 }
 
 impl std::fmt::Debug for Preview {
@@ -119,7 +119,12 @@ impl Form {
         source: &FrameView,
         crop: [i64; 4],
     ) -> Option<&TextureHandle> {
-        let key = (self.draft.frame, self.draft.bind, self.solo, crop);
+        let key = (
+            self.preview.source.stamp(),
+            self.draft.bind,
+            self.solo,
+            crop,
+        );
         if self.preview.cached != Some(key) {
             let mut view = source.clone();
             let layer = self.draft.rig.layer();
@@ -132,7 +137,7 @@ impl Form {
             }
             self.draft
                 .rig
-                .preview(&mut view, self.time(), self.draft.bind);
+                .preview(&mut view, self.at(self.draft.frame), self.draft.bind);
             let (pixels, [w, h]) =
                 composite::preview_frame(arena, self.picture, [768, 432], &view, Some(crop))?;
             let image = ColorImage::from_rgba_unmultiplied([w as usize, h as usize], &pixels);
@@ -266,7 +271,7 @@ impl Form {
             let steps = (self.length - 1).clamp(1, 64);
             for step in 0..=steps {
                 let frame = u64::from(step) * u64::from(self.length - 1) / u64::from(steps);
-                let time = Time::from_frames(frame as i64, self.rate);
+                let time = self.at(self.draft.rig.movement_frame(frame as u32));
                 if let Some(pin) = self.draft.rig.pin(self.draft.index, time) {
                     let at = space.screen(pin.to);
                     if let Some(prev) = last {
@@ -329,16 +334,8 @@ impl Form {
         };
         let style = LayerStyle::of(entity);
         let frame = self.draft.frame;
-        let view = match &self.preview.source {
-            Some((cached, view)) if *cached == frame => view.clone(),
-            _ => {
-                let view = Arc::new(
-                    anim::frame_view(arena, self.picture, frame, None, None).unwrap_or_default(),
-                );
-                self.preview.source = Some((frame, view.clone()));
-                view
-            }
-        };
+        let tick = self.movement_frame();
+        let view = self.preview.source.frame(arena, self.picture, frame, tick);
         let inverse = view.warp(arena, layer).unwrap_or([1., 0., 0., 1., 0., 0.]);
         let visible = style.visible
             && !style.draft
