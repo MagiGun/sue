@@ -251,9 +251,51 @@ impl SuePaint {
         }
         let mut mask = mask?;
         if clip {
+            // Auto Select includes the overlap. A bucket may paint under
+            // a hairline, but on or above its layer that would hide it.
+            if sub.tool == crate::tools::Tool::Fill && settings.follows_ink() {
+                let target = self.area_target(arena).ok()?;
+                let (under_ink, editing_included) = self.ink_position(sub, target.id, arena)?;
+                let protect = if !under_ink || target.mask {
+                    Some(std::borrow::Cow::Borrowed(reference.as_slice()))
+                } else if editing_included {
+                    Some(placed(arena, target.id, target.offset, size)?)
+                } else {
+                    None
+                };
+                if let Some(pixels) = protect {
+                    for (i, value) in mask.iter_mut().enumerate() {
+                        if *value != 0 && !like(&pixels, first, i, settings.tolerance) {
+                            *value = 0;
+                        }
+                    }
+                }
+            }
             self.clip_area(&mut mask, size);
         }
         Some(mask)
+    }
+
+    /// Is there a reference above the color, and does the editing layer
+    /// itself contribute to the reference?
+    fn ink_position(&self, sub: &SubTool, id: EntityId, arena: &Arena) -> Option<(bool, bool)> {
+        if sub.referred() == fill::Refer::Editing {
+            return Some((false, true));
+        }
+        let layers = fill::ReferLayer::of_picture(arena, self.picture()?);
+        let refs = fill::referred(
+            &layers,
+            Some(id),
+            &self.doc()?.picked,
+            sub.referred(),
+            sub.exclude,
+        );
+        let under_ink = layers
+            .iter()
+            .rev()
+            .take_while(|layer| layer.id != id)
+            .any(|layer| refs.contains(&layer.id));
+        Some((under_ink, refs.contains(&id)))
     }
 
     /// A selection limits the result. Its edge never becomes an ink
@@ -409,21 +451,9 @@ impl SuePaint {
         let recolor = !pen && sub.close_target != fill::Target::All;
         let mut protect = sub.referred() == fill::Refer::Editing;
         if !recolor && !protect && !target.mask {
-            let layers = fill::ReferLayer::of_picture(arena, self.picture()?);
-            let refs = fill::referred(
-                &layers,
-                Some(target.id),
-                &self.doc()?.picked,
-                sub.referred(),
-                sub.exclude,
-            );
-            let under_ink = layers
-                .iter()
-                .rev()
-                .take_while(|layer| layer.id != target.id)
-                .any(|layer| refs.contains(&layer.id));
+            let (under_ink, editing_included) = self.ink_position(sub, target.id, arena)?;
             if under_ink {
-                protect = refs.contains(&target.id);
+                protect = editing_included;
             } else {
                 // The color layer sits above the ink. A one-pixel
                 // overlap here would hide a thin outline completely.
@@ -706,6 +736,54 @@ pub(in crate::canvas) mod tests {
             .unwrap();
         let at = ((10 * SIZE[0] + x) * 4) as usize;
         [bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]]
+    }
+
+    #[test]
+    fn darkest_pixel_selects_the_hairline_but_only_paints_under_it() {
+        let ink = picture(|x, _| x == 23);
+        let clear = picture(|_, _| false);
+        with_layers(
+            vec![(clear.clone(), false), (ink, false), (clear, false)],
+            |paint, cx, ids| {
+                let mut auto = sub(Tool::AutoSelect, 0).referring(fill::Refer::All);
+                auto.spread = 8;
+                auto.scaling_mode = fill::ScalingMode::ToDarkestPixel;
+                paint.auto_select(Pos2::new(10.0, 10.0), &auto, Op::Replace, SIZE, cx);
+                let selected = selection(paint);
+                assert_eq!(&selected.mask()[22..=24], &[255, 255, 0]);
+                let mut mask = vec![255; 80 * 40];
+                mask[10 * 80 + 22] = 128;
+                paint
+                    .doc_mut()
+                    .unwrap()
+                    .set_selection(Selection::from_mask(80, 40, mask));
+                paint.set_drawing_color([255, 0, 0]);
+                let mut bucket = sub(Tool::Fill, 0);
+                bucket.spread = auto.spread;
+                bucket.scaling_mode = auto.scaling_mode;
+                for (index, refer, edge) in [
+                    (0, fill::Refer::All, [255, 0, 0, 255]),
+                    (1, fill::Refer::Editing, [0, 0, 0, 255]),
+                    (2, fill::Refer::All, [0, 0, 0, 0]),
+                ] {
+                    let color = ids[index];
+                    paint.doc_mut().unwrap().layer = Some(color);
+                    bucket.set_referred(refer);
+                    let depth = cx.history.depth();
+                    paint.bucket(&[[10.0, 10.0]], &bucket, SIZE, cx);
+                    assert_eq!(cx.history.depth(), depth + 1);
+                    assert_eq!(pixel(cx, color, 22), [255, 0, 0, 128]);
+                    assert_eq!(pixel(cx, color, 23), edge);
+                    assert_eq!(alpha(cx, color, 24), 0);
+                    assert_eq!(pixel(cx, ids[1], 23), [0, 0, 0, 255]);
+                    cx.history.undo(cx.world).unwrap();
+                    assert_eq!(alpha(cx, color, 22), 0);
+                    cx.history.redo(cx.world).unwrap();
+                    assert_eq!(pixel(cx, color, 23), edge);
+                    cx.history.undo(cx.world).unwrap();
+                }
+            },
+        );
     }
 
     #[test]

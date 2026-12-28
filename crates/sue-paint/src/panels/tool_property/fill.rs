@@ -8,7 +8,7 @@ use sue_wm::ui::{self, Density, Space, Tip};
 
 use super::select::select_ops;
 use super::{Category, Rows};
-use crate::fill::{Exclude, Refer, Target};
+use crate::fill::{Exclude, Refer, ScalingMode, Target};
 use crate::gradient::{Edge, MIN_ASPECT, Shape};
 use crate::gradient_bar::{GradientLibrary, gradient_bar, stop_ui};
 use crate::gradient_map::GradientMap;
@@ -127,6 +127,16 @@ fn area_rows(ui: &mut Ui, rows: &mut Rows<'_>, sub: &mut SubTool) {
     ) {
         sub.gap = gap as u32;
     }
+    if sub.gap > 0 && sub.connected_only {
+        rows.check(
+            ui,
+            "fill-narrow-areas",
+            Category::Area,
+            &tr!("fill-narrow-areas"),
+            Some(&tr!("fill-narrow-areas-hint")),
+            &mut sub.fill_narrow,
+        );
+    }
     rows.percent(
         ui,
         "tolerance",
@@ -148,6 +158,27 @@ fn area_rows(ui: &mut Ui, rows: &mut Rows<'_>, sub: &mut SubTool) {
         false,
     ) {
         sub.spread = spread.round() as i32;
+    }
+    if sub.spread != 0 {
+        let modes = [
+            ScalingMode::Rectangle,
+            ScalingMode::Round,
+            ScalingMode::ToDarkestPixel,
+        ];
+        let mut chosen = modes
+            .iter()
+            .position(|mode| *mode == sub.scaling_mode)
+            .unwrap_or(0);
+        if rows.choice(
+            ui,
+            "scaling-mode",
+            Category::Area,
+            &tr!("scaling-mode"),
+            &mut chosen,
+            &[tr!("rectangle"), tr!("round"), tr!("to-darkest-pixel")],
+        ) {
+            sub.scaling_mode = modes[chosen];
+        }
     }
 }
 

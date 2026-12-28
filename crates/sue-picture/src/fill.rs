@@ -298,6 +298,18 @@ fn layer_on_picture(arena: &Arena, layer: EntityId, size: [u32; 2]) -> Option<Ve
 
 // ----- Which pixels it takes ---------------------------------------------------------
 
+/// How Area scaling treats an outline.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ScalingMode {
+    /// Expand or shrink with a square footprint.
+    #[default]
+    Rectangle,
+    /// Expand or shrink with a circular footprint.
+    Round,
+    /// Limit growth to the nearest peak of reference ink.
+    ToDarkestPixel,
+}
+
 /// How a Fill or Auto Select takes its area from what it looks at.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct AreaSettings {
@@ -305,9 +317,13 @@ pub struct AreaSettings {
     pub tolerance: f32,
     /// Close gap level, 0 (none) to 4 ([`gap_radius`]).
     pub gap: u32,
+    /// Restore closed tips that disappeared under Close gap.
+    pub fill_narrow: bool,
     /// Area scaling in pixels: above nothing it spreads under the lines,
     /// below nothing it keeps back from them.
     pub spread: i32,
+    /// The shape or ink limit of a nonzero spread.
+    pub scaling_mode: ScalingMode,
     /// Only pixels joined to the one clicked (Apply to connected pixels
     /// only); off, every like pixel of the picture.
     pub connected_only: bool,
@@ -320,10 +336,22 @@ impl Default for AreaSettings {
         Self {
             tolerance: 0.0,
             gap: 0,
+            fill_narrow: false,
             spread: 0,
+            scaling_mode: ScalingMode::default(),
             connected_only: true,
             antialias: AntiAlias::None,
         }
+    }
+}
+
+impl AreaSettings {
+    /// Follow the ink for To darkest pixel and for the one-pixel tuck
+    /// on a recovered tip. A square tuck could jump a diagonal hairline.
+    #[must_use]
+    pub fn follows_ink(&self) -> bool {
+        (self.spread > 0 && self.scaling_mode == ScalingMode::ToDarkestPixel)
+            || (self.spread == 0 && self.gap > 0 && self.connected_only && self.fill_narrow)
     }
 }
 
@@ -331,28 +359,43 @@ impl Default for AreaSettings {
 /// `size`), as one coverage byte a pixel.
 #[must_use]
 pub fn area(reference: &[u8], size: [u32; 2], seed: [u32; 2], settings: &AreaSettings) -> Vec<u8> {
+    area_with_gap(reference, size, seed, settings, gap_radius(settings.gap))
+}
+
+fn area_with_gap(
+    reference: &[u8],
+    size: [u32; 2],
+    seed: [u32; 2],
+    settings: &AreaSettings,
+    gap: u32,
+) -> Vec<u8> {
     let [width, height] = size;
     let count = width as usize * height as usize;
     if seed[0] >= width || seed[1] >= height || reference.len() < count * 4 {
         return vec![0; count];
     }
-    let hard = if settings.connected_only {
-        flood_closing(
-            reference,
+    if settings.connected_only && gap == 0 && settings.spread == 0 {
+        return soften(
+            flood(reference, size, seed, settings.tolerance),
             size,
-            seed,
-            settings.tolerance,
-            gap_radius(settings.gap),
-            settings.spread,
-        )
+            settings,
+        );
+    }
+    let region = if settings.connected_only {
+        // Compare once against the click, even when the nearest surviving
+        // center is a slightly different color within tolerance.
+        let joined = flood_joined(reference, size, seed, settings.tolerance);
+        if gap == 0 {
+            joined.into_iter().map(|v| v != 0).collect()
+        } else {
+            close_from_seed(joined, size, seed, gap, settings.fill_narrow)
+        }
     } else {
-        let like = like_pixels(reference, size, seed, settings.tolerance);
-        scale_area(&like, width, height, settings.spread)
-            .into_iter()
-            .map(|inside| if inside { 255 } else { 0 })
-            .collect()
+        like_pixels(reference, size, seed, settings.tolerance)
     };
-    antialias(&hard, width, height, settings.antialias)
+    let pixels = reference.as_chunks::<4>().0;
+    let hard = scale_area(&region, size, settings, |i| pixels[i]);
+    soften(hard, size, settings)
 }
 
 /// Every pixel of `reference` like the one at `seed`, joined to it or not.
@@ -547,29 +590,17 @@ pub fn flood_closing(
     gap: u32,
     spread: i32,
 ) -> Vec<u8> {
-    if gap == 0 && spread == 0 {
-        return flood(reference, size, seed, tolerance);
-    }
-    let [width, height] = size;
-    // Compare once against the actual click, including when the nearest
-    // surviving pixel is a slightly different color within tolerance.
-    let joined = flood_joined(reference, size, seed, tolerance);
-    if seed[0] >= width || seed[1] >= height || reference.len() < joined.len() * 4 {
-        return joined;
-    }
-    let mut region = if gap == 0 {
-        joined.into_iter().map(|v| v != 0).collect()
-    } else {
-        close_from_seed(joined, size, seed, gap)
-    };
-    // Under the lines: one pixel always (as the plain fill), more by a
-    // spread above nothing; a spread below nothing pulls the area back
-    // from the lines.
-    region = scale_area(&region, width, height, spread);
-    region
-        .into_iter()
-        .map(|inside| if inside { 255 } else { 0 })
-        .collect()
+    area_with_gap(
+        reference,
+        size,
+        seed,
+        &AreaSettings {
+            tolerance,
+            spread,
+            ..AreaSettings::default()
+        },
+        gap,
+    )
 }
 
 /// A surviving center has a completely open square of radius r. Every
@@ -635,14 +666,58 @@ fn nearby_centers(
     (nearest, allow_exterior)
 }
 
+/// Side steps only. A diagonal step could cross a one-pixel line.
+fn neighbours(i: usize, w: usize, count: usize) -> impl Iterator<Item = usize> {
+    let x = i % w;
+    [
+        (x > 0).then_some(i.wrapping_sub(1)),
+        (x + 1 < w).then_some(i + 1),
+        (i >= w).then_some(i.wrapping_sub(w)),
+        (i + w < count).then_some(i + w),
+    ]
+    .into_iter()
+    .flatten()
+}
+
+/// A click far down a taper may have no surviving center within the
+/// gap radius. Follow the original passage back to a possible center.
+/// The closed-tip check below must still reach the click from that side.
+fn center_from_tip(start: usize, w: usize, walls: &[bool], blocked: &[bool]) -> Option<usize> {
+    let mut seen = vec![false; walls.len()];
+    let mut queue = std::collections::VecDeque::from([start]);
+    seen[start] = true;
+    while let Some(i) = queue.pop_front() {
+        for next in neighbours(i, w, walls.len()) {
+            if !blocked[next] {
+                return Some(next);
+            }
+            if !walls[next] && !seen[next] {
+                seen[next] = true;
+                queue.push_back(next);
+            }
+        }
+    }
+    None
+}
+
 /// Take one connected center, then undo the same square thickening.
 /// No flood through the original open break is allowed on an edge click.
-fn close_from_seed(joined: Vec<u8>, size: [u32; 2], seed: [u32; 2], gap: u32) -> Vec<bool> {
+fn close_from_seed(
+    joined: Vec<u8>,
+    size: [u32; 2],
+    seed: [u32; 2],
+    gap: u32,
+    fill_narrow: bool,
+) -> Vec<bool> {
     let [width, height] = size;
     let (w, h) = (width as usize, height as usize);
     let walls: Vec<bool> = joined.into_iter().map(|v| v == 0).collect();
     let blocked = dilate(&walls, width, height, gap);
-    let (centers, allow_exterior) = nearby_centers(&walls, &blocked, size, seed, gap);
+    let (mut centers, allow_exterior) = nearby_centers(&walls, &blocked, size, seed, gap);
+    let click = seed[1] as usize * w + seed[0] as usize;
+    if centers.is_empty() && fill_narrow && blocked.iter().any(|&v| !v) {
+        centers.extend(center_from_tip(click, w, &walls, &blocked));
+    }
     let Some(&start) = centers.first() else {
         // The original connected component can be restored whole only
         // when it is enclosed and completely erased by thickening. A
@@ -664,23 +739,11 @@ fn close_from_seed(joined: Vec<u8>, size: [u32; 2], seed: [u32; 2], gap: u32) ->
             region.fill(false);
             return region;
         }
-        let mut visit = |next: usize| {
+        for next in neighbours(i, w, walls.len()) {
             if !blocked[next] && !region[next] {
                 region[next] = true;
                 queue.push_back(next);
             }
-        };
-        if x > 0 {
-            visit(i - 1);
-        }
-        if x + 1 < w {
-            visit(i + 1);
-        }
-        if y > 0 {
-            visit(i - w);
-        }
-        if y + 1 < h {
-            visit(i + w);
         }
     }
     // Ties within one region are harmless. Across different regions a
@@ -689,7 +752,7 @@ fn close_from_seed(joined: Vec<u8>, size: [u32; 2], seed: [u32; 2], gap: u32) ->
         region.fill(false);
         return region;
     }
-    drop(blocked);
+    let narrow_walls = fill_narrow.then_some(blocked);
     let restored = dilate(&region, width, height, gap);
     for (i, inside) in region.iter_mut().enumerate() {
         let (x, y) = (i % w, i / w);
@@ -700,21 +763,124 @@ fn close_from_seed(joined: Vec<u8>, size: [u32; 2], seed: [u32; 2], gap: u32) ->
                     || y > 0 && restored[i - w]
                     || y + 1 < h && restored[i + w]);
     }
+    if let Some(blocked) = narrow_walls {
+        restore_tips(&mut region, &walls, &blocked, size, |_| true);
+        if !region[click] {
+            region.fill(false);
+        }
+    }
     region
 }
 
-/// `region` tucked one pixel under the lines it stops at, then grown by
-/// `spread` pixels or, below nothing, shrunk by as many (Area scaling).
-fn scale_area(region: &[bool], width: u32, height: u32, spread: i32) -> Vec<bool> {
-    if spread >= 0 {
-        return dilate(region, width, height, 1 + spread.unsigned_abs());
+/// The usual one-pixel overlap plus the chosen spread. Shrinking eats
+/// into the tucked mask from outside. Only growth can follow ink.
+fn scale_area(
+    region: &[bool],
+    size: [u32; 2],
+    settings: &AreaSettings,
+    pixel: impl Fn(usize) -> [u8; 4],
+) -> Vec<u8> {
+    let [width, height] = size;
+    let spread = settings.spread;
+    let shrink = spread < 0;
+    let radius = spread.unsigned_abs() + u32::from(!shrink);
+    if settings.follows_ink() {
+        return to_darkest(region, width as usize, radius, pixel);
     }
-    let tucked = dilate(region, width, height, 1);
-    let outside: Vec<bool> = tucked.iter().map(|inside| !inside).collect();
-    dilate(&outside, width, height, spread.unsigned_abs())
+    let outside;
+    let source = if shrink {
+        outside = dilate(region, width, height, 1)
+            .into_iter()
+            .map(|v| !v)
+            .collect::<Vec<_>>();
+        &outside[..]
+    } else {
+        region
+    };
+    let coverage = |inside: bool| if inside != shrink { 255 } else { 0 };
+    if settings.scaling_mode == ScalingMode::Round && spread != 0 {
+        // Use the same Euclidean distances as Expand selected area. The
+        // half-coverage contour is the hard disk, before anti-aliasing.
+        let edge = crate::effects::Edge::build(
+            |x, y| {
+                if x >= 0
+                    && y >= 0
+                    && x < i64::from(width)
+                    && y < i64::from(height)
+                    && source[y as usize * width as usize + x as usize]
+                {
+                    1.0
+                } else {
+                    0.0
+                }
+            },
+            [0, 0, width, height],
+            radius.min(21) as f32,
+        );
+        return (0..height)
+            .flat_map(|y| (0..width).map(move |x| (x, y)))
+            .map(|(x, y)| coverage(edge.at(x, y) >= 0.5))
+            .collect();
+    }
+    dilate(source, width, height, radius)
         .into_iter()
-        .map(|outside| !outside)
+        .map(coverage)
         .collect()
+}
+
+/// Follow increasing opacity on a transparent reference and decreasing
+/// luminance on opaque artwork. A flat crest stops the front at its first
+/// pixel. A flat opening left by Close gap cannot lead it out of the fill.
+fn to_darkest(
+    region: &[bool],
+    width: usize,
+    radius: u32,
+    pixel: impl Fn(usize) -> [u8; 4],
+) -> Vec<u8> {
+    let strength = |i| {
+        let [r, g, b, a] = pixel(i);
+        let luma = 299 * u32::from(r) + 587 * u32::from(g) + 114 * u32::from(b);
+        (a, if a == 0 { 0 } else { 255_000 - luma })
+    };
+    let mut mask: Vec<u8> = region.iter().map(|&v| if v { 255 } else { 0 }).collect();
+    let mut front = std::collections::VecDeque::new();
+    let mut advance = |i: usize, front: &mut std::collections::VecDeque<usize>| {
+        for next in neighbours(i, width, region.len()) {
+            if mask[next] == 0 && strength(next) > strength(i) {
+                mask[next] = 255;
+                front.push_back(next);
+            }
+        }
+    };
+    for (i, &inside) in region.iter().enumerate() {
+        if inside {
+            advance(i, &mut front);
+        }
+    }
+    for _ in 1..radius {
+        if front.is_empty() {
+            break;
+        }
+        for _ in 0..front.len() {
+            let i = front.pop_front().expect("a pixel on this front");
+            advance(i, &mut front);
+        }
+    }
+    mask
+}
+
+fn soften(hard: Vec<u8>, [width, height]: [u32; 2], settings: &AreaSettings) -> Vec<u8> {
+    if settings.antialias == AntiAlias::None {
+        return hard;
+    }
+    let mut out = antialias(&hard, width, height, settings.antialias);
+    if settings.follows_ink() {
+        // Softening across the peak would put a halo past a hairline.
+        for (cover, limit) in out.iter_mut().zip(hard) {
+            *cover = (*cover).min(limit);
+        }
+    }
+    out
 }
 
 /// The mask grown by one pixel in every direction.
@@ -1173,22 +1339,49 @@ pub fn enclosed(reference: &[u8], size: [u32; 2], lasso: &[u8]) -> Vec<u8> {
     )
 }
 
+/// The only missing pixels that belong to a closed tip are those cut
+/// off by ink and this fill. Any route to another surviving center,
+/// the canvas edge or the outside of the stroke means a real opening.
+fn restore_tips(
+    region: &mut [bool],
+    walls: &[bool],
+    blocked: &[bool],
+    size: [u32; 2],
+    inside: impl Fn(usize) -> bool,
+) {
+    let missing = |i: usize| !walls[i] && !region[i];
+    let tips = contained(
+        size,
+        |i| missing(i) && blocked[i] && inside(i),
+        |i| missing(i) && (!blocked[i] || !inside(i)),
+    );
+    for (keep, tip) in region.iter_mut().zip(tips) {
+        *keep |= tip;
+    }
+}
+
 /// Which clear pixels are cut off from the lasso's boundary by ink.
+fn closed_regions(lines: &[bool], size: [u32; 2], lasso: &[u8], ink_at_edge: bool) -> Vec<bool> {
+    // A pen that just covers a hole need not also cover the ink around it.
+    contained(
+        size,
+        |i| !lines[i] && lasso[i] >= 128,
+        |i| lasso[i] < 128 && !(ink_at_edge && lines[i]),
+    )
+}
+
 /// Flood from the outside in, marking each pixel before it is queued.
 /// The queue holds the advancing edge even on a large, empty sheet.
-fn closed_regions(
-    lines: &[bool],
+fn contained(
     [width, height]: [u32; 2],
-    lasso: &[u8],
-    ink_at_edge: bool,
+    candidate: impl Fn(usize) -> bool,
+    open: impl Fn(usize) -> bool,
 ) -> Vec<bool> {
     let (w, h) = (width as usize, height as usize);
-    let mut keep = vec![false; lines.len()];
+    let mut keep = vec![false; w * h];
     let mut queue = std::collections::VecDeque::new();
-    // A pen that just covers a hole need not also cover the ink around it.
-    let open = |i: usize| lasso[i] < 128 && !(ink_at_edge && lines[i]);
-    for i in 0..lines.len() {
-        if lines[i] || lasso[i] < 128 {
+    for (i, cell) in keep.iter_mut().enumerate() {
+        if !candidate(i) {
             continue;
         }
         let (x, y) = (i % w, i / w);
@@ -1203,28 +1396,15 @@ fn closed_regions(
         {
             queue.push_back(i);
         } else {
-            keep[i] = true;
+            *cell = true;
         }
     }
     while let Some(i) = queue.pop_front() {
-        let (x, y) = (i % w, i / w);
-        let mut visit = |next: usize| {
+        for next in neighbours(i, w, keep.len()) {
             if keep[next] {
                 keep[next] = false;
                 queue.push_back(next);
             }
-        };
-        if x > 0 {
-            visit(i - 1);
-        }
-        if x + 1 < w {
-            visit(i + 1);
-        }
-        if y > 0 {
-            visit(i - w);
-        }
-        if y + 1 < h {
-            visit(i + w);
         }
     }
     keep
@@ -1247,11 +1427,9 @@ pub fn enclosed_with(
         return vec![0; count];
     }
     let limit = line_threshold(settings);
-    let lines: Vec<bool> = reference.as_chunks::<4>().0[..count]
-        .iter()
-        .map(|p| p[3] > limit)
-        .collect();
-    enclosed_area(&lines, size, lasso, settings, false)
+    let pixels = reference.as_chunks::<4>().0;
+    let lines: Vec<bool> = pixels[..count].iter().map(|p| p[3] > limit).collect();
+    enclosed_area(&lines, size, lasso, settings, false, |i| pixels[i])
 }
 
 fn line_threshold(settings: &AreaSettings) -> u8 {
@@ -1265,6 +1443,7 @@ fn enclosed_area(
     lasso: &[u8],
     settings: &AreaSettings,
     ink_at_edge: bool,
+    pixel: impl Fn(usize) -> [u8; 4],
 ) -> Vec<u8> {
     let [width, height] = size;
     let count = lines.len();
@@ -1279,10 +1458,13 @@ fn enclosed_area(
         // otherwise swallow small closed details such as a pupil.
         let thick = dilate(lines, width, height, gap);
         let sealed = closed_regions(&thick, size, lasso, ink_at_edge);
-        drop(thick);
+        let narrow_walls = settings.fill_narrow.then_some(thick);
         let restored = dilate(&sealed, width, height, gap);
         for (i, keep) in region.iter_mut().enumerate() {
             *keep |= restored[i] && !lines[i] && lasso[i] >= 128;
+        }
+        if let Some(blocked) = narrow_walls {
+            restore_tips(&mut region, lines, &blocked, size, |i| lasso[i] >= 128);
         }
     }
     let hard = if settings.spread == 0 {
@@ -1299,16 +1481,9 @@ fn enclosed_area(
             })
             .collect::<Vec<_>>()
     } else {
-        scale_area(&region, width, height, settings.spread)
-            .into_iter()
-            .map(|keep| if keep { 255 } else { 0 })
-            .collect()
+        scale_area(&region, size, settings, pixel)
     };
-    let mut out = if settings.antialias == AntiAlias::None {
-        hard
-    } else {
-        antialias(&hard, width, height, settings.antialias)
-    };
+    let mut out = soften(hard, size, settings);
     for (i, value) in out.iter_mut().enumerate() {
         // Filling the open spaces on both sides of a stroke mustn't
         // cover the ink separating them.
@@ -1404,7 +1579,9 @@ pub fn leftover_pen(
                 .map(|p| p[3] > limit),
         );
     }
-    let coverage = enclosed_area(&lines, tile, &sweep, settings, true);
+    let coverage = enclosed_area(&lines, tile, &sweep, settings, true, |i| {
+        pixels[start(y0 + (i / row) as u32) + i % row]
+    });
     for (y, values) in (y0..y1).zip(coverage.chunks_exact(row)) {
         out[start(y)..start(y) + row].copy_from_slice(values);
     }
@@ -1553,6 +1730,13 @@ mod tests {
         let held = leftover_pen(&reference, size, &tap, 32.0, &close);
         assert_eq!(held[at(32, 32)], 255);
         assert_eq!(held[at(23, 32)], 0, "the outside stays clear");
+        let darkest = AreaSettings {
+            scaling_mode: ScalingMode::ToDarkestPixel,
+            ..close
+        };
+        let mask = leftover_pen(&reference, size, &tap, 32.0, &darkest);
+        assert_eq!(&mask[at(23, 32)..=at(25, 32)], &[0, 170, 255]);
+        assert_eq!(mask[at(32, 24)], 0, "the flat break is not ink");
         let bad = leftover_pen(&reference, size, &[[f32::NAN, 24.5]], 10.0, &close);
         assert!(bad.iter().all(|&v| v == 0));
         let off = leftover_pen(&reference, size, &[[-1000.0, -1000.0]], 10.0, &close);
@@ -1814,6 +1998,138 @@ mod tests {
 
     fn count(mask: &[u8]) -> usize {
         mask.iter().filter(|value| **value != 0).count()
+    }
+
+    #[test]
+    fn narrow_tips_survive_a_gap_elsewhere_in_the_outline() {
+        // A room with a one-pixel break at the top, tapering to a long
+        // point at the right. The last wall is only one pixel thick.
+        let size = [35, 25];
+        let at = |x: usize, y: usize| y * 35 + x;
+        let mut pixels = vec![0; 35 * 25 * 4];
+        for y in 4_usize..=20 {
+            for x in 5..=29 {
+                let open = ((6..=15).contains(&x) && (6..=18).contains(&y))
+                    || ((16..=20).contains(&x) && y.abs_diff(12) <= 1)
+                    || ((21..=28).contains(&x) && y == 12)
+                    || (x == 10 && y < 6);
+                if !open {
+                    pixels[at(x, y) * 4 + 3] = 255;
+                }
+            }
+        }
+        let mut settings = AreaSettings {
+            gap: 1,
+            ..Default::default()
+        };
+        let plain = area(&pixels, size, [10, 12], &settings);
+        assert_eq!(plain[at(28, 12)], 0);
+        settings.fill_narrow = true;
+        let tip = area(&pixels, size, [10, 12], &settings);
+        assert_eq!(tip[at(28, 12)], 255);
+        assert_eq!(tip[at(10, 1)], 0);
+        assert_eq!(area(&pixels, size, [28, 12], &settings), tip);
+        settings.spread = 8;
+        settings.scaling_mode = ScalingMode::ToDarkestPixel;
+        for mask in [
+            area(&pixels, size, [10, 12], &settings),
+            enclosed_with(&pixels, size, &[255; 35 * 25], &settings),
+        ] {
+            assert_eq!(&mask[at(27, 12)..=at(30, 12)], &[255, 255, 255, 0]);
+            assert_eq!(mask[at(10, 4)], 0, "no growth through the break");
+        }
+    }
+
+    #[test]
+    fn a_narrow_passage_to_another_room_or_the_canvas_edge_stays_closed() {
+        let size = [33, 15];
+        let at = |x: usize, y: usize| y * 33 + x;
+        let settings = AreaSettings {
+            gap: 1,
+            fill_narrow: true,
+            ..Default::default()
+        };
+        for edge in [false, true] {
+            let mut pixels = [0, 0, 0, 255].repeat(33 * 15);
+            for y in 3..=11 {
+                for x in 3..33 {
+                    if x <= 11 || (!edge && (21..=29).contains(&x)) || (y == 7 && (edge || x <= 21))
+                    {
+                        pixels[at(x, y) * 4 + 3] = 0;
+                    }
+                }
+            }
+            let mask = area(&pixels, size, [6, 7], &settings);
+            assert_eq!(mask[at(6, 7)], 255);
+            assert_eq!(mask[at(16, 7)], 0);
+            assert_eq!(mask[at(25, 7)], 0);
+            assert_eq!(count(&area(&pixels, size, [16, 7], &settings)), 0);
+        }
+    }
+
+    #[test]
+    fn round_scaling_uses_a_disk_for_growth_and_shrinkage() {
+        let (pixels, size) = boxed();
+        let take = |seed, spread, scaling_mode| {
+            area(
+                &pixels,
+                size,
+                seed,
+                &AreaSettings {
+                    spread,
+                    scaling_mode,
+                    ..Default::default()
+                },
+            )
+        };
+        let square = take([20, 20], 2, ScalingMode::Rectangle);
+        let round = take([20, 20], 2, ScalingMode::Round);
+        assert_eq!(square[9 * 40 + 9], 255);
+        assert_eq!(round[9 * 40 + 9], 0);
+        assert_eq!(round[10 * 40 + 10], 255);
+        assert_eq!(round[9 * 40 + 12], 255);
+        let square = take([0, 0], -2, ScalingMode::Rectangle);
+        let round = take([0, 0], -2, ScalingMode::Round);
+        assert_eq!(square[9 * 40 + 9], 0);
+        assert_eq!(round[9 * 40 + 9], 255);
+        assert_eq!(round[9 * 40 + 11], 0);
+    }
+
+    #[test]
+    fn darkest_pixel_stops_at_the_first_ink_peak_even_with_soft_edges() {
+        let alpha = [0, 0, 64, 128, 220, 90, 0, 255].map(|a| [255, 255, 255, a]);
+        let gray = [255, 255, 208, 80, 0, 125, 255, 0].map(|v| [v, v, v, 255]);
+        for pixels in [alpha, gray] {
+            let mut settings = AreaSettings {
+                spread: 1,
+                scaling_mode: ScalingMode::ToDarkestPixel,
+                ..Default::default()
+            };
+            let take = |s: &AreaSettings| area(pixels.as_flattened(), [8, 1], [0, 0], s);
+            assert_eq!(take(&settings), [255, 255, 255, 255, 0, 0, 0, 0]);
+            settings.spread = 12;
+            assert_eq!(take(&settings), [255, 255, 255, 255, 255, 0, 0, 0]);
+            settings.antialias = AntiAlias::Weak;
+            assert_eq!(take(&settings), [255, 255, 255, 255, 170, 0, 0, 0]);
+        }
+    }
+
+    #[test]
+    fn a_soft_narrow_fill_cannot_cross_a_diagonal_hairline() {
+        let mut pixels = [0; 7 * 7 * 4];
+        for x in 0..7 {
+            pixels[((6 - x) * 7 + x) * 4 + 3] = 255;
+        }
+        let settings = AreaSettings {
+            gap: 1,
+            fill_narrow: true,
+            antialias: AntiAlias::Weak,
+            ..Default::default()
+        };
+        let mask = area(&pixels, [7, 7], [0, 0], &settings);
+        assert_eq!(mask[2 * 7 + 2], 255);
+        assert_eq!(mask[3 * 7 + 3], 170);
+        assert_eq!(mask[3 * 7 + 4], 0);
     }
 
     #[test]

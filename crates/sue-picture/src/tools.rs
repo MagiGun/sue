@@ -15,7 +15,7 @@ pub mod brush_rows;
 pub mod layout;
 
 use crate::brush::{AntiAlias, Tip};
-use crate::fill::{Exclude, Refer, Target};
+use crate::fill::{Exclude, Refer, ScalingMode, Target};
 use crate::gradient::{Edge, Shape};
 use crate::gradient_map::{GradientMap, StopColor};
 use crate::select::Aspect;
@@ -877,9 +877,13 @@ pub struct SubTool {
     pub mirror: bool,
     /// A fill's Close gap level, 0 (none) to 4 (strongest).
     pub gap: u32,
+    /// Keep closed tips that are narrower than the Close gap setting.
+    pub fill_narrow: bool,
     /// A fill's Area scaling, in pixels: above nothing under the lines,
     /// below nothing back from them.
     pub spread: i32,
+    /// The edge shape used by Area scaling.
+    pub scaling_mode: ScalingMode,
     /// Fill and Auto Select look at more than the editing layer (Refer
     /// multiple); which layers is [`Self::refer`].
     pub refer_multiple: bool,
@@ -1142,7 +1146,9 @@ impl SubTool {
             lines: 1,
             mirror: true,
             gap: 0,
+            fill_narrow: false,
             spread: 0,
+            scaling_mode: ScalingMode::default(),
             // Close and fill has always enclosed ink across layers.
             // Start on All so turning Refer multiple off is explicit.
             refer_multiple: tool == Tool::Fill && mode == CLOSE_AND_FILL,
@@ -1262,7 +1268,9 @@ impl SubTool {
         crate::fill::AreaSettings {
             tolerance: self.tolerance,
             gap: self.gap,
+            fill_narrow: self.fill_narrow,
             spread: self.spread,
+            scaling_mode: self.scaling_mode,
             connected_only: self.connected_only,
             antialias: self.area_aa,
         }

@@ -5994,3 +5994,7 @@ leftover-pen-needs-color = Choose a drawing color before using Leftover pen.
 
 selection-launcher-grip = Drag to move the Selection Launcher
 selection-launcher-grip-reset = Double-click the grip or hold it and press Esc to reset its position.
+
+fill-narrow-areas = Fill narrow areas
+fill-narrow-areas-hint = Reach closed corners between nearby lines while keeping gaps to the outside sealed.
+to-darkest-pixel = To darkest pixel
