@@ -180,6 +180,8 @@ pub struct Compositor {
     picture: EntityId,
     size: [u32; 2],
     display: Vec<u8>,
+    /// The last reduced playback image, until a full CPU sync or exact frame.
+    proxy: Option<prepared::Proxy>,
     seen: Vec<(EntityId, u64)>,
     /// Only the external pixel dependencies seen in the last signature.
     /// Empty and allocation-free for pictures without linked artwork.
@@ -273,6 +275,7 @@ impl Compositor {
             picture,
             size: [0, 0],
             display: Vec::new(),
+            proxy: None,
             seen: Vec::new(),
             linked_sources: Vec::new(),
             version,

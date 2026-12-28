@@ -1113,10 +1113,21 @@ fn timeline_settings_labels_playback_and_output_frame_keep_and_undo() {
         real_time: false,
         render_first: true,
         prefer_quality: true,
+        preview_divisor: 4,
         render_camera: false,
     };
     undo_pair(&mut arena, &mut history, playback.apply(picture));
     assert_eq!(Playback::of(&arena, picture), playback);
+    for bad in ["0", "3", "-1", "4294967296", ""] {
+        assert_eq!(
+            Playback::from_text(&format!("preview_divisor={bad}")).preview_divisor,
+            1
+        );
+    }
+    assert_eq!(
+        Playback::from_text("render_first=1,preview_divisor=2").preview_divisor,
+        2
+    );
     assert_eq!(
         Playback::from_text("camera=0,later=1"),
         Playback {

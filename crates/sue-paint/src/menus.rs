@@ -743,10 +743,21 @@ pub fn menus() -> Vec<Menu> {
                 sub(
                     &tr!("playback-settings"),
                     vec![
+                        item("anim.playback.real_time"),
+                        item("anim.playback.every_frame"),
+                        SEP,
                         item("anim.loop"),
                         item("anim.audio.scrub"),
                         item("anim.playback.camera"),
                         item("anim.playback.render_first"),
+                        sub(
+                            &tr!("prepared-preview-size"),
+                            vec![
+                                item("anim.playback.preview_full"),
+                                item("anim.playback.preview_half"),
+                                item("anim.playback.preview_quarter"),
+                            ],
+                        ),
                         sub(
                             &tr!("preview-3d-playback"),
                             vec![

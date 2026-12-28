@@ -2063,7 +2063,7 @@ pub(super) const COMMANDS: &[Command<SuePaint>] = &[
     .with(Flags::PALETTE),
     c(
         "anim.play_range.clear",
-        "play-every-frame",
+        "reset-playback-range",
         "reset",
         play_range,
     )
@@ -2286,6 +2286,22 @@ pub(super) const COMMANDS: &[Command<SuePaint>] = &[
     .state(keyframe_edit_state)
     .with(Flags::PALETTE),
     c(
+        "anim.playback.real_time",
+        "play-in-real-time",
+        "play",
+        playback_speed,
+    )
+    .state(playback_speed_state)
+    .with(Flags::PALETTE),
+    c(
+        "anim.playback.every_frame",
+        "play-every-frame-silent",
+        "frame-next",
+        playback_speed,
+    )
+    .state(playback_speed_state)
+    .with(Flags::PALETTE),
+    c(
         "anim.playback.camera",
         "render-2d-camera",
         "film",
@@ -2300,6 +2316,30 @@ pub(super) const COMMANDS: &[Command<SuePaint>] = &[
         render_first,
     )
     .state(render_first_state)
+    .with(Flags::PALETTE),
+    c(
+        "anim.playback.preview_full",
+        "prepared-preview-full",
+        "film",
+        prepared_size,
+    )
+    .state(prepared_size_state)
+    .with(Flags::PALETTE),
+    c(
+        "anim.playback.preview_half",
+        "prepared-preview-half",
+        "film",
+        prepared_size,
+    )
+    .state(prepared_size_state)
+    .with(Flags::PALETTE),
+    c(
+        "anim.playback.preview_quarter",
+        "prepared-preview-quarter",
+        "film",
+        prepared_size,
+    )
+    .state(prepared_size_state)
     .with(Flags::PALETTE),
     c("anim.preview3d.auto", "preview-3d-auto", "film", preview_3d)
         .state(preview_3d_state)
@@ -2447,6 +2487,47 @@ fn key_layer_delete(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_
     paint.delete_key_here(cx);
 }
 
+// A playback edit may leave all displayed pixels unchanged. Keep Save
+// and the close prompt in sync with the document in that case too.
+fn change_playback(
+    paint: &mut SuePaint,
+    cx: &mut AppletContext<'_>,
+    picture: EntityId,
+    settings: anim::setup::Playback,
+) -> bool {
+    if !SuePaint::apply(cx, settings.apply(picture)) {
+        return false;
+    }
+    paint.clean.insert(picture, u64::MAX);
+    true
+}
+
+fn playback_speed(paint: &mut SuePaint, cx: &mut AppletContext<'_>, call: Call<'_>) {
+    let Some(picture) = paint
+        .picture()
+        .filter(|id| anim::timeline(&cx.world.arena, *id).is_some())
+    else {
+        return;
+    };
+    let mut settings = anim::setup::Playback::of(&cx.world.arena, picture);
+    let real_time = call.name == "anim.playback.real_time";
+    if settings.real_time != real_time {
+        settings.real_time = real_time;
+        change_playback(paint, cx, picture, settings);
+    }
+}
+
+fn playback_speed_state(paint: &SuePaint, facts: &Facts<'_>, call: Call<'_>) -> ItemState {
+    let Some(picture) = paint
+        .picture()
+        .filter(|id| anim::timeline(facts.arena, *id).is_some())
+    else {
+        return ItemState::off();
+    };
+    let settings = anim::setup::Playback::of(facts.arena, picture);
+    flag(settings.real_time == (call.name == "anim.playback.real_time"))
+}
+
 /// Playback Settings, Render 2D Camera: the canvas shows the frame as the
 /// 2D cameras see it, or the whole canvas with their frames over it.
 fn playback_camera(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
@@ -2455,7 +2536,46 @@ fn playback_camera(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>
     };
     let mut playback = anim::setup::Playback::of(&cx.world.arena, here.picture);
     playback.render_camera = !playback.render_camera;
-    SuePaint::apply(cx, playback.apply(here.picture));
+    change_playback(paint, cx, here.picture, playback);
+}
+
+fn preview_divisor(name: &str) -> u32 {
+    match name {
+        "anim.playback.preview_half" => 2,
+        "anim.playback.preview_quarter" => 4,
+        _ => 1,
+    }
+}
+
+/// Choosing a prepared resolution turns on render ahead in one undo step.
+/// The live canvas, source data and export always retain the original size.
+fn prepared_size(paint: &mut SuePaint, cx: &mut AppletContext<'_>, call: Call<'_>) {
+    let Some(picture) = paint
+        .picture()
+        .filter(|p| anim::timeline(&cx.world.arena, *p).is_some())
+    else {
+        return;
+    };
+    let mut settings = anim::setup::Playback::of(&cx.world.arena, picture);
+    let divisor = preview_divisor(call.name);
+    if !settings.render_first || settings.preview_divisor != divisor {
+        settings.render_first = true;
+        settings.preview_divisor = divisor;
+        if change_playback(paint, cx, picture, settings) {
+            paint.stop_preparation(cx.view.now);
+        }
+    }
+}
+
+fn prepared_size_state(paint: &SuePaint, facts: &Facts<'_>, call: Call<'_>) -> ItemState {
+    let Some(picture) = paint
+        .picture()
+        .filter(|p| anim::timeline(facts.arena, *p).is_some())
+    else {
+        return ItemState::off();
+    };
+    let settings = anim::setup::Playback::of(facts.arena, picture);
+    flag(settings.render_first && settings.preview_divisor == preview_divisor(call.name))
 }
 
 fn render_first(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
@@ -2464,7 +2584,7 @@ fn render_first(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
     };
     let mut settings = anim::setup::Playback::of(&cx.world.arena, here.picture);
     settings.render_first = !settings.render_first;
-    if SuePaint::apply(cx, settings.apply(here.picture)) && !settings.render_first {
+    if change_playback(paint, cx, here.picture, settings) && !settings.render_first {
         paint.stop_preparation(cx.view.now);
     }
 }

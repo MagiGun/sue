@@ -364,6 +364,11 @@ impl Compositor {
     /// the source coordinates would miss the others. Follow the tile hashes
     /// instead, without reusing the stack cached above the active layer.
     fn refresh_instances(&mut self, arena: &Arena, painted: Option<EntityId>) -> bool {
+        // Input can arrive before the first redraw after pausing playback.
+        if self.showing_preview() {
+            self.sync(arena);
+            return true;
+        }
         // A blur or a displaced shadow can touch pixels outside the dab.
         // Re-evaluate that branch even for a live, uncommitted stroke.
         if self.view.as_ref().is_some_and(|view| {

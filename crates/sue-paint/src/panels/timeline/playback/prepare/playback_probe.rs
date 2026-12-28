@@ -1,7 +1,7 @@
 //! Read-only CPU playback probe for a native 60 fps project.
 //! SUE_PLAYBACK_FILE is required. Optional SUE_PLAYBACK_ settings are
 //! BUDGET_MIB=80,20 (0 disables preparation), START=0, FRAMES=60,
-//! FROM=START, LOOPS=3, WALL=1. Frame numbers are zero based. No output files.
+//! FROM=START, LOOPS=3, WALL=1, DIVISOR=1. Frame numbers are zero based. No output files.
 
 use super::{Buffer, Compositor, DESKTOP, MOBILE, SuePaint, anim, playback_view, world};
 use crate::canvas::with_test_layers;
@@ -22,6 +22,7 @@ struct Shot {
     count: u32,
     from: u32,
     loops: u32,
+    divisor: u32,
 }
 
 impl Shot {
@@ -40,6 +41,8 @@ impl Shot {
         let count = option("FRAMES", 60);
         let from = option("FROM", first);
         let loops = option("LOOPS", 3);
+        let divisor = option("DIVISOR", 1);
+        assert!(matches!(divisor, 1 | 2 | 4));
         assert!((1..=600).contains(&count) && (1..=30).contains(&loops));
         assert!(first < length && count <= length - first);
         assert!((first..first + count).contains(&from));
@@ -49,7 +52,7 @@ impl Shot {
         settings.end = Some(first + count - 1);
         settings.apply(picture).apply(arena).unwrap();
         eprintln!(
-            "playback size={size:?} first={first} frames={count} from={from} loops={loops} workers={}",
+            "playback size={size:?} first={first} frames={count} from={from} loops={loops} divisor={divisor} workers={}",
             crate::composite::workers()
         );
         Self {
@@ -59,6 +62,7 @@ impl Shot {
             count,
             from,
             loops,
+            divisor,
         }
     }
 
@@ -78,6 +82,8 @@ impl Shot {
         let arena = &mut cx.world.arena;
         let mut play = anim::setup::Playback::of(arena, self.picture);
         play.render_first = budget > 0;
+        play.real_time = true;
+        play.preview_divisor = self.divisor;
         play.apply(self.picture).apply(arena).unwrap();
         paint.activate(arena, self.picture);
         paint.timeline_on = true;
@@ -113,6 +119,9 @@ impl Shot {
                 paint.anim_ui.preview_3d,
                 budget,
             );
+            if let Some(b) = paint.anim_ui.buffer.as_mut() {
+                b.divisor = self.divisor;
+            }
         }
         let mut passes = 0;
         let mut longest = Duration::ZERO;
@@ -314,14 +323,25 @@ impl Shot {
             assert!(!reference.take_starved() && !reference.settling());
             let actual = paint.doc().unwrap().compositor.display().0;
             let expected = reference.display().0;
-            check_pixels("playback", at, actual, expected);
+            let proxy = if self.divisor == 1 {
+                None
+            } else {
+                Some(reduced(expected, self.size, self.divisor))
+            };
+            let stored = proxy.as_deref().unwrap_or(expected);
+            check_pixels(
+                "playback",
+                at,
+                actual,
+                if i < warm { stored } else { expected },
+            );
             // Count the whole shot even if it exceeds the budget. Only
             // retain one predecessor, just enough to test strip sharing.
             if held {
                 charges.push(0);
             } else {
                 let (frame, cost) = reference
-                    .prepare_frame(previous.as_ref(), usize::MAX)
+                    .prepare_preview(previous.as_ref(), usize::MAX, self.divisor)
                     .unwrap();
                 previous = Some(frame);
                 charges.push(cost);
@@ -329,7 +349,7 @@ impl Shot {
             // Also exercise unpacking for every tail frame that did not
             // fit in the actual playback budget.
             assert!(replay.show_prepared(arena, previous.as_ref().unwrap()));
-            check_pixels("prepared", at, replay.display().0, expected);
+            check_pixels("prepared", at, replay.display().0, stored);
         }
         let frame_link = |charge: &usize| {
             if *charge == 0 {
@@ -362,6 +382,43 @@ impl Shot {
         }
         paint.toggle_playback(cx);
     }
+}
+
+// Independent, intentionally plain reference. Keep it out of timing.
+fn reduced(rgba: &[u8], [width, height]: [u32; 2], step: u32) -> Vec<u8> {
+    let mut pixels = vec![0; rgba.len()];
+    let step = step as usize;
+    let (w, h) = (width as usize, height as usize);
+    for top in (0..h).step_by(step) {
+        for left in (0..w).step_by(step) {
+            let mut n = 0u32;
+            let mut sum = [0u32; 4];
+            let points = || {
+                (top..(top + step).min(h))
+                    .flat_map(|y| (left..(left + step).min(w)).map(move |x| (y * w + x) * 4))
+            };
+            for i in points() {
+                let a = u32::from(rgba[i + 3]);
+                for c in 0..3 {
+                    sum[c] += u32::from(rgba[i + c]) * a;
+                }
+                sum[3] += a;
+                n += 1;
+            }
+            let a = (sum[3] + n / 2) / n;
+            if a != 0 {
+                let mut color = [0; 4];
+                color[3] = a as u8;
+                for c in 0..3 {
+                    color[c] = ((sum[c] + sum[3] / 2) / sum[3]) as u8;
+                }
+                for i in points() {
+                    pixels[i..i + 4].copy_from_slice(&color);
+                }
+            }
+        }
+    }
+    pixels
 }
 
 fn check_pixels(path: &str, at: u32, actual: &[u8], expected: &[u8]) {

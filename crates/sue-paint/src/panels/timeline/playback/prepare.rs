@@ -66,6 +66,7 @@ pub(in crate::panels::timeline) struct Buffer {
     mode: world::Preview,
     step: u32,
     remaining: usize,
+    divisor: u32,
     stage: Stage,
     inputs: Option<Inputs>,
     frames: Vec<Arc<PreparedFrame>>,
@@ -106,6 +107,7 @@ impl Buffer {
             mode,
             step: mode.step(size, &world::Quality::default()),
             remaining,
+            divisor: 1,
             stage: Stage::Rendering(renderer),
             inputs: None,
             frames,
@@ -189,9 +191,10 @@ impl Buffer {
         if self.pending {
             return true;
         }
-        let Some((frame, cost)) = renderer.prepare_frame(
+        let Some((frame, cost)) = renderer.prepare_preview(
             self.frames.last().map(Arc::as_ref),
             self.remaining.saturating_sub(FRAME_LINK),
+            self.divisor,
         ) else {
             return false;
         };
@@ -227,7 +230,8 @@ impl SuePaint {
             doc.playing = Some(session);
         }
         let arena = &cx.world.arena;
-        let enabled = anim::setup::Playback::of(arena, picture).render_first;
+        let settings = anim::setup::Playback::of(arena, picture);
+        let enabled = settings.render_first;
         let range = anim::setup::Settings::of(arena, picture).range(anim::length(arena, picture));
         let mode = self.anim_ui.preview_3d;
         if let Some(buffer) = self.anim_ui.buffer.as_mut()
@@ -260,6 +264,7 @@ impl SuePaint {
         self.anim_ui.buffer = Buffer::begin(picture, session, range, size, mode, inputs.budget);
         if let Some(buffer) = self.anim_ui.buffer.as_mut() {
             buffer.inputs = Some(inputs);
+            buffer.divisor = settings.preview_divisor;
         }
     }
 
@@ -297,6 +302,23 @@ impl SuePaint {
         buffer
             .preparing()
             .then(|| (buffer.frames.len(), buffer.length()))
+    }
+
+    /// Visible only in the time readout's tooltip. A partial prefix can
+    /// render at another size than the live fallback on the same shot.
+    pub(in crate::panels::timeline) fn preview_details(&self) -> Option<String> {
+        let b = self.anim_ui.buffer.as_ref()?;
+        if b.preparing() || b.frames.is_empty() {
+            return None;
+        }
+        let [w, h] = b.size.map(|side| side.div_ceil(b.divisor));
+        let bytes = b.inputs?.budget.saturating_sub(b.remaining);
+        Some(tr!(
+            "prepared-preview-stats",
+            frames = format!("{}/{}", b.frames.len(), b.length()),
+            size = format!("{w} x {h}"),
+            memory = format!("{:.1}", bytes as f64 / 1_048_576.)
+        ))
     }
 
     pub(super) fn buffered_step(&self) -> Option<u32> {
@@ -377,14 +399,14 @@ impl SuePaint {
         let Some(doc) = self.docs.get_mut(index) else {
             return false;
         };
-        if buffer
-            .inputs
-            .is_none_or(|s| s.revision != arena.revision() || s.tab != doc.gpu_key)
-        {
+        if buffer.inputs.is_none_or(|s| s.revision != arena.revision()) {
             self.anim_ui.buffer = None;
             return false;
         }
-        if !matches!(buffer.stage, Stage::Playing)
+        // Drawing a detached canvas temporarily makes it active. Only
+        // stop_inactive_buffer can tell that focus really moved.
+        if buffer.inputs.is_some_and(|s| s.tab != doc.gpu_key)
+            || !matches!(buffer.stage, Stage::Playing)
             || doc.playing != Some(buffer.session)
             || doc.picture != buffer.picture
         {

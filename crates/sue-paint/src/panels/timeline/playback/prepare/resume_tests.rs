@@ -239,6 +239,76 @@ fn switching_documents_or_reopening_the_same_picture_drops_paused_frames() {
 }
 
 #[test]
+fn drawing_a_second_window_leaves_the_owner_playing_or_paused() {
+    shot(|paint, cx, ctx, _| {
+        paint.run("anim.playback.preview_quarter", cx);
+        start(paint, cx, ctx);
+        let owner = paint.active;
+        let picture = paint.picture().unwrap();
+        let other = paint.docs.len();
+        paint.docs.push(crate::studio::Doc::new(picture));
+        // Mirror with_doc, which temporarily makes a different view of
+        // the same picture current for drawing.
+        for paused in [false, true] {
+            if paused {
+                pause(paint, cx);
+            }
+            paint.switch_canvas(other);
+            paint.bring_screen(other, None, cx);
+            assert!(!paint.docs[other].compositor.showing_preview());
+            paint.switch_canvas(owner);
+            if paused {
+                paint.toggle_playback(cx);
+            }
+            assert!(paint.show_buffered_frame(owner, &cx.world.arena));
+        }
+    });
+}
+
+#[test]
+fn switching_tiles_restores_the_full_drawing_and_preserves_real_edits() {
+    for edited in [false, true] {
+        shot(|paint, cx, ctx, layer| {
+            let (edit, other) = doc::create(&doc::NewPicture {
+                width: 1,
+                height: 1,
+                ..Default::default()
+            })
+            .unwrap();
+            assert!(SuePaint::apply(cx, edit));
+            let dot = doc::rewrite(&cx.world.arena, layer, "Dot", |pixels, _, _| {
+                pixels[0] = 255;
+            })
+            .unwrap()
+            .unwrap();
+            assert!(SuePaint::apply(cx, dot));
+            paint.tiled = true;
+            paint.run("anim.playback.preview_half", cx);
+            let owner = paint.active;
+            paint.bring_screen(owner, None, cx);
+            let exact = paint.docs[owner].compositor.pixel(0, 0);
+            start(paint, cx, ctx);
+            let doc = &paint.docs[owner];
+            assert_ne!(doc.compositor.pixel(0, 0), exact);
+            paint.clean.insert(doc.picture, doc.compositor.display().2);
+            if edited {
+                assert!(SuePaint::apply(cx, doc::set(layer, "test.note", true)));
+            }
+            paint.activate(&cx.world.arena, other);
+            ctx.run_ui(Default::default(), |ui| {
+                paint.sync_canvas_frame(ui, cx, None);
+            })
+            .drop_without_applying_deltas();
+            let doc = &paint.docs[owner];
+            assert!(doc.playing.is_none());
+            assert!(!doc.compositor.showing_preview());
+            assert_eq!(doc.compositor.pixel(0, 0), exact);
+            assert_eq!(paint.modified(owner), edited);
+        });
+    }
+}
+
+#[test]
 fn cancelling_after_the_last_slice_does_not_leave_a_resumable_prefix() {
     shot(|paint, cx, ctx, _| {
         rendered(paint, cx, ctx);
@@ -283,5 +353,113 @@ fn a_replaced_transport_or_an_edit_during_rendering_discards_the_buffer() {
         paint.animate(cx, ctx, None);
         assert!(paint.anim_ui.buffer.is_none());
         assert_eq!(paint.doc().unwrap().frame, 7);
+    });
+}
+
+#[test]
+fn choosing_a_prepared_size_is_undoable_and_pausing_restores_the_canvas() {
+    use sue_wm::Facts;
+    shot(|paint, cx, ctx, _| {
+        let pic = paint.picture().unwrap();
+        let mut opts = anim::setup::Playback::of(&cx.world.arena, pic);
+        opts.render_first = false;
+        assert!(SuePaint::apply(cx, opts.apply(pic)));
+        let mut depth = cx.history.depth();
+        for (divisor, command) in [
+            (2, "anim.playback.preview_half"),
+            (4, "anim.playback.preview_quarter"),
+            (1, "anim.playback.preview_full"),
+        ] {
+            paint.run(command, cx);
+            paint.run(command, cx);
+            depth += 1;
+            assert_eq!(cx.history.depth(), depth);
+            let saved = anim::setup::Playback::of(&cx.world.arena, pic);
+            assert!(saved.render_first);
+            assert_eq!(saved.preview_divisor, divisor);
+            assert_eq!(paint.state(command, &Facts::of(cx)).checked, Some(true));
+            paint.go_to_frame(&cx.world.arena, 2);
+            start(paint, cx, ctx);
+            assert_eq!(
+                paint.doc().unwrap().compositor.showing_preview(),
+                divisor != 1
+            );
+            let expected = format!("{} x {}", 80 / divisor, 40 / divisor);
+            assert!(paint.preview_details().unwrap().contains(&expected));
+            pause(paint, cx);
+            paint.animate(cx, ctx, None);
+            paint.bring_screen(paint.active, None, cx);
+            assert!(!paint.doc().unwrap().compositor.showing_preview());
+            assert!(paint.preview_details().is_some());
+        }
+        assert!(cx.undo(false).unwrap());
+        paint.animate(cx, ctx, None);
+        assert_eq!(
+            anim::setup::Playback::of(&cx.world.arena, pic).preview_divisor,
+            4
+        );
+        assert!(paint.preview_details().is_none());
+    });
+}
+
+#[test]
+fn changing_playback_alone_marks_the_picture_for_save_but_reselecting_does_not() {
+    shot(|paint, cx, _, _| {
+        let pic = paint.picture().unwrap();
+        paint.bring_screen(paint.active, None, cx);
+        let version = paint.doc().unwrap().compositor.display().2;
+        for (command, radio) in [
+            ("anim.playback.every_frame", true),
+            ("anim.playback.real_time", true),
+            ("anim.playback.camera", false),
+            ("anim.playback.render_first", false),
+            ("anim.playback.preview_quarter", true),
+        ] {
+            paint.clean.insert(pic, version);
+            assert!(!paint.modified(paint.active));
+            paint.run(command, cx);
+            assert!(paint.modified(paint.active), "{command}");
+            if radio {
+                paint.clean.insert(pic, version);
+                paint.run(command, cx);
+                assert!(!paint.modified(paint.active), "{command}");
+            }
+        }
+    });
+}
+
+#[test]
+fn silent_review_crosses_the_reduced_prefix_and_pauses_on_a_full_frame() {
+    shot(|paint, cx, ctx, _| {
+        paint.looping = true;
+        paint.run("anim.playback.preview_half", cx);
+        paint.run("anim.playback.every_frame", cx);
+        start(paint, cx, ctx);
+        paint.anim_ui.buffer.as_mut().unwrap().frames.truncate(5);
+        let original = paint.doc().unwrap().compositor.display().0.to_vec();
+        // Each update is slower than an entire loop in real-time mode.
+        for frame in (3..12).chain(0..3) {
+            cx.view.now += Duration::from_millis(372);
+            paint.animate(cx, ctx, None);
+            paint.bring_screen(paint.active, None, cx);
+            let doc = paint.doc().unwrap();
+            assert_eq!(doc.frame, frame);
+            assert_eq!(doc.compositor.showing_preview(), frame < 5);
+            assert_eq!(doc.compositor.display().0 == original.as_slice(), frame < 6);
+        }
+        let retained = pause(paint, cx);
+        paint.animate(cx, ctx, None);
+        paint.bring_screen(paint.active, None, cx);
+        assert!(!paint.doc().unwrap().compositor.showing_preview());
+        assert_eq!(paint.doc().unwrap().frame, 2);
+        cx.view.now += Duration::from_secs(2);
+        paint.toggle_playback(cx);
+        paint.animate(cx, ctx, None);
+        assert!(paint.preparing_frames().is_none());
+        assert!(retained.upgrade().is_some());
+        assert_eq!(paint.doc().unwrap().frame, 2);
+        cx.view.now += Duration::from_millis(70);
+        paint.animate(cx, ctx, None);
+        assert_eq!(paint.doc().unwrap().frame, 3);
     });
 }

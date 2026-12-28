@@ -6803,3 +6803,12 @@ actor-timing-same = Already at this timing.
 actor-timing-changing = { $count } of { $total } assignments move.
 actor-timing-stale = The timeline changed. Reopen Actor Timing to check the rows.
 actor-timing-pose-held = Movement held from frame { $frame }.
+
+play-in-real-time = Play in Real Time
+play-every-frame-silent = Play Every Frame (Silent)
+reset-playback-range = Reset Playback Range
+prepared-preview-size = Prepared Preview Size
+prepared-preview-full = Full Resolution
+prepared-preview-half = Half Resolution
+prepared-preview-quarter = Quarter Resolution
+prepared-preview-stats = Prepared { $frames } frames at { $size } px, { $memory } MiB

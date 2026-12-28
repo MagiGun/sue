@@ -12,6 +12,7 @@ mod limb;
 mod motion;
 mod paths;
 mod pins;
+mod playback;
 mod protocol;
 mod swatches;
 mod timeline_effects;
@@ -88,6 +89,7 @@ fn registry() -> Vec<Tool> {
         between::tool_spec(),
         limb::tool_spec(),
         timing::tool_spec(),
+        playback::tool_spec(),
         motion::tool_spec(),
         avatar::tool_spec(),
         swatches::tool_spec(),
@@ -351,7 +353,12 @@ impl Session {
             || (name == "sue_vector" && args["action"] != "inspect")
             || (matches!(
                 name,
-                "sue_between" | "sue_limb" | "sue_timing" | "sue_motion" | "sue_timeline_effects"
+                "sue_between"
+                    | "sue_limb"
+                    | "sue_timing"
+                    | "sue_motion"
+                    | "sue_timeline_effects"
+                    | "sue_playback"
             ) && args["action"] == "apply")
             || (name == "sue_color_pins"
                 && matches!(

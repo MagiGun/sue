@@ -2641,6 +2641,22 @@ Editing, scrubbing or switching tabs releases it. If the whole shot
 doesn't fit, the remaining frames render as they play. Set the range
 markers around a shorter passage to check it at speed.
 
+In **Animation > Playback Settings**, use **Play in Real Time** to
+keep the action with the soundtrack. If the computer falls behind,
+Sue skips ahead. Switch to **Play Every Frame (Silent)** for a drawing
+check. The preview slows down to show each frame. The tracks stay as
+you set them, including in the exported movie.
+
+On a phone, tap **Timeline** in Studio or **More > Timeline** in Simple
+with an animation open. Tap the timeline's **More** button near Play
+and choose **Playback Settings**.
+
+Choose **Prepared Preview Size** to turn on preparation. Full keeps
+the original detail. Half and Quarter average the image on each axis
+so more frames fit in memory. Hover over the time readout to check
+the prepared count and size. Stop to see and edit the original image.
+Reduce the range if you still run out of prepared frames.
+
 ### Auto Paint Frames
 
 Open **Animation > Auto Paint Frames** on an animation folder. Start

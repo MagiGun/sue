@@ -2456,11 +2456,9 @@ fn step_076_077_078_079_080_g_pen_2_px_with_no_anti_aliasing_or_dynamics() {
         "Adjust by speed is off"
     );
     // Step 80: Brush Size dynamics, pen pressure off.
-    let dynamics = look(&mut paint)
-        .into_iter()
-        .find(|(name, rect)| name.contains("ynamics") && rect.left() < 400.0)
-        .map(|(_, rect)| rect)
-        .expect("the Brush Size dynamics button");
+    // The palette also lists dynamics for opacity, flow and paper grain.
+    // Scroll back to the size row after checking Adjust by speed.
+    let dynamics = reveal(&mut paint, "Brush Size Dynamics: what the pen changes");
     click(&mut paint, dynamics.center());
     if toggled(&mut paint, "Pen pressure") != Some(false) {
         let at = control(&mut paint, "Pen pressure");

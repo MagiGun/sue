@@ -28,6 +28,41 @@ pub(crate) enum Entry {
 
 use Entry::{Item, Line, Sub};
 
+/// The touch transport also offers this menu next to Play.
+pub(super) const PLAYBACK: Entry = Sub(
+    || tr!("playback-settings"),
+    &[
+        Item("anim.playback.real_time"),
+        Item("anim.playback.every_frame"),
+        Line,
+        Item("anim.loop"),
+        Item("anim.audio.scrub"),
+        Item("anim.playback.camera"),
+        Item("anim.playback.render_first"),
+        Sub(
+            || tr!("prepared-preview-size"),
+            &[
+                Item("anim.playback.preview_full"),
+                Item("anim.playback.preview_half"),
+                Item("anim.playback.preview_quarter"),
+            ],
+        ),
+        Sub(
+            || tr!("preview-3d-playback"),
+            &[
+                Item("anim.preview3d.auto"),
+                Item("anim.preview3d.full"),
+                Item("anim.preview3d.half"),
+                Item("anim.preview3d.draft"),
+            ],
+        ),
+        Line,
+        Item("anim.play_range.start"),
+        Item("anim.play_range.end"),
+        Item("anim.play_range.clear"),
+    ],
+);
+
 /// The whole menu, in order.
 pub(crate) const TREE: &[Entry] = &[
     Sub(
@@ -87,28 +122,7 @@ pub(crate) const TREE: &[Entry] = &[
     ),
     Line,
     Item("anim.play"),
-    Sub(
-        || tr!("playback-settings"),
-        &[
-            Item("anim.loop"),
-            Item("anim.audio.scrub"),
-            Item("anim.playback.camera"),
-            Item("anim.playback.render_first"),
-            Sub(
-                || tr!("preview-3d-playback"),
-                &[
-                    Item("anim.preview3d.auto"),
-                    Item("anim.preview3d.full"),
-                    Item("anim.preview3d.half"),
-                    Item("anim.preview3d.draft"),
-                ],
-            ),
-            Line,
-            Item("anim.play_range.start"),
-            Item("anim.play_range.end"),
-            Item("anim.play_range.clear"),
-        ],
-    ),
+    PLAYBACK,
     Sub(
         || tr!("move-frame"),
         &[

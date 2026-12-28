@@ -706,11 +706,6 @@ impl MenuState {
         let key_font = theme.text_font(TextRole::Caption);
         // For a finger: taller rows, and no keyboard shortcuts to read.
         let touch = request.density == Density::Touch;
-        // Labels make room for check marks only in a menu that has them.
-        let marks = items
-            .iter()
-            .any(|item| state_of(item, request.state).checked.is_some());
-        let label_left = if marks { MARK } else { ROW_PAD };
         let pad = theme.space(Space::P4);
         let screen = ctx.content_rect().shrink(2.0);
         // A few more commands can hide the bottom of a menu. Use compact
@@ -728,31 +723,46 @@ impl MenuState {
                 fit.min(Density::Regular.row())
             }
         };
-        let width = ctx
-            .fonts_mut(|fonts| {
-                items
-                    .iter()
-                    .map(|item| {
-                        let label = fonts
-                            .layout_no_wrap(item.label().to_owned(), font.clone(), theme.text)
-                            .size()
-                            .x;
-                        let right = match item {
-                            MenuItem::Action { shortcut, .. } if !shortcut.is_empty() && !touch => {
-                                fonts
-                                    .layout_no_wrap(shortcut.clone(), key_font.clone(), theme.text)
-                                    .size()
-                                    .x
-                                    + 24.0
-                            }
-                            MenuItem::Sub { .. } => 24.0,
-                            _ => 0.0,
-                        };
-                        label + right + label_left + ROW_PAD + pad * 2.0
-                    })
-                    .fold(MIN_WIDTH, f32::max)
-            })
-            .min(screen.width());
+        let dimensions = |items: &[MenuItem]| {
+            // Labels make room for check marks only in a menu that has them.
+            let marks = items
+                .iter()
+                .any(|item| state_of(item, request.state).checked.is_some());
+            let label_left = if marks { MARK } else { ROW_PAD };
+            let width = ctx
+                .fonts_mut(|fonts| {
+                    items
+                        .iter()
+                        .map(|item| {
+                            let label = fonts
+                                .layout_no_wrap(item.label().to_owned(), font.clone(), theme.text)
+                                .size()
+                                .x;
+                            let right = match item {
+                                MenuItem::Action { shortcut, .. }
+                                    if !shortcut.is_empty() && !touch =>
+                                {
+                                    fonts
+                                        .layout_no_wrap(
+                                            shortcut.clone(),
+                                            key_font.clone(),
+                                            theme.text,
+                                        )
+                                        .size()
+                                        .x
+                                        + 24.0
+                                }
+                                MenuItem::Sub { .. } => 24.0,
+                                _ => 0.0,
+                            };
+                            label + right + label_left + ROW_PAD + pad * 2.0
+                        })
+                        .fold(MIN_WIDTH, f32::max)
+                })
+                .min(screen.width());
+            (label_left, width)
+        };
+        let (label_left, width) = dimensions(items);
         let height_of = |item: &MenuItem| {
             if selectable(item) { row_height } else { GAP }
         };
@@ -955,7 +965,19 @@ impl MenuState {
                         }
                     });
 
-                    if response.hovered() && pointer.acts {
+                    // A touch can send hover, press and release in different
+                    // frames. Opening under that finger on hover can raise
+                    // the parent over its child or pick the new row under
+                    // the same tap. Wait for release when they overlap.
+                    let overlaps_parent = || {
+                        let MenuItem::Sub { items: nested, .. } = item else {
+                            return false;
+                        };
+                        let room =
+                            (area.left() - screen.left()).max(screen.right() - area.right()) + 2.0;
+                        room < MIN_WIDTH || room < dimensions(nested).1
+                    };
+                    if response.hovered() && pointer.acts && !(touch && overlaps_parent()) {
                         // On its way to the open nested menu, the pointer
                         // crosses other rows without choosing them.
                         let crossing = self.path.get(level).copied().filter(|open| *open != index);
@@ -1342,6 +1364,7 @@ mod tests {
     struct Rig {
         ctx: Context,
         menu: MenuState,
+        density: Density,
         size: Vec2,
         anchor: Pos2,
         time: f64,
@@ -1356,6 +1379,7 @@ mod tests {
             Self {
                 ctx: Context::default(),
                 menu,
+                density: Density::Compact,
                 size,
                 anchor,
                 time: 0.0,
@@ -1384,7 +1408,7 @@ mod tests {
                         owner: Rect::NOTHING,
                         items,
                         state: &state,
-                        density: Density::Compact,
+                        density: self.density,
                     },
                     theme,
                 );
@@ -1555,6 +1579,62 @@ mod tests {
         // Escape on the first level closes.
         assert_eq!(rig.frame(&items, vec![key(Key::Escape)]), MenuEvent::Closed);
         assert!(!rig.menu.is_open());
+    }
+
+    #[test]
+    fn tapping_an_overlapping_submenu_does_not_pick_the_covered_parent() {
+        let sizes = vec![
+            MenuItem::action("Full resolution", "full"),
+            MenuItem::action("Half resolution", "half"),
+        ];
+        let sub = vec![
+            MenuItem::action("Start playing", "play"),
+            MenuItem::sub("Prepared preview display size", sizes),
+            MenuItem::action("Stop after one loop", "stop"),
+        ];
+        let items = vec![
+            MenuItem::sub("Playback settings and display", sub),
+            MenuItem::action("Zoom in", "zoom"),
+            MenuItem::action("Add an animation frame here", "frame"),
+            MenuItem::action("Open timeline settings", "timeline"),
+        ];
+        let mut rig = Rig::new(vec2(334., 692.), pos2(152., 220.));
+        rig.density = Density::Touch;
+        for _ in 0..2 {
+            rig.frames(&items, vec![Vec::new(); 3]);
+            for (depth, label) in [
+                (1, "Playback settings and display"),
+                (2, "Prepared preview display size"),
+            ] {
+                let at = rig.rect_of(label).unwrap().center();
+                assert_eq!(
+                    rig.frames(&items, click(at, PointerButton::Primary)),
+                    MenuEvent::Open,
+                    "{label}"
+                );
+                rig.frames(&items, vec![Vec::new(); 3]);
+                assert_eq!(rig.menu.path().len(), depth);
+            }
+            let half = rig.rect_of("Half resolution").unwrap().center();
+            assert_eq!(
+                rig.frames(&items, click(half, PointerButton::Primary)),
+                MenuEvent::Picked("half".to_owned())
+            );
+            rig.menu.open_at_once();
+        }
+    }
+
+    #[test]
+    fn touch_layout_keeps_hover_for_menus_that_fit_side_by_side() {
+        let items = [MenuItem::sub("Options", rows(&["First", "Second"]))];
+        let mut rig = Rig::new(vec2(826., 394.), pos2(24., 100.));
+        rig.density = Density::Touch;
+        rig.frames(&items, vec![Vec::new(); 2]);
+        let at = rig.rect_of("Options").unwrap().center();
+        rig.frame(&items, vec![Event::PointerMoved(at)]);
+        rig.frames(&items, vec![Vec::new(); 2]);
+        assert_eq!(rig.menu.path(), [0]);
+        assert!(rig.shows("Second"));
     }
 
     #[test]

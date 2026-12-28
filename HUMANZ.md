@@ -5486,6 +5486,20 @@ rewriting the cel. Auto Paint Frames uses local motion to distinguish
 moving neighbors and requires more support for a distant match after
 a disappearance.
 
+The saved playback setting `real_time` defaults to true. When false,
+the player advances by at most one frame per presented UI pass.
+It keeps fractional time but drops debt after a stall. It mutes
+only the preview transport. Switching back rejoins the sound at the
+displayed frame. The menu command for clearing the markers keeps
+its original ID.
+
+`Playback.preview_divisor` is 1, 2 or 4. Other values read back as 1.
+Only the temporary prepared display changes resolution. The source
+composite still runs at full size. Reduced frames hold averaged
+strips and restore to the display without supplying authoritative tile
+hashes. A live edit, color pick or full sync must consult the original
+picture. Neither timelapse nor output should consume a preview buffer.
+
 ### Actor timing and movement samples
 
 Track properties `anim.track.cadence.drawings` and

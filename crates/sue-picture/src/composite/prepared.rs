@@ -10,9 +10,13 @@ use sue_core::{Arena, EntityId};
 mod packing;
 #[cfg(test)]
 mod packing_tests;
+mod proxy;
+#[cfg(test)]
+mod proxy_tests;
 mod rgb;
 
-/// An immutable screen captured by [`Compositor::prepare_frame`].
+/// An immutable screen captured by [`Compositor::prepare_frame`] or
+/// [`Compositor::prepare_preview`].
 /// It can be used by another compositor of the same picture and view.
 pub struct PreparedFrame {
     picture: EntityId,
@@ -27,6 +31,7 @@ impl std::fmt::Debug for PreparedFrame {
         f.debug_struct("PreparedFrame")
             .field("picture", &self.picture)
             .field("size", &self.size)
+            .field("scale", &self.state.scale())
             .field("strips", &self.strips.len())
             .finish_non_exhaustive()
     }
@@ -36,7 +41,64 @@ struct State {
     view: Option<FrameView>,
     seen: Vec<(EntityId, u64)>,
     linked: Vec<(EntityId, u64)>,
-    hashes: Vec<u64>,
+    detail: Detail,
+}
+
+// Only a full-resolution frame can vouch for individual tiles on screen.
+enum Detail {
+    Exact(Vec<u64>),
+    Proxy(u32),
+}
+
+impl State {
+    fn scale(&self) -> u32 {
+        match self.detail {
+            Detail::Exact(_) => 1,
+            Detail::Proxy(scale) => scale,
+        }
+    }
+
+    fn hashes(&self) -> &[u64] {
+        match &self.detail {
+            Detail::Exact(hashes) => hashes,
+            Detail::Proxy(_) => &[],
+        }
+    }
+}
+
+// A hold can skip the expansion if no other pixels have reached this
+// display since the same offscreen version at the same resolution.
+#[derive(Debug)]
+pub(super) struct Proxy {
+    source: u64,
+    display: u64,
+    scale: u32,
+    original: Option<Original>,
+}
+
+// Move the last exact screen's existing metadata here for the duration of
+// playback. No pixels, prepared frames or camera projections stay alive.
+#[derive(Debug)]
+struct Original {
+    looks: Looks,
+    linked: Vec<(EntityId, u64)>,
+}
+
+impl Proxy {
+    pub(super) fn restores(
+        &self,
+        screen: &Compositor,
+        seen: &[(EntityId, u64)],
+        hashes: &[u64],
+    ) -> bool {
+        self.display == screen.version
+            && screen.live.is_none()
+            && self.original.as_ref().is_some_and(|original| {
+                original.looks.signature == seen
+                    && original.linked == screen.linked_sources
+                    && original.looks.hashes == hashes
+            })
+    }
 }
 
 // Count the allocation and reference counts as well as the bytes retained.
@@ -142,19 +204,26 @@ fn difference<'a>(raw: &[u8], reference: &[u8], dst: &'a mut [u8; STRIP]) -> Opt
 fn strips(
     display: &[u8],
     row: usize,
+    scale: usize,
     previous: Option<&Arc<Vec<Strip>>>,
     left: &mut usize,
 ) -> Option<Arc<Vec<Strip>>> {
-    let across = row.div_ceil(STRIP);
-    let count = across.checked_mul(display.len() / row)?;
+    let across = row.div_ceil(STRIP * scale);
+    let count = across.checked_mul((display.len() / row).div_ceil(scale))?;
     let pieces = display
-        .chunks_exact(row)
-        .flat_map(|line| line.chunks(STRIP));
+        .chunks(row.saturating_mul(scale))
+        .flat_map(|lines| (0..row).step_by(STRIP * scale).map(move |x| (lines, x)));
     let mut out = Vec::<Strip>::new();
+    let mut reduced = [0; STRIP];
     let mut scratch = [0; STRIP];
     let mut base = [0; STRIP];
     let mut temp = [0; STRIP];
-    for (index, raw) in pieces.enumerate() {
+    for (index, (lines, x)) in pieces.enumerate() {
+        let raw = match scale {
+            2 => proxy::reduce::<2>(lines, row, x, &mut reduced),
+            4 => proxy::reduce::<4>(lines, row, x, &mut reduced),
+            _ => &lines[x..(x + STRIP).min(row)],
+        };
         let held = previous.and_then(|prior| prior.get(index));
         let mut bytes = if held.is_some_and(|old| old.anchor.is_none() && old.bytes.as_ref() == raw)
         {
@@ -226,9 +295,17 @@ fn strips(
 
 impl Compositor {
     fn settled_screen(&self) -> Option<&Looks> {
+        if self.view_changed {
+            return None;
+        }
+        self.displayed_looks()
+    }
+
+    // A pending view can differ from the last complete drawing. Its
+    // signatures still describe that drawing until the first proxy blit.
+    fn displayed_looks(&self) -> Option<&Looks> {
         if self.parked
             || self.live.is_some()
-            || self.view_changed
             || self.seen.is_empty()
             || !self.waiting.is_empty()
             || !self.pending.is_empty()
@@ -252,6 +329,23 @@ impl Compositor {
         previous: Option<&PreparedFrame>,
         budget: usize,
     ) -> Option<(PreparedFrame, usize)> {
+        self.prepare_preview(previous, budget, 1)
+    }
+
+    /// Capture a settled screen at full, half or quarter width and height.
+    /// A divisor of 1 is [`Self::prepare_frame`]. Divisors 2 and 4 keep
+    /// only box averages for playback, including the partial edge blocks.
+    /// Other divisors are rejected. The same incremental budget applies.
+    #[must_use]
+    pub fn prepare_preview(
+        &self,
+        previous: Option<&PreparedFrame>,
+        budget: usize,
+        scale: u32,
+    ) -> Option<(PreparedFrame, usize)> {
+        if !matches!(scale, 1 | 2 | 4) {
+            return None;
+        }
         let looks = self.settled_screen()?;
         let [width, height] = self.size.map(|n| n as usize);
         let row = width.checked_mul(4)?;
@@ -259,26 +353,39 @@ impl Compositor {
             return None;
         }
         let mut left = budget.checked_sub(size_of::<PreparedFrame>())?;
-        let previous = previous.filter(|p| p.picture == self.picture && p.size == self.size);
+        let previous = previous.filter(|p| {
+            p.picture == self.picture && p.size == self.size && p.state.scale() == scale
+        });
+        let hashes = if scale == 1 {
+            looks.hashes.as_slice()
+        } else {
+            &[]
+        };
         let same_state = previous.filter(|p| {
             p.state.view == self.view
                 && p.state.seen == self.seen
                 && p.state.linked == self.linked_sources
-                && p.state.hashes == looks.hashes
+                && p.state.hashes() == hashes
         });
         if same_state.is_none() {
             left = left
                 .checked_sub(size_of::<State>() + 4 * OVERHEAD)?
                 .checked_sub(size_of_val(self.seen.as_slice()))?
                 .checked_sub(size_of_val(self.linked_sources.as_slice()))?
-                .checked_sub(size_of_val(looks.hashes.as_slice()))?
+                .checked_sub(size_of_val(hashes))?
                 .checked_sub(self.view.as_ref().map_or(0, view_bytes))?;
         }
         // Versions are unique across compositors. A hold on the offscreen
         // compositor therefore needs no pixel reads at all.
         let strips = match previous {
             Some(prior) if prior.source_version == self.version => Arc::clone(&prior.strips),
-            _ => strips(&self.display, row, previous.map(|p| &p.strips), &mut left)?,
+            _ => strips(
+                &self.display,
+                row,
+                scale as usize,
+                previous.map(|p| &p.strips),
+                &mut left,
+            )?,
         };
         let state = match same_state {
             Some(prior) => Arc::clone(&prior.state),
@@ -286,7 +393,11 @@ impl Compositor {
                 view: self.view.clone(),
                 seen: self.seen.clone(),
                 linked: self.linked_sources.clone(),
-                hashes: looks.hashes.clone(),
+                detail: if scale == 1 {
+                    Detail::Exact(looks.hashes.clone())
+                } else {
+                    Detail::Proxy(scale)
+                },
             }),
         };
         Some((
@@ -299,6 +410,13 @@ impl Compositor {
             },
             budget - left,
         ))
+    }
+
+    /// Whether the CPU display still contains reduced playback pixels.
+    /// A CPU sync restores the full picture, even for an unchanged view.
+    #[must_use]
+    pub fn showing_preview(&self) -> bool {
+        self.proxy.is_some()
     }
 
     /// Shows a prepared frame if it still describes this picture and view,
@@ -326,10 +444,20 @@ impl Compositor {
             return false;
         }
         let resized = self.size != frame.size;
+        let scale = frame.state.scale();
         if !resized
+            && !self.parked
             && self.seen == seen
             && prior == self.linked_sources
-            && self.settled_screen().is_some()
+            && if scale == 1 {
+                self.settled_screen().is_some()
+            } else {
+                self.proxy.as_ref().is_some_and(|p| {
+                    p.source == frame.source_version
+                        && p.display == self.version
+                        && p.scale == scale
+                })
+            }
         {
             return true;
         }
@@ -348,20 +476,49 @@ impl Compositor {
             return false;
         }
         self.display.resize(len, 0);
-        let mut changed = resized || self.parked;
-        let mut scratch = [0; STRIP];
-        let mut base = [0; STRIP];
-        for (dst, src) in self
-            .display
-            .chunks_exact_mut(row)
-            .flat_map(|line| line.chunks_mut(STRIP))
-            .zip(frame.strips.iter())
-        {
-            let src = src.unpack(dst.len(), &mut scratch, &mut base);
-            if dst != src {
-                dst.copy_from_slice(src);
-                changed = true;
+        let proxy = self.proxy.take();
+        let mut changed = resized || self.parked || proxy.is_some();
+        let restored = scale == 1
+            && !resized
+            && proxy
+                .as_ref()
+                .is_some_and(|p| p.restores(self, &seen, frame.state.hashes()));
+        let original = if scale == 1 || resized {
+            None
+        } else if let Some(previous) = proxy {
+            previous
+                .original
+                .filter(|_| previous.display == self.version)
+        } else if self.displayed_looks().is_some() {
+            self.looks.take().map(|looks| Original {
+                looks,
+                linked: prior,
+            })
+        } else {
+            None
+        };
+        if scale == 1 {
+            let mut scratch = [0; STRIP];
+            let mut base = [0; STRIP];
+            for (dst, src) in self
+                .display
+                .chunks_exact_mut(row)
+                .flat_map(|line| line.chunks_mut(STRIP))
+                .zip(frame.strips.iter())
+            {
+                let src = src.unpack(dst.len(), &mut scratch, &mut base);
+                if dst != src {
+                    dst.copy_from_slice(src);
+                    changed = true;
+                }
             }
+        } else {
+            if scale == 2 {
+                proxy::expand::<2>(&mut self.display, row, &frame.strips);
+            } else {
+                proxy::expand::<4>(&mut self.display, row, &frame.strips);
+            }
+            changed = true;
         }
         self.unpark();
         if resized {
@@ -369,10 +526,13 @@ impl Compositor {
         }
         self.size = frame.size;
         self.seen = seen;
-        self.looks = Some(Looks {
-            signature: self.seen.clone(),
-            hashes: frame.state.hashes.clone(),
-        });
+        self.looks = match &frame.state.detail {
+            Detail::Exact(hashes) => Some(Looks {
+                signature: self.seen.clone(),
+                hashes: hashes.clone(),
+            }),
+            Detail::Proxy(_) => None,
+        };
         self.view_changed = false;
         self.focus = None;
         self.camera_rasters = Default::default();
@@ -384,10 +544,18 @@ impl Compositor {
         self.calm = 0;
         if changed {
             self.version = next_version();
-            self.content = self.version;
+            if scale == 1 && !restored {
+                self.content = self.version;
+            }
             self.changes.clear();
             self.forgotten = self.version;
         }
+        self.proxy = (scale != 1).then_some(Proxy {
+            source: frame.source_version,
+            display: self.version,
+            scale,
+            original,
+        });
         true
     }
 }
@@ -401,7 +569,7 @@ mod tests {
     use sue_core::ReversibleTransaction;
     use sue_core::txn::SetProperty;
 
-    fn picture(arena: &mut Arena, width: u32, height: u32) -> (EntityId, EntityId) {
+    pub(super) fn picture(arena: &mut Arena, width: u32, height: u32) -> (EntityId, EntityId) {
         let (mut edit, id) = doc::create(&NewPicture {
             name: "Frame".into(),
             width,
@@ -415,7 +583,7 @@ mod tests {
         (id, doc::layers(arena, id)[0].id)
     }
 
-    fn dot(arena: &mut Arena, layer: EntityId, x: u32, y: u32) {
+    pub(super) fn dot(arena: &mut Arena, layer: EntityId, x: u32, y: u32) {
         let pixels = doc::raster_mut(arena, layer).unwrap();
         let offset = ((y * pixels.width() + x) * 4) as usize;
         pixels.bytes_mut().unwrap()[offset..offset + 4].copy_from_slice(&[48, 96, 128, 255]);

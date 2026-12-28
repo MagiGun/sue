@@ -388,7 +388,7 @@ enum Why {
     Change,
     /// The rest of a change shared out over frames.
     Rest,
-    /// What a stroke showed a step off is brought exact.
+    /// Restore the same drawing at full detail after a stroke or preview.
     Exact,
 }
 
@@ -661,7 +661,7 @@ impl Compositor {
 
     /// The version that changes with what the picture shows: as
     /// [`Self::display`]'s, but not for pixels only brought exact after a
-    /// stroke (a step off at most before). What keeps one image a change
+    /// stroke or playback preview. What keeps one image a change
     /// (a timelapse) goes by this one.
     #[must_use]
     pub fn content_version(&self) -> u64 {
@@ -692,7 +692,11 @@ impl Compositor {
             return false;
         };
         let seen = self.signature(arena);
-        if size == self.size && seen == self.seen && !self.view_changed {
+        // A playback proxy has no valid screen tiles. Even a time-limited
+        // first sync must restore the entire canvas before editing resumes.
+        let proxy = self.proxy.take();
+        let limit = limit.filter(|_| proxy.is_none());
+        if proxy.is_none() && size == self.size && seen == self.seen && !self.view_changed {
             if !self.waiting.is_empty() {
                 let mut layers = self.screen_layers(arena);
                 self.attach(arena, &mut layers, false);
@@ -755,6 +759,18 @@ impl Compositor {
         let mut layers = self.screen_layers(arena);
         self.attach(arena, &mut layers, true);
         let hashes = tile_hashes(arena, &layers, size);
+        // The last proxy can describe another cel. Compare the restored
+        // view with the full drawing from before playback, never with the
+        // reduced pixels. All screen tiles still need the exact blit.
+        let why = if !resized
+            && proxy
+                .as_ref()
+                .is_some_and(|p| p.restores(self, &seen, &hashes))
+        {
+            Why::Exact
+        } else {
+            Why::Change
+        };
         // A change of the layers (not of the canvas's size): only the
         // tiles that show something else are composited again, and the
         // ones a stroke left coarse or a step off. A name, a lock or a
@@ -793,7 +809,7 @@ impl Compositor {
         if self.waiting.is_empty() {
             return false;
         }
-        self.settle(layers, limit, Why::Change)
+        self.settle(layers, limit, why)
     }
 
     /// Composites the tiles that wait, all of them or, with a `limit`,

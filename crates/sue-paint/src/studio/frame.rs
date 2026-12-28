@@ -350,7 +350,7 @@ impl SuePaint {
         // Tiled documents use cached pixels even when another tile has focus.
         for index in 0..self.docs.len() {
             if index != self.active {
-                self.clear_inactive_blend(index, cx);
+                self.clear_inactive_preview(index, cx);
             }
         }
         if let Some(doc) = self.docs.get_mut(self.active) {
@@ -358,11 +358,15 @@ impl SuePaint {
             // A preview changes the display version used by tabs and
             // Save. Carry a clean mark across the repaint only when all
             // document revisions still match, even on the GPU path.
-            let clean = (previous != preview || reframed)
+            let proxy = doc.compositor.showing_preview();
+            let clean = (previous != preview || reframed || proxy || doc.playing.is_some())
                 && self.clean.get(&doc.picture) == Some(&doc.compositor.display().2)
                 && doc.compositor.same_document(&cx.world.arena);
-            let within =
-                (held && doc.playing.is_none()).then_some((visible, step, FRAME_COMPOSITE));
+            let within = (held && doc.playing.is_none() && !proxy).then_some((
+                visible,
+                step,
+                FRAME_COMPOSITE,
+            ));
             self.bring_screen(self.active, within, cx);
             if clean {
                 let doc = &self.docs[self.active];
@@ -384,21 +388,25 @@ impl SuePaint {
         }
     }
 
-    fn clear_inactive_blend(&mut self, index: usize, cx: &mut AppletContext<'_>) {
+    fn clear_inactive_preview(&mut self, index: usize, cx: &mut AppletContext<'_>) {
         let doc = &mut self.docs[index];
-        let Some(view) = doc
+        let blend = doc
             .compositor
             .view()
             .filter(|view| view.blend_preview.is_some())
-        else {
+            .cloned();
+        // The GPU may already be showing the full view while the CPU
+        // still holds the last reduced frame.
+        if blend.is_none() && (!doc.compositor.showing_preview() || self.gpu.shows(doc)) {
             return;
-        };
-        let mut view = view.clone();
-        view.blend_preview = None;
+        }
         let clean = self.clean.get(&doc.picture) == Some(&doc.compositor.display().2)
             && doc.compositor.same_document(&cx.world.arena);
-        doc.compositor
-            .set_view((view != Default::default()).then_some(view));
+        if let Some(mut view) = blend {
+            view.blend_preview = None;
+            doc.compositor
+                .set_view((view != Default::default()).then_some(view));
+        }
         self.bring_screen(index, None, cx);
         if clean {
             let doc = &self.docs[index];

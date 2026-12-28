@@ -47,7 +47,7 @@ impl SuePaint {
         let Some(doc) = self.doc() else {
             return;
         };
-        if doc.playing.is_some() {
+        if doc.playing.is_some() || doc.compositor.showing_preview() {
             return;
         }
         // By what the picture shows: pixels only brought exact after a

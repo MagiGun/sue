@@ -37,16 +37,16 @@ fn a_late_change_keeps_the_shared_prefix_and_only_charges_the_new_bytes() {
     let row = STRIP + 44;
     let mut pixels = vec![247; row * 5];
     let mut initial = usize::MAX;
-    let first = strips(&pixels, row, None, &mut initial).unwrap();
-    let same = strips(&pixels, row, Some(&first), &mut 0).unwrap();
+    let first = strips(&pixels, row, 1, None, &mut initial).unwrap();
+    let same = strips(&pixels, row, 1, Some(&first), &mut 0).unwrap();
     assert!(Arc::ptr_eq(&first, &same));
     *pixels.last_mut().unwrap() = 170;
     let mut left = usize::MAX;
-    let next = strips(&pixels, row, Some(&same), &mut left).unwrap();
+    let next = strips(&pixels, row, 1, Some(&same), &mut left).unwrap();
     let cost = usize::MAX - left;
-    assert!(strips(&pixels, row, Some(&same), &mut (cost - 1)).is_none());
+    assert!(strips(&pixels, row, 1, Some(&same), &mut (cost - 1)).is_none());
     let mut exact = cost;
-    assert!(strips(&pixels, row, Some(&same), &mut exact).is_some());
+    assert!(strips(&pixels, row, 1, Some(&same), &mut exact).is_some());
     assert_eq!(exact, 0);
     let last = first.len() - 1;
     for (a, b) in first[..last].iter().zip(&next[..last]) {
@@ -190,7 +190,7 @@ fn raw_cost(frame: &PreparedFrame, pixels: &[u8], previous: &[u8]) -> usize {
         + 4 * OVERHEAD
         + size_of_val(state.seen.as_slice())
         + size_of_val(state.linked.as_slice())
-        + size_of_val(state.hashes.as_slice())
+        + size_of_val(state.hashes())
         + view_bytes(state.view.as_ref().unwrap());
     if previous == pixels {
         return cost;
@@ -340,10 +340,10 @@ fn a_tinted_drawing_can_jump_in_either_direction_after_dropping_its_first_frame(
     let mut samples = Vec::new();
     for i in 0..25 {
         let mut budget = usize::MAX;
-        let frame = strips(&pixels, STRIP, prior.as_ref(), &mut budget).unwrap();
+        let frame = strips(&pixels, STRIP, 1, prior.as_ref(), &mut budget).unwrap();
         if i != 0 {
             assert!(frame[0].anchor.is_some());
-            let held = strips(&pixels, STRIP, Some(&frame), &mut 0).unwrap();
+            let held = strips(&pixels, STRIP, 1, Some(&frame), &mut 0).unwrap();
             assert!(Arc::ptr_eq(&held, &frame));
             samples.push((frame.clone(), pixels));
         }
@@ -358,7 +358,7 @@ fn a_tinted_drawing_can_jump_in_either_direction_after_dropping_its_first_frame(
     }
     pixels[STRIP - 1] = 254;
     let mut available = usize::MAX;
-    let alpha = strips(&pixels, STRIP, prior.as_ref(), &mut available).unwrap();
+    let alpha = strips(&pixels, STRIP, 1, prior.as_ref(), &mut available).unwrap();
     assert!(alpha[0].anchor.is_none());
     assert_eq!(alpha[0].unpack(STRIP, &mut scratch, &mut base), &pixels);
 }

@@ -94,10 +94,15 @@ pub(crate) const MENU: &[&str] = &[
     "anim.frame.insert",
     "anim.frame.delete",
     "anim.play",
+    "anim.playback.real_time",
+    "anim.playback.every_frame",
     "anim.loop",
     "anim.audio.scrub",
     "anim.playback.camera",
     "anim.playback.render_first",
+    "anim.playback.preview_full",
+    "anim.playback.preview_half",
+    "anim.playback.preview_quarter",
     "anim.preview3d.auto",
     "anim.preview3d.full",
     "anim.preview3d.half",
@@ -330,6 +335,8 @@ pub(crate) struct AnimUi {
     /// Playback measured: when the frame last changed, and the frames a
     /// second seen over the last second.
     pub clock: Option<(sue_platform::time::Instant, u32)>,
+    /// Fractional frame time for Play Every Frame, only while running.
+    every: Option<playback::every::Clock>,
     /// The frames a second playback reached.
     pub measured: f64,
     /// Object's Show camera's field of view, while this folder stays selected.

@@ -115,6 +115,14 @@ impl Preview {
         stop(cx);
     }
 
+    /// Silent playback may follow a scrub or a real-time preview. Stop
+    /// either and remember the playhead for the next manual seek.
+    pub fn silence(&mut self, cx: &mut AppletContext<'_>, current: (EntityId, u32)) {
+        self.playing = None;
+        self.still = Some(current);
+        stop(cx);
+    }
+
     /// Reload the ring on a new lap, a marker drag or a sound edit.
     /// A device that fell behind after a stall can seek inside the same
     /// stream. Allow two ordinary 40 ms transport ticks before correcting.

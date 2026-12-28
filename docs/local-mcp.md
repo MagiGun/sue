@@ -67,6 +67,7 @@ tool errors without a separate library.
 | `sue_path` | Paint lines, curves, pressure contours and antialiased fills as one raster edit. |
 | `sue_ink` | Search built-in presets and paint real pressure-sensitive strokes on a raster layer. |
 | `sue_cel` | Create, inspect, expose, hold and reuse animation drawings. |
+| `sue_playback` | Inspect playback markers and set frame preparation, preview size, timing and the 2D camera view. |
 | `sue_timing` | Inspect actor timing and set independent drawing and movement rates for a range. |
 | `sue_motion` | Inspect, preview, add and clear 2D layer and folder keys. |
 | `sue_vector` | Create or inspect the editable strokes in a cel. |
@@ -597,6 +598,38 @@ scrubbing. It leaves the artwork and undo history alone. Read
 zero-based. A disabled timeline, unfinished edit or out-of-range
 position rejects the request. For a matching proof pass the returned
 frame to `sue_preview`. Its default remains frame zero.
+
+## Set up playback
+
+On a picture with a timeline, call `sue_playback` with
+`{"action":"inspect"}`. The reply gives the timeline's `fps` and total
+`frames`. The zero-based playback range includes `start` and excludes
+`end`. Its length is `playback_frames`. The last frame in
+`sue_state.timeline.playback` is inclusive, so it equals `end - 1`.
+
+Preview a half-resolution setup, then repeat the settings with `apply`
+and the preview's `revision` as `if_revision`. Replace 172 with that revision.
+
+```json
+{"action":"preview","preview_divisor":2,"real_time":false}
+{"action":"apply","preview_divisor":2,"real_time":false,"if_revision":172}
+```
+
+`preview_divisor` accepts 1 for full, 2 for half or 4 for quarter size
+on each axis. Setting it turns on frame preparation unless you also
+supply `"render_first":false`. Set `real_time` to true to allow skipping
+late frames or false to request every frame. Use `render_camera` to
+toggle the 2D camera view. Other settings keep their values.
+
+`preview_size` rounds each dimension up. For a 33 by 25 canvas at half
+resolution, the preview is 17 by 13 pixels and `raw_bytes_per_frame`
+is 884. This estimate uses four uncompressed RGBA bytes per preview
+pixel, even with preparation off. Actual cache use and coverage vary.
+
+Preview reports `would_change` without rendering or saving anything.
+Apply makes one undo step when settings change. Repeating the same
+settings gives `applied:false` and leaves history alone. These calls never start
+playback, seek or move the markers.
 
 ## Inspect and move one exposure
 

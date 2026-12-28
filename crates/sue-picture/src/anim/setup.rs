@@ -475,6 +475,9 @@ pub struct Playback {
     pub real_time: bool,
     /// Render every frame before starting playback.
     pub render_first: bool,
+    /// Horizontal and vertical reduction of the prepared display only.
+    /// 1 is exact, 2 and 4 trade detail for a longer in-memory preview.
+    pub preview_divisor: u32,
     /// Prefer quality to speed while playing.
     pub prefer_quality: bool,
     /// Play as the 2D cameras see (Render 2D camera).
@@ -486,6 +489,7 @@ impl Default for Playback {
         Self {
             real_time: true,
             render_first: false,
+            preview_divisor: 1,
             prefer_quality: false,
             render_camera: true,
         }
@@ -493,17 +497,21 @@ impl Default for Playback {
 }
 
 impl Playback {
-    /// The settings as text: `name=0|1` pairs joined by `,`. Names this
+    /// The settings as text: `name=value` pairs joined by `,`. Names this
     /// Sue does not know are passed over when read.
     #[must_use]
     pub fn to_text(&self) -> String {
         let flag = |on: bool| u8::from(on);
         format!(
-            "real_time={},render_first={},quality={},camera={}",
+            "real_time={},render_first={},quality={},camera={},preview_divisor={}",
             flag(self.real_time),
             flag(self.render_first),
             flag(self.prefer_quality),
-            flag(self.render_camera)
+            flag(self.render_camera),
+            match self.preview_divisor {
+                2 | 4 => self.preview_divisor,
+                _ => 1,
+            }
         )
     }
 
@@ -520,6 +528,13 @@ impl Playback {
             match name.trim() {
                 "real_time" => out.real_time = on,
                 "render_first" => out.render_first = on,
+                "preview_divisor" => {
+                    out.preview_divisor = match value.trim() {
+                        "2" => 2,
+                        "4" => 4,
+                        _ => 1,
+                    }
+                }
                 "quality" => out.prefer_quality = on,
                 "camera" => out.render_camera = on,
                 _ => {}

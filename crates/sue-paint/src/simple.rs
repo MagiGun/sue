@@ -280,6 +280,16 @@ impl SuePaint {
             ),
             (Icon::Help, tr!("start-help"), "help.guide"),
         ];
+        if self
+            .picture()
+            .and_then(|pic| crate::anim::timeline(&cx.world.arena, pic))
+            .is_some()
+        {
+            rows.insert(
+                1,
+                (Icon::PaletteTimeline, tr!("timeline"), "sheet.timeline"),
+            );
+        }
         if self.docs.len() > 1 {
             rows.insert(
                 1,
@@ -315,6 +325,11 @@ impl SuePaint {
             "new-canvas" => {
                 self.new_canvas.category = Some(0);
                 self.sheet = None;
+                None
+            }
+            "sheet.timeline" => {
+                self.timeline_on = true;
+                self.sheet = Some(Sheet::Timeline);
                 None
             }
             "sheet.reference" => {

@@ -364,7 +364,7 @@ impl SuePaint {
             }
             x += side + gap;
         }
-        if !overflow.is_empty() {
+        if !overflow.is_empty() || transport_first {
             // What did not fit, under More, in the bar's order, so nothing
             // is out of reach on a narrow palette: Specify Cels as a
             // submenu of the folder's cels.
@@ -380,8 +380,12 @@ impl SuePaint {
             );
             let name = Self::button_name("anim.goto");
             let keys = self.command_keys("anim.goto", &cx.world.rice);
+            let hint = match self.preview_details() {
+                Some(details) => format!("{name}\n{details}"),
+                None => name.clone(),
+            };
             let response = wm_ui::button("timeline-goto", &text)
-                .hint(&name)
+                .hint(&hint)
                 .shortcut(&keys)
                 .show_at(ui, rect, theme);
             response.widget_info(|| {
@@ -422,7 +426,19 @@ impl SuePaint {
                 state.open();
             }
         }
-        let items = self.bar_more_items(overflow, cx);
+        let mut items = self.bar_more_items(overflow, cx);
+        if Density::of(ui) == Density::Touch && self.current_timeline(&cx.world.arena).is_some() {
+            // Compact Studio has no permanent Animation menu. Keep the
+            // palette's playback choices in reach even on the graph tab.
+            let mut transport = super::menu::items(&[super::menu::PLAYBACK], &|command| {
+                self.command_keys(command, &cx.world.rice)
+            });
+            if !items.is_empty() {
+                transport.push(sue_wm::MenuItem::Separator);
+            }
+            transport.append(&mut items);
+            items = transport;
+        }
         let facts = sue_wm::Facts::of(cx);
         let registry = crate::commands::registry();
         let event = state.show(

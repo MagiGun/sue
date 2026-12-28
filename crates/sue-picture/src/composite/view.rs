@@ -356,7 +356,7 @@ impl Compositor {
     /// shares all its entries, even a large rig's pose and scene pixels.
     #[must_use]
     pub fn screen_pixel(&self, arena: &Arena, x: u32, y: u32) -> Option<[u8; 4]> {
-        if !self.is_parked() {
+        if !self.is_parked() && !self.showing_preview() {
             return self.pixel(x, y);
         }
         let [w, h] = picture::size(arena.get_by_id(self.picture).ok()?)?;

@@ -1,6 +1,7 @@
 //! The timeline in the studio: the cel being drawn, the frame shown,
 //! playing with its sound, and the light table's file.
 
+pub(super) mod every;
 pub(super) mod prepare;
 pub(super) mod target;
 pub(super) mod world;
@@ -284,6 +285,7 @@ impl SuePaint {
             self.anim_ui.sound.reset(cx);
             self.anim_ui.peaks.clear();
             self.anim_ui.buffer = None;
+            self.anim_ui.every = None;
             return self.set_animation_view(still);
         };
         let looping = self.looping;
@@ -302,26 +304,63 @@ impl SuePaint {
         }
         if self.prepare_playback(cx, ctx, picture, sequence, range) {
             self.anim_ui.clock = None;
+            self.anim_ui.every = None;
             self.anim_ui.measured = 0.0;
             self.anim_ui.sound.reset(cx);
             ctx.request_repaint();
             return false;
         }
-        if let Some(doc) = self.doc_mut()
-            && let Some((started, from)) = doc.playing
+        let mut silent = false;
+        if let Some(doc) = self.docs.get_mut(self.active)
+            && let Some(session) = doc.playing
         {
-            let at = Cursor::at(
-                now.saturating_duration_since(started),
-                from,
-                range,
-                sequence.rate,
-            );
-            let frame = if !looping && at.lap > 0 {
-                doc.playing = None;
-                range.1
+            let frame = if anim::setup::Playback::of(&cx.world.arena, picture).real_time {
+                // A switch back (including Undo) starts sound and the wall
+                // clock at the drawing reached, without catching up a stall.
+                let (started, from) = if self
+                    .anim_ui
+                    .every
+                    .take()
+                    .is_some_and(|clock| clock.belongs_to(doc.gpu_key, session))
+                {
+                    let resume = (now, doc.frame);
+                    doc.playing = Some(resume);
+                    resume
+                } else {
+                    session
+                };
+                let at = Cursor::at(
+                    now.saturating_duration_since(started),
+                    from,
+                    range,
+                    sequence.rate,
+                );
+                if !looping && at.lap > 0 {
+                    doc.playing = None;
+                    range.1
+                } else {
+                    cursor = Some((started, at));
+                    at.frame
+                }
             } else {
-                cursor = Some((started, at));
-                at.frame
+                silent = true;
+                let run = every::Run {
+                    tab: doc.gpu_key,
+                    session,
+                    range,
+                    rate: sequence.rate,
+                };
+                run.frame(
+                    &mut self.anim_ui.every,
+                    doc.frame,
+                    now,
+                    looping,
+                    ctx.current_pass_index() == 0,
+                )
+                .unwrap_or_else(|| {
+                    doc.playing = None;
+                    range.1
+                })
             };
             if frame != doc.frame {
                 self.play_frame(&cx.world.arena, frame);
@@ -330,6 +369,7 @@ impl SuePaint {
             ctx.request_repaint();
         } else {
             self.anim_ui.clock = None;
+            self.anim_ui.every = None;
             self.anim_ui.measured = 0.0;
             self.anim_ui.world_quality = world::Quality::default();
         }
@@ -431,9 +471,13 @@ impl SuePaint {
         }
         if let Some(doc) = self.doc() {
             let current = (doc.picture, doc.frame);
-            self.anim_ui
-                .sound
-                .sync(cx, current, cursor, self.anim_ui.scrub);
+            if silent {
+                self.anim_ui.sound.silence(cx, current);
+            } else {
+                self.anim_ui
+                    .sound
+                    .sync(cx, current, cursor, self.anim_ui.scrub);
+            }
         }
         reframed
     }
