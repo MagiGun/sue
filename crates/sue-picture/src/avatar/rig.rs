@@ -1,5 +1,5 @@
 //! Editable layer bindings. The source pixels stay in the picture.
-use super::{Channel, Pose, Role};
+use super::{Channel, Pose, Role, Take};
 use crate::doc;
 use sue_core::{Arena, EntityId};
 use sue_model::picture::{self, LayerKind};
@@ -171,6 +171,8 @@ pub struct Rig {
     pub pose: Pose,
     /// Named, editable expressions.
     pub expressions: Vec<(String, Pose)>,
+    /// Optional frame-by-frame performance.
+    pub take: Take,
 }
 
 impl Rig {
@@ -198,10 +200,15 @@ impl Rig {
         if picture::size(page).is_none() {
             return Err(tr!("avatar-picture"));
         }
+        let take = Take::load(arena, picture)?;
         let Some(data) = page.property(PROPERTY) else {
-            return Ok(Self::suggest(arena, picture));
+            return Ok(Self {
+                take,
+                ..Self::suggest(arena, picture)
+            });
         };
         let mut rig = codec::read(data).ok_or_else(|| tr!("avatar-invalid"))?;
+        rig.take = take;
         if !rig.valid() {
             return Err(tr!("avatar-invalid"));
         }
@@ -217,6 +224,19 @@ impl Rig {
             .collect();
         Ok(rig)
     }
+    /// A one-based performance sample. Without keys, play the preview idle
+    /// from the current pose at the chosen frame rate.
+    #[must_use]
+    pub fn pose_at_frame(&self, frame: f64) -> Pose {
+        if self.take.is_empty() {
+            let time =
+                (frame - 1.).rem_euclid(f64::from(self.take.frames())) / f64::from(self.take.fps());
+            self.pose.performed(time as f32, None, 0.)
+        } else {
+            self.take.sample(frame)
+        }
+    }
+
     /// Search by layer in the active setup.
     #[must_use]
     pub fn part(&self, id: EntityId) -> Option<&Setup> {
@@ -312,18 +332,22 @@ impl Rig {
         if picture::is_locked(page) {
             return Err(tr!("script-locked"));
         }
+        let motion = self.take.edit(arena, picture)?;
         let data = codec::encode(self);
         if let Some(old) = page.property(PROPERTY) {
             if *old == data {
-                return Ok(None);
+                return Ok(motion);
             }
             if codec::read(old).is_none_or(|v| !v.valid()) {
                 return Err(tr!("avatar-invalid"));
             }
         }
-        Ok(Some(doc::Edit::new(tr!("avatar-rig")).then(
-            sue_core::txn::SetProperty::new(picture, PROPERTY, data),
-        )))
+        let edit = doc::Edit::new(tr!("avatar-rig"))
+            .then(sue_core::txn::SetProperty::new(picture, PROPERTY, data));
+        Ok(Some(match motion {
+            Some(motion) => edit.then(motion),
+            None => edit,
+        }))
     }
 }
 

@@ -4,7 +4,7 @@ use egui::{Event, Modifiers, PointerButton, Pos2, RawInput, Rect, pos2, vec2};
 use sue_core::{PixelFormat, RasterTile2D, ReversibleTransaction};
 use sue_wm::ui::Density;
 
-fn scene() -> (Arena, Review) {
+pub(super) fn scene() -> (Arena, Review) {
     let mut a = Arena::new();
     let mut head = RasterTile2D::new(96, 108, PixelFormat::Rgba8).unwrap();
     for p in head.bytes_mut().unwrap().as_chunks_mut::<4>().0 {
@@ -146,7 +146,33 @@ fn portrait_retains_pointer_priority_through_pose_pick_pin_and_history() {
         review.recall(true);
         step(&mut review, vec![]);
         assert_eq!(review.current().pins.len(), 1);
+        review.go(Page::Motion);
+        step(&mut review, vec![]);
+        let history = review.undo.len();
+        let base = review.rig.pose;
+        review.step_frame(false);
+        let last = review.rig.take.frames();
+        assert_eq!(review.motion.current(), last);
+        step(&mut review, pointer(start, true));
+        step(&mut review, vec![Event::PointerMoved(end)]);
+        step(&mut review, pointer(end, false));
+        let after = review.rig.take.key(last).unwrap().0;
+        assert!(after.get(Channel::HeadYaw) > 0., "{w}");
+        assert_eq!(review.rig.pose, base);
+        assert_eq!(review.undo.len(), history + 1);
+        review.recall(false);
+        step(&mut review, vec![]);
+        assert!(review.rig.take.is_empty());
+        review.recall(true);
+        step(&mut review, vec![]);
+        assert_eq!(review.rig.take.key(last).unwrap().0, after);
+        review.toggle_take(2.);
+        review.motion.tick(2.1, &review.rig.take);
+        assert_eq!(review.motion.current(), 1);
+        step(&mut review, vec![]);
+        assert_eq!(review.undo.len(), history + 1);
         review.go(Page::Export);
+        assert!(!review.motion.playing());
         step(&mut review, vec![]);
         assert!(review.can_apply());
         assert_eq!(a.revision(), revision);

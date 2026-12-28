@@ -187,6 +187,7 @@ pub(super) fn read(value: &Value) -> Option<Rig> {
         sort: sort.as_bool()?,
         head,
         pose: read_pose(pose)?,
+        take: super::Take::default(),
         expressions,
         parts: list(parts, MAX_STORED)?
             .iter()

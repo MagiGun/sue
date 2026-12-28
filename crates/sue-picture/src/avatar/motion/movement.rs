@@ -239,7 +239,7 @@ impl Target<'_> {
                 let factor = if !alternate && role != MouthOpen {
                     1. + 0.75 * v
                 } else if role == MouthOpen && alternate {
-                    0.15 + 0.85 * v
+                    0.22 + 0.78 * v
                 } else if role == MouthOpen {
                     1. + 0.18 * v
                 } else {

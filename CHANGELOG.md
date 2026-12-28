@@ -13,6 +13,7 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Key a performance in 2D Avatar > Motion and play it in Inochi Session or a browser source. Export a looping VTube Studio item as a folder of numbered transparent images. PNGTuber Plus exports include a centre handle for moving the whole character.
 - Make a layered character in File > New Avatar Drawing or open a layered picture. Use Animation > 2D Avatar to assign parts, shape a turn, preview speech and save expressions.
 - Export for Inochi Session, browser sources, veadotube mini, PNGTuber Plus and PNGTube Remix. Prepare a layered PSD for Cubism, four PNG states or a transparent still.
 - Build, inspect and adjust avatar rigs through the local sue_avatar tool with optional image previews.

@@ -433,3 +433,225 @@ fn create_the_template_on_a_fresh_cpu_session_and_edit_by_stable_ids() {
     assert_eq!(state["part"]["role"], "face");
     assert_eq!(state["saved"], true);
 }
+
+#[test]
+fn take_preview_is_disposable_and_one_edit_replays_after_reopen() {
+    let root = Private::new().unwrap();
+    let mut s = Session::boot(&root.0, true).unwrap();
+    let [_, eye, _] = art(&mut s);
+    let original = |s: &Session| {
+        doc::raster(&s.runtime.engine.world.arena, eye.parse().unwrap())
+            .unwrap()
+            .bytes()
+            .unwrap()
+            .to_vec()
+    };
+    let pixels = original(&s);
+    let catalog = call(&mut s, &json!({"action":"list"}));
+    assert_eq!(catalog["take"]["frames"], json!([1, 360]));
+    assert_eq!(catalog["take"]["default_fps"], 12);
+    call(
+        &mut s,
+        &json!({"action":"apply","quick":"neutral","pose":{"blink_l":1},
+        "save_expression":"Closed"}),
+    );
+    let read = json!({"action":"inspect","layer":eye});
+    let before = call(&mut s, &read);
+    assert_eq!(before["take"]["key_count"], 0);
+    assert_eq!(before["take"]["frames"], 72);
+    let take = json!({"fps":8,"frames":10,"keys":[
+        {"op":"insert","frame":1,"quick":"neutral","ease":"linear"},
+        {"op":"insert","frame":5,"recall":"Closed","pose":{"head_roll":4},"ease":"hold"},
+        {"op":"insert","frame":9,"quick":"smile"}
+    ]});
+    let probes = json!([[30, 22], [29, 26], [0, 0]]);
+    let draft = json!({"action":"preview","layer":eye,"take":take,"frame":3.5,
+        "samples":probes,"image":true});
+    let preview = call(&mut s, &draft);
+    let manual = call(
+        &mut s,
+        &json!({"action":"preview","layer":eye,"quick":"neutral",
+        "pose":{"blink_l":0.625,"head_roll":2.5},"samples":probes,"image":true}),
+    );
+    for k in ["pose", "part", "samples", "image_block"] {
+        assert_eq!(preview[k], manual[k], "{k}");
+    }
+    assert_eq!(call(&mut s, &read), before);
+    let edit = json!({"action":"apply","take":take,"if_revision":preview["revision"]});
+    let kept = call(&mut s, &edit);
+    assert_eq!(kept["pose"], before["pose"]);
+    assert_eq!(kept["take"], preview["take"]);
+    assert_eq!(kept["take"]["keys"][2]["ease"], "smooth");
+    reject(
+        &mut s,
+        &json!({"action":"apply","take":{"fps":7},"if_revision":preview["revision"]}),
+    );
+    let held = call(&mut s, &json!({"action":"preview","frame":7}));
+    assert_eq!(held["pose"], kept["take"]["keys"][1]["pose"]);
+    history(&mut s, "undo");
+    assert_eq!(call(&mut s, &read)["take"], before["take"]);
+    history(&mut s, "redo");
+    for query in [
+        read.clone(),
+        json!({"action":"suggest","key_offset":0}),
+        json!({"action":"preview","reset":true,"key_offset":0}),
+    ] {
+        assert_eq!(call(&mut s, &query)["take"], kept["take"]);
+    }
+    s.execute("sue_file", &json!({"action":"save","name":"Loop.sue"}))
+        .unwrap();
+    drop(s);
+    let mut s = Session::boot(&root.0, true).unwrap();
+    s.execute("sue_file", &json!({"action":"open","name":"Loop.sue"}))
+        .unwrap();
+    assert_eq!(call(&mut s, &read)["take"], kept["take"]);
+    let wrapped = call(
+        &mut s,
+        &json!({"action":"preview","frame":13.5,"samples":probes}),
+    );
+    assert_eq!(wrapped["samples"], preview["samples"]);
+    assert_eq!(wrapped["pose"], preview["pose"]);
+    assert_eq!(original(&s), pixels);
+}
+
+#[test]
+fn take_rejections_are_atomic_and_shifts_keep_values_when_shortening() {
+    let root = Private::new().unwrap();
+    let mut s = Session::boot(&root.0, true).unwrap();
+    art(&mut s);
+    let mut keys = (1..=8)
+        .map(|frame| json!({"op":"insert","frame":frame}))
+        .collect::<Vec<_>>();
+    keys.push(json!({"op":"insert","frame":93,"ease":"hold","pose":{"head_yaw":12}}));
+    call(
+        &mut s,
+        &json!({"action":"apply","take":{"frames":100,"keys":keys}}),
+    );
+    let read = json!({"action":"inspect"});
+    let first = call(&mut s, &read);
+    assert_eq!(first["take"]["keys"].as_array().unwrap().len(), 8);
+    assert_eq!(first["take"]["key_count"], 9);
+    let more = json!({"action":"inspect","key_offset":first["take"]["next_offset"]});
+    let last = call(&mut s, &more);
+    assert_eq!(last["take"]["keys"][0]["frame"], 93);
+    assert!(last["take"]["next_offset"].is_null());
+    for bad in [
+        json!({}),
+        json!({"keys":[]}),
+        json!({"frames":1.5}),
+        json!({"frames":361}),
+        json!({"frames":92}),
+        json!({"fps":0}),
+        json!({"fps":61}),
+        json!({"fps":u64::MAX}),
+        json!({"keys":[{"op":"insert","frame":1}]}),
+        json!({"keys":[{"op":"replace","frame":9}]}),
+        json!({"keys":[{"op":"shift","frame":1,"to":2}]}),
+        json!({"keys":[{"op":"delete","frame":9}]}),
+        json!({"keys":[{"op":"insert","frame":0}]}),
+        json!({"keys":[{"op":"insert","frame":101}]}),
+        json!({"keys":[{"op":"delete","frame":1,"ease":"hold"}]}),
+        json!({"keys":[{"op":"replace","frame":1,"quick":false}]}),
+        json!({"keys":[{"op":"replace","frame":2,"ease":"slow"}]}),
+        json!({"keys":[{"op":"replace","frame":2,"recall":"missing"}]}),
+        json!({"keys":[{"op":"delete","frame":1},{"op":"replace","frame":93,"pose":{"blink_l":2}}]}),
+    ] {
+        reject(&mut s, &json!({"action":"apply","quick":"wink","take":bad}));
+    }
+    reject(
+        &mut s,
+        &json!({"action":"apply","take":{"fps":10},"frame":1}),
+    );
+    reject(&mut s, &json!({"action":"preview","frame":0}));
+    reject(
+        &mut s,
+        &json!({"action":"preview","frame":1,"quick":"wink"}),
+    );
+    reject(
+        &mut s,
+        &json!({"action":"apply","take":{"fps":10},"key_offset":10}),
+    );
+    assert_eq!(call(&mut s, &read), first);
+    assert_eq!(call(&mut s, &more), last);
+    let after = call(
+        &mut s,
+        &json!({"action":"apply","take":{"frames":8,"keys":[
+            {"op":"replace","frame":93,"pose":{"head_roll":7}},
+            {"op":"delete","frame":2},{"op":"shift","frame":93,"to":2},
+            {"op":"replace","frame":1,"ease":"linear"}
+        ]}}),
+    );
+    assert_eq!(after["take"]["frames"], 8);
+    assert_eq!(after["take"]["keys"][0]["ease"], "linear");
+    let moved = &after["take"]["keys"][1];
+    assert_eq!(moved["frame"], 2);
+    assert_eq!(moved["ease"], "hold");
+    near(&moved["pose"]["head_yaw"], 12.);
+    near(&moved["pose"]["head_roll"], 7.);
+    history(&mut s, "undo");
+    assert_eq!(call(&mut s, &more)["take"], last["take"]);
+}
+
+#[test]
+fn take_item_archive_matches_idle_and_keyed_png_frames() {
+    let root = Private::new().unwrap();
+    let mut s = Session::boot(&root.0, true).unwrap();
+    art(&mut s);
+    for (source, take) in [
+        ("idle", json!({"fps":9,"frames":3})),
+        (
+            "take",
+            json!({"keys":[
+                {"op":"insert","frame":1,"quick":"neutral","ease":"linear"},
+                {"op":"insert","frame":3,"quick":"wink"}
+            ]}),
+        ),
+    ] {
+        call(&mut s, &json!({"action":"apply","take":take}));
+        let read = json!({"action":"inspect"});
+        let before = call(&mut s, &read);
+        let name = format!("{source}.ITEM.zip");
+        let export = json!({"action":"export","name":name,"edge":48});
+        let result = call(&mut s, &export);
+        assert_eq!(result["format"], "item.zip");
+        assert_eq!(result["fps"], 9);
+        assert_eq!(result["frame_count"], 3);
+        assert_eq!(result["size"], json!([48, 32]));
+        assert_eq!(result["source"], source);
+        let bytes = std::fs::read(root.0.join(&name)).unwrap();
+        let frames = sue_io::zip::read_zip(&bytes).unwrap();
+        assert_eq!(frames.len(), 3);
+        for (i, (path, data)) in frames.iter().enumerate() {
+            let frame = i + 1;
+            assert_eq!(path, &format!("Sue Avatar 9 fps/Frame {frame:03}.png"));
+            let still = format!("{source}{frame}.png");
+            let png = call(
+                &mut s,
+                &json!({"action":"export","name":still,"frame":frame,"edge":48}),
+            );
+            let shown = call(&mut s, &json!({"action":"preview","frame":frame,"edge":48}));
+            assert_eq!(png["frame"], frame);
+            assert_eq!(png["pose"], shown["pose"]);
+            let file = std::fs::read(root.0.join(still)).unwrap();
+            assert_eq!(shown["image_block"]["data"], sue_io::publish::base64(&file));
+            let decoded = sue_io::decode_png(data).unwrap().tile;
+            assert_eq!([decoded.width(), decoded.height()], [48, 32]);
+            assert_eq!(
+                decoded.bytes().unwrap(),
+                sue_io::decode_png(&file).unwrap().tile.bytes().unwrap()
+            );
+        }
+        reject(&mut s, &export);
+        assert_eq!(call(&mut s, &read), before);
+    }
+    for args in [
+        json!({"action":"export","name":"Wrong.item.zip","quick":"wink"}),
+        json!({"action":"export","name":"Wrong.item.zip","frame":1}),
+        json!({"action":"export","name":"Wrong.item.zip","take":{"frames":2}}),
+        json!({"action":"export","name":"Wrong.zip","frame":1}),
+        json!({"action":"export","name":"Wrong.png","frame":1,"pose":{"smile":1}}),
+    ] {
+        reject(&mut s, &args);
+        assert!(!root.0.join(args["name"].as_str().unwrap()).exists());
+    }
+}

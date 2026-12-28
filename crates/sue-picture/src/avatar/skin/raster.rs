@@ -87,7 +87,10 @@ impl<'a> Mesh<'a> {
         let mut level = texture;
         let shrink = scale[0].min(scale[1]);
         let mut lod = if opacity > 0. && shrink < 1. {
-            -shrink.log2()
+            // Keep fine strands and highlights near native resolution.
+            // Blend continuously into the filtered level at half size.
+            let level = -shrink.log2();
+            if level < 1. { level.powi(3) } else { level }
         } else {
             0.
         };

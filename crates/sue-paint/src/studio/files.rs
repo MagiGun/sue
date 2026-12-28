@@ -373,6 +373,8 @@ impl SuePaint {
         };
         let name = canvas_export_name(&cx.world.arena, picture);
         let file = format!("{name}.{ext}");
+        // File pickers filter on the last suffix, including for .item.zip.
+        let ext = ext.rsplit('.').next().unwrap_or(ext);
         if ask_export_destination(cx) {
             // The save dialog asks where; `picked` writes it.
             let start = self.last_dir.clone().unwrap_or_else(|| export_dir(cx));

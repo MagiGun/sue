@@ -9,7 +9,7 @@ pub(super) fn write(
     out: &mut Vec<u8>,
     puppet: &Puppet,
     thumbnail_id: u32,
-    expressions: Option<&[(String, super::super::Pose)]>,
+    performance: Option<&super::super::Rig>,
 ) -> serde_json::Result<()> {
     out.extend_from_slice(br#"{"meta":"#);
     to_writer(
@@ -39,7 +39,7 @@ pub(super) fn write(
         write_parameter(out, puppet, index, parameter)?;
     }
     out.extend_from_slice(br#"],"automation":[],"animations":"#);
-    super::clips::write(out, puppet, expressions)?;
+    super::clips::write(out, puppet, performance)?;
     out.push(b'}');
     Ok(())
 }

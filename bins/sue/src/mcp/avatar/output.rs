@@ -89,6 +89,7 @@ pub(super) fn publish(session: &mut Session, a: &Json, cache: &mut Option<Studio
             "quick",
             "recall",
             "perform",
+            "frame",
         ],
     )?;
     let name = files::filename(
@@ -96,16 +97,20 @@ pub(super) fn publish(session: &mut Session, a: &Json, cache: &mut Option<Studio
             .as_str()
             .ok_or("Choose a new workspace filename with its extension.")?,
     )?;
-    let format = Path::new(name)
-        .extension()
-        .and_then(|e| e.to_str())
-        .and_then(Format::named)
-        .ok_or("Choose .inp, .html, .psd, .veado, .save, .pngRemix, .zip or .png.")?;
-    if !format.raster()
-        && ["edge", "pose", "quick", "recall", "perform"]
-            .iter()
-            .any(|k| a.get(*k).is_some())
-    {
+    // Test the compound suffix first. A plain zip is four PNGtuber states.
+    let format = if name.to_ascii_lowercase().ends_with(".item.zip") {
+        Format::Item
+    } else {
+        Path::new(name)
+            .extension()
+            .and_then(|e| e.to_str())
+            .and_then(Format::named)
+            .ok_or("Choose .inp, .html, .psd, .veado, .save, .pngRemix, .item.zip, .zip or .png.")?
+    };
+    if a.get("frame").is_some() && format != Format::Png {
+        return Err("A single frame can only be exported as .png.".into());
+    }
+    if !format.raster() && (a.get("edge").is_some() || take::overrides(a)) {
         return Err(
             "Only image and PNGtuber outputs use pose overrides or edge. A rig exports at canvas size."
                 .into(),
@@ -125,7 +130,15 @@ pub(super) fn publish(session: &mut Session, a: &Json, cache: &mut Option<Studio
     let (bytes, mut reply) = session.context(|cx| -> Result<_, String> {
         let arena = cx.arena();
         let mut model = Draft::open(arena, page, a)?;
+        let keyed_item = format == Format::Item && !model.rig.take.is_empty();
+        if keyed_item && take::overrides(a) {
+            return Err(
+                "This .item.zip uses saved take keys. Omit pose overrides or edit the keys first."
+                    .into(),
+            );
+        }
         model.pose(a)?;
+        model.sample_frame(a)?;
         let mut studio = model.capture(arena, cache.take())?;
         let rig = &model.rig;
         let extras = if include { rig.expressions.len() } else { 0 };
@@ -136,8 +149,16 @@ pub(super) fn publish(session: &mut Session, a: &Json, cache: &mut Option<Studio
             "empty_count":studio.empty().len(),
             "normal_only_count":studio.parts().iter().filter(|p|p.normal_only).count()
         });
-        if format.raster() {
+        if format.raster() && !keyed_item {
             reply["pose"] = report::pose(rig.pose);
+        }
+        if let Some(frame) = a.get("frame") {
+            reply["frame"] = frame.clone();
+        }
+        if format == Format::Item {
+            reply["fps"] = rig.take.fps().into();
+            reply["frame_count"] = rig.take.frames().into();
+            reply["source"] = if keyed_item { "take" } else { "idle" }.into();
         }
         if format == Format::Browser || include {
             reply["expressions"] = report::names(rig);

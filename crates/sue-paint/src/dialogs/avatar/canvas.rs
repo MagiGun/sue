@@ -191,6 +191,7 @@ impl Review {
             return;
         };
         let fast = self.performance.is_some()
+            || self.motion.playing()
             || self.grouping
             || self.canvas.drag.is_some()
             || ui.input(|i| i.pointer.primary_down());
@@ -309,8 +310,15 @@ impl Review {
         let [x0, y0] = map.normalized(drag.start);
         let delta = [x - x0, y - y0];
         match self.page {
-            Page::Pose => {
-                let base = drag.before.pose;
+            Page::Pose | Page::Motion => {
+                let base = if self.page == Page::Motion {
+                    if !r.dragged_by(PointerButton::Primary) {
+                        return;
+                    }
+                    self.motion.pose(&drag.before)
+                } else {
+                    drag.before.pose
+                };
                 let mut pose = base;
                 let mut adjust = |ch, amount| pose.set(ch, base.get(ch) + amount);
                 match self.gesture {

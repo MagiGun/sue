@@ -4,7 +4,10 @@ use super::{Answer, EntityId, Json, Session, Tool, err, files, json, tool};
 use sue_core::{Arena, CHILD};
 use sue_model::picture;
 use sue_paint::{
-    avatar::{self, Channel, Expression, Format, Keyform, Pin, Pose, Rig, Role, Setup, Studio},
+    anim::motion::Ease,
+    avatar::{
+        self, Channel, Expression, Format, Keyform, Pin, Pose, Rig, Role, Setup, Studio, Take,
+    },
     doc,
 };
 use sue_wm::{AppletContext, ArenaEdit};
@@ -13,6 +16,7 @@ mod draft;
 mod output;
 mod report;
 mod schema;
+mod take;
 #[cfg(test)]
 mod tests;
 
@@ -129,6 +133,7 @@ impl Draft {
             let mut suggestion = Rig::suggest(arena, page);
             suggestion.expressions = rig.expressions;
             suggestion.pose = rig.pose;
+            suggestion.take = rig.take;
             rig = suggestion;
         }
         Ok(Self {
@@ -195,18 +200,16 @@ impl Draft {
 fn run(cx: &mut AppletContext<'_>, page: EntityId, a: &Json, cache: &mut Option<Studio>) -> Answer {
     let read = match a["action"].as_str() {
         Some("inspect" | "suggest") => {
-            fields(a, &["action", "picture", "layer", "offset"])?;
+            fields(a, &["action", "picture", "layer", "offset", "key_offset"])?;
             true
         }
         Some("preview") => false,
         Some("apply") => {
-            if ["image", "edge", "samples"]
+            if ["image", "edge", "samples", "frame"]
                 .iter()
                 .any(|key| a.get(*key).is_some())
             {
-                return Err(
-                    "Use image, edge and samples only on preview. Omit them to apply.".into(),
-                );
+                return Err("Omit image, edge, samples and frame to apply the draft.".into());
             }
             false
         }
@@ -223,6 +226,10 @@ fn run(cx: &mut AppletContext<'_>, page: EntityId, a: &Json, cache: &mut Option<
         .transpose()?;
     if !read {
         model.adjust(arena, a)?;
+        if let Some(proposal) = a.get("take") {
+            model.edit_take(proposal)?;
+        }
+        model.sample_frame(a)?;
     }
     // Missing artwork must not hide the list required to repair a rig.
     let capture = model.capture(arena, cache.take());

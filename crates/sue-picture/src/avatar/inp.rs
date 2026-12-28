@@ -42,7 +42,7 @@ pub(super) fn with_performance(
     write(
         &studio.puppet,
         Some(&icon),
-        Some(&rig.expressions),
+        Some(rig),
         Some(&studio.textures),
     )
 }
@@ -50,7 +50,7 @@ pub(super) fn with_performance(
 fn write(
     puppet: &Puppet,
     thumbnail: Option<&[u8]>,
-    expressions: Option<&[(String, super::Pose)]>,
+    performance: Option<&super::Rig>,
     raw: Option<&[super::skin::Texture]>,
 ) -> Result<Vec<u8>, String> {
     validate(puppet)?;
@@ -64,7 +64,7 @@ fn write(
     } else {
         u32::MAX
     };
-    rig::write(&mut out, puppet, icon_index, expressions).map_err(|_| tr!("avatar-inp-json"))?;
+    rig::write(&mut out, puppet, icon_index, performance).map_err(|_| tr!("avatar-inp-json"))?;
     let length = size(out.len() - at - 4)?;
     out[at..at + 4].copy_from_slice(&length);
 
@@ -92,10 +92,10 @@ fn write(
     if !puppet.parameters.is_empty() {
         let payload = tracking::bindings(puppet).map_err(|_| tr!("avatar-inp-json"))?;
         out.extend_from_slice(b"EXT_SECT");
-        out.extend_from_slice(&size(1 + usize::from(expressions.is_some()))?);
+        out.extend_from_slice(&size(1 + usize::from(performance.is_some()))?);
         write_vendor(&mut out, tracking::KEY, &payload)?;
-        if let Some(poses) = expressions {
-            let events = clips::controls(poses).map_err(|_| tr!("avatar-inp-json"))?;
+        if let Some(rig) = performance {
+            let events = clips::controls(rig).map_err(|_| tr!("avatar-inp-json"))?;
             write_vendor(&mut out, clips::KEY, &events)?;
         }
     }

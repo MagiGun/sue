@@ -10,6 +10,8 @@ pub enum Format {
     Inochi,
     /// Transparent, self-contained browser source.
     Browser,
+    /// A folder of transparent animation frames for VTube Studio.
+    Item,
     /// Native veadotube mini avatar.
     Mini,
     /// PNGTuber Plus sprite file.
@@ -26,9 +28,10 @@ pub enum Format {
 
 impl Format {
     /// Available outputs in menu order.
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::Inochi,
         Self::Browser,
+        Self::Item,
         Self::Mini,
         Self::Plus,
         Self::Remix,
@@ -42,6 +45,7 @@ impl Format {
         match self {
             Self::Inochi => "inp",
             Self::Browser => "html",
+            Self::Item => "item.zip",
             Self::Mini => "veado",
             Self::Plus => "save",
             Self::Remix => "pngRemix",
@@ -65,6 +69,7 @@ impl Format {
         match self {
             Self::Inochi => tr!("avatar-export-inochi"),
             Self::Browser => tr!("avatar-export-browser"),
+            Self::Item => tr!("avatar-export-item"),
             Self::Mini => tr!("avatar-export-mini"),
             Self::Plus => tr!("avatar-export-plus"),
             Self::Remix => tr!("avatar-export-remix"),
@@ -79,6 +84,7 @@ impl Format {
         match self {
             Self::Inochi => tr!("avatar-help-inochi"),
             Self::Browser => tr!("avatar-help-browser"),
+            Self::Item => tr!("avatar-help-item"),
             Self::Mini => tr!("avatar-help-mini"),
             Self::Plus => tr!("avatar-help-plus"),
             Self::Remix => tr!("avatar-help-remix"),
@@ -92,7 +98,7 @@ impl Format {
     pub fn raster(self) -> bool {
         matches!(
             self,
-            Self::Mini | Self::Plus | Self::Remix | Self::States | Self::Png
+            Self::Mini | Self::Plus | Self::Remix | Self::States | Self::Item | Self::Png
         )
     }
 }
@@ -154,6 +160,11 @@ impl Studio {
             Format::Remix => self.fitted(limit.min(2048)),
             Format::States => self.fitted(limit.min(4096)),
             Format::Png => self.fitted(limit),
+            Format::Item => self.fitted(if edge == 0 {
+                super::Item::DEFAULT_EDGE
+            } else {
+                limit.min(super::Item::MAX_EDGE)
+            }),
             _ => self.size(),
         }
     }
@@ -183,7 +194,10 @@ impl Studio {
         );
         match format {
             Format::Inochi => inp::with_performance(self, rig),
-            Format::Browser => stream::encode_with_expressions(self.encoded()?, &rig.expressions),
+            Format::Browser => {
+                stream::encode_with_take(self.encoded()?, &rig.expressions, &rig.take)
+            }
+            Format::Item => super::Item::new(self, rig, edge).encode(self, |_| true),
             Format::Cubism => cubism::encode(self.encoded()?),
             Format::Png => self.png(rig.pose, size),
             Format::Plus | Format::Remix => {
@@ -260,7 +274,7 @@ impl Studio {
         }
         self.fitted(lo)
     }
-    fn png(&self, pose: Pose, size: [u32; 2]) -> Result<Vec<u8>, String> {
+    pub(super) fn png(&self, pose: Pose, size: [u32; 2]) -> Result<Vec<u8>, String> {
         let rgba = self.render(pose, size)?;
         sue_io::encode_png_rgba(size[0], size[1], &rgba)
     }

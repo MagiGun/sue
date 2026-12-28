@@ -80,6 +80,7 @@ pub fn template(name: &str, size: [u32; 2]) -> Result<(doc::Edit, EntityId, Enti
         pose: Pose::default(),
         sort: false,
         expressions: Vec::new(),
+        take: super::Take::default(),
     };
     let overlay = *ids.last().ok_or_else(|| tr!("avatar-empty"))?;
     edit = edit

@@ -9,17 +9,27 @@ pub(super) fn catalog() -> Json {
         .collect::<Vec<_>>();
     let controls = Channel::ALL.map(|c| json!({"id":c.id(),"label":c.label(),"axis":c.axis()}));
     let quick = Expression::ALL.map(|e| json!({"id":e.id(),"label":e.label()}));
+    let defaults = Take::default();
     let formats = Format::ALL.map(|f| {
-        json!({
+        let mut format = json!({
             "extension":f.extension(),"label":f.label(),"help":f.help(),"resizable":f.raster()
-        })
+        });
+        if f == Format::Item {
+            format["default_edge"] = avatar::Item::DEFAULT_EDGE.into();
+            format["max_edge"] = avatar::Item::MAX_EDGE.into();
+        }
+        format
     });
     json!({
         "action":"list","roles":roles,"controls":controls,"quick":quick,"formats":formats,
+        "take":{"fps":[1,Take::MAX_FPS],"frames":[1,Take::MAX_FRAMES],
+            "default_fps":defaults.fps(),"default_frames":defaults.frames(),
+            "ops":take::OPS,"ease":Ease::ALL.map(Ease::name),"max_edits":Take::MAX_FRAMES,
+            "sampling":"Preview or export .png with frame, starting at 1. Fractional frames loop. Without keys, the saved pose idles. Export the loop as .item.zip."},
         "limits":{"parts":avatar::MAX_PARTS,"forms_per_part":avatar::MAX_FORMS,
             "pins_per_form":avatar::MAX_PINS,"expressions":avatar::MAX_EXPRESSIONS,"mini_states":16},
         "units":"Positions, shifts and pin radii in original picture pixels. Top left origin, x right, y down. Head angles and keyform rotation in degrees. Stop is the zero-based index in axis.",
-        "workflow":"Use inspect for layer UUIDs. Try bindings, forms and a pose in preview. Send the same proposal to apply with its revision as if_revision. Omit image, edge and samples on apply."
+        "workflow":"Use inspect for layer UUIDs and take keys. Try bindings, forms, a pose or take edits in preview. Send the same proposal to apply with its revision as if_revision. Omit image, edge, samples and frame on apply."
     })
 }
 
@@ -155,12 +165,12 @@ fn layer(arena: &Arena, model: &Draft, part: &Setup, studio: Option<&Studio>) ->
 }
 
 fn page(
-    a: &Json,
+    offset: &Json,
     count: usize,
     limit: usize,
     reply: &mut Json,
 ) -> Result<std::ops::Range<usize>, String> {
-    let start = usize::try_from(a["offset"].as_u64().unwrap_or(0))
+    let start = usize::try_from(offset.as_u64().unwrap_or(0))
         .ok()
         .filter(|&n| n <= count)
         .ok_or("Use the next_offset returned for this list.")?;
@@ -168,6 +178,19 @@ fn page(
     reply["offset"] = start.into();
     reply["next_offset"] = json!((end < count).then_some(end));
     Ok(start..end)
+}
+
+fn performance(take: &Take, offset: &Json) -> Answer {
+    let keys = take.keys();
+    let mut result = json!({"fps":take.fps(),"frames":take.frames(),"key_count":keys.len()});
+    let rows = page(offset, keys.len(), 8, &mut result)?;
+    result["keys"] = Json::Array(
+        keys[rows]
+            .iter()
+            .map(|&(frame, p, ease)| json!({"frame":frame,"pose":pose(p),"ease":ease.name()}))
+            .collect(),
+    );
+    Ok(result)
 }
 
 pub(super) fn describe(
@@ -191,6 +214,12 @@ pub(super) fn describe(
         "layer_count":rig.parts.len(),"bound_count":rig.parts.iter().filter(|p|p.role!=Role::Ignore).count(),
         "coordinates":"Top-left picture pixels, x right, y down. Rectangles [left,top,right,bottom] exclude the far edge. Bounds include texture padding. Posed bounds cover mesh vertices before clipping. Index is player draw order from the back."
     });
+    if a["action"] == "inspect" || a.get("take").is_some() || a.get("key_offset").is_some() {
+        reply["take"] = performance(&rig.take, &a["key_offset"])?;
+    }
+    if let Some(frame) = a.get("frame") {
+        reply["frame"] = frame.clone();
+    }
     if let Some(studio) = studio {
         reply["effective_head"] = json!(studio.head());
         let matches: Vec<_> = studio
@@ -217,7 +246,7 @@ pub(super) fn describe(
         if let Some(source) = original(arena, id) {
             reply["raw_raster"] = source;
         }
-        let take = page(a, part.forms.len(), 8, &mut reply)?;
+        let take = page(&a["offset"], part.forms.len(), 8, &mut reply)?;
         reply["forms"] = Json::Array(
             part.forms[take]
                 .iter()
@@ -225,7 +254,7 @@ pub(super) fn describe(
                 .collect(),
         );
     } else {
-        let take = page(a, rig.parts.len(), 24, &mut reply)?;
+        let take = page(&a["offset"], rig.parts.len(), 24, &mut reply)?;
         let rows = rig.parts[take]
             .iter()
             .map(|p| layer(arena, model, p, studio))

@@ -18,14 +18,23 @@ fn frames() -> [&'static [u8]; 4] {
 fn plus_uses_the_two_independent_switches_and_embeds_the_drawings() {
     let bytes = plus(r"C:\private\凛", [2, 1], frames()).unwrap();
     let sprites: Value = serde_json::from_slice(&bytes).unwrap();
-    assert_eq!(sprites.as_object().unwrap().len(), 4);
+    assert_eq!(sprites.as_object().unwrap().len(), 5);
+    let grip = &sprites["0"];
+    assert_eq!(grip["identification"], 1000);
+    assert!(grip["parentId"].is_null());
+    assert_eq!(grip["showTalk"], 0);
+    assert_eq!(grip["showBlink"], 0);
+    assert_eq!(grip["pos"], "Vector2(0, 0)");
+    let empty = sue_io::encode_png_rgba(1, 1, &[0; 4]).unwrap();
+    assert_eq!(grip["imageData"], sue_io::publish::base64(&empty));
     for (i, (talk, blink)) in [(1, 1), (2, 1), (1, 2), (2, 2)].into_iter().enumerate() {
-        let item = &sprites[i.to_string()];
+        let item = &sprites[(i + 1).to_string()];
         assert_eq!(item["showTalk"], talk);
         assert_eq!(item["showBlink"], blink);
         assert_eq!(item["pos"], "Vector2(0, 0)");
         assert_eq!(item["offset"], item["pos"]);
-        assert!(item["parentId"].is_null());
+        assert_eq!(item["parentId"], grip["identification"]);
+        assert_eq!(item["identification"], i + 1001);
         assert!(
             item["path"]
                 .as_str()

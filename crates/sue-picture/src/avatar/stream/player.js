@@ -73,10 +73,14 @@ function tick(now) {
     queued = 0;
     if (!ready || !visible()) return;
     const elapsed = previous === null ? 0 : Math.max(0, now - previous);
+    // A take already skips duplicate frames. A second cap could discard
+    // drawings on displays whose refresh rate is not a multiple of 60 Hz.
+    const keyed = playback?.active;
     const fps = requestedFPS || (useCPU ? 30 : 60);
-    if (!invalid && previous !== null && elapsed + 1 < 1000 / fps) return queue();
+    const throttle = !keyed || (requestedFPS && requestedFPS < puppet.take.fps);
+    if (throttle && !invalid && previous !== null && elapsed + 1 < 1000 / fps) return queue();
     previous = now;
-    const changed = perform(Math.min(.1, elapsed / 1000), now);
+    const changed = keyed ? playback.draw(elapsed) : perform(Math.min(.1, elapsed / 1000), now);
     if (invalid || changed) {
         invalid = false;
         project();
@@ -87,7 +91,7 @@ function tick(now) {
             chooseRenderer(true);
         }
     }
-    queue();
+    if (!playback?.paused) queue();
 }
 
 // Losing focus is common when streaming. Stop on actual page or source

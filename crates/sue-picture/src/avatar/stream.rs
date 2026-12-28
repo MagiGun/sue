@@ -31,7 +31,7 @@ const CODE: &str = concat!(
     include_str!("stream/tracking.js"),
     "\n",
     include_str!("stream/controls.js"),
-    "\n",
+    "\n@@TAKE@@\n",
     include_str!("stream/player.js"),
     "\n})();"
 );
@@ -57,6 +57,20 @@ pub fn encode_with_expressions(
     puppet: &Puppet,
     expressions: &[(String, super::Pose)],
 ) -> Result<Vec<u8>, String> {
+    encode_with_take(puppet, expressions, &super::Take::default())
+}
+
+/// As [`encode_with_expressions`], with a looping performance sampled at
+/// numbered frames. An empty take adds no playback controls. Use #take=1
+/// in a browser source to play a nonempty take on opening the page.
+///
+/// # Errors
+/// Returns the same errors as [`encode_with_expressions`].
+pub fn encode_with_take(
+    puppet: &Puppet,
+    expressions: &[(String, super::Pose)],
+    take: &super::Take,
+) -> Result<Vec<u8>, String> {
     validate(puppet)?;
     let mut names = HashSet::new();
     if expressions.len() > super::MAX_EXPRESSIONS
@@ -66,7 +80,7 @@ pub fn encode_with_expressions(
     {
         return Err(tr!("avatar-stream-expressions"));
     }
-    build(puppet, expressions).map_err(|_| tr!("avatar-stream-limit"))
+    build(puppet, expressions, take).map_err(|_| tr!("avatar-stream-limit"))
 }
 
 fn validate(puppet: &Puppet) -> Result<(), String> {
@@ -145,14 +159,30 @@ fn png_area(bytes: &[u8]) -> Option<u64> {
     (width > 0 && height > 0).then_some(u64::from(width) * u64::from(height))
 }
 
-fn build(puppet: &Puppet, expressions: &[(String, super::Pose)]) -> io::Result<Vec<u8>> {
+fn build(
+    puppet: &Puppet,
+    expressions: &[(String, super::Pose)],
+    take: &super::Take,
+) -> io::Result<Vec<u8>> {
+    let (controls, playback) = if take.is_empty() {
+        ("", "")
+    } else {
+        (
+            include_str!("stream/take.html"),
+            include_str!("stream/take.js"),
+        )
+    };
     // HTML parsing normalizes CRLF, including on Windows checkouts.
-    let code = CODE.replace("\r\n", "\n");
+    let code = CODE.replace("@@TAKE@@", playback).replace("\r\n", "\n");
     let hash = base64(&Sha256::digest(code.as_bytes()));
     let (head, rest) = PAGE.split_once("@@PUPPET@@").expect("puppet slot");
     let (middle, tail) = rest.split_once("@@PLAYER@@").expect("runtime slot");
     let mut page = Page(Vec::new());
-    page.write_all(head.replace("@@HASH@@", &hash).as_bytes())?;
+    page.write_all(
+        head.replace("@@HASH@@", &hash)
+            .replace("@@TAKE@@", controls)
+            .as_bytes(),
+    )?;
     page.write_all(br#"{"name":"#)?;
     page.text(&puppet.name)?;
     write!(
@@ -175,15 +205,22 @@ fn build(puppet: &Puppet, expressions: &[(String, super::Pose)]) -> io::Result<V
         page.comma(index)?;
         page.write_all(br#"{"name":"#)?;
         page.text(name)?;
-        page.write_all(br#","values":["#)?;
-        for (i, p) in puppet.parameters.iter().enumerate() {
-            page.comma(i)?;
-            let value = super::Channel::named(&p.id).map_or(p.default, |channel| pose.get(channel));
-            write!(page, "{value}")?;
+        page.write_all(br#","values":"#)?;
+        page.pose(puppet, pose)?;
+        page.write_all(b"}")?;
+    }
+    page.write_all(b"]")?;
+    if !take.is_empty() {
+        write!(page, r#","take":{{"fps":{},"frames":["#, take.fps())?;
+        for frame in 1..=take.frames() {
+            if frame > 1 {
+                page.write_all(b",")?;
+            }
+            page.pose(puppet, &take.sample(f64::from(frame)))?;
         }
         page.write_all(b"]}")?;
     }
-    page.write_all(br#"],"parts":["#)?;
+    page.write_all(br#","parts":["#)?;
     for (index, part) in puppet.parts.iter().enumerate() {
         page.comma(index)?;
         page.part(part)?;
@@ -251,6 +288,16 @@ impl Page {
     fn text(&mut self, text: &str) -> io::Result<()> {
         serde_json::to_writer(ScriptText(self), text)?;
         Ok(())
+    }
+
+    fn pose(&mut self, puppet: &Puppet, pose: &super::Pose) -> io::Result<()> {
+        self.write_all(b"[")?;
+        for (i, p) in puppet.parameters.iter().enumerate() {
+            self.comma(i)?;
+            let value = super::Channel::named(&p.id).map_or(p.default, |channel| pose.get(channel));
+            write!(self, "{value}")?;
+        }
+        self.write_all(b"]")
     }
 
     // Numeric arrays are little endian and ready to become typed arrays.

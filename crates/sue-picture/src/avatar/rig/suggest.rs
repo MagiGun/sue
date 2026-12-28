@@ -208,6 +208,7 @@ impl Rig {
             head: None,
             pose: Pose::default(),
             expressions: Vec::new(),
+            take: super::Take::default(),
         }
     }
 }

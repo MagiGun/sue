@@ -10,6 +10,7 @@ mod controls;
 pub mod cubism;
 /// Inochi2D model with Inochi Session tracking assignments.
 pub mod inp;
+mod item;
 /// veadotube mini image states.
 pub mod mini;
 /// Data shared with the supported players.
@@ -23,7 +24,10 @@ mod pose;
 mod rig;
 mod skin;
 mod starter;
+mod take;
+pub use item::Item;
 pub use starter::template;
+pub use take::Take;
 /// Self-contained transparent browser source.
 pub mod stream;
 

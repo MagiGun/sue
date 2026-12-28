@@ -3,6 +3,7 @@
 //! Player export uses this same draft and does not require committing it first.
 mod canvas;
 mod controls;
+mod motion;
 mod player;
 mod shapes;
 #[cfg(test)]
@@ -21,6 +22,7 @@ enum Page {
     Pose,
     Parts,
     Warp,
+    Motion,
     Export,
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -72,6 +74,7 @@ pub(crate) struct Review {
     channel: Channel,
     stop: usize,
     performance: Option<f64>,
+    motion: motion::Transport,
     speak: bool,
     mirror: bool,
     preset_name: String,
@@ -129,6 +132,7 @@ impl Review {
             channel: Channel::HeadYaw,
             stop: 4,
             performance: None,
+            motion: motion::Transport::default(),
             speak: false,
             mirror: true,
             preset_name: String::new(),
@@ -168,6 +172,9 @@ impl Review {
         }
     }
     fn go(&mut self, page: Page) {
+        if self.page != page {
+            self.motion.enter(&self.rig.take);
+        }
         self.page = page;
         self.pan = false;
         self.performance = None;
@@ -191,6 +198,9 @@ impl Review {
             .position(|p| p.layer == id)
     }
     fn pose(&self, now: f64) -> Pose {
+        if self.page == Page::Motion {
+            return self.motion.pose(&self.rig);
+        }
         let base = self.rig.pose;
         if self.page == Page::Warp {
             if self.tool == Tool::Pivot {
@@ -210,6 +220,10 @@ impl Review {
         base
     }
     fn set_pose(&mut self, p: Pose) {
+        if self.page == Page::Motion {
+            self.record_key(p);
+            return;
+        }
         self.performance = None;
         if self.rig.pose != p {
             Arc::make_mut(&mut self.rig).pose = p;
@@ -231,6 +245,7 @@ impl Review {
             self.redo.push(std::mem::replace(&mut self.rig, r));
         }
         self.recalling = true;
+        self.motion.enter(&self.rig.take);
         self.performance = None;
         self.canvas.selected_pin = None;
         self.message = None;
@@ -250,6 +265,16 @@ impl Review {
                 self.recall(mods.shift);
             } else if key(Key::Y) {
                 self.recall(true);
+            }
+        } else if mods == egui::Modifiers::NONE && self.page == Page::Motion {
+            if key(Key::Space) {
+                self.toggle_take(now);
+            } else if key(Key::ArrowLeft) {
+                self.step_frame(false);
+            } else if key(Key::ArrowRight) {
+                self.step_frame(true);
+            } else if key(Key::K) {
+                self.record_key(self.motion.pose(&self.rig));
             }
         } else if mods == egui::Modifiers::NONE && self.page == Page::Pose && key(Key::Space) {
             self.toggle(now);
@@ -309,6 +334,7 @@ impl Review {
         let mut bytes = 0;
         let mut retain = 0;
         for rig in self.undo.iter().rev().take(64) {
+            bytes += std::mem::size_of_val(rig.take.keyframes());
             for part in &rig.parts {
                 bytes += std::mem::size_of_val(part) + std::mem::size_of_val(&*part.forms);
                 for form in &part.forms {
@@ -347,10 +373,16 @@ impl Review {
         }
         let now = ui.input(|input| input.time);
         let before = Arc::clone(&self.rig);
+        self.motion.tick(now, &self.rig.take);
         self.shortcuts(ui, now);
         self.layout(ui, theme, a, now);
         self.remember(ui, before, a);
-        if self.performance.is_some() {
+        if self.motion.playing() {
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_secs_f64(
+                    0.48 / f64::from(self.rig.take.fps()),
+                ));
+        } else if self.performance.is_some() {
             ui.ctx()
                 .request_repaint_after(std::time::Duration::from_millis(33));
         }

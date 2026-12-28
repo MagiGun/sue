@@ -11,6 +11,28 @@ pub(super) fn spec() -> Tool {
             "type":"number","minimum":c.axis().first(),"maximum":c.axis().last()
         });
     }
+    let quick = json!({"type":"string","enum":Expression::ALL.map(Expression::id),
+        "description":"Start from a built-in expression. Use either quick or recall."});
+    let pose = json!({"type":"object","additionalProperties":false,"minProperties":1,"properties":channels,
+        "description":"Adjust these controls after quick or recall. Angles are in degrees. Use list for ranges."});
+    let frame = json!({"type":"integer","minimum":1,"maximum":Take::MAX_FRAMES});
+    let key = json!({
+        "type":"object","additionalProperties":false,"required":["op","frame"],
+        "properties":{
+            "op":{"type":"string","enum":take::OPS},"frame":frame,"to":frame,
+            "ease":{"type":"string","enum":Ease::ALL.map(Ease::name),"description":"From this key to the next. Inserts default to smooth."},
+            "quick":quick,"recall":expression,"pose":pose
+        },
+        "description":"Insert at an empty frame using the draft pose. Replace edits an existing key and retains unspecified values. Either may start from quick or recall. Shift requires only frame and to. Delete takes only frame."
+    });
+    let take = json!({
+        "type":"object","additionalProperties":false,"minProperties":1,
+        "properties":{
+            "fps":{"type":"integer","minimum":1,"maximum":Take::MAX_FPS},"frames":frame,
+            "keys":{"type":"array","minItems":1,"maxItems":Take::MAX_FRAMES,"items":key}
+        },
+        "description":"Preview or apply one ordered batch of performance edits. Frames start at 1. Move or delete trailing keys before shortening the loop."
+    });
     let binding = json!({
         "type":"object","additionalProperties":false,"required":["layer"],
         "properties":{
@@ -47,7 +69,7 @@ pub(super) fn spec() -> Tool {
             "Rig layered raster art for 2D VTubing. List roles, controls, quick expressions and player formats. ",
             "Inspect a saved rig or automatic suggestions. Suggest gives fresh bindings without saving. ",
             "Template creates a fresh drawing with separate layers for anime art. ",
-            "Preview a proposal, then resend it as apply with if_revision for one undo step. ",
+            "Preview a proposal or a take frame. Resend edits as apply with if_revision for one undo step. ",
             "Points and shifts use original picture pixels from top left, right and down. Left and right mean canvas sides. ",
             "Export to a new workspace file. No camera, timeline or source pixels are edited."
         ),
@@ -58,7 +80,7 @@ pub(super) fn spec() -> Tool {
             "picture":{"type":"string","format":"uuid","description":"Optional guard for the currently active picture."},
             "layer":{"type":"string","format":"uuid","description":"Focus the report on this raster UUID and include its custom forms."},
             "offset":{"type":"integer","minimum":0,"description":"Continue layers, or forms if layer is set, using next_offset."},
-            "reset":{"type":"boolean","description":"Explicitly redo the saved rig's suggestions, discarding manual assignments, head, pivots and forms. Keeps pose and named expressions."},
+            "reset":{"type":"boolean","description":"Explicitly redo the saved rig's suggestions, discarding manual assignments, head, pivots and forms. Keeps pose, named expressions and take."},
             "bindings":{"type":"array","minItems":1,"maxItems":avatar::MAX_PARTS,"items":binding,
                 "description":"Change selected assignments together, leaving other parts intact. Use role ignore to exclude a part."},
             "sort":{"type":"boolean","description":"Sort by role. False keeps source order."},
@@ -66,10 +88,12 @@ pub(super) fn spec() -> Tool {
                 "description":"Head rectangle [left,top,right,bottom] in pixels, or null for automatic."},
             "forms":{"type":"array","minItems":1,"maxItems":avatar::MAX_FORMS,"items":form,
                 "description":"Shape adjustments at parameter stops, independent of animation frames."},
-            "quick":{"type":"string","enum":Expression::ALL.map(Expression::id),"description":"Start the pose from a built-in expression instead of the saved pose."},
+            "take":take,
+            "key_offset":{"type":"integer","minimum":0,"description":"Continue take.keys using take.next_offset, independent of layers and forms."},
+            "frame":{"type":"number","minimum":1,"description":"Sample the looping take in preview or .png export. Fractional frames allowed. Without keys the pose idles. Omit top-level pose, quick, recall and perform."},
+            "quick":quick,
             "recall":{"type":"string","description":"Start the pose from an exact saved expression name instead of quick."},
-            "pose":{"type":"object","additionalProperties":false,"minProperties":1,"properties":channels,
-                "description":"Adjust these controls after quick or recall. Angles are in degrees. Use list for ranges."},
+            "pose":pose,
             "perform":{"type":"object","additionalProperties":false,"required":["seconds"],"properties":{
                 "seconds":{"type":"number","minimum":0,"maximum":86400},
                 "follow":point,"talk":{"type":"number","minimum":0,"maximum":1}
@@ -82,7 +106,7 @@ pub(super) fn spec() -> Tool {
             "samples":{"type":"array","minItems":1,"maxItems":MAX_SAMPLES,
                 "items":{"type":"array","minItems":2,"maxItems":2,"items":{"type":"integer","minimum":0}},
                 "description":"Preview only. Sample original picture pixels [x,y] on transparency. Returns straight RGBA at full resolution."},
-            "name":{"type":"string","description":"Optional template title or required export filename. Extension selects .inp, .html, .psd, .veado, .save, .pngRemix, .zip or .png."},
+            "name":{"type":"string","description":"Optional template title or required export filename. Choose .item.zip for a performance loop, .zip for four states, .png, .inp, .html, .psd, .veado, .save or .pngRemix."},
             "include_expressions":{"type":"boolean","description":"For .veado only. Include up to 15 saved expressions after the current state. HTML always includes saved expressions."}
         }),
         &["action"],

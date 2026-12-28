@@ -14,7 +14,7 @@ const labels = {
     unbound: 'This avatar has no mouth control.'
 };
 const sliders = [];
-let noticeTimer;
+let noticeTimer, playback = null;
 
 function defaults() {
     const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
@@ -60,6 +60,7 @@ function configure(params) {
     // and executable content are never read from the URL or storage.
     applyOptions(key => params.get(key));
     refresh();
+    playback?.configure(params.get('take') === '1');
     inspect(params.get('controls') === '1');
 }
 
@@ -107,6 +108,7 @@ function slider(parent, owner, key, name, min, max) {
         output.value = String(Number(owner[key].toFixed(2)));
     }
     input.addEventListener('input', () => {
+        if (owner === settings.pose) playback?.stop();
         owner[key] = input.valueAsNumber;
         sync();
         invalidate();
@@ -143,7 +145,8 @@ function customFaces() {
     }
     $('custom').hidden = savedFaces.length === 0;
 }
-function expression(id) {
+function expression(id, manual = true) {
+    if (manual) playback?.stop();
     settings.expression = id;
     for (const group of [$('expressions'), $('named')]) {
         for (const button of group.children) {
@@ -158,10 +161,11 @@ function expression(id) {
 function refresh() {
     for (const id of ['motion', 'follow']) $(id).checked = settings[id];
     for (const sync of sliders) sync();
-    expression(settings.expression);
+    expression(settings.expression, false);
     invalidate();
 }
 function reset() {
+    playback?.stop();
     releaseKeys();
     stopMic();
     if (tracking) stopTracking();
@@ -170,6 +174,7 @@ function reset() {
     refresh();
 }
 function hold(on) {
+    if (on) playback?.stop();
     talking = on;
     talk.setAttribute('aria-pressed', String(manualMouth()));
 }
@@ -185,10 +190,11 @@ function keyboard(event) {
     if (event.altKey || event.metaKey || event.ctrlKey) return;
     if (event.target.type === 'number' && key !== 'escape') return;
     if (key.startsWith('arrow') && event.target.type === 'range') return;
-    if (key === ' ' && event.target.type === 'checkbox') return;
+    if (key === ' ' && (event.target.type === 'checkbox' || (playback && event.target.closest?.('#take button')))) return;
     if (key === ' ' || key.startsWith('arrow')) event.preventDefault();
     if (event.repeat) return;
     if (key === 'h') inspect(tray.hidden);
+    else if (key === 'k') playback?.toggle();
     else if (key === 'escape') inspect(false);
     else if (key === 'r') reset();
     else if (key === 'x') stopMic();
@@ -204,6 +210,7 @@ function keyboard(event) {
         expression(savedFaces[(next + n) % n]);
     }
     else if (key === ' ' || key === 'b' || key.startsWith('arrow')) {
+        playback?.stop();
         keys.add(key);
         if (key === 'b') blink();
         if (key === ' ') hold(talking);
@@ -224,8 +231,10 @@ function gestures() {
     stage.addEventListener('pointermove', e => {
         if (!e.isPrimary || onButton(e)) return;
         if (e.pointerId === pointer.id && Math.hypot(e.clientX - startX, e.clientY - startY) > 5) {
+            playback?.stop();
             moved = pointer.drag = true;
         }
+        if (playback?.active) return;
         if (e.pointerType === 'touch' && !pointer.drag) return;
         const rect = stage.getBoundingClientRect();
         const w = puppet.size[0] * frame.scale, h = puppet.size[1] * frame.scale;
@@ -268,7 +277,10 @@ function controls() {
     $('save').addEventListener('click', () => remember(true));
     $('forget').addEventListener('click', () => remember(false));
     for (const id of ['motion', 'follow']) {
-        $(id).addEventListener('change', () => { settings[id] = $(id).checked; });
+        $(id).addEventListener('change', () => {
+            playback?.stop();
+            settings[id] = $(id).checked;
+        });
     }
     customFaces();
     for (const group of [$('expressions'), $('named')]) {

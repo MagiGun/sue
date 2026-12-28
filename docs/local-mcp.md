@@ -811,13 +811,13 @@ returns exact straight RGBA at full-size picture pixels even with a smaller
 PNG. `edge` requests a transparent image up to 1024 pixels on the long side.
 `image:true` defaults to 768. Keep image previews outside `sue_batch`.
 
-Send the proposal again with `action:"apply"`, omit `edge`, `image` and
-`samples`, and use the preview's `revision` as `if_revision`. Set `picture`
+Send the proposal again with `action:"apply"`, omit `edge`, `image`, `samples`
+and `frame`, and use the preview's `revision` as `if_revision`. Set `picture`
 to the active UUID for a focus guard. Applying makes one undo step and leaves
 source pixels and visibility intact. Save the editable picture with
 `sue_file` as a `.sue` project. `suggest` previews fresh assignments.
 `reset:true` starts a proposal from those suggestions, discarding saved
-bindings, pivots, head and forms while retaining the pose and named expressions.
+bindings, pivots, head and forms while retaining the pose, expressions and take.
 
 ### Shape and pose
 
@@ -843,6 +843,65 @@ under a name, `replace_expression:true` to overwrite an existing name, or
 {"action":"preview","recall":"Side glance","perform":{"seconds":1.25,"follow":[60,40],"talk":0.6},"image":true}
 ```
 
+### Performance takes
+
+`sue_avatar` stores a looping performance with the rig. Use `list` for
+limits and `inspect` for `take.fps`, `take.frames`, `take.key_count` and
+up to eight keys with their poses. Pass `take.next_offset` back as
+`key_offset` until it is null. This pages keys independently of layers
+and forms. New takes have 72 frames at 12 fps. Choose 1 to 360 frames
+and 1 to 60 fps.
+
+Try this on an empty take. The preview shows the in-between at frame 4.5.
+
+```json
+{"action":"preview","take":{"fps":12,"frames":24,"keys":[{"op":"insert","frame":1,"quick":"neutral","ease":"linear"},{"op":"insert","frame":8,"quick":"smile","pose":{"head_yaw":12},"ease":"hold"},{"op":"insert","frame":12,"quick":"smile","pose":{"head_yaw":12}}]},"frame":4.5,"edge":512}
+```
+
+To keep the proposal, resend the same `take` with `action:"apply"` and
+the preview's `revision` as `if_revision`. Omit the top-level `frame`,
+`edge`, `image` and `samples`. Otherwise discard the preview. Sue validates
+up to 360 edits in order and applies them together in one undo step.
+A rejected edit leaves the whole rig unchanged.
+
+- `insert` needs an empty frame. It starts from the draft pose with
+  `smooth` easing. `replace` needs an existing key and keeps omitted values.
+- Either operation can start from a built-in `quick` expression or a saved
+  `recall` name, then override individual `pose` channels. A key stores
+  the resulting pose. Its `ease` controls the segment to the next key,
+  including across the loop boundary. Choose `smooth`, `linear` or `hold`.
+- `shift` moves a key to an empty frame. `delete` removes one key.
+  Move or delete trailing keys in the same proposal before shortening
+  a loop. Resetting rig assignments preserves the take.
+
+After applying the first example, try these edits together.
+
+```json
+{"action":"preview","take":{"keys":[{"op":"replace","frame":8,"ease":"smooth"},{"op":"shift","frame":8,"to":10},{"op":"delete","frame":12}]},"frame":10,"image":true}
+```
+
+Use a top-level `frame` starting at 1 to sample the loop in a preview or
+a transparent PNG. Fractional frames and later laps work too. Omit
+top-level `quick`, `recall`, `pose`, `perform` and `save_expression` when
+sampling. This leaves the saved pose, timeline and artwork untouched.
+
+```json
+{"action":"export","name":"Glance.png","frame":4.5,"edge":512}
+```
+
+```json
+{"action":"export","name":"Glance.item.zip","edge":512}
+```
+
+Use `.item.zip` for an animated VTube Studio item. Extract the archive
+to get one folder of numbered transparent PNGs.
+The default maximum edge is 512 pixels and the limit is 768. When there
+are no keys the pose idles at the configured timing. A keyed loop uses
+its stored poses, so omit pose overrides. The reply gives `source`
+(`take` or `idle`), `fps`, `frame_count` and `size`. If the export exceeds
+the 96 MiB buffer limit, reduce `edge` or shorten the loop. A plain
+`.zip` still exports four PNGtuber states.
+
 ### Export an avatar
 
 ```json
@@ -863,7 +922,8 @@ extension selects one of the following outputs.
 | Extension | Output |
 | --- | --- |
 | `.inp` | Inochi2D puppet, tracking assignments, idle and named animation clips |
-| `.html` | Local OBS browser source with all saved poses |
+| `.html` | Local OBS browser source with all saved poses and the keyed performance |
+| `.item.zip` | Folder of transparent animation frames for VTube Studio |
 | `.psd` | Layered source artwork for rigging in Cubism Editor |
 | `.veado` | veadotube mini, optionally with up to 15 saved poses plus the current one |
 | `.save` | PNGTuber Plus, default maximum edge 648 |
@@ -871,7 +931,9 @@ extension selects one of the following outputs.
 | `.zip` | Four transparent PNGs, with idle and talking variants of open and blinking eyes |
 | `.png` | The displayed pose on transparency |
 
-The last five take a maximum `edge` and optional pose overrides. Include
+Image exports support `edge` and optional pose overrides. Omit the
+overrides for a keyed `.item.zip`. Use `frame` only on `.png` and preview.
+The `.inp` also includes Performance when the take has keys. Send
 `include_expressions:true` only for mini. The reply gives the effective
 size. Export uses the active picture's saved rig or its suggestions
 and leaves the picture unchanged. Use `apply` first to include new mesh

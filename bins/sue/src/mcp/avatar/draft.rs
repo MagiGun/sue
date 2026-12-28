@@ -289,7 +289,17 @@ impl Draft {
     }
 
     pub(super) fn pose(&mut self, a: &Json) -> Result<(), String> {
-        let rig = &mut self.rig;
+        self.rig.pose = self.resolve_pose(a, self.rig.pose)?;
+        Ok(())
+    }
+
+    pub(super) fn resolve_pose(&self, a: &Json, base: Pose) -> Result<Pose, String> {
+        let rig = &self.rig;
+        for field in ["quick", "recall"] {
+            if a.get(field).is_some_and(|v| !v.is_string()) {
+                return Err(format!("Use a string for {field}."));
+            }
+        }
         let mut pose = match (a["quick"].as_str(), a["recall"].as_str()) {
             (Some(_), Some(_)) => {
                 return Err("Choose either quick or recall as the starting pose.".into());
@@ -306,7 +316,7 @@ impl Draft {
                 .find(|(n, _)| n == name)
                 .map(|(_, p)| *p)
                 .ok_or("No expression by that exact name. Check expressions on inspect.")?,
-            (None, None) => rig.pose,
+            (None, None) => base,
         };
         if let Some(v) = a.get("pose") {
             let values = v
@@ -339,8 +349,7 @@ impl Draft {
                 .map_or(Ok(0.), |n| number(n, "talk", 0., 1.))?;
             pose = pose.performed(seconds, target, talk);
         }
-        rig.pose = pose;
-        Ok(())
+        Ok(pose)
     }
 
     fn expressions(&mut self, a: &Json) -> Result<(), String> {

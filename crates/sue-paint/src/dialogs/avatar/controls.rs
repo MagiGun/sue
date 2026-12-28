@@ -98,6 +98,7 @@ impl Review {
             tr!("avatar-pose"),
             tr!("avatar-parts"),
             tr!("avatar-warp"),
+            tr!("avatar-motion"),
             tr!("export"),
         ];
         if let Some(i) = segment(
@@ -107,7 +108,13 @@ impl Review {
             &pages,
             Some(self.page as usize),
         ) {
-            self.go([Page::Pose, Page::Parts, Page::Warp, Page::Export][i]);
+            self.go([
+                Page::Pose,
+                Page::Parts,
+                Page::Warp,
+                Page::Motion,
+                Page::Export,
+            ][i]);
         }
         let mut proof = section(ui, stage, "avatar-proof");
         proof.spacing_mut().item_spacing.x = theme.space(Space::P2);
@@ -121,6 +128,7 @@ impl Review {
                 Page::Pose => tr!("avatar-tip-pose"),
                 Page::Parts => tr!("avatar-tip-parts"),
                 Page::Warp => tr!("avatar-tip-warp"),
+                Page::Motion => tr!("avatar-tip-motion"),
                 Page::Export => tr!("avatar-tip-export"),
             };
             note(&mut proof, &tip, theme);
@@ -144,6 +152,7 @@ impl Review {
                     Page::Pose => self.pose_panel(ui, theme, now),
                     Page::Parts => self.parts_panel(ui, theme, a),
                     Page::Warp => self.warp_panel(ui, theme),
+                    Page::Motion => self.motion_panel(ui, theme, now),
                     Page::Export => self.export_panel(ui, theme),
                 }
             });
@@ -195,17 +204,7 @@ impl Review {
     }
 
     fn pose_panel(&mut self, ui: &mut Ui, theme: &Theme, now: f64) {
-        let gestures = [tr!("avatar-turn"), tr!("avatar-look"), tr!("avatar-tilt")];
-        if let Some(i) = segment(
-            ui,
-            theme,
-            "avatar-gesture",
-            &gestures,
-            Some(self.gesture as usize),
-        ) {
-            self.gesture = [Gesture::Turn, Gesture::Look, Gesture::Tilt][i];
-            self.pan = false;
-        }
+        self.gestures(ui, theme);
         ui.horizontal_wrapped(|ui| {
             let playing = self.performance.is_some();
             let title = if playing {
@@ -237,12 +236,27 @@ impl Review {
                 self.set_pose(self.pose(now));
             }
         });
+        self.pose_controls(ui, theme, self.rig.pose);
+        self.presets(ui, theme);
+    }
+    pub(super) fn gestures(&mut self, ui: &mut Ui, theme: &Theme) {
+        let gestures = [tr!("avatar-turn"), tr!("avatar-look"), tr!("avatar-tilt")];
+        if let Some(i) = segment(
+            ui,
+            theme,
+            "avatar-gesture",
+            &gestures,
+            Some(self.gesture as usize),
+        ) {
+            self.gesture = [Gesture::Turn, Gesture::Look, Gesture::Tilt][i];
+            self.pan = false;
+        }
+    }
+    pub(super) fn pose_controls(&mut self, ui: &mut Ui, theme: &Theme, pose: Pose) {
         let styles = Expression::ALL;
         for (row, expr) in styles.chunks(3).enumerate() {
             let labels: Vec<_> = expr.iter().map(|x| x.label()).collect();
-            let active = expr
-                .iter()
-                .position(|e| Pose::expression(*e) == self.rig.pose);
+            let active = expr.iter().position(|e| Pose::expression(*e) == pose);
             if let Some(i) = segment(
                 ui,
                 theme,
@@ -277,7 +291,7 @@ impl Review {
                 Channel::BrowL if self.mirror => tr!("avatar-brows"),
                 _ => ch.label(),
             };
-            let mut n = self.rig.pose.get(ch);
+            let mut n = pose.get(ch);
             let values = ch.axis();
             let max = values[values.len() - 1];
             if slider(
@@ -289,7 +303,7 @@ impl Review {
                 [values[0], max],
                 if max > 1. { 1 } else { 2 },
             ) {
-                let mut next = self.rig.pose.with(ch, n);
+                let mut next = pose.with(ch, n);
                 if self.mirror
                     && let Some(other) = pair
                 {
@@ -298,7 +312,6 @@ impl Review {
                 self.set_pose(next);
             }
         }
-        self.presets(ui, theme);
     }
     fn presets(&mut self, ui: &mut Ui, theme: &Theme) {
         let count = self.rig.expressions.len();

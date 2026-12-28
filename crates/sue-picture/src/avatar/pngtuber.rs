@@ -65,8 +65,26 @@ pub fn plus(name: &str, size: [u32; 2], images: [&[u8]; 4]) -> Result<Vec<u8>, S
     validate(size, &images)?;
     let name = title(name);
     let mut out = vec![b'{'];
-    for (index, (state, image)) in State::ALL.into_iter().zip(images).enumerate() {
-        let (speaking, blinking) = switches(state);
+    // Plus approximates each ink outline with collision polygons. Fine
+    // flyaways can make its convex decomposition drop the entire face.
+    // An empty sprite gets Plus's rectangular grab area, independent of
+    // the four painted contours. Move the parent to move every pose.
+    const ROOT: u32 = 1000;
+    let side = (size[0].min(size[1]) / 3).clamp(1, 256);
+    let grip = png([side, side], &vec![0; (side * side * 4) as usize])?;
+    for index in 0..=4_usize {
+        let part = index.checked_sub(1).map(|i| (State::ALL[i], images[i]));
+        let (filename, parent, talk, blink) = if let Some((state, _)) = part {
+            let (speaking, blinking) = switches(state);
+            (
+                format!("{name} - {}", state.filename()),
+                Some(ROOT),
+                1 + u8::from(speaking),
+                1 + u8::from(blinking),
+            )
+        } else {
+            (String::from("00-Move model.png"), None, 0, 0)
+        };
         if index > 0 {
             out.push(b',');
         }
@@ -78,13 +96,12 @@ pub fn plus(name: &str, size: [u32; 2], images: [&[u8]; 4]) -> Result<Vec<u8>, S
         // ui_scenes/selectedSprite/spriteObject.gd (load and talkBlink).
         let metadata = json!({
             "type": "sprite",
-            "path": format!("res://sue-embedded/{name} - {}", state.filename()),
-            "identification": 1001 + index, "parentId": null,
+            "path": format!("res://sue-embedded/{filename}"),
+            "identification": ROOT + index as u32, "parentId": parent,
             "pos": "Vector2(0, 0)", "offset": "Vector2(0, 0)", "zindex": 0,
             "drag": 0, "rotDrag": 0, "rLimitMin": -180, "rLimitMax": 180,
             "xFrq": 0, "yFrq": 0, "xAmp": 0, "yAmp": 0,
-            "showTalk": 1 + u8::from(speaking),
-            "showBlink": 1 + u8::from(blinking),
+            "showTalk": talk, "showBlink": blink,
             "costumeLayers": "[1, 1, 1, 1, 1, 1, 1, 1, 1, 1]",
             "ignoreBounce": false, "stretchAmount": 0,
             "clipped": false, "toggle": "null", "frames": 1, "animSpeed": 0
@@ -94,7 +111,14 @@ pub fn plus(name: &str, size: [u32; 2], images: [&[u8]; 4]) -> Result<Vec<u8>, S
         // bytes. Only the last chunk may introduce padding.
         out.pop(); // closing brace of the metadata object
         out.extend_from_slice(br#","imageData":""#);
-        for chunk in png(size, image)?.chunks(48 * 1024) {
+        let encoded;
+        let payload = if let Some((_, image)) = part {
+            encoded = png(size, image)?;
+            &encoded
+        } else {
+            &grip
+        };
+        for chunk in payload.chunks(48 * 1024) {
             out.extend_from_slice(base64(chunk).as_bytes());
         }
         out.extend_from_slice(br#""}"#);

@@ -142,6 +142,88 @@ fn artist_expressions_follow_parameter_ids_and_stay_in_the_inert_data_block() {
 }
 
 #[test]
+fn unkeyed_take_keeps_the_live_export_without_playback_controls() {
+    use super::super::{Pose, Take};
+    let model = example();
+    let mut take = Take::default();
+    take.configure(60, 360).unwrap();
+    let named = [("Hello".into(), Pose::default())];
+    let bytes = encode_with_take(&model, &named, &take).unwrap();
+    assert_eq!(bytes, encode_with_expressions(&model, &named).unwrap());
+    let page = String::from_utf8(bytes).unwrap();
+    assert!(!page.contains("takePlay"));
+    assert!(!page.contains(r#""take":"#));
+    assert!(!page.contains("@@TAKE@@"));
+}
+
+#[test]
+fn take_samples_numbered_frames_in_parameter_order_and_authenticates_the_player() {
+    use super::super::{Channel, Pose, Take};
+    use crate::anim::motion::Ease;
+    let mut model = example();
+    model.parameters.push(Parameter {
+        id: "unmapped".into(),
+        name: "Other".into(),
+        axis: vec![0.0, 0.5, 1.0],
+        default: 0.5,
+    });
+    model.parameters.push(Parameter {
+        id: "head_yaw".into(),
+        name: "Turn".into(),
+        axis: vec![-30.0, 0.0, 30.0],
+        default: 0.0,
+    });
+    let turn = Pose::default()
+        .with(Channel::HeadYaw, 16.0)
+        .with(Channel::MouthOpen, 0.75);
+    let mut take = Take::default();
+    take.configure(24, 7).unwrap();
+    take.put(1, Pose::default(), Ease::Linear).unwrap();
+    take.put(3, turn, Ease::Hold).unwrap();
+    take.put(5, Pose::default(), Ease::Smooth).unwrap();
+    let named = [("</script>@@TAKE@@".into(), turn)];
+    let bytes = encode_with_take(&model, &named, &take).unwrap();
+    assert_eq!(bytes, encode_with_take(&model, &named, &take).unwrap());
+    let page = String::from_utf8(bytes).unwrap();
+    assert!(page.contains(r#"id="takePlay""#));
+    assert!(page.contains(r#"id="takeScrub""#));
+    assert_eq!(page.to_ascii_lowercase().matches("</script>").count(), 2);
+    let (block, tail) = page
+        .split_once(r#"type="application/json">"#)
+        .unwrap()
+        .1
+        .split_once("</script>")
+        .unwrap();
+    assert!(!block.contains('<'));
+    let data: Value = serde_json::from_str(block).unwrap();
+    assert_eq!(data["expressions"][0]["name"], named[0].0);
+    assert_eq!(data["expressions"][0]["values"], json!([0.75, 0.5, 16]));
+    assert_eq!(data["take"]["fps"], 24);
+    let frames: Vec<[f32; 3]> = serde_json::from_value(data["take"]["frames"].clone()).unwrap();
+    assert_eq!(frames.len(), 7);
+    for (frame, values) in (1..=take.frames()).zip(frames) {
+        let pose = take.sample(f64::from(frame));
+        assert_eq!(
+            values,
+            [
+                pose.get(Channel::MouthOpen),
+                0.5,
+                pose.get(Channel::HeadYaw)
+            ]
+        );
+    }
+    let code = tail
+        .split_once("<script>")
+        .unwrap()
+        .1
+        .split_once("</script>")
+        .unwrap()
+        .0;
+    let hash = base64(&Sha256::digest(code.as_bytes()));
+    assert!(page.contains(&format!("script-src 'sha256-{hash}'")));
+}
+
+#[test]
 fn malformed_data_does_not_reach_the_browser() {
     let mut p = example();
     p.parameters[0].axis[1] = 1.0;

@@ -56,6 +56,35 @@ clipping base before its children and give it visible paint. Avoid
 nested masks. Review any warning about non-normal blending against the
 player preview before exporting.
 
+## Animate a performance
+
+Open **Motion**. The strip above the pose controls is one repeating
+performance. A dot marks each keyed pose. Start with the pose you want
+to keep as your base in the **Pose** tab.
+
+1. Leave the playhead at 1 and choose **Key from Pose**.
+2. Scrub to frame 16 and drag the portrait to turn it. The drag records
+   a key. Change to **Look** to move the eyes. Choose a saved expression
+   and **Key saved expression** if you prefer a pose you drew earlier.
+3. Pick a later frame. Use **Key from Pose** to bring the original pose
+   back. **Smooth**, **Linear** and **Hold** describe how the selected
+   key moves to the next one, including from the last key to the first.
+4. Press **Space** to play or pause. Use the single arrows to step frames
+   and the double arrows to step between keys. **K** adds a key at the
+   displayed pose. A tap on the strip only seeks. Scrubbing never replaces
+   a pose. At a key, **Move to** and **Move key** retime it without
+   overwriting another key. Use **Delete key** to remove it.
+5. Use **Edit in Pose** to copy a frame into the Pose tab. Adjust it,
+   return to **Motion**, then choose **Key from Pose** to record it.
+   Use **Keep Rig**, then save the project to keep all your changes.
+
+A loop has 1 to 360 frames at 1 to 60 fps. Changing the rate keeps the
+frame numbers. Move the last key before shortening a loop past it.
+The pose keys are separate from the exposure sheet. They use the
+picture's animation curves, so one undo restores the prior rig and timing.
+With no keys, playback previews the idle motion. A still PNG uses the
+Pose tab. Use **Edit in Pose** first for a particular frame.
+
 ## Choose a player
 
 **Export** uses the draft in the dialog. Keep Rig and save the project
@@ -68,6 +97,7 @@ the eyes while retaining the rest of your expression.
 | --- | --- | --- |
 | Inochi Session | `.inp` | Deforming meshes, tracking, idle and pose clips |
 | OBS or Streamlabs Browser Source | `.html` | Live meshes, pointer, mic and optional VTube Studio tracking |
+| VTube Studio animated item | `.item.zip` | A loop of transparent frames |
 | veadotube mini | `.veado` | Voice and blink drawings for one or more expressions |
 | PNGTuber Plus | `.save` | Four embedded sprites with voice and blink switches |
 | PNGTube Remix | `.pngRemix` | Four embedded drawings with speech bounce |
@@ -85,7 +115,8 @@ the eyes while retaining the rest of your expression.
    invert the appropriate axis in Session if your camera is mirrored. The
    body, hair and accessories have small delayed responses to head motion.
 3. In [Session 0.8.7](https://github.com/Inochi2D/inochi-session/releases/tag/v0.8.7)
-   use **Animations** to play a saved pose. Stop the clip to return control
+   use **Animations** to play a saved pose or choose **Performance**
+   for a keyed Motion loop. Stop the clip to return control
    to your tracker. The automatic `tracking_lost` clip has a short lead-in,
    a breathing and blink loop, and a release. The player starts it when the
    active tracking zone goes to sleep. An older 0.8.1 installation can run
@@ -106,6 +137,10 @@ Keep your original project for edits. These files do not target INP2.
    **1–5** choose built-in expressions. **6–9** and **0** select the first
    five saved poses. **[** and **]** cycle through all your poses.
    **Escape** hides the controls and their preview backdrop.
+   If you keyed a performance, **K** plays or pauses it. Use the frame
+   control to scrub and **Stop** to resume live input. Entering playback
+   turns off an active mic. Include `#take=1` at the end of the local
+   file URL to start right in the loop. Hiding the source pauses time.
 3. Enable the mic only if you want voice response. Adjust sensitivity.
    **X** turns the mic off. If the browser source denies device access,
    try the local file in a browser that allows mic permission.
@@ -125,13 +160,33 @@ Keep your original project for edits. These files do not target INP2.
 Sue's HTML player receives tracking from VTube Studio. The PSD route
 below is for artists who want to finish a native Cubism model.
 
+### Use an animation as a VTube Studio item
+
+1. Choose **VTube Studio item** and export the `.item.zip` file.
+   With no pose keys, Sue exports an idle movement at the chosen rate
+   and length. A 6-second loop at 12 fps contains 72 images.
+2. Unzip once. Rename the inner folder for your character if you like.
+   Keep the numbered PNGs in order. Drag the **folder** into the desktop
+   version of VTube Studio and set its speed to match the fps in Sue.
+3. Choose where to place the [animated item](https://github.com/DenchiSoft/VTubeStudio/wiki/Item-System).
+   You can pin it to a model or leave it in the scene. The first frame
+   determines where the item can be grabbed. Give it a visible silhouette.
+
+This is a looping prop. For a character that responds to tracking, use
+Inochi Session or the HTML source. VTube Studio's own model loader needs
+a Cubism runtime model. The item export uses at most 768 px on its longer
+side and a 96 MiB archive budget. At high resolutions, the decoded frames
+can take much more memory in the player. Try 384 px or a shorter loop.
+
 ### PNGtubers
 
 - Open the `.veado` in [veadotube mini](https://veado.tube/). Choose
   **Include saved expressions** for up to 15 named poses plus the current
   state. Check the output size, which can shrink with the number of states.
 - Use **Load** in [PNGTuber Plus](https://kaiakairos.itch.io/pngtuber-plus)
-  and pick the `.save`. Leave Edit mode to judge the result. Set background
+  and pick the `.save`. Select **00-Move model** in the sprite list
+  or grab the centre handle to move all four sprites together. Leave
+  Edit mode to judge the result. Set background
   alpha to zero and adjust bounce in the player. The default long edge of
   648 leaves room for motion. Larger choices go up to 2048.
 - In [PNGTube Remix 1.4.7](https://github.com/MudkipWorld/PNGTuber-Remix/releases/tag/v1.4.7)

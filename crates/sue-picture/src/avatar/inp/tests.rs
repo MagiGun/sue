@@ -1,6 +1,8 @@
 use super::{Binding, Form, Parameter, Part, Puppet, encode};
 use serde_json::{Value, json};
 
+mod performance;
+
 fn part(name: &str, offset: [f32; 2]) -> Part {
     let png = sue_io::encode_png_rgba(
         2,

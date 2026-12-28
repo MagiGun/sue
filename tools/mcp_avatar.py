@@ -79,7 +79,8 @@ def export(studio, out, args):
         if item["resizable"]:
             if args.edge is not None:
                 options["edge"] = args.edge
-            if args.pose:
+            # Keyed items always follow the performance.
+            if args.pose and not (ext == "item.zip" and rig["take"]["key_count"]):
                 options["recall"] = args.pose
         if ext == "veado" and args.mini_poses:
             options["include_expressions"] = True
