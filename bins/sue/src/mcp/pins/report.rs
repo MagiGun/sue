@@ -250,6 +250,7 @@ struct Sample {
     x: f32,
     y: f32,
     problem: Option<Problem>,
+    open_outline_id: Option<u32>,
     score: f32,
     area: u64,
 }
@@ -261,6 +262,7 @@ impl From<&Hit> for Sample {
             x: hit.x,
             y: hit.y,
             problem: hit.problem,
+            open_outline_id: hit.open_outline_id,
             score: hit.score,
             area: hit
                 .spans
@@ -277,6 +279,7 @@ fn target(arena: &Arena, saved: &pins::Pins, ink: EntityId, hit: &Sample) -> Jso
     json!({
         "id":hit.id,"x":hit.x,"y":hit.y,"score":hit.score,
         "problem":hit.problem.map(problem),"area":area,
+        "open_outline_id":hit.open_outline_id,
         "exclude":pin.is_some_and(|p|p.exclude),
         "marked":pin.is_some_and(|p|p.marks.iter().any(|m|m.ink==ink)),
         "existing_fill":pins::result_for(arena,ink,hit.id).map(|id|id.to_string())
@@ -357,6 +360,7 @@ impl Pages {
                     if issue_count >= issue_offset && issues.len() < PAGE {
                         issues.push(json!({
                             "frame":d.frame,"ink":d.ink.to_string(),"id":hit.id,
+                            "open_outline_id":hit.open_outline_id,
                             "problem":problem(why),"x":hit.x,"y":hit.y,"score":hit.score
                         }));
                     }

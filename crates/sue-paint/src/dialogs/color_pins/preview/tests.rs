@@ -38,6 +38,31 @@ fn padded_pans_keep_a_fixed_source_grid_and_exact_fractional_coordinates() {
 }
 
 #[test]
+fn next_issue_centers_the_opening_once_without_overriding_a_later_pan_or_fit() {
+    let mut view = View::default();
+    let size = Vec2::new(480., 210.);
+    view.locate([120., 80.]);
+    view.reveal(size, 0.5, 4.);
+    assert_eq!(view.zoom, 8.);
+    assert_eq!(view.pan, Vec2::new(480., 100.));
+    view.pan = Vec2::ZERO;
+    view.reveal(size, 0.5, 4.);
+    assert_eq!(view.pan, Vec2::ZERO);
+    view.zoom(2.);
+    view.locate([180., 90.]);
+    view.reveal(size, 0.5, 4.);
+    assert_eq!(view.zoom, 16.);
+    view.locate([120., 80.]);
+    view.reset();
+    view.reveal(size, 0.5, 4.);
+    assert_eq!(view.zoom, 1.);
+    assert_eq!(view.pan, Vec2::ZERO);
+    view.locate([0., 0.]);
+    view.reveal(size, 0.001, 4.);
+    assert_eq!(view.zoom, 48.);
+}
+
+#[test]
 fn display_density_and_device_limits_bound_the_texture() {
     let size = [1920, 1080];
     let window = Rect::from_min_size(Pos2::ZERO, vec2(1920., 1080.));
@@ -115,6 +140,7 @@ fn ink_and_thin_fills_share_samples_without_bleeding_into_the_next_cell() {
             y: 1.,
             score: 1.,
             problem: None,
+            open_outline_id: None,
             spans: (0..9).map(|y| [y, 2, 3]).collect(),
         }],
     };

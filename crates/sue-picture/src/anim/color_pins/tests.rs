@@ -159,6 +159,80 @@ fn head_turn_protects_catchlights_and_blank_reuses_results_and_reopens() {
 }
 
 #[test]
+fn open_highlight_flags_one_held_drawing_and_only_that_iris_needs_a_retry() {
+    let (mut arena, page, folder, [a, b, c]) = scene();
+    doc::rewrite(&arena, b, &tr!("color-pins-paint"), |pixels, w, _| {
+        pixels[((44 * w + 57) * 4 + 3) as usize] = 0;
+    })
+    .unwrap()
+    .unwrap()
+    .apply(&mut arena)
+    .unwrap();
+    let mut pins = marks(a);
+    let mut run = Review::new(&arena, page, folder, 0..=9, false, pins.clone()).unwrap();
+    advance(&mut run, &arena);
+    assert_eq!(run.regions(), 5);
+    assert_eq!(
+        run.drawings()
+            .iter()
+            .filter(|d| d.uncertain())
+            .map(|d| (d.ink, d.frame, d.repeated))
+            .collect::<Vec<_>>(),
+        [(b, 2, true)]
+    );
+    for h in &run.drawings()[1].hits[1..] {
+        assert_eq!(h.problem, Some(track::Problem::Conflict));
+        assert!(h.spans.is_empty());
+    }
+    let mut history = UndoStack::new();
+    let edit = run.edit(&arena, false).unwrap();
+    history.apply(&mut arena, edit).unwrap();
+    assert_eq!(Pins::read(&arena, folder), Some(pins.clone()));
+    assert!(result_for(&arena, b, 2).is_none());
+    let hair = result_for(&arena, b, 1).unwrap();
+    let last = result_for(&arena, c, 2).unwrap();
+    for frame in [2, 3] {
+        assert_eq!(pixel(&arena, page, frame, 28, 19), HAIR);
+        assert_eq!(pixel(&arena, page, frame, 65, 63), [0; 4]);
+        assert_eq!(pixel(&arena, page, frame, 58, 47), [0; 4]);
+    }
+    assert_eq!(pixel(&arena, page, 4, 69, 63), IRIS);
+    assert_eq!(pixel(&arena, page, 4, 62, 47), [0; 4]);
+    assert_eq!(pixel(&arena, page, 8, 61, 63), IRIS);
+
+    // Correct only this drawing, with a supported one-pixel repair.
+    pins.gap = 1;
+    pins.pins[1].place(Mark {
+        ink: b,
+        at: [65., 63.],
+    });
+    pins.pins[2].place(Mark {
+        ink: b,
+        at: [58., 47.],
+    });
+    let mut retry = Review::new(&arena, page, folder, 2..=3, false, pins).unwrap();
+    advance(&mut retry, &arena);
+    assert_eq!(retry.regions(), 1);
+    assert!(!retry.drawings()[0].uncertain());
+    let edit = retry.edit(&arena, false).unwrap();
+    history.apply(&mut arena, edit).unwrap();
+    assert_eq!(result_for(&arena, b, 1), Some(hair));
+    assert_eq!(result_for(&arena, c, 2), Some(last));
+    for frame in [2, 3] {
+        assert_eq!(pixel(&arena, page, frame, 65, 63), IRIS);
+        assert_eq!(pixel(&arena, page, frame, 58, 47), [0; 4]);
+        assert_eq!(pixel(&arena, page, frame, 57, 44), [0; 4]);
+    }
+    assert!(history.undo(&mut arena).unwrap());
+    assert!(result_for(&arena, b, 2).is_none());
+    assert_eq!(pixel(&arena, page, 3, 65, 63), [0; 4]);
+    assert_eq!(pixel(&arena, page, 3, 28, 19), HAIR);
+    assert!(history.redo(&mut arena).unwrap());
+    assert_eq!(pixel(&arena, page, 3, 65, 63), IRIS);
+    assert_eq!(pixel(&arena, page, 3, 58, 47), [0; 4]);
+}
+
+#[test]
 fn corrections_do_not_change_a_held_drawing_twice_or_recycle_its_pin_number() {
     let (mut arena, page, folder, [a, b, c]) = scene();
     let mut p = marks(a);

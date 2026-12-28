@@ -6868,3 +6868,6 @@ between-mcp-first-only = Complete list of unmatched first strokes, including aut
 between-mcp-last-only = Complete list of unmatched last strokes, including automatic extras. These appear at switch_at. Omit to infer this side.
 between-mcp-invalid-list = Supply unique native stroke indices in { $field } and keep at least one matched stroke.
 between-mcp-conflict = Check first_only and last_only against the final pairs. Include all unpaired strokes on each supplied side and omit strokes with pair edits.
+
+## Auto Paint Frames review
+color-pins-open-outline = A Keep Clear outline may be open. Check the ink or try a small Gap (px).

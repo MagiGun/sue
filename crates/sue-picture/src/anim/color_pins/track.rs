@@ -4,6 +4,7 @@
 
 pub(super) mod guidance;
 mod matching;
+mod protection;
 mod regions;
 pub mod sweep;
 
@@ -13,6 +14,7 @@ mod tests;
 use std::collections::BTreeMap;
 
 use matching::{History, Match};
+use protection::Protection;
 use regions::Frame;
 
 /// A new pin or an explicit replacement for one on this drawing.
@@ -49,6 +51,9 @@ pub struct Hit {
     pub score: f32,
     pub spans: Vec<[u32; 3]>,
     pub problem: Option<Problem>,
+    /// Keep Clear mark whose outline appears open on this drawing.
+    /// Set on both sides of the collision so a review can locate the risk.
+    pub open_outline_id: Option<u32>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -90,11 +95,28 @@ struct Pin {
     point: Point,
     exclude: bool,
     history: Option<History>,
+    protection: Option<Protection>,
     blocked: Option<Problem>,
 }
 
+enum Proposal {
+    Tracked(Match),
+    Missing(Problem, Option<Match>),
+    Merged(usize, Point),
+}
+
+impl Proposal {
+    fn label(&self) -> Option<usize> {
+        match self {
+            Self::Tracked(m) | Self::Missing(_, Some(m)) => Some(m.label),
+            Self::Missing(_, None) => None,
+            Self::Merged(label, _) => Some(*label),
+        }
+    }
+}
+
 impl Pin {
-    fn propose(&self, frame: &Frame) -> Result<Match, Problem> {
+    fn candidate(&self, frame: &Frame) -> Result<Match, Problem> {
         if let Some(error) = self.blocked {
             return Err(error);
         }
@@ -112,31 +134,80 @@ impl Pin {
         })
     }
 
+    fn propose(
+        &self,
+        frame: &Frame,
+        id: u32,
+        vote: Option<Match>,
+        guidance: Option<&guidance::Guidance>,
+    ) -> Proposal {
+        if let Some(guard) = &self.protection
+            && self.history.as_ref().is_some_and(|h| h.missed <= 2)
+            && let Some(proposal) = guard.proposal(frame, self.point)
+        {
+            return proposal;
+        }
+        match (vote, self.candidate(frame)) {
+            (Some(vote), Ok(hit)) if hit.label == vote.label && hit.score > vote.score => {
+                Proposal::Tracked(hit)
+            }
+            (Some(vote), _) => Proposal::Tracked(vote),
+            (None, Ok(hit)) => Proposal::Tracked(hit),
+            (None, Err(problem)) => {
+                let guess = match (problem, guidance) {
+                    (Problem::Lost | Problem::Ambiguous, Some(g)) => g.guess(id, self, frame),
+                    _ => None,
+                };
+                Proposal::Missing(problem, guess)
+            }
+        }
+    }
+
     fn record(
         &mut self,
         frame: &Frame,
-        result: Result<Match, Problem>,
+        proposal: Proposal,
         id: u32,
         conflict: bool,
+        guidance: Option<&mut guidance::Guidance>,
     ) -> Hit {
         let (mut score, mut problem) = (0.0, None);
-        match result {
-            Ok(m) if !conflict => {
-                if m.label != 0 {
+        let mut at = self.point;
+        match proposal {
+            Proposal::Tracked(m) => {
+                // Retain a manual observation even in a conflict. Otherwise
+                // a new exclusion could disappear on the next drawing.
+                if m.label != 0 && (!conflict || self.history.is_none()) {
                     self.point = frame.inside(m.label, m.point);
+                    at = self.point;
                     self.history = Some(History::observe(frame, m.label, self.history.as_ref()));
+                    if self.exclude {
+                        self.protection = Protection::observe(frame, m.label, self.point);
+                    }
                 }
-                score = m.score;
-            }
-            Ok(m) => {
-                // Keep both manual observations. Otherwise a newly placed
-                // exclusion could disappear on the very next drawing.
-                if self.history.is_none() {
-                    self.history = Some(History::observe(frame, m.label, None));
+                if conflict {
+                    problem = Some(Problem::Conflict);
+                } else {
+                    score = m.score;
                 }
-                problem = Some(Problem::Conflict);
             }
-            Err(error) => {
+            Proposal::Merged(_, point) => {
+                // Show the estimated location without teaching the tracker
+                // the merged shape or a nearby lookalike.
+                at = point;
+                if let Some(guard) = &mut self.protection {
+                    guard.interrupted = true;
+                }
+                problem = Some(if conflict {
+                    Problem::Conflict
+                } else {
+                    Problem::Lost
+                });
+            }
+            Proposal::Missing(error, guess) => {
+                if let Some(guard) = &mut self.protection {
+                    guard.interrupted = true;
+                }
                 if let Some(history) = &mut self.history {
                     history.missed = history.missed.saturating_add(1);
                 } else {
@@ -145,15 +216,25 @@ impl Pin {
                     self.blocked = Some(error);
                 }
                 problem = Some(error);
+                // A prediction never trains the ordinary motion tracker.
+                // Its spans still count against the review budget.
+                if let (Some(m), Some(g)) = (guess, guidance) {
+                    if conflict {
+                        problem = Some(Problem::Conflict);
+                    } else {
+                        g.stage(id, frame, m);
+                    }
+                }
             }
         }
         Hit {
             id,
-            x: self.point.0,
-            y: self.point.1,
+            x: at.0,
+            y: at.1,
             score,
             spans: Vec::new(),
             problem,
+            open_outline_id: None,
         }
     }
 }
@@ -218,6 +299,7 @@ impl Tracker {
                     point: Point(s.x, s.y),
                     exclude: s.exclude,
                     history: None,
+                    protection: None,
                     blocked: None,
                 },
             );
@@ -226,48 +308,37 @@ impl Tracker {
         // Resolve collisions before advancing any history. Choosing a
         // second-best region for a losing pin would swap nearby colors.
         let mut claims = vec![Claim::None; frame.regions.len()];
+        let mut openings = BTreeMap::new();
         let mut proposals = Vec::with_capacity(self.pins.len());
         let mut supported = matching::paired::supported(&self.pins, &frame).into_iter();
         for (&id, pin) in &self.pins {
-            let result = match (supported.next().flatten(), pin.propose(&frame)) {
-                (Some(vote), Ok(hit)) if hit.label == vote.label && hit.score > vote.score => {
-                    Ok(hit)
-                }
-                (Some(vote), _) => Ok(vote),
-                (None, result) => result,
-            };
-            let guess = match (&result, &guidance) {
-                (Err(Problem::Lost | Problem::Ambiguous), Some(g)) => g.guess(id, pin, &frame),
-                _ => None,
-            };
-            if let Some(m) = result.as_ref().ok().or(guess.as_ref())
-                && m.label != 0
+            let proposal = pin.propose(&frame, id, supported.next().flatten(), guidance.as_deref());
+            if let Some(label) = proposal.label()
+                && label != 0
             {
-                claims[m.label] = match (claims[m.label], pin.exclude) {
+                if matches!(proposal, Proposal::Merged(..)) {
+                    openings.entry(label).or_insert(id);
+                }
+                claims[label] = match (claims[label], pin.exclude) {
                     (Claim::None, false) => Claim::Paint(proposals.len()),
                     (Claim::None | Claim::Excluded, true) => Claim::Excluded,
                     _ => Claim::Conflict,
                 };
             }
-            proposals.push((result, guess));
+            proposals.push(proposal);
         }
 
         let mut hits = Vec::with_capacity(self.pins.len());
-        for ((&id, pin), (result, guess)) in self.pins.iter_mut().zip(proposals) {
-            let conflict = result
-                .as_ref()
-                .ok()
-                .or(guess.as_ref())
-                .is_some_and(|m| matches!(claims[m.label], Claim::Conflict));
-            // A prediction never trains the ordinary motion tracker. Its
-            // spans count against the review budget before being set aside.
-            let mut hit = pin.record(&frame, result, id, conflict);
-            if let (Some(m), Some(g)) = (guess, &mut guidance) {
-                if conflict {
-                    hit.problem = Some(Problem::Conflict);
-                } else {
-                    g.stage(id, &frame, m);
-                }
+        for ((&id, pin), proposal) in self.pins.iter_mut().zip(proposals) {
+            let conflict = proposal
+                .label()
+                .is_some_and(|label| matches!(claims[label], Claim::Conflict));
+            let opening = proposal
+                .label()
+                .and_then(|label| openings.get(&label).copied());
+            let mut hit = pin.record(&frame, proposal, id, conflict, guidance.as_deref_mut());
+            if hit.problem.is_some() {
+                hit.open_outline_id = opening;
             }
             hits.push(hit);
         }

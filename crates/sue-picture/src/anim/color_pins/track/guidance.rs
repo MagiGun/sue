@@ -150,6 +150,7 @@ impl Guidance {
                     score: m.score,
                     spans: Vec::new(),
                     problem: None,
+                    open_outline_id: None,
                 },
             });
         }

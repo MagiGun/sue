@@ -647,6 +647,10 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Auto Paint Frames could paint through a broken reflection when a nearby
+  highlight took over its Keep Clear mark. Sue now checks the surrounding
+  ink, flags a likely opening and holds back the affected fill.
+
 - Move thin strokes by dragging their middle in Scale/Rotate. A manually
   positioned pivot stays draggable. Scrolling Tool Property over a closed
   dropdown now leaves its value alone unless you focus it or hold Ctrl.

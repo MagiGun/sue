@@ -144,6 +144,7 @@ fn hit(id: u32, spans: Vec<[u32; 3]>) -> Hit {
         score: 1.,
         spans,
         problem: None,
+        open_outline_id: None,
     }
 }
 

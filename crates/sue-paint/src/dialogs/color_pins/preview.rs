@@ -115,6 +115,7 @@ impl Crop {
 pub(super) struct View {
     zoom: f32,
     pan: Vec2,
+    focus: Option<[f32; 2]>,
     drag: Option<(u32, Pos2)>,
     pub(super) sweep: sweep::Trail,
     cache: Option<(Key, Crop, TextureHandle)>,
@@ -125,6 +126,7 @@ impl Default for View {
         Self {
             zoom: 1.,
             pan: Vec2::ZERO,
+            focus: None,
             drag: None,
             sweep: sweep::Trail::default(),
             cache: None,
@@ -138,7 +140,19 @@ impl View {
         self.zoom = (self.zoom * factor).clamp(1., 48.);
         self.pan *= self.zoom / previous;
     }
+    pub(super) fn locate(&mut self, point: [f32; 2]) {
+        self.focus = Some(point);
+    }
+    // Apply only on an explicit review jump, once this layout's proof
+    // size is known. Panning or fitting afterwards remains under the pen.
+    fn reveal(&mut self, size: Vec2, fit: f32, pixel: f32) {
+        if let Some([x, y]) = self.focus.take() {
+            self.zoom = self.zoom.max(pixel / fit).clamp(1., 48.);
+            self.pan = (size * 0.5 - vec2(x, y)) * (fit * self.zoom);
+        }
+    }
     pub(super) fn invalidate(&mut self) {
+        self.focus = None;
         self.cache = None;
         self.drag = None;
         self.sweep.cancel();
@@ -265,7 +279,9 @@ impl Review {
             vec2(ui.available_width().max(min_width), height),
             Sense::click_and_drag(),
         );
+        let fit = (rect.width() / size.x).min(rect.height() / size.y);
         let view = &mut self.view;
+        view.reveal(size, fit, theme.space(Space::P4));
         if response.hovered() && !view.sweep.active() {
             let (wheel, pinch) = ui.input(|i| (i.smooth_scroll_delta.y, i.zoom_delta()));
             let factor = if pinch != 1. {
@@ -280,7 +296,7 @@ impl Review {
                 view.pan += p * (1. - view.zoom / previous);
             }
         }
-        let scale = (rect.width() / size.x).min(rect.height() / size.y) * view.zoom;
+        let scale = fit * view.zoom;
         let limit = (size * scale - rect.size()).max(Vec2::ZERO) * 0.5;
         view.pan = view.pan.clamp(-limit, limit);
         let area = Rect::from_center_size(rect.center() + view.pan, size * scale);
@@ -384,10 +400,18 @@ impl Review {
             let [r, g, b, _] = pin.rgba_at(arena, key.time);
             let color = Color32::from_rgb(r, g, b);
             let stroke = Stroke::new(theme.border_width, theme.text);
+            // A solid badge can cover the entire gap on a small reflection.
+            let opening = hit.is_some_and(|h| h.open_outline_id == Some(pin.id));
             painter.circle(
                 p,
                 radius,
-                if pin.exclude { theme.void } else { color },
+                if opening {
+                    Color32::TRANSPARENT
+                } else if pin.exclude {
+                    theme.void
+                } else {
+                    color
+                },
                 stroke,
             );
             painter.circle_stroke(
@@ -397,6 +421,9 @@ impl Review {
             );
             if active {
                 painter.circle_stroke(p, radius + theme.space(Space::P4), theme.focus_stroke());
+            }
+            if opening {
+                continue;
             }
             let problem = hit.is_some_and(|h| h.problem.is_some());
             let bg = if pin.exclude { theme.void } else { color };

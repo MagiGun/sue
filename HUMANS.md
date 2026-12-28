@@ -2859,3 +2859,18 @@ At 100% they wait until the last key. The percentage follows the chosen
 easing. Leave **Follow nearby ink** on for a tuft moving with the head.
 Turn it off to keep the detail where you drew it. Check overlapping
 lines before generating.
+
+### Protecting reflections in Auto Paint Frames
+
+Put a color mark inside the iris and a **Keep Clear** mark in the
+reflection. Review the other drawings with **Next Issue**. If a break in
+the reflection's outline lets ink color flow into it, Sue can hold back
+that fill and keep painting unrelated areas. **Next Issue** centers a close-up on the
+protected detail. The hollow circle leaves the gap visible. Choose **Fit**
+to see the whole drawing again.
+
+Try a small **Gap (px)** for a tiny break. For a larger opening, fix the
+ink and review the drawing again. Check the next closed outline too,
+especially when there are two similar highlights. Existing paint on an
+unresolved drawing stays in place. You can clear a saved mark's generated
+fills for a range before retrying it. Reused cels share the result.

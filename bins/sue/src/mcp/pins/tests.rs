@@ -120,6 +120,88 @@ fn interior_samples_track_held_drawings_and_apply_once_with_exclusions() {
 }
 
 #[test]
+fn a_broken_protected_detail_reports_both_conflicts_in_preview_proof_and_apply() {
+    let home = Private::new().unwrap();
+    let mut s = Session::boot(&home.0, true).unwrap();
+    let (folder, [a, b]) = scene(&mut s);
+    s.context(|cx| {
+        for (ink, dx) in [(a, 0), (b, 3)] {
+            let lines = doc::rewrite(
+                cx.arena(),
+                ink,
+                &sue_lang::text("paint", "color-pins-title"),
+                |pixels, w, _| {
+                    pixels.fill(0);
+                    for (left, top, right, bottom) in [
+                        (4 + dx, 4, 29 + dx, 29),
+                        (8 + dx, 9, 14 + dx, 15),
+                        (17 + dx, 9, 23 + dx, 15),
+                        (36, 4, 54, 22),
+                    ] {
+                        for y in top..=bottom {
+                            for x in left..=right {
+                                if x == left || x == right || y == top || y == bottom {
+                                    pixels[((y * w + x) * 4 + 3) as usize] = 255;
+                                }
+                            }
+                        }
+                    }
+                    if ink == b {
+                        pixels[((9 * w + 14) * 4 + 3) as usize] = 0;
+                    }
+                },
+            )
+            .unwrap()
+            .unwrap();
+            cx.apply(ArenaEdit(lines)).unwrap();
+        }
+    });
+    let depth = s.runtime.engine.history.depth();
+    let mut request = json!({"action":"preview","layer":folder.to_string(),
+    "pins":[
+        {"color":"#1d88b9","marks":[{"frame":0,"x":10,"y":22}]},
+        {"exclude":true,"marks":[{"frame":0,"x":11,"y":12}]},
+        {"color":"#1d88b9","marks":[{"frame":0,"x":41,"y":12}]}
+    ]});
+    let preview = call(&mut s, request.clone());
+    assert_eq!(preview["summary"]["regions"], 3);
+    assert_eq!(preview["summary"]["issues"], 2);
+    assert_eq!(preview["summary"]["uncertain_drawings"], 1);
+    for i in 0..2 {
+        assert_eq!(preview["issues"][i]["frame"], 3);
+        let exclusion = &preview["drawings"][1]["targets"][1]["id"];
+        assert!(exclusion.is_number());
+        assert_eq!(&preview["issues"][i]["open_outline_id"], exclusion);
+        assert_eq!(
+            &preview["drawings"][1]["targets"][i]["open_outline_id"],
+            exclusion
+        );
+        assert_eq!(preview["issues"][i]["problem"], "conflict");
+        assert_eq!(preview["drawings"][1]["targets"][i]["area"], 0);
+    }
+    let proof = call(
+        &mut s,
+        json!({"action":"proof","layer":folder.to_string(),
+        "frame":5,"pins":request["pins"],"samples":[[14,12],[13,22],[41,12]]}),
+    );
+    assert_eq!(proof["drawing_frame"], 3);
+    for i in 0..2 {
+        assert_eq!(proof["samples"][i]["rgba"], json!([255, 255, 255, 255]));
+    }
+    assert_eq!(proof["samples"][2]["rgba"], json!([29, 136, 185, 255]));
+    assert_eq!(s.runtime.engine.history.depth(), depth);
+    request["action"] = "apply".into();
+    request["if_revision"] = preview["revision"].clone();
+    let applied = call(&mut s, request);
+    assert_eq!(applied["issues"], preview["issues"]);
+    assert_eq!(s.runtime.engine.history.depth(), depth + 1);
+    let arena = &s.runtime.engine.world.arena;
+    assert!(pins::result_for(arena, a, 1).is_some());
+    assert!(pins::result_for(arena, b, 1).is_none());
+    assert!(pins::result_for(arena, b, 3).is_some());
+}
+
+#[test]
 fn reverse_review_can_save_an_issue_then_correct_it_by_frame_and_keep_the_swatch() {
     let workspace = Private::new().unwrap();
     let mut s = Session::boot(&workspace.0, true).unwrap();

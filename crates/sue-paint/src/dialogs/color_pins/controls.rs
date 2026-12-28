@@ -50,6 +50,7 @@ impl Review {
     pub(super) fn navigation(&mut self, ui: &mut Ui, theme: &Theme, arena: &Arena) {
         let count = self.run.drawings().len();
         let mut next = self.current;
+        let mut focus = None;
         ui.horizontal_wrapped(|ui| {
             if wm::button("color-prev", &tr!("color-pins-prev"))
                 .enabled(next > 0)
@@ -77,16 +78,6 @@ impl Review {
             ) {
                 next = pos as usize - 1;
             }
-            let d = &self.run.drawings()[next];
-            note(
-                ui,
-                &tr!(
-                    "color-pins-current",
-                    frame = d.frame + 1,
-                    name = d.name.as_str()
-                ),
-                theme,
-            );
             if self.run.drawings().iter().any(pins::Drawing::uncertain)
                 && wm::button("color-next-error", &tr!("color-pins-review"))
                     .show(ui, theme)
@@ -96,18 +87,38 @@ impl Review {
                     .map(|offset| (next + offset) % count)
                     .find(|&i| self.run.drawings()[i].uncertain())
                     .unwrap_or(next);
-                let id = self.run.drawings()[next]
-                    .hits
+                let hits = &self.run.drawings()[next].hits;
+                let id = hits
                     .iter()
-                    .find(|h| h.problem.is_some())
-                    .map(|h| h.id);
+                    .find_map(|h| h.open_outline_id)
+                    .or_else(|| hits.iter().find(|h| h.problem.is_some()).map(|h| h.id));
+                focus = hits
+                    .iter()
+                    .find(|hit| Some(hit.id) == id && hit.open_outline_id.is_some())
+                    .map(|hit| [hit.x, hit.y]);
                 self.select(arena, id);
                 self.tool = Tool::Move;
             }
         });
+        let d = &self.run.drawings()[next];
+        note(
+            ui,
+            &tr!(
+                "color-pins-current",
+                frame = d.frame + 1,
+                name = d.name.as_str()
+            ),
+            theme,
+        );
+        if d.hits.iter().any(|h| h.open_outline_id.is_some()) {
+            note(ui, &tr!("color-pins-open-outline"), theme);
+        }
         if self.current != next {
             self.current = next;
             self.view.invalidate();
+        }
+        if let Some(point) = focus {
+            self.view.locate(point);
         }
     }
 
@@ -276,14 +287,15 @@ impl Review {
                     self.remove_fills(ui, theme, arena, id);
                 }
             }
-            if self.tool == Tool::Move {
-                note(ui, &tr!("color-pins-guide-move"), theme);
-            }
-            if let Some(hit) = self.run.drawings()[self.current]
+            let selected = self.run.drawings()[self.current]
                 .hits
                 .iter()
-                .find(|h| Some(h.id) == self.selected)
-            {
+                .find(|h| Some(h.id) == self.selected);
+            let opening = selected.is_some_and(|h| h.open_outline_id.is_some());
+            if self.tool == Tool::Move && !opening {
+                note(ui, &tr!("color-pins-guide-move"), theme);
+            }
+            if let Some(hit) = selected.filter(|_| !opening) {
                 if let Some(problem) = hit.problem {
                     note(ui, &reason(problem), theme);
                 } else if self.run.pins().get(hit.id).is_some_and(|p| !p.exclude) {

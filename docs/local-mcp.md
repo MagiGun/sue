@@ -1346,3 +1346,18 @@ whole request before editing. This is a temporary override.
 
 Use the returned seed and identical points, colors, stroke order and
 settings for repeatable contacts. A smaller tip softens the fine gaps.
+
+### Checking a protected outline
+
+In `sue_color_pins`, `open_outline_id` on an issue or target identifies
+the Keep Clear mark that may have opened into an adjacent region. A null
+value means there is no such diagnosis. The existing `problem` code
+remains `conflict` when paint competes for the area. The exclusion can
+also be `lost` when no paint competes for it. A preview ID for a new mark
+becomes persistent only on save or apply.
+
+Look up that ID on the affected drawing and check its predicted position
+and neighbors with `proof`. Try a small `gap` or repair the outline. In
+a short retry range supply marks on a drawing inside the range. Check
+`summary.unseeded_ids` and the revised preview before applying.
+Unresolved areas keep previous paint. Reused cels share their fills.

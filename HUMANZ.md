@@ -5618,3 +5618,17 @@ side with complete matches skips the native contact search until a manual
 split needs it. Each side caches its ranking once. Rejoining, undoing and
 resetting use the same lookup. Review history stores the changed guides or
 matches with the previous selection. Timing and follow settings survive.
+
+### Keep Clear across changing outlines
+
+On a closed exclusion, the tracker stores four local distances to walls
+and a surrounding region descriptor. When a larger landmark still matches,
+the next pass checks the outline near the predicted detail. Enough
+surviving walls can reserve a merged area before resolving color claims.
+The last trusted closed observation remains available for recovery. A
+missing detail by itself cannot veto a whole iris.
+
+An unresolved hit can carry the affected exclusion's ID. The review
+selects it first and exposes the same ID in MCP. No additional project
+fields or stored frame buffers are required. This local test can miss a
+rapid jump, a missing surrounding contour or a large change of shape.
