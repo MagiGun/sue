@@ -13,6 +13,11 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- In Operation > Select layer, choose Top layer, Cycle below or All at point. Use Reveal Active Layer to find a drawing in a folded folder, or Collapse All Folders to shorten the list.
+- Step to assigned drawings and record those steps in an Auto Action. Check locks before assigning, deleting, dragging and importing drawings.
+- Keep the timing of shared layers when wrapping, rasterizing and merging a drawing. Check inactive timelines before replacing a layer. Merge Visible protects layers outside their exposure.
+- Inspect layers under a point and read selected pixels through local MCP. Both actions leave the current frame, selection and undo history in place.
+
 - Pose an arm or leg made from separate drawings in Animation > Animate Limbs. Move the tip, adjust bend and hand angle, retime a pose and compare the animation without repainting the original layers.
 - Animate Project Colors and save sets of colors as Looks. Linked Auto Paint Frames fills sample the color at the current time, even when two frames hold the same drawing. Rasterize and Merge use the selected time. Locked uses, incomplete keys and animation folders have new safeguards.
 - Order and key Glow, Drop Shadow, Gaussian Blur and Hue and Saturation in Animation > Timeline Effects. The small-screen editors keep a preview beside or above the controls.

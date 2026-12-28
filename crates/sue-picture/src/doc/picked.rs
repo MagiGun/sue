@@ -13,6 +13,7 @@ use super::{
     Edit, MASK, MEMBER, folder_of, folders_around, is_folder, keys_above, label, layers, mask_of,
     new_folder, size_of,
 };
+use crate::anim::cels::Bake;
 use crate::composite::{FrameView, RenderOptions, render_view};
 use crate::three::world;
 
@@ -386,7 +387,22 @@ pub fn folder_insert(
 ) -> Option<(Edit, EntityId)> {
     let picked = outermost(arena, picture, ids);
     let top = *picked.last()?;
+    // A direct cel must be wrapped with its own exposures. Grouping
+    // several under an ordinary folder would strand the old keys.
+    if picked
+        .iter()
+        .any(|&id| crate::anim::cel_folder(arena, id).is_some())
+    {
+        return None;
+    }
+    super::layers::check_drawing_scope(arena, &picked, false).ok()?;
     let block = with_members(arena, picture, &picked);
+    if block
+        .iter()
+        .any(|&id| !crate::anim::editing::range::layer_editable(arena, id))
+    {
+        return None;
+    }
     // The folder right above the top one, in its folder (where New Layer
     // Folder puts it with that one picked).
     let stack = layers(arena, picture);
@@ -559,11 +575,20 @@ pub fn merge_picked(
     if picked.len() < 2 && !folders {
         return Err(tr!("pick-two-more-raster-layers-merge"));
     }
+    super::layers::check_drawing_scope(arena, &picked, true)?;
     let all = with_members(arena, picture, &picked);
     check_world_selection(arena, picture, &all)?;
+    // A plain raster layer at the bottom takes the pixels in; else a new
+    // layer does, in the topmost picked one's place.
+    let lowest = picked.first().copied().filter(|id| {
+        !folders
+            && arena
+                .get_by_id(*id)
+                .is_ok_and(|entity| entity.class() == class::LAYER)
+            && super::raster(arena, *id).is_some()
+    });
     // Do not remove a light without its base, or bake an image while leaving
     // its clipped shadow attached to a different drawing.
-    let mut lighting = false;
     for id in picture::layers(arena, picture) {
         let Ok(layer) = arena.get_by_id(id) else {
             continue;
@@ -578,8 +603,7 @@ pub fn merge_picked(
             return Err(tr!("shade-merge-pair"));
         }
         if all.contains(&id) {
-            crate::shading::timing::check_bake(arena, picture, source, id, true)?;
-            lighting = true;
+            crate::shading::timing::check_bake(arena, picture, source, id, lowest != Some(source))?;
         }
     }
     if let Some(locked) = all
@@ -595,15 +619,6 @@ pub fn merge_picked(
         .first()
         .is_some_and(|lowest| clipped_outside(arena, picture, *lowest, &all));
     let label = tr!("merge-selected-layers");
-    // A plain raster layer at the bottom takes the pixels in; else a new
-    // layer does, in the topmost picked one's place.
-    let lowest = picked.first().copied().filter(|id| {
-        !folders
-            && arena
-                .get_by_id(*id)
-                .is_ok_and(|entity| entity.class() == class::LAYER)
-            && super::raster(arena, *id).is_some()
-    });
     let tile = composite_of(arena, picture, &picked, frame, lowest)
         .ok_or(tr!("the-picture-has-no-size"))?;
     let (mut edit, into) = match lowest {
@@ -648,14 +663,18 @@ pub fn merge_picked(
     };
     let gone: Vec<_> = all.iter().copied().filter(|id| *id != into).collect();
     edit = remove_layers(arena, &gone, None, edit);
-    if lighting {
-        edit = crate::shading::timing::remove_tracks(arena, picture, &gone, edit);
-    }
     if let Some(mask) = mask_of(arena, into) {
         // Its mask is in the pixels now.
         edit = edit.then(DespawnEntity::new(mask));
     }
-    Ok((edit, into))
+    let bake = if let &[layer] = picked.as_slice() {
+        Bake::Replace { layer, into }
+    } else if let Some(folder) = crate::anim::cel_folder(arena, picked[0]) {
+        Bake::CombineCels { folder, into }
+    } else {
+        Bake::Remove
+    };
+    Ok((bake.timing(arena, picture, &gone, edit)?, into))
 }
 
 /// The edit that spawns a raster layer holding `tile` right above `layer`,
@@ -800,11 +819,7 @@ pub fn rasterize_at(
         edit = mask_over_canvas(arena, picture, layer, edit)?;
     }
     edit = remove_layers(arena, &gone, mask_of(arena, layer), edit);
-    if crate::anim::cel_folder(arena, layer).is_some()
-        && let Some(retime) = crate::anim::cels::rekeyed(arena, picture, &[layer], id)
-    {
-        edit = edit.then(retime);
-    }
+    edit = Bake::Replace { layer, into: id }.timing(arena, picture, &gone, edit)?;
     Ok((edit, id))
 }
 

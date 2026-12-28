@@ -18,6 +18,22 @@ use crate::anim;
 use crate::commands::fold_since;
 use crate::dialogs::{Dialog, Outcome};
 
+/// Photoshop stores the bottom of a folder first. Its members become
+/// one folder cel when the matching top arrives. A merged image has one.
+pub(super) fn psd_cels(psd: &sue_io::psd::Psd) -> usize {
+    use sue_io::psd::PsdKind;
+    let mut count = 0;
+    let mut folders = Vec::new();
+    for layer in &psd.layers {
+        match layer.kind {
+            PsdKind::FolderEnd => folders.push(count),
+            PsdKind::FolderOpen { .. } => count = folders.pop().unwrap_or(count) + 1,
+            PsdKind::Pixels => count += 1,
+        }
+    }
+    count.max(1)
+}
+
 /// What several pictures become.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ImportAs {
@@ -218,6 +234,57 @@ impl SuePaint {
         }
     }
 
+    /// Multiple layered files can reach further along a row than their
+    /// file count suggests. Only inspect them in advance when a protected
+    /// exposure lies ahead. Placed files always land as single layers.
+    fn import_run_editable(
+        &self,
+        arena: &sue_core::Arena,
+        picture: EntityId,
+        many: &ImportMany,
+    ) -> bool {
+        let layered = |path: &Path| super::has_extension(path, &["psd", "psb", "clip"]);
+        if many.at.is_some() || !many.paths.iter().any(|path| layered(path)) {
+            return self.layer_import_editable(arena, many.paths.len());
+        }
+        let folder = if many
+            .paths
+            .first()
+            .is_some_and(|path| super::has_extension(path, &["psd", "psb"]))
+        {
+            self.layer()
+                .and_then(|layer| crate::doc::folder_of(arena, layer))
+        } else {
+            crate::doc::landing(arena, picture, self.layer(), 0).1
+        };
+        if !self.landing_editable(arena, folder, many.paths.len()) {
+            return false;
+        }
+        if many.paths.len() == 1
+            || self.landing_editable(arena, folder, anim::length(arena, picture) as usize)
+        {
+            return true;
+        }
+        let mut count = many.paths.len();
+        for path in many.paths.iter().filter(|path| layered(path)) {
+            let Some(bytes) = sue_platform::fs::image_drop::bytes(path)
+                .or_else(|| sue_platform::fs::read(path).ok().map(std::sync::Arc::new))
+            else {
+                continue;
+            };
+            let layers = if bytes.starts_with(b"8BPS") {
+                sue_io::psd::decode_psd(&bytes).map(|psd| psd_cels(&psd))
+            } else {
+                crate::clip_io::read_for_editing(&bytes).map(|doc| doc.root.children.len())
+            };
+            count = count.saturating_add(layers.unwrap_or(1).saturating_sub(1));
+            if !self.landing_editable(arena, folder, count) {
+                return false;
+            }
+        }
+        true
+    }
+
     /// Brings the pictures in as the dialog says. The layers, and the
     /// frames with their folder, are one undo step.
     pub(crate) fn import_many_ok(&mut self, cx: &mut AppletContext<'_>, many: &ImportMany) {
@@ -232,6 +299,9 @@ impl SuePaint {
         };
         let label = tr!("import-pictures", count = many.paths.len());
         if many.how == ImportAs::Layers {
+            if !self.import_run_editable(&cx.world.arena, picture, many) {
+                return cx.fail(tr!("timeline-import-locked"));
+            }
             let before = self.unkeyed_cels(&cx.world.arena);
             let (mark, recorded) = (cx.history.cursor(), cx.history.len());
             for path in &many.paths {
@@ -240,6 +310,9 @@ impl SuePaint {
             fold_since(cx, mark, label);
             self.cel_new_layers(cx, before.as_deref(), recorded);
             return;
+        }
+        if !self.sequence_import_editable(&cx.world.arena) {
+            return cx.fail(tr!("timeline-import-locked"));
         }
         // Name the folder after the first picture, minus its frame number.
         let folder = many
@@ -453,7 +526,13 @@ impl SuePaint {
             };
             let frame = cursor.entry(row).or_insert(start);
             keys.push((row, *frame, cel));
-            *frame += 1;
+            *frame = frame.saturating_add(1);
+        }
+        if !keys
+            .iter()
+            .all(|&(row, frame, cel)| self.cel_placement_editable(&cx.world.arena, row, frame, cel))
+        {
+            return cx.fail(tr!("timeline-locked-rows"));
         }
         let old_length = anim::length(&cx.world.arena, picture);
         let new_length = keys
@@ -507,6 +586,9 @@ impl SuePaint {
         let Some(sequence) = anim::timeline(&cx.world.arena, picture) else {
             return;
         };
+        if !self.cel_placement_editable(&cx.world.arena, track, frame, placed) {
+            return cx.fail(tr!("timeline-locked-rows"));
+        }
         // A layer from elsewhere first moves into the track's folder.
         if !anim::may_show(&cx.world.arena, sequence, track, placed) {
             let folder = sequence.tracks.get(track).and_then(anim::track_folder);
@@ -519,17 +601,11 @@ impl SuePaint {
                 return;
             }
         }
-        let keyed = anim::timeline(&cx.world.arena, picture).and_then(|sequence| {
-            let row = anim::track_for_layer(&cx.world.arena, sequence, placed)?;
+        if let Some(sequence) = anim::timeline(&cx.world.arena, picture) {
             let length = anim::length(&cx.world.arena, picture).max(frame + 1);
-            Some((
-                row,
-                anim::assign(sequence, row, frame, Some(placed), picture, length),
-            ))
-        });
-        if let Some((row, changed)) = keyed {
+            let changed = anim::assign(sequence, track, frame, Some(placed), picture, length);
             Self::apply(cx, anim::set(picture, changed, &label));
-            self.focus_track(row, Some(placed));
+            self.focus_track(track, Some(placed));
         }
         fold_since(cx, mark, label);
         self.go_to_frame(&cx.world.arena, i64::from(frame));

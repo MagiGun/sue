@@ -2,6 +2,7 @@
 //! arena copy or an encoded document in the protocol state.
 mod exposures;
 mod probe;
+pub(super) use probe::surface_budget;
 mod shading;
 use super::*;
 use std::io::Write;
@@ -61,6 +62,7 @@ pub(super) fn inspect_tool() -> Tool {
             "layer":{"type":"string","description":"Required with source=layer. Raster UUID or unique exact name. Use local layer pixels as in sue_ink."},
             "crop":{"type":"array","minItems":4,"maxItems":4,"items":pixel,"description":"[x0,y0,x1,y1] with exclusive right and bottom. Defaults to the whole source. Limit 16777216 pixels."},
             "samples":{"type":"array","maxItems":probe::MAX_SAMPLES,"items":{"type":"array","minItems":2,"maxItems":2,"items":pixel},"description":"Absolute [x,y] points inside the crop, in source pixels. Returns straight RGBA bytes (0 to 255) in request order. Float rasters round to RGBA8 as in sue_preview."},
+            "samples_only":{"type":"boolean","description":"Request only the listed pixels, without coverage, bounds, palette or grid. Supply nonempty samples and omit grid."},
             "grid":{"type":"integer","minimum":1,"maximum":probe::MAX_GRID,"description":"Optional longest grid side in cells. Returns aspect-preserving brightness and alpha rows with a legend."}
         }),
         &[],
@@ -68,7 +70,7 @@ pub(super) fn inspect_tool() -> Tool {
     )
 }
 
-fn picture_frame(
+pub(super) fn picture_frame(
     arena: &sue_core::Arena,
     pic: EntityId,
     args: &Json,

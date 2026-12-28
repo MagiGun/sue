@@ -9,6 +9,7 @@ use sue_model::picture::{self, LayerKind, LayerStyle};
 use sue_model::{BlendMode, class};
 
 use super::{Edit, LayerInfo, MEMBER, bytes, is_folder, landing, layers, raster, size_of, unit};
+use crate::anim::cels::Bake;
 use crate::composite::{RenderOptions, render_view};
 
 #[cfg(test)]
@@ -220,7 +221,8 @@ pub fn add_vector_layer(
 /// Layers): what they show together, effects, masks, modes and folders
 /// baked, in the lowest picked raster layer, or with a folder picked in a
 /// new layer in the topmost one's place.
-/// Hidden layers are left out. Returns the merged layer.
+/// Hidden layers are left out. The edit carries the replaced drawings'
+/// exposures in every timeline. Returns the merged layer.
 ///
 /// # Errors
 /// If fewer than two layers and no folder are picked, a layer is locked,
@@ -268,6 +270,45 @@ pub(super) fn check_cel_merge(
         if !anim::editing::range::layer_editable(arena, id) {
             return Err(tr!("timeline-locked-rows"));
         }
+    }
+    Ok(())
+}
+
+// Merge Down and Transfer must stay in one drawing. Merge Selected can
+// also combine explicitly picked whole cels of one track. Their new layer
+// stays in the same animation folder, so it can own all the old keys.
+pub(super) fn check_drawing_scope(
+    arena: &Arena,
+    ids: &[EntityId],
+    selected: bool,
+) -> Result<(), String> {
+    let Some((&first, rest)) = ids.split_first() else {
+        return Ok(());
+    };
+    if rest.is_empty() {
+        return Ok(());
+    }
+    if selected
+        && let Some(folder) = crate::anim::cel_folder(arena, first)
+        && rest
+            .iter()
+            .all(|&id| crate::anim::cel_folder(arena, id) == Some(folder))
+    {
+        return Ok(());
+    }
+    let drawing = |id| {
+        let mut child = id;
+        for folder in super::folders_around(arena, id) {
+            if crate::anim::is_animation_folder(arena, folder) {
+                return Some(child);
+            }
+            child = folder;
+        }
+        None
+    };
+    let owner = drawing(first);
+    if rest.iter().any(|&id| drawing(id) != owner) {
+        return Err(tr!("merge-animation-folder"));
     }
     Ok(())
 }
@@ -377,9 +418,14 @@ pub fn merge_down_at(
         return Err(tr!("is-locked", name = below.name));
     }
     check_cel_merge(arena, block.iter().copied().chain([below.id]))?;
+    check_drawing_scope(arena, &[layer, below.id], false)?;
     super::picked::standalone_pixels(arena, below.id)?;
     super::check_world_selection(arena, picture, &block)?;
     let light = merge_light(arena, &stack, index, below)?;
+    let finish = |edit: Edit| {
+        let edit = Bake::Remove.timing(arena, picture, &block, edit)?;
+        Ok((edit, below.id))
+    };
     if light.is_none()
         && (!super::picked::merges_plainly(arena, layer)
             || crate::anim::timeline(arena, picture).is_some_and(|timeline| {
@@ -391,7 +437,7 @@ pub fn merge_down_at(
     {
         // A folder, or a layer with a mask or effects: baked.
         let edit = super::picked::merge_down_baked(arena, picture, layer, below.id, frame)?;
-        return Ok((edit, below.id));
+        return finish(edit);
     }
     let upper = raster(arena, layer).ok_or(tr!("only-raster-layers-merge"))?;
     let lower = raster(arena, below.id).ok_or(tr!("only-raster-layers-merge"))?;
@@ -407,12 +453,11 @@ pub fn merge_down_at(
     }
     // A generated light can have a mask even on this direct pixel path.
     let edit = if light.is_some() {
-        let edit = super::picked::remove_layers(arena, &[layer], None, edit);
-        crate::shading::timing::remove_tracks(arena, picture, &[layer], edit)
+        super::picked::remove_layers(arena, &[layer], None, edit)
     } else {
         edit.then(DespawnEntity::new(layer))
     };
-    Ok((edit, below.id))
+    finish(edit)
 }
 
 /// Transfer To Lower Layer: `layer`'s pixels are laid onto the raster
@@ -439,6 +484,8 @@ pub fn transfer_down(
     if below.locked || stack[index].locked {
         return Err(tr!("is-locked", name = below.name));
     }
+    check_cel_merge(arena, [layer, below.id])?;
+    check_drawing_scope(arena, &[layer, below.id], false)?;
     super::picked::standalone_pixels(arena, layer)?;
     super::picked::standalone_pixels(arena, below.id)?;
     let light = merge_light(arena, &stack, index, below)?;
@@ -662,7 +709,8 @@ pub fn merge_visible_here(arena: &Arena, picture: EntityId) -> Result<(Edit, Ent
     merge_visible_here_at(arena, picture, 0)
 }
 
-/// Merge the layers visible on this frame in place.
+/// Merge the layers visible on this frame in place. Layers outside their
+/// clips keep their pixels and timing, including on other takes.
 ///
 /// # Errors
 /// Rejects replacing drawings that belong to an animation folder.
@@ -677,32 +725,55 @@ pub fn merge_visible_here_at(
             .is_ok_and(|layer| LayerStyle::of(layer).visible)
     };
     let shown = |id| visible(id) && super::folders_around(arena, id).into_iter().all(visible);
-    let gone: Vec<_> = picture::layers(arena, picture)
+    let mut gone: Vec<_> = picture::layers(arena, picture)
         .into_iter()
         .filter(|&id| !is_folder(arena, id) && shown(id))
         .filter(|&id| crate::three::world::owner(arena, id).is_none_or(shown))
         .collect();
-    super::check_world_selection(arena, picture, &gone)?;
+    // Keep the drawing guard even on a blank frame of an animation folder.
     if gone
         .iter()
         .any(|&id| crate::anim::outside_animation(arena, Some(id)) != Some(id))
     {
         return Err(tr!("merge-animation-folder"));
     }
-    let (merged, id) = if crate::anim::timeline(arena, picture).is_some() {
-        merge_visible_at(arena, picture, frame, false)?
+    // Use the very same view for removal and rendering. A hidden folder
+    // hides its children. An off-clip World camera keeps its sources too.
+    let view = crate::anim::frame_view(arena, picture, frame, None, Some(false));
+    if let Some(view) = &view {
+        let exposed = |id| !view.hidden.contains(&id);
+        // A clipped shadow can span frames on which its base is hidden.
+        // Removing either half alone would break the pair on other frames.
+        if gone.iter().any(|&id| {
+            arena
+                .get_by_id(id)
+                .ok()
+                .and_then(|layer| layer.property("shade.source"))
+                .and_then(Value::as_entity)
+                .is_some_and(|source| exposed(id) != exposed(source))
+        }) {
+            return Err(tr!("shade-merge-pair"));
+        }
+        gone.retain(|&id| exposed(id) && crate::three::world::owner(arena, id).is_none_or(exposed));
+    }
+    super::check_world_selection(arena, picture, &gone)?;
+    check_cel_merge(arena, gone.iter().copied())?;
+    let (merged, id) = if let Some(view) = &view {
+        merge_pixels(arena, picture, false, Some(view))?
     } else {
         merge_visible(arena, picture, false)?
     };
     let edit = Edit::new(tr!("merge-visible-layers")).then(merged);
-    Ok((super::picked::remove_layers(arena, &gone, None, edit), id))
+    let edit = super::picked::remove_layers(arena, &gone, None, edit);
+    Ok((Bake::Remove.timing(arena, picture, &gone, edit)?, id))
 }
 
 /// Composites the visible layers into a new raster layer on top (`flatten`
 /// false), or replaces every layer with that one layer (`flatten` true).
 ///
 /// # Errors
-/// If the picture has no size.
+/// If the picture has no size or flattening would remove a locked layer
+/// or an animation folder.
 pub fn merge_visible(
     arena: &Arena,
     picture: EntityId,
@@ -716,7 +787,8 @@ pub fn merge_visible(
 /// A non-destructive copy keeps the camera and animation available.
 ///
 /// # Errors
-/// The picture or its timeline cannot be sampled at this frame.
+/// The picture or its timeline cannot be sampled at this frame, or
+/// flattening would remove a locked layer or animation folder.
 pub fn merge_visible_at(
     arena: &Arena,
     picture: EntityId,
@@ -735,6 +807,11 @@ fn merge_pixels(
     view: Option<&crate::composite::FrameView>,
 ) -> Result<(Edit, EntityId), String> {
     let [width, height] = size_of(arena, picture)?;
+    let stack = layers(arena, picture);
+    if flatten {
+        check_cel_merge(arena, stack.iter().map(|info| info.id))
+            .map_err(|why| format!("{why} → {}", tr!("merge-visible-to-new-layer")))?;
+    }
     let pixels = render_view(
         arena,
         picture,
@@ -744,7 +821,6 @@ fn merge_pixels(
     );
     let raster = RasterTile2D::from_bytes(width, height, PixelFormat::Rgba8, pixels)
         .map_err(|error| error.to_string())?;
-    let stack = layers(arena, picture);
     let name = if flatten {
         tr!("layer-number", number = 1)
     } else {
@@ -760,6 +836,7 @@ fn merge_pixels(
     if flatten {
         let gone: Vec<_> = stack.iter().map(|info| info.id).collect();
         edit = super::picked::remove_layers(arena, &gone, None, edit);
+        edit = Bake::Remove.timing(arena, picture, &gone, edit)?;
         edit = edit.then(
             SpawnEntity::new(layer)
                 .with_relation(Relation::new(picture, CHILD, id).ordered(OrderKey::default())),

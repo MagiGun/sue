@@ -216,6 +216,59 @@ pub fn render_view(
     render_layers(gather_view(arena, picture, options, view), rect)
 }
 
+/// Return the same straight RGBA8 pixels as [`render_view`] in request
+/// order, including duplicate points. Return `None` for a missing picture
+/// or if any coordinate is outside it. No display checker is added.
+///
+/// Gather animation, camera, lighting and effect surfaces only once. Edge
+/// filters need neighborhood data, so prepare small regions around the
+/// sample points instead of allocating a buffer across the whole picture.
+#[must_use]
+pub fn sample_view(
+    arena: &Arena,
+    picture: EntityId,
+    points: &[[u32; 2]],
+    options: RenderOptions,
+    view: Option<&FrameView>,
+) -> Option<Vec<[u8; 4]>> {
+    let [width, height] = picture::size(arena.get_by_id(picture).ok()?)?;
+    if points.iter().any(|&[x, y]| x >= width || y >= height) {
+        return None;
+    }
+    let mut bytes = vec![[0; 4]; points.len()];
+    if points.is_empty() {
+        return Some(bytes);
+    }
+    let mut layers = gather_view(arena, picture, options, view);
+    // Nearby samples can share expanded filter edges. A pair of points
+    // in opposite corners never forces an image-sized edge calculation.
+    let block = |i: usize| (points[i][1] / 32, points[i][0] / 32);
+    let mut order: Vec<_> = (0..points.len()).collect();
+    order.sort_unstable_by_key(|&i| block(i));
+    for group in order.chunk_by(|&i, &j| block(i) == block(j)) {
+        let mut rect = [width, height, 0, 0];
+        for &i in group {
+            let [x, y] = points[i];
+            rect = [
+                rect[0].min(x),
+                rect[1].min(y),
+                rect[2].max(x + 1),
+                rect[3].max(y + 1),
+            ];
+        }
+        prepare(&mut layers, rect);
+        for &i in group {
+            let [x, y] = points[i];
+            bytes[i] = straight_rgba(pixel(&layers, x, y));
+        }
+    }
+    Some(bytes)
+}
+
+fn straight_rgba(pixel: [f32; 4]) -> [u8; 4] {
+    pixel.map(|value| (value.clamp(0.0, 1.0) * 255.0).round() as u8)
+}
+
 pub(super) fn render_layers(
     mut layers: Vec<super::gather::Layer<'_>>,
     [x0, y0, x1, y1]: [u32; 4],
@@ -228,7 +281,7 @@ pub(super) fn render_layers(
     let mut out = vec![0_u8; width * height * 4];
     rows(&mut out, width * 4, y0, width * height, |y, row| {
         for (x, slot) in (x0..x1).zip(row.as_chunks_mut::<4>().0) {
-            *slot = pixel(&layers, x, y).map(|value| (value.clamp(0.0, 1.0) * 255.0).round() as u8);
+            *slot = straight_rgba(pixel(&layers, x, y));
         }
     });
     out

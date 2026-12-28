@@ -66,26 +66,48 @@ fn target(track: &Track) -> Option<Target> {
 /// was resolved through the graph rather than a timeline row.
 #[must_use]
 pub fn layer_editable(arena: &Arena, layer: EntityId) -> bool {
-    if crate::figure::of_layer(arena, layer).is_some() {
-        return motion::figure::editable(arena, layer);
+    if crate::figure::of_layer(arena, layer).is_some() && !motion::figure::editable(arena, layer) {
+        return false;
     }
     let picture_id = picture::picture_of(arena, layer);
-    let sequence = picture_id.and_then(|id| anim::timeline(arena, id));
-    std::iter::once(layer)
-        .chain(doc::folders_around(arena, layer))
+    let parents = doc::folders_around(arena, layer);
+    if !std::iter::once(layer)
+        .chain(parents.iter().copied())
         .chain(picture_id)
         .all(|id| {
             arena
                 .get_by_id(id)
                 .is_ok_and(|entity| !picture::is_locked(entity))
-                && sequence.is_none_or(|s| {
-                    s.tracks.iter().all(|row| {
-                        !row.locked
-                            || (setup::track_layer(row) != Some(id)
-                                && anim::track_folder(row) != Some(id))
-                    })
-                })
         })
+    {
+        return false;
+    }
+    let Some(page) = picture_id else {
+        return true;
+    };
+    let Some(active) = anim::timeline(arena, page) else {
+        return true;
+    };
+    // Pixels and layer identities are shared between takes. This check also
+    // runs while building menus, so skip the named picker and walk each row
+    // once. Only a locked legacy cel row without a folder needs a clip scan.
+    let on_path = |id| id == layer || id == page || parents.contains(&id);
+    let allowed = |seq: &Sequence| {
+        seq.tracks.iter().filter(|row| row.locked).all(|row| {
+            let folder = anim::track_folder(row);
+            !folder.is_some_and(on_path)
+                && !setup::track_layer(row).is_some_and(on_path)
+                && (row.kind != CELS
+                    || folder.is_some()
+                    || !row.clips().iter().filter_map(anim::key_cel).any(on_path))
+        })
+    };
+    allowed(active)
+        && arena
+            .relations()
+            .targets(page, setup::OTHER_TIMELINE)
+            .into_iter()
+            .all(|aside| anim::timeline(arena, aside).is_some_and(allowed))
 }
 
 /// Whether the row and all the layers that control it allow an edit.

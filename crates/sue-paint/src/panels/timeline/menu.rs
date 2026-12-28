@@ -60,6 +60,8 @@ pub(crate) const TREE: &[Entry] = &[
             Line,
             Item("anim.cel.prev"),
             Item("anim.cel.next"),
+            Item("anim.cel.prev_drawing"),
+            Item("anim.cel.next_drawing"),
             Line,
             Item("anim.key.add"),
             Item("anim.key.delete"),

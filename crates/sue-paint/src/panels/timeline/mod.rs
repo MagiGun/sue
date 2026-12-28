@@ -73,6 +73,8 @@ pub(crate) const MENU: &[&str] = &[
     "anim.cel.rename_layer",
     "anim.cel.prev",
     "anim.cel.next",
+    "anim.cel.prev_drawing",
+    "anim.cel.next_drawing",
     "anim.key.add",
     "anim.key.delete",
     "anim.key.layer",

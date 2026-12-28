@@ -171,9 +171,10 @@ fn reference_state(paint: &SuePaint, facts: &Facts<'_>, _: Call<'_>) -> ItemStat
 /// or frame layer, a raster layer with effects on).
 fn rasterize_state(paint: &SuePaint, facts: &Facts<'_>, _: Call<'_>) -> ItemState {
     when(paint.layer().is_some_and(|layer| {
-        doc::rasterizes(facts.arena, layer)
+        (doc::rasterizes(facts.arena, layer)
             || crate::vector::is_vector(facts.arena, layer)
-            || SuePaint::is_file_object(facts.arena, layer)
+            || SuePaint::is_file_object(facts.arena, layer))
+            && crate::anim::editing::range::layer_editable(facts.arena, layer)
     }))
 }
 
@@ -674,6 +675,10 @@ fn rasterize(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
     let (Some(picture), Some(layer)) = (paint.picture(), paint.layer()) else {
         return;
     };
+    if !crate::anim::editing::range::layer_editable(&cx.world.arena, layer) {
+        cx.fail(tr!("timeline-locked-rows"));
+        return;
+    }
     // A File Object layer keeps the file's pixels as they are and is a
     // raster layer from then on.
     if SuePaint::is_file_object(&cx.world.arena, layer) {
@@ -881,16 +886,43 @@ fn folder(paint: &mut SuePaint, cx: &mut AppletContext<'_>, insert: bool) {
     let Some(picture) = paint.picture() else {
         return;
     };
-    let layer = paint
-        .layer()
-        .filter(|layer| !doc::is_folder(&cx.world.arena, *layer));
-    let (mut edit, folder) =
-        doc::new_folder(&cx.world.arena, picture, layer.or(paint.layer()), insert);
-    // A cel wrapped in a folder: the folder becomes the cel (TR-1).
+    let arena = &cx.world.arena;
+    let layer = paint.layer();
+    // Inserting moves the selection. A plain new folder only changes its
+    // destination, so a locked sibling can still be the insertion point.
+    let editable = |id| crate::anim::editing::range::layer_editable(arena, id);
+    let destination = layer.and_then(|id| {
+        if doc::is_folder(arena, id) {
+            Some(id)
+        } else {
+            doc::folder_of(arena, id)
+        }
+    });
+    let allowed = if insert {
+        layer.is_some_and(|id| {
+            editable(id)
+                && (!doc::is_folder(arena, id)
+                    || doc::with_members(arena, picture, &[id])
+                        .into_iter()
+                        .all(editable))
+        })
+    } else {
+        editable(destination.unwrap_or(picture))
+    };
+    if !allowed {
+        cx.fail(tr!("timeline-locked-rows"));
+        return;
+    }
+    let (mut edit, folder) = doc::new_folder(arena, picture, layer, insert);
+    // A cel's replacement must be complete before we change its parent.
     if insert
-        && let Some(wrap) =
-            layer.and_then(|cel| crate::anim::cels::wrap_cel(&cx.world.arena, picture, cel, folder))
+        && let Some(cel) = layer
+        && crate::anim::cel_folder(arena, cel).is_some()
     {
+        let Some(wrap) = crate::anim::cels::wrap_cel(arena, picture, cel, folder) else {
+            cx.fail(tr!("folder-wrap-cel"));
+            return;
+        };
         edit = edit.then(wrap);
     }
     apply_and_pick(paint, cx, edit, folder);
@@ -902,8 +934,11 @@ fn folder_insert(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) 
     let picked = paint.picked_layers(&cx.world.arena);
     if picked.len() > 1
         && let Some(picture) = paint.picture()
-        && let Some((edit, folder)) = doc::folder_insert(&cx.world.arena, picture, &picked)
     {
+        let Some((edit, folder)) = doc::folder_insert(&cx.world.arena, picture, &picked) else {
+            cx.fail(tr!("folder-wrap-selection"));
+            return;
+        };
         apply_and_pick(paint, cx, edit, folder);
         if let Some(doc) = paint.doc_mut() {
             doc.picked.clear();
@@ -915,6 +950,59 @@ fn folder_insert(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) 
 
 fn new_folder(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
     folder(paint, cx, false);
+}
+
+fn can_collapse(paint: &SuePaint, facts: &Facts<'_>, _: Call<'_>) -> ItemState {
+    when(paint.picture().is_some_and(|picture| {
+        picture::layers(facts.arena, picture)
+            .into_iter()
+            .any(|id| doc::is_folder(facts.arena, id) && doc::is_open(facts.arena, id))
+    }))
+}
+
+fn active_layer(paint: &SuePaint, arena: &Arena) -> Option<EntityId> {
+    let picture = paint.picture()?;
+    paint
+        .layer()
+        .filter(|&id| picture::picture_of(arena, id) == Some(picture))
+}
+
+fn can_reveal(paint: &SuePaint, facts: &Facts<'_>, _: Call<'_>) -> ItemState {
+    when(active_layer(paint, facts.arena).is_some())
+}
+
+/// Only change the palette's disclosure arrows. A held cel stays selected,
+/// even when all its ancestors close. Each gesture is one history entry.
+fn fold_layers(paint: &mut SuePaint, cx: &mut AppletContext<'_>, call: Call<'_>) {
+    let Some(picture) = paint.picture() else {
+        return;
+    };
+    let arena = &cx.world.arena;
+    let reveal = call.name == "layer.reveal_active";
+    let (folders, label) = if reveal {
+        let Some(id) = active_layer(paint, arena) else {
+            return;
+        };
+        (doc::folders_around(arena, id), tr!("reveal-active-layer"))
+    } else {
+        (
+            picture::layers(arena, picture),
+            tr!("collapse-all-layer-folders"),
+        )
+    };
+    let mut edit = doc::Edit::new(label);
+    for folder in folders {
+        if doc::is_folder(arena, folder)
+            && doc::is_open(arena, folder) != reveal
+            && picture::picture_of(arena, folder) == Some(picture)
+        {
+            edit = edit.then(SetProperty::new(folder, doc::OPEN, reveal));
+        }
+    }
+    if !edit.is_empty() && !SuePaint::apply(cx, edit) {
+        return;
+    }
+    paint.reveal_layer_row(&cx.world.arena);
 }
 
 /// What a layer whose pixels start at `offset` covers on a canvas of
@@ -998,47 +1086,91 @@ fn merge_down(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
     }
 }
 
-/// Ungroup Layer Folder: its layers go where it was; then it goes, and
-/// an animation folder's track with it.
+// An animation folder owns its tracks and can release its drawings. A
+// folder cel is itself a drawing. Its children cannot all inherit a key.
+fn ungroup_members(
+    arena: &Arena,
+    picture: EntityId,
+    folder: EntityId,
+) -> Result<Vec<EntityId>, String> {
+    if !doc::is_folder(arena, folder) || picture::picture_of(arena, folder) != Some(picture) {
+        return Err(tr!("pick-a-layer-folder-first"));
+    }
+    if crate::anim::cel_folder(arena, folder).is_some() {
+        return Err(tr!("ungroup-folder-cel"));
+    }
+    if crate::three::world::owner(arena, folder).is_some() {
+        return Err(tr!("world-incomplete-selection"));
+    }
+    let members = doc::members(arena, picture, folder);
+    if std::iter::once(folder)
+        .chain(members.iter().copied())
+        .any(|id| !crate::anim::editing::range::layer_editable(arena, id))
+    {
+        return Err(tr!("timeline-locked-rows"));
+    }
+    Ok(members)
+}
+
+fn ungroup_state(paint: &SuePaint, facts: &Facts<'_>, _: Call<'_>) -> ItemState {
+    when(
+        paint
+            .picture()
+            .zip(paint.layer())
+            .is_some_and(|(picture, folder)| {
+                doc::is_folder(facts.arena, folder)
+                    && ungroup_members(facts.arena, picture, folder).is_ok()
+            }),
+    )
+}
+
+/// Release just the immediate children, then retire the group's own
+/// rows from each take. The children and their timing remain intact.
+fn ungroup_edit(arena: &Arena, picture: EntityId, folder: EntityId) -> Result<doc::Edit, String> {
+    let members = ungroup_members(arena, picture, folder)?;
+    let outer = doc::folder_of(arena, folder);
+    let mut edit = doc::Edit::new(tr!("ungroup-layer-folder"));
+    for id in members {
+        if doc::folder_of(arena, id) == Some(folder) {
+            let movement = doc::set_folder(arena, id, outer)
+                .ok_or_else(|| tr!("pick-a-layer-folder-first"))?;
+            edit = edit.then(movement);
+        }
+    }
+    if let Some(mask) = doc::delete_mask(arena, folder) {
+        edit = edit.then(mask);
+    }
+    edit = edit.then(sue_core::txn::DespawnEntity::new(folder));
+    Ok(crate::anim::cels::without_layers(arena, picture, &[folder], edit).0)
+}
+
 fn ungroup(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
     let (Some(picture), Some(folder)) = (paint.picture(), paint.layer()) else {
         return;
     };
-    let arena = &cx.world.arena;
-    if !doc::is_folder(arena, folder) {
-        cx.fail(tr!("pick-a-layer-folder-first"));
-        return;
-    }
-    let outer = doc::folder_of(arena, folder);
-    let mut edit = doc::Edit::new(tr!("ungroup-layer-folder"));
-    for layer in doc::layers(arena, picture) {
-        if doc::folder_of(arena, layer.id) == Some(folder)
-            && let Some(moved) = doc::set_folder(arena, layer.id, outer)
-        {
-            edit = edit.then(moved);
-        }
-    }
-    if let Some(sequence) = crate::anim::timeline(arena, picture)
-        && let Some(track) = crate::anim::track_of(sequence, folder)
-    {
-        edit = edit.then(sue_core::txn::SetExtension::set(
-            picture,
-            crate::anim::without_track(sequence, track),
-        ));
-    }
-    edit = edit.then(sue_core::txn::DespawnEntity::new(folder));
+    let edit = match ungroup_edit(&cx.world.arena, picture, folder) {
+        Ok(edit) => edit,
+        Err(error) => return cx.fail(error),
+    };
     if SuePaint::apply(cx, edit)
         && let Some(doc) = paint.doc_mut()
     {
         doc.layer = None;
+        doc.picked.clear();
+        doc.mask_edit = false;
     }
 }
 
 /// The camera's transparent raster stands for the whole scene. Even a
 /// blank drawing plane may already have a place in it.
-fn empty_layer(arena: &Arena, id: EntityId) -> bool {
+fn empty_candidate(arena: &Arena, id: EntityId) -> bool {
     !crate::three::world::is_world(arena, id)
         && crate::three::world::owner(arena, id).is_none()
+        && doc::raster(arena, id).is_some_and(|tile| tile.format() == sue_core::PixelFormat::Rgba8)
+}
+
+fn empty_layer(arena: &Arena, id: EntityId) -> bool {
+    empty_candidate(arena, id)
         && doc::raster(arena, id).is_some_and(|raster| {
             raster
                 .bytes()
@@ -1046,50 +1178,109 @@ fn empty_layer(arena: &Arena, id: EntityId) -> bool {
         })
 }
 
-/// Deletes empty or hidden raster layers, always keeping at least one.
-fn delete_some(paint: &mut SuePaint, cx: &mut AppletContext<'_>, hidden: bool) {
-    let Some(picture) = paint.picture() else {
-        return;
-    };
-    let arena = &cx.world.arena;
-    let stack = doc::layers(arena, picture);
-    let gone: Vec<EntityId> = stack
-        .iter()
-        .filter(|info| info.kind == LayerKind::Raster && !doc::is_folder(arena, info.id))
-        .filter(|info| {
-            if hidden {
-                !info.style.visible
-            } else {
-                empty_layer(arena, info.id)
-            }
-        })
-        .map(|info| info.id)
-        .collect();
-    if gone.is_empty() {
-        cx.notify(tr!("no-such-layers"));
-        return;
-    }
-    if hidden && let Err(error) = doc::check_world_selection(arena, picture, &gone) {
-        cx.fail(error);
-        return;
-    }
-    let removed = match doc::delete_layers(arena, picture, &gone) {
-        Ok(edit) => edit,
-        Err(error) => {
-            cx.fail(error);
-            return;
+fn cleanup_targets(
+    arena: &Arena,
+    picture: EntityId,
+    hidden: bool,
+) -> Result<Vec<EntityId>, String> {
+    let mut gone = Vec::new();
+    let mut remaining = false;
+    for id in picture::layers(arena, picture) {
+        if doc::is_folder(arena, id) {
+            continue;
         }
+        let entity = arena.get_by_id(id).map_err(|error| error.to_string())?;
+        let remove = LayerKind::of(entity) == LayerKind::Raster
+            && if hidden {
+                !picture::LayerStyle::of(entity).visible
+            } else {
+                empty_layer(arena, id)
+            };
+        if !remove {
+            remaining = true;
+        } else if crate::anim::editing::range::layer_editable(arena, id) {
+            gone.push(id);
+        } else {
+            return Err(tr!("timeline-locked-rows"));
+        }
+    }
+    if !gone.is_empty() {
+        if !remaining {
+            return Err(tr!("picture-keeps-least-one-layer"));
+        }
+        if hidden {
+            doc::check_world_selection(arena, picture, &gone)?;
+        }
+    }
+    Ok(gone)
+}
+
+fn cleanup_state(paint: &SuePaint, facts: &Facts<'_>, call: Call<'_>) -> ItemState {
+    let Some(picture) = paint.picture() else {
+        return when(false);
     };
+    let arena = facts.arena;
+    if call.name == "layer.delete_hidden" {
+        return when(cleanup_targets(arena, picture, true).is_ok_and(|ids| !ids.is_empty()));
+    }
+    // Opening the menu must not read every pixel. Delete Empty checks
+    // the complete set, including locks, before making an edit.
+    let stack = picture::layers(arena, picture);
+    let mut layers = stack
+        .iter()
+        .copied()
+        .filter(|&id| !doc::is_folder(arena, id));
+    when(
+        layers.clone().nth(1).is_some()
+            && layers.any(|id| {
+                empty_candidate(arena, id) && crate::anim::editing::range::layer_editable(arena, id)
+            }),
+    )
+}
+
+fn cleanup_edit(
+    arena: &Arena,
+    picture: EntityId,
+    hidden: bool,
+) -> Result<Option<(doc::Edit, Option<EntityId>)>, String> {
+    let gone = cleanup_targets(arena, picture, hidden)?;
+    if gone.is_empty() {
+        return Ok(None);
+    }
+    let removed = doc::delete_layers(arena, picture, &gone)?;
     let edit = doc::Edit::new(if hidden {
         tr!("hidden-layers")
     } else {
         tr!("empty-layers")
     })
     .then(removed);
+    Ok(Some(crate::anim::cels::without_layers(
+        arena, picture, &gone, edit,
+    )))
+}
+
+/// Delete all matching layers and retire their timing in one undo step.
+fn delete_some(paint: &mut SuePaint, cx: &mut AppletContext<'_>, hidden: bool) {
+    let Some(picture) = paint.picture() else {
+        return;
+    };
+    let (edit, replacement) = match cleanup_edit(&cx.world.arena, picture, hidden) {
+        Ok(Some(result)) => result,
+        Ok(None) => {
+            cx.notify(tr!("no-such-layers"));
+            return;
+        }
+        Err(error) => return cx.fail(error),
+    };
     if SuePaint::apply(cx, edit)
         && let Some(doc) = paint.doc_mut()
     {
-        doc.layer = None;
+        doc.layer = replacement;
+        doc.picked.clear();
+        doc.mask_edit = false;
+        if replacement.is_some() {
+            paint.clean.insert(picture, u64::MAX);
+        }
     }
 }
 
@@ -1215,12 +1406,6 @@ fn merge_selected(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>)
     ids.extend(folder_cel_around(paint, &cx.world.arena).or(doc.layer));
     match doc::merge_layers_at(&cx.world.arena, picture, &ids, doc.frame) {
         Ok((edit, into)) => {
-            // A folder cel merged stays the cel: its frames show the layer
-            // it became.
-            let edit = match crate::anim::cels::rekeyed(&cx.world.arena, picture, &ids, into) {
-                Some(kept) => edit.then(kept),
-                None => edit,
-            };
             if SuePaint::apply(cx, edit)
                 && let Some(doc) = paint.doc_mut()
             {
@@ -1376,9 +1561,20 @@ pub(super) const COMMANDS: &[Command<SuePaint>] = &[
     .icon("move-to")
     .keys("Ctrl+G"),
     c("layer.new.folder", "new-layer-folder", new_folder).icon("layer-new-folder"),
+    c(
+        "layer.collapse_all",
+        "collapse-all-layer-folders",
+        fold_layers,
+    )
+    .icon("folder")
+    .state(can_collapse),
+    c("layer.reveal_active", "reveal-active-layer", fold_layers)
+        .icon("folder-reveal")
+        .state(can_reveal),
     c("layer.ungroup", "ungroup-layer-folder", ungroup)
         .icon("folder-open")
-        .keys("Ctrl+Shift+G"),
+        .keys("Ctrl+Shift+G")
+        .state(ungroup_state),
     c(
         "layer.from_selection",
         "new-layer-from-selection",
@@ -1388,8 +1584,12 @@ pub(super) const COMMANDS: &[Command<SuePaint>] = &[
     .state(from_selection_state),
     c("layer.duplicate", "duplicate-layer", duplicate).icon("layer-duplicate"),
     c("layer.delete", "delete-layer", delete).icon("delete"),
-    c("layer.delete_empty", "empty-layers", delete_empty).icon("delete"),
-    c("layer.delete_hidden", "hidden-layers", delete_hidden).icon("eye-off"),
+    c("layer.delete_empty", "empty-layers", delete_empty)
+        .icon("delete")
+        .state(cleanup_state),
+    c("layer.delete_hidden", "hidden-layers", delete_hidden)
+        .icon("eye-off")
+        .state(cleanup_state),
     c(
         "layer.hide_drafts",
         "hide-all-visible-draft-layers",
@@ -1617,12 +1817,192 @@ pub(super) const COMMANDS: &[Command<SuePaint>] = &[
 mod tests {
     use super::{COMMANDS, on_canvas};
     use crate::select::{Op, Selection};
+    use crate::{anim, doc};
+    use sue_core::{Arena, EntityId, ReversibleTransaction};
+    use sue_model::picture;
     use sue_wm::Flags;
+
+    fn enabled(arena: &Arena, picture: EntityId, layer: EntityId, name: &str) -> bool {
+        let mut paint = crate::studio::SuePaint::default();
+        let mut tab = crate::studio::Doc::new(picture);
+        tab.layer = Some(layer);
+        paint.docs = vec![tab];
+        paint.active = 0;
+        let facts = sue_wm::Facts {
+            arena,
+            history: &sue_core::UndoStack::new(),
+            rice: &sue_rice::RiceSchema::new(),
+        };
+        crate::commands::registry()
+            .state(&paint, &facts, name)
+            .enabled
+    }
+
+    // One empty hidden drawing, one painted drawing and a painted base.
+    // Both takes use the same layers at different frames.
+    fn two_takes() -> (Arena, EntityId, EntityId, EntityId, EntityId, EntityId) {
+        let mut arena = Arena::new();
+        let (mut make, page) = doc::create(&doc::NewPicture {
+            width: 8,
+            height: 4,
+            paper: None,
+            ..Default::default()
+        })
+        .unwrap();
+        make.apply(&mut arena).unwrap();
+        let base = doc::layers(&arena, page)[0].id;
+        let (mut add, group, row) = anim::add_folder(&arena, page, None);
+        add.apply(&mut arena).unwrap();
+        let (mut add, a) = anim::new_cel(&arena, page, group, 0).unwrap();
+        add.apply(&mut arena).unwrap();
+        let (mut add, b) = anim::new_cel(&arena, page, group, 4).unwrap();
+        add.apply(&mut arena).unwrap();
+        for id in [base, b] {
+            doc::raster_mut(&mut arena, id)
+                .unwrap()
+                .bytes_mut()
+                .unwrap()[3] = 255;
+        }
+        doc::set(a, picture::VISIBLE, false)
+            .apply(&mut arena)
+            .unwrap();
+        let old = anim::assign(
+            anim::timeline(&arena, page).unwrap(),
+            row,
+            2,
+            None,
+            page,
+            24,
+        );
+        anim::set(page, old, "Hold").apply(&mut arena).unwrap();
+        anim::setup::create_timeline(&arena, page, 12, 24, &anim::setup::Settings::named("B"))
+            .apply(&mut arena)
+            .unwrap();
+        let aside = anim::setup::timelines(&arena, page)
+            .into_iter()
+            .find_map(|t| t.aside)
+            .unwrap();
+        let seq = anim::timeline(&arena, page).unwrap();
+        let row = anim::track_of(seq, group).unwrap();
+        let seq = anim::assign(seq, row, 3, Some(a), page, 24);
+        let seq = anim::assign(&seq, row, 7, Some(b), page, 24);
+        anim::set(page, seq, "Alternate").apply(&mut arena).unwrap();
+        (arena, page, group, a, b, aside)
+    }
+
+    #[test]
+    fn ungroup_releases_drawings_and_retires_only_the_groups_rows_in_all_takes() {
+        let (mut arena, page, group, a, b, aside) = two_takes();
+        let (insert, cel) = doc::new_folder(&arena, page, Some(a), true);
+        let link = anim::cels::wrap_cel(&arena, page, a, cel).unwrap();
+        insert.then(link).apply(&mut arena).unwrap();
+        assert!(!enabled(&arena, page, cel, "layer.ungroup"));
+        assert!(super::ungroup_edit(&arena, page, cel).is_err());
+        assert!(enabled(&arena, page, group, "layer.ungroup"));
+        let before = [page, aside].map(|id| anim::timeline(&arena, id).unwrap().clone());
+        let mut edit = super::ungroup_edit(&arena, page, group).unwrap();
+        edit.apply(&mut arena).unwrap();
+        assert!(arena.handle_of(group).is_none());
+        assert_eq!(doc::folder_of(&arena, cel), None);
+        assert_eq!(doc::folder_of(&arena, a), Some(cel));
+        assert_eq!(doc::folder_of(&arena, b), None);
+        for (id, old) in [page, aside].into_iter().zip(&before) {
+            let mut expected = old.clone();
+            expected
+                .tracks
+                .retain(|row| anim::track_folder(row) != Some(group));
+            assert_eq!(anim::timeline(&arena, id), Some(&expected));
+        }
+        edit.revert(&mut arena).unwrap();
+        assert_eq!(doc::folder_of(&arena, cel), Some(group));
+        assert_eq!(doc::folder_of(&arena, b), Some(group));
+        for (id, old) in [page, aside].into_iter().zip(&before) {
+            assert_eq!(anim::timeline(&arena, id), Some(old));
+        }
+    }
+
+    #[test]
+    fn cleanup_preserves_holds_and_restores_both_takes_on_undo() {
+        let (mut arena, page, group, a, b, aside) = two_takes();
+        let before = [page, aside].map(|id| anim::timeline(&arena, id).unwrap().clone());
+        for (hidden, name) in [(true, "layer.delete_hidden"), (false, "layer.delete_empty")] {
+            assert!(enabled(&arena, page, a, name));
+            let (mut edit, replacement) =
+                super::cleanup_edit(&arena, page, hidden).unwrap().unwrap();
+            assert_eq!(replacement, None);
+            edit.apply(&mut arena).unwrap();
+            assert!(arena.handle_of(a).is_none());
+            assert!(arena.handle_of(b).is_some());
+            for (id, old) in [page, aside].into_iter().zip(&before) {
+                let now = anim::timeline(&arena, id).unwrap();
+                let row = anim::track_of(now, group).unwrap();
+                let mut expected = anim::keys(&old.tracks[row], old.rate);
+                expected[0].1 = None;
+                assert_eq!(anim::keys(&now.tracks[row], now.rate), expected);
+                let clip = &now.tracks[row].clips()[0];
+                assert_eq!(clip.source, page);
+                assert_eq!(clip.duration, old.tracks[row].clips()[0].duration);
+            }
+            let mut switch = anim::setup::switch_timeline(&arena, page, aside).unwrap();
+            switch.apply(&mut arena).unwrap();
+            let shown = anim::timeline(&arena, page).unwrap();
+            let track = &shown.tracks[anim::track_of(shown, group).unwrap()];
+            assert_eq!(anim::cel_at(track, shown.rate, 1), None);
+            assert_eq!(anim::cel_at(track, shown.rate, 4), Some(b));
+            switch.revert(&mut arena).unwrap();
+            edit.revert(&mut arena).unwrap();
+            for (id, old) in [page, aside].into_iter().zip(&before) {
+                assert_eq!(anim::timeline(&arena, id), Some(old));
+            }
+            assert_eq!(doc::folder_of(&arena, a), Some(group));
+        }
+    }
+
+    #[test]
+    fn cleanup_selects_the_unique_named_replacement_in_both_takes() {
+        let (mut arena, page, group, a, b, aside) = two_takes();
+        let name = arena.get_by_id(a).unwrap().name().to_owned();
+        sue_core::txn::Rename::new(b, name)
+            .apply(&mut arena)
+            .unwrap();
+        let (mut edit, replacement) = super::cleanup_edit(&arena, page, true).unwrap().unwrap();
+        assert_eq!(replacement, Some(b));
+        edit.apply(&mut arena).unwrap();
+        for id in [page, aside] {
+            let now = anim::timeline(&arena, id).unwrap();
+            let row = anim::track_of(now, group).unwrap();
+            assert_eq!(now.tracks[row].clips()[0].source, b);
+        }
+        edit.revert(&mut arena).unwrap();
+        assert_eq!(doc::folder_of(&arena, a), Some(group));
+    }
+
+    #[test]
+    fn an_inactive_track_lock_stops_the_entire_cleanup_and_ungroup() {
+        let (mut arena, page, group, a, _, aside) = two_takes();
+        let (mut add, spare) =
+            doc::add_raster_layer(&arena, page, None, "Spare".into(), None).unwrap();
+        add.apply(&mut arena).unwrap();
+        doc::set(spare, picture::VISIBLE, false)
+            .apply(&mut arena)
+            .unwrap();
+        let mut locked = anim::timeline(&arena, aside).unwrap().clone();
+        let row = anim::track_of(&locked, group).unwrap();
+        locked.tracks[row].locked = true;
+        anim::set(aside, locked, "Lock").apply(&mut arena).unwrap();
+        let revision = arena.revision();
+        assert!(!enabled(&arena, page, group, "layer.ungroup"));
+        assert!(!enabled(&arena, page, a, "layer.delete_hidden"));
+        assert!(super::ungroup_edit(&arena, page, group).is_err());
+        assert!(super::cleanup_edit(&arena, page, true).is_err());
+        assert!(super::cleanup_edit(&arena, page, false).is_err());
+        assert_eq!(arena.revision(), revision);
+        assert!(arena.handle_of(spare).is_some());
+    }
 
     #[test]
     fn delete_empty_keeps_the_live_camera_and_blank_world_planes() {
-        use crate::{doc, three::world};
-        use sue_core::{Arena, ReversibleTransaction};
+        use crate::three::world;
 
         let mut arena = Arena::new();
         let (mut make, picture) = doc::create(&doc::NewPicture {
@@ -1640,6 +2020,11 @@ mod tests {
         assert!(super::empty_layer(&arena, blank));
         assert!(!super::empty_layer(&arena, plane));
         assert!(!super::empty_layer(&arena, camera));
+        let (mut animate, group, _) = world::cels::convert(&arena, picture, camera, plane).unwrap();
+        animate.apply(&mut arena).unwrap();
+        assert!(!super::empty_layer(&arena, plane));
+        assert!(!enabled(&arena, picture, group, "layer.ungroup"));
+        assert!(super::ungroup_edit(&arena, picture, group).is_err());
     }
 
     #[test]

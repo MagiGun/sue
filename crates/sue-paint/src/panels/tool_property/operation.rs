@@ -43,6 +43,18 @@ pub(super) fn zoom_properties(ui: &mut Ui, rows: &mut Rows<'_>, sub: &mut SubToo
 pub(super) fn operation_properties(ui: &mut Ui, rows: &mut Rows<'_>, sub: &mut SubTool) {
     match sub.mode {
         1 => {
+            rows.choice_u8(
+                ui,
+                "select-layer-click",
+                Category::Operation,
+                &tr!("tp-click"),
+                &mut sub.click,
+                &[
+                    tr!("layer-pick-top"),
+                    tr!("layer-pick-cycle"),
+                    tr!("layer-pick-stack"),
+                ],
+            );
             let mut exclude = sub.exclude;
             rows.row(
                 ui,
@@ -53,7 +65,11 @@ pub(super) fn operation_properties(ui: &mut Ui, rows: &mut Rows<'_>, sub: &mut S
                 },
             );
             sub.exclude = exclude;
-            rows.hint(ui, &tr!("tp-select-layer-hint"));
+            match sub.click {
+                crate::tools::PICK_CYCLE => rows.hint(ui, &tr!("layer-pick-cycle-hint")),
+                crate::tools::PICK_STACK => rows.hint(ui, &tr!("layer-pick-stack-hint")),
+                _ => rows.hint(ui, &tr!("tp-select-layer-hint")),
+            }
         }
         OPERATION_LIGHT_TABLE => {
             rows.choice_u8(

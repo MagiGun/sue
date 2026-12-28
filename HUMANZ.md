@@ -5439,3 +5439,11 @@ The pose solver samples sibling layers in parent space. Standalone layers and fo
 The three local tools share native drafts and transaction boundaries. See docs/local-mcp.md for numerical and preview workflows. A client must handle rejected or stale edits without using a new revision to force its first attempt. The compact layout tests run with the embedded dialog's clip bounds. The layer drag regression recognizes an indented line by its end cap and checks that a nested drop lands between the named rows.
 
 PNG export uses fast compression and the horizontal predictor. Regression tests cover malformed dimensions, gray data and RGBA values under fully transparent pixels. Tests compare decoded pixels because valid encoders may produce different bytes.
+
+### Select overlapping artwork and protect exposed drawings
+
+Use the normal composite hit test for both canvas input and agent point queries. Exclude onion skins. A click can keep all painted layers, take just the first or find the next after the active layer. Empty areas follow the ordinary selection rules. Palette expansion is independent of paint visibility, clipping, masks and exposure.
+
+When a layer changes identity, update the physical layer tree and its dependent timing in the same transaction. Check rows on every stored timeline before editing. A single replacement keeps the appropriate row and its source exposures. A merge into a surviving base removes tracks of the retired layers. Do not silently detach a direct cel from its track, rewrite blank frames or delete off-frame sources in Merge Visible.
+
+For MCP, sue_layer at is a non-mutating lookup in front-to-back order. Use samples_only with sue_inspect for sparse colors. The CPU compositor gathers the view once, prepares the border effects near each group of points and returns straight RGBA8 bytes in the requested order. Projection and timeline effects may still need a full render surface.

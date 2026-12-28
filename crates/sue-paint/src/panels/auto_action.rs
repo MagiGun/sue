@@ -649,9 +649,41 @@ impl SuePaint {
             let Some(step) = self.auto.queue.pop_front() else {
                 break;
             };
+            // A cleanup action may smooth or recolor the drawing after
+            // advancing or merging. Never apply that tail to the previous
+            // drawing, or to whatever is selected on an empty timing.
+            let advance = matches!(
+                step.command.as_str(),
+                "anim.cel.prev_drawing" | "anim.cel.next_drawing"
+            );
+            let merge = matches!(
+                step.command.as_str(),
+                "layer.merge_selected" | "layer.merge_down"
+            ) && self
+                .picture()
+                .is_some_and(|id| crate::anim::timeline(&cx.world.arena, id).is_some());
+            if !self.auto.queue.is_empty()
+                && (advance || merge)
+                && !self.state(&step.command, &sue_wm::Facts::of(cx)).enabled
+            {
+                self.auto.queue.clear();
+                cx.fail(if advance {
+                    tr!("auto-no-assigned-drawing")
+                } else {
+                    tr!("auto-no-drawing-merge")
+                });
+                break;
+            }
+            let before = cx.history.cursor();
             let was_replaying = std::mem::replace(&mut self.auto.replaying, true);
             self.run(&step.command, cx);
             self.auto.replaying = was_replaying;
+            // A nested lock can still reject an enabled merge. Its
+            // error was already reported by the layer command.
+            if merge && cx.history.cursor() == before {
+                self.auto.queue.clear();
+                break;
+            }
             // A later step can alter the new shadow. It must never fall
             // through to the original art when the effect cannot run.
             if step.command == "edit.shading"

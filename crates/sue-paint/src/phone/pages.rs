@@ -157,7 +157,11 @@ impl SuePaint {
         let mut inner = child(ui, body, "touch-palette-body");
         match (sheet, chosen) {
             (Sheet::Layers, 0) => self.touch_layer_list(&mut inner, body, cx, theme),
-            (Sheet::Layers, 1) => self.touch_layer_actions(&mut inner, body, cx, theme),
+            (Sheet::Layers, 1) => {
+                if self.touch_layer_actions(&mut inner, body, cx, theme) {
+                    reset(ui.ctx(), sheet);
+                }
+            }
             (Sheet::Layers, 2) => {
                 let current = self.layer_info(&cx.world.arena);
                 self.layer_property(&mut inner, current.as_ref(), cx, theme);

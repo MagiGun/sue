@@ -98,6 +98,131 @@ fn changes_share_an_undo_step_and_selection_is_real_even_when_hidden() {
 }
 
 #[test]
+fn nested_folds_only_hide_rows_and_report_the_nearest_closed_folder() {
+    let workspace = Private::new().unwrap();
+    let mut s = Session::boot(&workspace.0, true).unwrap();
+    let ink = canvas(&mut s);
+    let outer = layer(&mut s, json!({"action":"folder","name":"Character"}))["layer"].clone();
+    let inner = layer(
+        &mut s,
+        json!({"action":"folder","folder":outer,"name":"Face"}),
+    )["layer"]
+        .clone();
+    layer(&mut s, json!({"action":"move","layer":ink,"folder":inner}));
+    let inspect = |s: &mut Session, id: &Json| {
+        layer(s, json!({"action":"inspect","layer":id}))["item"].clone()
+    };
+    assert_eq!(inspect(&mut s, &inner)["expanded"], true);
+    assert!(inspect(&mut s, &ink).get("expanded").is_none());
+    let depth = s.runtime.engine.history.depth();
+    let close = json!({"action":"update","layer":outer,"name":"Hero","expanded":false});
+    let folded = layer(&mut s, close.clone());
+    assert_eq!(folded["item"]["expanded"], false);
+    assert_eq!(folded["item"]["row_hidden"], false);
+    assert_eq!(folded["item"]["collapsed_ancestor"], Json::Null);
+    assert_eq!(layer(&mut s, close)["changed"], false);
+    assert_eq!(s.runtime.engine.history.depth(), depth + 1);
+    let nested = layer(
+        &mut s,
+        json!({"action":"update","layer":inner,"expanded":false}),
+    );
+    assert_eq!(nested["item"]["row_hidden"], true);
+    assert_eq!(nested["item"]["collapsed_ancestor"], outer);
+    let hidden = inspect(&mut s, &ink);
+    assert_eq!(hidden["row_hidden"], true);
+    assert_eq!(hidden["collapsed_ancestor"], inner);
+    assert_eq!(hidden["effective_visible"], true);
+    let list = layer(&mut s, json!({"action":"list"}));
+    assert_eq!(
+        list["layers"][hidden["index"].as_u64().unwrap() as usize],
+        hidden
+    );
+    history(&mut s, "undo");
+    assert_eq!(inspect(&mut s, &ink)["collapsed_ancestor"], outer);
+    history(&mut s, "undo");
+    assert_eq!(inspect(&mut s, &outer)["name"], "Character");
+    assert_eq!(inspect(&mut s, &ink)["row_hidden"], false);
+    history(&mut s, "redo");
+    assert_eq!(inspect(&mut s, &outer)["name"], "Hero");
+    assert_eq!(inspect(&mut s, &ink)["collapsed_ancestor"], outer);
+
+    layer(
+        &mut s,
+        json!({"action":"update","layer":outer,"expanded":true,"visible":false}),
+    );
+    let shown = inspect(&mut s, &ink);
+    assert_eq!(shown["row_hidden"], false);
+    assert_eq!(shown["collapsed_ancestor"], Json::Null);
+    assert_eq!(shown["effective_visible"], false);
+    rejected(
+        &mut s,
+        &[
+            json!({"action":"update","layer":ink,"name":"Wrong","expanded":false}),
+            json!({"action":"update","layer":outer,"expanded":"false","visible":true}),
+            json!({"action":"update","layer":outer,"expanded":false,"alpha_locked":true}),
+        ],
+    );
+    assert_eq!(inspect(&mut s, &outer)["expanded"], true);
+}
+
+#[test]
+fn collapsing_an_animation_folder_preserves_marks_and_exposures() {
+    let workspace = Private::new().unwrap();
+    let mut s = Session::boot(&workspace.0, true).unwrap();
+    canvas(&mut s);
+    s.execute(
+        "sue_canvas",
+        &json!({"action":"timeline","frames":4,"fps":12}),
+    )
+    .unwrap();
+    let folder = s
+        .execute("sue_cel", &json!({"action":"folder","name":"Arm"}))
+        .unwrap()["layer"]
+        .clone();
+    let drawing = s
+        .execute("sue_cel", &json!({"action":"new","layer":folder,"frame":0}))
+        .unwrap();
+    let marks = json!({"action":"list","layer":folder});
+    s.execute(
+        "sue_color_pins",
+        &json!({
+            "action":"save_marks","layer":folder,
+            "pins":[{"color":"#86efa1","marks":[{"x":10,"y":8,"frame":0}]}]
+        }),
+    )
+    .unwrap();
+    let before = s.execute("sue_color_pins", &marks).unwrap();
+    assert_eq!(before["marks"][0]["ink"], drawing["ink"]);
+    let collapsed = layer(
+        &mut s,
+        json!({"action":"update","layer":folder,"expanded":false}),
+    );
+    assert_eq!(collapsed["item"]["kind"], "AnimationFolder");
+    assert_eq!(collapsed["item"]["expanded"], false);
+    let cel = layer(&mut s, json!({"action":"inspect","layer":drawing["cel"]}));
+    assert_eq!(cel["item"]["collapsed_ancestor"], folder);
+    assert_eq!(cel["item"]["timeline_hidden"], false);
+    let held = s
+        .execute(
+            "sue_cel",
+            &json!({"action":"inspect","layer":folder,"frame":3}),
+        )
+        .unwrap();
+    assert_eq!(held["cel"], drawing["cel"]);
+    assert_eq!(
+        s.execute("sue_color_pins", &marks).unwrap()["marks"],
+        before["marks"]
+    );
+    history(&mut s, "undo");
+    let restored = layer(&mut s, json!({"action":"inspect","layer":drawing["cel"]}));
+    assert_eq!(restored["item"]["row_hidden"], false);
+    assert_eq!(
+        s.execute("sue_color_pins", &marks).unwrap()["marks"],
+        before["marks"]
+    );
+}
+
+#[test]
 fn moves_keep_subtrees_together_and_respect_picture_and_lock_boundaries() {
     let workspace = Private::new().unwrap();
     let mut s = Session::boot(&workspace.0, true).unwrap();
@@ -162,6 +287,7 @@ fn moves_keep_subtrees_together_and_respect_picture_and_lock_boundaries() {
         &[
             json!({"action":"update","layer":first,"visible":false,"name":"Wrong"}),
             json!({"action":"update","layer":inner,"opacity":0.3}),
+            json!({"action":"update","layer":inner,"expanded":false}),
             json!({"action":"move","layer":first,"folder":"root"}),
             json!({"action":"move","layer":back,"folder":inner}),
             json!({"action":"folder","folder":inner}),

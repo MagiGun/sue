@@ -982,9 +982,9 @@ pub struct SubTool {
     /// treats its strokes (snapping, anti-overflow, post correction's
     /// kind): [`brush_rows::BrushRows`].
     pub brush_rows: brush_rows::BrushRows,
-    /// What a click does where the sub tool offers a choice: the Light
-    /// table's click (0 nothing, [`LIGHT_TABLE_CLICK_RESETS`] puts its
-    /// layers back where they were).
+    /// Light table resets with [`LIGHT_TABLE_CLICK_RESETS`]. Select
+    /// layer normally picks the top hit, with optional [`PICK_CYCLE`]
+    /// and [`PICK_STACK`] for overlapping artwork.
     pub click: u8,
     /// What a drag does where the sub tool offers a choice: Edit
     /// timeline's drag (0 steps through the frames,
@@ -1036,6 +1036,11 @@ pub struct SubTool {
 /// The Light table sub tool's click puts its layers back where they were
 /// ([`SubTool::click`]).
 pub const LIGHT_TABLE_CLICK_RESETS: u8 = 1;
+
+/// Select the next painted layer under the active one, wrapping at the back.
+pub const PICK_CYCLE: u8 = 1;
+/// Select every layer painted at the tap.
+pub const PICK_STACK: u8 = 2;
 /// A drag does nothing ([`SubTool::drag`]).
 pub const DRAG_DOES_NOTHING: u8 = 1;
 /// What Move layer moves ([`SubTool::move_target`]): the layer, the

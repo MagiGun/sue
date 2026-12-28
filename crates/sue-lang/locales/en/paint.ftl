@@ -6454,3 +6454,24 @@ timeline-fx-stack = Edit stack
 timeline-fx-settings = Settings
 timeline-fx-selected = Selected effect
 timeline-fx-bypassed = { $name } (off)
+
+select-previous-assigned-drawing = Select Previous Assigned Drawing
+select-next-assigned-drawing = Select Next Assigned Drawing
+auto-no-assigned-drawing = Auto Action stopped because there is no assigned drawing in that direction.
+auto-no-drawing-merge = Auto Action stopped before merging. Select a drawing with layers to merge on an unlocked track.
+
+timeline-import-locked = A track, drawing or folder at the import destination is locked. Unlock it or choose another destination.
+ungroup-folder-cel = This folder is a drawing in an animation folder. Use Merge Selected Layers to keep its timing on one layer.
+
+collapse-all-layer-folders = Collapse All Folders
+reveal-active-layer = Reveal Active Layer
+why-no-open-layer-folders = No layer folders are open.
+open-active-layer-folder = Open { $name } to find the active layer
+
+layer-pick-top = Top layer
+layer-pick-cycle = Cycle below
+layer-pick-stack = All at point
+layer-pick-cycle-hint = Tap to reach the next painted layer below the active one. After the last layer the next tap returns to the top.
+layer-pick-stack-hint = Tap to select every painted layer at a point. Drag a box to select a larger area.
+folder-wrap-cel = Check the drawing's track and unlock it in every timeline before grouping.
+folder-wrap-selection = Select unlocked layers. Group each animation cel separately to keep its timing.

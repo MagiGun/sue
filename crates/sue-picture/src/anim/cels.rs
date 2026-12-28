@@ -4,9 +4,11 @@
 //! a cel made between two is named like `1a`, and the cels can be named
 //! again in timeline or layer order.
 
+mod bake;
 mod deletion;
 pub mod drawing;
 
+pub(crate) use bake::Bake;
 pub use deletion::without_layers;
 
 use std::collections::{HashMap, HashSet};
@@ -556,35 +558,51 @@ pub fn create_supported_cels(arena: &Arena, picture: EntityId) -> Result<Option<
     Ok(any.then(|| edit.then(SetExtension::set(picture, out))))
 }
 
-/// The edit that shows `to` on every frame of the timeline that showed
-/// one of `from`: what a cel's frames go to when it is merged into a new
-/// layer (Merge Selected Layers on a folder cel) or put in a folder.
-/// `None` when no frame shows any of them.
+/// Retarget the exposures of replaced drawings in every take. Build this
+/// before removing the sources. A new destination may still be staged.
+/// Returns `None` for a protected drawing or when no exposure changes.
+/// The document merge and rasterize commands already include this edit.
 #[must_use]
 pub fn rekeyed(arena: &Arena, picture: EntityId, from: &[EntityId], to: EntityId) -> Option<Edit> {
-    let sequence = timeline(arena, picture)?;
-    let mut out = sequence.clone();
-    let mut any = false;
-    for track in &mut out.tracks {
-        let clips: Vec<sue_model::Clip> = track.clips().to_vec();
-        for index in (0..clips.len()).rev() {
-            if from.contains(&clips[index].source) {
-                let mut clip = track.remove(index)?;
-                clip.source = to;
-                track.insert(clip);
-                any = true;
-            }
-        }
+    timeline(arena, picture)?;
+    let editable = |id| {
+        sue_model::picture::picture_of(arena, id) == Some(picture)
+            && super::editing::range::layer_editable(arena, id)
+    };
+    let existing = arena.handle_of(to).is_some();
+    if existing && !editable(to) {
+        return None;
     }
-    any.then(|| Edit::new(tr!("edit-track")).then(SetExtension::set(picture, out)))
+    let mut targets = HashMap::new();
+    for &id in from {
+        if id == to {
+            continue;
+        }
+        let parent = super::cel_folder(arena, id);
+        if !editable(id) || (existing && parent != super::cel_folder(arena, to)) {
+            return None;
+        }
+        targets.insert(id, (parent, to));
+    }
+    if targets.is_empty() {
+        return None;
+    }
+    let edit = replace_exposures(arena, picture, &targets, Edit::new(tr!("edit-track")));
+    (!edit.is_empty()).then_some(edit)
 }
 
 /// What Create Folder and Insert Layer adds when the layer it wraps is a
 /// cel: the new `folder` takes the cel's name and every key that showed
 /// the cel, so the folder is the cel from then on, in the same place on
-/// the timeline. `None` when `cel` is no cel of an animation folder.
+/// the timeline. A direct cel must not be wrapped if this returns `None`
+/// (e.g. one of its timelines is locked).
 #[must_use]
 pub fn wrap_cel(arena: &Arena, picture: EntityId, cel: EntityId, folder: EntityId) -> Option<Edit> {
+    if sue_model::picture::picture_of(arena, cel) != Some(picture)
+        || !super::editing::range::layer_editable(arena, cel)
+    {
+        return None;
+    }
     wrap_cels(arena, picture, &[(cel, folder)])
 }
 
@@ -596,14 +614,13 @@ pub(super) fn wrap_cels(
     picture: EntityId,
     pairs: &[(EntityId, EntityId)],
 ) -> Option<Edit> {
-    let sequence = timeline(arena, picture)?;
+    timeline(arena, picture)?;
     let mut targets = HashMap::new();
     let mut edit = Edit::new(tr!("create-folder-and-insert-layer"));
     for &(cel, folder) in pairs {
         let parent = super::cel_folder(arena, cel)?;
-        track_of(sequence, parent)?;
         let entity = arena.get_by_id(cel).ok()?;
-        targets.insert(cel, (parent, folder));
+        targets.insert(cel, (Some(parent), folder));
         edit = edit.then(Rename::new(folder, entity.name()));
         if let Some(role) = drawing::Role::of(entity) {
             use sue_core::txn::SetProperty;
@@ -612,6 +629,17 @@ pub(super) fn wrap_cels(
                 .then(SetProperty::remove(cel, drawing::PROPERTY));
         }
     }
+    Some(replace_exposures(arena, picture, &targets, edit))
+}
+
+// One delta per affected sequence. Preserve clip identity, duration, tie
+// order and metadata. Legacy unlinked cel tracks accept any picture layer.
+fn replace_exposures(
+    arena: &Arena,
+    picture: EntityId,
+    targets: &HashMap<EntityId, (Option<EntityId>, EntityId)>,
+    mut edit: Edit,
+) -> Edit {
     for entry in super::setup::timelines(arena, picture) {
         let owner = entry.aside.unwrap_or(picture);
         let Some(sequence) = timeline(arena, owner) else {
@@ -627,7 +655,7 @@ pub(super) fn wrap_cels(
             let parent = super::track_folder(track);
             for (i, clip) in track.clips().iter().enumerate() {
                 if let Some(&(from, to)) = super::key_cel(clip).and_then(|id| targets.get(&id))
-                    && Some(from) == parent
+                    && (parent.is_none() || from == parent)
                 {
                     let out = output.get_or_insert_with(|| sequence.clone());
                     out.tracks[index].clips_mut()[i].source = to;
@@ -640,7 +668,7 @@ pub(super) fn wrap_cels(
             edit = edit.then(change);
         }
     }
-    Some(edit)
+    edit
 }
 
 /// The edit that names the cels of `folder` 1, 2, 3 in the order the

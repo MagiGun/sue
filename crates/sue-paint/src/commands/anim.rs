@@ -7,7 +7,7 @@
 //! entries are found by name here as well as through the registry.
 
 use sue_core::txn::{Relate, SetProperty};
-use sue_core::{Arena, EntityId};
+use sue_core::{Arena, EntityId, Time};
 use sue_model::Sequence;
 use sue_wm::{AppletContext, Call, Command, Facts, FilePick, Flags, ItemState, ShellRequest};
 
@@ -16,7 +16,7 @@ use crate::anim;
 use crate::panels::cels::Table;
 use crate::panels::timeline::Edit;
 use crate::panels::tool_property::world::CelAction;
-use crate::studio::SuePaint;
+use crate::studio::{Doc, SuePaint};
 use crate::three::world;
 
 /// Where an Animation command acts: the open picture, its timeline with
@@ -400,29 +400,68 @@ fn cel_duplicate(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) 
     }
 }
 
+/// A valid exposure row at the current frame. Read the live document for
+/// both menu queries and direct commands, without cloning the timeline.
+fn cel_slot<'a>(paint: &'a SuePaint, arena: &'a Arena) -> Option<(&'a Doc, &'a Sequence)> {
+    let doc = paint.doc()?;
+    let sequence = anim::timeline(arena, doc.picture)?;
+    (sequence.tracks.get(doc.track)?.kind == anim::CELS
+        && doc.frame < anim::length(arena, doc.picture))
+    .then_some((doc, sequence))
+}
+
+/// A folder cannot be placed in itself or any of its descendants.
+fn may_place(arena: &Arena, seq: &Sequence, track: usize, layer: EntityId) -> bool {
+    anim::track_folder(&seq.tracks[track]).is_none_or(|folder| {
+        folder != layer && !crate::doc::folders_around(arena, folder).contains(&layer)
+    })
+}
+
+fn cel_choice_state(paint: &SuePaint, facts: &Facts<'_>, call: Call<'_>) -> ItemState {
+    let arena = facts.arena;
+    let Some((doc, sequence)) = cel_slot(paint, arena) else {
+        return ItemState::off();
+    };
+    let (track, frame) = (doc.track, doc.frame);
+    if call.name == "anim.cel.show.blank" {
+        return super::when(paint.timing_editable(arena, track, frame..frame + 1));
+    }
+    let layer = match call.name {
+        "anim.cel.assign" | "anim.key.add" => doc.layer,
+        _ => call.arg.parse::<EntityId>().ok(),
+    };
+    let Some(layer) = layer else {
+        return ItemState::off();
+    };
+    let compatible = if call.name.starts_with("anim.cel.place.") {
+        may_place(arena, sequence, track, layer)
+    } else {
+        anim::may_show(arena, sequence, track, layer)
+    };
+    super::when(compatible && paint.cel_placement_editable(arena, track, frame, layer))
+}
+
 /// Assign Animation Cel and Add Keyframe: the current track shows the
 /// current layer from the current frame on.
 fn cel_assign(paint: &mut SuePaint, cx: &mut AppletContext<'_>, call: Call<'_>) {
-    let Some(here) = paint.here(&cx.world.arena) else {
-        return;
+    let arena = &cx.world.arena;
+    let (Some((doc, sequence)), Some(layer)) = (cel_slot(paint, arena), paint.layer()) else {
+        return cx.fail(tr!("make-timeline-pick-layer-first"));
     };
-    let (Some((sequence, length)), Some(layer)) =
-        (here.timeline, paint.doc().and_then(|doc| doc.layer))
-    else {
-        cx.fail(tr!("make-timeline-pick-layer-first"));
-        return;
-    };
-    if !anim::may_show(&cx.world.arena, &sequence, here.track, layer) {
-        cx.notify(tr!("only-cels-of-this-animation-folder"));
-        return;
+    if !anim::may_show(arena, sequence, doc.track, layer) {
+        return cx.notify(tr!("only-cels-of-this-animation-folder"));
     }
+    if !paint.cel_placement_editable(arena, doc.track, doc.frame, layer) {
+        return cx.fail(tr!("timeline-locked-rows"));
+    }
+    let picture = doc.picture;
     let sequence = anim::assign(
-        &sequence,
-        here.track,
-        here.frame,
+        sequence,
+        doc.track,
+        doc.frame,
         Some(layer),
-        here.picture,
-        length,
+        picture,
+        anim::length(arena, picture),
     );
     // The undo step reads as the menu item that made it.
     let label = if call.name == "anim.key.add" {
@@ -430,43 +469,50 @@ fn cel_assign(paint: &mut SuePaint, cx: &mut AppletContext<'_>, call: Call<'_>) 
     } else {
         tr!("assign-animation-cel")
     };
-    SuePaint::apply(cx, anim::set(here.picture, sequence, &label));
+    SuePaint::apply(cx, anim::set(picture, sequence, &label));
+}
+
+/// Deleting a key extends the preceding hold. A planned cel and an
+/// explicit blank both have a key even though neither exposes a layer.
+fn key_to_delete<'a>(
+    paint: &'a SuePaint,
+    arena: &'a Arena,
+) -> Option<(&'a Doc, &'a Sequence, bool)> {
+    let (doc, sequence) = cel_slot(paint, arena)?;
+    let at = Time::from_frames(i64::from(doc.frame), sequence.rate);
+    sequence.tracks[doc.track]
+        .clips()
+        .binary_search_by_key(&at, |clip| clip.start)
+        .ok()?;
+    let touched = doc.frame.saturating_sub(1)..doc.frame + 1;
+    Some((
+        doc,
+        sequence,
+        paint.timing_editable(arena, doc.track, touched),
+    ))
+}
+
+fn key_delete_state(paint: &SuePaint, facts: &Facts<'_>, _: Call<'_>) -> ItemState {
+    super::when(key_to_delete(paint, facts.arena).is_some_and(|(_, _, editable)| editable))
 }
 
 /// Remove a cel assignment. Without a key here the preceding hold simply
 /// continues. A held drawing has no key to remove at the playhead.
 fn key_delete(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
-    let Some(here) = paint.here(&cx.world.arena) else {
+    let Some((doc, sequence, editable)) = key_to_delete(paint, &cx.world.arena) else {
         return;
     };
-    let Some((sequence, length)) = here.timeline else {
-        return;
-    };
-    let Some(row) = sequence
-        .tracks
-        .get(here.track)
-        .filter(|row| row.kind == anim::CELS)
-    else {
-        return;
-    };
-    if !anim::editing::range::editable(&cx.world.arena, row) {
-        cx.fail(tr!("timeline-locked-rows"));
-        return;
+    if !editable {
+        return cx.fail(tr!("timeline-locked-rows"));
     }
-    let changed = anim::unassign(&sequence, here.track, here.frame, length);
-    if changed != sequence
-        && SuePaint::apply(
-            cx,
-            anim::set(here.picture, changed, &tr!("delete-cel-assignment")),
-        )
-    {
-        paint.timeline_action(
-            cx,
-            crate::panels::timeline::Action::Go {
-                track: here.track,
-                frame: here.frame,
-            },
-        );
+    let (picture, track, frame) = (doc.picture, doc.track, doc.frame);
+    let length = anim::length(&cx.world.arena, picture);
+    let changed = anim::unassign(sequence, track, frame, length);
+    if SuePaint::apply(
+        cx,
+        anim::set(picture, changed, &tr!("delete-cel-assignment")),
+    ) {
+        paint.timeline_action(cx, crate::panels::timeline::Action::Go { track, frame });
     }
 }
 
@@ -1176,8 +1222,86 @@ fn motion_presets(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>)
     paint.ask_motion(cx);
 }
 
+/// Match the editing operations' boundaries without building a tentative
+/// sequence per menu item. Layer clips have real ends. Exposure holds run
+/// to the next key, including a blank or a drawing planned by name.
+fn clip_state(paint: &SuePaint, facts: &Facts<'_>, call: Call<'_>) -> ItemState {
+    let arena = facts.arena;
+    let what = call.name.trim_start_matches("anim.clip.");
+    let Some(doc) = paint.doc() else {
+        return ItemState::off();
+    };
+    let Some(seq) = anim::timeline(arena, doc.picture) else {
+        return ItemState::off();
+    };
+    let length = anim::length(arena, doc.picture);
+    let frame = doc.frame;
+    if frame >= length || !paint.clip_editable(arena, what) {
+        return ItemState::off();
+    }
+    let row = &seq.tracks[doc.track];
+    let rate = seq.rate;
+    if what == "merge" {
+        let selection = paint.timeline_selection(arena, seq);
+        let (start, end) = (selection.start, selection.end);
+        if row.kind == anim::setup::LAYER {
+            return super::when(
+                row.clips()
+                    .iter()
+                    .filter(|clip| {
+                        anim::frame_index(clip.start, rate) < i64::from(end)
+                            && anim::frame_index(clip.end(), rate) > i64::from(start)
+                    })
+                    .nth(1)
+                    .is_some(),
+            );
+        }
+        let mut keys = anim::visible_keys(row, rate, start..end);
+        return super::when(
+            keys.next()
+                .is_some_and(|(first, _, _)| first <= start && keys.any(|(at, _, _)| at > first)),
+        );
+    }
+    if row.kind == anim::setup::LAYER {
+        let at = Time::from_frames(i64::from(frame), rate);
+        let clip = row
+            .clips()
+            .iter()
+            .find(|clip| clip.start <= at && at < clip.end());
+        return super::when(clip.is_some_and(|clip| match what {
+            "split" => {
+                anim::frame_index(clip.start, rate) < i64::from(frame)
+                    && i64::from(frame) < anim::frame_index(clip.end(), rate)
+            }
+            "first" => clip.start != at,
+            "last" => clip.end() != at + Time::from_frames(1, rate),
+            _ => false,
+        }));
+    }
+    let next = frame + 1;
+    let Some((start, cel, _)) = anim::visible_keys(row, rate, frame..next).last() else {
+        return ItemState::off();
+    };
+    super::when(match what {
+        "split" => start < frame,
+        "first" => start < frame && cel.is_some(),
+        "last" => {
+            cel.is_some()
+                && next < length
+                && !anim::visible_keys(row, rate, next..next + 1).any(|(at, _, _)| at == next)
+        }
+        _ => false,
+    })
+}
+
 /// Split Clip, Merge Clips, Set as First and Last Displayed Frame.
 fn clip(paint: &mut SuePaint, cx: &mut AppletContext<'_>, call: Call<'_>) {
+    if paint
+        .doc()
+        .is_some_and(|doc| doc.frame >= anim::length(&cx.world.arena, doc.picture))
+    {
+        return;
+    }
     let what = call.name.trim_start_matches("anim.clip.");
     paint.timeline_clip(cx, what);
 }
@@ -1266,7 +1390,7 @@ fn time_unit_state(paint: &SuePaint, _: &Facts<'_>, call: Call<'_>) -> ItemState
 /// Shows a cel (by its id) or a blank on the current track from the frame
 /// shown: the cel names of the timeline's right-click menu.
 fn cel_show(paint: &mut SuePaint, cx: &mut AppletContext<'_>, call: Call<'_>) {
-    let Some(doc) = paint.doc() else {
+    let Some((doc, sequence)) = cel_slot(paint, &cx.world.arena) else {
         return;
     };
     let (track, frame) = (doc.track, doc.frame);
@@ -1274,7 +1398,8 @@ fn cel_show(paint: &mut SuePaint, cx: &mut AppletContext<'_>, call: Call<'_>) {
         None
     } else {
         match call.arg.parse::<EntityId>() {
-            Ok(cel) => Some(cel),
+            Ok(cel) if anim::may_show(&cx.world.arena, sequence, track, cel) => Some(cel),
+            Ok(_) => return cx.notify(tr!("only-cels-of-this-animation-folder")),
             Err(_) => return,
         }
     };
@@ -1288,11 +1413,16 @@ fn cel_show(paint: &mut SuePaint, cx: &mut AppletContext<'_>, call: Call<'_>) {
 /// current track from the current frame on, going into the track's
 /// animation folder first when it is not one of its cels.
 fn cel_place(paint: &mut SuePaint, cx: &mut AppletContext<'_>, call: Call<'_>) {
-    let (Some(doc), Ok(layer)) = (paint.doc(), call.arg.parse::<EntityId>()) else {
+    let (Some((doc, sequence)), Ok(layer)) = (
+        cel_slot(paint, &cx.world.arena),
+        call.arg.parse::<EntityId>(),
+    ) else {
         return;
     };
     let (track, frame) = (doc.track, doc.frame);
-    paint.place_layer_on_cel(cx, track, frame, layer);
+    if may_place(&cx.world.arena, sequence, track, layer) {
+        paint.place_layer_on_cel(cx, track, frame, layer);
+    }
 }
 
 /// Keys the current layer at the frame shown.
@@ -1586,9 +1716,10 @@ pub(super) const COMMANDS: &[Command<SuePaint>] = &[
         "assign-animation-cel",
         "cel-specify",
         cel_assign,
-    ),
-    c("anim.key.add", "add-keyframe", "cel-specify", cel_assign),
-    c("anim.key.delete", "delete-keyframe", "minus", key_delete),
+    )
+    .state(cel_choice_state),
+    c("anim.key.add", "add-keyframe", "cel-specify", cel_assign).state(cel_choice_state),
+    c("anim.key.delete", "delete-keyframe", "minus", key_delete).state(key_delete_state),
     c(
         "anim.frame.insert",
         "insert-frame",
@@ -1839,10 +1970,10 @@ pub(super) const COMMANDS: &[Command<SuePaint>] = &[
         .state(on_timeline)
         .with(Flags::PALETTE),
     c("anim.clip.split", "split-clip", "cut", clip)
-        .state(on_timeline)
+        .state(clip_state)
         .with(Flags::PALETTE),
     c("anim.clip.merge", "merge-clips", "layer-merge-down", clip)
-        .state(on_timeline)
+        .state(clip_state)
         .with(Flags::PALETTE),
     c(
         "anim.clip.first",
@@ -1850,7 +1981,7 @@ pub(super) const COMMANDS: &[Command<SuePaint>] = &[
         "frame-first",
         clip,
     )
-    .state(on_timeline)
+    .state(clip_state)
     .with(Flags::PALETTE),
     c(
         "anim.clip.last",
@@ -1858,7 +1989,7 @@ pub(super) const COMMANDS: &[Command<SuePaint>] = &[
         "frame-last",
         clip,
     )
-    .state(on_timeline)
+    .state(clip_state)
     .with(Flags::PALETTE),
     c("anim.label", "timeline-label-ellipsis", "tag", label)
         .state(on_timeline)
@@ -1995,11 +2126,11 @@ pub(super) const COMMANDS: &[Command<SuePaint>] = &[
     .state(time_unit_state)
     .with(Flags::PALETTE),
     c("anim.cel.show.", "show-cel", "cel", cel_show)
-        .state(on_timeline)
+        .state(cel_choice_state)
         .with(Flags::FAMILY)
         .with(Flags::PALETTE),
     c("anim.cel.place.", "place-layer-here", "cel", cel_place)
-        .state(on_timeline)
+        .state(cel_choice_state)
         .with(Flags::FAMILY)
         .with(Flags::PALETTE),
     c("anim.key.layer", "add-layer-keyframe", "plus", key_layer)
@@ -2395,6 +2526,9 @@ fn timeline_step(paint: &mut SuePaint, cx: &mut AppletContext<'_>, call: Call<'_
 fn timeline_step_state(paint: &SuePaint, facts: &Facts<'_>, call: Call<'_>) -> ItemState {
     super::when(timeline_beside(paint, facts.arena, call.name).is_some())
 }
+
+#[cfg(test)]
+mod lock_tests;
 
 #[cfg(test)]
 mod tests {

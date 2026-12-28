@@ -8,7 +8,7 @@ use sue_wm::icons::Icon;
 use sue_wm::ui::{self, Density, Space, TextRole};
 use sue_wm::{AppletContext, Facts, Theme};
 
-use super::{RowEvents, SuePaint};
+use super::{FOLD_COMMANDS, RowEvents, SuePaint, folded_parent, mark_active_folder};
 use crate::doc;
 use crate::panels::child;
 
@@ -165,10 +165,32 @@ impl SuePaint {
         let height = line + theme.space(Space::P8);
         let mut events = RowEvents::default();
         let selected = current.map(|info| info.id);
+        let parent = selected
+            .filter(|_| query.is_empty())
+            .and_then(|id| folded_parent(&cx.world.arena, id));
+        let reveal = self
+            .layer_palette
+            .reveal
+            .and_then(|id| shown.iter().position(|(info, _)| info.id == id));
         ui::ScrollView::vertical(("touch-layer-rows", picture, query.as_str()))
             .on(theme.panel)
             .min_scrolled_height(0.0)
             .show_rows(&mut inner, theme, height, shown.len(), |ui, rows| {
+                // An offscreen row has no widget yet. Locate it relative
+                // to the first row drawn, including the gap between rows.
+                if let Some(index) = reveal {
+                    let step = height + ui.spacing().item_spacing.y;
+                    let y = ui.cursor().top() + (index as f32 - rows.start as f32) * step;
+                    ui.scroll_to_rect_animation(
+                        Rect::from_min_size(
+                            pos2(ui.cursor().left(), y),
+                            vec2(ui.available_width(), height),
+                        ),
+                        Some(egui::Align::Center),
+                        egui::style::ScrollAnimation::none(),
+                    );
+                    self.layer_palette.reveal = None;
+                }
                 for index in rows {
                     let (info, depth) = shown[index];
                     let (_, rect) = ui.allocate_space(vec2(ui.available_width(), height));
@@ -213,7 +235,11 @@ impl SuePaint {
                             } else {
                                 Icon::ChevronRight
                             },
-                            tr!("phone-fold", name = info.name.as_str()),
+                            if parent == Some(info.id) {
+                                tr!("open-active-layer-folder", name = info.name.as_str())
+                            } else {
+                                tr!("phone-fold", name = info.name.as_str())
+                            },
                             false,
                         )
                     } else if mask {
@@ -286,6 +312,9 @@ impl SuePaint {
                     );
                     if ui.is_rect_visible(thumb) {
                         self.layer_thumbnail(ui, thumb, info.id, info.revision, cx, theme);
+                        if parent == Some(info.id) {
+                            mark_active_folder(ui.painter(), thumb, theme);
+                        }
                     }
                     let text =
                         Rect::from_min_max(pos2(thumb.right() + gap, rect.top()), content.max);
@@ -338,19 +367,21 @@ impl SuePaint {
         self.row_events(events, &stack, cx);
     }
 
+    /// Return to the list after an action that reveals a row there.
     pub(crate) fn touch_layer_actions(
         &mut self,
         ui: &mut Ui,
         body: Rect,
         cx: &mut AppletContext<'_>,
         theme: &Theme,
-    ) {
+    ) -> bool {
         let mut inner = child(ui, body, "touch-layer-actions");
         let mut command = None;
         let current = self.layer_info(&cx.world.arena);
         let facts = Facts::of(cx);
         let registry = crate::commands::registry();
         let groups: &[&[&str]] = &[
+            &FOLD_COMMANDS,
             &[
                 "layer.order.up",
                 "layer.order.down",
@@ -440,7 +471,14 @@ impl SuePaint {
             });
         if let Some(key) = command {
             self.palette_command(key, cx);
+            if FOLD_COMMANDS.contains(&key)
+                && let Some(picture) = self.picture()
+            {
+                ui.data_mut(|data| data.remove::<String>(filter_id(picture)));
+                return true;
+            }
         }
+        false
     }
 }
 

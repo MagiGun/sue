@@ -262,14 +262,12 @@ impl SuePaint {
     ) {
         let arena = &cx.world.arena;
         let zoom = self.doc().map_or(1.0, |doc| doc.view.zoom);
-        let hits: Vec<EntityId> = if from.distance(to) * zoom <= CLICK {
-            self.layer_painted_at(arena, from, sub.exclude)
-                .into_iter()
-                .collect()
-        } else {
-            let corner = |p: Pos2| [p.x.floor() as i64, p.y.floor() as i64];
-            self.layers_painted_in(arena, [corner(from), corner(to)], sub.exclude)
-        };
+        if from.distance(to) * zoom <= CLICK {
+            self.pick_layer_at(arena, from, sub, op);
+            return;
+        }
+        let corner = |p: Pos2| [p.x.floor() as i64, p.y.floor() as i64];
+        let hits = self.layers_painted_in(arena, [corner(from), corner(to)], sub.exclude);
         self.pick_layers(arena, &hits, op);
     }
 

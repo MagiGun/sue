@@ -17,6 +17,7 @@ use crate::studio::{KEYS_SECTION, SuePaint};
 
 mod anim;
 mod assets;
+mod assigned;
 mod canvas;
 mod color;
 pub(crate) mod edit;
@@ -62,6 +63,7 @@ pub fn registry() -> &'static CommandRegistry<SuePaint> {
         registry.add(edit::COMMANDS);
         registry.add(story::COMMANDS);
         registry.add(anim::COMMANDS);
+        registry.add(assigned::COMMANDS);
         registry.add(layer::COMMANDS);
         registry.add(select::COMMANDS);
         registry.add(view::COMMANDS);
@@ -160,7 +162,11 @@ impl SuePaint {
         {
             self.auto.dialog_step = Some(action.steps.len() - 1);
         }
-        self.track_new_layers(cx, recorded);
+        // Folding only changes the layer list. Don't add tracks for
+        // previously untracked artwork while navigating the palette.
+        if !matches!(command, "layer.collapse_all" | "layer.reveal_active") {
+            self.track_new_layers(cx, recorded);
+        }
         // A newly added empty layer or a renamed folder may change no
         // pixels. The next Save still needs to keep that layer structure.
         if command.starts_with("layer.")

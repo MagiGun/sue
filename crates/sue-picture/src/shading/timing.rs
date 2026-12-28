@@ -135,25 +135,3 @@ pub(crate) fn check_bake(
     }
     Ok(())
 }
-
-/// Drop only the standalone tracks of layers actually removed by this bake.
-pub(crate) fn remove_tracks(
-    arena: &Arena,
-    page: EntityId,
-    gone: &[EntityId],
-    mut edit: doc::Edit,
-) -> doc::Edit {
-    for owner in owners(arena, page) {
-        let Some(seq) = anim::timeline(arena, owner) else {
-            continue;
-        };
-        let removed =
-            |t: &sue_model::Track| setup::track_layer(t).is_some_and(|id| gone.contains(&id));
-        if seq.tracks.iter().any(removed) {
-            let mut copy = seq.clone();
-            copy.tracks.retain(|track| !removed(track));
-            edit = edit.then(SetExtension::set(owner, copy));
-        }
-    }
-    edit
-}

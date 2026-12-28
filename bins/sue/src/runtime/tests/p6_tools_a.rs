@@ -547,6 +547,21 @@ fn fg_00_22_57_select_layer_by_drag_and_exclude_draft() {
         vec![draft],
         "the draft's paint is on top"
     );
+    // Pick through an overlap without ever lowering or hiding the
+    // upper layer. Repeating wraps back to the top.
+    choose(&mut paint, "Click", "Cycle below");
+    click(&mut paint, at);
+    assert_eq!(current(&mut paint), vec![lower]);
+    click(&mut paint, at);
+    assert_eq!(current(&mut paint), vec![draft]);
+    choose(&mut paint, "Click", "All at point");
+    click(&mut paint, at);
+    let all = current(&mut paint);
+    assert_eq!(all.len(), 2);
+    assert!(all.contains(&lower) && all.contains(&draft));
+    choose(&mut paint, "Click", "Top layer");
+    click(&mut paint, at);
+    assert_eq!(current(&mut paint), vec![draft]);
     click_named(&mut paint, "Leave out draft layers");
     paint.command("layer.select_above");
     paint.settle(2);

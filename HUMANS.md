@@ -2691,3 +2691,11 @@ Layer > Project Colors > Animate Project Colors lets you key a swatch on the cur
 Select an image or folder on the timeline and open Animation > Timeline Effects. Add an effect, set a value and move to another frame. A value change keys that stage. Change the order to choose whether a highlight glows before or after a blur. Compare shows the layer with the stack bypassed. Switch a stage off to retain its keys. Remove deletes the stage. On narrow screens use Edit stack for order and Settings for values. The stack is shared by the layer's whole animation. A Through folder with active effects is composited together first.
 
 To make a copy of the current composite, use Merge Visible to New Layer. Rasterizing one drawing samples its local colors and effects and replaces that drawing at every exposure. Work on a copy if you need a different version on a single frame. Never flatten the only copy of an animated project.
+
+### Select overlapping artwork and protect exposed drawings
+
+For a lock of hair crossing a collar, choose Operation > Select layer. Click normally to select the top painted layer. Change Click to Cycle below, then tap at the overlap to select the next layer underneath. After the back layer a tap starts again at the front. Choose All at point to select the whole stack under your tip. Exclude paper, draft, text or locked layers when needed. Dragging a box still finds the layers touching that area.
+
+Choose Layer > Change Selected Layer > Reveal Active Layer to open the folders containing the active drawing. Collapse All Folders closes the list without hiding paint. A folded group can contain the active layer. On touch layouts open the layer list and use its Actions menu.
+
+In Animation > Edit Track, Select Previous Assigned Drawing and Select Next Assigned Drawing move between exposures instead of visiting every frame in a hold. Check which drawings you want to edit before recording an Auto Action. An assignment, layer or track may be locked in a different timeline. Unlock the intended drawing before replacing it. To keep the original cels while making a snapshot, merge the visible result to a new layer.

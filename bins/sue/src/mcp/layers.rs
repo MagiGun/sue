@@ -7,6 +7,7 @@ use sue_model::{BlendMode, class, picture};
 use sue_paint::{anim, camera, doc, manga, three, vector};
 use sue_wm::ArenaEdit;
 
+mod at;
 mod placement;
 #[cfg(test)]
 mod tests;
@@ -19,18 +20,28 @@ pub(super) fn layer_tool() -> Tool {
         "sue_layer",
         concat!(
             "List Paint layers bottom first, inspect or select by layer UUID, or update several properties in one undo step. ",
+            "Use at with point [x,y] to find paint top first, including covered layers. Uses the Select Layer hit test with masks, clipping, frame visibility and no onion skins. ",
+            "Defaults match sue_inspect canvas. A rendered world or filtered folder may be one hit. Ancestors are nearest first. Cel first_frame and last_frame are inclusive. ",
             "Select also works on hidden layers. Only select changes the active layer. ",
             "The folder action creates an empty folder, optionally inside another folder. ",
             "Move a layer or a whole folder to the top of a folder or root, or immediately above a sibling. ",
             "Move a complete unlocked animation folder into a 2D camera or an ordinary folder. Use timeline tools for individual cels. List and inspect return the available blend names. ",
+            "Folders report expanded. For the unfiltered Layers panel, row_hidden means a parent folder is closed. collapsed_ancestor is the nearest such folder UUID or null. ",
             "effective_visible includes ancestor visibility and base opacity. timeline_hidden reports frame exclusions."
         ),
         json!({
-            "action":{"enum":["list","inspect","select","update","folder","move"]},
-            "offset":{"type":"integer","minimum":0,"description":"For list, use next_offset from the previous page."},
+            "action":{"enum":["list","inspect","at","select","update","folder","move"]},
+            "offset":{"type":"integer","minimum":0,"description":"For list and at, use next_offset from the previous page."},
+            "point":{"type":"array","minItems":2,"maxItems":2,"items":{"type":"integer","minimum":0},
+                "description":"For at, whole picture pixels [x,y] from top left, right and down, before output cropping."},
+            "frame":{"type":"integer","minimum":0,"maximum":99999,"description":"For at, zero-based frame. Defaults to the playhead, or zero on a still."},
+            "camera":{"type":"boolean","description":"For at, render 2D cameras (default true). False uses editing coordinates."},
+            "paper":{"type":"boolean","description":"For at, include paper (default true)."},
+            "drafts":{"type":"boolean","description":"For at, include draft layers (default false)."},
             "layer":{"type":"string","format":"uuid","description":"Layer id from list. Required for inspect, select, update and move."},
             "name":{"type":"string","minLength":1,"maxLength":128,"description":"Name for update or folder."},
             "visible":{"type":"boolean"},
+            "expanded":{"type":"boolean","description":"For update on a folder, show or hide its rows in the Layers panel. Does not change the drawing."},
             "opacity":{"type":"number","minimum":0,"maximum":1,"description":"Base layer opacity, before timeline overrides."},
             "blend":{"type":"string","enum":BlendMode::FOLDER.map(BlendMode::name),"description":"The through mode is for folders only."},
             "clip":{"type":"boolean","description":"Clip to the nearest unclipped layer below in this folder."},
@@ -47,6 +58,7 @@ fn validate(a: &Json) -> Result<&str, String> {
     let action = a["action"].as_str().ok_or("Supply a layer action.")?;
     let fields: &[&str] = match action {
         "list" => &["offset"],
+        "at" => &["point", "frame", "offset", "camera", "paper", "drafts"],
         "inspect" | "select" => &["layer"],
         "folder" => &["name", "folder"],
         "move" => &["layer", "folder", "above"],
@@ -54,6 +66,7 @@ fn validate(a: &Json) -> Result<&str, String> {
             "layer",
             "name",
             "visible",
+            "expanded",
             "opacity",
             "blend",
             "clip",
@@ -185,14 +198,24 @@ impl<'a> Stack<'a> {
     fn update(&self, id: EntityId, a: &Json) -> Result<doc::Edit, String> {
         self.editable(id)?;
         let row = &self.rows[self.index(id)?];
+        let folder = doc::is_folder(self.arena, id);
         let mut edit = doc::Edit::new(sue_lang::tr!("paint", "layer-settings"));
+        if let Some(value) = a.get("expanded") {
+            if !folder {
+                return Err("Only layer folders can be expanded or collapsed.".into());
+            }
+            let expanded = value.as_bool().ok_or("Use true or false for expanded.")?;
+            if expanded != doc::is_open(self.arena, id) {
+                edit = edit.then(doc::set(id, doc::OPEN, expanded));
+            }
+        }
         if let Some(name) = a["name"].as_str().map(str::trim)
             && name != row.name
         {
             edit = edit.then(Rename::new(id, name));
         }
         if let Some(blend) = a["blend"].as_str() {
-            let modes = modes(doc::is_folder(self.arena, id));
+            let modes = modes(folder);
             if !modes.contains(&blend) {
                 return Err("Choose a blend mode from inspect for this layer.".into());
             }
@@ -271,6 +294,8 @@ impl Stack<'_> {
         let entity = arena.get_by_id(id).map_err(err)?;
         let path = self.chain(id)?;
         let parent = path.get(1).copied();
+        // A closed folder hides its descendants, never its own row or ink.
+        let collapsed = path.iter().skip(1).find(|&&p| !doc::is_open(arena, p));
         let visible = path.iter().all(|&layer| {
             arena.get_by_id(layer).is_ok_and(|e| {
                 let style = picture::LayerStyle::of(e);
@@ -281,12 +306,16 @@ impl Stack<'_> {
             "id":id.to_string(), "name":row.name, "index":index,
             "kind":kind(arena, id, entity.class(), row.kind), "class":entity.class(),
             "active":active == Some(id), "folder":parent.map(|p|p.to_string()),
+            "row_hidden":collapsed.is_some(), "collapsed_ancestor":collapsed.map(ToString::to_string),
             "depth":path.len()-1, "visible":row.style.visible, "effective_visible":visible,
             "locked":row.locked, "effective_locked":self.locked(&path)?, "alpha_locked":row.alpha_locked,
             "opacity":row.style.opacity, "blend":row.style.blend.name(), "clip":row.style.clip,
             "offset":row.style.offset, "draft":row.style.draft, "reference":doc::is_reference(arena, id),
             "keyframes":anim::motion::keyframes_on(entity)
         });
+        if entity.class() == class::FOLDER {
+            item["expanded"] = doc::is_open(arena, id).into();
+        }
         if let Some(view) = view {
             item["timeline_hidden"] = path.iter().any(|layer| view.hidden.contains(layer)).into();
             if let Some(value) = view.opacity_of(id) {
@@ -366,6 +395,7 @@ impl Session {
         let arena = &self.runtime.engine.world.arena;
         let stack = Stack::read(arena, picture);
         let (id, edit) = match action {
+            "at" => return self.layers_at(&stack, a),
             "list" => {
                 let offset = a["offset"].as_u64().unwrap_or(0);
                 return self.layer_report(

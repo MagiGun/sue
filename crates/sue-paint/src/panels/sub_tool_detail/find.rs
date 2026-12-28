@@ -300,7 +300,7 @@ impl SuePaint {
 
     /// Open the result in its own place, including a rolled window or
     /// a side the person collapsed for more drawing room.
-    fn show_search_result(&mut self, palette: Palette) {
+    pub(crate) fn show_search_result(&mut self, palette: Palette) {
         self.show_palette(palette);
         if self.touch.handheld {
             return;

@@ -7,6 +7,47 @@ pub(super) const MAX_SAMPLES: usize = 64;
 pub(super) const MAX_GRID: u32 = 96;
 const MAX_PIXELS: u64 = 16_777_216;
 
+#[cfg(test)]
+mod sparse;
+
+/// A single point can require a full projection or a full effect pass.
+/// Both layer picking and sparse canvas inspection use the same limits.
+pub(in super::super) fn surface_budget(
+    arena: &Arena,
+    picture: EntityId,
+    [w, h]: [u32; 2],
+    view: Option<&composite::FrameView>,
+) -> Result<(), String> {
+    let pixels = u64::from(w) * u64::from(h);
+    let effects = view.map_or(0, |v| v.fx.len() as u64);
+    if w.max(h) > doc::MAX_SIDE || (effects != 0 && pixels > MAX_PIXELS) {
+        return Err("The picture exceeds the local effect or canvas size limit.".into());
+    }
+    let mut total = pixels.saturating_mul(effects);
+    for id in picture::layers(arena, picture) {
+        let Ok(layer) = arena.get_by_id(id) else {
+            continue;
+        };
+        if layer.class() == three::CLASS
+            && picture::LayerStyle::of(layer).visible
+            && !view.is_some_and(|v| v.hidden.contains(&id))
+            && (three::world::is_camera(layer)
+                || view.is_some_and(|v| v.view_3d(id).is_some() || v.figure(id).is_some()))
+            && let Some(tile) = doc::raster(arena, id)
+        {
+            let area = u64::from(tile.width()) * u64::from(tile.height());
+            if area > MAX_PIXELS {
+                return Err("A live camera exceeds the local pixel limit.".into());
+            }
+            total = total.saturating_add(area);
+        }
+    }
+    if total > 2 * MAX_PIXELS {
+        return Err("This frame exceeds the combined camera and effect pixel limit.".into());
+    }
+    Ok(())
+}
+
 impl Session {
     pub(super) fn inspect(&mut self, args: &Json) -> Answer {
         let source = args["source"].as_str().unwrap_or("canvas");
@@ -48,8 +89,16 @@ impl Session {
             drafts: false,
         };
         let view = anim::frame_view(arena, pic, frame, None, Some(true));
-        let pixels = composite::render_view(arena, pic, probe.crop, options, view.as_ref());
-        let mut result = probe.rgba(&pixels, probe.crop);
+        let mut result = if probe.samples_only {
+            surface_budget(arena, pic, size, view.as_ref())?;
+            let colors = composite::sample_view(arena, pic, &probe.samples, options, view.as_ref())
+                .filter(|values| values.len() == probe.samples.len())
+                .ok_or("Could not sample every requested picture pixel.")?;
+            probe.sample_report(colors)
+        } else {
+            let pixels = composite::render_view(arena, pic, probe.crop, options, view.as_ref());
+            probe.rgba(&pixels, probe.crop)
+        };
         result["picture"] = pic.to_string().into();
         result["frame"] = frame.into();
         result["paper"] = options.paper.into();
@@ -99,6 +148,7 @@ struct Probe {
     size: [u32; 2],
     crop: [u32; 4],
     samples: Vec<[u32; 2]>,
+    samples_only: bool,
     grid: Option<u32>,
 }
 
@@ -143,6 +193,12 @@ impl Probe {
                 samples.push([x, y]);
             }
         }
+        let samples_only = args.get("samples_only").map_or(Ok(false), |flag| {
+            flag.as_bool().ok_or("Use true or false for samples_only.")
+        })?;
+        if samples_only && (samples.is_empty() || args.get("grid").is_some()) {
+            return Err("For samples_only supply at least one sample and omit grid.".into());
+        }
         let grid = args
             .get("grid")
             .map(|v| {
@@ -156,6 +212,7 @@ impl Probe {
             size: [w, h],
             crop,
             samples,
+            samples_only,
             grid,
         })
     }
@@ -182,10 +239,32 @@ impl Probe {
         self.measure(rect, |i| pixels[i])
     }
 
+    fn sample_report(&self, colors: impl IntoIterator<Item = [u8; 4]>) -> Json {
+        let samples = self
+            .samples
+            .iter()
+            .zip(colors)
+            .map(|(&[x, y], rgba)| json!({"x":x,"y":y,"rgba":rgba}))
+            .collect::<Vec<_>>();
+        let mut report = json!({
+            "size":self.size,"crop":self.crop,
+            "coordinates":"Absolute source pixels from top left (0,0), x right and y down. Layer coordinates are local. Rectangles [x0,y0,x1,y1] exclude right and bottom."
+        });
+        report["samples"] = Json::Array(samples);
+        if self.samples_only {
+            report["samples_only"] = true.into();
+        }
+        report
+    }
+
     fn measure(&self, [left, top, right, _]: [u32; 4], read: impl Fn(usize) -> [u8; 4]) -> Json {
         let pixel = |x: u32, y: u32| {
             read((y - top) as usize * (right - left) as usize + (x - left) as usize)
         };
+        let mut report = self.sample_report(self.samples.iter().map(|&[x, y]| pixel(x, y)));
+        if self.samples_only {
+            return report;
+        }
         let [x0, y0, x1, y1] = self.crop;
         let (w, h) = (x1 - x0, y1 - y0);
         let pixels = w * h;
@@ -232,22 +311,15 @@ impl Probe {
                 left_opaque = a == 255;
             }
         }
-        let samples: Vec<_> = self
-            .samples
-            .iter()
-            .map(|&[x, y]| json!({"x":x,"y":y,"rgba":pixel(x, y)}))
-            .collect();
-        let mut report = json!({
-            "size":self.size,"crop":self.crop,
-            "coordinates":"Absolute source pixels from top left (0,0), x right and y down. Layer coordinates are local. Rectangles [x0,y0,x1,y1] exclude right and bottom.",
-            "samples":samples,"pixels":pixels,"nontransparent":nontransparent,"opaque":opaque,
-            "coverage":f64::from(nontransparent) / f64::from(pixels),
-            "mean_alpha":alpha_sum as f64 / (255. * f64::from(pixels)),
-            "content_bounds":(nontransparent > 0).then_some(bounds),
-            "pinholes":{"count":pinholes,"examples":examples,"rule":"Clear pixels with four opaque neighbors (up, down, left, right) inside the crop."},
-            "palette":top_colors(&palette),
-            "palette_method":"Top nontransparent pixel counts grouped by the high 4 bits of each RGB channel. Colors are bin averages."
-        });
+        report["pixels"] = pixels.into();
+        report["nontransparent"] = nontransparent.into();
+        report["opaque"] = opaque.into();
+        report["coverage"] = (f64::from(nontransparent) / f64::from(pixels)).into();
+        report["mean_alpha"] = (alpha_sum as f64 / (255. * f64::from(pixels))).into();
+        report["content_bounds"] = json!((nontransparent > 0).then_some(bounds));
+        report["pinholes"] = json!({"count":pinholes,"examples":examples,"rule":"Clear pixels with four opaque neighbors (up, down, left, right) inside the crop."});
+        report["palette"] = Json::Array(top_colors(&palette));
+        report["palette_method"] = "Top nontransparent pixel counts grouped by the high 4 bits of each RGB channel. Colors are bin averages.".into();
         if let Some(grid) = grid {
             report["grid"] = grid.report();
         }
@@ -413,20 +485,23 @@ mod tests {
 
     #[test]
     fn gray_and_float_rasters_match_preview_bytes_without_copying_or_writing() {
-        let probe = Probe::read(&json!({"crop":[1,0,2,1],"samples":[[1,0]]}), [2, 1]).unwrap();
         let gray = RasterTile2D::from_bytes(2, 1, PixelFormat::Gray8, vec![3, 48]).unwrap();
         let float =
             RasterTile2D::from_f32(2, 1, vec![0., 0., 0., 0., -0.1, 0.5, 1.4, 0.25]).unwrap();
         let revisions = float.tile_revisions().to_vec();
         let copies = sue_core::shared_copies();
-        assert_eq!(
-            probe.raster(&gray)["samples"][0]["rgba"],
-            json!([48, 48, 48, 255])
-        );
-        assert_eq!(
-            probe.raster(&float)["samples"][0]["rgba"],
-            json!([0, 128, 255, 64])
-        );
+        for samples_only in [false, true] {
+            let args = json!({"crop":[1,0,2,1],"samples":[[1,0]],"samples_only":samples_only});
+            let probe = Probe::read(&args, [2, 1]).unwrap();
+            assert_eq!(
+                probe.raster(&gray)["samples"][0]["rgba"],
+                json!([48, 48, 48, 255])
+            );
+            assert_eq!(
+                probe.raster(&float)["samples"][0]["rgba"],
+                json!([0, 128, 255, 64])
+            );
+        }
         assert_eq!(sue_core::shared_copies(), copies);
         assert_eq!(float.tile_revisions(), revisions);
     }

@@ -347,7 +347,7 @@ impl Session {
                 && !matches!(args["action"].as_str(), Some("list" | "inspect")))
             || (name == "sue_cel" && !matches!(args["action"].as_str(), Some("list" | "inspect")))
             || (name == "sue_layer"
-                && !matches!(args["action"].as_str(), Some("list" | "inspect")))
+                && !matches!(args["action"].as_str(), Some("list" | "inspect" | "at")))
             || (name == "sue_world" && !matches!(args["action"].as_str(), Some("list" | "rig")))
             || (name == "sue_ink" && args["action"] != "list")
             || (name == "sue_file"

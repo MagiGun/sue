@@ -719,6 +719,8 @@ pub fn menus() -> Vec<Menu> {
                         SEP,
                         item("anim.cel.prev"),
                         item("anim.cel.next"),
+                        item("anim.cel.prev_drawing"),
+                        item("anim.cel.next_drawing"),
                         SEP,
                         item("anim.key.add"),
                         item("anim.key.delete"),
@@ -1005,6 +1007,9 @@ pub fn menus() -> Vec<Menu> {
                         item("layer.select_below"),
                         item("layer.select_all"),
                         item("layer.select_none"),
+                        SEP,
+                        item("layer.reveal_active"),
+                        item("layer.collapse_all"),
                     ],
                 ),
                 sub(
@@ -1505,6 +1510,8 @@ mod tests {
             "anim.goto",
             "anim.cel.prev",
             "anim.cel.next",
+            "anim.cel.prev_drawing",
+            "anim.cel.next_drawing",
             "anim.cel.rename_timeline",
             "anim.cel.rename_layer",
         ] {

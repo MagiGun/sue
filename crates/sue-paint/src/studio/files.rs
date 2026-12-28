@@ -700,6 +700,11 @@ impl SuePaint {
             self.last_dir = Some(dir.to_path_buf());
         }
         if self.picture().is_some() && has_extension(path, &crate::model3d::EXTENSIONS) {
+            if !matches!(at, Some(Landing::World(..)))
+                && !self.layer_import_editable(&cx.world.arena, 1)
+            {
+                return cx.fail(tr!("timeline-import-locked"));
+            }
             self.import_3d_at(cx, path, at);
             return;
         }
@@ -746,6 +751,15 @@ impl SuePaint {
         as_layer: bool,
         at: Option<Landing>,
     ) -> Result<(), String> {
+        if as_layer
+            && !matches!(at, Some(Landing::World(..)))
+            // Layered Photoshop import lands beside the current layer.
+            // Check its actual destination and layer count in open_layers.
+            && (at.is_some() || !bytes.starts_with(b"8BPS"))
+            && !self.layer_import_editable(&cx.world.arena, 1)
+        {
+            return Err(tr!("timeline-import-locked"));
+        }
         let name = path.file_stem().map_or_else(
             || tr!("picture"),
             |stem| stem.to_string_lossy().into_owned(),
@@ -975,6 +989,9 @@ impl SuePaint {
         let failed = |error: String| tr!("cannot-open", file = file, error = crate::why(&error));
         if let Some(picture) = self.picture().filter(|_| as_layer) {
             let doc = crate::clip_io::read_for_editing(bytes).map_err(failed)?;
+            if !self.layer_import_editable(&cx.world.arena, doc.root.children.len()) {
+                return Err(tr!("timeline-import-locked"));
+            }
             let current = self.doc().and_then(|doc| doc.layer);
             let (edit, report) =
                 crate::clip_io::into_picture(&cx.world.arena, picture, current, &doc, &label)
@@ -1037,6 +1054,10 @@ impl SuePaint {
         let psd = source.document;
         if let Some(picture) = self.picture().filter(|_| as_layer) {
             let below = self.doc().and_then(|doc| doc.layer);
+            let parent = below.and_then(|layer| doc::folder_of(&cx.world.arena, layer));
+            if !self.landing_editable(&cx.world.arena, parent, super::import_many::psd_cels(psd)) {
+                return Err(tr!("timeline-import-locked"));
+            }
             let edit = crate::psd_io::import(&cx.world.arena, picture, below, psd)?;
             if Self::apply(cx, edit) {
                 self.files.review.photoshop(picture, file, &source);
@@ -1077,6 +1098,14 @@ impl SuePaint {
         let Some(picture) = self.picture() else {
             return;
         };
+        let editable = if purpose == "import-movie" {
+            self.sequence_import_editable(&cx.world.arena)
+        } else {
+            self.layer_import_editable(&cx.world.arena, 1)
+        };
+        if !editable {
+            return cx.fail(tr!("timeline-import-locked"));
+        }
         if let Some(dir) = path.parent() {
             self.last_dir = Some(dir.to_path_buf());
         }

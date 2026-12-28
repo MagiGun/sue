@@ -63,8 +63,8 @@ impl SuePaint {
         let rect = [
             clamp(left, width),
             clamp(top, height),
-            clamp(right + 1, width),
-            clamp(bottom + 1, height),
+            clamp(right.saturating_add(1), width),
+            clamp(bottom.saturating_add(1), height),
         ];
         let mut view = self.frame_view(arena);
         // Onion skins are seen, not picked.
@@ -96,15 +96,37 @@ impl SuePaint {
             .collect()
     }
 
-    /// Makes the topmost shown layer with paint under picture point `p`
-    /// the current layer (Ctrl, Shift and click; Select layer), less what
-    /// `exclude` leaves out.
-    pub(super) fn pick_layer_at(&mut self, arena: &sue_core::Arena, p: Pos2, exclude: Exclude) {
-        let hits: Vec<EntityId> = self
-            .layer_painted_at(arena, p, exclude)
-            .into_iter()
-            .collect();
-        self.pick_layers(arena, &hits, Op::Replace);
+    /// Use the Select layer settings for both taps and the Ctrl+Shift
+    /// shortcut. Keep every hit in front-to-back order until a mode
+    /// chooses the layer or group to activate.
+    pub(super) fn pick_layer_at(
+        &mut self,
+        arena: &sue_core::Arena,
+        p: Pos2,
+        sub: &crate::tools::SubTool,
+        op: Op,
+    ) {
+        let p = [p.x.floor() as i64, p.y.floor() as i64];
+        let mut hits = self.layers_painted_in(arena, [p, p], sub.exclude);
+        // A single plain tap can reach the covered artwork in a finished
+        // drawing without changing any layer's visibility. Multi-select
+        // modifiers keep their normal topmost behavior when cycling.
+        if sub.click == crate::tools::PICK_CYCLE
+            && op == Op::Replace
+            && let Some(index) = self
+                .layer()
+                .and_then(|current| hits.iter().position(|&id| id == current))
+        {
+            let next = (index + 1) % hits.len();
+            hits.swap(0, next);
+        }
+        if sub.click != crate::tools::PICK_STACK {
+            hits.truncate(1);
+        }
+        self.pick_layers(arena, &hits, op);
+        if !hits.is_empty() {
+            self.layer_palette.reveal = self.layer();
+        }
     }
 
     /// Picks the layers `hits` (topmost first) as a selection tool

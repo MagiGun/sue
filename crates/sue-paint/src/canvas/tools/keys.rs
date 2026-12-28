@@ -147,7 +147,7 @@ impl SuePaint {
             if let Some((Tool::Operation, sub)) = &borrowed
                 && sub.mode == 1
             {
-                self.pick_layer_at(&cx.world.arena, p, sub.exclude);
+                self.pick_layer_at(&cx.world.arena, p, sub, crate::select::Op::Replace);
                 return None;
             }
             if action == Action::BrushSize && sized(self.toolbox.current()) {

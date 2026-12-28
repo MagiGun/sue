@@ -2185,7 +2185,7 @@ impl SuePaint {
             self.timeline_action(cx, action);
         }
         if let Some(command) = menu_picked {
-            self.anim_command(&command, cx);
+            self.run(&command, cx);
         }
     }
 }

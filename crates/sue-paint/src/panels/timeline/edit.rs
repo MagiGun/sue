@@ -20,6 +20,8 @@ use crate::anim::motion::Ease;
 use crate::dialogs::{AnimDialog, Dialog};
 use crate::studio::SuePaint;
 
+mod locks;
+
 /// What the Timeline palette asked for in a frame, done once it is drawn.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Action {
@@ -120,11 +122,12 @@ impl SuePaint {
                 );
             }
             Action::Assign { track, frame, cel } => {
-                if !sequence
-                    .tracks
-                    .get(track)
-                    .is_some_and(|row| range::editable(&cx.world.arena, row))
-                {
+                let arena = &cx.world.arena;
+                let editable = match cel {
+                    Some(cel) => self.cel_placement_editable(arena, track, frame, cel),
+                    None => self.timing_editable(arena, track, frame..frame.saturating_add(1)),
+                };
+                if !editable {
                     cx.fail(tr!("timeline-locked-rows"));
                     return;
                 }
@@ -170,11 +173,9 @@ impl SuePaint {
                 }
             }
             Action::MoveKey { track, from, to } => {
-                if !sequence
-                    .tracks
-                    .get(track)
-                    .is_some_and(|row| range::editable(&cx.world.arena, row))
-                {
+                // Dragging either direction resizes both adjacent holds.
+                let affected = from.saturating_sub(1)..from.saturating_add(1);
+                if !self.timing_editable(&cx.world.arena, track, affected) {
                     cx.fail(tr!("timeline-locked-rows"));
                     return;
                 }
@@ -410,21 +411,24 @@ impl SuePaint {
     /// (`what`) on the current track at the frame shown (Merge: over the
     /// frames picked).
     pub(crate) fn timeline_clip(&mut self, cx: &mut AppletContext<'_>, what: &str) {
-        let Some((picture, sequence, length)) = self.timeline_here(&cx.world.arena) else {
+        let Some((picture, sequence, length)) = self.current_timeline(&cx.world.arena) else {
             cx.fail(tr!("make-timeline-first-animation-timeline-new"));
             return;
         };
+        if !self.clip_editable(&cx.world.arena, what) {
+            return cx.fail(tr!("timeline-locked-rows"));
+        }
         let (frame, track) = self.doc().map_or((0, 0), |doc| (doc.frame, doc.track));
         let (changed, label) = match what {
             "split" => (
-                editing::split_clip(&sequence, track, frame, length),
+                editing::split_clip(sequence, track, frame, length),
                 tr!("split-clip"),
             ),
             "merge" => {
-                let selection = self.timeline_selection(&cx.world.arena, &sequence);
+                let selection = self.timeline_selection(&cx.world.arena, sequence);
                 (
                     editing::merge_clips(
-                        &sequence,
+                        sequence,
                         track,
                         selection.start,
                         selection.end,
@@ -435,11 +439,11 @@ impl SuePaint {
                 )
             }
             "first" => (
-                editing::set_first_displayed(&sequence, track, frame, length, picture),
+                editing::set_first_displayed(sequence, track, frame, length, picture),
                 tr!("set-as-first-displayed-frame"),
             ),
             _ => (
-                editing::set_last_displayed(&sequence, track, frame, length, picture),
+                editing::set_last_displayed(sequence, track, frame, length, picture),
                 tr!("set-as-last-displayed-frame"),
             ),
         };

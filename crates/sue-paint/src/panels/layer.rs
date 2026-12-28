@@ -89,8 +89,30 @@ pub(crate) struct EyeSweep {
 #[path = "layer/tests/blend.rs"]
 mod blend_tests;
 mod drop_target;
+#[cfg(test)]
+#[path = "layer/tests/folders.rs"]
+mod folder_tests;
 mod toolbar;
 mod touch;
+
+const FOLD_COMMANDS: [&str; 2] = ["layer.collapse_all", "layer.reveal_active"];
+
+/// The first shut folder from the outside is the only one still visible.
+fn folded_parent(arena: &sue_core::Arena, layer: EntityId) -> Option<EntityId> {
+    doc::folders_around(arena, layer)
+        .into_iter()
+        .rev()
+        .find(|&folder| !doc::is_open(arena, folder))
+}
+
+/// Repeat the pen from the active row at the corner of its folder, leaving
+/// both the pick box and the disclosure arrow available.
+fn mark_active_folder(painter: &egui::Painter, rect: Rect, theme: &Theme) {
+    let size = egui::Vec2::splat((rect.height() * 0.5).clamp(10.0, 16.0));
+    let badge = Rect::from_min_size(rect.max - size, size);
+    painter.rect_filled(badge, theme.radius(Radius::Xs), theme.void);
+    sue_wm::icons::paint(painter, badge.shrink(1.0), WmIcon::ToolPen, theme.text);
+}
 
 /// Keep turns within a frame. A sideways trip outside the visibility
 /// column must leave the layers it passes alone.
@@ -305,6 +327,19 @@ fn palette_button(
 }
 
 impl SuePaint {
+    /// Scroll to the active row or its visible parent after folding. A
+    /// search lists matches across closed folders, so return to the tree.
+    pub(crate) fn reveal_layer_row(&mut self, arena: &sue_core::Arena) {
+        self.layer_palette.reveal = self
+            .layer()
+            .map(|id| folded_parent(arena, id).unwrap_or(id));
+        if self.sheet != Some(crate::phone::Sheet::Layers) {
+            self.layer_palette.search = None;
+            self.layer_tab = 0;
+            self.show_search_result(Palette::Layer);
+        }
+    }
+
     /// Why `command` cannot run now, in the words of its tooltip; empty
     /// when it can.
     fn why_not(&self, command: &str, arena: &sue_core::Arena) -> String {
@@ -316,6 +351,7 @@ impl SuePaint {
             .as_ref()
             .is_some_and(|info| info.kind == LayerKind::Paper);
         match command {
+            "layer.collapse_all" => tr!("why-no-open-layer-folders"),
             _ if info.is_none() => tr!("why-pick-a-layer"),
             "layer.mask.toggle" | "layer.mask.apply" | "palette.mask_link" => {
                 tr!("why-needs-a-mask")
@@ -907,6 +943,10 @@ impl SuePaint {
             .search
             .clone()
             .filter(SearchLayer::is_active);
+        let parent = self
+            .layer()
+            .filter(|_| search.is_none())
+            .and_then(|id| folded_parent(&cx.world.arena, id));
         let frame = self.doc().map_or(0, |doc| doc.frame);
         let sequence = self
             .picture()
@@ -984,7 +1024,9 @@ impl SuePaint {
                             Sense::click()
                         },
                     );
-                    if self.layer_palette.reveal == Some(info.id) {
+                    if self.layer_palette.reveal == Some(info.id)
+                        && self.sheet != Some(crate::phone::Sheet::Layers)
+                    {
                         ui.scroll_to_rect_animation(
                             full,
                             Some(egui::Align::Center),
@@ -1221,6 +1263,8 @@ impl SuePaint {
                         );
                         let arrow_name = if open {
                             tr!("close-the-folder")
+                        } else if parent == Some(info.id) {
+                            tr!("open-active-layer-folder", name = info.name.as_str())
                         } else {
                             tr!("open-the-folder")
                         };
@@ -1254,6 +1298,9 @@ impl SuePaint {
                             },
                             theme.text,
                         );
+                        if parent == Some(info.id) {
+                            mark_active_folder(&painter, picture_rect, theme);
+                        }
                         left = picture_rect.right() + metrics.wide;
                     } else {
                         self.layer_thumbnail(ui, thumb, info.id, info.revision, cx, theme);
@@ -1951,7 +1998,11 @@ impl SuePaint {
             // A layer dragged out of an animation folder gets a track,
             // and one dragged into one a cel on its timeline.
             self.track_new_layers(cx, recorded);
-            self.cel_new_layers(cx, unkeyed.as_deref(), recorded);
+            // An explicit timeline drop has already keyed its destination.
+            // A drawing it displaced can now be unkeyed, but is not new.
+            if !placed {
+                self.cel_new_layers(cx, unkeyed.as_deref(), recorded);
+            }
         }
         if let Some((id, filter, text)) = events.reopen {
             self.dialog = Some(crate::dialogs::Dialog::Correction(id, filter, text, false));
@@ -2104,6 +2155,9 @@ impl SuePaint {
                 } else {
                     vec![dragged]
                 };
+                if !self.layer_drop_editable(&cx.world.arena, &moving, onto, place) {
+                    return cx.fail(tr!("timeline-locked-rows"));
+                }
                 if let Some(edit) =
                     Self::drop_several(&cx.world.arena, picture, &moving, onto, place)
                 {

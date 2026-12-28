@@ -78,6 +78,55 @@ fn a_narrow_sheet_shares_the_horizontal_selection_and_makes_one_edit_per_block()
 }
 
 #[test]
+fn single_delete_continues_the_previous_cel_but_an_explicit_x_makes_a_blank() {
+    with_test_layers(vec![], |paint, cx, _| {
+        let picture = paint.picture().unwrap();
+        let (add, folder, track) = anim::add_folder(&cx.world.arena, picture, None);
+        assert!(SuePaint::apply(cx, add));
+        let mut cel = |row| {
+            let (add, id) = anim::new_cel(&cx.world.arena, picture, folder, row).unwrap();
+            assert!(SuePaint::apply(cx, add));
+            id
+        };
+        let first = cel(0);
+        let removed = cel(2);
+        let last = cel(4);
+        paint.pick_timing(&cx.world.arena, track, 2, false);
+        let ctx = egui::Context::default();
+        cx.theme.apply(&ctx, None, None);
+        let depth = cx.history.depth();
+        frame(&ctx, paint, cx, Density::Regular, vec![]);
+        frame(
+            &ctx,
+            paint,
+            cx,
+            Density::Regular,
+            vec![key(Key::Delete, Modifiers::NONE)],
+        );
+        let seq = anim::timeline(&cx.world.arena, picture).unwrap();
+        assert_eq!(
+            anim::keys(&seq.tracks[track], seq.rate),
+            [(0, Some(first)), (4, Some(last))]
+        );
+        assert!(cx.world.arena.get_by_id(removed).is_ok());
+        assert_eq!(cx.history.depth(), depth + 1);
+        for events in [
+            vec![key(Key::F2, Modifiers::NONE)],
+            vec![],
+            vec![Event::Text("x".into()), key(Key::Enter, Modifiers::NONE)],
+        ] {
+            frame(&ctx, paint, cx, Density::Regular, events);
+        }
+        let seq = anim::timeline(&cx.world.arena, picture).unwrap();
+        assert_eq!(
+            anim::keys(&seq.tracks[track], seq.rate),
+            [(0, Some(first)), (2, None), (4, Some(last))]
+        );
+        assert_eq!(cx.history.depth(), depth + 2);
+    });
+}
+
+#[test]
 fn dragging_and_two_tap_extension_move_the_same_selection_without_editing() {
     with_test_layers(vec![], |paint, cx, _| {
         let picture = paint.picture().unwrap();

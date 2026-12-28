@@ -6,7 +6,7 @@ use egui::{Id, Rect, Ui, pos2, vec2};
 use sue_wm::ui::{Density, MenuEvent, MenuRequest, button, icon_button};
 use sue_wm::{AppletContext, ItemState, MenuItem, Theme};
 
-use super::{Metrics, SuePaint, WmIcon, palette_button};
+use super::{FOLD_COMMANDS, Metrics, SuePaint, WmIcon, palette_button};
 
 const ROWS: [[&str; 7]; 3] = [
     [
@@ -71,7 +71,7 @@ struct Bar {
 
 impl Bar {
     fn new(area: Rect, side: f32, gap: f32, title: f32, types: [f32; 2], row: f32) -> Self {
-        let slots = Vec::with_capacity(21);
+        let slots = Vec::with_capacity(22);
         let mut bar = Self {
             slots,
             bottom: area.top(),
@@ -91,7 +91,14 @@ impl Bar {
             side
         };
         for (line, group) in ROWS.iter().enumerate().take(lines) {
-            let columns = if full && line == 0 { 6 } else { across.min(7) };
+            let navigation = full && line == 2;
+            let columns = if full && line == 0 {
+                6
+            } else if navigation {
+                across.min(group.len() + FOLD_COMMANDS.len())
+            } else {
+                across.min(7)
+            };
             let available = area.width() - (columns - 1) as f32 * gap;
             // Name both layer types. Drop the glyphs before dropping
             // the words, and never shrink an icon below its hit size.
@@ -120,9 +127,13 @@ impl Bar {
             let mut x = area.left();
             let y = area.top() + line as f32 * (height + gap);
             let split = [3, 3, 4][line];
-            for (column, &action) in group.iter().enumerate().take(columns) {
+            for (column, &action) in group.iter().chain(&FOLD_COMMANDS).enumerate().take(columns) {
                 let idx = line * columns + column;
-                let command = if full {
+                // Keep Search in place. At seven columns put Split in
+                // More too. At eight only the two folder commands move.
+                let command = if navigation && matches!((columns, column), (7, 5) | (8, 7)) {
+                    MORE
+                } else if full {
                     action
                 } else if idx + 1 == lines * columns {
                     MORE
@@ -278,9 +289,13 @@ impl SuePaint {
         }
         let mut items = Vec::new();
         let mut states = Vec::new();
-        for group in ROWS {
+        for group in ROWS
+            .iter()
+            .map(|row| row.as_slice())
+            .chain([FOLD_COMMANDS.as_slice()])
+        {
             let mut separate = !items.is_empty();
-            for command in group {
+            for &command in group {
                 if bar.visible(command) {
                     continue;
                 }
@@ -312,7 +327,11 @@ impl SuePaint {
             density: Density::of(ui),
         };
         match self.layer_palette.more.show(ui.ctx(), &request, theme) {
-            MenuEvent::Picked(id) => ROWS.into_iter().flatten().find(|&cmd| cmd == id),
+            MenuEvent::Picked(id) => ROWS
+                .into_iter()
+                .flatten()
+                .chain(FOLD_COMMANDS)
+                .find(|&cmd| cmd == id),
             _ => None,
         }
     }
@@ -323,17 +342,21 @@ mod tests {
     use super::*;
     #[test]
     fn layer_toolbar_keeps_actions_visible_or_in_its_menu() {
-        for width in [76., 110., 144., 180., 202., 248., 296., 450.] {
+        for width in [76., 110., 144., 180., 202., 218., 248., 296., 450.] {
             for height in [70., 104., 134., 300.] {
                 let area = Rect::from_min_size(pos2(0., 0.), vec2(width, height));
                 let bar = Bar::new(area, 24., 2., 80., [80., 56.], 40.);
                 let all = ROWS
                     .into_iter()
                     .flatten()
+                    .chain(FOLD_COMMANDS)
                     .filter(|id| bar.visible(id))
                     .count();
                 assert_eq!(bar.slots.len(), all + usize::from(bar.visible(MORE)));
-                assert!(all == 20 || bar.visible(MORE));
+                assert!(all == 22 || bar.visible(MORE));
+                for command in FOLD_COMMANDS {
+                    assert_eq!(bar.visible(command), !bar.visible(MORE));
+                }
                 assert!(!bar.visible("palette.color"), "the header owns the swatch");
                 if width >= 248. && height >= 134. {
                     assert_eq!(bar.slots[0].lead, Some(0));

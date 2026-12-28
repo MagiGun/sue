@@ -219,7 +219,13 @@ impl Grid<'_> {
             {
                 choice.command = Some(Command::Paste);
             } else if writable && i.key_pressed(Key::Delete) {
-                choice.command = Some(Command::Blank);
+                // A single cell loses its assignment, as on the timeline.
+                // Clearing a selected block still leaves a bounded gap.
+                choice.command = Some(if state.anchor == state.cursor {
+                    Command::Hold
+                } else {
+                    Command::Blank
+                });
             } else if !command && !i.modifiers.alt {
                 if let Some(key) = [
                     Key::ArrowUp,

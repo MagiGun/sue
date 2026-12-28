@@ -49,7 +49,7 @@ pub use stroke::view_step;
 pub use stroke::{BrushLive, share_brush_pool};
 pub(crate) use tiles::each_index;
 pub(crate) use view::compose;
-pub use view::{FrameView, Skin, flatten_view, render_view, shown_pixel};
+pub use view::{FrameView, Skin, flatten_view, render_view, sample_view, shown_pixel};
 
 use sue_core::{Arena, EntityId, RasterTile2D};
 use sue_model::picture;
@@ -594,6 +594,63 @@ mod tests {
         let raster = doc::raster_mut(arena, layer).unwrap();
         let at = (y * raster.width() + x) as usize * 4;
         raster.bytes_mut().unwrap()[at..at + 4].copy_from_slice(&rgba);
+    }
+
+    #[test]
+    fn sample_view_matches_full_frames_across_blocks_and_filter_edges() {
+        let mut arena = Arena::new();
+        let (mut edit, pic) = doc::create(&NewPicture {
+            name: "Layers".to_owned(),
+            width: 101,
+            height: 69,
+            dpi: 72.,
+            timelapse: false,
+            paper: Some(Color::srgb8(222, 223, 224)),
+        })
+        .unwrap();
+        edit.apply(&mut arena).unwrap();
+        let id = doc::layers(&arena, pic).last().unwrap().id;
+        for x in [4, 30, 31, 32, 65, 99] {
+            paint(&mut arena, id, x, 32, [152, 24, 71, 213]);
+        }
+        for key in [crate::effects::BORDER, crate::effects::WATERCOLOR] {
+            SetProperty::new(id, key, true).apply(&mut arena).unwrap();
+        }
+        let points = [
+            [99, 32],
+            [31, 31],
+            [66, 31],
+            [32, 32],
+            [0, 0],
+            [30, 32],
+            [100, 68],
+            [31, 31],
+            [4, 32],
+            [30, 64],
+        ];
+        let mut hidden = FrameView::default();
+        hidden.hidden.insert(id);
+        for view in [None, Some(&hidden)] {
+            for paper in [true, false] {
+                let options = RenderOptions {
+                    paper,
+                    drafts: false,
+                };
+                let pixels = render_view(&arena, pic, [0, 0, 101, 69], options, view);
+                let got = sample_view(&arena, pic, &points, options, view).unwrap();
+                assert_eq!(got.len(), points.len());
+                for (&[x, y], rgba) in points.iter().zip(got) {
+                    let index = (y * 101 + x) as usize * 4;
+                    assert_eq!(rgba, pixels[index..index + 4], "{x}, {y}");
+                }
+                assert!(sample_view(&arena, pic, &[[3, 2], [101, 1]], options, view).is_none());
+                assert!(
+                    sample_view(&arena, pic, &[], options, view)
+                        .unwrap()
+                        .is_empty()
+                );
+            }
+        }
     }
 
     #[test]

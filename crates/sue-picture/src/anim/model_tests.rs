@@ -1580,7 +1580,11 @@ fn a_cel_wrapped_in_a_folder_hands_the_folder_its_keys_and_keeps_the_track() {
     let (mut edit, wrapper) = crate::doc::new_folder(&arena, picture, Some(first), true);
     // Reads the arena before the folder exists, as Create Folder and
     // Insert Layer does.
-    edit = edit.then(cels::wrap_cel(&arena, picture, first, wrapper).unwrap());
+    // An interactive request cannot wrap a locked drawing. Exercise the
+    // underlying identity substitution separately to verify that metadata
+    // survives even when a stored track is both muted and locked.
+    assert!(cels::wrap_cel(&arena, picture, first, wrapper).is_none());
+    edit = edit.then(cels::wrap_cels(&arena, picture, &[(first, wrapper)]).unwrap());
     undo_pair(&mut arena, &mut history, edit);
     let sequence = super::timeline(&arena, picture).unwrap();
     let track = &sequence.tracks[0];

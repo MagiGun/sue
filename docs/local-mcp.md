@@ -63,7 +63,7 @@ tool errors without a separate library.
 | `sue_ui` | Find controls by label, click, drag, scroll, type or send keys in the private window. |
 | `sue_canvas` | Start a picture of a specific size, add a raster layer or add a timeline. Inspect folders and holds or move a cel boundary. |
 | `sue_inspect` | Read sample pixels, bounds, coverage, a palette and text grids for a frame, layer or window. |
-| `sue_layer` | Inspect and select layers, rename and adjust them, create folders and change stacking order. |
+| `sue_layer` | Find the paint under a point, select and adjust layers, fold folders and change stacking order. |
 | `sue_path` | Paint lines, curves, pressure contours and antialiased fills as one raster edit. |
 | `sue_ink` | Search built-in presets and paint real pressure-sensitive strokes on a raster layer. |
 | `sue_cel` | Create, inspect, expose, hold and reuse animation drawings. |
@@ -98,6 +98,46 @@ lock information. Read `layers` from bottom to top. When there is a
 may hide a visible layer or protect its contents. The playhead can hide
 unexposed cels. Check `effective_visible`, `effective_locked` and
 `timeline_hidden` where present.
+
+To find overlapping parts without changing visibility, call `sue_layer`.
+For example, try this on frame 6 of Wave in the editing view.
+
+```json
+{"action":"at","point":[184,309],"frame":5,"camera":false,
+ "drafts":true,"paper":false}
+```
+
+Read the result from front to back. `top_layer` is the first hit ID or
+null. The `layers` array includes paint covered by other layers at that
+pixel. Follow `next_offset` until it is null. Each hit gives you the
+nearest parent first in `ancestors`. For exposed cels, check `cel`,
+`key`, `held` and the inclusive `first_frame` and `last_frame` before
+changing a drawing. Frame and pixel coordinates start at zero. Omitting
+the frame uses the playhead. The query leaves the selection, visibility
+and playhead alone.
+
+The default view includes paper, applies the camera and skips drafts,
+like `sue_inspect`. The editing example above skips paper and includes
+drafts. Masks, clipping and exposure affect hits. A rendered World or
+a folder with effects can return a single composite hit. The query
+omits onion skins and temporary previews. For generated 3D and effect
+images, the budget is 16,777,216 pixels each and 33,554,432 total.
+
+Folding a folder changes the palette only. Read `row_hidden` and
+`collapsed_ancestor` if a selected layer is missing from the list on
+screen. Use `{"action":"update","layer":"FOLDER","expanded":true}`
+to open one folder. Use `sue_action` with `kind:"command"` and
+`id:"layer.reveal_active"` to open the selected layer's path, or
+`id:"layer.collapse_all"` to close every folder.
+
+For a quick check at several locations, send this to `sue_inspect`.
+Use at least one sample and leave out `grid`. This skips the summary
+statistics. A point still has to lie inside its source and crop.
+
+```json
+{"source":"canvas","frame":5,"samples_only":true,
+ "samples":[[143,289],[184,309],[221,318],[152,308]]}
+```
 
 Use `sue_inspect` to read a small area with exact check points.
 
