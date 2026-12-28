@@ -2170,6 +2170,19 @@ Previous cel and Next cel move between drawings. Use the layer keys for
 the whole plane and camera keys for the shot. Turning the timeline off
 shows the first exposure. Enable it again to return to the playhead.
 
+On a trimmed plane, the first exposure begins where that drawing was
+visible. Gaps stay blank in every timeline, including a planned drawing
+that still has only a name. A shared plane keeps the timing of each take.
+If Sue cannot reconcile the rows, check the timing or unlock the plane
+in the other timeline first.
+
+To move several drawings together, select them in the Layer palette
+and drag into another animation folder. Their old exposures become
+blanks in each take. The active destination gets consecutive keys
+starting at the playhead. A lock on either folder, even in a different
+take, can block the move. Undo once to restore their old positions and
+timing.
+
 Drop one picture into the canvas while its World Space camera is
 selected to position a new drawing under the pointer. The original
 image remains editable.

@@ -115,7 +115,7 @@ pub fn camera_track(name: &str, folder: EntityId, rate: Rate, length: u32) -> Tr
 }
 
 /// The layers and folders hidden at `frame` because their track has no
-/// clip there.
+/// drawing there. A planned blank reserves time without showing the layer.
 #[must_use]
 pub fn off_clip(sequence: &Sequence, frame: u32) -> Vec<EntityId> {
     let time = Time::from_frames(i64::from(frame), sequence.rate);
@@ -124,7 +124,7 @@ pub fn off_clip(sequence: &Sequence, frame: u32) -> Vec<EntityId> {
         .filter_map(|index| {
             let track = &sequence.tracks[index];
             let layer = track_layer(track)?;
-            (track.at(time).next().is_none()).then_some(layer)
+            (!track.at(time).any(|clip| super::key_cel(clip).is_some())).then_some(layer)
         })
         .collect()
 }

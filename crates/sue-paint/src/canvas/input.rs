@@ -210,6 +210,19 @@ impl SuePaint {
             .unwrap_or(1.0)
     }
 
+    pub(crate) fn canvas_input_blocked(&self, ctx: &egui::Context) -> bool {
+        !ctx.input(|input| input.focused)
+            // The press that dismisses the mode list must not start a stroke.
+            || self.layer_palette.blend_was_open
+            || self.checking_cels()
+            || self.dialog.is_some()
+            || self.sheet.is_some()
+            || self.touch_popup()
+            || self.files.dialog_open()
+            || self.menubar.is_open()
+            || !self.ready
+    }
+
     pub(super) fn canvas_input(
         &mut self,
         ui: &Ui,
@@ -219,16 +232,7 @@ impl SuePaint {
         cx: &mut AppletContext<'_>,
     ) {
         let ctx = ui.ctx().clone();
-        let blocked = !ctx.input(|input| input.focused)
-            // The press that dismisses the mode list must not start a stroke.
-            || self.layer_palette.blend_was_open
-            || self.checking_cels()
-            || self.dialog.is_some()
-            || self.sheet.is_some()
-            || self.touch_popup()
-            || self.files.dialog_open()
-            || self.menubar.is_open()
-            || !self.ready;
+        let blocked = self.canvas_input_blocked(&ctx);
         let (events, space, time, dt, held) = ctx.input(|input| {
             (
                 input.events.clone(),
@@ -585,6 +589,16 @@ impl SuePaint {
             if doc.compositor.refine(&cx.world.arena, visible, tiles) {
                 ctx.request_repaint();
             }
+        }
+        // Keep the exact view that will draw the picture, after wheel and pen input.
+        if !blocked && let Some(doc) = self.doc().filter(|doc| doc.window.is_none()) {
+            self.chrome.input = crate::view::CanvasInput::capture(
+                doc,
+                viewport,
+                size,
+                response,
+                cx.world.arena.revision(),
+            );
         }
     }
 }

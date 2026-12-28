@@ -1,8 +1,15 @@
 //! A row can stand for a complete stack of layers. The bottom edge of a
 //! folder is below its lowest member, even when that member is hidden.
 
-use super::{Arena, DropPlace, Edit, EntityId, HashSet, is_animation_folder, set_folder};
+use super::{
+    Arena, DropPlace, Edit, EntityId, HashSet, editing::range, is_animation_folder, setup,
+};
 use crate::doc;
+use std::collections::HashMap;
+use sue_model::{SequenceEdit, picture};
+
+#[cfg(test)]
+mod tests;
 
 /// Layer palette operations on the children of the same folder.
 #[derive(Clone, Copy)]
@@ -116,19 +123,45 @@ pub fn drop_layer_at(
     onto: EntityId,
     place: DropPlace,
 ) -> Option<Edit> {
-    if layer == onto {
+    drop_layers_at(arena, picture, &[layer], onto, place)
+}
+
+/// Drop all picked layers as one block, retaining their original stacking
+/// order. A picked folder brings its children. The target itself stays put.
+/// Refuse the entire drop if any part of the move is unavailable.
+#[must_use]
+pub fn drop_layers_at(
+    arena: &Arena,
+    picture: EntityId,
+    layers: &[EntityId],
+    onto: EntityId,
+    place: DropPlace,
+) -> Option<Edit> {
+    let picked: HashSet<_> = layers.iter().copied().filter(|&id| id != onto).collect();
+    if picked.is_empty() {
         return None;
     }
     let stack: Vec<_> = doc::layers(arena, picture)
         .into_iter()
         .map(|info| info.id)
         .collect();
-    if !stack.contains(&layer) || !stack.contains(&onto) {
+    if !stack.contains(&onto) || picked.iter().any(|id| !stack.contains(id)) {
         return None;
     }
-    let mut members = HashSet::from([layer]);
-    if doc::is_folder(arena, layer) {
-        members.extend(doc::members(arena, picture, layer));
+    let folders = picked.iter().any(|&id| doc::is_folder(arena, id));
+    let mut roots = Vec::new();
+    let mut members = HashSet::new();
+    for &id in &stack {
+        if folders
+            && doc::folders_around(arena, id)
+                .iter()
+                .any(|p| picked.contains(p))
+        {
+            members.insert(id);
+        } else if picked.contains(&id) {
+            members.insert(id);
+            roots.push(id);
+        }
     }
     if members.contains(&onto) {
         return None;
@@ -145,14 +178,6 @@ pub fn drop_layer_at(
     } else {
         doc::folder_of(arena, onto)
     };
-    if let Some(parent) = folder
-        && block.iter().any(|&id| is_animation_folder(arena, id))
-        && std::iter::once(parent)
-            .chain(doc::folders_around(arena, parent))
-            .any(|id| is_animation_folder(arena, id))
-    {
-        return None;
-    }
     // Stacking order is bottom first. Ignore the moving block while
     // finding the insertion point, even when extracting a folder member.
     let low = if inside || place == DropPlace::Below {
@@ -171,18 +196,93 @@ pub fn drop_layer_at(
     let at = stack.iter().position(|id| members.contains(id))?;
     let stays = at.checked_sub(1).map(|i| stack[i]) == low
         && stack.get(at..at + block.len()) == Some(block.as_slice());
-    let moved = if stays {
-        None
-    } else {
-        Some(doc::move_block(arena, picture, &block, low)?)
-    };
-    let joined = set_folder(arena, layer, folder);
-    if moved.is_none() && joined.is_none() {
+    let mut edit = Edit::new(tr!("move-layer"));
+    if !stays {
+        edit = edit.then(doc::move_block(arena, picture, &block, low)?);
+    }
+    for &layer in &roots {
+        if doc::folder_of(arena, layer) != folder {
+            edit = edit.then(doc::set_folder(arena, layer, folder)?);
+        }
+    }
+    if edit.is_empty() {
         return None;
     }
-    let mut edit = Edit::new(tr!("move-layer"));
-    for step in [moved, joined].into_iter().flatten() {
-        edit = edit.then(step);
+    with_timing(arena, picture, &roots, &block, folder, edit)
+}
+
+// Only the roots change parent. The rest of the moving block must also
+// permit the move, but keeps all of its internal folder and timing links.
+pub(super) fn with_timing(
+    arena: &Arena,
+    picture: EntityId,
+    roots: &[EntityId],
+    block: &[EntityId],
+    folder: Option<EntityId>,
+    mut edit: Edit,
+) -> Option<Edit> {
+    if !range::layer_editable(arena, folder.unwrap_or(picture))
+        || block.iter().any(|&id| !range::layer_editable(arena, id))
+    {
+        return None;
+    }
+    if let Some(parent) = folder {
+        if !doc::is_folder(arena, parent)
+            || picture::picture_of(arena, parent) != Some(picture)
+            || block.contains(&parent)
+        {
+            return None;
+        }
+        if block.iter().any(|&id| is_animation_folder(arena, id))
+            && std::iter::once(parent)
+                .chain(doc::folders_around(arena, parent))
+                .any(|id| is_animation_folder(arena, id))
+        {
+            return None;
+        }
+    }
+
+    let mut leaving = HashMap::<_, HashSet<_>>::new();
+    for &id in roots {
+        if let Some(from) = super::cel_folder(arena, id)
+            && Some(from) != folder
+        {
+            leaving.entry(from).or_default().insert(id);
+        }
+    }
+    if leaving.is_empty() {
+        return Some(edit);
+    }
+    // One delta per owner, even when several departing drawings share a
+    // row. Edit clips in place to keep holds, IDs, metadata and tie order.
+    for entry in setup::timelines(arena, picture) {
+        let owner = entry.aside.unwrap_or(picture);
+        let sequence = super::timeline(arena, owner)?;
+        let mut output = None;
+        for (row, track) in sequence
+            .tracks
+            .iter()
+            .enumerate()
+            .filter(|(_, t)| t.kind == super::CELS)
+        {
+            // A legacy row without a folder can still show the moved layer.
+            let Some(cels) = super::track_folder(track).and_then(|from| leaving.get(&from)) else {
+                continue;
+            };
+            for (i, clip) in track.clips().iter().enumerate() {
+                if super::key_cel(clip).is_some_and(|id| cels.contains(&id)) {
+                    let out = output.get_or_insert_with(|| sequence.clone());
+                    let blank = &mut out.tracks[row].clips_mut()[i];
+                    blank.source = picture;
+                    blank.properties.set(super::BLANK, true);
+                }
+            }
+        }
+        if let Some(out) = output
+            && let Some(change) = SequenceEdit::between(owner, tr!("edit-track"), sequence, &out)
+        {
+            edit = edit.then(change);
+        }
     }
     Some(edit)
 }

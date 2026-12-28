@@ -2159,7 +2159,7 @@ impl SuePaint {
                     return cx.fail(tr!("timeline-locked-rows"));
                 }
                 if let Some(edit) =
-                    Self::drop_several(&cx.world.arena, picture, &moving, onto, place)
+                    crate::anim::drop_layers_at(&cx.world.arena, picture, &moving, onto, place)
                 {
                     Self::apply(cx, edit);
                 }
@@ -2198,46 +2198,6 @@ impl SuePaint {
                     .any(|folder| ids.contains(folder))
             })
             .collect()
-    }
-
-    /// The one step that drops `moving` (bottom first) at `place` of the
-    /// row of `onto`: right above or below a layer, or at the top inside
-    /// a folder, in their order. Each layer's move is worked out on a
-    /// copy of the arena (its pixels are shared, not copied) after the
-    /// moves before it.
-    fn drop_several(
-        arena: &sue_core::Arena,
-        picture: EntityId,
-        moving: &[EntityId],
-        onto: EntityId,
-        place: DropPlace,
-    ) -> Option<doc::Edit> {
-        use sue_core::ReversibleTransaction;
-        if let [only] = moving {
-            return crate::anim::drop_layer_at(arena, picture, *only, onto, place);
-        }
-        // Above a row the top one goes first, so each next one lands
-        // under it; below a layer and into a folder the bottom one goes
-        // first, each next one landing over it.
-        let mut order: Vec<EntityId> = moving.iter().copied().filter(|id| *id != onto).collect();
-        if place == DropPlace::Above {
-            order.reverse();
-        }
-        let mut scratch = arena.clone();
-        let mut edit = doc::Edit::new(tr!("move-layer"));
-        let mut any = false;
-        for layer in order {
-            let (Some(mut tried), Some(step)) = (
-                crate::anim::drop_layer_at(&scratch, picture, layer, onto, place),
-                crate::anim::drop_layer_at(&scratch, picture, layer, onto, place),
-            ) else {
-                continue;
-            };
-            tried.apply(&mut scratch).ok()?;
-            edit = edit.then(step);
-            any = true;
-        }
-        any.then_some(edit)
     }
 
     /// The thumbnail of the layer or mask `id` at `revision`, fitted into

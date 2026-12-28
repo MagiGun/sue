@@ -4,7 +4,7 @@
 
 use sue_core::txn::{Relate, Rename, SetExtension, SetProperty, Unrelate};
 use sue_core::{Arena, EntityId, PixelFormat, Rate, Relation, Time, Value};
-use sue_model::{Clip, Sequence, Track, class, picture};
+use sue_model::{Clip, Sequence, SequenceEdit, Track, class, picture};
 
 use super::{CAMERA, PLANE_FACING, check_member, check_world};
 use crate::anim::{self, motion, setup};
@@ -25,7 +25,7 @@ fn check_plane(
     picture: EntityId,
     world: EntityId,
     plane: EntityId,
-) -> Result<(), String> {
+) -> Result<Vec<EntityId>, String> {
     check_world(arena, picture, world)?;
     check_member(arena, world, plane, true)?;
     if !raster(arena, plane)
@@ -34,11 +34,98 @@ fn check_plane(
     {
         return Err(tr!("world-cels-plain"));
     }
-    if let Some(sequence) = anim::timeline(arena, picture)
-        && let Some(track) = setup::track_of_layer(sequence, plane)
-        && !anim::editing::range::editable(arena, &sequence.tracks[track])
-    {
+    if !anim::editing::range::layer_editable(arena, plane) {
         return Err(tr!("timeline-locked-rows"));
+    }
+    // Conversion reparents the drawing for every take, including those
+    // held off the picture. Never leave a dormant standalone row behind.
+    let others = arena.relations().targets(picture, setup::OTHER_TIMELINE);
+    if let Some(sequence) = anim::timeline(arena, picture) {
+        check_take(sequence, picture, plane, anim::length(arena, picture))?;
+    } else if !others.is_empty() {
+        return Err(ambiguous());
+    }
+    for &owner in &others {
+        if !arena
+            .get_by_id(owner)
+            .is_ok_and(|item| item.class() == setup::TIMELINE_CLASS)
+            || arena.relations().sources(owner, setup::OTHER_TIMELINE) != [picture]
+        {
+            return Err(ambiguous());
+        }
+        let sequence = anim::timeline(arena, owner).ok_or_else(ambiguous)?;
+        check_take(sequence, picture, plane, anim::length(arena, owner))?;
+    }
+    Ok(others)
+}
+
+fn ambiguous() -> String {
+    tr!("world-cels-timing")
+}
+
+// A layer clip shows at frame starts inside [start, end). Cel keys
+// instead hold from their frame on. Round both edges to the next
+// sampled frame, including trims a single flick off the boundary.
+fn boundary(time: Time, rate: Rate, end: Time) -> Time {
+    let time = time.clamp(Time::ZERO, end);
+    let frame = anim::frame_index(time, rate);
+    let at = Time::from_frames(frame, rate);
+    if at < time {
+        Time::from_frames(frame + 1, rate)
+    } else {
+        at
+    }
+}
+
+fn check_take(
+    sequence: &Sequence,
+    picture: EntityId,
+    plane: EntityId,
+    length: u32,
+) -> Result<(), String> {
+    let rate = sequence.rate;
+    let end = Time::from_frames(i64::from(length), rate);
+    if end <= Time::ZERO || anim::frame_index(end, rate) != i64::from(length) {
+        return Err(ambiguous());
+    }
+    let mut found = false;
+    for row in &sequence.tracks {
+        let layer = row
+            .properties
+            .get(setup::TRACK_LAYER)
+            .and_then(Value::as_entity);
+        if anim::track_folder(row) == Some(plane) {
+            return Err(ambiguous());
+        }
+        if layer != Some(plane) {
+            // Even a legacy cel row without a folder can control this
+            // drawing's visibility. Do not give it a second exposure row.
+            if matches!(row.kind.as_str(), anim::CELS | setup::LAYER | setup::CAMERA)
+                && row.clips().iter().any(|clip| clip.source == plane)
+            {
+                return Err(ambiguous());
+            }
+            continue;
+        }
+        if found || row.kind != setup::LAYER || row.properties.get(anim::TRACK_FOLDER).is_some() {
+            return Err(ambiguous());
+        }
+        found = true;
+        let mut cursor = Time::ZERO;
+        for clip in row.clips() {
+            let from = boundary(clip.start, rate, end);
+            let to = boundary(clip.end(), rate, end);
+            let blank = clip.properties.get(anim::BLANK).and_then(Value::as_bool) == Some(true);
+            // Dropping or merging clips would lose their identities,
+            // notes or other per-clip settings. Refuse that conversion.
+            if from < cursor
+                || from >= to
+                || (clip.source != plane && !(blank && clip.source == picture))
+            {
+                return Err(ambiguous());
+            }
+            cursor = to;
+        }
     }
     Ok(())
 }
@@ -52,7 +139,8 @@ pub fn can_convert(arena: &Arena, picture: EntityId, world: EntityId, plane: Ent
 /// Keep the row's order, notes and timing. A layer clip ends by itself,
 /// but an exposure holds until the next assignment. Fill the gaps with
 /// explicit blanks so a trimmed drawing stays trimmed.
-fn exposures(row: &mut Track, picture: EntityId, folder: EntityId, plane: EntityId, end: Time) {
+fn exposures(row: &mut Track, picture: EntityId, folder: EntityId, rate: Rate, length: u32) {
+    let end = Time::from_frames(i64::from(length), rate);
     row.kind = anim::CELS.to_owned();
     row.properties.remove(setup::TRACK_LAYER);
     row.properties
@@ -64,15 +152,11 @@ fn exposures(row: &mut Track, picture: EntityId, folder: EntityId, plane: Entity
     };
     let mut cursor = Time::ZERO;
     for mut clip in std::mem::take(row.clips_mut()) {
-        let from = clip.start.max(cursor);
-        let to = clip.end().min(end);
-        if from >= to {
-            continue;
-        }
+        let from = boundary(clip.start, rate, end);
+        let to = boundary(clip.end(), rate, end);
         if from > cursor {
             row.clips_mut().push(blank(cursor, from));
         }
-        clip.source = plane;
         clip.start = from;
         clip.duration = to - from;
         row.clips_mut().push(clip);
@@ -108,7 +192,7 @@ pub fn convert(
     world: EntityId,
     plane: EntityId,
 ) -> Result<(Edit, EntityId, usize), String> {
-    check_plane(arena, picture, world, plane)?;
+    let others = check_plane(arena, picture, world, plane)?;
     let layer = arena.get_by_id(plane).map_err(|error| error.to_string())?;
     let (wrap, folder) = doc::new_folder(arena, picture, Some(plane), true);
     let mut edit = Edit::new(tr!("world-cels-convert"))
@@ -128,24 +212,47 @@ pub fn convert(
     edit = super::parent::transfer(arena, plane, folder, edit);
     edit = edit.then(motion::move_placement_keys(arena, plane, folder));
 
-    let (mut sequence, length) = match anim::timeline(arena, picture) {
-        Some(sequence) => (sequence.clone(), anim::length(arena, picture)),
-        None => {
-            edit = edit.then(SetProperty::new(picture, anim::LENGTH, 24_i64));
-            (setup::new_sequence(arena, picture, 24, 24), 24)
-        }
+    let convert_take = |sequence: &mut Sequence, length: u32| {
+        // No row means the plane was visible for the entire take. An
+        // existing empty row instead becomes one full-length blank.
+        let index = ensure_track(arena, sequence, plane, length);
+        exposures(
+            &mut sequence.tracks[index],
+            picture,
+            folder,
+            sequence.rate,
+            length,
+        );
+        index
     };
+    for owner in others {
+        let before = anim::timeline(arena, owner).ok_or_else(ambiguous)?;
+        let mut after = before.clone();
+        convert_take(&mut after, anim::length(arena, owner));
+        edit = edit.then(
+            SequenceEdit::between(owner, tr!("edit-track"), before, &after)
+                .ok_or_else(ambiguous)?,
+        );
+    }
+    let before = anim::timeline(arena, picture);
+    let (mut sequence, length) = before.map_or_else(
+        || (setup::new_sequence(arena, picture, 24, 24), 24),
+        |old| (old.clone(), anim::length(arena, picture)),
+    );
     if setup::standalone_layer(arena, world) {
         ensure_track(arena, &mut sequence, world, length);
     }
-    let index = ensure_track(arena, &mut sequence, plane, length);
-    let end = Time::from_frames(i64::from(length), sequence.rate);
-    exposures(&mut sequence.tracks[index], picture, folder, plane, end);
-    Ok((
-        edit.then(SetExtension::set(picture, sequence)),
-        folder,
-        index,
-    ))
+    let index = convert_take(&mut sequence, length);
+    edit = if let Some(before) = before {
+        edit.then(
+            SequenceEdit::between(picture, tr!("edit-track"), before, &sequence)
+                .ok_or_else(ambiguous)?,
+        )
+    } else {
+        edit.then(SetProperty::new(picture, anim::LENGTH, 24_i64))
+            .then(SetExtension::set(picture, sequence))
+    };
+    Ok((edit, folder, index))
 }
 
 /// Add a blank drawing at a held or blank frame. On an assignment, use

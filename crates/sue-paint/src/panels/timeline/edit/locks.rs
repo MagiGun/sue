@@ -149,7 +149,7 @@ impl SuePaint {
         onto: EntityId,
         place: DropPlace,
     ) -> bool {
-        let Some((picture, sequence, _)) = self.current_timeline(arena) else {
+        let Some((picture, _, _)) = self.current_timeline(arena) else {
             return true;
         };
         let folder = if place == DropPlace::Into && doc::is_folder(arena, onto) {
@@ -157,16 +157,13 @@ impl SuePaint {
         } else {
             doc::folder_of(arena, onto)
         };
-        let into_animation =
-            folder.is_some_and(|id| anim::track_for_layer(arena, sequence, id).is_some());
         let mut incoming = 0;
         for &layer in moving {
             if layer == onto {
                 continue;
             }
-            if (into_animation || anim::track_for_layer(arena, sequence, layer).is_some())
-                && !drawing_editable(arena, picture, layer)
-            {
+            // An inactive take may be the only one with this drawing's row.
+            if !drawing_editable(arena, picture, layer) {
                 return false;
             }
             if doc::folder_of(arena, layer) != folder {

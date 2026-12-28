@@ -277,7 +277,10 @@ Use these `sue_layer` actions to keep the project editable.
    animated member and a zero-based frame. Check the returned frame before
    editing, as occupied assignments advance. `mark_cel` takes the same target
    and a role of `key`, `breakdown`, `between` or `clear`. Check `drawing_role`
-   with `list`. Duplicates begin unmarked.
+   with `list`. Duplicates begin unmarked. Converting a plane preserves
+   the trimmed exposures, gaps and rates of other timelines in the project.
+   The original drawing can be hidden at frame zero. Use `sue_canvas` with
+   `action=exposures` and the new folder ID to check the current take.
 5. Use `key_placement` for folder motion and `key_camera` for the shot.
    Frames start at zero, and angles use degrees. Unspecified numeric channels
    retain their evaluated values. Here is a camera move using `sue_batch`.
@@ -387,6 +390,28 @@ Static text such as instructions or warnings appears as read-only
 UI positions are window points. The initial viewport is 1440 by 900. Use `canvas_bounds`
 from `sue_state` when positioning a drop. Use `sue_file` to answer or cancel
 a pending picker. Folder selection is unsupported.
+
+For gestures on a particular painted pixel, read `sue_state.canvas_transform`.
+Each row `[a,b,c]` of `picture_to_ui` gives one coordinate as
+`a*x + b*y + c`. For column 20 and row 9 use the center `[20.5,9.5]`.
+Use `ui_to_picture` for the reverse mapping. The coordinates refer to the
+whole picture. Layer-local pixels may differ after a transform. This
+Python example uses the result of `sue_state` in `state`.
+
+```python
+matrix = state["canvas_transform"]["picture_to_ui"]
+x, y = [a * 20.5 + b * 9.5 + c for a, b, c in matrix]
+left, top, right, bottom = state["canvas_bounds"]
+assert left <= x < right and top <= y < bottom
+```
+
+Check that no floating control covers the point. Refresh the state after
+changing the view, playhead, layout or active tab. If `canvas_unavailable`
+appears, follow its instructions. Close a modal or finish an active edit
+first. After changes, call `sue_ui` with `action=wait` and read a fresh
+state. Never reuse bounds or matrices from another view. The example
+targets the active flat picture. Use plane-local drawing tools to edit
+the source of a 3D projection.
 
 A drop can open a review without changing any pixels. For example, use
 `sue_file` with `{"action":"drop","name":"Juniper.suebrush"}`. When

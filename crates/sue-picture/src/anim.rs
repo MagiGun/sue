@@ -27,7 +27,8 @@ pub mod editing;
 mod index;
 mod layer_drop;
 pub use layer_drop::{
-    LayerShift, contains_animation_folder, drop_layer_at, shift_layer, sibling_position,
+    LayerShift, contains_animation_folder, drop_layer_at, drop_layers_at, shift_layer,
+    sibling_position,
 };
 pub mod motion;
 pub mod setup;
@@ -1869,29 +1870,17 @@ pub fn add_folder(
 }
 
 /// The edit that puts `layer` in `folder` (`None`: in no folder), as
-/// [`crate::doc::set_folder`] does; a cel leaving its animation folder
-/// leaves that folder's timeline too (its keys there go blank).
+/// [`crate::doc::set_folder`] does. A cel leaving its animation folder
+/// leaves a blank at each of its keys on every timeline.
 #[must_use]
 pub fn set_folder(arena: &Arena, layer: EntityId, folder: Option<EntityId>) -> Option<Edit> {
-    let mut edit = crate::doc::set_folder(arena, layer, folder)?;
-    let leaving = cel_folder(arena, layer).filter(|from| Some(*from) != folder);
-    if let Some(from) = leaving
-        && let Some(picture) = arena.relations().parent(layer, CHILD)
-        && let Some(sequence) = timeline(arena, picture)
-        && let Some(track) = track_of(sequence, from)
-    {
-        let length = length(arena, picture);
-        let mut out = sequence.clone();
-        for (frame, cel) in keys(&sequence.tracks[track], sequence.rate) {
-            if cel == Some(layer) {
-                out = assign(&out, track, frame, None, picture, length);
-            }
-        }
-        if out != *sequence {
-            edit = edit.then(SetExtension::set(picture, out));
-        }
+    let picture = sue_model::picture::picture_of(arena, layer)?;
+    let edit = crate::doc::set_folder(arena, layer, folder)?;
+    let mut block = vec![layer];
+    if crate::doc::is_folder(arena, layer) {
+        block.extend(crate::doc::members(arena, picture, layer));
     }
-    Some(edit)
+    layer_drop::with_timing(arena, picture, &[layer], &block, folder, edit)
 }
 
 /// Where a layer dropped on a row of the Layer palette goes.

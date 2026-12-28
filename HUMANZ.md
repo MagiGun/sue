@@ -4949,6 +4949,20 @@ first exposure. The exposed child's pixels come from the native timeline.
 The folder remains the target for placement, graph curves and timeline
 key commands. A blank exposure has no projected ink target.
 
+World plane conversion first validates every active and stored sequence.
+A row uses the frame starts inside each clip. Round both edges up to a
+sample time, preserve clip metadata and fill uncovered intervals with
+explicit blank assignments. A missing row shows the original drawing for
+the whole take. An empty row stays hidden. Move keys and camera relations
+to the folder once. A multi-layer drag changes only linked source rows,
+recording a single sequence delta per take. Unlinked rows can still
+reference those drawings.
+
+For the local MCP, Paint records the exact main input surface after the
+focused view settles. Check the pass, tab, playhead, picture, revision
+and clip before exposing a pair of affine transforms through sue_state.
+A popup, a mismatched camera or a detached window can invalidate them.
+
 A single picture dropped on a selected world camera uses the evaluated
 shot and drop coordinates. The source image keeps its own pixels. A
 standalone file command or multi-file import retains its prior behavior.

@@ -4,6 +4,9 @@
 
 use egui::{Pos2, Rect, Vec2, pos2, vec2};
 
+mod mapping;
+pub use mapping::CanvasInput;
+
 /// Zoom limits (1.0 is 100%).
 pub const ZOOM_RANGE: (f32, f32) = (0.01, 64.0);
 
@@ -43,17 +46,21 @@ fn rotate(v: Vec2, degrees: f32) -> Vec2 {
 }
 
 impl View {
-    /// The screen point of picture pixel coordinates `p`.
-    #[must_use]
-    pub fn to_screen(&self, viewport: Rect, size: [u32; 2], p: Pos2) -> Pos2 {
-        let mut v = p - pos2(size[0] as f32 / 2.0, size[1] as f32 / 2.0);
+    fn screen_delta(&self, mut v: Vec2) -> Vec2 {
         if self.flip_h {
             v.x = -v.x;
         }
         if self.flip_v {
             v.y = -v.y;
         }
-        viewport.center() + self.pan + rotate(v * self.zoom, self.rotation)
+        rotate(v * self.zoom, self.rotation)
+    }
+
+    /// The screen point of picture pixel coordinates `p`.
+    #[must_use]
+    pub fn to_screen(&self, viewport: Rect, size: [u32; 2], p: Pos2) -> Pos2 {
+        let v = p - pos2(size[0] as f32 / 2.0, size[1] as f32 / 2.0);
+        viewport.center() + self.pan + self.screen_delta(v)
     }
 
     /// The picture coordinates under screen point `s`.

@@ -87,6 +87,8 @@ pub(super) fn track_view(doc: &Doc, viewport: Rect, view: crate::view::View, siz
 /// What the canvas chrome keeps between frames.
 #[derive(Debug, Default)]
 pub(crate) struct Chrome {
+    /// Candidate until the end of this pass confirms which tab has input.
+    pub(crate) input: Option<crate::view::CanvasInput>,
     /// The number the next canvas window is named with.
     next_window: u64,
     /// The canvas windows that are open, by number, with where their

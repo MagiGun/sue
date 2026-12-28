@@ -13,6 +13,7 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Animate a World Space plane without changing its timing in other takes. Move a group of drawings between animation folders in one undo step. Agents can now target the active canvas after panning, rotating or flipping the view.
 - Use a saved smile or wink over live tracking in Inochi Session. Cap texture sizes for lighter puppets. A lost tracker now releases the last facial expression.
 - Export a front-facing VRM portrait from 2D Avatar. Separate eye and mouth drawings can follow gaze, blink and speech in VRM 0.x players.
 - Use VSeeFace or Warudo to drive a 2D avatar through an optional local VMC connection. Copy the player address to OBS or Warudo. Inochi loops now use a finer clock.

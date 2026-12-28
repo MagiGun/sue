@@ -288,7 +288,11 @@ impl SuePaint {
                 && !ui.input(|i| i.key_pressed(egui::Key::Escape) || i.key_pressed(egui::Key::Tab))
         });
         self.sync_canvas_frame(ui, cx, shown);
+        self.chrome.input = None;
         self.frame_controls(ui, cx);
+        if let Some(input) = self.chrome.input.take() {
+            input.publish(ui.ctx(), self, &cx.world.arena);
+        }
         if interrupted
             || self
                 .layer_palette

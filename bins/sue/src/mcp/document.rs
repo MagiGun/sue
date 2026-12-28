@@ -1,6 +1,7 @@
 //! Narrow data tools complement the general registry. Never put an
 //! arena copy or an encoded document in the protocol state.
 mod exposures;
+mod mapping;
 mod probe;
 pub(super) use probe::surface_budget;
 mod shading;
@@ -154,9 +155,8 @@ impl Session {
             if end < layers.len() {
                 status["next_offset"] = end.into();
             }
-            if let Some(r) = self.ctx.read_response(egui::Id::unique("sue-paint-canvas")) {
-                status["canvas_bounds"] =
-                    json!([r.rect.left(), r.rect.top(), r.rect.right(), r.rect.bottom()]);
+            if let Err(reason) = self.canvas_mapping(&mut status, pic) {
+                status["canvas_unavailable"] = reason.into();
             }
         }
         Ok(status)
