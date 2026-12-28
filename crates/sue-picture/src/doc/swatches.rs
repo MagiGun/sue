@@ -3,6 +3,7 @@
 //! Drawing a stroke with the same color never creates a reference.
 
 use std::collections::HashSet;
+use std::sync::Arc;
 
 use sue_core::txn::{DespawnEntity, Rename, SetProperty, SpawnEntity};
 use sue_core::{
@@ -12,6 +13,10 @@ use sue_core::{
 use sue_model::picture;
 
 use super::{Edit, FILL_COLOR, FILL_LAYER, new_fill_layer};
+
+pub mod animation;
+mod locks;
+pub use locks::{FillLocks, writable};
 
 /// Ordered collection of swatches in a project.
 pub const PALETTE: &str = "sue.paint.project_palette";
@@ -92,10 +97,14 @@ pub fn uses(arena: &Arena, id: EntityId) -> usize {
 
 /// The palette and documents have separate histories. Validate each
 /// transition before swapping any delta, including on undo and redo.
+#[derive(Clone)]
 enum Require {
     Nothing,
     Exists(EntityId),
     Unused(HashSet<EntityId>),
+    Palette(EntityId),
+    Metadata(Arc<HashSet<EntityId>>),
+    Colors(Arc<HashSet<EntityId>>),
 }
 
 impl Require {
@@ -104,7 +113,20 @@ impl Require {
             Self::Exists(id) if color(arena, *id).is_none() => {
                 Err(TxnError::new(tr!("project-color-missing")))
             }
+            Self::Palette(id) => locks::palette(arena, *id),
+            Self::Metadata(ids) | Self::Colors(ids) => {
+                for &id in ids.iter() {
+                    writable(arena, id)?;
+                }
+                if matches!(self, Self::Colors(_)) {
+                    locks::linked(arena, ids)?;
+                }
+                Ok(())
+            }
             Self::Unused(ids) => {
+                for &id in ids {
+                    writable(arena, id)?;
+                }
                 if let Some((_, fill)) = arena
                     .iter()
                     .find(|(_, entity)| link(entity).is_some_and(|id| ids.contains(&id)))
@@ -148,6 +170,16 @@ fn checked(edit: Edit, forward: Require, backward: Require) -> Edit {
     })
 }
 
+fn colors(edit: Edit, ids: HashSet<EntityId>) -> Edit {
+    let guard = Require::Colors(Arc::new(ids));
+    checked(edit, guard.clone(), guard)
+}
+
+fn metadata(edit: Edit, ids: HashSet<EntityId>) -> Edit {
+    let guard = Require::Metadata(Arc::new(ids));
+    checked(edit, guard.clone(), guard)
+}
+
 // Imported color sets can have thousands of entries. Bisect the available
 // interval so the keys stay short even for a very large single import.
 fn append_orders(out: &mut Vec<OrderKey>, left: &OrderKey, right: Option<&OrderKey>, count: usize) {
@@ -169,14 +201,14 @@ pub fn add(arena: &Arena, colors: &[(String, Color)]) -> Option<(Edit, Vec<Entit
         return None;
     }
     let mut edit = Edit::new(tr!("project-colors-add"));
-    let root =
+    let (root, forward) =
         if let Some((_, palette)) = arena.iter().find(|(_, entity)| entity.class() == PALETTE) {
-            palette.id()
+            (palette.id(), Require::Palette(palette.id()))
         } else {
             let palette = Entity::empty(tr!("project-colors"), PALETTE);
             let id = palette.id();
             edit = edit.then(SpawnEntity::new(palette));
-            id
+            (id, Require::Nothing)
         };
     let first = arena.relations().next_order(root, CHILD);
     let mut orders = Vec::with_capacity(colors.len());
@@ -192,14 +224,16 @@ pub fn add(arena: &Arena, colors: &[(String, Color)]) -> Option<(Edit, Vec<Entit
         );
     }
     let backward = Require::Unused(made.iter().copied().collect());
-    Some((checked(edit, Require::Nothing, backward), made))
+    Some((checked(edit, forward, backward), made))
 }
 
 /// Changes a swatch once. All fills read the result through their id.
 #[must_use]
 pub fn recolor(arena: &Arena, id: EntityId, value: Color) -> Option<Edit> {
-    (color(arena, id)? != value)
-        .then(|| Edit::new(tr!("project-color-edit")).then(SetProperty::new(id, COLOR, value)))
+    (color(arena, id)? != value).then(|| {
+        let edit = Edit::new(tr!("project-color-edit")).then(SetProperty::new(id, COLOR, value));
+        colors(edit, HashSet::from([id]))
+    })
 }
 
 /// Renames a swatch, ignoring empty or unchanged names.
@@ -207,8 +241,10 @@ pub fn recolor(arena: &Arena, id: EntityId, value: Color) -> Option<Edit> {
 pub fn rename(arena: &Arena, id: EntityId, name: &str) -> Option<Edit> {
     color(arena, id)?;
     let name = name.trim();
-    (!name.is_empty() && arena.get_by_id(id).ok()?.name() != name)
-        .then(|| Edit::new(tr!("project-color-rename")).then(Rename::new(id, name)))
+    (!name.is_empty() && arena.get_by_id(id).ok()?.name() != name).then(|| {
+        let edit = Edit::new(tr!("project-color-rename")).then(Rename::new(id, name));
+        metadata(edit, HashSet::from([id]))
+    })
 }
 
 /// Removes a swatch if it is unused when the edit runs.
@@ -219,7 +255,7 @@ pub fn remove(arena: &Arena, id: EntityId) -> Option<Edit> {
     Some(checked(
         edit,
         Require::Unused(HashSet::from([id])),
-        Require::Nothing,
+        Require::Palette(arena.relations().parent(id, CHILD)?),
     ))
 }
 
@@ -249,6 +285,18 @@ pub fn new_fill(
 /// color as a literal, so further palette edits leave the fill alone.
 #[must_use]
 pub fn bind(arena: &Arena, layer: EntityId, id: Option<EntityId>) -> Option<Edit> {
+    bind_at(arena, layer, id, None)
+}
+
+/// As [`bind`], keeping the displayed frame's color when unlinking an
+/// animated fill. A still picture continues to use the base color.
+#[must_use]
+pub fn bind_at(
+    arena: &Arena,
+    layer: EntityId,
+    id: Option<EntityId>,
+    time: Option<sue_core::Time>,
+) -> Option<Edit> {
     let fill = arena.get_by_id(layer).ok()?;
     let old = link(fill);
     if fill.class() != FILL_LAYER || picture::is_locked(fill) || old == id {
@@ -266,7 +314,8 @@ pub fn bind(arena: &Arena, layer: EntityId, id: Option<EntityId>) -> Option<Edit
         ),
         None => (
             tr!("project-color-unlink"),
-            fill_color(arena, fill),
+            time.and_then(|at| animation::sample(arena, old?, at))
+                .unwrap_or_else(|| fill_color(arena, fill)),
             SetProperty::remove(layer, LINK),
             Require::Nothing,
         ),

@@ -48,6 +48,7 @@ fn view_bytes(view: &FrameView) -> usize {
         .saturating_mul(2 * (size_of::<EntityId>() + 1));
     for extra in [
         size_of_val(view.onion.as_slice()),
+        size_of_val(view.fx.as_slice()).saturating_add(OVERHEAD),
         size_of_val(view.cameras.as_slice()),
         size_of_val(view.views_3d.as_slice()),
         size_of_val(view.figures.as_slice()),
@@ -55,8 +56,9 @@ fn view_bytes(view: &FrameView) -> usize {
         size_of_val(view.moves.as_slice()),
         size_of_val(view.pins.as_slice()),
         size_of_val(view.opacities.as_slice()),
+        size_of_val(view.fill_colors.as_slice()),
         view.pins.len().saturating_mul(PLAN),
-        9 * OVERHEAD,
+        10 * OVERHEAD,
     ] {
         bytes = bytes.saturating_add(extra);
     }

@@ -7,9 +7,12 @@ mod document;
 mod files;
 mod ink;
 mod layers;
+mod limb;
 mod paths;
 mod pins;
 mod protocol;
+mod swatches;
+mod timeline_effects;
 mod ui;
 mod vector_ink;
 mod world;
@@ -80,6 +83,9 @@ fn registry() -> Vec<Tool> {
         camera2d::tool_spec(),
         vector_ink::tool_spec(),
         between::tool_spec(),
+        limb::tool_spec(),
+        swatches::tool_spec(),
+        timeline_effects::tool_spec(),
         cels::cel_tool(),
         pins::pins_tool(),
         document::preview_tool(),
@@ -327,8 +333,11 @@ impl Session {
             return Err("A file picker is open. Use sue_file to answer or cancel.".into());
         }
         let data_edit = matches!(name, "sue_canvas" | "sue_action" | "sue_path")
+            || (name == "sue_swatches"
+                && !matches!(args["action"].as_str(), Some("list" | "inspect" | "looks")))
             || (name == "sue_vector" && args["action"] != "inspect")
-            || (name == "sue_between" && args["action"] == "apply")
+            || (matches!(name, "sue_between" | "sue_limb" | "sue_timeline_effects")
+                && args["action"] == "apply")
             || (name == "sue_color_pins"
                 && matches!(
                     args["action"].as_str(),
@@ -401,7 +410,9 @@ impl Session {
         for (index, step) in steps.iter().enumerate() {
             let name = step["tool"].as_str().unwrap_or_default();
             if matches!(name, "sue_batch" | "sue_preview")
-                || (name == "sue_between" && step["arguments"].get("size").is_some())
+                || (matches!(name, "sue_between" | "sue_timeline_effects")
+                    && step["arguments"].get("size").is_some())
+                || (name == "sue_limb" && step["arguments"].get("side").is_some())
                 || (name == "sue_color_pins" && step["arguments"]["image"] == true)
             {
                 return Err(format!(

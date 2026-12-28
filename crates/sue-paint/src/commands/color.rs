@@ -39,6 +39,25 @@ fn project_state(paint: &SuePaint, facts: &Facts<'_>, call: Call<'_>) -> ItemSta
         "color.project.undo" => colors.history.undo_label().is_some(),
         "color.project.redo" => colors.history.redo_label().is_some(),
         "color.project.new_fill" => selected.is_some() && paint.picture().is_some(),
+        "color.project.animate" => {
+            paint.project_frame(facts.arena).is_some() && colors.has_entries(facts.arena)
+        }
+        "color.project.key"
+        | "color.project.unkey"
+        | "color.project.previous_key"
+        | "color.project.next_key" => {
+            selected
+                .zip(paint.project_frame(facts.arena))
+                .is_some_and(|(id, at)| match call.name {
+                    "color.project.key" => true,
+                    "color.project.unkey" => {
+                        doc::swatches::animation::exact(facts.arena, id, at.time()).is_some()
+                    }
+                    _ => at
+                        .neighbor(facts.arena, id, call.name == "color.project.next_key")
+                        .is_some(),
+                })
+        }
         "color.project.link" => {
             selected.is_some()
                 && fill().is_some_and(|entity| doc::swatches::link(entity) != selected)
@@ -78,6 +97,19 @@ pub(super) const COMMANDS: &[Command<SuePaint>] = &[
     ),
     project("color.project.link", "project-color-link", "link"),
     project("color.project.unlink", "project-color-unlink", "link"),
+    project("color.project.animate", "swatch-time-open", "keyframes"),
+    project(
+        "color.project.key",
+        "swatch-time-drawing-key",
+        "keyframe-add",
+    ),
+    project("color.project.unkey", "swatch-time-delete", "delete"),
+    project(
+        "color.project.previous_key",
+        "swatch-time-previous",
+        "frame-prev",
+    ),
+    project("color.project.next_key", "swatch-time-next", "frame-next"),
     Command::new(
         "color.settings",
         "color-settings",

@@ -44,7 +44,7 @@ struct Kept {
 
 /// Only the most recent visible frame, never a raster per keyframe.
 #[derive(Clone, Debug, Default)]
-pub(super) struct CameraRasters(HashMap<EntityId, Arc<Kept>>);
+pub(super) struct CameraRasters(HashMap<EntityId, Arc<Kept>>, super::gather::FxCache);
 
 struct Frame<'a> {
     view: Option<&'a FrameView>,
@@ -91,6 +91,12 @@ fn shot_frame(view: &FrameView, ids: &HashSet<EntityId>) -> FrameView {
             .filter(|(id, _)| include(id))
             .copied()
             .collect(),
+        fill_colors: view
+            .fill_colors
+            .iter()
+            .filter(|(id, _)| include(id))
+            .copied()
+            .collect(),
         world_placements: view
             .world_placements
             .iter()
@@ -111,14 +117,14 @@ impl CameraRasters {
         picture: EntityId,
         options: RenderOptions,
         view: Option<&FrameView>,
-        live: Option<&dyn LiveStroke>,
+        live: Option<&Arc<dyn LiveStroke>>,
     ) -> Vec<Layer<'a>> {
         let mut layers = gather_stack(arena, picture, options, view);
         let mut previous = std::mem::take(self);
         let ink = live.and_then(|stroke| {
             let version = stroke.projected_revision()?;
             let world = three::world::owner(arena, stroke.layer())?;
-            Some((world, version, stroke))
+            Some((world, version, stroke.as_ref()))
         });
         self.apply(
             arena,
@@ -131,6 +137,10 @@ impl CameraRasters {
             &mut layers,
             &mut previous,
         );
+        if let Some(view) = view.filter(|v| !v.fx.is_empty()) {
+            self.1
+                .bake(arena, picture, view, &mut layers, live, &mut previous.1);
+        }
         layers
     }
 

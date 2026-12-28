@@ -2681,3 +2681,13 @@ of a new animation folder**. Turn on **Prepare scanned drawings**. Choose
 the punched edge and any cleanup options. **Prepare and Review** shows
 the alignment before import. Check failures before deciding to skip a
 sheet. The original files stay untouched.
+
+### Character animation and timed color
+
+Draw each piece on its own layer. Put long hair behind the neck and collar. Keep the fringe above the face and leave overlap at elbows and wrists. Select the upper arm in the Layer palette, choose Animation > Animate Limbs and select the lower arm and hand from the same folder. Place the shoulder, elbow and wrist in Bind. In Pose drag the wrist to set a key, or tap the elbow to reverse the bend. Move a diamond on the strip to change the timing. Review the movement before applying. The hand or foot can follow the lower part and have a separate end angle. Apply saves the rig as one edit. Use the regular Undo for the rig, or the arrows in the editor to undo a trial pose.
+
+Layer > Project Colors > Animate Project Colors lets you key a swatch on the current frame. Linear blends to the next key. Hold keeps a color until another key. Click a dot or drag the colored strip to scrub. Looks remembers a group of colors so you can key a whole lighting change. A key changes every linked fill at that elapsed time, including other pictures at different frame rates. Palette edits have separate undo and redo. If an edit is blocked, check all uses of that color for locked layers or timeline rows. Stills and frames before the first key keep the base color.
+
+Select an image or folder on the timeline and open Animation > Timeline Effects. Add an effect, set a value and move to another frame. A value change keys that stage. Change the order to choose whether a highlight glows before or after a blur. Compare shows the layer with the stack bypassed. Switch a stage off to retain its keys. Remove deletes the stage. On narrow screens use Edit stack for order and Settings for values. The stack is shared by the layer's whole animation. A Through folder with active effects is composited together first.
+
+To make a copy of the current composite, use Merge Visible to New Layer. Rasterizing one drawing samples its local colors and effects and replaces that drawing at every exposure. Work on a copy if you need a different version on a single frame. Never flatten the only copy of an animated project.

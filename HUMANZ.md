@@ -5431,3 +5431,11 @@ the clip. Shift and Trace changes registration of references without
 rewriting the cel. Auto Paint Frames uses local motion to distinguish
 moving neighbors and requires more support for a distant match after
 a disappearance.
+
+### Character animation and timed color
+
+The pose solver samples sibling layers in parent space. Standalone layers and folders retain their own drawings. The form previews an isolated draft and the regular compositor evaluates it for playback and export. Time is shared between color keys and held cels. Both the frame cache and the Auto Paint Frames preview account for sampled colors. Palette history validates the set of links at transaction time, including hidden layers in closed pictures and other timelines. Timeline effects are ordered curves with bounded radii and padded render regions. Newly added layer paint and effect parameters must participate in frame equality and display when scrubbing, rendering and exporting.
+
+The three local tools share native drafts and transaction boundaries. See docs/local-mcp.md for numerical and preview workflows. A client must handle rejected or stale edits without using a new revision to force its first attempt. The compact layout tests run with the embedded dialog's clip bounds. The layer drag regression recognizes an indented line by its end cap and checks that a nested drop lands between the named rows.
+
+PNG export uses fast compression and the horizontal predictor. Regression tests cover malformed dimensions, gray data and RGBA values under fully transparent pixels. Tests compare decoded pixels because valid encoders may produce different bytes.

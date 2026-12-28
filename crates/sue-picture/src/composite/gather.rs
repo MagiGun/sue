@@ -11,6 +11,8 @@ use sue_model::picture::{self, LayerKind, LayerStyle};
 use super::{Compositor, FrameView, LiveStroke, RenderOptions, split};
 
 mod export;
+mod fx;
+pub(super) use fx::Cache as FxCache;
 mod shade;
 
 /// A correction layer's change, ready for every pixel: a table a channel
@@ -74,8 +76,11 @@ pub(super) enum Source<'a> {
 
 /// Live color for the canvas and layer thumbnail.
 pub(super) fn fill(arena: &Arena, entity: &sue_core::Entity) -> Source<'static> {
-    let color =
-        crate::doc::swatches::fill_color(arena, entity).to_space(sue_core::ColorSpace::Srgb);
+    solid(crate::doc::swatches::fill_color(arena, entity))
+}
+
+fn solid(color: sue_core::Color) -> Source<'static> {
+    let color = color.to_space(sue_core::ColorSpace::Srgb);
     Source::Solid([color.rgb[0], color.rgb[1], color.rgb[2], color.alpha])
 }
 
@@ -138,6 +143,8 @@ pub(super) struct Layer<'a> {
     pub(super) occupancy: Option<std::sync::Arc<Occupancy>>,
     /// The stroke being painted on it, not in its pixels yet.
     pub(super) live: Option<std::sync::Arc<dyn LiveStroke>>,
+    /// A painted stroke was already sampled into this effect pass.
+    pub(super) filtered: bool,
 }
 
 impl<'a> Layer<'a> {
@@ -161,6 +168,7 @@ impl<'a> Layer<'a> {
             lines: None,
             occupancy: None,
             live: None,
+            filtered: false,
         }
     }
 }
@@ -460,7 +468,15 @@ fn preview_mode(view: Option<&FrameView>, id: EntityId) -> Option<sue_model::Ble
 /// Isolation and inherited masks and opacity must all follow the mode
 /// being previewed, including when the folder changes to or from Through.
 fn folder_mode(arena: &Arena, folder: EntityId, view: Option<&FrameView>) -> sue_model::BlendMode {
-    preview_mode(view, folder).unwrap_or_else(|| crate::doc::folder_blend(arena, folder))
+    let mode =
+        preview_mode(view, folder).unwrap_or_else(|| crate::doc::folder_blend(arena, folder));
+    if mode == sue_model::BlendMode::Through && view.and_then(|v| v.effects_on(folder)).is_some() {
+        // An effect on a composite must not take in the backdrop. The
+        // document's Through setting resumes as soon as the effect stops.
+        sue_model::BlendMode::Normal
+    } else {
+        mode
+    }
 }
 
 /// `style` of layer `id` as the Through folders around it pass it on:
@@ -596,7 +612,16 @@ fn gather_layer<'a>(
             let color = picture::paper_color(entity).to_space(sue_core::ColorSpace::Srgb);
             Source::Paper(color.rgb)
         }
-        LayerKind::Other if entity.class() == crate::doc::FILL_LAYER => fill(arena, entity),
+        LayerKind::Other if entity.class() == crate::doc::FILL_LAYER => how
+            .view
+            .and_then(|view| {
+                let i = view
+                    .fill_colors
+                    .binary_search_by_key(&entity.id(), |pair| pair.0)
+                    .ok()?;
+                Some(view.fill_colors[i].1)
+            })
+            .map_or_else(|| fill(arena, entity), solid),
         LayerKind::Other if entity.class() == crate::doc::GRADIENT_LAYER => {
             Source::Gradient(Box::new(crate::doc::Gradient::of(entity)))
         }
@@ -889,7 +914,7 @@ impl Compositor {
             self.picture,
             RenderOptions::default(),
             self.view.as_ref(),
-            self.live.as_deref(),
+            self.live.as_ref(),
         )
     }
 
@@ -904,7 +929,7 @@ impl Compositor {
             && live.projected_revision().is_none()
         {
             for layer in &mut all {
-                if layer.id == Some(live.layer()) {
+                if !layer.filtered && layer.id == Some(live.layer()) {
                     layer.live = Some(live.clone());
                 }
             }

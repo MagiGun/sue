@@ -680,6 +680,8 @@ pub fn menus() -> Vec<Menu> {
                 item("anim.cel.new"),
                 item("anim.cel.duplicate"),
                 item("anim.color_pins"),
+                item("anim.limb"),
+                item("anim.effects"),
                 item("anim.between"),
                 sub(
                     &tr!("edit-track"),
@@ -887,6 +889,7 @@ pub fn menus() -> Vec<Menu> {
                     vec![
                         item("color.project.show"),
                         item("color.project.add"),
+                        item("color.project.animate"),
                         SEP,
                         item("color.project.new_fill"),
                         item("color.project.link"),

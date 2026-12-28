@@ -245,6 +245,12 @@ impl SuePaint {
         }
         self.anim_ui.cels.next_frame();
         self.sound_export_ui(cx, ctx);
+        // The effect dialog scrubs its own frame. Keep the actual playhead
+        // and every cel, layer and camera key untouched until acceptance.
+        if let Some(view) = self.timeline_fx_preview(&cx.world.arena) {
+            self.anim_ui.sound.reset(cx);
+            return self.set_animation_view(Some(view));
+        }
         // An older project's cels go into their animation folders once a
         // session (undo takes that back and it stays back).
         if let Some(picture) = self.picture()

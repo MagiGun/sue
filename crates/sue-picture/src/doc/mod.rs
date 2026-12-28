@@ -43,8 +43,8 @@ pub use layers::merge_layers as merge_picked;
 pub use layers::{
     CORRECTION, CORRECTION_FILTER, REFERENCE, TEXT, add_layer_pixels, add_layers_pixels, add_paper,
     add_raster_layer, add_raster_layer_at, add_vector_layer, add_vector_lines, delete, duplicate,
-    is_reference, landed, merge_down, merge_layers, merge_visible, merge_visible_at,
-    merge_visible_here, new_correction, transfer_down,
+    is_reference, landed, merge_down, merge_down_at, merge_layers, merge_layers_at, merge_visible,
+    merge_visible_at, merge_visible_here, merge_visible_here_at, new_correction, transfer_down,
 };
 pub use lines_tones::{LinesAndTones, lines_and_tones};
 pub use masks::{
@@ -58,7 +58,7 @@ pub use palette::{
 };
 pub use picked::{
     check_world_selection, delete_layers, duplicate_layers, folder_insert, move_layers, outermost,
-    rasterize_any, rasterizes, set_layers, with_members,
+    rasterize_any, rasterize_at, rasterizes, set_layers, with_members,
 };
 pub(crate) use picked::{duplicate_block, duplicate_block_with};
 

@@ -37,6 +37,8 @@ pub(crate) const TREE: &[Entry] = &[
     Item("anim.cel.new"),
     Item("anim.cel.duplicate"),
     Item("anim.color_pins"),
+    Item("anim.limb"),
+    Item("anim.effects"),
     Item("anim.between"),
     Sub(
         || tr!("edit-track"),
@@ -282,6 +284,8 @@ mod tests {
                 "anim.cel.new",
                 "anim.cel.duplicate",
                 "anim.color_pins",
+                "anim.limb",
+                "anim.effects",
                 "anim.between",
                 "[Edit Track]",
                 "-",
@@ -304,7 +308,7 @@ mod tests {
         // The Timeline submenu as Clip Studio Paint's: Enable, New,
         // previous and next, Change settings, Change frame rate (Edit
         // Timeline), Insert and Delete frame.
-        let Some(Sub(_, timeline)) = TREE.get(12) else {
+        let Some(Sub(_, timeline)) = TREE.get(14) else {
             panic!("a Timeline submenu");
         };
         assert_eq!(

@@ -322,3 +322,51 @@ fn invalid_spans_wrong_exposure_and_retouched_masks_fail_without_needing_an_unlo
         .unwrap();
     assert!(check(&arena, &drawing).is_none());
 }
+
+#[test]
+fn held_ink_previews_its_linked_color_at_each_frame_before_and_after_paint() {
+    use doc::swatches::{
+        self,
+        animation::{self, ColorKey, Transition},
+    };
+    let (mut arena, page, _, ink) = scene(SIZE);
+    let (mut add, ids) =
+        swatches::add(&arena, &[("Ribbon".into(), Color::srgb8(10, 60, 215))]).unwrap();
+    add.apply(&mut arena).unwrap();
+    let rate = anim::timeline(&arena, page).unwrap().rate;
+    for (f, color) in [
+        (0, Color::srgb8(20, 200, 180)),
+        (4, Color::srgb8(240, 40, 60)),
+    ] {
+        animation::put(
+            &arena,
+            ids[0],
+            Time::from_frames(f, rate),
+            ColorKey {
+                color,
+                transition: Transition::Linear,
+            },
+        )
+        .unwrap()
+        .apply(&mut arena)
+        .unwrap();
+    }
+    let spans = vec![[8, 8, 26], [9, 8, 26]];
+    let (drawing, mut pins) = planned(ink, vec![hit(1, spans.clone())]);
+    pins.pins[0].swatch = Some(ids[0]);
+    let keys = [0, 2, 4];
+    let proof = |arena: &Arena| {
+        keys.map(|at| preview_auto_paint_at(arena, page, &drawing, &pins, at, SIZE).unwrap())
+    };
+    let proposed = proof(&arena);
+    assert_ne!(proposed[0], proposed[1]);
+    assert_ne!(proposed[1], proposed[2]);
+    let mut flat = fill(ink, 1, HAIR, spans);
+    flat.swatch = Some(ids[0]);
+    color_pins::apply(&arena, page, &[flat])
+        .unwrap()
+        .apply(&mut arena)
+        .unwrap();
+    assert_eq!(proposed, keys.map(|at| frame(&arena, page, at, SIZE)));
+    assert_eq!(proposed, proof(&arena));
+}

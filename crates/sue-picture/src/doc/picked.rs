@@ -13,7 +13,7 @@ use super::{
     Edit, MASK, MEMBER, folder_of, folders_around, is_folder, keys_above, label, layers, mask_of,
     new_folder, size_of,
 };
-use crate::composite::{RenderOptions, render};
+use crate::composite::{FrameView, RenderOptions, render_view};
 use crate::three::world;
 
 /// The camera's own raster is transparent and a linked layer is sampled
@@ -185,7 +185,7 @@ pub fn duplicate_layers(
     let mut edit = Edit::new(tr!("duplicate-layer"));
     let mut copies = Vec::new();
     let mut timeline = crate::anim::timeline(arena, picture).cloned();
-    for top in picked {
+    for &top in &picked {
         let block = with_members(arena, picture, &[top]);
         let keys = keys_above(arena, picture, Some(top), block.len());
         let source = arena.get_by_id(top).map_err(|error| error.to_string())?;
@@ -198,6 +198,7 @@ pub fn duplicate_layers(
         }
         copies.push(map[&top]);
     }
+    edit = crate::anim::motion::limb::relink_copies(arena, &picked, &copies, edit);
     if let Some(sequence) = timeline
         && crate::anim::timeline(arena, picture) != Some(&sequence)
     {
@@ -440,7 +441,13 @@ fn clipped_outside(arena: &Arena, picture: EntityId, layer: EntityId, merged: &[
 /// What the picked layers show together, as the picture shows them
 /// without the folders around them: a full-size raster, every effect,
 /// mask, mode and folder in it baked.
-fn composite_of(arena: &Arena, picture: EntityId, ids: &[EntityId]) -> Option<RasterTile2D> {
+fn composite_of(
+    arena: &Arena,
+    picture: EntityId,
+    ids: &[EntityId],
+    frame: u32,
+    keep: Option<EntityId>,
+) -> Option<RasterTile2D> {
     let [width, height] = size_of(arena, picture).ok()?;
     let shown = with_members(arena, picture, ids);
     let picked = outermost(arena, picture, ids);
@@ -464,11 +471,37 @@ fn composite_of(arena: &Arena, picture: EntityId, ids: &[EntityId]) -> Option<Ra
             sue_core::ReversibleTransaction::apply(&mut unclip, &mut alone).ok()?;
         }
     }
-    let pixels = render(
+    // Baking a drawing takes the paint and layer effects at the requested
+    // time. Do not apply shot-space motion, crop or onion skin to a cel.
+    // A surviving lower layer still owns its effect channels after merging.
+    let view = crate::anim::timeline(arena, picture).map(|timeline| {
+        let at = sue_core::Time::from_frames(i64::from(frame), timeline.rate);
+        let mut view = FrameView::default();
+        for &id in &shown {
+            let Ok(entity) = arena.get_by_id(id) else {
+                continue;
+            };
+            if let Some(swatch) = super::swatches::link(entity)
+                && let Some(color) = super::swatches::animation::animated(arena, swatch, at)
+            {
+                view.fill_colors.push((id, color));
+            }
+            if Some(id) != keep
+                && let Some(effect) = crate::anim::motion::fx::sample(entity, at)
+            {
+                view.fx.push((id, effect));
+            }
+        }
+        view.fill_colors.sort_unstable_by_key(|item| item.0);
+        view.fx.sort_unstable_by_key(|item| item.0);
+        view
+    });
+    let pixels = render_view(
         &alone,
         picture,
         [0, 0, width, height],
         RenderOptions::default(),
+        view.as_ref(),
     );
     RasterTile2D::from_bytes(width, height, PixelFormat::Rgba8, pixels).ok()
 }
@@ -519,6 +552,7 @@ pub fn merge_picked(
     arena: &Arena,
     picture: EntityId,
     ids: &[EntityId],
+    frame: u32,
 ) -> Result<(Edit, EntityId), String> {
     let picked = outermost(arena, picture, ids);
     let folders = picked.iter().any(|id| is_folder(arena, *id));
@@ -555,7 +589,6 @@ pub fn merge_picked(
     {
         return Err(tr!("is-locked", name = locked.name()));
     }
-    let tile = composite_of(arena, picture, &picked).ok_or(tr!("the-picture-has-no-size"))?;
     // The lowest picked layer clipped to one that is not merged: the
     // merged layer stays clipped to it, as the lowest one was.
     let keep_clip = picked
@@ -571,6 +604,8 @@ pub fn merge_picked(
                 .is_ok_and(|entity| entity.class() == class::LAYER)
             && super::raster(arena, *id).is_some()
     });
+    let tile = composite_of(arena, picture, &picked, frame, lowest)
+        .ok_or(tr!("the-picture-has-no-size"))?;
     let (mut edit, into) = match lowest {
         Some(into) => {
             let edit = Edit::new(&label)
@@ -677,6 +712,19 @@ pub fn rasterize_any(
     picture: EntityId,
     layer: EntityId,
 ) -> Result<(Edit, EntityId), String> {
+    rasterize_at(arena, picture, layer, 0)
+}
+
+/// Rasterize a drawing, sampling linked colors and effects at the active frame.
+///
+/// # Errors
+/// Uses the same layer, lock and size checks as [`rasterize_any`].
+pub fn rasterize_at(
+    arena: &Arena,
+    picture: EntityId,
+    layer: EntityId,
+    frame: u32,
+) -> Result<(Edit, EntityId), String> {
     if !rasterizes(arena, layer) {
         return Err(tr!("only-vector-layers-rasterize"));
     }
@@ -687,6 +735,7 @@ pub fn rasterize_any(
     let folder = is_folder(arena, layer);
     let gone = with_members(arena, picture, &[layer]);
     check_world_selection(arena, picture, &gone)?;
+    super::layers::check_cel_merge(arena, gone.iter().copied())?;
     // What the layer itself shows, laid on plainly: its opacity and mode
     // stay properties, its mask stays a mask.
     let mut alone = arena.clone();
@@ -711,7 +760,8 @@ pub fn rasterize_any(
         sue_core::ReversibleTransaction::apply(&mut step, &mut alone)
             .map_err(|error| error.to_string())?;
     }
-    let tile = composite_of(&alone, picture, &[layer]).ok_or(tr!("the-picture-has-no-size"))?;
+    let tile = composite_of(&alone, picture, &[layer], frame, None)
+        .ok_or(tr!("the-picture-has-no-size"))?;
     let label = tr!("rasterize");
     let (mut edit, id) = raster_in_place_of(arena, picture, layer, tile, &label)?;
     // How it was laid on, kept.
@@ -750,6 +800,11 @@ pub fn rasterize_any(
         edit = mask_over_canvas(arena, picture, layer, edit)?;
     }
     edit = remove_layers(arena, &gone, mask_of(arena, layer), edit);
+    if crate::anim::cel_folder(arena, layer).is_some()
+        && let Some(retime) = crate::anim::cels::rekeyed(arena, picture, &[layer], id)
+    {
+        edit = edit.then(retime);
+    }
     Ok((edit, id))
 }
 
@@ -777,6 +832,7 @@ pub(super) fn merge_down_baked(
     picture: EntityId,
     layer: EntityId,
     below: EntityId,
+    frame: u32,
 ) -> Result<Edit, String> {
     let entity = arena.get_by_id(below).map_err(|error| error.to_string())?;
     if picture::is_locked(entity) {
@@ -794,8 +850,8 @@ pub(super) fn merge_down_baked(
         sue_core::ReversibleTransaction::apply(&mut step, &mut alone)
             .map_err(|error| error.to_string())?;
     }
-    let tile =
-        composite_of(&alone, picture, &[below, layer]).ok_or(tr!("the-picture-has-no-size"))?;
+    let tile = composite_of(&alone, picture, &[below, layer], frame, Some(below))
+        .ok_or(tr!("the-picture-has-no-size"))?;
     let name = arena
         .get_by_id(layer)
         .map(|entity| entity.name().to_owned())

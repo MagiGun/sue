@@ -20,7 +20,10 @@ impl SuePaint {
             return;
         };
         let link = swatches::link(fill);
-        let shown = swatches::fill_color(arena, fill);
+        let frame = self.project_frame(arena);
+        let shown = link
+            .and_then(|id| swatches::animation::sample(arena, id, frame?.time()))
+            .unwrap_or_else(|| swatches::fill_color(arena, fill));
         let [r, g, b] = rgb(shown);
         let alpha = (shown.alpha.clamp(0.0, 1.0) * 255.0).round() as u8;
         let hex = crate::color::hex([r, g, b]);
@@ -50,6 +53,18 @@ impl SuePaint {
             self.show_project_colors(arena, link);
         }
         if info.locked {
+            return;
+        }
+        if let Some(id) = link
+            && frame.is_some()
+            && swatches::color(arena, id).is_some()
+            && sue_wm::ui::button("fill-animate-color", &tr!("swatch-time-open"))
+                .icon(sue_wm::icons::Icon::Keyframes)
+                .full_width()
+                .show(ui, theme)
+                .clicked()
+        {
+            self.show_color_keys(arena, Some(id));
             return;
         }
         if let Some(selected) = self.project_colors.selected

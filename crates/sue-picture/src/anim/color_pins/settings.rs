@@ -45,6 +45,16 @@ impl Pin {
         }
     }
 
+    /// Color in an animation drawing, including held or interpolated
+    /// keys in the linked Project Colors swatch.
+    #[must_use]
+    pub fn rgba_at(&self, arena: &Arena, time: sue_core::Time) -> [u8; 4] {
+        self.swatch
+            .and_then(|id| swatches::animation::sample(arena, id, time))
+            .map(display_rgba)
+            .unwrap_or(self.color)
+    }
+
     /// Preview in display colors, matching linked fills.
     #[must_use]
     pub fn rgba(&self, arena: &Arena) -> [u8; 4] {
@@ -57,9 +67,13 @@ impl Pin {
 /// Resolve the same displayed color as the linked layer.
 #[must_use]
 pub fn project_rgba(arena: &Arena, id: EntityId) -> Option<[u8; 4]> {
-    let color = swatches::color(arena, id)?.to_space(ColorSpace::Srgb);
+    swatches::color(arena, id).map(display_rgba)
+}
+
+fn display_rgba(color: sue_core::Color) -> [u8; 4] {
+    let color = color.to_space(ColorSpace::Srgb);
     let [r, g, b] = color.rgb;
-    Some([r, g, b, color.alpha].map(|v| (v.clamp(0., 1.) * 255.).round() as u8))
+    [r, g, b, color.alpha].map(|v| (v.clamp(0., 1.) * 255.).round() as u8)
 }
 
 /// Per-animation-folder state. Timeline direction and review range are

@@ -18,6 +18,8 @@ pub struct FrameView {
     pub hidden: HashSet<EntityId>,
     /// Cels shown anyway.
     pub onion: Vec<Skin>,
+    /// Timeline Effects after local composition, sorted by layer or folder.
+    pub fx: Vec<(EntityId, crate::anim::motion::fx::Sample)>,
     /// Camera folders and what each canvas point sees through them (an
     /// affine map, `camera::Camera::map`).
     pub cameras: Vec<(EntityId, [f32; 6])>,
@@ -44,6 +46,9 @@ pub struct FrameView {
     /// Layers and folders whose opacity their keyframes set at this frame
     /// (0 to 1), in place of their own.
     pub opacities: Vec<(EntityId, f32)>,
+    /// Animated Project Colors sampled at this frame, sorted by fill id.
+    /// Held drawings can share a prepared frame while the colors hold too.
+    pub fill_colors: Vec<(EntityId, sue_core::Color)>,
     /// A mode under consideration in the Layer palette. Only the canvas
     /// carries this override, so exports and the layer itself stay intact.
     pub blend_preview: Option<(EntityId, sue_model::BlendMode)>,
@@ -51,6 +56,25 @@ pub struct FrameView {
     /// as its layer color would, the picture itself unchanged (Layer
     /// Settings, Display palette colors on canvas).
     pub palette_colors: bool,
+}
+
+impl FrameView {
+    /// Replace one layer's render settings before committing a draft.
+    pub fn preview_fx(&mut self, id: EntityId, fx: Option<crate::anim::motion::fx::Sample>) {
+        match (self.fx.binary_search_by_key(&id, |pair| pair.0), fx) {
+            (Ok(index), Some(fx)) => self.fx[index].1 = fx,
+            (Err(index), Some(fx)) => self.fx.insert(index, (id, fx)),
+            (Ok(index), None) => {
+                self.fx.remove(index);
+            }
+            (Err(_), None) => {}
+        }
+    }
+
+    pub(super) fn effects_on(&self, id: EntityId) -> Option<crate::anim::motion::fx::Sample> {
+        let at = self.fx.binary_search_by_key(&id, |pair| pair.0).ok()?;
+        Some(self.fx[at].1)
+    }
 }
 
 /// `outer` followed by `inner`: the map that sees through `outer` first,

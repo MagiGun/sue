@@ -1526,6 +1526,15 @@ pub(super) const COMMANDS: &[Command<SuePaint>] = &[
     )
     .with(Flags::PALETTE)
     .search_as("inbetween-terms"),
+    c(
+        "anim.effects",
+        "timeline-fx-command",
+        "keyframe-add",
+        |paint, cx, _| paint.ask_timeline_fx(cx),
+    ),
+    c("anim.limb", "limb-open", "keyframe-add", |paint, cx, _| {
+        paint.open_limb(cx)
+    }),
     c("anim.cel.new", "new-animation-cel", "cel-new", cel_new),
     c(
         "anim.cel.duplicate",

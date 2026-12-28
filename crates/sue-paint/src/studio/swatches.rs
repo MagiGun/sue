@@ -2,15 +2,77 @@
 //! own their fills, so undo on one canvas never reverses a color change
 //! made from a different canvas.
 
-use sue_core::{Arena, Color, ColorSpace, EntityId, NodeId, UndoStack};
+use sue_core::{Arena, Color, ColorSpace, EntityId, NodeId, Rate, Time, UndoStack};
 use sue_wm::AppletContext;
 
 use super::SuePaint;
 use crate::dialogs::{ColorDialog, ColorTarget, Dialog};
+use crate::doc::swatches::animation::{self, ColorKey, Transition};
 use crate::doc::{self, swatches};
 use crate::dock::Palette;
 
 pub(super) const SAVE_KEY: &str = "sue.paint.project_colors";
+
+/// Only the in-progress color and picker choices belong to the panel.
+/// Curves and saved looks belong to swatches in the project.
+#[derive(Default)]
+pub(crate) struct KeyEditor {
+    pub(crate) showing: bool,
+    pub(crate) looks: bool,
+    pub(crate) draft: Option<KeyDraft>,
+    pub(crate) target: u32,
+    pub(crate) group: std::collections::HashSet<EntityId>,
+    pub(crate) name: String,
+    pub(crate) chosen: String,
+    pub(crate) transition: Transition,
+}
+
+pub(crate) struct KeyDraft {
+    pub(crate) id: EntityId,
+    pub(crate) time: Time,
+    pub(crate) revision: u64,
+    pub(crate) value: ColorKey,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct ColorFrame {
+    pub(crate) rate: Rate,
+    pub(crate) frame: u32,
+    pub(crate) length: u32,
+}
+
+impl ColorFrame {
+    pub(crate) fn time(self) -> Time {
+        Time::from_frames(i64::from(self.frame), self.rate)
+    }
+
+    pub(crate) fn key_warning(self, arena: &Arena, id: EntityId) -> Option<String> {
+        animation::unsupported(arena, id, self.time()).then(|| {
+            tr!(
+                "swatch-time-protected",
+                color = arena.get_by_id(id).map_or("", |e| e.name()),
+                frame = self.frame + 1
+            )
+        })
+    }
+
+    /// A shared color may have keys on another picture's finer frame
+    /// grid. Seek the first frame that actually shows such a key.
+    pub(crate) fn at(self, time: Time) -> Option<u32> {
+        let start = crate::anim::frame_index(time, self.rate);
+        let index = start.saturating_add(i64::from(Time::from_frames(start, self.rate) < time));
+        u32::try_from(index).ok().filter(|&i| i < self.length)
+    }
+
+    pub(crate) fn neighbor(self, arena: &Arena, id: EntityId, next: bool) -> Option<u32> {
+        let mut frames = animation::times(arena, id).filter_map(|time| self.at(time));
+        if next {
+            frames.find(|&i| i > self.frame)
+        } else {
+            frames.rfind(|&i| i < self.frame)
+        }
+    }
+}
 
 pub(crate) struct ProjectColors {
     /// Only ids are cached. Swatch names, colors and order live in the arena.
@@ -19,6 +81,7 @@ pub(crate) struct ProjectColors {
     pub(crate) showing: bool,
     pub(crate) reveal: Option<usize>,
     pub(crate) history: UndoStack<Arena>,
+    pub(crate) keys: KeyEditor,
     loaded: bool,
     saved: Option<NodeId>,
     saving: Option<NodeId>,
@@ -32,6 +95,7 @@ impl Default for ProjectColors {
             showing: false,
             reveal: None,
             history: UndoStack::new(),
+            keys: KeyEditor::default(),
             loaded: false,
             saved: Some(NodeId::ROOT),
             saving: None,
@@ -42,6 +106,10 @@ impl Default for ProjectColors {
 impl ProjectColors {
     fn refresh(&mut self, arena: &Arena) {
         self.ids = swatches::list(arena);
+        self.keys
+            .group
+            .retain(|id| swatches::color(arena, *id).is_some());
+        self.keys.draft = None;
         self.loaded = true;
         self.selected = self
             .selected
@@ -55,6 +123,14 @@ impl ProjectColors {
     pub(crate) fn load(&mut self, arena: &Arena) {
         if !self.loaded {
             self.refresh(arena);
+        }
+    }
+
+    pub(crate) fn has_entries(&self, arena: &Arena) -> bool {
+        if self.loaded {
+            !self.ids.is_empty()
+        } else {
+            arena.with_class(swatches::PALETTE).next().is_some()
         }
     }
 
@@ -82,15 +158,17 @@ impl ProjectColors {
         self.saved != Some(self.history.cursor())
     }
 
-    fn change(&mut self, cx: &mut AppletContext<'_>, edit: doc::Edit) -> bool {
-        let arena = &mut cx.world.arena;
-        match self.history.apply(arena, edit) {
-            Ok(_) => {
-                self.refresh(arena);
-                true
-            }
+    pub(super) fn apply(&mut self, arena: &mut Arena, edit: doc::Edit) -> Result<(), String> {
+        self.history.apply(arena, edit).map_err(|e| e.to_string())?;
+        self.refresh(arena);
+        Ok(())
+    }
+
+    pub(crate) fn change(&mut self, cx: &mut AppletContext<'_>, edit: doc::Edit) -> bool {
+        match self.apply(&mut cx.world.arena, edit) {
+            Ok(()) => true,
             Err(error) => {
-                cx.fail(error.to_string());
+                cx.fail(error);
                 false
             }
         }
@@ -125,6 +203,25 @@ fn named(name: &str, rgb: [u8; 3]) -> (String, Color) {
 }
 
 impl SuePaint {
+    pub(crate) fn show_color_keys(&mut self, arena: &Arena, selected: Option<EntityId>) {
+        self.show_project_colors(arena, selected);
+        let keys = &mut self.project_colors.keys;
+        keys.showing = true;
+        keys.looks = false;
+        keys.draft = None;
+    }
+
+    pub(crate) fn project_frame(&self, arena: &Arena) -> Option<ColorFrame> {
+        let doc = self.doc()?;
+        let rate = crate::anim::timeline(arena, doc.picture)?.rate;
+        let length = crate::anim::length(arena, doc.picture);
+        Some(ColorFrame {
+            rate,
+            frame: doc.frame.min(length.saturating_sub(1)),
+            length,
+        })
+    }
+
     pub(crate) fn show_project_colors(&mut self, arena: &Arena, selected: Option<EntityId>) {
         self.project_colors.load(arena);
         if let Some(id) = selected
@@ -138,13 +235,18 @@ impl SuePaint {
                 .position(|&found| found == id);
         }
         self.project_colors.showing = true;
+        self.project_colors.keys.showing = false;
         self.set_menu = false;
         self.set_tab = 0;
         self.show_palette(Palette::ColorSet);
     }
 
     pub(crate) fn pick_project_color(&mut self, arena: &Arena, id: EntityId) {
-        if let Some(value) = swatches::color(arena, id) {
+        if let Some(value) = self
+            .project_frame(arena)
+            .and_then(|at| animation::sample(arena, id, at.time()))
+            .or_else(|| swatches::color(arena, id))
+        {
             self.project_colors.selected = Some(id);
             self.set_drawing_color(rgb(value));
             self.transparent = false;
@@ -219,6 +321,52 @@ impl SuePaint {
         let selected = self.project_colors.selected;
         match command {
             "color.project.show" => self.show_project_colors(&cx.world.arena, None),
+            "color.project.animate" => {
+                self.show_color_keys(&cx.world.arena, selected);
+            }
+            "color.project.key"
+            | "color.project.unkey"
+            | "color.project.previous_key"
+            | "color.project.next_key" => {
+                let arena = &cx.world.arena;
+                let (Some(id), Some(at)) = (selected, self.project_frame(arena)) else {
+                    return;
+                };
+                let edit = match command {
+                    "color.project.key" => {
+                        if let Some(message) = at.key_warning(arena, id) {
+                            cx.fail(message);
+                            return;
+                        }
+                        let [r, g, b] = self.drawing_color();
+                        let mut color = Color::srgb8(r, g, b);
+                        let current = animation::exact(arena, id, at.time());
+                        color.alpha =
+                            animation::sample(arena, id, at.time()).map_or(1., |c| c.alpha);
+                        animation::put(
+                            arena,
+                            id,
+                            at.time(),
+                            ColorKey {
+                                color,
+                                transition: current.map_or(Transition::Hold, |key| key.transition),
+                            },
+                        )
+                    }
+                    "color.project.unkey" => animation::remove(arena, id, at.time()),
+                    _ => {
+                        if let Some(frame) =
+                            at.neighbor(arena, id, command == "color.project.next_key")
+                        {
+                            self.go_to_frame(arena, i64::from(frame));
+                        }
+                        return;
+                    }
+                };
+                if let Some(edit) = edit {
+                    self.project_colors.change(cx, edit);
+                }
+            }
             "color.project.add" | "color.project.copy" | "color.project.copy_set" => {
                 self.add_project_colors(cx, command);
             }
@@ -236,7 +384,12 @@ impl SuePaint {
                     None
                 };
                 if let Some(layer) = self.layer()
-                    && let Some(edit) = swatches::bind(&cx.world.arena, layer, id)
+                    && let Some(edit) = swatches::bind_at(
+                        &cx.world.arena,
+                        layer,
+                        id,
+                        self.project_frame(&cx.world.arena).map(ColorFrame::time),
+                    )
                 {
                     Self::apply(cx, edit);
                 }

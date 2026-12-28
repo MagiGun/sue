@@ -66,6 +66,14 @@ tool errors without a separate library.
 | `sue_layer` | Inspect and select layers, rename and adjust them, create folders and change stacking order. |
 | `sue_path` | Paint lines, curves, pressure contours and antialiased fills as one raster edit. |
 | `sue_ink` | Search built-in presets and paint real pressure-sensitive strokes on a raster layer. |
+| `sue_cel` | Create, inspect, expose, hold and reuse animation drawings. |
+| `sue_vector` | Create or inspect the editable strokes in a cel. |
+| `sue_between` | Check matches, preview and generate vector inbetweens. |
+| `sue_color_pins` | Place color marks and exclusions, review an Auto Paint Frames pass and paint linked masks. |
+| `sue_camera2d` | Frame a shot and key a 2D camera. |
+| `sue_limb` | Set up and pose a two-part arm or leg and an optional hand or foot. |
+| `sue_swatches` | Edit Project Colors, place color keys and save or apply a named look. |
+| `sue_timeline_effects` | Sample, preview and key an ordered set of layer effects. |
 | `sue_world` | Inspect cameras, planes, models and exposures. Add models and planes, set orientation, animate cels or write keys. |
 | `sue_preview` | Get a PNG of a frame, raster layer or offscreen window, or save a new PNG. |
 | `sue_file` | List files, open a private copy, drop a file, import frames, exchange exposure sheets, answer a picker, save a new .sue checkpoint or export .clip, .psd or .psb. |
@@ -716,6 +724,117 @@ canvases. Inspect controls with `sue_ui` before choosing. Use a group of 2 to
 4096 picture files, up to 512 MiB combined. For one file use `name`.
 For a known sequence in a specific playback order without a dialog, use
 `import_frames`.
+
+## Pose cutout layers
+
+Call `sue_layer` with `{"action":"list"}` and choose sibling parts. A
+little extra paint at each joint prevents a hole when the pieces rotate.
+Place the back hair first, then the neck and collar. Draw the face and
+fringe above them. Keep the moving hand separate from the sleeve.
+
+Use `sue_limb` with `{"action":"inspect","layer":"UPPER","frame":0}` to
+read possible links or check the saved rig. Substitute real UUIDs. A
+saved arm can be inspected by any of its direct parts. This example is
+for a 616 by 496 drawing on a 32-frame timeline.
+
+```json
+{"action":"preview","layer":"UPPER","lower":"LOWER","end":"HAND","frame":5,"rest":[[318,335],[438,416],[476,238]],"follow":true,"max_bend":145,"keys":[{"frame":0,"goal":[476,238]},{"frame":4,"goal":[449,227],"twist":-5.5,"ease":"smooth"},{"frame":7,"goal":[459,226],"twist":-12}],"side":480}
+```
+
+Points are in the common parent's coordinates before camera motion.
+`rest` runs from shoulder to elbow to wrist, or hip to knee to ankle.
+A `goal` is a desired endpoint. Read the resulting `joints`, `reached`
+and `bend` before applying. Use `root` to move the whole limb and `flip`
+to change bend direction. Hand or foot twist is clockwise in degrees.
+Choose outgoing `hold`, `linear` or `smooth` easing.
+
+Omit `side` for numerical results alone. To commit, remove `side`, set
+`action` to `apply` and send the preview revision as `if_revision`. One
+request can write up to 64 poses in one undo step. A still gets a timeline
+when the rig is applied. Reuse the saved parts on later calls. Changing
+the rest pose affects every frame and needs `rebind:true`. Give a key
+`replace:true` only to overwrite a pose at the exact same time. To move
+or remove one existing key use `"move_key":{"from":4,"to":6}` or
+`"delete_key":4` in place of `keys`. Check for off-grid keys before
+editing on a timeline with a different rate.
+
+## Animate Project Colors
+
+Use `sue_swatches` after opening a picture in Paint. A swatch is a shared
+color in the project. Use its UUID as the `swatch` of a color mark in
+`sue_color_pins`. It then controls the color of every linked fill. Inspect
+`uses`, `usages` and `pins` before changing it. The samples below assume a
+timeline with at least 25 frames.
+
+```json
+{"action":"add","colors":[{"name":"Glass","color":"#20C1BF"},{"name":"Shade","color":"#085177"}]}
+{"action":"inspect","swatch":"GLASS","sample_frames":[0,8,12,24]}
+{"action":"key","swatch":"GLASS","frame":0,"color":"#20C1BF","transition":"linear"}
+{"action":"key","swatch":"GLASS","frame":24,"color":"#FFFEDB","transition":"hold"}
+```
+
+These are separate requests. Read IDs from `swatches` using the `swatch`
+field. `recolor` changes the base. `key` sets a timed color. Use eight hex
+digits for explicit opacity. A six-digit key keeps the current alpha.
+Stills and the time before the first key use the base. A 12 fps frame 6
+and a 24 fps frame 12 share the same instant. A held drawing can change
+color during its hold. `move_key` and `copy_key` need `frame` and an empty
+`to_frame`. `unkey` removes one exact key. Check reported unsupported
+channel data and locks before editing. A locked fill can belong to a
+different picture or timeline.
+
+### Reuse a color combination
+
+Use these `sue_swatches` calls to save a pair of sampled colors and check
+the affected layers before creating keys. Inspect the destination first.
+
+```json
+{"action":"save_look","name":"Sun flare","frame":24,"swatches":["GLASS","SHADE"]}
+{"action":"looks","name":"Sun flare","frame":10}
+{"action":"apply_look","name":"Sun flare","frame":10,"transition":"linear"}
+```
+
+Saving and applying need a timeline. To save all colors, omit `swatches`.
+An explicit subset takes up to 256 UUIDs. `looks` alone lists saved
+variants. With a name it reports each member, its saved and current
+colors, usage, locks, key conflicts and `next_offset`. Counts include
+members on later pages. Pass the inspected revision as `if_revision`.
+Replacing an existing name or keys needs `replace:true`. For `apply_look`,
+`base:true` keys the members' current base colors. `forget_look` deletes
+the named combination and keeps its keys. Use `sue_action` with
+`{"kind":"command","id":"color.project.undo"}` or `color.project.redo`
+for project palette history. Canvas undo is separate.
+
+## Key effects on a layer
+
+Send `sue_timeline_effects` an `inspect` request for one layer and
+zero-based frame. Read `available` for the parameter names, ranges and
+defaults from the running engine. Each stage occurs at most once.
+`stages` lists the current sample in processing order. `keys` lists
+key times and channels. Follow `next_offset` with `offset` for more.
+
+```json
+{"action":"inspect","layer":"LIGHTS","frame":8}
+{"action":"preview","layer":"LIGHTS","frame":8,"edits":[{"op":"key","stage":"glow","frame":0,"values":{"radius":6,"strength":15},"ease":"linear"},{"op":"key","stage":"glow","frame":16,"values":{"strength":145}},{"op":"key","stage":"blur","frame":0,"values":{"radius":2}},{"op":"order","stages":["glow","blur"]}],"size":[480,360]}
+```
+
+Use an empty layer stack for that example. Omit `size` to work with
+numbers. A preview with a size includes a PNG on white. To apply, drop
+`size`, keep the same edits and change the action to `apply`. Send
+`if_revision` from the preview. The list can contain up to 64 edits and
+creates one undo step. The preview and edit leave the playhead in place.
+
+A stage key writes its parameters together. Omitted settings use the
+sample at that time or the defaults on a new stage. To replace a key,
+set `replace:true` on that edit. `order` lists every current stage once.
+`{"op":"enable","stage":"glow","enabled":false}` keeps the animation
+while bypassing the effect. `delete_key` removes a stage key at a frame.
+Deleting the last key or using `remove` removes that stage.
+
+Image proofs from these tools have a maximum side of 1024. Use a single
+tool call for each image. Numerical previews can run in `sue_batch`.
+For large scenes request the numbers first and use a frame export to
+check the whole shot.
 
 ## Exchange cel timing
 

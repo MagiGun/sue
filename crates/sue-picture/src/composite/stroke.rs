@@ -363,7 +363,22 @@ impl Compositor {
     /// A source can supply several local placements. A partial repaint at
     /// the source coordinates would miss the others. Follow the tile hashes
     /// instead, without reusing the stack cached above the active layer.
-    fn refresh_instances(&mut self, arena: &Arena) -> bool {
+    fn refresh_instances(&mut self, arena: &Arena, painted: Option<EntityId>) -> bool {
+        // A blur or a displaced shadow can touch pixels outside the dab.
+        // Re-evaluate that branch even for a live, uncommitted stroke.
+        if self.view.as_ref().is_some_and(|view| {
+            !view.fx.is_empty()
+                && painted.is_none_or(|id| {
+                    std::iter::once(id)
+                        .chain(crate::doc::folders_around(arena, id))
+                        .any(|layer| view.effects_on(layer).is_some())
+                })
+        }) {
+            self.focus = None;
+            self.view_changed = true;
+            self.follow(arena, None);
+            return true;
+        }
         if self.artwork_changed(arena) {
             self.focus = None;
             return self.follow(arena, None);
@@ -391,7 +406,7 @@ impl Compositor {
             self.sync(arena);
             return;
         }
-        if self.refresh_instances(arena) {
+        if self.refresh_instances(arena, painted) {
             return;
         }
         let step = step.max(1);
@@ -665,7 +680,7 @@ impl Compositor {
     /// Recomposites the rectangle `[x0, y0, x1, y1]` after an edit made in
     /// place, and takes the edit as seen.
     pub fn refresh(&mut self, arena: &Arena, rect: [u32; 4]) {
-        if self.parked_with(&[rect]) || self.refresh_instances(arena) {
+        if self.parked_with(&[rect]) || self.refresh_instances(arena, None) {
             return;
         }
         if self.size == [0, 0] {
@@ -703,7 +718,7 @@ impl Compositor {
     /// the stacks under and over it are kept for the next refresh (see
     /// [`Focus`]).
     pub fn refresh_rects(&mut self, arena: &Arena, rects: &[[u32; 4]], painted: Option<EntityId>) {
-        if self.parked_with(rects) || self.refresh_instances(arena) {
+        if self.parked_with(rects) || self.refresh_instances(arena, painted) {
             return;
         }
         if self.size == [0, 0] {

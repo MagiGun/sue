@@ -684,7 +684,12 @@ fn rasterize(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
         );
         return;
     }
-    match doc::rasterize(&cx.world.arena, picture, layer) {
+    match doc::rasterize_at(
+        &cx.world.arena,
+        picture,
+        layer,
+        paint.doc().map_or(0, |d| d.frame),
+    ) {
         Ok((edit, id)) => apply_and_pick(paint, cx, edit, id),
         Err(error) => cx.fail(error),
     }
@@ -981,7 +986,12 @@ fn order_back(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
 
 fn merge_down(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
     if let (Some(picture), Some(layer)) = (paint.picture(), paint.layer()) {
-        match doc::merge_down(&cx.world.arena, picture, layer) {
+        match doc::merge_down_at(
+            &cx.world.arena,
+            picture,
+            layer,
+            paint.doc().map_or(0, |d| d.frame),
+        ) {
             Ok((edit, into)) => apply_and_pick(paint, cx, edit, into),
             Err(error) => cx.fail(error),
         }
@@ -1122,7 +1132,7 @@ fn merge_visible_here(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<
     let Some(picture) = paint.picture() else {
         return;
     };
-    match doc::merge_visible_here(&cx.world.arena, picture) {
+    match doc::merge_visible_here_at(&cx.world.arena, picture, paint.doc().map_or(0, |d| d.frame)) {
         Ok((edit, id)) => apply_and_pick(paint, cx, edit, id),
         Err(error) => cx.fail(error),
     }
@@ -1146,9 +1156,6 @@ fn merge_all(paint: &mut SuePaint, cx: &mut AppletContext<'_>, flatten: bool) {
         let arena = &cx.world.arena;
         let result = if let Some(doc) = paint.doc()
             && crate::anim::timeline(arena, picture).is_some()
-            && sue_model::picture::layers(arena, picture)
-                .into_iter()
-                .any(|id| crate::three::world::is_world(arena, id))
         {
             doc::merge_visible_at(arena, picture, doc.frame, flatten)
         } else {
@@ -1206,7 +1213,7 @@ fn merge_selected(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>)
     };
     let mut ids = doc.picked.clone();
     ids.extend(folder_cel_around(paint, &cx.world.arena).or(doc.layer));
-    match doc::merge_layers(&cx.world.arena, picture, &ids) {
+    match doc::merge_layers_at(&cx.world.arena, picture, &ids, doc.frame) {
         Ok((edit, into)) => {
             // A folder cel merged stays the cel: its frames show the layer
             // it became.

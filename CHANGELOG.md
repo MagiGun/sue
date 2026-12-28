@@ -13,6 +13,11 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Pose an arm or leg made from separate drawings in Animation > Animate Limbs. Move the tip, adjust bend and hand angle, retime a pose and compare the animation without repainting the original layers.
+- Animate Project Colors and save sets of colors as Looks. Linked Auto Paint Frames fills sample the color at the current time, even when two frames hold the same drawing. Rasterize and Merge use the selected time. Locked uses, incomplete keys and animation folders have new safeguards.
+- Order and key Glow, Drop Shadow, Gaussian Blur and Hue and Saturation in Animation > Timeline Effects. The small-screen editors keep a preview beside or above the controls.
+- Use sue_limb, sue_swatches and sue_timeline_effects to check and create the same edits through local MCP. PNG export now compresses stills and frame sequences without changing their pixels.
+
 - Generate editable vector inbetweens on ones, twos or a custom interval. Pair strokes, adjust their direction and motion, and fill the new lines from saved Auto Paint Frames marks.
 - Shift and Trace for neighboring drawings, block timing and linked Paste in the Exposure Sheet, mouth drawing assignments from loudness or pasted timing, and reviewed cleanup and registration of paper scans.
 - Local MCP tools for drawing vector cels, planning and generating inbetweens and reviewing groups of imported pictures. Headless Shift and Ctrl actions and scrolled controls follow the on-screen input.

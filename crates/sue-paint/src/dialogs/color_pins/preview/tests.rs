@@ -120,6 +120,7 @@ fn ink_and_thin_fills_share_samples_without_bleeding_into_the_next_cell() {
     };
     let key = Key {
         ink,
+        time: sue_core::Time::ZERO,
         revision: arena.revision(),
         original: false,
         analyzed: true,

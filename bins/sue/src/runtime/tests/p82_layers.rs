@@ -75,7 +75,7 @@ struct Row {
 /// Where a dragged layer would land, as a frame marked it.
 #[derive(Clone, Debug, PartialEq)]
 enum Mark {
-    /// A line across the list at this height.
+    /// An insertion line at this height.
     Line(f32),
     /// The outline of this row: into its folder.
     Into(String),
@@ -166,6 +166,7 @@ fn frame(
         .collect();
     let mut texts: Vec<(String, egui::Rect, egui::Rect)> = Vec::new();
     let mut lines: Vec<(f32, [f32; 2], egui::Color32, egui::Rect)> = Vec::new();
+    let mut caps = Vec::new();
     let mut outlines: Vec<(egui::Rect, egui::Color32, egui::Rect)> = Vec::new();
     for clipped in &output.shapes {
         let clip = clipped.clip_rect;
@@ -186,6 +187,9 @@ fn frame(
             {
                 let (a, b) = (points[0].x, points[1].x);
                 lines.push((points[0].y, [a.min(b), a.max(b)], stroke.color, clip));
+            }
+            egui::Shape::Circle(circle) if circle.fill.a() > 0 && clip.contains(circle.center) => {
+                caps.push((circle.center, circle.fill, clip));
             }
             egui::Shape::Rect(rect) if rect.stroke.width > 0.0 && clip.intersects(rect.rect) => {
                 outlines.push((rect.rect, rect.stroke.color, clip));
@@ -213,8 +217,7 @@ fn frame(
         .map(|(_, _, _, clip)| *clip)
         .max_by(|a, b| count(a).cmp(&count(b)).then(b.area().total_cmp(&a.area())))
         .unwrap_or(egui::Rect::NOTHING);
-    // The lines across the list: the hairlines under the rows, all of one
-    // color, and the mark of a drop in another.
+    // Only the row separators need to span most of the list.
     let across: Vec<(f32, egui::Color32)> = lines
         .iter()
         .filter(|(_, [left, right], _, clip)| *clip == list && right - left > list.width() * 0.8)
@@ -259,10 +262,17 @@ fn frame(
         .collect();
     rows.sort_by(|a, b| a.rect.top().total_cmp(&b.rect.top()));
     rows.dedup_by(|a, b| a.name == b.name);
-    let line = across
-        .iter()
-        .find(|(_, color)| Some(*color) != hairline)
-        .map(|(y, _)| Mark::Line(*y));
+    // The insertion line starts at the destination's indent. Match its
+    // colored cap in the same pane even deep inside an open folder.
+    let line = lines.iter().find_map(|(y, [left, right], color, clip)| {
+        (*clip == list
+            && Some(*color) != hairline
+            && *right > list.center().x
+            && caps.iter().any(|(center, fill, bounds)| {
+                bounds == clip && fill == color && center.distance(Pos2::new(*left, *y)) < 0.5
+            }))
+        .then_some(Mark::Line(*y))
+    });
     let into = outlines
         .iter()
         .filter(|(rect, color, clip)| {
@@ -709,6 +719,10 @@ fn picked_layers_dragged_together_land_where_the_mark_shows() {
     // From one folder into a folder inside another.
     drop_checked(&mut driver, "L18", "L36", 0.25, &["L18"]);
     assert_eq!(folders_of(&driver, "L18"), ["Folder C", "Folder B"]);
+    assert_eq!(
+        around_block(&driver, &["L18"]),
+        (Some("L37".to_owned()), Some("L36".to_owned()))
+    );
     // To the bottom of a folder: under its last layer.
     drop_checked(&mut driver, "L52", "L11", 0.75, &["L52"]);
     assert_eq!(folders_of(&driver, "L52"), ["Folder A"]);

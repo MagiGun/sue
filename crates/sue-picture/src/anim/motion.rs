@@ -19,7 +19,9 @@ mod camera3d;
 pub use camera3d::{camera_at, key_camera};
 pub(super) mod cel;
 pub mod figure;
+pub mod fx;
 pub mod graph;
+pub mod limb;
 pub mod pins;
 mod placement;
 pub use placement::{
@@ -271,10 +273,14 @@ pub(super) fn collect_poses<'a>(
 ) -> Poses {
     let mut moves = Vec::new();
     let mut opacities = Vec::new();
+    let mut chains = Vec::new();
     for info in layers {
         let Some(pose) = pose_of(info.entity, time, size) else {
             continue;
         };
+        if let Some(chain) = limb::sample(arena, info.id, info.entity, time, size) {
+            chains.push(chain);
+        }
         if let Some(frame) = frame.as_mut() {
             // Hidden actors may still be visible through a World camera.
             if let Some(sample) = figure::sample(arena, info.id, time) {
@@ -300,6 +306,10 @@ pub(super) fn collect_poses<'a>(
         if let Some(opacity) = pose.opacity {
             opacities.push((info.id, opacity));
         }
+    }
+    // Apply the solved chain after all local motion, regardless of layer order.
+    for chain in chains {
+        chain.apply(&mut moves);
     }
     (moves, opacities)
 }
@@ -647,6 +657,7 @@ pub fn copy_keys(
 /// Refuse a whole paste if any of its keys would be unusable here.
 pub(super) fn accepts(arena: &Arena, layer: EntityId, keys: &[CopiedKey]) -> bool {
     pins::accepts(arena, layer, keys)
+        && limb::accepts(arena, layer, keys)
         && figure::accepts(arena, layer, keys)
         && (!keys
             .iter()

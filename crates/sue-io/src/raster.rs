@@ -6,11 +6,13 @@ mod photo;
 pub use photo::PhotoInfo;
 pub(crate) use photo::{PROFILE_LIMIT, profiles_to_srgb};
 
+use image::codecs::png::{CompressionType, FilterType, PngEncoder};
+use image::{ColorType, ImageEncoder};
 use sue_core::{PixelFormat, PixelStorage, RasterTile2D};
 use zune_core::bit_depth::BitDepth;
 use zune_core::bytestream::ZCursor;
 use zune_core::colorspace::ColorSpace;
-use zune_core::options::{DecoderOptions, EncoderOptions};
+use zune_core::options::DecoderOptions;
 
 /// Facts about a decoded raster. Dimensions reflect display orientation.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -163,13 +165,13 @@ impl DecodedRaster {
 /// # Errors
 /// A message from the encoder.
 pub fn encode_png(tile: &RasterTile2D) -> Result<Vec<u8>, String> {
-    let (colorspace, pixels): (ColorSpace, std::borrow::Cow<'_, [u8]>) = match tile.pixels() {
+    let (colorspace, pixels): (ColorType, std::borrow::Cow<'_, [u8]>) = match tile.pixels() {
         PixelStorage::U8(bytes) if tile.format() == PixelFormat::Gray8 => {
-            (ColorSpace::Luma, bytes.into())
+            (ColorType::L8, bytes.into())
         }
-        PixelStorage::U8(bytes) => (ColorSpace::RGBA, bytes.into()),
+        PixelStorage::U8(bytes) => (ColorType::Rgba8, bytes.into()),
         PixelStorage::F32(samples) => (
-            ColorSpace::RGBA,
+            ColorType::Rgba8,
             samples
                 .iter()
                 .map(|&sample| (sample.clamp(0.0, 1.0) * 255.0).round() as u8)
@@ -177,12 +179,7 @@ pub fn encode_png(tile: &RasterTile2D) -> Result<Vec<u8>, String> {
                 .into(),
         ),
     };
-    encode_png_pixels(
-        tile.width() as usize,
-        tile.height() as usize,
-        colorspace,
-        &pixels,
-    )
+    encode_png_pixels(tile.width(), tile.height(), colorspace, &pixels)
 }
 
 /// Encodes tightly packed 8-bit RGBA pixels as a compressed PNG.
@@ -190,7 +187,7 @@ pub fn encode_png(tile: &RasterTile2D) -> Result<Vec<u8>, String> {
 /// # Errors
 /// If the buffer is not `width * height * 4` bytes, or the encoder fails.
 pub fn encode_png_rgba(width: u32, height: u32, pixels: &[u8]) -> Result<Vec<u8>, String> {
-    encode_png_pixels(width as usize, height as usize, ColorSpace::RGBA, pixels)
+    encode_png_pixels(width, height, ColorType::Rgba8, pixels)
 }
 
 /// Encodes an 8-bit raster as baseline JPEG at `quality` (1 to 100).
@@ -213,16 +210,28 @@ pub fn encode_jpeg(tile: &RasterTile2D, quality: u8) -> Result<Vec<u8>, String> 
 }
 
 fn encode_png_pixels(
-    width: usize,
-    height: usize,
-    colorspace: ColorSpace,
+    width: u32,
+    height: u32,
+    color: ColorType,
     pixels: &[u8],
 ) -> Result<Vec<u8>, String> {
-    let options = EncoderOptions::new(width, height, colorspace, BitDepth::Eight);
+    // ImageEncoder requires exact lengths and may panic on a bad buffer.
+    // Check before passing bytes from the window or an external caller.
+    if width == 0
+        || height == 0
+        || (width as usize)
+            .checked_mul(height as usize)
+            .and_then(|n| n.checked_mul(usize::from(color.bytes_per_pixel())))
+            != Some(pixels.len())
+    {
+        return Err("PNG encoder: invalid dimensions or pixel buffer length".into());
+    }
     let mut out = Vec::new();
-    zune_png::PngEncoder::new(pixels, options)
-        .encode(&mut out)
-        .map_err(|error| format!("PNG encoder: {error:?}"))?;
+    // Adjacent pixels in ink and flats often repeat. Sub turns those runs
+    // into zeros without trying every filter on every row of an animation.
+    PngEncoder::new_with_quality(&mut out, CompressionType::Fast, FilterType::Sub)
+        .write_image(pixels, width, height, color.into())
+        .map_err(|error| format!("PNG encoder: {error}"))?;
     Ok(out)
 }
 
@@ -258,6 +267,42 @@ mod tests {
         let decoded = decode_png(&encode_png(&gray).unwrap()).unwrap();
         assert_eq!(decoded.info.color_model, "Gray");
         assert_eq!(decoded.tile.bytes().unwrap()[..4], [7, 7, 7, 255]);
+    }
+
+    #[test]
+    fn repeated_flat_ink_compresses_and_invisible_rgb_survives() {
+        let mut pixels = Vec::new();
+        for y in 0..144 {
+            for x in 0..256 {
+                let dx = x - 120;
+                let dy = y - 74;
+                let color = if dx * dx + dy * dy < 43 * 43 {
+                    [19, 45, 86, 255]
+                } else if x < 112 {
+                    [234, 108, 82, 121]
+                } else {
+                    [17, 114, 198, 0]
+                };
+                pixels.extend_from_slice(&color);
+            }
+        }
+        let png = encode_png_rgba(256, 144, &pixels).unwrap();
+        assert!(png.len() < pixels.len() / 4);
+        let rgba = RasterTile2D::from_bytes(256, 144, PixelFormat::Rgba8, pixels).unwrap();
+        assert_eq!(encode_png(&rgba).unwrap(), png);
+        assert_eq!(decode_png(&png).unwrap().tile, rgba);
+    }
+
+    #[test]
+    fn invalid_capture_sizes_are_errors_even_on_a_narrow_target() {
+        for (w, h, buf) in [
+            (0, 5, &[][..]),
+            (5, 0, &[][..]),
+            (u32::MAX, u32::MAX, &[0u8; 4][..]),
+            (2, 2, &[2u8; 17][..]),
+        ] {
+            assert!(encode_png_rgba(w, h, buf).is_err());
+        }
     }
 
     #[test]

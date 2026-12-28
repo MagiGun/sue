@@ -370,6 +370,15 @@ impl SueApplet for SuePaint {
         Some(crate::story::story_of(arena, picture).unwrap_or(picture))
     }
 
+    fn apply_project_edit(
+        &mut self,
+        arena: &mut sue_core::Arena,
+        scope: &str,
+        edit: crate::doc::Edit,
+    ) -> Option<Result<(), String>> {
+        (scope == "color.project").then(|| self.project_colors.apply(arena, edit))
+    }
+
     fn project_saving(
         &mut self,
         arena: &sue_core::Arena,

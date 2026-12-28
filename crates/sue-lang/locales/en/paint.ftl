@@ -6305,3 +6305,152 @@ inbetween-terms = In-between | Inbetweening | Tween | Interpolate Drawings | Vec
 
 between-vector-folder = Use one vector layer per cel. The cel can also include its Auto Paint Frames fills. Move other artwork to another track.
 between-vector-ink-only = New drawings contain the lines. Use Auto Paint Frames to extend the colors.
+
+limb-open = Animate Limbs...
+limb-title = Animate Limbs
+limb-apply = Apply
+limb-select = Select an upper arm or thigh layer, or a folder containing that part. Choose a 2D layer outside an animation folder.
+limb-parts-needed = Put the upper and lower parts on two unlocked layers or folders in the same group.
+limb-disabled = Turn on keyframes for the upper layer before editing its rig.
+limb-incompatible = Sue cannot read this rig. The layer may contain newer or damaged animation data.
+limb-stale = The picture or timeline changed. Reopen Animate Limbs to work on the current version.
+limb-unlinked = Choose replacements for missing parts or remove the rig.
+limb-short = Place the middle joint at least half a pixel away from both ends.
+limb-outside = Move the joint closer to the drawing.
+limb-render = Sue could not show this frame. Check the picture size and parent transform.
+limb-collision = That frame already has a key. Choose an empty frame.
+limb-conflict = Choose a separate layer for each part.
+limb-bind = Bind
+limb-pose = Pose
+limb-parts = Link the parts
+limb-upper = Upper
+limb-lower = Lower
+limb-end = Hand or foot
+limb-layer = { $index }. { $name }
+limb-missing = Missing
+limb-bind-parts = Use separate layers for the two bones. A hand or foot can have its own angle.
+limb-joints = Rest position
+limb-root = 1. Root
+limb-middle = 2. Bend
+limb-target = 3. Tip
+limb-place-all = Place the root, bend and tip on the drawing first.
+limb-place-1 = Tap the shoulder or hip to place the root.
+limb-place-2 = Tap the elbow or knee where the two layers meet.
+limb-place-3 = Tap the wrist or ankle. Then drag the tip to pose.
+limb-bind-help = Drag a joint to refine its rest position on every frame.
+limb-restart = Place joints again
+limb-start = Start posing
+limb-proof = Character and limb joints
+limb-pose-help = Drag the tip to set a key. Tap the bend to flip it. Drag the root to move the limb.
+limb-pose-at = Pose on frame { $frame }
+limb-keyed = Key on frame { $frame }
+limb-play-help = Drag across the strip to scrub. Choose Pose to edit a joint or move a key.
+limb-pan = Pan the preview
+limb-pan-help = Drag to pan. Turn off the hand tool to edit joints.
+limb-solo = Limb only
+limb-running = Press Space or tap Pause to stop.
+limb-hidden = A linked part is hidden or outside its clip on this frame.
+limb-local = Existing layer motion stays local to each bone. Move the parent folder to carry the whole rig.
+limb-plant = Hold the tip when moving the root
+limb-flip = Flip bend
+limb-neutral = Key rest pose
+limb-limit = Max bend
+limb-reach = Bend { $bend }°. The limit applies to every frame.
+limb-limited = Bend { $bend }°. The cross marks a target beyond this limb’s reach.
+limb-follow = Follow the lower bone’s angle
+limb-turn = End angle
+limb-trail = Show tip path
+limb-key = Key this pose
+limb-key-help = Drag a diamond to retime a pose. Timing controls how the pose moves toward the next key.
+limb-timing = Timing
+limb-strip = Drag to scrub. In Pose, drag a diamond to move a key.
+limb-prev = Previous frame
+limb-next = Next frame
+limb-new = Applying creates a 48-frame timeline at 24 fps.
+limb-track = Keys belong to { $name } on the timeline.
+limb-keys = { $count ->
+    [one] One pose key
+   *[other] { $count } pose keys
+}
+limb-shortcuts = Space plays or pauses. Use the arrow keys to step, K to add a key, R to flip and F to fit the view.
+limb-release = Remove rig
+limb-release-hint = Applying removes this rig and its pose keys. Drawings and other animation stay in place.
+
+## Timed Project Colors
+swatch-time-open = Animate Project Colors
+swatch-time-title = Color keys
+swatch-time-dirty = Color keys *
+swatch-time-back = Back to Project Colors
+swatch-time-color = Project color
+swatch-time-drawing-key = Key Drawing Color on Selected Project Color
+swatch-time-previous = Previous Project Color Key
+swatch-time-next = Next Project Color Key
+swatch-time-key = Set color key
+swatch-time-update = Update color key
+swatch-time-delete = Remove color key
+swatch-time-key-count = { $count ->
+    [one] 1 key
+   *[other] { $count } keys
+}
+swatch-time-exact = Frame { $frame } has a key. Pick a color and opacity.
+swatch-time-sampled = Frame { $frame } shows the current animation.
+swatch-time-before = Frame { $frame } shows the base color.
+swatch-time-base = Use base
+swatch-time-drawing = Use drawing
+swatch-time-outgoing = Until the next key
+swatch-time-hold = Hold
+swatch-time-linear = Linear
+swatch-time-target = Destination frame
+swatch-time-duplicate = Copy key
+swatch-time-move = Move key
+swatch-time-taken = Choose a frame without a key for this color.
+swatch-time-strip = Drag to scrub. The dots mark keys for this color.
+swatch-time-help = A key changes every linked fill at the same time across project timelines. Still pictures and frames before the first key use the base color.
+swatch-time-looks = Looks
+swatch-time-name = New look name
+swatch-time-create-look = Pick the colors to save from frame { $frame }. Give the group a name to reuse it on another frame.
+swatch-time-name-used = This look already exists. Choose a different name.
+swatch-time-name-limit = Use up to 80 characters on one line.
+swatch-time-look-count = { $count ->
+    [one] Key 1 color on frame { $frame }.
+   *[other] Key { $count } colors on frame { $frame }.
+}
+swatch-time-save-count = { $count ->
+    [one] Save look with 1 color
+   *[other] Save look with { $count } colors
+}
+swatch-time-save-look = Save color look
+swatch-time-apply-look = Key this look
+swatch-time-base-look = Key base colors
+swatch-time-forget-look = Delete look and keep keys
+
+timeline-fx-title = Timeline Effects
+timeline-fx-command = Timeline Effects...
+timeline-fx-target = Select a drawing, fill, image or folder on the timeline.
+timeline-fx-paused = Turn on keyframes for this layer to edit effects alongside its existing keys.
+timeline-fx-changed = The layer or timeline changed. Reopen Timeline Effects.
+timeline-fx-heading = Effects on { $name }
+timeline-fx-proof = Frame preview
+timeline-fx-hidden = This layer is hidden on the current frame.
+timeline-fx-compare = Compare without these effects
+timeline-fx-color = Hue and Saturation
+timeline-fx-lightness = Lightness
+timeline-fx-position = Frame (of { $count })
+timeline-fx-previous = Previous key
+timeline-fx-next = Next key
+timeline-fx-more-keys = Keys on { $frames }... ({ $count } total)
+timeline-fx-keys = Keys on { $frames }
+timeline-fx-effect = Effect to add
+timeline-fx-add = Add
+timeline-fx-start = Add an effect to key it on the current frame. The first key holds across the shot.
+timeline-fx-up = Apply earlier in the stack
+timeline-fx-down = Apply later in the stack
+timeline-fx-easing = Interpolation
+timeline-fx-edit-help = Effects run from top to bottom. Adjusting a value sets a key on this frame. Turning an effect off keeps its keys.
+timeline-fx-through = An active effect combines this Through folder's contents before blending them with the layers below.
+project-color-locked-use = To change “{ $color }”, check the locks on “{ $layer }” in “{ $picture }”, its folders and their timeline rows.
+swatch-time-protected = Sue can’t edit the incomplete or unsupported key for “{ $color }” on frame { $frame }. Choose another frame.
+timeline-fx-stack = Edit stack
+timeline-fx-settings = Settings
+timeline-fx-selected = Selected effect
+timeline-fx-bypassed = { $name } (off)

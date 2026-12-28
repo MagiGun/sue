@@ -73,7 +73,8 @@ pub fn preview_auto_paint_at(
     if view.hidden.contains(&ink) {
         return None;
     }
-    let flats = masks(arena, drawing, pins)?;
+    let time = sue_core::Time::from_frames(i64::from(frame), sequence.rate);
+    let flats = masks(arena, drawing, pins, time)?;
     check_stack(arena, picture, &view, parent, ink, &flats)?;
     let options = RenderOptions {
         paper: true,
@@ -181,7 +182,7 @@ fn check_stack(
     Some(())
 }
 
-fn masks(arena: &Arena, drawing: &Drawing, pins: &Pins) -> Option<Vec<Flat>> {
+fn masks(arena: &Arena, drawing: &Drawing, pins: &Pins, time: sue_core::Time) -> Option<Vec<Flat>> {
     let ink = drawing.ink;
     let source = doc::raster(arena, ink)?;
     let offset = LayerStyle::of(arena.get_by_id(ink).ok()?).offset;
@@ -205,7 +206,10 @@ fn masks(arena: &Arena, drawing: &Drawing, pins: &Pins) -> Option<Vec<Flat>> {
         spans = spans.checked_sub(hit.spans.len())?;
         let (tile, at) = crop(&hit.spans, source, offset, &mut bytes)?;
         // Do not round a project color to bytes before blending.
-        let rgba = if let Some(color) = pin.swatch.and_then(|id| doc::swatches::color(arena, id)) {
+        let rgba = if let Some(color) = pin
+            .swatch
+            .and_then(|id| doc::swatches::animation::sample(arena, id, time))
+        {
             let color = color.to_space(ColorSpace::Srgb);
             let [r, g, b] = color.rgb;
             [r, g, b, color.alpha]

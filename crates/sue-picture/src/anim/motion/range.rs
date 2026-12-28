@@ -19,6 +19,7 @@ pub(in crate::anim) fn channels(arena: &Arena, layer: EntityId) -> Vec<String> {
             .into_iter()
             .map(str::to_owned)
             .chain(pins::channels(arena, layer))
+            .chain(limb::channels(arena, layer))
             .collect();
         if crate::three::is_3d(arena, layer) {
             names.extend(camera3d::CHANNELS.map(str::to_owned));

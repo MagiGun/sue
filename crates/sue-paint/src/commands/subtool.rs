@@ -129,7 +129,7 @@ fn run(paint: &mut SuePaint, cx: &mut AppletContext<'_>, call: Call<'_>) {
     let found = parse(call.arg).and_then(|(tool, name)| find(&paint.toolbox, tool, &name));
     match found {
         Some((slot, index)) => pick(&mut paint.toolbox, slot, index),
-        None => cx.notify(tr!("sub-tool-not-found")),
+        None => cx.fail(tr!("sub-tool-not-found")),
     }
 }
 

@@ -1097,7 +1097,10 @@ fn attach_live(layers: &mut [Layer<'_>], live: &Arc<dyn LiveStroke>) {
     for layer in layers {
         if let Source::Group(members) = &mut layer.source {
             attach_live(members, live);
-        } else if matches!(layer.source, Source::Raster { .. }) && layer.id == Some(live.layer()) {
+        } else if !layer.filtered
+            && matches!(layer.source, Source::Raster { .. })
+            && layer.id == Some(live.layer())
+        {
             layer.live = Some(Arc::clone(live));
         }
     }
@@ -1409,7 +1412,7 @@ impl GpuCompositor {
         }
         let mut layers =
             self.camera_rasters
-                .gather(arena, picture, options, view, self.live.as_deref());
+                .gather(arena, picture, options, view, self.live.as_ref());
         if let Some(live) = &self.live
             && live.projected_revision().is_none()
         {

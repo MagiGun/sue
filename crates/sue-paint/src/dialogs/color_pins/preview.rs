@@ -15,6 +15,7 @@ mod tests;
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct Key {
     ink: EntityId,
+    time: sue_core::Time,
     revision: u64,
     original: bool,
     analyzed: bool,
@@ -185,7 +186,10 @@ fn image(
                 continue;
             }
             let first = hit.spans.partition_point(|s| s[0] < top);
-            runs.push((&hit.spans[first..], over([255; 3], pin.rgba(arena))));
+            runs.push((
+                &hit.spans[first..],
+                over([255; 3], pin.rgba_at(arena, key.time)),
+            ));
         }
     }
     let [width, height] = crop.dimensions();
@@ -290,8 +294,12 @@ impl Review {
             to_pixel(visible.min).max(Vec2::ZERO).to_pos2(),
             to_pixel(visible.max).min(size).to_pos2(),
         );
+        let Some(sequence) = anim::timeline(arena, self.page) else {
+            return;
+        };
         let key = Key {
             ink: drawing.ink,
+            time: sue_core::Time::from_frames(i64::from(drawing.frame), sequence.rate),
             revision: arena.revision(),
             original: self.original,
             analyzed: !self.original && self.current < self.run.processed(),
@@ -373,7 +381,7 @@ impl Review {
             }
             let active = Some(pin.id) == self.selected;
             let radius = theme.space(Space::P8);
-            let [r, g, b, _] = pin.rgba(arena);
+            let [r, g, b, _] = pin.rgba_at(arena, key.time);
             let color = Color32::from_rgb(r, g, b);
             let stroke = Stroke::new(theme.border_width, theme.text);
             painter.circle(

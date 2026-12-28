@@ -152,7 +152,7 @@ impl SuePaint {
                     crate::commands::subtool::pick(&mut self.toolbox, slot, index);
                 } else {
                     self.toolbox.pick_slot(old);
-                    cx.notify(tr!("sub-tool-not-found"));
+                    cx.fail(tr!("sub-tool-not-found"));
                 }
             }
             Press::Color(rgb) => {

@@ -24,6 +24,7 @@ mod fill;
 mod filter;
 mod frame;
 pub mod hand_scanner;
+mod limb;
 mod lines_tones;
 mod material_pack;
 mod modifiers;
@@ -40,6 +41,7 @@ mod shading;
 mod story;
 mod text;
 mod timelapse;
+mod timeline_fx;
 mod views;
 pub(crate) mod webtoon;
 
@@ -208,6 +210,10 @@ pub(crate) enum Dialog {
     Shade(Box<shading::Review>),
     /// Paint regions on successive cels using editable color hints.
     ColorPins(Box<color_pins::Review>),
+    /// Pose a two-part 2D character rig.
+    Limb(Box<limb::Review>),
+    /// Animate an ordered list of image effects.
+    TimelineFx(Box<timeline_fx::Form>),
     /// Review vector strokes and guide inserted drawings.
     Between(Box<between::Review>),
     Companion,
@@ -618,6 +624,15 @@ impl Dialog {
             Dialog::Between(review) => {
                 Look::new(tr!("between-title"), Width::Points(820.), review.footer()).fixed(520.)
             }
+            Dialog::TimelineFx(_) => Look::new(
+                tr!("timeline-fx-title"),
+                Width::Points(610.),
+                Footer::ok_cancel(),
+            )
+            .fixed(562.),
+            Dialog::Limb(review) => {
+                Look::new(tr!("limb-title"), Width::Points(840.), review.footer()).fixed(560.)
+            }
             Dialog::ColorPins(review) => Look::new(
                 tr!("color-pins-title"),
                 Width::Points(884.),
@@ -677,7 +692,7 @@ impl SuePaint {
         // Show cel settings over the canvas, even when a separate export
         // window would come up behind the working window.
         .host(
-            if matches!(dialog, Dialog::Pressure(_) | Dialog::Between(_) | Dialog::ColorPins(_))
+            if matches!(dialog, Dialog::Pressure(_) | Dialog::Limb(_) | Dialog::Between(_) | Dialog::ColorPins(_) | Dialog::TimelineFx(_))
                 || matches!(&dialog, Dialog::Anim(anim) if matches!(**anim, AnimDialog::Cels(_) | AnimDialog::GoToFrame(_) | AnimDialog::Camera(_)))
             {
                 DialogHost::Embedded
@@ -693,6 +708,9 @@ impl SuePaint {
             host = host.accept(label.clone());
         }
         if let Dialog::Between(review) = &dialog {
+            host = host.accept_enabled(review.can_apply());
+        }
+        if let Dialog::Limb(review) = &dialog {
             host = host.accept_enabled(review.can_apply());
         }
         if let Dialog::ColorPins(review) = &dialog {
@@ -722,6 +740,8 @@ impl SuePaint {
                 dialog,
                 Dialog::Poses(_)
                     | Dialog::Views(_)
+                    | Dialog::Limb(_)
+                    | Dialog::TimelineFx(_)
                     | Dialog::Between(_)
                     | Dialog::ColorPins(_)
                     | Dialog::Exposure
@@ -863,6 +883,8 @@ impl SuePaint {
             Dialog::Correction(_, filter, ..) => self.correction_dialog_ui(ui, filter, cx, theme),
             Dialog::Companion => self.companion_panel(ui, cx, theme),
             Dialog::Between(review) => review.show(ui, theme, &cx.world.arena),
+            Dialog::TimelineFx(form) => form.ui(ui, theme, &cx.world.arena),
+            Dialog::Limb(review) => review.show(ui, theme, &cx.world.arena),
             Dialog::ColorPins(review) => review.show(ui, theme, &cx.world.arena),
             Dialog::Shade(review) => review.show(ui, theme),
             Dialog::Colorize(colorize) => colorize_ui(ui, colorize, theme),
@@ -916,6 +938,15 @@ impl SuePaint {
     pub(crate) fn dialog_ok(&mut self, cx: &mut AppletContext<'_>, mut dialog: Dialog) {
         if let Dialog::Between(review) = &mut dialog {
             if !self.between_ok(cx, review) {
+                self.auto.queue.clear();
+                self.dialog = Some(dialog);
+            } else {
+                self.record_dialog_closed(None);
+            }
+            return;
+        }
+        if let Dialog::Limb(review) = &mut dialog {
+            if !self.limb_ok(cx, review) {
                 self.auto.queue.clear();
                 self.dialog = Some(dialog);
             } else {
@@ -1003,6 +1034,8 @@ impl SuePaint {
                 cx.notify(tr!("companion-on"));
             }
             Dialog::Between(_) => unreachable!("reviewed before recording"),
+            Dialog::TimelineFx(form) => self.timeline_fx_ok(cx, *form),
+            Dialog::Limb(_) => unreachable!("reviewed before recording"),
             Dialog::ColorPins(_) => unreachable!("color pins complete before recording"),
             Dialog::Shade(_) => unreachable!("shade completes before recording"),
             Dialog::Colorize(colorize) => self.colorize_ok(cx, &colorize),
@@ -1081,6 +1114,8 @@ impl SuePaint {
             | Dialog::SimpleTone(_)
             | Dialog::Anim(_)
             | Dialog::Between(_)
+            | Dialog::Limb(_)
+            | Dialog::TimelineFx(_)
             | Dialog::ColorPins(_)
             | Dialog::Shade(_)
             | Dialog::Colorize(_) => {}

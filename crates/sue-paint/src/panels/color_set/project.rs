@@ -10,6 +10,8 @@ use crate::doc::swatches;
 use crate::panels::child;
 use crate::studio::{SuePaint, swatches::rgb};
 
+mod animation;
+
 impl SuePaint {
     pub(super) fn project_colors_body(
         &mut self,
@@ -19,10 +21,17 @@ impl SuePaint {
         theme: &Theme,
     ) {
         self.project_colors.load(&cx.world.arena);
+        let frame = self.project_frame(&cx.world.arena);
+        let editing = self.project_colors.keys.showing
+            && frame.is_some()
+            && self.project_colors.selected.is_some();
         let density = Density::of(ui);
         let gap = theme.space(Space::P2);
         let height = density.control_height().min(body.height() / 3.0);
-        let side = density.icon_button().min(height).min(body.width() / 6.0);
+        let side = density
+            .icon_button()
+            .min(height)
+            .min(body.width() / if frame.is_some() { 7.0 } else { 6.0 });
         if side <= 0.0 {
             return;
         }
@@ -32,20 +41,31 @@ impl SuePaint {
             Rect::from_min_size(pos2(x, row.center().y - side * 0.5), vec2(side, side))
         };
         let left = at(body.left(), top);
-        if ui::icon_button(
-            "project-colors-back",
-            Icon::ArrowLeft,
-            &tr!("project-colors-back"),
-        )
-        .show_at(ui, left, theme)
-        .clicked()
+        let back = if editing {
+            tr!("swatch-time-back")
+        } else {
+            tr!("project-colors-back")
+        };
+        if ui::icon_button("project-colors-back", Icon::ArrowLeft, &back)
+            .show_at(ui, left, theme)
+            .clicked()
         {
-            self.project_colors.showing = false;
+            if editing {
+                self.project_colors.keys.showing = false;
+            } else {
+                self.project_colors.showing = false;
+            }
             return;
         }
         let mut action = None;
         let right = |i: f32| at(body.right() - i * (side + gap) + gap, top);
-        let title = if self.project_colors.dirty() {
+        let title = if editing {
+            if self.project_colors.dirty() {
+                tr!("swatch-time-dirty")
+            } else {
+                tr!("swatch-time-title")
+            }
+        } else if self.project_colors.dirty() {
             tr!("project-colors-unsaved")
         } else {
             tr!("project-colors")
@@ -82,6 +102,18 @@ impl SuePaint {
             if self.swatch_button(ui, cx, command, icon, rect, theme) {
                 action = Some(command);
             }
+        }
+
+        if editing && let Some(at) = frame {
+            if let Some(command) = action {
+                self.run(command, cx);
+            }
+            let area = Rect::from_min_max(pos2(body.left(), top.bottom() + gap), body.max);
+            if area.is_positive() {
+                let mut inner = child(ui, area, "project-color-keys");
+                self.project_color_keys(&mut inner, cx, at, theme);
+            }
+            return;
         }
 
         let list = Rect::from_min_max(
@@ -144,6 +176,9 @@ impl SuePaint {
                                 ui.add_space(row);
                                 continue;
                             };
+                            let color = frame
+                                .and_then(|at| swatches::animation::sample(arena, id, at.time()))
+                                .unwrap_or(color);
                             let [r, g, b] = rgb(color);
                             let hex = crate::color::hex([r, g, b]);
                             let width = ui.available_width().max(0.0);
@@ -152,7 +187,13 @@ impl SuePaint {
                                 ListRow::new(("project-color", id.to_u128()), entry.name())
                                     .width(width - chip)
                                     .selected(palette.selected == Some(id));
-                            if entry.name() != hex && list.width() >= 168.0 {
+                            let count =
+                                frame.map_or(0, |_| swatches::animation::times(arena, id).len());
+                            let note;
+                            if count > 0 && list.width() >= 132.0 {
+                                note = tr!("swatch-time-key-count", count = count);
+                                item = item.note(&note);
+                            } else if entry.name() != hex && list.width() >= 168.0 {
                                 item = item.note(&hex);
                             }
                             let response = item.show(ui, theme).response;
@@ -173,7 +214,11 @@ impl SuePaint {
                             }
                             if response.double_clicked() || sample.double_clicked() {
                                 pick = Some(id);
-                                action = Some("color.project.edit");
+                                action = Some(if count > 0 {
+                                    "color.project.animate"
+                                } else {
+                                    "color.project.edit"
+                                });
                             }
                         }
                     });
@@ -198,9 +243,11 @@ impl SuePaint {
                 },
                 Icon::Link,
             ),
+            ("color.project.animate", Icon::Keyframes),
         ];
-        let step = (body.width() - side) / (buttons.len() - 1) as f32;
-        for (i, (command, icon)) in buttons.into_iter().enumerate() {
+        let count = buttons.len() - usize::from(frame.is_none());
+        let step = (body.width() - side) / (count - 1) as f32;
+        for (i, (command, icon)) in buttons.into_iter().take(count).enumerate() {
             let rect = at(body.left() + i as f32 * step, bottom);
             if self.swatch_button(ui, cx, command, icon, rect, theme) {
                 action = Some(command);

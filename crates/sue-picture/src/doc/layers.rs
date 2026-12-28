@@ -230,28 +230,42 @@ pub fn merge_layers(
     picture: EntityId,
     ids: &[EntityId],
 ) -> Result<(Edit, EntityId), String> {
+    merge_layers_at(arena, picture, ids, 0)
+}
+
+/// Merge selected layers, sampling color and effect keys at the active frame.
+///
+/// # Errors
+/// Uses the same layer, lock and size checks as [`merge_layers`].
+pub fn merge_layers_at(
+    arena: &Arena,
+    picture: EntityId,
+    ids: &[EntityId],
+    frame: u32,
+) -> Result<(Edit, EntityId), String> {
     let members = ids
         .iter()
         .any(|&id| is_folder(arena, id))
         .then(|| super::with_members(arena, picture, ids));
     check_cel_merge(arena, members.as_deref().unwrap_or(ids).iter().copied())?;
-    super::picked::merge_picked(arena, picture, ids)
+    super::picked::merge_picked(arena, picture, ids, frame)
 }
 
 // A folder cel is a drawing and can be merged. The animation folder
 // containing all the drawings may be selected on a blank frame. It
 // must survive both manual merges and recorded actions, including a
 // merge of an enclosing group.
-fn check_cel_merge(arena: &Arena, ids: impl IntoIterator<Item = EntityId>) -> Result<(), String> {
+pub(super) fn check_cel_merge(
+    arena: &Arena,
+    ids: impl IntoIterator<Item = EntityId>,
+) -> Result<(), String> {
     use crate::anim;
 
     for id in ids {
         if anim::is_animation_folder(arena, id) {
             return Err(tr!("merge-animation-folder"));
         }
-        if anim::outside_animation(arena, Some(id)) != Some(id)
-            && !anim::editing::range::layer_editable(arena, id)
-        {
+        if !anim::editing::range::layer_editable(arena, id) {
             return Err(tr!("timeline-locked-rows"));
         }
     }
@@ -330,6 +344,19 @@ pub fn merge_down(
     picture: EntityId,
     layer: EntityId,
 ) -> Result<(Edit, EntityId), String> {
+    merge_down_at(arena, picture, layer, 0)
+}
+
+/// Merge down, sampling the upper layer at the active frame.
+///
+/// # Errors
+/// Uses the same layer, lock and size checks as [`merge_down`].
+pub fn merge_down_at(
+    arena: &Arena,
+    picture: EntityId,
+    layer: EntityId,
+    frame: u32,
+) -> Result<(Edit, EntityId), String> {
     let stack = layers(arena, picture);
     let index = stack
         .iter()
@@ -353,9 +380,17 @@ pub fn merge_down(
     super::picked::standalone_pixels(arena, below.id)?;
     super::check_world_selection(arena, picture, &block)?;
     let light = merge_light(arena, &stack, index, below)?;
-    if light.is_none() && !super::picked::merges_plainly(arena, layer) {
+    if light.is_none()
+        && (!super::picked::merges_plainly(arena, layer)
+            || crate::anim::timeline(arena, picture).is_some_and(|timeline| {
+                let at = sue_core::Time::from_frames(i64::from(frame), timeline.rate);
+                arena
+                    .get_by_id(layer)
+                    .is_ok_and(|entity| crate::anim::motion::fx::sample(entity, at).is_some())
+            }))
+    {
         // A folder, or a layer with a mask or effects: baked.
-        let edit = super::picked::merge_down_baked(arena, picture, layer, below.id)?;
+        let edit = super::picked::merge_down_baked(arena, picture, layer, below.id, frame)?;
         return Ok((edit, below.id));
     }
     let upper = raster(arena, layer).ok_or(tr!("only-raster-layers-merge"))?;
@@ -624,6 +659,18 @@ fn merged_patch(
 /// # Errors
 /// A missing picture size or a selection that would split up a world.
 pub fn merge_visible_here(arena: &Arena, picture: EntityId) -> Result<(Edit, EntityId), String> {
+    merge_visible_here_at(arena, picture, 0)
+}
+
+/// Merge the layers visible on this frame in place.
+///
+/// # Errors
+/// Rejects replacing drawings that belong to an animation folder.
+pub fn merge_visible_here_at(
+    arena: &Arena,
+    picture: EntityId,
+    frame: u32,
+) -> Result<(Edit, EntityId), String> {
     let visible = |id| {
         arena
             .get_by_id(id)
@@ -636,7 +683,17 @@ pub fn merge_visible_here(arena: &Arena, picture: EntityId) -> Result<(Edit, Ent
         .filter(|&id| crate::three::world::owner(arena, id).is_none_or(shown))
         .collect();
     super::check_world_selection(arena, picture, &gone)?;
-    let (merged, id) = merge_visible(arena, picture, false)?;
+    if gone
+        .iter()
+        .any(|&id| crate::anim::outside_animation(arena, Some(id)) != Some(id))
+    {
+        return Err(tr!("merge-animation-folder"));
+    }
+    let (merged, id) = if crate::anim::timeline(arena, picture).is_some() {
+        merge_visible_at(arena, picture, frame, false)?
+    } else {
+        merge_visible(arena, picture, false)?
+    };
     let edit = Edit::new(tr!("merge-visible-layers")).then(merged);
     Ok((super::picked::remove_layers(arena, &gone, None, edit), id))
 }

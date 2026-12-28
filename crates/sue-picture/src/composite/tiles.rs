@@ -47,7 +47,7 @@ fn mix(a: u64, b: u64) -> u64 {
 /// may: its pixels, place, style, mask and effects; of a folder, its own
 /// settings but not its members. Not its name, lock, palette row or
 /// anything else the picture does not show.
-fn own_key(arena: &Arena, layer: &Layer<'_>) -> u64 {
+pub(super) fn own_key(arena: &Arena, layer: &Layer<'_>) -> u64 {
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     let stamp = |raster: &RasterTile2D, hasher: &mut std::collections::hash_map::DefaultHasher| {
         (raster.width(), raster.height()).hash(hasher);

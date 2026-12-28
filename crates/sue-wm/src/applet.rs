@@ -958,6 +958,18 @@ pub trait SueApplet: Send {
         self.focus()
     }
 
+    /// Route a validated edit to an applet-owned history shared across
+    /// documents. A missing scope is never redirected to the current tab.
+    /// Return `None` when this applet has no such history.
+    fn apply_project_edit(
+        &mut self,
+        _arena: &mut Arena,
+        _scope: &str,
+        _edit: sue_core::txn::Batch<Arena>,
+    ) -> Option<Result<(), String>> {
+        None
+    }
+
     /// A project snapshot is being taken now. Each document can record
     /// its own undo position, including a history parked in another tab.
     /// Only a successful [`Self::project_save_finished`] commits the marks.

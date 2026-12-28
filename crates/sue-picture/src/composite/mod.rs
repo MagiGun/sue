@@ -48,6 +48,7 @@ pub(crate) use rows::shade;
 pub use stroke::view_step;
 pub use stroke::{BrushLive, share_brush_pool};
 pub(crate) use tiles::each_index;
+pub(crate) use view::compose;
 pub use view::{FrameView, Skin, flatten_view, render_view, shown_pixel};
 
 use sue_core::{Arena, EntityId, RasterTile2D};

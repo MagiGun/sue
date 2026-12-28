@@ -52,6 +52,17 @@ impl<'a> Stack<'a> {
         onion: Option<&Onion>,
     ) -> FrameView {
         let mut out = super::view(sequence, frame, onion);
+        let time = sue_core::Time::from_frames(i64::from(frame), sequence.rate);
+        out.fill_colors = self
+            .layers
+            .iter()
+            .filter_map(|layer| {
+                let swatch = doc::swatches::link(layer.entity)?;
+                let color = doc::swatches::animation::animated(self.arena, swatch, time)?;
+                Some((layer.id, color))
+            })
+            .collect();
+        out.fill_colors.sort_unstable_by_key(|pair| pair.0);
         let mut shown = HashMap::new();
         for i in folders(sequence) {
             let track = &sequence.tracks[i];
@@ -75,6 +86,13 @@ impl<'a> Stack<'a> {
                 }
             }
         }
+        let at = sue_core::Time::from_frames(i64::from(frame), sequence.rate);
+        out.fx = self
+            .layers
+            .iter()
+            .filter_map(|layer| Some((layer.id, super::motion::fx::sample(layer.entity, at)?)))
+            .collect();
+        out.fx.sort_unstable_by_key(|pair| pair.0);
         self.expand(out)
     }
 

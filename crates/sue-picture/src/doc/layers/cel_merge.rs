@@ -40,6 +40,9 @@ fn a_blank_frame_must_never_merge_the_animation_folder() {
         "Merge Selected would replace both drawings with a single raster"
     );
     assert!(doc::merge_picked(&arena, picture, &[target]).is_err());
+    assert!(doc::rasterize_at(&arena, picture, target, 2).is_err());
+    assert!(doc::merge_visible_here_at(&arena, picture, 2).is_err());
+    assert!(doc::merge_visible_at(&arena, picture, 2, false).is_ok());
 }
 
 #[test]
@@ -77,6 +80,7 @@ fn an_individual_folder_cel_can_still_merge_on_an_unlocked_track_and_undo() {
     child_lock.apply(&mut arena).unwrap();
     assert!(doc::merge_layers(&arena, picture, &[cel]).is_err());
     assert!(doc::merge_down(&arena, picture, cel).is_err());
+    assert!(doc::rasterize_at(&arena, picture, cel, 0).is_err());
     child_lock.revert(&mut arena).unwrap();
     let mut locked = anim::timeline(&arena, picture).unwrap().clone();
     locked.tracks[track].locked = true;
@@ -85,6 +89,16 @@ fn an_individual_folder_cel_can_still_merge_on_an_unlocked_track_and_undo() {
     assert!(doc::merge_layers(&arena, picture, &[cel]).is_err());
     lock.revert(&mut arena).unwrap();
 
+    let (mut bake, baked) = doc::rasterize_at(&arena, picture, cel, 0).unwrap();
+    bake.apply(&mut arena).unwrap();
+    let after = anim::timeline(&arena, picture).unwrap();
+    assert_eq!(
+        anim::cel_at(&after.tracks[track], after.rate, 0),
+        Some(baked)
+    );
+    assert_eq!(anim::cel_at(&after.tracks[track], after.rate, 2), None);
+    assert!(anim::cel_at(&after.tracks[track], after.rate, 4).is_some_and(|id| id != baked));
+    bake.revert(&mut arena).unwrap();
     let (merge, raster) = doc::merge_layers(&arena, picture, &[cel]).unwrap();
     let keep = anim::cels::rekeyed(&arena, picture, &[cel], raster).unwrap();
     let mut edit = merge.then(keep);
