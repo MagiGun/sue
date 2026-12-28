@@ -170,7 +170,7 @@ impl Review {
                         if self.last {
                             self.match_to(index);
                         } else {
-                            self.select(index);
+                            self.select_source(index);
                             self.last = true;
                         }
                     }
@@ -241,6 +241,9 @@ impl Review {
         let paper = if self.card.dark { theme.void } else { UNTINTED };
         let ink = theme.text_muted_on(paper);
         let line = |points: &[Sample], color: Color32, width: f32| {
+            if points.is_empty() {
+                return;
+            }
             let path = points.iter().map(|s| map.screen(s.point)).collect();
             painter.add(Shape::line(path, Stroke::new(width, color)));
         };
@@ -251,6 +254,29 @@ impl Review {
             } else {
                 (&lines.start, &lines.end, before, after)
             };
+            // Squares mark one-sided strokes beside the round direction marks.
+            if self.plan.has_extras() {
+                for i in self.plan.unpaired(self.last) {
+                    if let Some(point) = self.plan.stroke_point(arena, i, self.last, 0.5) {
+                        let center = map.screen(point);
+                        let bounds = Rect::from_center_size(
+                            center,
+                            egui::Vec2::splat(r + r + FOCUS_RING_WIDTH),
+                        );
+                        for (width, tint) in [
+                            (FOCUS_RING_WIDTH + hairline, paper),
+                            (FOCUS_RING_WIDTH, ink),
+                        ] {
+                            painter.rect_stroke(
+                                bounds,
+                                egui::CornerRadius::ZERO,
+                                Stroke::new(width, tint),
+                                egui::StrokeKind::Middle,
+                            );
+                        }
+                    }
+                }
+            }
             line(ghost, other, hairline);
             line(active, ink, FOCUS_RING_WIDTH + hairline);
             line(active, color, FOCUS_RING_WIDTH);
@@ -281,7 +307,7 @@ impl Review {
             {
                 let middle = map.screen(lines.handles[index]);
                 for (last, u, color) in [(false, anchor.from, before), (true, anchor.to, after)] {
-                    if let Some(p) = self.plan.point(arena, self.selected, last, u) {
+                    if let Some(p) = self.plan.point(arena, self.pair().from, last, u) {
                         let end = map.screen(p);
                         painter.line_segment([end, middle], Stroke::new(hairline, color));
                         painter.circle(end, r, color, Stroke::new(hairline, ink));

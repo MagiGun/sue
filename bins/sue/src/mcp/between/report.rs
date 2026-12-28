@@ -63,11 +63,16 @@ pub(super) fn review(
     a: &Json,
     reply: &mut Json,
 ) -> Result<(), String> {
+    let extra: Vec<_> = [false, true]
+        .into_iter()
+        .flat_map(|last| plan.unpaired(last).into_iter().map(move |i| (last, i)))
+        .collect();
+    let total = plan.pairs.len() + extra.len();
     let offset = a.get("offset").map_or(Ok(0), |v| {
         v.as_u64()
-            .filter(|&n| n < plan.pairs.len() as u64)
+            .filter(|&n| n < total as u64)
             .map(|n| n as usize)
-            .ok_or("Use the returned next_offset for another page of pairs.")
+            .ok_or("Use the returned next_offset for another page of strokes.")
     })?;
     let size = input::size(a)?;
     let middle = plan.start + (plan.end - plan.start) / 2;
@@ -90,11 +95,12 @@ pub(super) fn review(
             .find(|&f| f <= preview_frame)
             .unwrap_or(plan.start)
     };
-    let weight = timing.weight((held - plan.start) as f32 / (plan.end - plan.start) as f32);
+    let weight = timing.frame_weight(held - plan.start, plan.end - plan.start);
     let preview = a["action"] == "preview";
     // The same native validation runs on a plan even when only reporting
     // endpoints. Invalid anchors must fail before an agent accepts a plan.
     let lines = plan.preview(arena, weight)?;
+    let last_order = plan.last_order(weight);
     let mut pairs = Vec::new();
     let mut strokes = Vec::new();
     for pair in plan.pairs.iter().skip(offset).take(PAGE) {
@@ -113,20 +119,46 @@ pub(super) fn review(
             "last_points":endpoints(plan, arena, pair.from, true)?
         });
         if preview {
-            // The last key preserves its native order and pen direction.
-            // Intermediate cels and the first key use the first order.
-            let index = if weight == 1. { pair.to } else { pair.from };
+            let index = if last_order { pair.to } else { pair.from };
+            stroke["index"] = index.into();
             sample(&lines[index], &mut stroke)?;
         }
         strokes.push(stroke);
     }
+    // Only actual matches belong in the replayable pairs array. Keep
+    // the native index and endpoints of each one-sided stroke even on
+    // frames where it has no corresponding generated stroke.
+    for &(last, index) in extra
+        .iter()
+        .skip(offset.saturating_sub(plan.pairs.len()))
+        .take(PAGE - pairs.len())
+    {
+        let points = (0..=4)
+            .map(|i| plan.stroke_point(arena, index, last, i as f32 * 0.25))
+            .collect::<Option<Vec<_>>>()
+            .ok_or("Could not resolve this unpaired stroke.")?;
+        let mut stroke = if last {
+            json!({"from":null,"to":index,"last_points":points})
+        } else {
+            json!({"from":index,"to":null,"first_points":points})
+        };
+        if preview {
+            stroke["visible"] = (last == last_order).into();
+            if last == last_order {
+                stroke["index"] = index.into();
+                sample(&lines[index], &mut stroke)?;
+            }
+        }
+        strokes.push(stroke);
+    }
     drop(lines);
-    let end = offset + pairs.len();
+    let end = offset + strokes.len();
     reply["offset"] = offset.into();
-    reply["next_offset"] = json!((end < plan.pairs.len()).then_some(end));
+    reply["next_offset"] = json!((end < total).then_some(end));
     reply["pairs"] = Json::Array(pairs);
     reply["strokes"] = Json::Array(strokes);
     if preview {
+        reply["last_order"] = last_order.into();
         reply["preview_frame"] = preview_frame.into();
         reply["held_frame"] = held.into();
         reply["weight"] = json!(weight);

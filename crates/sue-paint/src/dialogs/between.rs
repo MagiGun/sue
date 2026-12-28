@@ -26,6 +26,21 @@ enum Mode {
 }
 
 #[derive(Clone)]
+enum Before {
+    Stroke(Pair),
+    Matches(Vec<Pair>),
+}
+
+#[derive(Clone)]
+struct Correction {
+    selected: usize,
+    pending: Option<usize>,
+    anchor: Option<usize>,
+    last: bool,
+    before: Before,
+}
+
+#[derive(Clone)]
 pub(crate) struct Review {
     picture: EntityId,
     folder: EntityId,
@@ -34,9 +49,12 @@ pub(crate) struct Review {
     schedule: Schedule,
     mode: Mode,
     last: bool,
+    // Index of a real pair. An unpaired first stroke may temporarily
+    // await a destination in Match without inventing a Bend target.
     selected: usize,
+    pending: Option<usize>,
     anchor: Option<usize>,
-    undo: Vec<Vec<Pair>>,
+    undo: Vec<Correction>,
     card: card::Card,
     error: Option<String>,
     warning: Option<String>,
@@ -83,6 +101,7 @@ impl Review {
             mode: Mode::Preview,
             last: false,
             selected: 0,
+            pending: None,
             anchor,
             undo: Vec::new(),
             card: card::Card::default(),
@@ -122,7 +141,22 @@ impl Review {
         &self.plan.pairs[self.selected]
     }
 
+    fn source(&self) -> usize {
+        self.pending.unwrap_or(self.pair().from)
+    }
+
+    fn select_source(&mut self, from: usize) {
+        self.warning = None;
+        if let Some(index) = self.plan.pair_index(from) {
+            self.select(index);
+        } else {
+            self.pending = Some(from);
+            self.card.clear_drag();
+        }
+    }
+
     fn select(&mut self, index: usize) {
+        self.pending = None;
         if index != self.selected {
             self.selected = index;
             self.anchor = (!self.pair().anchors.is_empty()).then_some(0);
@@ -145,53 +179,107 @@ impl Review {
     }
 
     fn recall(&mut self) {
-        if let Some(pairs) = self.undo.pop() {
-            self.selected = pairs[0].from;
-            for pair in pairs {
-                let from = pair.from;
-                self.plan.pairs[from] = pair;
+        let Some(change) = self.undo.pop() else {
+            return;
+        };
+        match change.before {
+            Before::Stroke(pair) => self.plan.pairs[change.selected] = pair,
+            Before::Matches(pairs) => {
+                if let Err(message) = self.plan.replace_pairs(pairs) {
+                    self.warning = Some(message);
+                    return;
+                }
             }
-            self.anchor = (!self.pair().anchors.is_empty()).then_some(0);
-            self.card.changed();
         }
+        self.selected = change.selected;
+        self.pending = None;
+        if self.mode == Mode::Match {
+            self.pending = change.pending;
+            self.last = change.last;
+        }
+        self.anchor = change.anchor;
+        self.card.clear_drag();
+        self.card.changed();
+        self.warning = None;
     }
 
-    fn remember(&mut self, mate: Option<usize>) {
+    fn remember(&mut self, matches: bool) {
         if self.undo.len() >= 24 {
             self.undo.remove(0);
         }
-        let mut before = vec![self.pair().clone()];
-        if let Some(index) = mate {
-            before.push(self.plan.pairs[index].clone());
+        // A new source can reorder every pair. Remember correspondence
+        // only, and keep ordinary anchor moves to one stroke each.
+        self.undo.push(Correction {
+            selected: self.selected,
+            pending: self.pending,
+            anchor: self.anchor,
+            last: self.last,
+            before: if matches {
+                Before::Matches(self.plan.pairs.clone())
+            } else {
+                Before::Stroke(self.pair().clone())
+            },
+        });
+    }
+
+    fn install_matches(&mut self, changed: Plan, from: usize) {
+        self.remember(true);
+        self.plan = changed;
+        self.selected = self
+            .plan
+            .pair_index(from)
+            .unwrap_or_else(|| self.selected.min(self.plan.pairs.len() - 1));
+        self.pending = None;
+        self.anchor = (!self.pair().anchors.is_empty()).then_some(0);
+        self.card.clear_drag();
+        self.card.changed();
+        self.warning = None;
+    }
+
+    fn unpair(&mut self) {
+        let from = self.source();
+        let mut changed = self.plan.clone();
+        if changed.unpair(from) {
+            self.install_matches(changed, from);
+            self.pending = Some(from);
+            self.last = true;
         }
-        self.undo.push(before);
+    }
+
+    fn reset_matches(&mut self, arena: &Arena) {
+        let mut changed = self.plan.clone();
+        let fresh = between::plan(arena, self.picture, self.folder, self.plan.start);
+        match fresh.and_then(|p| changed.replace_pairs(p.pairs)) {
+            Ok(()) if changed.pairs != self.plan.pairs => {
+                self.install_matches(changed, self.source());
+            }
+            Ok(()) => self.warning = None,
+            Err(message) => self.warning = Some(message),
+        }
     }
 
     fn match_to(&mut self, to: usize) {
         self.warning = None;
-        if self.pair().to == to {
+        let from = self.source();
+        if self.pending.is_none() && self.pair().to == to {
             return;
         }
-        let Some(other) = self.plan.pairs.iter().position(|p| p.to == to) else {
-            return;
-        };
-        self.remember(Some(other));
-        if self.plan.rematch(self.selected, to) {
-            self.anchor = None;
-            self.card.changed();
+        let mut changed = self.plan.clone();
+        if changed.rematch(from, to) {
+            self.install_matches(changed, from);
         } else {
-            self.undo.pop();
-            self.warning = Some(tr!("between-incompatible"));
+            self.warning = Some(tr!("between-match-types"));
         }
     }
 
     fn reverse(&mut self) {
         self.warning = None;
-        self.remember(None);
+        self.remember(false);
         let pair = &mut self.plan.pairs[self.selected];
         pair.reverse = !pair.reverse;
         pair.anchors.clear();
         self.anchor = None;
+        self.card.clear_drag();
         self.card.changed();
     }
 }

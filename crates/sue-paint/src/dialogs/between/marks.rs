@@ -82,7 +82,7 @@ pub(super) fn constrained(
 
 impl Review {
     pub(super) fn add_at(&mut self, at: f32) -> bool {
-        let dot = self.plan.dot_pair(self.selected);
+        let dot = self.plan.dot_pair(self.pair().from);
         let anchors = &self.pair().anchors;
         let from = if dot {
             0.5
@@ -111,12 +111,12 @@ impl Review {
             return false;
         }
         let mark = Anchor { from, to, offset };
-        let linked = self.plan.loop_pair(self.selected) && seam(&mark);
+        let linked = self.plan.loop_pair(self.pair().from) && seam(&mark);
         if linked && anchors.len() + 2 > MAX_ANCHORS {
             self.warning = Some(tr!("between-seam"));
             return false;
         }
-        self.remember(None);
+        self.remember(false);
         self.warning = None;
         let anchors = &mut self.plan.pairs[self.selected].anchors;
         if linked {
@@ -137,13 +137,13 @@ impl Review {
 
     pub(super) fn adjust(&mut self, index: usize, revised: Anchor, save: bool) {
         let anchors = &self.pair().anchors;
-        let closed = self.plan.loop_pair(self.selected);
+        let closed = self.plan.loop_pair(self.pair().from);
         let revised = constrained(anchors, index, revised, closed);
         if revised == anchors[index] {
             return;
         }
         if save {
-            self.remember(None);
+            self.remember(false);
         }
         let anchors = &mut self.plan.pairs[self.selected].anchors;
         anchors[index] = revised;
@@ -156,8 +156,8 @@ impl Review {
     }
 
     pub(super) fn remove(&mut self, index: usize) {
-        self.remember(None);
-        let closed = self.plan.loop_pair(self.selected);
+        self.remember(false);
+        let closed = self.plan.loop_pair(self.pair().from);
         let anchors = &mut self.plan.pairs[self.selected].anchors;
         if closed && seam(&anchors[index]) {
             anchors.retain(|p| !seam(p));

@@ -22,6 +22,15 @@ mod report;
 mod tests;
 
 pub(super) fn tool_spec() -> Tool {
+    // Tool contracts stay in English regardless of the first caller's UI.
+    let _english = sue_lang::scope(sue_lang::ENGLISH);
+    let one_side = |description: String| {
+        json!({
+            "type":"array","maxItems":255,"uniqueItems":true,
+            "items":{"type":"integer","minimum":0,"maximum":255},
+            "description":description
+        })
+    };
     let fraction = json!({"type":"number","minimum":0,"maximum":1});
     let anchor = json!({
         "type":"object","additionalProperties":false,"required":["from","to"],
@@ -36,7 +45,7 @@ pub(super) fn tool_spec() -> Tool {
         "type":"object","additionalProperties":false,"required":["from"],
         "properties":{
             "from":{"type":"integer","minimum":0,"description":"Stroke index in the first cel."},
-            "to":{"type":"integer","minimum":0,"description":"Swap to this destination stroke in the last cel. Recomputes direction and clears anchors on both affected pairs."},
+            "to":{"type":"integer","minimum":0,"description":"Pair with this last stroke. Trade partners or replace an unpaired stroke. Recomputes direction and clears anchors on changed pairs."},
             "reverse":{"type":"boolean","description":"Set the last stroke direction after swaps. A direction change clears old anchors."},
             "anchors":{"type":"array","maxItems":between::MAX_ANCHORS,"items":anchor,
                 "description":"Replace feature matches. Use increasing arc fractions on both paths after orientation and seam alignment. Match ends to ends. Keep equal seam offsets on closed paths. One anchor per dot. [] clears."}
@@ -44,14 +53,7 @@ pub(super) fn tool_spec() -> Tool {
     });
     tool(
         "sue_between",
-        concat!(
-            "Match consecutive native vector cels on the active timeline. Get layer from sue_cel list or sue_canvas exposures. ",
-            "Frames and stroke indices start at zero. The first cel must be held before a different vector drawing with the same stroke count. ",
-            "Plan reports replayable pairs and strokes with first_points and oriented last_points at quarter-length intervals in picture pixels. ",
-            "Preview returns the held drawing at preview_frame, including sampled native vertices, pressure, RGB bytes and brush diameter. Add size for a transparent closeup. ",
-            "Plan and preview never edit. Resend the same layer, frame, frames, timing and pair edits with action apply and if_revision to insert only those independent vector cels in one undo. ",
-            "No key is replaced. The playhead stays put."
-        ),
+        &sue_lang::tr!("paint", "between-mcp-tool"),
         json!({
             "action":{"enum":["plan","preview","apply"]},
             "layer":{"type":"string","format":"uuid","description":"UUID of the animation folder containing both vector cels."},
@@ -60,13 +62,17 @@ pub(super) fn tool_spec() -> Tool {
                 "items":{"type":"integer","minimum":0,"maximum":99999},
                 "description":"Absolute inbetween starts, strictly increasing inside the gap. Required on apply. Omit on plan or preview for Paint's suggested schedule."},
             "timing":{"enum":["linear","ease_in","ease_out","smooth"],"description":"Motion spacing by elapsed frames between the keys. Defaults to linear."},
+            "switch_at":{"type":"number","minimum":0,"maximum":1,"description":"Change one-sided ink and stacking order at this eased motion fraction. Defaults to 0.5. At 0 change on the first generated drawing, at 1 wait for the last key."},
+            "follow":{"type":"boolean","description":"Translate unpaired strokes with nearby paired ink. Set false to hold them in place."},
+            "first_only":one_side(sue_lang::tr!("paint", "between-mcp-first-only")),
+            "last_only":one_side(sue_lang::tr!("paint", "between-mcp-last-only")),
             "pairs":{"type":"array","minItems":1,"maxItems":256,"items":pair,
                 "description":"Optional corrections to automatic matches. Supply unique from and to indices. Swaps happen first, then directions, then anchors. Resend corrections on every call."},
             "preview_frame":{"type":"integer","minimum":0,"maximum":99999,"description":"Preview only. Absolute frame including either key. Defaults near the middle. held_frame identifies the displayed drawing."},
             "size":{"type":"array","minItems":2,"maxItems":2,
                 "items":{"type":"integer","minimum":1,"maximum":2048},
                 "description":"Preview only. Optional [width,height] for an inline PNG of the strokes within proof_bounds."},
-            "offset":{"type":"integer","minimum":0,"description":"Plan or preview only. Use next_offset for more pairs and strokes, 16 per page."}
+            "offset":{"type":"integer","minimum":0,"description":"Plan or preview only. Use next_offset for more strokes, 16 per page. Paired strokes come first, followed by first-only and last-only ink."}
         }),
         &["action", "layer", "frame"],
         |s, a| s.on_picture(a, run),
@@ -133,6 +139,8 @@ fn run(cx: &mut AppletContext<'_>, page: EntityId, a: &Json) -> Answer {
         "ink_only":plan.ink_layers()!=[plan.first,plan.last],
         "start_frame":plan.start,"end_frame":plan.end,
         "pair_count":plan.pairs.len(),"frame_limit":limit,"frames":frames,"timing":name,
+        "stroke_counts":plan.stroke_counts(),"first_only":plan.unpaired(false),"last_only":plan.unpaired(true),
+        "switch_at":plan.switch_at,"follow":plan.follow,
         "bounds":plan.bounds(arena).ok_or("Invalid vector guide bounds.")?
     });
     if action == "apply" {

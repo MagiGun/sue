@@ -59,8 +59,8 @@ impl Schedule {
     }
 
     pub(super) fn fraction(&self) -> f32 {
-        let t = (self.hold(self.frame) - self.first) as f32 / (self.last - self.first) as f32;
-        self.timing.weight(t)
+        self.timing
+            .frame_weight(self.hold(self.frame) - self.first, self.last - self.first)
     }
 
     pub(super) fn move_to(&mut self, frame: u32) {

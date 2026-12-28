@@ -2720,6 +2720,9 @@ If two parts move separately, check areas that pass behind other artwork. The tr
 
 ### Make, time and check a shot
 
+This first exercise uses a partner for every stroke. For a moving tuft or
+a disappearing line, see **Lines that appear or disappear** below.
+
 For a turn or a blink, start with an animation folder. Put one vector
 drawing at each end of a hold. Keep the same number and kinds of strokes.
 Select a frame before the second drawing and open **Animation > Generate
@@ -2840,3 +2843,19 @@ blenders and tips using their own colors keep their usual behavior.
 When importing a Clip Studio brush, Sue looks for the original named
 material before using a preview. Keep the source file if the import report
 mentions a missing picture or a fallback.
+
+### Lines that appear or disappear
+
+To animate an eyelash that vanishes or a crease that appears, keep at
+least one matched line between the keys. Open **Match**. Squares mark
+strokes that belong to only one drawing. If the eyelash turns into the
+crease, choose the eyelash and click **Unpair**. To join two unmatched
+strokes, choose a square on each key. **Undo** restores the last match
+and its bends. **Reset matches** returns to the automatic choices.
+
+In **Preview**, set **Change at (%)** and scrub through the motion. At
+0% the first generated drawing uses the new lines and stacking order.
+At 100% they wait until the last key. The percentage follows the chosen
+easing. Leave **Follow nearby ink** on for a tuft moving with the head.
+Turn it off to keep the detail where you drew it. Check overlapping
+lines before generating.

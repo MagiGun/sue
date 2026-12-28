@@ -76,6 +76,18 @@ pub(super) fn endpoint(
         .collect()
 }
 
+fn native(plan: &Plan, arena: &Arena, index: usize, last: bool) -> Option<Vec<Sample>> {
+    (0..=96)
+        .map(|i| {
+            let u = i as f32 / 96.;
+            Some(Sample {
+                u,
+                point: plan.stroke_point(arena, index, last, u)?,
+            })
+        })
+        .collect()
+}
+
 pub(super) fn pick_line(
     plan: &Plan,
     arena: &Arena,
@@ -86,15 +98,15 @@ pub(super) fn pick_line(
 ) -> Option<usize> {
     let mut best = radius * radius;
     let mut choice = None;
-    for (index, pair) in plan.pairs.iter().enumerate() {
-        let Some(points) = endpoint(plan, arena, index, last) else {
+    for index in 0..plan.stroke_counts()[usize::from(last)] {
+        let Some(points) = native(plan, arena, index, last) else {
             continue;
         };
         if let Some((distance, _)) = pick(&points, map, at, radius)
             && distance <= best
         {
             best = distance;
-            choice = Some(if last { pair.to } else { pair.from });
+            choice = Some(index);
         }
     }
     choice
@@ -111,19 +123,33 @@ pub(super) struct Traces {
 
 impl Review {
     pub(super) fn base_at(&self, arena: &Arena, anchor: &Anchor) -> Option<[f32; 2]> {
-        let a = self.plan.point(arena, self.selected, false, anchor.from)?;
-        let b = self.plan.point(arena, self.selected, true, anchor.to)?;
+        let a = self
+            .plan
+            .point(arena, self.pair().from, false, anchor.from)?;
+        let b = self.plan.point(arena, self.pair().from, true, anchor.to)?;
         Some(halfway(a, b, anchor))
     }
 
     pub(super) fn traces(&mut self, arena: &Arena) -> Option<Arc<Traces>> {
+        let index = self.source();
         if let Some(lines) = &self.card.guides
-            && lines.index == self.selected
+            && lines.index == index
         {
             return Some(Arc::clone(lines));
         }
-        let start = endpoint(&self.plan, arena, self.selected, false)?;
-        let end = endpoint(&self.plan, arena, self.selected, true)?;
+        if self.pending.is_some() {
+            let lines = Arc::new(Traces {
+                index,
+                start: native(&self.plan, arena, index, false)?,
+                end: Vec::new(),
+                middle: Vec::new(),
+                handles: Vec::new(),
+            });
+            self.card.guides = Some(Arc::clone(&lines));
+            return Some(lines);
+        }
+        let start = endpoint(&self.plan, arena, index, false)?;
+        let end = endpoint(&self.plan, arena, index, true)?;
         let mut samples: Vec<_> = (0..=128).map(|i| i as f32 / 128.).collect();
         samples.extend(self.pair().anchors.iter().map(|a| a.from));
         samples.sort_by(f32::total_cmp);
@@ -131,11 +157,7 @@ impl Review {
         let middle = samples
             .into_iter()
             .map(|u| {
-                let mapped = if self.plan.dot_pair(self.selected) {
-                    0.5
-                } else {
-                    u
-                };
+                let mapped = if self.plan.dot_pair(index) { 0.5 } else { u };
                 let (to, offset) = self.pair().mapped(mapped);
                 let point = self.base_at(
                     arena,
@@ -155,7 +177,7 @@ impl Review {
             .map(|a| self.base_at(arena, a))
             .collect::<Option<_>>()?;
         let lines = Arc::new(Traces {
-            index: self.selected,
+            index,
             start,
             end,
             middle,

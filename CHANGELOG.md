@@ -13,6 +13,10 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Generate Inbetweens accepts different stroke counts. Choose when lines
+  appear, let them follow nearby ink and use Unpair to separate a false
+  match without stretching one detail into another.
+
 - Adjust Bristle gaps on material tips. Dry ink, Oil paint,
   Thick oil paint and Gouache vary their marks with each stroke.
 - Use the requested brush image from a shared Clip Studio material and

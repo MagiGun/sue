@@ -95,6 +95,19 @@ fn timing_includes_both_key_poses_and_holds_while_scrubbing() {
 }
 
 #[test]
+fn exact_eased_percentages_hold_on_the_selected_drawing() {
+    let mut play = Schedule::new(2, 12, 9, 12.);
+    play.timing = Timing::EaseOut;
+    play.expose(2);
+    play.move_to(5);
+    assert_eq!(play.fraction(), 0.36);
+    play.timing = Timing::EaseIn;
+    play.expose(1);
+    play.move_to(9);
+    assert_eq!(play.fraction(), 0.49);
+}
+
+#[test]
 fn preview_changes_do_not_touch_ink_and_badges_follow_swaps() {
     let (arena, mut review) = scene(false);
     let before = review.plan.pairs.clone();
@@ -117,6 +130,132 @@ fn preview_changes_do_not_touch_ink_and_badges_follow_swaps() {
     review.recall();
     assert_eq!(review.plan.pairs, before);
     assert_eq!(arena.revision(), revision);
+}
+
+#[test]
+fn unpair_join_and_reset_restore_selection_guides_and_only_affected_bends() {
+    let (arena, mut review) = scene(false);
+    review.mode = Mode::Match;
+    let original = review.plan.pairs.clone();
+    assert!(review.add_at(0.5));
+    let keep = review.pair().clone();
+    review.select(1);
+    review.reverse();
+    assert!(review.add_at(0.25));
+    assert!(review.add_at(0.75));
+    let mut anchor = review.pair().anchors[1];
+    anchor.offset = [2., -6.];
+    review.adjust(1, anchor, true);
+    let edited = review.pair().clone();
+    assert_eq!(review.traces(&arena).unwrap().handles.len(), 2);
+    let depth = review.undo.len();
+    review.unpair();
+    assert_eq!(review.selected, 0);
+    assert_eq!(review.pending, Some(edited.from));
+    assert!(review.last);
+    assert_eq!(review.pair(), &keep);
+    assert_eq!(review.undo.len(), depth + 1);
+    assert_eq!(review.plan.unpaired(true), [edited.to]);
+    let free = review.traces(&arena).unwrap();
+    assert!(!free.start.is_empty() && free.end.is_empty() && free.handles.is_empty());
+    review.unpair();
+    assert_eq!(review.undo.len(), depth + 1);
+    review.plan.switch_at = 0.75;
+    review.plan.follow = false;
+    review.match_to(edited.to);
+    assert_eq!(review.pending, None);
+    assert_eq!(review.selected, 1);
+    assert_eq!(review.plan.pairs[0], keep);
+    assert_eq!(review.pair(), &original[1]);
+    assert!(review.anchor.is_none());
+    let joined = review.traces(&arena).unwrap();
+    assert!(!joined.end.is_empty() && joined.handles.is_empty());
+    review.recall();
+    assert_eq!(review.pending, Some(edited.from));
+    assert!(review.traces(&arena).unwrap().end.is_empty());
+    review.recall();
+    assert_eq!(review.pair(), &edited);
+    assert_eq!(review.anchor, Some(1));
+    assert_eq!(review.traces(&arena).unwrap().handles.len(), 2);
+    assert_eq!(review.plan.switch_at, 0.75);
+    assert!(!review.plan.follow);
+    review.unpair();
+    review.reset_matches(&arena);
+    assert_eq!(review.plan.pairs, original);
+    assert_eq!(review.selected, 1);
+    assert!(review.pending.is_none() && review.anchor.is_none());
+    review.mode = Mode::Bend;
+    review.recall();
+    assert_eq!(review.plan.pairs, [keep]);
+    assert!(review.pending.is_none());
+    assert_eq!(review.traces(&arena).unwrap().handles.len(), 1);
+    assert!(review.plan.preview(&arena, 0.5).is_ok());
+    review.recall();
+    assert_eq!(review.pair(), &edited);
+    assert_eq!(review.plan.switch_at, 0.75);
+    assert!(!review.plan.follow);
+}
+
+#[test]
+fn unpaired_strokes_can_be_picked_on_both_keys_without_losing_bends() {
+    for extra_first in [true, false] {
+        let (arena, mut review) = with_lines([104, 64], |x| {
+            let mut drawing = vec![line(&[[x, 10.], [x + 32., 10.]]), line(&[[x, 30.]])];
+            if (x == 10.) == extra_first {
+                drawing.insert(0, line(&[[x, 48.], [x + 12., 52.]]));
+            }
+            drawing
+        });
+        let revision = arena.revision();
+        let dot = review
+            .plan
+            .pairs
+            .iter()
+            .position(|p| review.plan.dot_pair(p.from))
+            .unwrap();
+        review.select(dot);
+        assert!(review.add_at(0.5));
+        let marked = review.pair().clone();
+        let before = review.plan.pairs.clone();
+        let bar = before.iter().find(|p| p.from != marked.from).unwrap();
+        let extra = review.plan.unpaired(!extra_first)[0];
+        let size = [104, 64];
+        let bounds = review.plan.bitmap(&arena, 0., size).unwrap().bounds;
+        let map = Map {
+            rect: Rect::from_min_size(Pos2::ZERO, vec2(size[0] as f32, size[1] as f32)),
+            bounds,
+        };
+        let at = review
+            .plan
+            .stroke_point(&arena, extra, !extra_first, 0.5)
+            .unwrap();
+        assert_eq!(
+            guides::pick_line(&review.plan, &arena, !extra_first, map, map.screen(at), 1.),
+            Some(extra)
+        );
+        review.mode = Mode::Match;
+        if extra_first {
+            review.select_source(extra);
+            assert_eq!(review.pending, Some(extra));
+            assert!(review.traces(&arena).unwrap().end.is_empty());
+            review.match_to(marked.to);
+            assert!(review.warning.is_some());
+            assert_eq!(review.plan.pairs, before);
+            review.match_to(bar.to);
+            assert_eq!(review.pair().from, extra);
+        } else {
+            review.select_source(bar.from);
+            review.match_to(extra);
+            assert_eq!(review.pair().to, extra);
+        }
+        assert!(review.pending.is_none());
+        assert!(review.plan.pairs.contains(&marked));
+        let traces = review.traces(&arena).unwrap();
+        assert!(!traces.start.is_empty() && !traces.end.is_empty());
+        review.recall();
+        assert_eq!(review.plan.pairs, before);
+        assert_eq!(arena.revision(), revision);
+    }
 }
 
 #[test]
@@ -252,6 +391,7 @@ fn phone_and_desktop_can_pair_strokes_and_adjust_a_midpoint_without_editing_the_
         let revision = arena.revision();
         review.mode = Mode::Bend;
         let mut tick = 0;
+        let unpair = std::cell::Cell::new(None);
         let mut step = |review: &mut Review, events: Vec<_>| {
             tick += 1;
             let input = RawInput {
@@ -265,12 +405,25 @@ fn phone_and_desktop_can_pair_strokes_and_adjust_a_midpoint_without_editing_the_
                     assert_eq!(review.show(ui, &theme, &arena), Outcome::Open);
                 });
             });
-            let image = output
+            let nodes = &output
                 .platform_output
                 .accesskit_update
                 .as_ref()
                 .unwrap()
-                .nodes
+                .nodes;
+            if let Some(button) = nodes
+                .iter()
+                .find(|(_, n)| {
+                    n.role() == Role::Button && n.label() == Some(tr!("between-unpair").as_str())
+                })
+                .and_then(|(_, n)| n.bounds())
+            {
+                unpair.set(Some(pos2(
+                    (button.x0 + button.x1) as f32 * 0.5,
+                    (button.y0 + button.y1) as f32 * 0.5,
+                )));
+            }
+            let image = nodes
                 .iter()
                 .find(|(_, n)| {
                     n.role() == Role::Image && n.label() == Some(tr!("between-proof").as_str())
@@ -361,6 +514,39 @@ fn phone_and_desktop_can_pair_strokes_and_adjust_a_midpoint_without_editing_the_
         assert_eq!(review.pair().to, original[0].to);
         assert_eq!(review.plan.pairs[0].to, original[1].to);
         review.recall();
+        assert_eq!(review.plan.pairs, original);
+        step(&mut review, vec![]);
+        let point = unpair.get().unwrap();
+        assert!(point.x < width && point.y < 710.);
+        for events in [
+            vec![Event::PointerMoved(point)],
+            vec![press(point, true)],
+            vec![press(point, false)],
+        ] {
+            step(&mut review, events);
+        }
+        assert_eq!(review.pending, Some(1));
+        assert_eq!(review.plan.unpaired(true), [original[1].to]);
+        let rect = step(&mut review, vec![]);
+        let size = [rect.width().round() as u32, rect.height().round() as u32];
+        let map = Map {
+            rect,
+            bounds: review.plan.bitmap(&arena, 1., size).unwrap().bounds,
+        };
+        let point = map.screen(
+            review
+                .plan
+                .stroke_point(&arena, original[1].to, true, 0.5)
+                .unwrap(),
+        );
+        for events in [
+            vec![Event::PointerMoved(point)],
+            vec![press(point, true)],
+            vec![press(point, false)],
+        ] {
+            step(&mut review, events);
+        }
+        assert_eq!(review.pending, None);
         assert_eq!(review.plan.pairs, original);
         assert_eq!(arena.revision(), revision);
     }

@@ -892,13 +892,59 @@ drawing. Its `held_frame` identifies the drawing shown on a hold. Include
 `size: [480,360]` for an image outside of `sue_batch`. The preview clips
 at the canvas edge. Stroke geometry outside the canvas stays editable.
 
-Both keys need the same number of compatible strokes. Use `frame_limit` to
+Use `frame_limit` to
 check how many drawings fit. Generated drawings have independent geometry.
 Undo once to restore the original hold. For keys colored with Auto Paint
 Frames, `first` and `last` identify the cel folders, and `ink_layers`
 identifies the two original vector layers. If `ink_only` is true, review the
 new drawings with `sue_color_pins`, then apply the saved marks to extend
 the fills. The inbetween step never copies a painted mask to a new shape.
+
+#### Drawings with different strokes
+
+Keys need at least one compatible pair. A dot may give way to a line
+even when the total stays the same. Keep the number of recorded strokes
+the same on equal-sized keys. `stroke_counts` returns
+the first and last counts. `first_only` and `last_only` list unpaired native
+indices. Review all `strokes` pages with `next_offset`. Real matches come
+first. Unpaired entries have a null `from` or `to` and previews report
+`visible`. A displayed stroke has an `index` in the preview drawing.
+Collect the `pairs` from every page. Resend both lists of extra strokes when replaying a plan.
+
+Set `switch_at` from 0 to 1 to change extra ink and stacking order at that
+fraction of eased motion. A generated frame at that exact fraction shows
+the last key's extras. The default is 0.5. Set `follow` to false to
+hold extra lines in place. By default each moves with a nearby matched
+point. Resend these settings and pair edits for preview and apply. Use a
+new `from` and `to` combination to trade an unpaired stroke for a matched
+one. A stroke without a partner cannot receive anchors or a direction.
+
+#### Separate and rejoin details
+
+Use `first_only` or `last_only` on `sue_between` to separate a false match.
+Each supplied array lists **all** unpaired indices on that key, including
+automatic extras. Omit a side to infer it. Pair changes run first. Keep at
+least one compatible match. A repeated or out-of-range index, a conflicting
+pair edit or two inconsistent lists will stop the request.
+
+Suppose first stroke 0 was matched to last stroke 1 and first stroke 1 to
+last stroke 0. Add these fields to preview a blink where the first detail
+disappears and the other appears three quarters of the way through.
+
+```json
+{
+  "first_only": [0],
+  "last_only": [1],
+  "pairs": [{"from": 1, "to": 0, "reverse": false, "anchors": []}],
+  "switch_at": 0.75,
+  "follow": false
+}
+```
+
+For apply, resend both lists with the collected `pairs` from all pages,
+the same frame settings and `if_revision`. Each request starts from the
+automatic matches. To rejoin these two details, set both lists to `[]` and
+include `{"from":0,"to":1,"anchors":[]}` alongside the retained pair.
 
 ### Import several pictures for review
 

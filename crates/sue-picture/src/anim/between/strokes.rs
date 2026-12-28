@@ -27,7 +27,7 @@ impl Pair {
         self.map_arc(u, false)
     }
 
-    fn map_arc(&self, u: f32, inverse: bool) -> (f32, [f32; 2]) {
+    pub(super) fn map_arc(&self, u: f32, inverse: bool) -> (f32, [f32; 2]) {
         if self.anchors.is_empty() {
             return (u, [0.; 2]);
         }
@@ -283,7 +283,7 @@ fn engine(a: &EngineLine, b: &EngineLine, reverse: bool, t: f32, count: usize) -
     result
 }
 
-fn line(lookup: &Lookup, pair: &Pair, first: &Line, last: &Line, t: f32) -> Line {
+pub(super) fn line(lookup: &Lookup, pair: &Pair, first: &Line, last: &Line, t: f32) -> Line {
     if !pair.reverse && pair.anchors.is_empty() && first == last {
         return first.clone();
     }
@@ -374,21 +374,6 @@ pub(super) fn preview_tapers(lines: &mut [Line], scale: f32) {
             engine.brush_hash = edit.hash();
         }
     }
-}
-
-pub(super) fn interpolate(
-    lookup: &Lookup,
-    pairs: &[Pair],
-    first: &[Line],
-    last: &[Line],
-    t: f32,
-) -> Result<Vec<Line>, String> {
-    let lines: Vec<_> = pairs
-        .iter()
-        .map(|pair| line(lookup, pair, &first[pair.from], &last[pair.to], t))
-        .collect();
-    check_extent(&lines)?;
-    Ok(lines)
 }
 
 /// Even a short list of points can describe huge amounts of brush travel.

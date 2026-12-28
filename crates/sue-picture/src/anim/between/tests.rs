@@ -1,4 +1,7 @@
 use super::*;
+
+mod unequal;
+mod unpair;
 use crate::brush::Tip;
 use crate::vector::{CORNER, figure_engine_line, figure_line};
 use sue_brush::input::Device;
@@ -22,7 +25,16 @@ fn fixture(a: &[Line], b: &[Line]) -> (Arena, EntityId, EntityId) {
     on_canvas(a, b, [96, 64])
 }
 
-fn on_canvas(a: &[Line], b: &[Line], [width, height]: [u32; 2]) -> (Arena, EntityId, EntityId) {
+fn on_canvas(a: &[Line], b: &[Line], size: [u32; 2]) -> (Arena, EntityId, EntityId) {
+    with_end(a, b, size, 10)
+}
+
+fn with_end(
+    a: &[Line],
+    b: &[Line],
+    [width, height]: [u32; 2],
+    end: u32,
+) -> (Arena, EntityId, EntityId) {
     let mut arena = Arena::new();
     let (mut edit, picture) = doc::create(&doc::NewPicture {
         width,
@@ -38,7 +50,7 @@ fn on_canvas(a: &[Line], b: &[Line], [width, height]: [u32; 2]) -> (Arena, Entit
     let row = &anim::timeline(&arena, picture).unwrap().tracks[0];
     let folder = anim::track_folder(row).unwrap();
     let mut seq = anim::timeline(&arena, picture).unwrap().clone();
-    for (name, lines, frame) in [("1", a, 2), ("2", b, 10)] {
+    for (name, lines, frame) in [("1", a, 2), ("2", b, end)] {
         let (mut spawn, id) =
             doc::add_vector_lines(&arena, picture, Some(folder), name.into(), lines).unwrap();
         spawn.apply(&mut arena).unwrap();
@@ -545,7 +557,9 @@ fn dots_are_editable_marks_and_incompatible_topology_is_refused() {
     let (arena, picture, folder) = fixture(std::slice::from_ref(&dot), std::slice::from_ref(&bar));
     assert!(plan(&arena, picture, folder, 3).is_err());
     let (arena, picture, folder) = fixture(&[dot.clone(), bar], &[dot]);
-    assert!(plan(&arena, picture, folder, 3).is_err());
+    let plan = plan(&arena, picture, folder, 3).unwrap();
+    assert!(plan.dot_pair(0));
+    assert_eq!(plan.unpaired(false), [1]);
 }
 
 #[test]

@@ -19,7 +19,18 @@ pub(super) fn action(a: &Json) -> Result<&str, String> {
     let action = a["action"]
         .as_str()
         .ok_or("Supply a vector inbetween action.")?;
-    let mut allowed = vec!["action", "layer", "frame", "frames", "pairs", "timing"];
+    let mut allowed = vec![
+        "action",
+        "layer",
+        "frame",
+        "frames",
+        "pairs",
+        "first_only",
+        "last_only",
+        "timing",
+        "switch_at",
+        "follow",
+    ];
     match action {
         "plan" => allowed.push("offset"),
         "preview" => allowed.extend(["preview_frame", "size", "offset"]),
@@ -168,16 +179,94 @@ fn anchors(value: &Json) -> Result<Vec<Anchor>, String> {
     Ok(parsed)
 }
 
-pub(super) fn correct(plan: &mut Plan, a: &Json) -> Result<(), String> {
-    let Some(value) = a.get("pairs") else {
-        return Ok(());
+fn one_side(a: &Json, field: &str, count: usize) -> Result<Option<HashSet<usize>>, String> {
+    let Some(raw) = a.get(field) else {
+        return Ok(None);
     };
-    let count = plan.pairs.len();
-    let changes = value
+    let invalid = || sue_lang::tr!("paint", "between-mcp-invalid-list", field = field);
+    let list = raw
         .as_array()
-        .filter(|v| (1..=count).contains(&v.len()))
-        .ok_or_else(|| format!("Supply 1 to {count} pair adjustments."))?;
-    let index = |v: &Json| {
+        .filter(|v| v.len() < count)
+        .ok_or_else(invalid)?;
+    let mut indices = HashSet::with_capacity(list.len());
+    for value in list {
+        let index = value
+            .as_u64()
+            .filter(|&n| n < count as u64)
+            .ok_or_else(invalid)?;
+        if !indices.insert(index as usize) {
+            return Err(invalid());
+        }
+    }
+    Ok(Some(indices))
+}
+
+/// Apply exclusions after swaps so an explicit new partner survives even
+/// if it originally belonged to a stroke the caller wants to release.
+/// A supplied side is the whole list. Two inconsistent lists must never
+/// detach additional pairs behind the caller's back.
+fn separate(
+    plan: &mut Plan,
+    a: &Json,
+    sources: &HashSet<usize>,
+    targets: &HashSet<usize>,
+) -> Result<(), String> {
+    let [first, last] = plan.stroke_counts();
+    let from = one_side(a, "first_only", first)?;
+    let to = one_side(a, "last_only", last)?;
+    if from.is_none() && to.is_none() {
+        return Ok(());
+    }
+    let conflict = || sue_lang::tr!("paint", "between-mcp-conflict");
+    if from.as_ref().is_some_and(|set| !set.is_disjoint(sources))
+        || to.as_ref().is_some_and(|set| !set.is_disjoint(targets))
+    {
+        return Err(conflict());
+    }
+    let mut kept = Vec::with_capacity(plan.pairs.len());
+    for pair in &plan.pairs {
+        if !from.as_ref().is_some_and(|set| set.contains(&pair.from))
+            && !to.as_ref().is_some_and(|set| set.contains(&pair.to))
+        {
+            kept.push(pair.clone());
+        }
+    }
+    if kept.is_empty() {
+        return Err(sue_lang::tr!("paint", "between-keep-match"));
+    }
+    // All proposed free ends were removed above. Verify cardinalities
+    // against the actual native counts, including automatic extras.
+    if from.is_some_and(|set| set.len() != first - kept.len())
+        || to.is_some_and(|set| set.len() != last - kept.len())
+    {
+        return Err(conflict());
+    }
+    plan.replace_pairs(kept)
+}
+
+pub(super) fn correct(plan: &mut Plan, a: &Json) -> Result<(), String> {
+    if let Some(value) = a.get("switch_at") {
+        plan.switch_at = value
+            .as_f64()
+            .filter(|n| (0.0..=1.).contains(n))
+            .ok_or("Use switch_at from 0 to 1.")? as f32;
+    }
+    if let Some(value) = a.get("follow") {
+        plan.follow = value.as_bool().ok_or("Use true or false for follow.")?;
+    }
+    // An automatic plan may leave two compatible but unlikely partners
+    // free. Agents can restore them and replay every pair in one call.
+    let [first, last] = plan.stroke_counts();
+    let count = first.min(last);
+    let changes = match a.get("pairs") {
+        Some(value) => value
+            .as_array()
+            .filter(|v| (1..=count).contains(&v.len()))
+            .ok_or_else(|| format!("Supply 1 to {count} pair adjustments."))?
+            .as_slice(),
+        None => &[],
+    };
+    let index = |v: &Json, count: usize| {
         v.as_u64()
             .filter(|&n| n < count as u64)
             .map(|n| n as usize)
@@ -188,18 +277,21 @@ pub(super) fn correct(plan: &mut Plan, a: &Json) -> Result<(), String> {
     let mut guides = Vec::with_capacity(changes.len());
     for item in changes {
         fields(item, &["from", "to", "reverse", "anchors"])?;
-        let from = index(&item["from"])?;
+        let from = index(&item["from"], first)?;
         if !sources.insert(from) {
             return Err(format!("Repeated first stroke {from}."));
         }
         if let Some(value) = item.get("to") {
-            let to = index(value)?;
+            let to = index(value, last)?;
             if !targets.insert(to) {
                 return Err(format!("Repeated last stroke {to}."));
             }
-            if plan.pairs[from].to != to && !plan.rematch(from, to) {
+            let unchanged = plan
+                .pair_index(from)
+                .is_some_and(|i| plan.pairs[i].to == to);
+            if !unchanged && !plan.rematch(from, to) {
                 return Err(format!(
-                    "Stroke {from} cannot swap to {to}. Match dots with dots and recorded strokes with recorded strokes."
+                    "Stroke {from} cannot match {to}. Check dot, contour and recorded brush types."
                 ));
             }
         } else if item.get("reverse").is_none() && item.get("anchors").is_none() {
@@ -209,8 +301,12 @@ pub(super) fn correct(plan: &mut Plan, a: &Json) -> Result<(), String> {
         }
         guides.push((from, item));
     }
+    separate(plan, a, &sources, &targets)?;
     for (from, item) in guides {
-        let pair = &mut plan.pairs[from];
+        let index = plan.pair_index(from).ok_or_else(|| {
+            format!("First stroke {from} has no partner. Choose a compatible last stroke with to.")
+        })?;
+        let pair = &mut plan.pairs[index];
         if let Some(value) = item.get("reverse") {
             let reverse = value.as_bool().ok_or("Use true or false for reverse.")?;
             if pair.reverse != reverse {

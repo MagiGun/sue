@@ -5585,3 +5585,36 @@ The SUT reader resolves requested material paths before decoding. It
 uses one budget across sub tools for retained source archives and encoded
 copies. See [brush files](docs/brush-files.md) for the limits and for
 external reset settings.
+
+### Extra strokes in Generate Inbetweens
+
+For keys with one-sided ink, `sue_picture::anim::between` reserves unique
+matches with the same path and brush in either direction. A single exact
+translation of the entire smaller drawing wins over incidental overlap
+between repeated motifs. Ties favor stationary ink. The rectangular
+assignment weighs stroke shape and line weight along with position. With
+unequal counts, a poor match can leave both details free for review. Manual
+matches can override the initial choices. Equal stroke counts can include
+a dot giving way to a line while preserving the recorded and legacy stroke
+counts. Fully pairable keys keep their original matching rules.
+
+Follow mode probes both tips and the midpoint against native segments.
+A temporary tree of path bounds prunes distant sections. The plan keeps
+ranked stroke indices and arc fractions for rematching, reversal, seam
+alignment and bends. Paint, MCP and generation ease the frame ratio in
+double precision before rounding once for the ink and stacking switch.
+The generated cel takes the active key's order and preserves the originals.
+
+### Manual stroke separation
+
+`Plan::unpair` removes a match by its native first-key index.
+`Plan::rematch` can join two free ends in first-key order. At least one
+real pair must remain. A private count distinguishes deliberate edits from
+a truncated public pair list. `replace_pairs` checks a whole list before
+restoring it, including distinct endpoints, compatible strokes and guides.
+
+The two drawings share a revision-checked lookup across plan clones. A
+side with complete matches skips the native contact search until a manual
+split needs it. Each side caches its ranking once. Rejoining, undoing and
+resetting use the same lookup. Review history stores the changed guides or
+matches with the previous selection. Timing and follow settings survive.

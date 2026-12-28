@@ -1,6 +1,7 @@
 //! Generate independent, editable vector drawings inside one held exposure.
 //! A plan retains correspondence and search data only. The original brush
 //! records and paths are read again from the arena when rendering.
+mod extras;
 mod matching;
 mod proof;
 mod strokes;
@@ -46,14 +47,28 @@ impl Timing {
 
     /// Map a fraction of the exposure interval to a fraction of the motion.
     #[must_use]
-    pub fn weight(self, t: f32) -> f32 {
-        let t = t.clamp(0., 1.);
-        match self {
+    pub fn weight(self, t: impl Into<f64>) -> f32 {
+        let t = t.into().clamp(0., 1.);
+        let weight = match self {
             Self::Linear => t,
             Self::EaseIn => t * t,
             Self::EaseOut => t * (2. - t),
             Self::Smooth => t * t * (3. - 2. * t),
+        } as f32;
+        // Slow arrivals on very long holds can round up to the final
+        // key early. A 100% change must wait for the actual endpoint.
+        if t < 1. {
+            weight.min(1_f32.next_down())
+        } else {
+            weight
         }
+    }
+
+    /// Ease the exact frame ratio before rounding to the same precision
+    /// as the switch. Preview and generation must agree on that frame.
+    #[must_use]
+    pub fn frame_weight(self, elapsed: u32, duration: u32) -> f32 {
+        self.weight(f64::from(elapsed) / f64::from(duration.max(1)))
     }
 }
 
@@ -68,7 +83,7 @@ pub struct Anchor {
     pub offset: [f32; 2],
 }
 
-/// Correspondence for one stroke. The order of the first drawing is retained.
+/// Correspondence for one stroke, stored in first-key order.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Pair {
     /// Stroke index in the first cel.
@@ -92,10 +107,18 @@ pub struct Plan {
     pub first: EntityId,
     /// Original last drawing.
     pub last: EntityId,
-    /// One entry per stroke, indexed by [`Pair::from`].
+    /// Genuine correspondences in first-key order. Edit anchors and
+    /// direction here. Use [`Plan::unpair`] and [`Plan::rematch`] to
+    /// change the number of matches.
     pub pairs: Vec<Pair>,
+    /// Eased motion fraction at which one-sided ink changes drawings.
+    pub switch_at: f32,
+    /// Carry one-sided ink with the closest paired line on its own key.
+    pub follow: bool,
     picture: EntityId,
     folder: EntityId,
+    // Distinguish an intentional split from a truncated public pair list.
+    pair_count: usize,
     lookup: Arc<Lookup>,
 }
 
@@ -246,7 +269,7 @@ fn span(
 ///
 /// # Errors
 /// A locked, missing or unsupported drawing, a gap containing a blank,
-/// or artwork that cannot be matched one stroke to one stroke.
+/// or artwork without a compatible pair of strokes.
 pub fn plan(
     arena: &Arena,
     picture: EntityId,
@@ -264,7 +287,10 @@ pub fn plan(
         end,
         first,
         last,
+        pair_count: pairs.len(),
         pairs,
+        switch_at: 0.5,
+        follow: true,
         lookup: Arc::new(lookup),
     })
 }
@@ -302,8 +328,20 @@ impl Plan {
         self.lookup.ids
     }
 
+    /// Number of real strokes on each drawing, in native order.
+    #[must_use]
+    pub fn stroke_counts(&self) -> [usize; 2] {
+        self.lookup.paths.each_ref().map(Vec::len)
+    }
+
+    /// Find a pair by the original stroke index in the first drawing.
+    #[must_use]
+    pub fn pair_index(&self, from: usize) -> Option<usize> {
+        self.pairs.binary_search_by_key(&from, |p| p.from).ok()
+    }
+
     fn paths(&self, from: usize) -> Option<(&matching::Path, &matching::Path)> {
-        let pair = self.pairs.get(from)?;
+        let pair = self.pairs.get(self.pair_index(from)?)?;
         Some((
             self.lookup.paths[0].get(from)?,
             self.lookup.paths[1].get(pair.to)?,
@@ -322,34 +360,91 @@ impl Plan {
         self.paths(from).is_some_and(|(a, b)| a.dot && b.dot)
     }
 
-    /// Exchange destinations, recomputing both orientations and clearing the
-    /// two obsolete sets of anchors. An invalid swap leaves the plan alone.
-    pub fn rematch(&mut self, from: usize, to: usize) -> bool {
-        let Some(other) = self.pairs.iter().position(|pair| pair.to == to) else {
-            return false;
-        };
-        let Some(pair) = self.pairs.get(from) else {
-            return false;
-        };
-        if from == other {
+    /// Separate a match into a disappearing and an appearing stroke.
+    /// Keep at least one real match to carry the motion between keys.
+    pub fn unpair(&mut self, from: usize) -> bool {
+        if self.pair_count < 2 || self.pairs.len() != self.pair_count {
             return false;
         }
-        let Some(a) = self.lookup.pair(from, to) else {
+        let Some(index) = self.pair_index(from) else {
             return false;
         };
-        let Some(b) = self.lookup.pair(other, pair.to) else {
-            return false;
-        };
-        self.pairs[from] = a;
-        self.pairs[other] = b;
+        self.pairs.remove(index);
+        self.pair_count -= 1;
         true
+    }
+
+    /// Restore an entire set of matches, including directions and guides.
+    ///
+    /// # Errors
+    /// An empty, unordered, repeated or incompatible match list, or invalid
+    /// guides, leaves the current matches unchanged.
+    pub fn replace_pairs(&mut self, pairs: Vec<Pair>) -> Result<(), String> {
+        self.lookup.check_pairs(&pairs)?;
+        self.pair_count = pairs.len();
+        self.pairs = pairs;
+        Ok(())
+    }
+
+    fn check_pairs(&self) -> Result<(), String> {
+        if self.pairs.len() != self.pair_count {
+            return Err(tr!("between-invalid-pairs"));
+        }
+        self.lookup.check_pairs(&self.pairs)
+    }
+
+    /// Exchange destinations, trade an unmatched stroke for a matched one
+    /// or join two free strokes. Only the changed pairs lose their anchors.
+    /// Invalid or incompatible requests leave the whole plan alone.
+    pub fn rematch(&mut self, from: usize, to: usize) -> bool {
+        if self.pairs.len() != self.pair_count {
+            return false;
+        }
+        let Some(chosen) = self.lookup.pair(from, to) else {
+            return false;
+        };
+        let source = self.pair_index(from);
+        let target = self.pairs.iter().position(|p| p.to == to);
+        match (source, target) {
+            (Some(i), Some(j)) if i != j => {
+                let Some(other) = self.lookup.pair(self.pairs[j].from, self.pairs[i].to) else {
+                    return false;
+                };
+                self.pairs[i] = chosen;
+                self.pairs[j] = other;
+            }
+            (Some(i), None) => self.pairs[i] = chosen,
+            (None, Some(j)) => {
+                self.pairs[j] = chosen;
+                self.pairs.sort_unstable_by_key(|p| p.from);
+            }
+            (None, None) => {
+                let index = self.pairs.partition_point(|p| p.from < from);
+                self.pairs.insert(index, chosen);
+                self.pair_count += 1;
+            }
+            _ => return false,
+        }
+        true
+    }
+
+    /// A point in native order and direction, including one-sided ink.
+    #[must_use]
+    pub fn stroke_point(
+        &self,
+        arena: &Arena,
+        index: usize,
+        last: bool,
+        u: f32,
+    ) -> Option<[f32; 2]> {
+        self.lookup.native_point(arena, index, last, u)
     }
 
     /// A point in picture pixels at fraction `u` of the paired stroke's
     /// length. The last drawing respects reversal and a closed path's seam.
     #[must_use]
     pub fn point(&self, arena: &Arena, from: usize, last: bool, u: f32) -> Option<[f32; 2]> {
-        let pair = self.pairs.get(from)?;
+        let pair = self.pairs.get(self.pair_index(from)?)?;
         self.lookup.point(arena, pair, last, u)
     }
 
@@ -367,7 +462,8 @@ impl Plan {
                 delta[axis + 2] = delta[axis + 2].max(offset);
             }
         }
-        Some(std::array::from_fn(|i| self.lookup.bounds[i] + delta[i]))
+        let bounds = self.follow_bounds(arena)?;
+        Some(std::array::from_fn(|i| bounds[i] + delta[i]))
     }
 
     fn checked<'a>(&self, arena: &'a Arena) -> Result<Span<'a>, String> {
@@ -379,7 +475,10 @@ impl Plan {
         {
             return Err(tr!("between-vector-stale"));
         }
-        self.lookup.check_pairs(&self.pairs)?;
+        if !(0.0..=1.0).contains(&self.switch_at) {
+            return Err(tr!("between-switch-invalid"));
+        }
+        self.check_pairs()?;
         Ok(held)
     }
 
@@ -400,7 +499,7 @@ impl Plan {
         if t == 1. {
             return Ok(last);
         }
-        strokes::interpolate(&self.lookup, &self.pairs, &first, &last, t)
+        self.interpolate(arena, &first, &last, t)
     }
 
     /// Fit the whole canvas into the proof. Artwork outside the canvas
@@ -491,8 +590,8 @@ impl Plan {
         let mut clips = Vec::with_capacity(frames.len());
         let time = |frame: u32| Time::from_frames(i64::from(frame), held.sequence.rate);
         for ((index, &frame), order) in frames.iter().enumerate().zip(orders) {
-            let t = timing.weight((frame - self.start) as f32 / (self.end - self.start) as f32);
-            let lines = strokes::interpolate(&self.lookup, &self.pairs, &first, &last, t)?;
+            let t = timing.frame_weight(frame - self.start, self.end - self.start);
+            let lines = self.interpolate(arena, &first, &last, t)?;
             let raster =
                 vector::render(&lines, w, h).ok_or_else(|| tr!("the-lines-cannot-be-drawn"))?;
             let name = cels::in_between_name(before, &taken);

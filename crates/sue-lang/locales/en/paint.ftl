@@ -6834,3 +6834,37 @@ light-key-missing = There is no active lighting key on this frame.
 light-key-same-ease = This lighting key already uses the selected interpolation.
 
 brush-bristles = Bristle gaps
+
+## Generate Inbetweens with extra strokes
+between-need-ink = Use two nonempty vector drawings with compatible strokes. Match dots with dots and recorded ink with recorded ink.
+between-invalid-pairs = Keep each match unique and pair compatible strokes in first drawing order.
+between-switch-invalid = Choose a change point from 0% to 100% of the motion.
+between-match-types = Pick a compatible partner. Check dots, open lines, closed outlines and recorded brush strokes.
+between-choose-partner = Tap the last stroke to swap partners or match a stroke marked with a square.
+between-unpaired-pick = This first stroke has no partner. Pick a last stroke to give it a match.
+between-extra-count = Extra strokes on the first key ({ $first }) and last key ({ $last }).
+between-extra-squares = A square marks a stroke on just this key. Pair it to free its partner's previous match.
+between-switch = Change at (%)
+between-follow = Follow nearby ink
+between-extra-help = At this point in the motion, first-key extras disappear and last-key extras appear. Turn off Follow nearby ink to hold them in place.
+between-pair-number = Pair
+between-pair-ids = First stroke { $first } to last stroke { $last }
+
+## Separate and rejoin strokes in Generate Inbetweens
+between-unpair = Unpair
+between-unpair-help = Unpair details that should disappear or appear. Changing a match clears its bends.
+between-join-help = Leave this stroke unmatched to let it disappear, or pick a last stroke to pair it again.
+between-keep-match = Keep at least one pair to guide the motion.
+between-free-strokes = Squares mark unmatched strokes. Match two squares to join them. Choosing a paired stroke frees its old partner.
+between-mcp-tool =
+    Match consecutive native vector cels on the active timeline. Get layer from sue_cel list or sue_canvas exposures.
+    Frames and stroke indices start at zero. The first cel must be held before a different vector drawing. Keep at least one compatible pair.
+    Plan reports replayable pairs and strokes with first_points and oriented last_points at quarter-length intervals in picture pixels.
+    Supply first_only or last_only to separate false matches after pair edits. Unmatched strokes switch at switch_at and follow nearby ink by default.
+    Preview returns the held drawing at preview_frame with native vertices, pressure, RGB bytes and brush diameter. Add size for a transparent closeup.
+    Plan and preview never edit. Resend layer, frame, frames, timing, switch_at, follow, pairs from all pages and both unmatched lists with action apply and if_revision.
+    Apply inserts independent vector cels in one undo. Both keys and the playhead stay in place.
+between-mcp-first-only = Complete list of unmatched first strokes, including automatic extras. These disappear at switch_at. Omit to infer this side.
+between-mcp-last-only = Complete list of unmatched last strokes, including automatic extras. These appear at switch_at. Omit to infer this side.
+between-mcp-invalid-list = Supply unique native stroke indices in { $field } and keep at least one matched stroke.
+between-mcp-conflict = Check first_only and last_only against the final pairs. Include all unpaired strokes on each supplied side and omit strokes with pair edits.

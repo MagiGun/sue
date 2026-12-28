@@ -32,13 +32,13 @@ impl Review {
                     Layout::top_down(Align::Min),
                     |ui| {
                         ui.spacing_mut().item_spacing.x = theme.space(Space::P8);
-                        self.inspect(ui, theme, arena);
+                        self.inspect(ui, theme, arena, true);
                     },
                 );
             });
         } else {
             self.proof_ui(ui, theme, arena, false);
-            self.inspect(ui, theme, arena);
+            self.inspect(ui, theme, arena, false);
         }
     }
 
@@ -48,6 +48,7 @@ impl Review {
         let active = modes.iter().position(|mode| *mode == self.mode);
         if let Some(index) = segment(ui, theme, "between-work", &names, active) {
             self.mode = modes[index];
+            self.pending = None;
             self.schedule.stop();
             self.card.clear_drag();
             self.last = false;
@@ -82,9 +83,16 @@ impl Review {
                     self.warning = None;
                     ui.ctx().request_repaint();
                 }
+                // Keep Unpair and Undo at the same height as the selected
+                // side changes, above any wrapping instructions on a phone.
+                if !wide {
+                    self.corrections(ui, theme, arena);
+                }
                 note(
                     ui,
-                    &if self.last {
+                    &if self.last && self.plan.has_extras() {
+                        tr!("between-choose-partner")
+                    } else if self.last {
                         tr!("between-pick-last")
                     } else {
                         tr!("between-pick-first")
@@ -164,7 +172,7 @@ impl Review {
         });
     }
 
-    fn inspect(&mut self, ui: &mut Ui, theme: &Theme, arena: &Arena) {
+    fn inspect(&mut self, ui: &mut Ui, theme: &Theme, arena: &Arena, wide: bool) {
         let name = arena.get_by_id(self.folder).map_or("", |e| e.name());
         ui::heading(
             ui,
@@ -181,6 +189,7 @@ impl Review {
                 review.schedule.stride,
                 review.schedule.timing,
                 review.selected,
+                review.pending,
                 review.last,
                 review.pair().to,
                 review.pair().reverse,
@@ -192,11 +201,19 @@ impl Review {
         let controls = state(self);
         match self.mode {
             Mode::Preview => self.timing(ui, theme),
-            Mode::Match => self.matching(ui, theme),
+            Mode::Match => {
+                if wide {
+                    self.corrections(ui, theme, arena);
+                }
+                self.matching(ui, theme);
+            }
             Mode::Bend => self.bending(ui, theme),
         }
-        if self.mode != Mode::Preview {
+        if self.mode == Mode::Bend {
             self.corrections(ui, theme, arena);
+        }
+        if self.plan.has_extras() && self.mode != Mode::Bend {
+            self.extra_ink(ui, theme);
         }
         if ui::checkbox("between-dark", &tr!("between-dark"), self.card.dark)
             .show(ui, theme)
@@ -207,6 +224,7 @@ impl Review {
         if controls != state(self) {
             ui.ctx().request_repaint();
         }
+        self.schedule.limit = self.plan.frame_limit(arena) as u32;
         let count = self.schedule.count();
         let message = if count == 0 {
             tr!("between-empty")
@@ -274,47 +292,131 @@ impl Review {
         note(ui, &tr!("between-pairs", count = pairs), theme);
     }
 
+    fn extra_ink(&mut self, ui: &mut Ui, theme: &Theme) {
+        let [first, last] = self.plan.stroke_counts();
+        let paired = self.plan.pairs.len();
+        note(
+            ui,
+            &tr!(
+                "between-extra-count",
+                first = first - paired,
+                last = last - paired
+            ),
+            theme,
+        );
+        if self.mode == Mode::Match {
+            note(ui, &tr!("between-free-strokes"), theme);
+            return;
+        }
+        let mut percent = f64::from(self.plan.switch_at) * 100.;
+        let label = tr!("between-switch");
+        note(ui, &label, theme);
+        if ui::slider("between-switch", &mut percent, 0.0..=100.0)
+            .name(&label)
+            .suffix("%")
+            .step(1.)
+            .decimals(0)
+            .show(ui, theme)
+            .changed()
+        {
+            self.plan.switch_at = (percent / 100.) as f32;
+            self.schedule.stop();
+            self.card.changed();
+            ui.ctx().request_repaint();
+        }
+        if ui::checkbox("between-follow", &tr!("between-follow"), self.plan.follow)
+            .show(ui, theme)
+            .clicked()
+        {
+            self.plan.follow = !self.plan.follow;
+            self.schedule.stop();
+            self.card.changed();
+            ui.ctx().request_repaint();
+        }
+        note(ui, &tr!("between-extra-help"), theme);
+    }
+
     fn matching(&mut self, ui: &mut Ui, theme: &Theme) {
-        let count = self.plan.pairs.len();
+        let [first_count, last_count] = self.plan.stroke_counts();
         ui::form_grid(ui, "between-pair", theme, |form| {
             let first = tr!("between-source");
             form.row(&first, |ui| {
-                if let Some(index) =
-                    number(ui, theme, "between-source", &first, self.selected, count)
-                {
-                    self.select(index);
-                    self.last = false;
-                    self.warning = None;
+                if let Some(index) = number(
+                    ui,
+                    theme,
+                    "between-source",
+                    &first,
+                    self.source(),
+                    first_count,
+                ) {
+                    self.select_source(index);
+                    self.last = self.pending.is_some();
                 }
             });
             let last = tr!("between-target");
             form.row(&last, |ui| {
-                if let Some(index) =
-                    number(ui, theme, "between-target", &last, self.pair().to, count)
-                {
+                let target = if self.pending.is_some() {
+                    // Zero is an empty selection. Even when the last key
+                    // has one line the artist must be able to pick it.
+                    let mut n = 0.;
+                    ui::number_field("between-pending-target", &mut n)
+                        .label(&last)
+                        .range(0.0..=last_count as f64)
+                        .step(1.)
+                        .speed(0.1)
+                        .decimals(0)
+                        .show(ui, theme)
+                        .changed()
+                        .then(|| n.round() as usize)
+                        .and_then(|n| n.checked_sub(1))
+                } else {
+                    number(
+                        ui,
+                        theme,
+                        "between-target",
+                        &last,
+                        self.pair().to,
+                        last_count,
+                    )
+                };
+                if let Some(index) = target {
                     self.match_to(index);
                     self.last = true;
                 }
             });
         });
-        if ui::checkbox(
-            "between-reverse",
-            &tr!("between-reverse"),
-            self.pair().reverse,
-        )
-        .show(ui, theme)
-        .clicked()
-        {
-            self.reverse();
+        if self.pending.is_some() {
+            note(ui, &tr!("between-join-help"), theme);
+            return;
+        }
+        ui.horizontal_wrapped(|ui| {
+            if ui::checkbox(
+                "between-reverse",
+                &tr!("between-reverse"),
+                self.pair().reverse,
+            )
+            .show(ui, theme)
+            .clicked()
+            {
+                self.reverse();
+            }
+        });
+        if self.plan.pairs.len() == 1 {
+            note(ui, &tr!("between-keep-match"), theme);
+        } else {
+            note(ui, &tr!("between-unpair-help"), theme);
         }
         note(ui, &tr!("between-direction"), theme);
-        note(ui, &tr!("between-rematch-help"), theme);
     }
 
     fn bending(&mut self, ui: &mut Ui, theme: &Theme) {
         let count = self.plan.pairs.len();
         ui::form_grid(ui, "between-bend-select", theme, |form| {
-            let label = tr!("between-source");
+            let label = if self.plan.has_extras() {
+                tr!("between-pair-number")
+            } else {
+                tr!("between-source")
+            };
             form.row(&label, |ui| {
                 if let Some(index) = number(
                     ui,
@@ -343,7 +445,18 @@ impl Review {
                 });
             }
         });
-        let dot = self.plan.dot_pair(self.selected);
+        if self.plan.has_extras() {
+            note(
+                ui,
+                &tr!(
+                    "between-pair-ids",
+                    first = self.pair().from + 1,
+                    last = self.pair().to + 1
+                ),
+                theme,
+            );
+        }
+        let dot = self.plan.dot_pair(self.pair().from);
         ui.horizontal_wrapped(|ui| {
             let count = self.pair().anchors.len();
             let u = widest(&self.pair().anchors);
@@ -390,7 +503,7 @@ impl Review {
                     ),
                 ] {
                     if (dot
-                        || (self.plan.loop_pair(self.selected)
+                        || (self.plan.loop_pair(self.pair().from)
                             && (before.from == 0. || before.from == 1.)))
                         && matches!(id, "u" | "v")
                     {
@@ -429,36 +542,28 @@ impl Review {
 
     fn corrections(&mut self, ui: &mut Ui, theme: &Theme, arena: &Arena) {
         ui.horizontal_wrapped(|ui| {
+            if self.mode == Mode::Match
+                && ui::button("between-unpair", &tr!("between-unpair"))
+                    .enabled(self.pending.is_none() && self.plan.pairs.len() > 1)
+                    .show(ui, theme)
+                    .clicked()
+            {
+                self.unpair();
+                ui.ctx().request_repaint();
+            }
             if ui::button("between-undo", &tr!("undo"))
                 .enabled(!self.undo.is_empty())
                 .show(ui, theme)
                 .clicked()
             {
                 self.recall();
-                self.warning = None;
                 ui.ctx().request_repaint();
             }
             if ui::button("between-reset", &tr!("between-reset"))
                 .show(ui, theme)
                 .clicked()
-                && let Ok(fresh) =
-                    super::between::plan(arena, self.picture, self.folder, self.plan.start)
-                && fresh.pairs != self.plan.pairs
             {
-                self.remember(None);
-                if let Some(last) = self.undo.last_mut() {
-                    last.extend(
-                        self.plan
-                            .pairs
-                            .iter()
-                            .filter(|p| p.from != self.selected)
-                            .cloned(),
-                    );
-                }
-                self.plan = fresh;
-                self.anchor = (!self.pair().anchors.is_empty()).then_some(0);
-                self.card.changed();
-                self.warning = None;
+                self.reset_matches(arena);
                 ui.ctx().request_repaint();
             }
         });
