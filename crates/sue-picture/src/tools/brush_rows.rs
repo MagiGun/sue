@@ -193,6 +193,8 @@ pub struct PresetRows {
     pub mixing_space: MixingSpace,
     /// Independently carried main and sub paint on the two sides of the nib.
     pub split_load: Option<SplitLoad>,
+    /// Separation of individual bristles across the tip, 0 to 1.
+    pub bristles: f32,
     /// The tip's thickness: its short side over its long one, 0.01 to 1.
     pub thickness: f32,
     /// How the thickness changes while drawing.
@@ -224,6 +226,7 @@ impl Default for PresetRows {
             blur: 0.0,
             mixing_space: MixingSpace::Classic,
             split_load: None,
+            bristles: 0.0,
             thickness: 1.0,
             thickness_by: ThicknessDynamics::default(),
             vertical: false,
@@ -280,6 +283,11 @@ impl PresetRows {
             blur: mix.blur,
             mixing_space: MixingSpace::of_preset(preset),
             split_load: SplitLoad::of_preset(preset),
+            bristles: preset
+                .value(sue_brush::paint::key::BRISTLES)
+                .filter(|v| v.is_finite())
+                .unwrap_or(0.0)
+                .clamp(0.0, 1.0),
             thickness: preset.value(param::ASPECT).unwrap_or(1.0).clamp(0.01, 1.0),
             thickness_by: ThicknessDynamics::of_preset(preset),
             vertical: flag_of(preset, field::VERTICAL, false),
@@ -302,6 +310,12 @@ impl PresetRows {
         preset.blend = self.blend;
         self.mixing_space.write(preset);
         SplitLoad::write(preset, self.split_load);
+        let key = sue_brush::paint::key::BRISTLES;
+        if self.bristles > 0. && self.bristles.is_finite() {
+            preset.set(key, self.bristles.min(1.));
+        } else {
+            preset.unset(key);
+        }
         if let Some(mix) = &mut preset.mix {
             mix.load = self.amount.clamp(0.0, 1.0);
             mix.pull = self.stretch.clamp(0.0, 1.0);
@@ -542,6 +556,7 @@ mod tests {
             stretch: 0.7,
             blur: 0.25,
             mixing_space: MixingSpace::Pigment,
+            bristles: 0.73,
             split_load: Some(SplitLoad {
                 softness: 0.38,
                 angle: -48.0,

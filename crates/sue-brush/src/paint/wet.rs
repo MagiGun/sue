@@ -1841,6 +1841,7 @@ mod tests {
                 color: [0.0; 3],
                 texture_strength: 1.0,
                 wet: [1.0; 3],
+                bristles: None,
                 index: 0,
             });
             x += 1.0;

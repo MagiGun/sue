@@ -6832,3 +6832,5 @@ light-key-time = Choose a frame on this picture’s timeline.
 light-key-invalid = Use finite light and camera values within the control ranges.
 light-key-missing = There is no active lighting key on this frame.
 light-key-same-ease = This lighting key already uses the selected interpolation.
+
+brush-bristles = Bristle gaps

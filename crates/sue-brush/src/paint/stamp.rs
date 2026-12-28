@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use sue_core::JobPool;
 
+use super::bristles::Fan;
 use super::plan::Planned;
 use crate::buffer::Painter;
 use crate::raster::{Dab, DabShape, Disc, PixelRect, RoundTip, Shape, TipImage, Turn};
@@ -182,6 +183,7 @@ impl<'a> Tips<'a> {
 #[derive(Clone, Copy, Debug)]
 pub struct Stamp<'a> {
     dab: Dab<'a>,
+    bristles: Option<Fan>,
     turn: Turn,
     flip: [bool; 2],
     texture: Option<(&'a Texture<'a>, f32)>,
@@ -201,6 +203,7 @@ pub(super) struct Pigment {
 impl Pigment {
     pub(super) fn stamp(&self) -> Stamp<'_> {
         Stamp {
+            bristles: None,
             dab: Dab::new(
                 self.disc,
                 self.aspect,
@@ -221,6 +224,11 @@ impl<'a> Stamp<'a> {
     #[must_use]
     pub fn new(planned: &Planned, tips: &Tips<'a>, texture: Option<&'a Texture<'a>>) -> Self {
         Self {
+            bristles: planned.bristles.and_then(|hairs| {
+                let tip = tips.pictures.get(planned.tip?)?;
+                let span = tip.height() as f32 / tip.width().max(tip.height()) as f32;
+                hairs.fan(planned.disc.radius * planned.aspect * span)
+            }),
             dab: tips.dab(planned),
             turn: planned.turn,
             flip: planned.flip,
@@ -266,9 +274,19 @@ impl<'a> Stamp<'a> {
         }
     }
 
+    #[inline]
+    fn contact(&self, p: [f32; 2]) -> ([f32; 2], f32) {
+        let q = self.mirrored(p);
+        match &self.bristles {
+            Some(fan) => fan.contact(q, self.dab.disc().at, self.turn),
+            None => (q, 1.0),
+        }
+    }
+
     pub(super) fn sample_color(&self, p: [f32; 2]) -> (f32, Option<[f32; 3]>) {
-        let (coverage, color) = self.dab.sample_color(self.mirrored(p));
-        (self.textured(coverage, p), color)
+        let (q, share) = self.contact(p);
+        let (coverage, color) = self.dab.sample_color(q);
+        (self.textured(coverage * share, p), color)
     }
 }
 
@@ -279,7 +297,8 @@ impl Shape for Stamp<'_> {
     }
 
     fn coverage(&self, p: [f32; 2]) -> f32 {
-        self.textured(self.dab.coverage(self.mirrored(p)), p)
+        let (q, share) = self.contact(p);
+        self.textured(self.dab.coverage(q) * share, p)
     }
 }
 
@@ -406,8 +425,76 @@ mod tests {
             color: [0.0; 3],
             texture_strength: 1.0,
             wet: [1.0; 3],
+            bristles: None,
             index: 0,
         }
+    }
+
+    #[test]
+    fn bristles_turn_with_the_nib_and_obey_pressure_tilt_and_seed() {
+        use super::super::plan::Bristles;
+        let image = TipImage::from_coverage(128, 128, &[255; 128 * 128]).unwrap();
+        let tips = Tips {
+            pictures: &[image],
+            edge: 0.,
+        };
+        let ink = Bristles {
+            amount: 1.,
+            seed: 518,
+            distance: 4.5,
+            pressure: 0.6,
+            lean: 0.,
+        };
+        let strip = |hairs: Bristles, rotate: bool| {
+            let mut p = planned([false; 2]);
+            p.bristles = Some(hairs);
+            p.disc = Disc::new([50., 50.], 40., 0.8);
+            if rotate {
+                p.turn = Turn::along(0., 1.);
+            }
+            let stamp = Stamp::new(&p, &tips, None);
+            (-35..=35)
+                .map(|i| {
+                    let d = i as f32;
+                    let at = if rotate {
+                        [50. - d, 50.]
+                    } else {
+                        [50., 50. + d]
+                    };
+                    let v = stamp.coverage(at);
+                    assert!((0.0..=0.8).contains(&v));
+                    assert_eq!(v, stamp.sample_color(at).0);
+                    (v * 255.).round() as u8
+                })
+                .collect::<Vec<_>>()
+        };
+        let a = strip(ink, false);
+        assert_eq!(a, strip(ink, true));
+        for other in [
+            Bristles { seed: 519, ..ink },
+            Bristles { lean: 1., ..ink },
+            Bristles {
+                distance: 7.,
+                ..ink
+            },
+        ] {
+            assert!(
+                a.iter()
+                    .zip(strip(other, false))
+                    .filter(|(x, y)| x.abs_diff(*y) > 10)
+                    .count()
+                    > 10
+            );
+        }
+        let load = |pressure| {
+            strip(Bristles { pressure, ..ink }, false)
+                .into_iter()
+                .map(u32::from)
+                .sum::<u32>()
+        };
+        assert!(load(1.) > load(0.));
+        let off = strip(Bristles { amount: 0., ..ink }, false);
+        assert!(off.iter().all(|v| *v == 204));
     }
 
     #[test]

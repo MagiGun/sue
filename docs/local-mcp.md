@@ -1286,3 +1286,17 @@ rows hold. A lowercase x clears the cel. Prefix a drawing literally
 named x with an apostrophe. XDTS can exchange key and breakdown marks
 and timing ticks. Send cel tracks only. Dialogue and camera instructions
 cannot be applied. Sheets are limited to 16 MiB.
+
+### Bristle gaps in sue_ink
+
+In `action=list`, the `bristles` field gives the default separation as a
+number from 0 through 1. A null value identifies an incompatible preset.
+Override it on a batch or one stroke. An incompatible override fails the
+whole request before editing. This is a temporary override.
+
+```json
+{"layer":"LAYER","preset":"sue.brush.dry_ink","bristles":0.76,"seed":841,"size":32,"points":[[35,52,0.12,0,0],[86,35,1,0.2,0.5],[160,52,0.3,0.1,0.4]]}
+```
+
+Use the returned seed and identical points, colors, stroke order and
+settings for repeatable contacts. A smaller tip softens the fine gaps.

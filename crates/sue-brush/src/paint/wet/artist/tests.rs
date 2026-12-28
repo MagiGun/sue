@@ -89,6 +89,7 @@ fn dab(x: f32, radius: f32) -> Planned {
         color: YELLOW,
         texture_strength: 1.0,
         wet: [1.0; 3],
+        bristles: None,
         index: 0,
     }
 }

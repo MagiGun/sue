@@ -277,7 +277,16 @@ impl PaintStroke {
             // each carries the opacity itself.
             opacity: if wet.is_some() { 1.0 } else { opacity },
         };
-        let planner = Planner::new(settings, seed, jitter, extra_keys);
+        let mut planner = Planner::new(settings, seed, jitter, extra_keys);
+        if !preset.erase
+            && !pictures.is_empty()
+            && !(colored && keep)
+            && preset.engine != EngineKind::Ribbon
+            && !matches!(preset.engine, EngineKind::Blend(_))
+            && let Some(split) = preset.value(super::key::BRISTLES)
+        {
+            planner.separate(split, diameter);
+        }
         let dual = behaviours.dual.clone().map(|settings| Dual {
             planner: Planner::new(
                 PlanSettings {

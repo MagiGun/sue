@@ -354,6 +354,28 @@ pub(super) fn tip_rows(
     }
     let mut r = preset_rows_of(sub);
     let mut changed = thickness_rows(ui, rows, &mut r);
+    let b = crate::canvas::engine::behaviours_of(sub);
+    if !tips.is_empty()
+        && !sub.tip.eraser
+        && sub.tool != Tool::Blend
+        && !sub.tip.ribbon
+        && b.spray.is_none()
+        && !(sub.tip.keep_colors
+            && tips.iter().any(|&id| {
+                crate::brush::shape(id)
+                    .is_some_and(|tip| tip.colors.is_some() || tip.opaque_rgba.is_some())
+            }))
+    {
+        changed |= rows.percent(
+            ui,
+            "brush-bristles",
+            Category::BrushTip,
+            &tr!("brush-bristles"),
+            &mut r.bristles,
+            0.0,
+            100.0,
+        );
+    }
     let mut direction = usize::from(r.vertical);
     if rows.choice(
         ui,
@@ -378,7 +400,6 @@ pub(super) fn tip_rows(
     if changed {
         sub.brush_rows.preset = Some(r);
     }
-    let b = crate::canvas::engine::behaviours_of(sub);
     let flips = flip_names();
     for (axis, id, label) in [
         (0, "tip-flip-x", tr!("flip-horizontal")),

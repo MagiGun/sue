@@ -2822,3 +2822,21 @@ When exporting to Inochi Session, leave Include live expressions on. In Animatio
 Choose Illustrated VRM in Export for a character that VSeeFace or Warudo can drive. Give the artist credit. Aim the player's camera at the face and shoulders. This is a front-facing portrait, so keep head turns small. Check both eyelids and talk while smiling.
 
 In Export, choose OBS and Streamlabs. Start a local source if your viewer needs a URL. Turn on Follow VMC motion first to follow VSeeFace or Warudo. Copy the address into your viewer and keep the editor open. To change the drawing in the source, stop it, start it again and copy the fresh address. Saving a plain HTML file works without a running copy of Sue.
+
+### Bristles on a brush tip
+
+For a dry accent on hair, choose Brush, India ink, Dry ink. In Sub Tool
+Detail open Brush tip and adjust Bristle gaps. Higher values leave
+more space between the hairs. Press lightly or lean the pen to leave more
+paper on one side. Zero restores the regular imprint of the selected tip.
+The tip itself can have gaps even with the control at zero. Keep a copy of
+your brush when trying a new setting.
+
+Oil paint, Thick oil paint and Gouache also respond to the pen with
+different amounts of separation. This control works on material tips that
+stamp the drawing color. Circular tips, ribbons, spray particles, erasers,
+blenders and tips using their own colors keep their usual behavior.
+
+When importing a Clip Studio brush, Sue looks for the original named
+material before using a preview. Keep the source file if the import report
+mentions a missing picture or a fallback.

@@ -24,6 +24,7 @@ const MAX_AREA: u64 = 16_777_216;
 pub(super) fn schema() -> Value {
     let style = json!({
         "preset": {"type":"string", "description":"Exact ID from action=list. Defaults to the first Pen preset."},
+        "bristles": {"type":"number","minimum":0,"maximum":1,"description":"Separation of hairs on a supported image tip. Look for bristles in action=list. Zero uses the original print."},
         "size": {"type":"number", "minimum":0.1, "maximum":MAX_SIZE, "description":"Diameter in layer pixels. Defaults to preset size."},
         "color": {"type":"string", "pattern":"^#[0-9a-fA-F]{6}$", "description":"sRGB #RRGGBB, default black."},
         "speed": {"type":"number", "minimum":100, "maximum":12000, "default":1500, "description":"Approximate travel in source pixels per second before tablet sampling."},
@@ -77,6 +78,7 @@ fn list(args: &Value) -> Result<Value, String> {
         let text = format!("{} {} {}", p.id, p.name, p.group).to_lowercase();
         query.split_whitespace().all(|word| text.contains(word))
     }).map(|p| json!({
+        "bristles":supports_bristles(&p).then(|| p.value(sue_brush::paint::key::BRISTLES).unwrap_or(0.)),
         "id":p.id, "name":p.name, "group":p.group, "size":p.value(param::SIZE), "erase":p.erase,
         "dynamics": p.dynamics.iter().filter(|b| b.on).map(|b| json!({"parameter":b.param,"input":b.input})).collect::<Vec<_>>()
     })).collect();
@@ -104,7 +106,18 @@ fn available(arena: &Arena, picture: EntityId, mut id: EntityId) -> Result<(), S
     Err("Cyclic or excessively deep layer folders.".into())
 }
 
+fn supports_bristles(preset: &BrushPreset) -> bool {
+    use sue_model::brush::{EngineKind, TipSource};
+    matches!(&preset.tip,TipSource::Images{pictures,keep_colors:false,..} if !pictures.is_empty())
+        && !preset.erase
+        && !matches!(preset.engine, EngineKind::Blend(_) | EngineKind::Ribbon)
+        && sue_brush::paint::Behaviours::from_preset(preset)
+            .spray
+            .is_none()
+}
+
 struct Style {
+    bristles: Option<f32>,
     preset: BrushPreset,
     size: Option<f32>,
     rgb: [f32; 3],
@@ -134,6 +147,14 @@ impl Style {
             ),
             None => parent.and_then(|p| p.size),
         };
+        let bristles = match args.get("bristles") {
+            Some(n) => Some(
+                n.as_f64()
+                    .filter(|v| (0.0..=1.0).contains(v))
+                    .ok_or("bristles must be between 0 and 1.")? as f32,
+            ),
+            None => parent.and_then(|p| p.bristles),
+        };
         let rgb = match args.get("color") {
             Some(value) => value
                 .as_str()
@@ -150,6 +171,7 @@ impl Style {
         let pen = pen::Pen::read(args, parent.map(|s| &s.pen))?;
         Ok(Self {
             preset,
+            bristles,
             size,
             rgb,
             pen,
@@ -170,6 +192,12 @@ impl Style {
         let mut brush = engine::line_brush(&sub.tip, Some(&self.preset));
         if let Some(size) = self.size {
             brush.preset.set(param::SIZE, size);
+        }
+        if let Some(amount) = self.bristles {
+            if !supports_bristles(&self.preset) {
+                return Err("Choose an image tip with bristles in action=list.".into());
+            }
+            brush.preset.set(sue_brush::paint::key::BRISTLES, amount);
         }
         self.pen.apply(&mut brush.preset);
         Ok(brush)
@@ -292,7 +320,9 @@ fn strokes(args: &Value, size: [u32; 2]) -> Result<Vec<Stroke>, String> {
                 .map(|s| {
                     fields(
                         s,
-                        &["points", "color", "size", "preset", "controls", "speed"],
+                        &[
+                            "points", "color", "size", "preset", "controls", "speed", "bristles",
+                        ],
                     )?;
                     Stroke::read(
                         Style::read(s, Some(&style))?,
@@ -419,7 +449,7 @@ pub(super) fn run(
         args,
         &[
             "action", "layer", "points", "strokes", "color", "size", "preset", "seed", "controls",
-            "speed",
+            "bristles", "speed",
         ],
     )?;
     let layer = args["layer"]
@@ -592,6 +622,43 @@ mod tests {
         assert!(bytes(&arena) == before);
         history.redo(&mut arena).unwrap();
         assert!(bytes(&arena) == after);
+    }
+
+    #[test]
+    fn material_bristles_are_discoverable_repeatable_and_override_per_mark() {
+        let item = list(&json!({"query":"sue.brush.dry_ink"})).unwrap();
+        assert!(
+            item["presets"][0]["bristles"]
+                .as_f64()
+                .is_some_and(|s| s > 0.)
+        );
+        let paint = |preset: &str, amount: f32, seed: u32| {
+            let (mut arena, picture, layer) = canvas();
+            let args = json!({"preset":preset,"size":40,"bristles":amount,"seed":seed,
+            "strokes":[{"points":[[16,35],[235,35]]},
+            {"bristles":0,"points":[[16,93],[235,93]]}]});
+            let (mut edit, _, _) = draw(&arena, picture, layer, &args)?;
+            edit.apply(&mut arena).unwrap();
+            Ok::<_, String>(
+                doc::raster(&arena, layer)
+                    .unwrap()
+                    .bytes()
+                    .unwrap()
+                    .to_vec(),
+            )
+        };
+        let b = "sue.brush.dry_ink";
+        let a = paint(b, 1., 701).unwrap();
+        let off = paint(b, 0., 701).unwrap();
+        assert!(paint(b, 1., 701).unwrap() == a);
+        let (dynamic, still) = a.split_at(64 * 256 * 4);
+        assert!(dynamic != &off[..dynamic.len()]);
+        assert!(still == &off[dynamic.len()..]);
+        assert!(paint(b, 1., 702).unwrap() != a);
+        assert!(paint("sue.pen.g_pen", 0.8, 701).is_err());
+        for invalid in [-0.01, 1.01] {
+            assert!(paint(b, invalid, 701).is_err());
+        }
     }
 
     #[test]

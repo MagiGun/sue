@@ -291,6 +291,7 @@ mod tests {
             color,
             texture_strength: 1.0,
             wet: [1.0; 3],
+            bristles: None,
             index: 0,
         }
     }

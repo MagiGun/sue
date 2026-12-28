@@ -26,6 +26,8 @@ pub mod key {
     pub const AMOUNT_OF_PAINT: &str = "paint.amount_of_paint";
     /// Multiplies the brush's color stretch (`mix.pull`); 1 leaves it.
     pub const COLOR_STRETCH: &str = "paint.color_stretch";
+    /// How far individual hairs separate, from a smooth contact to dry strands.
+    pub const BRISTLES: &str = "paint.bristles";
     /// Presence loads the brush's two sides separately. The value is the
     /// width of the transition as a fraction of the tip.
     pub const SPLIT_LOAD: &str = "paint.split_load";
@@ -148,6 +150,7 @@ pub fn register(registry: &mut BrushRegistry) {
         ParamDef::new(key::PAINT_DENSITY, Unit::Share, 1.0, 0.0, 1.0),
         ParamDef::new(key::AMOUNT_OF_PAINT, Unit::Share, 1.0, 0.0, 1.0),
         ParamDef::new(key::COLOR_STRETCH, Unit::Share, 1.0, 0.0, 1.0),
+        ParamDef::new(key::BRISTLES, Unit::Share, 0.0, 0.0, 1.0),
         ParamDef::new(key::SPLIT_LOAD, Unit::Share, 0.35, 0.0, 1.0),
         ParamDef::new(key::LOAD_ANGLE, Unit::Degrees, 0.0, -180.0, 180.0),
         ParamDef::new(key::PARTICLE_SIZE, Unit::Pixels, 0.15, 0.0, 2000.0),
@@ -990,6 +993,7 @@ mod tests {
             key::PAINT_DENSITY,
             key::AMOUNT_OF_PAINT,
             key::COLOR_STRETCH,
+            key::BRISTLES,
             key::SPLIT_LOAD,
             key::LOAD_ANGLE,
             key::PARTICLE_SIZE,

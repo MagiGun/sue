@@ -60,6 +60,7 @@ fn flipped_and_rotated_color_dabs_follow_the_mask_and_the_tail_can_be_replaced()
         color: GREEN,
         texture_strength: 0.0,
         wet: [1.0; 3],
+        bristles: None,
         index: 0,
     };
     let mut buffer = ColorBuffer::new(Combine::Max, TipBlend::Over);

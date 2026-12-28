@@ -5571,3 +5571,17 @@ Use `sue_avatar` with picture and revision guards. Inspect returns layer IDs and
 The rig stores an optional performance in picture animation curves. Exporters share the sampled pose. The Inochi clock uses sparse ticks to reduce the effect of SDK loop rounding. A veadotube mini animation includes four synchronized image streams. The Cubism archive maps motion and expressions onto conventional parameter IDs for an existing model.
 
 The optional local source owns one encoded player snapshot and a short-lived loopback address. The avatar review or the avatar-live CLI process holds its handle. Dropping the handle stops the worker. The VMC option adds a loopback UDP receiver. It maps OSC bones and completed expression batches to a small server-sent event, with absent values distinct from zero. No listener is needed to save a file. Keep avatar export, local hosting and control of a loaded VTube Studio item separate opt-ins.
+
+### Separate bristle contacts and imported brush materials
+
+The brush planner interpolates arc, tilt and pressure into the primary
+non-spray dab. The optional `paint.bristles` share enables a seeded fan on
+a mask tip. Stamp samples the same filtered profile in single-threaded
+and worker coverage, wet paint and color paths. Existing recorded presets
+without the parameter keep their original contact. Brush tip settings and
+the local ink tool both feed this path.
+
+The SUT reader resolves requested material paths before decoding. It
+uses one budget across sub tools for retained source archives and encoded
+copies. See [brush files](docs/brush-files.md) for the limits and for
+external reset settings.

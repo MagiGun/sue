@@ -154,8 +154,7 @@ What each `Variant` column becomes:
 | `UseDualBrush`, `DualSize`, `SyncDualBrushSize`, `DualInterval`, `DualHardness`, `DualPatternImageArray` | the second tip |
 | `BrushAdjustFlowByInterval`, `BrushContinuousPlot`, `BrushSharpenCorner`, `BrushEraseAllLayer`, `BrushUseVectorEraser`, `BrushVectorEraserType` | density by gap, continuous spraying, sharp corners, erasing on every layer, `erase.vector` |
 
-A preset read from a `.sut` keeps what it came from, so nothing is lost
-on the way back:
+A preset read from a `.sut` keeps these fields for export.
 
 | Preset field | What it keeps |
 | --- | --- |
@@ -165,11 +164,39 @@ on the way back:
 | `sut.manager` | the file's `Manager` row |
 | `sut.materials` | the material archives its pictures came from, with their paths |
 
-Writing a `.sut` starts from those rows and rewrites only the settings
-changed in Sue, so every column Sue does not know comes back as it was.
-A Sue brush written as a `.sut` also carries itself in `SueBrush`;
-reading it back gives the same brush, with any setting changed in Clip
-Studio meanwhile taken from the file.
+Writing a `.sut` starts from those rows and rewrites the settings changed
+in Sue. The `SueBrush` table embeds the preset. If another editor changes
+the second tip's size, spacing or hardness, Sue applies those values and
+keeps the embedded mode and scatter for the same tip pictures. Without
+the embedded preset, Sue uses Multiply and its default scatter. Unknown
+numeric blend modes stay in the imported row.
+
+For tips, paper and second tips, Sue matches the exact `OriginalPath` or
+the longest catalog prefix before checking the image. The member after
+`:data:` selects the file inside that archive. For example, two tips can
+use `material_3.png` and `material_17.layer` from one catalog. They keep
+their order and repetitions. Sue retains the shared archive once per
+sub tool. Material referenced only by the reset variant stays available
+for export without appearing among the active tips. Clearing a stamp's
+image array and turning off its picture tip in another editor switches
+the active brush back to a round tip. Changing only the second tip's
+size in Sue preserves the original image references, including any that
+Sue cannot decode.
+
+Sue borrows archive and PNG data during lookup and validates each
+distinct PNG once per file. Each imported brush needs its own retained
+material for independent export. The combined cost of all retained
+original paths, archives and encoded PNG copies is limited to 128 MiB
+per file, including copies used by several sub tools. Sue rejects an
+import above that limit before installing any sub tools. Decoded tip
+pixels have their own 128 MiB limit.
+
+If the named member, its PNG counterpart and its thumbnail are all
+unreadable, Sue reports a missing picture. An unreadable exact match
+blocks substitution from a broader catalog. Sue keeps up to 16 MiB
+of such opaque archives and their paths within that total. A source
+larger than the remaining budget is skipped. Keep the original file
+when the import reports missing pictures.
 
 What a `.sut` cannot say the same way:
 

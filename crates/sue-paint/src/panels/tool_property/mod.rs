@@ -230,6 +230,7 @@ const DETAIL_ONLY: &[&str] = &[
     "tip-kind",
     "tip-list",
     "tip-keep-colors",
+    "brush-bristles",
     "tip-thickness",
     "tip-thickness-by",
     "tip-thickness-end",

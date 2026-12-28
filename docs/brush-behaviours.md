@@ -112,3 +112,16 @@ brush uses a reversible red, yellow and blue color wheel for paint
 pickup and mixing. This approximates paint without modeling its spectrum.
 Brushes without that value still use RGB. Vector replay keeps the brush
 settings and the two drawing colors with the stroke.
+
+## Bristle gaps
+
+The optional share `paint.bristles` is zero on presets without it. A
+mask tip uses the stroke seed, travel in brush diameters, pressure and
+lean across the tip to vary contact. The transverse profile is sampled
+over a pixel footprint before rotation. The contact stays inside the tip
+bounds. Changing canvas position, worker count or the timing of a pause
+does not replace the bristle pattern. Paper grain is independent.
+
+For a test, set Paper grain to zero on Dry ink, draw two broad curves,
+then turn Bristle gaps down to zero. At the original value each
+stroke has its own split. At zero only the tip material supplies gaps.

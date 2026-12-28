@@ -549,6 +549,42 @@ fn sut_paper_scale_and_dynamics_survive_a_density_edit() {
 }
 
 #[test]
+fn sut_dual_size_edit_preserves_sue_mode_scatter_and_unknown_columns() {
+    use sue_brush::paint::{Behaviours, DualBrush, DualMode};
+    let file = sut_file(
+        &[(
+            "Chalk",
+            vec![
+                ("CompositeMode", Value::Integer(9001)),
+                ("UseDualBrush", Value::Integer(1)),
+                ("DualBrushCompositeMode", Value::Integer(9012)),
+                ("SyncDualBrushSize", Value::Integer(1)),
+                ("DualSize", Value::Real(50.0)),
+            ],
+        )],
+        &[],
+    );
+    let mut preset = sut::import(&file).unwrap().remove(0).preset;
+    let mut b = Behaviours::from_preset(&preset);
+    let dual = b.dual.as_mut().unwrap();
+    assert_eq!(dual.mode, DualBrush::default().mode);
+    dual.mode = DualMode::Subtract;
+    dual.scatter = 0.25;
+    b.write_to(&mut preset);
+    let saved = sut::export(&preset, &no_pictures).unwrap();
+    let edited = edit_variant(&saved, "DualSize", Value::Real(75.0));
+    let brush = sut::import(&edited).unwrap().remove(0);
+    let dual = Behaviours::from_preset(&brush.preset).dual.unwrap();
+    assert_eq!(dual.size, 0.75);
+    assert_eq!(dual.mode, DualMode::Subtract);
+    assert_eq!(dual.scatter, 0.25);
+    let rewritten = sut::export(&brush.preset, &no_pictures).unwrap();
+    for (name, expected) in [("CompositeMode", 9001), ("DualBrushCompositeMode", 9012)] {
+        assert_eq!(column(&rewritten, name), Some(Value::Integer(expected)));
+    }
+}
+
+#[test]
 fn a_picture_tip_goes_out_and_comes_back() {
     let tip = TipPicture { png: png(90, 16) };
     let hash = tip.hash();
@@ -566,6 +602,40 @@ fn a_picture_tip_goes_out_and_comes_back() {
         (*h == hash).then(|| png.clone())
     })
     .unwrap();
+    // A public editor can switch the current variant to a round tip
+    // while leaving the original stamp as the reset variant.
+    let cleared = edit_variant(&file, "BrushPatternImageArray", Value::Null);
+    let cleared = edit_variant(&cleared, "BrushUsePatternImage", Value::Integer(0));
+    let round = sut::import(&cleared).unwrap().remove(0);
+    assert_eq!(round.preset.tip, TipSource::Round);
+    assert_eq!(round.status, sut::MaterialStatus::default());
+    assert!(round.pictures.is_empty());
+    let round_file = sut::export(&round.preset, &no_pictures).unwrap();
+    let tables = sqlite::read(&round_file).unwrap();
+    let variants = tables.iter().find(|table| table.name == "Variant").unwrap();
+    let array = variants.column("BrushPatternImageArray").unwrap();
+    assert_eq!(variants.rows[0].1[array], Value::Null);
+    assert_eq!(
+        variants.rows[1].1[array],
+        column(&file, "BrushPatternImageArray").unwrap()
+    );
+    let original = sqlite::read(&file).unwrap();
+    let blobs = |tables: &[sqlite::Table]| {
+        let table = tables.iter().find(|t| t.name == "MaterialFile").unwrap();
+        assert_eq!(table.rows.len(), 1);
+        ["OriginalPath", "FileData"].map(|key| table.rows[0].1[table.column(key).unwrap()].clone())
+    };
+    assert_eq!(blobs(&tables), blobs(&original));
+    let reset = edit_variant(
+        &without_sue(&round_file),
+        "BrushPatternImageArray",
+        variants.rows[1].1[array].clone(),
+    );
+    let reset = edit_variant(&reset, "BrushUsePatternImage", Value::Integer(1));
+    let restored = sut::import(&reset).unwrap().remove(0);
+    assert_eq!(restored.pictures, vec![tip.clone()]);
+    assert_eq!(restored.status, sut::MaterialStatus::default());
+
     for file in [file.clone(), without_sue(&file)] {
         let brush = sut::import(&file).unwrap().remove(0);
         assert_eq!(brush.pictures, vec![tip.clone()]);
@@ -624,6 +694,164 @@ fn sut_prefers_the_named_png_over_an_icon_or_preview_and_keeps_the_archive() {
             .remove(0);
         assert_eq!(back.tips[0].0, 268);
     }
+}
+
+#[test]
+fn sut_catalog_resolves_named_members_for_ordered_tips_paper_and_second_tip() {
+    let root = ".:9:foliage";
+    let fern = ".:9:foliage:data:material_17.layer";
+    let leaf = ".:9:foliage:data:material_3.layer";
+    let (a, b) = (png(201, 19), png(82, 24));
+    let original = archive(&[
+        ("thumbnail/thumbnail.png", &png(1, 4)),
+        ("data/material_0.layer", &png(2, 5)),
+        ("data/material_3.png", &b),
+        ("./data/material_17.layer", &a),
+    ]);
+    let file = sut_archives(
+        &[(
+            "Foliage",
+            vec![
+                ("BrushUsePatternImage", Value::Integer(1)),
+                (
+                    "BrushPatternImageArray",
+                    Value::Blob(array(&[fern, leaf, fern])),
+                ),
+                ("TextureImage", Value::Blob(array(&[leaf]))),
+                ("UseDualBrush", Value::Integer(1)),
+                ("DualUsePatternImage", Value::Integer(1)),
+                ("DualPatternImageArray", Value::Blob(array(&[fern]))),
+            ],
+        )],
+        &[(root, original.clone())],
+    );
+    let read = |bytes: &[u8]| {
+        let brush = sue_io::brushes::read("Foliage.sut", bytes)
+            .unwrap()
+            .remove(0);
+        assert_eq!(brush.status, sut::MaterialStatus::default());
+        assert_eq!(
+            brush.tips.iter().map(|tip| tip.0).collect::<Vec<_>>(),
+            [19, 24, 19]
+        );
+        assert_eq!(brush.resources.len(), 2);
+        let mut preset = brush.preset.unwrap();
+        let settings = sue_brush::paint::Behaviours::from_preset(&preset);
+        assert_eq!(settings.dual.unwrap().pictures, vec![sut::sha256(&a)]);
+        assert_eq!(
+            settings.texture.unwrap().paper,
+            sue_brush::paint::PaperChoice::Picture(sut::sha256(&b))
+        );
+        preset.set(param::OPACITY, 0.5);
+        preset
+    };
+    let written = sut::export(&read(&file), &no_pictures).unwrap();
+    let tables = sqlite::read(&written).unwrap();
+    let files = tables.iter().find(|t| t.name == "MaterialFile").unwrap();
+    assert_eq!(files.rows.len(), 1);
+    assert_eq!(
+        files.rows[0].1[files.column("OriginalPath").unwrap()].text(),
+        Some(root)
+    );
+    assert_eq!(
+        files.rows[0].1[files.column("FileData").unwrap()],
+        Value::Blob(original)
+    );
+    read(&written);
+    read(&without_sue(&written));
+}
+
+#[test]
+fn sut_opaque_exact_tip_beats_a_wrong_catalog_preview_and_round_trips() {
+    let path = ".:1:opaque:data:material_0.layer";
+    let raw = archive(&[("data/material_0.layer", b"opaque source with no PNG")]);
+    let file = sut_archives(
+        &[(
+            "Stamp",
+            vec![
+                ("BrushUsePatternImage", Value::Integer(1)),
+                ("BrushPatternImageArray", Value::Blob(array(&[path, path]))),
+            ],
+        )],
+        &[
+            (".:1:opaque", material(&png(180, 12))),
+            (path, raw.clone()),
+            (".:2", archive(&[("icon", b"other sub tool")])),
+        ],
+    );
+    let mut brush = sut::import(&file).unwrap().remove(0);
+    assert!(brush.status.missing);
+    assert!(!brush.status.thumbnail);
+    assert!(brush.pictures.is_empty());
+    brush.preset.set(param::OPACITY, 0.75);
+    let saved = BrushPreset::from_bytes(&brush.preset.to_bytes()).unwrap();
+    let written = sut::export(&saved, &no_pictures).unwrap();
+    let tables = sqlite::read(&written).unwrap();
+    let files = tables.iter().find(|t| t.name == "MaterialFile").unwrap();
+    assert_eq!(files.rows.len(), 1);
+    assert_eq!(
+        files.rows[0].1[files.column("OriginalPath").unwrap()].text(),
+        Some(path)
+    );
+    assert_eq!(
+        files.rows[0].1[files.column("FileData").unwrap()],
+        Value::Blob(raw)
+    );
+    let again = sut::import(&without_sue(&written)).unwrap().remove(0);
+    assert_eq!(again.status, brush.status);
+    assert!(again.pictures.is_empty());
+    assert_eq!(again.preset.value(param::OPACITY), Some(0.75));
+}
+
+#[test]
+fn sut_opaque_second_tip_survives_a_size_only_edit() {
+    use sue_brush::paint::Behaviours;
+    let path = ".:1:opaque:data:material_0.layer";
+    let raw = archive(&[("data/material_0.layer", b"native second tip")]);
+    let pattern = Value::Blob(array(&[path]));
+    let file = sut_archives(
+        &[(
+            "Chalk",
+            vec![
+                ("UseDualBrush", Value::Integer(1)),
+                ("DualUsePatternImage", Value::Integer(1)),
+                ("SyncDualBrushSize", Value::Integer(1)),
+                ("DualSize", Value::Real(50.0)),
+                ("DualPatternImageArray", pattern.clone()),
+            ],
+        )],
+        &[(path, raw.clone())],
+    );
+    let mut brush = sut::import(&file).unwrap().remove(0);
+    assert!(brush.status.missing);
+    let mut b = Behaviours::from_preset(&brush.preset);
+    let dual = b.dual.as_mut().unwrap();
+    assert!(dual.pictures.is_empty());
+    dual.size = 0.75;
+    b.write_to(&mut brush.preset);
+    let written = sut::export(&brush.preset, &no_pictures).unwrap();
+    assert_eq!(column(&written, "DualSize"), Some(Value::Real(75.0)));
+    assert_eq!(
+        column(&written, "DualUsePatternImage"),
+        Some(Value::Integer(1))
+    );
+    assert_eq!(column(&written, "DualPatternImageArray"), Some(pattern));
+    let tables = sqlite::read(&written).unwrap();
+    let files = tables.iter().find(|t| t.name == "MaterialFile").unwrap();
+    assert_eq!(
+        files.rows[0].1[files.column("OriginalPath").unwrap()].text(),
+        Some(path)
+    );
+    assert_eq!(
+        files.rows[0].1[files.column("FileData").unwrap()],
+        Value::Blob(raw)
+    );
+    let again = sut::import(&without_sue(&written)).unwrap().remove(0);
+    assert!(again.status.missing);
+    assert_eq!(
+        Behaviours::from_preset(&again.preset).dual.unwrap().size,
+        0.75
+    );
 }
 
 #[test]
@@ -903,6 +1131,7 @@ fn every_text_of_the_brush_files_is_in_the_language_database() {
         sut::NOT_A_SUB_TOOL,
         sut::NO_SUB_TOOL,
         sut::PICTURE_MISSING,
+        sut::MATERIAL_LIMIT,
         library::NOT_BRUSHES,
         library::EDIT_BRUSHES,
         library::LIBRARY_NAME,

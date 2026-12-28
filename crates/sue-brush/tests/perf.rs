@@ -79,6 +79,17 @@ impl Heavy {
             old.dynamics
                 .retain(|driver| !matches!(driver.param.as_str(), param::SPACING | param::ANGLE));
             old.set(param::SPACING, 0.06);
+            // Preserve the minimum widths used by the original round tips.
+            for driver in &mut old.dynamics {
+                if driver.param == param::SIZE && driver.input == sue_model::brush::input::PRESSURE
+                {
+                    match old.id.as_str() {
+                        "sue.brush.oil_paint" => driver.min = 0.6,
+                        "sue.brush.gouache" => driver.min = 0.7,
+                        _ => {}
+                    }
+                }
+            }
             if old.id == "sue.pencil.pastel" {
                 old.set(param::TEXTURE_STRENGTH, 0.8);
                 old.texture.as_mut().unwrap().scale = 1.5;

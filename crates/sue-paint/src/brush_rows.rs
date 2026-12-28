@@ -786,6 +786,32 @@ mod tests {
     }
 
     #[test]
+    fn bristle_separation_survives_material_brush_sharing_and_can_be_disabled() {
+        use crate::canvas::engine::brush_of;
+        use sue_brush::paint::key::BRISTLES;
+        let mut sub = Tool::Brush
+            .sub_tools()
+            .into_iter()
+            .find(|s| s.name == "Dry ink")
+            .unwrap();
+        assert!(!tips_of(&sub).is_empty());
+        let original = preset_rows_of(&sub);
+        assert!(original.bristles > 0.0);
+        for amount in [0.62, 0., 1.] {
+            let mut rows = original.clone();
+            rows.bristles = amount;
+            sub.brush_rows.preset = Some(rows);
+            let mut kept = Kept::default();
+            kept.shapes.push(to_preset(&sub).unwrap());
+            let read = Kept::from_file(&kept.to_file()).unwrap();
+            let restored = from_preset(Tool::Brush, &read.shapes[0]);
+            assert_eq!(preset_rows_of(&restored).bristles, amount);
+            let preset = brush_of(&restored, false, false).unwrap().preset;
+            assert_eq!(preset.value(BRISTLES).unwrap_or(0.0), amount);
+        }
+    }
+
+    #[test]
     fn split_load_survives_the_brush_library_but_never_paints_into_a_mask() {
         use crate::canvas::engine::brush_of;
         use sue_brush::paint::wet::{MixingSpace, SplitLoad};

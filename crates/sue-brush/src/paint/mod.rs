@@ -27,6 +27,7 @@
 //! pixel goes through the platform's trigonometry ([`math`]), so a stroke
 //! replays to the same pixels.
 
+mod bristles;
 pub mod color;
 pub mod color_buffer;
 pub mod corners;

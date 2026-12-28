@@ -89,3 +89,5 @@ movie-encoder-failed = the system encoder failed
 brush-group-blend = Blend
 
 sound-file-too-large = The sound is too long for this file format or available memory. Try a lower sample rate or fewer channels.
+
+the-brush-file-exceeds-the-128-mib-material-limit = the brush file exceeds the 128 MiB material limit

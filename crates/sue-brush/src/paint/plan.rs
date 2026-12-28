@@ -12,6 +12,7 @@
 
 use sue_model::brush::{AntiAlias, Spacing};
 
+pub use super::bristles::Bristles;
 use super::color::Jitter;
 use super::math::{chance, cos_sin, direction, in_disc, pow_unit, unit};
 use super::settings::{Flip, ParticleDirection, Spray, TipOrder, key};
@@ -133,6 +134,8 @@ pub struct Planned {
     /// color stretch as multipliers of the brush's own, and the density
     /// of paint.
     pub wet: [f32; 3],
+    /// Pressure, lean and position along a separated brush stroke.
+    pub bristles: Option<Bristles>,
     /// The dab's number in the stroke.
     pub index: u64,
 }
@@ -142,6 +145,9 @@ pub struct Planned {
 struct Point {
     pos: [f32; 2],
     time: f64,
+    arc: f32,
+    pressure: f32,
+    tilt: [f32; 2],
     direction: f32,
     size: f32,
     strength: f32,
@@ -170,6 +176,9 @@ impl Point {
             x + d * t
         };
         Self {
+            arc: l(self.arc, b.arc),
+            pressure: l(self.pressure, b.pressure),
+            tilt: [l(self.tilt[0], b.tilt[0]), l(self.tilt[1], b.tilt[1])],
             pos: [l(self.pos[0], b.pos[0]), l(self.pos[1], b.pos[1])],
             time: self.time + (b.time - self.time) * f64::from(t),
             direction: turn(self.direction, b.direction),
@@ -213,6 +222,7 @@ struct Slots {
 #[derive(Clone, Debug)]
 pub struct Planner {
     settings: PlanSettings,
+    bristles: Option<(f32, f32)>,
     seed: u64,
     jitter: Jitter,
     slots: Slots,
@@ -240,6 +250,7 @@ impl Planner {
         let slot = |key: &str| extra_keys.iter().position(|k| k == key);
         Self {
             settings,
+            bristles: None,
             seed,
             jitter,
             slots: Slots {
@@ -301,6 +312,12 @@ impl Planner {
         )
     }
 
+    pub(super) fn separate(&mut self, amount: f32, diameter: f32) {
+        if amount.is_finite() && amount > 0.0 && self.settings.spray.is_none() {
+            self.bristles = Some((unit(amount), diameter.max(1.0)));
+        }
+    }
+
     fn point(&self, p: &StrokePoint) -> Point {
         let extra = |slot: Option<usize>, default: f32| {
             slot.and_then(|i| p.extra.get(i).copied())
@@ -309,6 +326,9 @@ impl Planner {
         let spray = self.settings.spray.unwrap_or_default();
         let strength = self.mark_strength(p);
         Point {
+            arc: p.arc,
+            pressure: p.pressure,
+            tilt: p.tilt,
             pos: p.pos,
             time: p.time,
             direction: p.direction,
@@ -496,6 +516,13 @@ impl Planner {
         let Some(spray) = self.settings.spray else {
             let index = self.index;
             out.push(Planned {
+                bristles: self.bristles.map(|(amount, base)| Bristles {
+                    amount,
+                    seed: self.seed,
+                    distance: (p.arc / base).max(0.0),
+                    pressure: unit(p.pressure),
+                    lean: (p.tilt[1] * c - p.tilt[0] * s).clamp(-1.0, 1.0),
+                }),
                 disc: Disc::new(at, diameter * 0.5, strength),
                 aspect: p.aspect,
                 turn: brush_turn,
@@ -542,6 +569,7 @@ impl Planner {
                 }
             };
             out.push(Planned {
+                bristles: None,
                 disc: Disc::new(
                     [at[0] + dx * pull * reach, at[1] + dy * pull * reach],
                     particle * 0.5,
@@ -612,6 +640,28 @@ mod tests {
             p.push(&point(x, 10.0), &mut out);
         }
         out
+    }
+
+    #[test]
+    fn bristles_use_pen_arc_and_interpolated_load_across_calls() {
+        let mut p = planner(PlanSettings::default());
+        p.separate(0.8, 20.);
+        let mut first = point(0., 20.);
+        first.pressure = 0.;
+        first.tilt = [0., -1.];
+        let mut end = point(40., 20.);
+        end.tilt = [0., 1.];
+        let mut out = Vec::new();
+        p.push(&first, &mut out);
+        p.push(&end, &mut out);
+        assert!(out.len() >= 40);
+        for dab in out {
+            let h = dab.bristles.unwrap();
+            let u = dab.disc.at[0] / 40.;
+            assert!((h.pressure - u).abs() < 1e-5);
+            assert!((h.distance - 2. * u).abs() < 1e-5);
+            assert!((h.lean - (2. * u - 1.)).abs() < 1e-5);
+        }
     }
 
     #[test]

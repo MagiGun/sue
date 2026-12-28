@@ -837,6 +837,7 @@ fn make_builtin() -> Vec<BrushPreset> {
             .stabilization(10),
         thick("sue.brush.gouache", "Gouache", 60.0)
             .shape("Sue gouache filbert")
+            .set(paint_key::BRISTLES, 0.56)
             .spacing(0.05)
             .follow()
             .hardness(0.9)
@@ -844,11 +845,12 @@ fn make_builtin() -> Vec<BrushPreset> {
             .wet(0.96, 0.25, 0.0)
             .density_pressure(0.25)
             .aa(Weak)
-            .pressure_min(0.7)
+            .pressure_min(0.60)
             .tapers(10.0, 25.0)
             .stabilization(2),
         thick("sue.brush.oil_paint", "Oil paint", 60.0)
             .shape("Sue oil bristle")
+            .set(paint_key::BRISTLES, 0.84)
             .spacing(0.05)
             .follow()
             .hardness(0.85)
@@ -859,10 +861,11 @@ fn make_builtin() -> Vec<BrushPreset> {
             .grain(0.12)
             .paper("canvas", Subtract, 1.0)
             .wet_paper()
-            .pressure_min(0.6)
+            .pressure_min(0.16)
             .stabilization(2),
         thick("sue.brush.thick_oil_paint", "Thick oil paint", 60.0)
             .shape("Sue loaded hog")
+            .set(paint_key::BRISTLES, 0.53)
             .spacing(0.05)
             .follow()
             .hardness(0.9)
@@ -873,7 +876,7 @@ fn make_builtin() -> Vec<BrushPreset> {
             .grain(0.2)
             .paper("canvas", Subtract, 1.5)
             .wet_paper()
-            .pressure_min(0.6)
+            .pressure_min(0.36)
             .stabilization(2),
         watercolor("sue.brush.wet_wash", "Wet wash", 40.0)
             .shape("Sue wash mop")
@@ -897,6 +900,7 @@ fn make_builtin() -> Vec<BrushPreset> {
             .flick(),
         ink("sue.brush.dry_ink", "Dry ink", 40.0)
             .shape("Sue dry ink")
+            .set(paint_key::BRISTLES, 0.98)
             .spacing(0.05)
             .follow()
             .aa(Strong)
