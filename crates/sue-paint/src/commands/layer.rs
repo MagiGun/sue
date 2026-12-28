@@ -963,57 +963,20 @@ fn select_overlapping(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<
     }
 }
 
-/// Where Move Up, Move Down, Bring to Front and Send to Back take the
-/// current layer.
-#[derive(Clone, Copy)]
-enum Order {
-    Front,
-    Up,
-    Down,
-    Back,
-}
-
-fn reorder(paint: &mut SuePaint, cx: &mut AppletContext<'_>, order: Order) {
-    let Some(picture) = paint.picture() else {
-        return;
-    };
-    let stack = doc::layers(&cx.world.arena, picture);
-    let Some(at) = paint
-        .layer()
-        .and_then(|layer| stack.iter().position(|info| info.id == layer))
-    else {
-        return;
-    };
-    let last = stack.len().saturating_sub(1);
-    let to = match order {
-        Order::Front => last,
-        Order::Up => (at + 1).min(last),
-        Order::Down => at.saturating_sub(1),
-        Order::Back => 0,
-    };
-    paint.move_layer_to(cx, to);
-}
-
 fn order_front(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
-    reorder(paint, cx, Order::Front);
+    paint.shift_layer(cx, crate::anim::LayerShift::Front);
 }
 
-/// One up; into or out of a folder first where there is one.
 fn order_up(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
-    if !paint.move_in_folders(cx, true) {
-        reorder(paint, cx, Order::Up);
-    }
+    paint.shift_layer(cx, crate::anim::LayerShift::Up);
 }
 
-/// One down; into or out of a folder first where there is one.
 fn order_down(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
-    if !paint.move_in_folders(cx, false) {
-        reorder(paint, cx, Order::Down);
-    }
+    paint.shift_layer(cx, crate::anim::LayerShift::Down);
 }
 
 fn order_back(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
-    reorder(paint, cx, Order::Back);
+    paint.shift_layer(cx, crate::anim::LayerShift::Back);
 }
 
 fn merge_down(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {

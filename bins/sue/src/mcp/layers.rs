@@ -22,7 +22,7 @@ pub(super) fn layer_tool() -> Tool {
             "Select also works on hidden layers. Only select changes the active layer. ",
             "The folder action creates an empty folder, optionally inside another folder. ",
             "Move a layer or a whole folder to the top of a folder or root, or immediately above a sibling. ",
-            "Use timeline tools for cel assignments. List and inspect return the available blend names. ",
+            "Move a complete unlocked animation folder into a 2D camera or an ordinary folder. Use timeline tools for individual cels. List and inspect return the available blend names. ",
             "effective_visible includes ancestor visibility and base opacity. timeline_hidden reports frame exclusions."
         ),
         json!({
@@ -99,12 +99,22 @@ struct Stack<'a> {
 impl<'a> Stack<'a> {
     fn read(arena: &'a Arena, picture: EntityId) -> Self {
         let mut track_locks = HashSet::new();
-        if let Some(sequence) = anim::timeline(arena, picture) {
+        // A drawing is shared between takes. Honor a lock in any of
+        // them, including when the artist is inspecting a different one.
+        for entry in anim::setup::timelines(arena, picture) {
+            let Some(sequence) = anim::timeline(arena, entry.aside.unwrap_or(picture)) else {
+                continue;
+            };
             for track in sequence.tracks.iter().filter(|t| t.locked) {
                 track_locks.extend(anim::setup::track_layer(track));
                 track_locks.extend(anim::track_folder(track));
                 if anim::setup::is_cel_track(track) {
-                    track_locks.extend(track.clips().iter().map(|clip| clip.source));
+                    // The source of a blank key is a placeholder. Its
+                    // picture UUID must never lock unrelated layers.
+                    track_locks.extend(
+                        anim::visible_keys(track, sequence.rate, 0..u32::MAX)
+                            .filter_map(|(_, cel, _)| cel),
+                    );
                 }
             }
         }

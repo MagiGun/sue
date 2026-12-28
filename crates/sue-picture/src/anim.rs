@@ -24,6 +24,10 @@ pub mod cels;
 pub mod color_pins;
 pub mod editing;
 mod index;
+mod layer_drop;
+pub use layer_drop::{
+    LayerShift, contains_animation_folder, drop_layer_at, shift_layer, sibling_position,
+};
 pub mod motion;
 pub mod setup;
 pub mod storyboard;
@@ -1686,7 +1690,7 @@ pub fn set_folder(arena: &Arena, layer: EntityId, folder: Option<EntityId>) -> O
 pub enum DropPlace {
     /// Right above the row's layer (or folder), in the folder it is in.
     Above,
-    /// Right below the row's layer, in the folder it is in.
+    /// Below the row and all its contents, as a sibling in its parent.
     Below,
     /// Into the row's folder, as its top layer.
     Into,
@@ -1710,82 +1714,6 @@ pub fn drop_layer(
         DropPlace::Above
     };
     drop_layer_at(arena, picture, layer, onto, place)
-}
-
-/// [`drop_layer`] with the place said: right above or right below the
-/// row of `onto` (in the folder `onto` is in), or into it when it is a
-/// folder (`Into` a layer is `Above` it, and `Below` a folder `Into`
-/// it: under a folder's row come its layers).
-#[must_use]
-pub fn drop_layer_at(
-    arena: &Arena,
-    picture: EntityId,
-    layer: EntityId,
-    onto: EntityId,
-    place: DropPlace,
-) -> Option<Edit> {
-    if layer == onto || crate::doc::folders_around(arena, onto).contains(&layer) {
-        return None;
-    }
-    let stack: Vec<EntityId> = crate::doc::layers(arena, picture)
-        .into_iter()
-        .map(|info| info.id)
-        .collect();
-    let block: Vec<EntityId> = if crate::doc::is_folder(arena, layer) {
-        let members = crate::doc::members(arena, picture, layer);
-        stack
-            .iter()
-            .copied()
-            .filter(|id| *id == layer || members.contains(id))
-            .collect()
-    } else {
-        vec![layer]
-    };
-    // What is right under the row now, the moved layers aside.
-    let under = || {
-        let rest: Vec<EntityId> = stack
-            .iter()
-            .copied()
-            .filter(|id| !block.contains(id))
-            .collect();
-        let at = rest.iter().position(|id| *id == onto)?;
-        Some(at.checked_sub(1).map(|below| rest[below]))
-    };
-    let (low, folder) = match (place, crate::doc::is_folder(arena, onto)) {
-        // Right under the folder, above whatever is under it now.
-        (DropPlace::Into | DropPlace::Below, true) => (under()?, Some(onto)),
-        (DropPlace::Below, false) => (under()?, crate::doc::folder_of(arena, onto)),
-        (DropPlace::Above, _) | (DropPlace::Into, false) => {
-            (Some(onto), crate::doc::folder_of(arena, onto))
-        }
-    };
-    // Already there: nothing to undo.
-    let top = block.last().copied();
-    let at = stack
-        .iter()
-        .position(|id| Some(*id) == block.first().copied());
-    let stays = match low {
-        Some(low) => {
-            at.and_then(|at| at.checked_sub(1))
-                .map(|below| stack[below])
-                == Some(low)
-        }
-        None => at == Some(0),
-    } && top == Some(layer);
-    let moved = if stays {
-        None
-    } else {
-        crate::doc::move_block(arena, picture, &block, low)
-    };
-    let joined = set_folder(arena, layer, folder);
-    if moved.is_none() && joined.is_none() {
-        return None;
-    }
-    let mut edit = Edit::new(tr!("move-layer"));
-    for step in [moved, joined].into_iter().flatten() {
-        edit = edit.then(step);
-    }
-    Some(edit)
 }
 
 /// The edit that removes the layer folder `folder` and every layer in it
@@ -2369,6 +2297,157 @@ mod tests {
             edit.revert(&mut arena).unwrap();
         }
         assert_eq!(state(&arena, picture), before);
+    }
+
+    #[test]
+    fn folder_steps_keep_paper_at_the_bottom_and_cross_nested_edges_once() {
+        use crate::doc;
+        use LayerShift::{Back, By, Down, Front, Up};
+        let (mut arena, picture) = small_picture();
+        let stack = doc::layers(&arena, picture);
+        let (paper, layer) = (stack[0].id, stack[1].id);
+        let (mut make, folder) = doc::new_folder(&arena, picture, None, false);
+        make.apply(&mut arena).unwrap();
+        let (mut make, inner) = doc::new_folder(&arena, picture, Some(folder), false);
+        make.apply(&mut arena).unwrap();
+        assert_eq!(sibling_position(&arena, picture, folder), Some((None, 1)));
+        assert_eq!(
+            sibling_position(&arena, picture, inner),
+            Some((Some(folder), 0))
+        );
+        assert!(shift_layer(&arena, picture, paper, Front).is_none());
+        assert!(shift_layer(&arena, picture, layer, Back).is_none());
+        let before = state(&arena, picture);
+        let ids = |arena: &Arena| {
+            doc::layers(arena, picture)
+                .iter()
+                .map(|v| v.id)
+                .collect::<Vec<_>>()
+        };
+        for by in [Down, Back, By(i64::MIN)] {
+            let mut move_it = shift_layer(&arena, picture, folder, by).unwrap();
+            move_it.apply(&mut arena).unwrap();
+            assert_eq!(ids(&arena), [paper, inner, folder, layer]);
+            for reset in [Up, Front, By(i64::MAX)] {
+                let mut edit = shift_layer(&arena, picture, folder, reset).unwrap();
+                edit.apply(&mut arena).unwrap();
+                assert_eq!(ids(&arena), [paper, layer, inner, folder]);
+                edit.revert(&mut arena).unwrap();
+            }
+            move_it.revert(&mut arena).unwrap();
+            assert_eq!(state(&arena, picture), before);
+        }
+        // A step from below reaches the outer group before the inner
+        // one, including when the inner group is the lowest row.
+        let mut history = Vec::new();
+        for (by, parent) in [
+            (Up, Some(folder)),
+            (Up, Some(inner)),
+            (Up, Some(folder)),
+            (Up, None),
+            (Down, Some(folder)),
+            (Down, Some(inner)),
+            (Down, Some(folder)),
+            (Down, None),
+        ] {
+            let mut edit = shift_layer(&arena, picture, layer, by).unwrap();
+            edit.apply(&mut arena).unwrap();
+            assert_eq!(doc::folder_of(&arena, layer), parent);
+            history.push(edit);
+        }
+        assert_eq!(ids(&arena), [paper, layer, inner, folder]);
+        for edit in history.iter_mut().rev() {
+            edit.revert(&mut arena).unwrap();
+        }
+        assert_eq!(state(&arena, picture), before);
+    }
+
+    #[test]
+    fn dropping_below_a_folder_preserves_drawings_and_places_the_whole_stack_behind_it() {
+        use crate::doc;
+        let (mut arena, picture) = small_picture();
+        new_timeline(&arena, picture, 12, 10)
+            .apply(&mut arena)
+            .unwrap();
+        let neck = track_folder(&timeline(&arena, picture).unwrap().tracks[0]).unwrap();
+        let (mut edit, a) = new_cel(&arena, picture, neck, 0).unwrap();
+        edit.apply(&mut arena).unwrap();
+        let (mut edit, b) = new_cel(&arena, picture, neck, 4).unwrap();
+        edit.apply(&mut arena).unwrap();
+        let (mut add, hair, _) = add_folder(&arena, picture, None);
+        add.apply(&mut arena).unwrap();
+        let (mut cel, c) = new_cel(&arena, picture, hair, 0).unwrap();
+        cel.apply(&mut arena).unwrap();
+        let seq = timeline(&arena, picture).unwrap();
+        let i = track_of(seq, hair).unwrap();
+        let seq = assign(seq, i, 3, None, picture, 10);
+        set(picture, assign(&seq, i, 7, Some(c), picture, 10), "Reuse")
+            .apply(&mut arena)
+            .unwrap();
+        let before = state(&arena, picture);
+        assert!(contains_animation_folder(&arena, picture, hair));
+        assert!(!contains_animation_folder(&arena, picture, c));
+        assert!(drop_layer_at(&arena, picture, hair, neck, DropPlace::Into).is_none());
+        assert!(drop_layer_at(&arena, picture, hair, a, DropPlace::Above).is_none());
+        let mut edit = drop_layer_at(&arena, picture, hair, neck, DropPlace::Below).unwrap();
+        edit.apply(&mut arena).unwrap();
+        let after = state(&arena, picture);
+        assert_eq!(after.1, before.1);
+        assert_eq!(after.2, before.2);
+        let at = |id| after.0.iter().position(|(layer, _)| *layer == id).unwrap();
+        assert!(at(c) < at(hair));
+        assert_eq!(at(hair) + 1, at(a).min(at(b)));
+        assert!(at(a).max(at(b)) < at(neck));
+        assert_eq!(doc::folder_of(&arena, hair), None);
+        assert!(drop_layer_at(&arena, picture, hair, neck, DropPlace::Below).is_none());
+        edit.revert(&mut arena).unwrap();
+        assert_eq!(before, state(&arena, picture));
+        // All menu commands and relative moves must keep the entire
+        // neighboring track together in either direction.
+        assert!(shift_layer(&arena, picture, c, LayerShift::Down).is_none());
+        assert!(shift_layer(&arena, picture, c, LayerShift::Up).is_none());
+        for by in [LayerShift::Down, LayerShift::By(-1)] {
+            let mut pass = shift_layer(&arena, picture, hair, by).unwrap();
+            pass.apply(&mut arena).unwrap();
+            assert_eq!(state(&arena, picture), after);
+            let mut up = shift_layer(&arena, picture, hair, LayerShift::Up).unwrap();
+            up.apply(&mut arena).unwrap();
+            let ids = |s: &[(EntityId, String)]| s.iter().map(|r| r.0).collect::<Vec<_>>();
+            assert_eq!(ids(&state(&arena, picture).0), ids(&before.0));
+            up.revert(&mut arena).unwrap();
+            pass.revert(&mut arena).unwrap();
+            assert_eq!(state(&arena, picture), before);
+        }
+        edit.apply(&mut arena).unwrap();
+        assert_eq!(after, state(&arena, picture));
+    }
+
+    #[test]
+    fn a_wrapper_can_collect_tracks_but_cannot_become_a_drawing_on_another_track() {
+        use crate::doc;
+        let (mut arena, picture) = small_picture();
+        new_timeline(&arena, picture, 12, 6)
+            .apply(&mut arena)
+            .unwrap();
+        let face = track_folder(&timeline(&arena, picture).unwrap().tracks[0]).unwrap();
+        let (mut add, hair, _) = add_folder(&arena, picture, None);
+        add.apply(&mut arena).unwrap();
+        let (mut create, group) = doc::new_folder(&arena, picture, None, false);
+        create.apply(&mut arena).unwrap();
+        let before = state(&arena, picture);
+        let mut enter = drop_layer_at(&arena, picture, hair, group, DropPlace::Into).unwrap();
+        enter.apply(&mut arena).unwrap();
+        assert_eq!(doc::folder_of(&arena, hair), Some(group));
+        assert!(contains_animation_folder(&arena, picture, group));
+        assert!(drop_layer_at(&arena, picture, group, face, DropPlace::Into).is_none());
+        assert!(drop_layer_at(&arena, picture, group, hair, DropPlace::Below).is_none());
+        let mut join = drop_layer_at(&arena, picture, face, hair, DropPlace::Below).unwrap();
+        join.apply(&mut arena).unwrap();
+        assert_eq!(doc::folder_of(&arena, face), Some(group));
+        assert_eq!(doc::members(&arena, picture, group), [face, hair]);
+        join.revert(&mut arena).unwrap();
+        enter.revert(&mut arena).unwrap();
+        assert_eq!(before, state(&arena, picture));
     }
 
     #[test]

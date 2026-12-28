@@ -5402,3 +5402,11 @@ The Paint dialog, `sue_cel`, `sue_color_pins` and `sue_camera2d` use
 native animation transactions. English command aliases help searches
 from other painting programs without registering duplicate actions.
 See [Local MCP](docs/local-mcp.md) for revision checks and examples.
+
+### Checking an animated drawing in the full stack
+
+The Layer palette resolves top, middle and bottom targets to DropPlace. The animation module calculates sibling positions in the bottom-first picture stack, keeps subtrees contiguous and combines order and membership into one edit. A move cannot put a track inside a drawing. Relative Auto Action drags within a folder count sibling rows. Explicit reparenting and multi-row moves need a separate check when recording. The local tools check drawing locks and every take before reparenting a track.
+
+Auto Paint Frames can render a proposed fill in a transient composite using the frame view, including held drawing IDs. The still cache holds one frame and playback limits the longest edge to 512 pixels. The compositor bounds intermediate masks, checks generated layers for edits, and rejects unsupported stacks. Changing only a paint color can reuse region spans. The tracker checks a nested pair against a separate landmark. For separately moving shapes it compares local transforms from bounded neighbor pairs, requires independent supporting contours and rejects competing predictions. Anchor marks retain priority.
+
+The MCP proof action returns sampled colors and an optional image. Its frame refers to the requested exposure, even when the same drawing first appeared earlier. Pagination limits individual report sizes. Modal control discovery uses the current egui widget layers and accessibility hierarchy to filter blocked controls.

@@ -2,6 +2,10 @@
 //! both before committing either so a failed placement leaves no edits.
 use super::*;
 
+mod guards;
+#[cfg(test)]
+mod tests;
+
 fn folder(a: &Json) -> Result<Option<EntityId>, String> {
     match a["folder"].as_str() {
         None | Some("root") => Ok(None),
@@ -49,6 +53,7 @@ impl Stack<'_> {
     /// Walking the outgoing edges also catches foreign or multiply owned
     /// children that a scan of this picture alone would miss.
     fn moving(&self, id: EntityId, depth: usize) -> Result<HashSet<EntityId>, String> {
+        let animation = anim::is_animation_folder(self.arena, id);
         let mut block = HashSet::new();
         let mut pending = vec![(id, depth)];
         while let Some((layer, depth)) = pending.pop() {
@@ -56,27 +61,33 @@ impl Stack<'_> {
                 return Err("Cyclic or excessively deep layer folders.".into());
             }
             self.editable(layer)?;
-            if !anim::setup::standalone_layer(self.arena, layer)
-                || three::world::is_world(self.arena, layer)
+            if three::world::is_world(self.arena, layer)
                 || three::world::owner(self.arena, layer).is_some()
             {
-                return Err("Move cels and World Space members with their dedicated tools.".into());
+                return Err("Move World Space members with sue_world.".into());
+            }
+            if animation {
+                if camera::is_camera(self.arena, layer)
+                    || (layer != id && anim::is_animation_folder(self.arena, layer))
+                {
+                    return Err(
+                        "An animation folder cannot contain another animation or camera track."
+                            .into(),
+                    );
+                }
+                if let Some(mask) = doc::mask_of(self.arena, layer)
+                    && self.locked(&[mask])?
+                {
+                    return Err("A mask in the animation folder is locked.".into());
+                }
+            } else if !anim::setup::standalone_layer(self.arena, layer) {
+                return Err(
+                    "Move a whole animation folder. Use sue_cel to change individual assignments."
+                        .into(),
+                );
             }
             let children = self.arena.relations().targets(layer, doc::MEMBER);
             pending.extend(children.into_iter().map(|child| (child, depth + 1)));
-        }
-        // A timeline can also expose a drawing without a folder.
-        if anim::timeline(self.arena, self.picture).is_some_and(|sequence| {
-            sequence
-                .tracks
-                .iter()
-                .filter(|t| anim::setup::is_cel_track(t))
-                .any(|t| {
-                    t.clips().iter().any(|clip| block.contains(&clip.source))
-                        || anim::track_folder(t).is_some_and(|folder| block.contains(&folder))
-                })
-        }) {
-            return Err("The selection contains an animation track or exposed drawing.".into());
         }
         Ok(block)
     }
@@ -102,6 +113,7 @@ impl Stack<'_> {
         {
             return Err("A layer cannot move into or above itself or its descendants.".into());
         }
+        self.check_takes(id, parent, &moving)?;
 
         let (block, rest): (Vec<_>, Vec<_>) = self
             .rows
@@ -119,6 +131,7 @@ impl Stack<'_> {
             _ => Some(rest.len()),
         }
         .ok_or("The destination is outside this picture.")?;
+        self.check_clipping(id, parent, &block, &rest, at)?;
         let mut edit = doc::Edit::new(sue_lang::tr!("paint", "move-layer"));
         if !self.rows[at..at + block.len()]
             .iter()

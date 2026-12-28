@@ -4,7 +4,7 @@ use egui::{Event, Modifiers, PointerButton, Pos2, RawInput, Rect, vec2};
 use sue_core::ReversibleTransaction;
 use sue_wm::ui::Density;
 
-fn scene(frame: u32) -> (Arena, Review) {
+pub(super) fn scene(frame: u32) -> (Arena, Review) {
     let mut arena = Arena::new();
     let (mut setup, page) = doc::create(&doc::NewPicture {
         width: 100,

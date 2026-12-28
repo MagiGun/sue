@@ -9,7 +9,9 @@ use super::rows::{checker, pixel, rows};
 use super::{FrameView, RenderOptions};
 
 mod reduce;
+mod underlay;
 pub use reduce::reduced_view;
+pub use underlay::{preview_auto_paint, preview_auto_paint_at};
 
 /// The picture's and its layers' revisions, in stacking order: when this
 /// changes, the picture looks different.
@@ -113,6 +115,24 @@ fn frame_sample(
     output: Option<[i64; 4]>,
 ) -> Option<(Vec<u8>, [u32; 2])> {
     let canvas = picture::size(arena.get_by_id(picture).ok()?)?;
+    let options = RenderOptions {
+        paper: true,
+        drafts: view.is_none(),
+    };
+    let layers = match view {
+        Some(view) => gather_view(arena, picture, options, Some(view)),
+        None => gather(arena, picture, options),
+    };
+    sample_layers(canvas, max, &layers, output, view.is_some())
+}
+
+fn sample_layers(
+    canvas: [u32; 2],
+    max: [u32; 2],
+    layers: &[Layer<'_>],
+    output: Option<[i64; 4]>,
+    white: bool,
+) -> Option<(Vec<u8>, [u32; 2])> {
     let [left, top, width, height] =
         output.unwrap_or([0, 0, i64::from(canvas[0]), i64::from(canvas[1])]);
     let size = [u32::try_from(width).ok()?, u32::try_from(height).ok()?];
@@ -126,14 +146,6 @@ fn frame_sample(
         ((size[0] as f32 * scale).round() as u32).max(1),
         ((size[1] as f32 * scale).round() as u32).max(1),
     ];
-    let options = RenderOptions {
-        paper: true,
-        drafts: view.is_none(),
-    };
-    let layers = match view {
-        Some(view) => gather_view(arena, picture, options, Some(view)),
-        None => gather(arena, picture, options),
-    };
     let mut pixels = vec![0_u8; out[0] as usize * out[1] as usize * 4];
     rows(
         &mut pixels,
@@ -150,8 +162,8 @@ fn frame_sample(
                     *slot = [255; 4];
                     continue;
                 }
-                let color = pixel(&layers, x as u32, y as u32);
-                let under = if view.is_some() { 1.0 } else { checker(tx, ty) };
+                let color = pixel(layers, x as u32, y as u32);
+                let under = if white { 1.0 } else { checker(tx, ty) };
                 for (channel, value) in slot.iter_mut().zip(color) {
                     let shown = value * color[3] + under * (1.0 - color[3]);
                     *channel = (shown.clamp(0.0, 1.0) * 255.0).round() as u8;

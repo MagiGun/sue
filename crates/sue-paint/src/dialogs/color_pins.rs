@@ -4,6 +4,7 @@
 mod clear;
 mod controls;
 mod preview;
+mod proof;
 mod sweep;
 #[cfg(test)]
 mod tests;
@@ -43,6 +44,8 @@ pub(crate) struct Review {
     swatch: Option<EntityId>,
     tool: Tool,
     original: bool,
+    proof: Option<proof::Proof>,
+    opening: u32,
     marks_only: bool,
     clearing: Option<clear::Clear>,
     clear_notice: Option<String>,
@@ -135,6 +138,8 @@ impl Review {
             swatch: None,
             tool: Tool::Add,
             original: false,
+            proof: None,
+            opening: frame,
             marks_only: false,
             clearing: None,
             clear_notice: None,
@@ -296,8 +301,16 @@ impl Review {
             ui.ctx().request_repaint();
         }
         let narrow = ui.available_width() < 580.;
+        if self.proof.is_some() {
+            self.proof(ui, theme, arena);
+            return Outcome::Open;
+        }
         self.navigation(ui, theme, arena);
         self.color_tools(ui, theme, arena);
+        if self.proof.is_some() {
+            ui.ctx().request_repaint();
+            return Outcome::Open;
+        }
         let screen = ui.ctx().content_rect();
         let room = ui.available_height();
         let reserve = if narrow { 238. } else { 142. };

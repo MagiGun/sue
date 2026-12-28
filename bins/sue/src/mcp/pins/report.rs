@@ -220,13 +220,60 @@ fn problem(why: Problem) -> &'static str {
     }
 }
 
-fn target(arena: &Arena, saved: &pins::Pins, ink: EntityId, hit: &Hit) -> Json {
+// Keep one paginated report, never its raster or mask spans. The upper
+// bound is MAX_DRAWINGS * MAX_PINS small numeric results, independent of
+// picture dimensions. A commit always recomputes the actual masks.
+pub(in super::super) struct Pages {
+    page: EntityId,
+    layer: EntityId,
+    revision: u64,
+    frames: RangeInclusive<u32>,
+    reverse: bool,
+    saved: pins::Pins,
+    added: Vec<u32>,
+    drawings: Vec<Row>,
+    regions: usize,
+    skipped: usize,
+}
+
+struct Row {
+    frame: u32,
+    name: String,
+    ink: EntityId,
+    repeated: bool,
+    uncertain: bool,
+    hits: Vec<Sample>,
+}
+
+struct Sample {
+    id: u32,
+    x: f32,
+    y: f32,
+    problem: Option<Problem>,
+    score: f32,
+    area: u64,
+}
+
+impl From<&Hit> for Sample {
+    fn from(hit: &Hit) -> Self {
+        Self {
+            id: hit.id,
+            x: hit.x,
+            y: hit.y,
+            problem: hit.problem,
+            score: hit.score,
+            area: hit
+                .spans
+                .iter()
+                .map(|&[_, left, right]| u64::from(right - left))
+                .sum(),
+        }
+    }
+}
+
+fn target(arena: &Arena, saved: &pins::Pins, ink: EntityId, hit: &Sample) -> Json {
     let pin = saved.get(hit.id);
-    let area: u64 = hit
-        .spans
-        .iter()
-        .map(|&[_, left, right]| u64::from(right - left))
-        .sum();
+    let area = hit.area;
     json!({
         "id":hit.id,"x":hit.x,"y":hit.y,"score":hit.score,
         "problem":hit.problem.map(problem),"area":area,
@@ -236,73 +283,125 @@ fn target(arena: &Arena, saved: &pins::Pins, ink: EntityId, hit: &Hit) -> Json {
     })
 }
 
-pub(super) fn review(
-    arena: &Arena,
-    review: &pins::Review,
-    a: &Json,
-    frames: RangeInclusive<u32>,
-    added: &[u32],
-    [offset, issue_offset]: [usize; 2],
-) -> Json {
-    let saved = review.pins();
-    let drawings = review.drawings();
-    // Always surface the first unresolved hits, even when they occur far
-    // beyond the current page of drawings. Avoid emitting every good match.
-    let mut started = HashSet::new();
-    let mut issue_count = 0;
-    let mut issues = Vec::new();
-    let mut excluded = 0;
-    for d in drawings {
-        for hit in &d.hits {
-            started.insert(hit.id);
-            if let Some(why) = hit.problem {
-                if issue_count >= issue_offset && issues.len() < PAGE {
-                    issues.push(json!({
-                        "frame":d.frame,"ink":d.ink.to_string(),"id":hit.id,
-                        "problem":problem(why),"x":hit.x,"y":hit.y,"score":hit.score
-                    }));
-                }
-                issue_count += 1;
-            } else if hit.spans.is_empty() {
-                excluded += 1;
-            }
+impl Pages {
+    pub(super) fn build(
+        folder: &Folder<'_>,
+        review: &pins::Review,
+        frames: RangeInclusive<u32>,
+        reverse: bool,
+        added: Vec<u32>,
+    ) -> Self {
+        let drawings = review
+            .drawings()
+            .iter()
+            .map(|d| Row {
+                name: name(&d.name),
+                frame: d.frame,
+                ink: d.ink,
+                repeated: d.repeated,
+                uncertain: d.uncertain(),
+                hits: d.hits.iter().map(Sample::from).collect(),
+            })
+            .collect();
+        Self {
+            page: folder.page,
+            layer: folder.layer,
+            revision: folder.arena.revision(),
+            frames,
+            reverse,
+            saved: review.pins().clone(),
+            added,
+            drawings,
+            regions: review.regions(),
+            skipped: review.skipped(),
         }
     }
-    let unseeded = saved
-        .pins
-        .iter()
-        .map(|p| p.id)
-        .filter(|id| !started.contains(id))
-        .collect::<Vec<_>>();
-    let page_size = PAGE.min(128 / saved.pins.len().max(1));
-    let rows = drawings
-        .iter()
-        .skip(offset)
-        .take(page_size)
-        .map(|d| {
-            let targets = d
-                .hits
-                .iter()
-                .map(|hit| target(arena, saved, d.ink, hit))
-                .collect::<Vec<_>>();
-            json!({
-                "frame":d.frame,"ink":d.ink.to_string(),"name":name(&d.name),
-                "repeated":d.repeated,"uncertain":d.uncertain(),"targets":targets
+
+    pub(super) fn matches(
+        &self,
+        folder: &Folder<'_>,
+        frames: &RangeInclusive<u32>,
+        reverse: bool,
+        saved: &pins::Pins,
+        added: &[u32],
+    ) -> bool {
+        self.page == folder.page
+            && self.layer == folder.layer
+            && self.revision == folder.arena.revision()
+            && &self.frames == frames
+            && self.reverse == reverse
+            && self.added == added
+            && &self.saved == saved
+    }
+
+    pub(super) fn reply(
+        &self,
+        arena: &Arena,
+        a: &Json,
+        [offset, issue_offset]: [usize; 2],
+    ) -> Json {
+        let saved = &self.saved;
+        let drawings = &self.drawings;
+        let frames = &self.frames;
+        let added = &self.added;
+        // Always surface the first unresolved hits, even when they occur far
+        // beyond the current page of drawings. Avoid emitting every good match.
+        let mut started = HashSet::new();
+        let mut issue_count = 0;
+        let mut issues = Vec::new();
+        let mut excluded = 0;
+        for d in drawings {
+            for hit in &d.hits {
+                started.insert(hit.id);
+                if let Some(why) = hit.problem {
+                    if issue_count >= issue_offset && issues.len() < PAGE {
+                        issues.push(json!({
+                            "frame":d.frame,"ink":d.ink.to_string(),"id":hit.id,
+                            "problem":problem(why),"x":hit.x,"y":hit.y,"score":hit.score
+                        }));
+                    }
+                    issue_count += 1;
+                } else if hit.area == 0 {
+                    excluded += 1;
+                }
+            }
+        }
+        let unseeded = saved
+            .pins
+            .iter()
+            .map(|p| p.id)
+            .filter(|id| !started.contains(id))
+            .collect::<Vec<_>>();
+        let page_size = PAGE.min(128 / saved.pins.len().max(1));
+        let rows = drawings
+            .iter()
+            .skip(offset)
+            .take(page_size)
+            .map(|d| {
+                let targets = d
+                    .hits
+                    .iter()
+                    .map(|hit| target(arena, saved, d.ink, hit))
+                    .collect::<Vec<_>>();
+                json!({
+                    "frame":d.frame,"ink":d.ink.to_string(),"name":d.name,
+                    "repeated":d.repeated,"uncertain":d.uncertain,"targets":targets
+                })
             })
+            .collect::<Vec<_>>();
+        json!({
+            "action":a["action"],"layer":a["layer"],"start_frame":frames.start(),"end_frame":frames.end(),
+            "tracked":true,"limits":limits(),
+            "reverse":a["reverse"].as_bool().unwrap_or(false),"gap":saved.gap,
+            "pins":instructions(arena,saved),"added_ids":added,
+            "summary":{
+                "drawings":drawings.len(),"skipped":self.skipped,"regions":self.regions,
+                "repeated":drawings.iter().filter(|d|d.repeated).count(),
+                "uncertain_drawings":drawings.iter().filter(|d|d.uncertain).count(),
+                "issues":issue_count,"excluded":excluded,"unseeded_ids":unseeded
+            },
+            "issues":issues,"next_issue_offset":next(issue_offset,PAGE,issue_count),
+            "drawings":rows,"next_offset":next(offset,page_size,drawings.len())
         })
-        .collect::<Vec<_>>();
-    json!({
-        "action":a["action"],"layer":a["layer"],"start_frame":frames.start(),"end_frame":frames.end(),
-        "tracked":true,"limits":limits(),
-        "reverse":a["reverse"].as_bool().unwrap_or(false),"gap":saved.gap,
-        "pins":instructions(arena,saved),"added_ids":added,
-        "summary":{
-            "drawings":drawings.len(),"skipped":review.skipped(),"regions":review.regions(),
-            "repeated":drawings.iter().filter(|d|d.repeated).count(),
-            "uncertain_drawings":drawings.iter().filter(|d|d.uncertain()).count(),
-            "issues":issue_count,"excluded":excluded,"unseeded_ids":unseeded
-        },
-        "issues":issues,"next_issue_offset":next(issue_offset,PAGE,issue_count),
-        "drawings":rows,"next_offset":next(offset,page_size,drawings.len())
-    })
+    }
 }

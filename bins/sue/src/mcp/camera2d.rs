@@ -18,7 +18,7 @@ pub(super) fn tool_spec() -> Tool {
             "List or inspect Paint's 2D camera folders at a zero-based frame without seeking. ",
             "output_quad maps the cropped frame to drawing pixels, clockwise from top left, including enclosing motion. ",
             "new_camera creates an empty root folder. Only the first camera may set the shared output width and height. ",
-            "Use the returned camera UUID as folder in sue_layer move for standalone art. Cels and World Space members are protected. ",
+            "Use the returned camera UUID as folder in sue_layer move for standalone art or a complete unlocked animation folder. Individual cels and World Space members are protected. ",
             "With a timeline, key_camera records center, scale and rotation, sampling omitted values. ",
             "remove_camera_key deletes all camera channels keyed at that exact frame, including pivot and opacity."
         ),

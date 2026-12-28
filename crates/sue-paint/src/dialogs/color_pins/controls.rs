@@ -3,7 +3,7 @@ use super::*;
 use sue_picture::doc::swatches;
 use sue_wm::ui as wm;
 
-fn number(
+pub(super) fn number(
     ui: &mut Ui,
     theme: &Theme,
     key: &str,
@@ -198,6 +198,19 @@ impl Review {
                 .clicked()
             {
                 self.original = !self.original;
+            }
+            if wm::button("color-proof", &tr!("color-pins-all-layers"))
+                .enabled(
+                    self.run.ready()
+                        && self.error.is_none()
+                        && self.rejected_limit.is_none()
+                        && !self.marks_only
+                        && !self.view.sweep.active(),
+                )
+                .show(ui, theme)
+                .clicked()
+            {
+                self.enter_proof(arena);
             }
         });
     }

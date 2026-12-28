@@ -352,8 +352,8 @@ impl SuePaint {
         let registry = crate::commands::registry();
         let groups: &[&[&str]] = &[
             &[
-                "layer.move_by.1",
-                "layer.move_by.-1",
+                "layer.order.up",
+                "layer.order.down",
                 "layer.properties",
                 "layer.toggle.lock",
                 "layer.toggle.lock_alpha",
@@ -419,8 +419,8 @@ impl SuePaint {
                             let icon = Icon::from_name(entry.icon).unwrap_or(Icon::Layers);
                             let state = self.state(key, &facts);
                             let (name, icon) = match key {
-                                "layer.move_by.1" => (tr!("phone-move-up"), Icon::ArrowUp),
-                                "layer.move_by.-1" => (tr!("phone-move-down"), Icon::ArrowDown),
+                                "layer.order.up" => (tr!("phone-move-up"), Icon::ArrowUp),
+                                "layer.order.down" => (tr!("phone-move-down"), Icon::ArrowDown),
                                 _ => (registry.label(key).unwrap_or_default(), icon),
                             };
                             (name, icon, state.enabled, state.checked == Some(true))

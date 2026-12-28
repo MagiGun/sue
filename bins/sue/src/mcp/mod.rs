@@ -166,6 +166,7 @@ struct Session {
     controls: Vec<ui::Control>,
     generation: u64,
     catalog: Vec<Json>,
+    auto_paint_pages: Option<pins::Pages>,
 }
 
 struct Graphics {
@@ -229,6 +230,7 @@ impl Session {
             controls: vec![],
             generation: 0,
             catalog: vec![],
+            auto_paint_pages: None,
         };
         session.ctx.enable_accesskit();
         session.frames(5);
@@ -365,6 +367,7 @@ impl Session {
         let previous_error = self.runtime.shell.last_error().0;
         let output = (cmd.run)(self, &clean);
         if before != self.runtime.revision() {
+            self.auto_paint_pages = None;
             self.controls.clear();
             self.generation += 1;
         }
@@ -391,7 +394,9 @@ impl Session {
         let mut results = Vec::new();
         for (index, step) in steps.iter().enumerate() {
             let name = step["tool"].as_str().unwrap_or_default();
-            if matches!(name, "sue_batch" | "sue_preview") {
+            if matches!(name, "sue_batch" | "sue_preview")
+                || (name == "sue_color_pins" && step["arguments"]["image"] == true)
+            {
                 return Err(format!(
                     "Step {index} cannot run inside a batch. {index} completed."
                 ));

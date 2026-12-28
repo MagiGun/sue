@@ -2,12 +2,16 @@
 //! arrangement of nearby regions. All distances are in drawing pixels.
 
 mod anchors;
+mod group;
+mod motion;
 pub(super) mod paired;
 
 use std::f32::consts::PI;
 
 use super::regions::{Frame, Region};
 use super::{Point, Problem};
+
+const NEARBY: usize = 5;
 
 pub(super) struct Match {
     pub label: usize,
@@ -44,7 +48,7 @@ impl History {
             .collect();
         let distance = |r: &Region| (r.center - region.center).length();
         neighbors.sort_by(|a, b| distance(a).total_cmp(&distance(b)));
-        neighbors.truncate(5);
+        neighbors.truncate(NEARBY);
         Self {
             region,
             velocity,
@@ -214,6 +218,12 @@ impl History {
                 score: 1.0,
             });
         }
+        if let Some(result) = self.nested_match(frame, point) {
+            return result;
+        }
+        if let Some(result) = self.local_match(frame, point) {
+            return result;
+        }
         if let Some(result) = self.landmark_match(frame, point) {
             return result;
         }
@@ -235,6 +245,19 @@ impl History {
                 .length()
                 .min(movement.length() + (0.28 * flight.length()).min(0.55 * size))
                 / size;
+            // A whole group may have left the frame. Without evidence of
+            // shared movement, a distant duplicate is a poor substitute.
+            if self.neighbors.len() >= 4
+                && distance > 6.15
+                && self
+                    .neighbors
+                    .iter()
+                    .filter(|n| (old.center - n.center).length() < size * 5.)
+                    .count()
+                    >= 2
+            {
+                continue;
+            }
             let shape = 0.18 * growth.ln().abs() + 0.19 * aspect + 0.72 * fill;
             let motion = 0.40 * distance / (1.25 + distance);
             candidates.push((shape + motion, label, shape, motion, distance, aspect));

@@ -88,6 +88,7 @@ pub(crate) struct EyeSweep {
 #[cfg(test)]
 #[path = "layer/tests/blend.rs"]
 mod blend_tests;
+mod drop_target;
 mod toolbar;
 mod touch;
 
@@ -147,8 +148,8 @@ struct RowEvents {
     reopen: Option<(EntityId, crate::filters::Filter, String)>,
     dragging: Option<EntityId>,
     dropped: Option<EntityId>,
-    /// The row a dragged layer is over, and where in it.
-    onto: Option<(EntityId, DropPlace)>,
+    /// One destination shared by the row marker, drag label and release.
+    target: Option<drop_target::Target>,
     /// An eye was pressed: the layer shows or hides, and a sweep begins.
     sweep_from: Option<(EntityId, bool)>,
     /// The eyes the pointer is held over while a sweep goes on.
@@ -667,7 +668,7 @@ impl SuePaint {
         } else {
             self.layer_rows(ui, list, "one", &stack, cx, theme, &mut events);
         }
-        self.drag_feedback(ui, &stack, theme);
+        self.drag_feedback(ui, &stack, events.target, theme);
         self.row_events(events, &stack, cx);
     }
 
@@ -947,6 +948,17 @@ impl SuePaint {
                         input.pointer.primary_down(),
                     )
                 });
+                // Each half of a gap belongs to its nearer row. One
+                // pointer and one marker per pane, even at a shared edge.
+                let between = ui.spacing().item_spacing.y / 2.;
+                let dragging = self.layer_drag.and_then(|dragged| {
+                    let at = ui.input(|input| input.pointer.interact_pos())?;
+                    (area.contains(at)
+                        && ui.clip_rect().contains(at)
+                        && ui.ctx().layer_id_at(at) == Some(ui.layer_id()))
+                    .then_some((dragged, at))
+                });
+                let mut mark: Option<drop_target::Mark> = None;
                 let mut shown = 0_usize;
                 for info in stack.iter().rev() {
                     let arena = &cx.world.arena;
@@ -986,6 +998,11 @@ impl SuePaint {
                     if response.drag_stopped() {
                         events.dropped = Some(info.id);
                     }
+                    // A search can show matching children at the same
+                    // indent as their folder. Keep using their parents.
+                    if let Some(mark) = &mut mark {
+                        mark.include(full, &around);
+                    }
                     // A row out of sight draws nothing and takes no
                     // pointer: a long list costs what shows of it. The
                     // dragged row and the one being renamed go on.
@@ -996,37 +1013,19 @@ impl SuePaint {
                         continue;
                     }
                     let is_folder = doc::is_folder(arena, info.id);
-                    // Half the gap between two rows: a pointer in the gap
-                    // is on the nearer row, and the mark of a drop
-                    // between two rows is one line in the middle of it.
-                    let between = ui.spacing().item_spacing.y / 2.0;
-                    // Where a dragged layer would go, by where in the row
-                    // the pointer is: above a layer from its upper half
-                    // and below it from its lower half; above a folder
-                    // from its top edge and into it from the rest. Only
-                    // rows in the list's own part of the screen take it.
-                    let drop_here = self
-                        .layer_drag
-                        .filter(|dragged| *dragged != info.id)
-                        .and(ui.ctx().pointer_hover_pos())
-                        .filter(|pos| {
-                            full.expand2(egui::Vec2::DOWN * between).contains(*pos)
-                                && area.contains(*pos)
-                        })
-                        .map(|pos| {
-                            if is_folder && pos.y < full.top() + full.height() * 0.25 {
-                                DropPlace::Above
-                            } else if is_folder {
-                                DropPlace::Into
-                            } else if pos.y < full.center().y || info.kind == LayerKind::Paper {
-                                // Nothing goes under the paper.
-                                DropPlace::Above
-                            } else {
-                                DropPlace::Below
-                            }
-                        });
-                    if let Some(place) = drop_here {
-                        events.onto = Some((info.id, place));
+                    if let Some((dragged, at)) = dragging
+                        && events.target.is_none()
+                        && dragged != info.id
+                        && full.expand2(egui::Vec2::DOWN * between).contains(at)
+                    {
+                        let row = drop_target::Row {
+                            info,
+                            parents: &around,
+                            rect: full,
+                        };
+                        let target = row.target(self, arena, stack, dragged, at.y);
+                        events.target = Some(target);
+                        mark = drop_target::Mark::new(target, full, depth);
                     }
                     let chosen = Some(info.id) == self.layer();
                     let also = self.doc().is_some_and(|doc| doc.picked.contains(&info.id));
@@ -1048,38 +1047,6 @@ impl SuePaint {
                     let muted =
                         fill.map_or_else(|| theme.text_muted(), |fill| theme.text_muted_on(fill));
                     painter.hline(full.x_range(), full.bottom(), theme.hairline());
-                    // Where a dragged layer would go: into a folder (the
-                    // whole row), or right above or below a layer (a line
-                    // on that edge).
-                    match drop_here {
-                        Some(DropPlace::Into) => {
-                            painter.rect_stroke(
-                                full,
-                                theme.radius(Radius::Xs),
-                                theme.selected_stroke(),
-                                StrokeKind::Inside,
-                            );
-                        }
-                        // Kept inside the list: over the first row and
-                        // under the last one the line would be cut off.
-                        Some(DropPlace::Above) => {
-                            let view = ui.clip_rect();
-                            painter.hline(
-                                full.x_range(),
-                                (full.top() - between).max(view.top() + 1.0),
-                                theme.selected_stroke(),
-                            );
-                        }
-                        Some(DropPlace::Below) => {
-                            let view = ui.clip_rect();
-                            painter.hline(
-                                full.x_range(),
-                                (full.bottom() + between).min(view.bottom() - 1.0),
-                                theme.selected_stroke(),
-                            );
-                        }
-                        None => {}
-                    }
                     // The row is a control of its own: Tab reaches it,
                     // Space or Enter picks it, and it is read by its name.
                     response.widget_info(|| {
@@ -1657,6 +1624,9 @@ impl SuePaint {
                         }
                     });
                 }
+                if let Some(mark) = mark {
+                    mark.paint(ui, between, &metrics, theme);
+                }
                 // A search that finds nothing says so, instead of an
                 // empty list that looks like a picture with no layers.
                 if shown == 0 && search.is_some() {
@@ -1753,11 +1723,19 @@ impl SuePaint {
         items
     }
 
-    /// While a layer is dragged: a see-through copy of its name follows
-    /// the pointer, and over a button that takes no drop a no-entry sign
-    /// shows (both in Sue's own look).
-    fn drag_feedback(&self, ui: &Ui, stack: &[doc::LayerInfo], theme: &Theme) {
-        let (Some(dragged), Some(at)) = (self.layer_drag, ui.ctx().pointer_hover_pos()) else {
+    /// The dragged name follows the pointer. Over a row it also names
+    /// the proposed placement, or shows that the move is unavailable.
+    fn drag_feedback(
+        &self,
+        ui: &Ui,
+        stack: &[doc::LayerInfo],
+        target: Option<drop_target::Target>,
+        theme: &Theme,
+    ) {
+        let Some(dragged) = self.layer_drag else {
+            return;
+        };
+        let Some(at) = ui.input(|input| input.pointer.interact_pos()) else {
             return;
         };
         let Some(info) = stack.iter().find(|info| info.id == dragged) else {
@@ -1778,23 +1756,44 @@ impl SuePaint {
             .buttons
             .iter()
             .any(|(rect, _)| rect.contains(at));
-        let font = theme.text_font(TextRole::Body);
-        let galley = painter.layout_no_wrap(info.name.clone(), font, theme.text);
-        let ghost = Rect::from_min_size(
-            at + egui::Vec2::splat(metrics.wide),
-            galley.size() + egui::Vec2::splat(metrics.wide),
-        );
+        let screen = ui.ctx().content_rect().shrink(metrics.pad);
+        let line = |text, role| {
+            let mut job =
+                egui::text::LayoutJob::simple_singleline(text, theme.text_font(role), theme.text);
+            let width = (screen.width() - metrics.wide).clamp(1., metrics.row * 7.);
+            job.wrap = egui::text::TextWrapping::truncate_at_width(width);
+            painter.layout_job(job)
+        };
+        let galley = line(info.name.clone(), TextRole::Body);
+        let caption = target
+            .and_then(|target| target.caption(stack))
+            .map(|text| line(text, TextRole::Caption));
+        let mut size = galley.size();
+        if let Some(label) = &caption {
+            size.x = size.x.max(label.size().x);
+            size.y += label.size().y + metrics.gap;
+        }
+        size += egui::Vec2::splat(metrics.wide);
+        let ghost = drop_target::label_rect(screen, at, size, metrics.wide, target);
         painter.rect_filled(
             ghost,
             theme.radius(Radius::Sm),
-            theme.surface(3).linear_multiply(GHOST),
+            if target.is_some() {
+                theme.surface(3)
+            } else {
+                theme.surface(3).linear_multiply(GHOST)
+            },
         );
-        painter.galley(
-            ghost.min + egui::Vec2::splat(metrics.pad),
-            galley,
-            theme.text,
-        );
-        if over_button && !takes {
+        let origin = ghost.min + egui::Vec2::splat(metrics.pad);
+        if let Some(label) = caption {
+            painter.galley(
+                origin + egui::Vec2::DOWN * (galley.size().y + metrics.gap),
+                label,
+                theme.text,
+            );
+        }
+        painter.galley(origin, galley, theme.text);
+        if (over_button && !takes) || target == Some(drop_target::Target::Blocked) {
             let sign = Rect::from_center_size(at, egui::Vec2::splat(metrics.icon));
             sue_wm::icons::paint(&painter, sign, WmIcon::Cancel, theme.danger());
         }
@@ -1924,18 +1923,24 @@ impl SuePaint {
         {
             let recorded = cx.history.len();
             let unkeyed = self.unkeyed_cels(&cx.world.arena);
-            let from = self.picture().and_then(|picture| {
-                doc::layers(&cx.world.arena, picture)
-                    .iter()
-                    .position(|info| info.id == dragged)
-            });
+            let from = self
+                .picture()
+                .filter(|_| self.auto.recording.is_some())
+                .and_then(|picture| {
+                    crate::anim::sibling_position(&cx.world.arena, picture, dragged)
+                });
             // Let go over a frame of the timeline: the layer is placed
             // there; anywhere else it moves in the stack.
             let placed = events
                 .pointer
                 .is_some_and(|at| self.place_dropped(dragged, at, cx));
             if !placed {
-                self.drop_layer(dragged, events.onto, events.pointer, cx);
+                self.drop_layer(
+                    dragged,
+                    events.target.and_then(drop_target::Target::placement),
+                    events.pointer,
+                    cx,
+                );
             }
             // An Auto Action being recorded keeps where the layer went.
             if let Some(from) = from

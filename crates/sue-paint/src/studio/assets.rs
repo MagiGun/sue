@@ -448,30 +448,13 @@ impl SuePaint {
         self.extras.material.tags = None;
     }
 
-    /// Moves the current layer up (`by` above 0) or down so many places
-    /// in the stack: a layer drag the Auto Action recorded, played.
-    pub(crate) fn move_layer_by(&mut self, cx: &mut AppletContext<'_>, by: i64) {
-        let (Some(picture), Some(layer)) = (self.picture(), self.layer()) else {
-            return;
-        };
-        let stack = doc::layers(&cx.world.arena, picture);
-        let Some(at) = stack.iter().position(|info| info.id == layer) else {
-            return;
-        };
-        let last = stack.len().saturating_sub(1) as i64;
-        let to = (at as i64 + by).clamp(0, last) as usize;
-        if to != at {
-            self.move_layer_to(cx, to);
-        }
-    }
-
-    /// Keeps a drag of `layer` in the Layer palette in the Auto Action
-    /// being recorded: how many places it moved, from `from` in the stack.
+    /// Record a drag among siblings. An absolute row count through
+    /// expanded folders would move too far on a different set of cels.
     pub(crate) fn record_layer_move(
         &mut self,
         arena: &sue_core::Arena,
         layer: EntityId,
-        from: usize,
+        from: (Option<EntityId>, usize),
     ) {
         if self.auto.recording.is_none() {
             return;
@@ -479,13 +462,13 @@ impl SuePaint {
         let Some(picture) = self.picture() else {
             return;
         };
-        let Some(to) = doc::layers(arena, picture)
-            .iter()
-            .position(|info| info.id == layer)
-        else {
+        let Some((group, to)) = crate::anim::sibling_position(arena, picture, layer) else {
             return;
         };
-        let by = to as i64 - from as i64;
+        if group != from.0 {
+            return;
+        }
+        let by = to as i64 - from.1 as i64;
         if by != 0 {
             self.record_auto(&format!("{}{by}", crate::commands::MOVE_BY_PREFIX));
         }

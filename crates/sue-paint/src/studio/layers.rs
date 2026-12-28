@@ -113,114 +113,13 @@ impl SuePaint {
         }
     }
 
-    /// Moves the current layer to `index` (0 is the bottom).
-    /// Moves the current layer up or down as Clip Studio Paint's layer
-    /// palette does with folders: a folder moves with everything in it, a
-    /// layer leaves its folder past the folder's top or bottom and joins a
-    /// folder it moves into. Returns `false` when a plain move does.
-    pub(crate) fn move_in_folders(&mut self, cx: &mut AppletContext<'_>, up: bool) -> bool {
-        let (Some(picture), Some(layer)) = (self.picture(), self.layer()) else {
-            return false;
-        };
-        let arena = &cx.world.arena;
-        let stack: Vec<EntityId> = doc::layers(arena, picture)
-            .into_iter()
-            .map(|info| info.id)
-            .collect();
-        let Some(at) = stack.iter().position(|id| *id == layer) else {
-            return false;
-        };
-        if doc::is_folder(arena, layer) {
-            // The folder and its layers move as one block, past one layer.
-            let members = doc::members(arena, picture, layer);
-            let low = stack
-                .iter()
-                .position(|id| members.contains(id))
-                .map_or(at, |first| first.min(at));
-            let neighbor = if up {
-                stack.get(at + 1)
-            } else {
-                low.checked_sub(1).and_then(|below| stack.get(below))
-            };
-            let Some(&neighbor) = neighbor else {
-                return true;
-            };
-            let to = if up { low } else { at };
-            if let Some(edit) = doc::reorder(arena, picture, neighbor, to) {
-                Self::apply(cx, edit);
-            }
-            return true;
-        }
-        let folder = doc::folder_of(arena, layer);
-        if up {
-            let Some(&above) = stack.get(at + 1) else {
-                return false;
-            };
-            if Some(above) == folder {
-                // Out past the top of its folder.
-                let edit = doc::reorder(arena, picture, layer, at + 1);
-                let out = crate::anim::set_folder(arena, layer, doc::folder_of(arena, above));
-                for edit in [edit, out].into_iter().flatten() {
-                    Self::apply(cx, edit);
-                }
-                return true;
-            }
-            let joins = if doc::is_folder(arena, above) && doc::folder_of(arena, above) == folder {
-                // Right under an empty folder.
-                doc::members(arena, picture, above)
-                    .is_empty()
-                    .then_some(above)
-            } else {
-                doc::folder_of(arena, above).filter(|outer| {
-                    Some(*outer) != folder && !doc::folders_around(arena, *outer).contains(&layer)
-                })
-            };
-            if let Some(into) = joins
-                && let Some(edit) = crate::anim::set_folder(arena, layer, Some(into))
-            {
-                // Into the folder from below, staying put.
-                Self::apply(cx, edit);
-                return true;
-            }
-            false
-        } else {
-            let below = at
-                .checked_sub(1)
-                .and_then(|index| stack.get(index))
-                .copied();
-            if let Some(folder) = folder
-                && below.is_none_or(|below| !doc::folders_around(arena, below).contains(&folder))
-            {
-                // Out past the bottom of its folder, staying put.
-                if let Some(edit) =
-                    crate::anim::set_folder(arena, layer, doc::folder_of(arena, folder))
-                {
-                    Self::apply(cx, edit);
-                }
-                return true;
-            }
-            if let Some(below) = below
-                && doc::is_folder(arena, below)
-                && doc::folder_of(arena, below) == folder
-            {
-                // Down into the folder under it, as its top layer.
-                let edit = doc::reorder(arena, picture, layer, at - 1);
-                let into = crate::anim::set_folder(arena, layer, Some(below));
-                for edit in [edit, into].into_iter().flatten() {
-                    Self::apply(cx, edit);
-                }
-                return true;
-            }
-            false
-        }
-    }
-
-    pub(crate) fn move_layer_to(&mut self, cx: &mut AppletContext<'_>, index: usize) {
+    /// All layer ordering commands share folder placement with explicit drops.
+    pub(crate) fn shift_layer(&mut self, cx: &mut AppletContext<'_>, by: crate::anim::LayerShift) {
         let (Some(picture), Some(layer)) = (self.picture(), self.layer()) else {
             return;
         };
-        if let Some(relate) = doc::reorder(&cx.world.arena, picture, layer, index) {
-            Self::apply(cx, relate);
+        if let Some(edit) = crate::anim::shift_layer(&cx.world.arena, picture, layer, by) {
+            Self::apply(cx, edit);
         }
     }
 

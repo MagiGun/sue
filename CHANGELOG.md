@@ -13,6 +13,10 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Added All Layers playback to Auto Paint Frames. Check a fill through holds, blanks and reused drawings before painting. Improved tracking when one eye disappears or several groups move separately.
+- Move an animation folder in one step using the Layer palette, ordering commands or phone buttons. The preview shows whether a drop goes above, inside or below a folder. Moving one animation track past another preserves their drawings and timing.
+- Agents can check proposed paint by pixel or image, move complete animation folders into a 2D camera and work with the active dialog without selecting controls behind it.
+
 - Paint an animation across drawings. Mark closed areas, reserve
   highlights, sweep through shapes and correct a match on a later
   drawing. Undo a paint pass or clear one mark's generated fills.

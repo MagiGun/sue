@@ -161,7 +161,7 @@ fn move_by(paint: &mut SuePaint, cx: &mut AppletContext<'_>, call: Call<'_>) {
     let Ok(by) = call.arg.parse::<i64>() else {
         return;
     };
-    paint.move_layer_by(cx, by);
+    paint.shift_layer(cx, crate::anim::LayerShift::By(by));
 }
 
 pub(super) const COMMANDS: &[Command<SuePaint>] = &[

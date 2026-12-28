@@ -41,7 +41,8 @@ pub(crate) use gather::has_clipped_layer;
 pub use painted::painted_in;
 pub use prepared::PreparedFrame;
 pub use preview::{
-    preview, preview_frame, preview_rows, reduced_view, sampled, sampled_view, signature, thumbnail,
+    preview, preview_auto_paint, preview_auto_paint_at, preview_frame, preview_rows, reduced_view,
+    sampled, sampled_view, signature, thumbnail,
 };
 pub(crate) use rows::shade;
 pub use stroke::view_step;

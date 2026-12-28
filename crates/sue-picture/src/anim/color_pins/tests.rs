@@ -333,3 +333,24 @@ fn narrowing_or_retiming_preserves_dormant_pins_but_cannot_move_them() {
     assert_eq!(Pins::read(&arena, folder), Some(draft));
     assert!(result_for(&arena, a, 1).is_none());
 }
+
+#[test]
+fn recoloring_an_existing_mark_preserves_tracking_and_never_reuses_moved_marks() {
+    let (arena, page, folder, [first, _, _]) = scene();
+    let mut p = marks(first);
+    let mut r = Review::new(&arena, page, folder, 0..=9, false, p.clone()).unwrap();
+    assert!(!r.step(&arena).unwrap());
+    p.pins[0].color = IRIS;
+    r.restart(p.clone()).unwrap();
+    assert_eq!(r.processed(), 1);
+    while !r.step(&arena).unwrap() {}
+    let count = r.regions();
+    p.pins[1].color = HAIR;
+    r.restart(p.clone()).unwrap();
+    assert!(r.ready());
+    assert_eq!(r.regions(), count);
+    p.pins[1].marks[0].at = [55., 61.];
+    r.restart(p).unwrap();
+    assert!(!r.ready());
+    assert_eq!(r.processed(), 0);
+}

@@ -232,6 +232,21 @@ impl Review {
         if !pins.valid() {
             return Err(tr!("color-pins-invalid"));
         }
+        // Recoloring the same marks does not change where ink closes.
+        // Keep the shape history and all resolved spans, even mid-pass.
+        if self.failure.is_none()
+            && self.pins.gap == pins.gap
+            && self.pins.pins.len() == pins.pins.len()
+            && self
+                .pins
+                .pins
+                .iter()
+                .zip(&pins.pins)
+                .all(|(a, b)| a.id == b.id && a.marks == b.marks && a.exclude == b.exclude)
+        {
+            self.pins = pins;
+            return Ok(());
+        }
         self.guidance.restart(&self.drawings, &pins);
         self.pins = pins;
         self.tracker = Tracker::new();

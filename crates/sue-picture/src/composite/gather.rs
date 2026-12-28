@@ -468,7 +468,7 @@ fn folder_mode(arena: &Arena, folder: EntityId, view: Option<&FrameView>) -> sue
 /// each Through folder up to the first folder that is composited on its
 /// own (that folder's composite takes the rest). The masks it passes
 /// through go to `outer`.
-fn passed_through<'a>(
+pub(super) fn passed_through<'a>(
     arena: &'a Arena,
     id: EntityId,
     view: Option<&FrameView>,

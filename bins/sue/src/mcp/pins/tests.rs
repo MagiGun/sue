@@ -457,3 +457,89 @@ fn preview_clear_limits_the_range_and_leaves_the_pins_in_one_undo() {
     history(&mut s, "redo");
     assert!(pins::result_for(&s.runtime.engine.world.arena, first, 1).is_none());
 }
+
+#[test]
+fn paged_auto_paint_reports_discard_masks_and_expire_after_edits() {
+    let workspace = Private::new().unwrap();
+    let mut s = Session::boot(&workspace.0, true).unwrap();
+    let (folder, _) = scene(&mut s);
+    let pins: Vec<_> = (0..48)
+        .map(|n| json!({"color":"#684399","marks":[{"frame":0,"x":6+n%20,"y":10}]}))
+        .collect();
+    let mut request = json!({"action":"preview","layer":folder.to_string(),"pins":pins});
+    let r = call(&mut s, request.clone());
+    assert!(r["summary"]["issues"].as_u64().unwrap() >= 48);
+    assert_eq!(r["next_issue_offset"], 32);
+    assert!(s.auto_paint_pages.is_some());
+    request["issue_offset"] = r["next_issue_offset"].clone();
+    let second = call(&mut s, request.clone());
+    assert_eq!(second["summary"], r["summary"]);
+    assert_ne!(second["issues"][0], r["issues"][0]);
+    s.auto_paint_pages = None;
+    assert_eq!(call(&mut s, request.clone()), second);
+    request["pins"][0]["marks"][0]["x"] = json!(44);
+    let moved = call(&mut s, request.clone());
+    assert_ne!(moved["summary"], second["summary"]);
+    assert!(s.auto_paint_pages.is_some());
+    request["action"] = json!("save_marks");
+    request.as_object_mut().unwrap().remove("issue_offset");
+    let saved = call(&mut s, request);
+    assert_eq!(saved["tracked"], false);
+    assert!(s.auto_paint_pages.is_none());
+}
+
+#[test]
+fn all_layers_reads_pending_paint_on_a_hold_without_changing_ink_or_timing() {
+    let home = Private::new().unwrap();
+    let mut s = Session::boot(&home.0, true).unwrap();
+    let (folder, [first, _]) = scene(&mut s);
+    let depth = s.runtime.engine.history.depth();
+    let mut request = json!({"action":"proof","layer":folder.to_string(),"frame":2,
+        "pins":[{"color":"#1d88b9","marks":[{"frame":0,"x":15,"y":16}]}],
+        "samples":[[12,10],[44,9],[1,1]]});
+    let preview = call(&mut s, request.clone());
+    assert_eq!(preview["changed"], false);
+    assert_eq!(preview["ink"], first.to_string());
+    assert_eq!(preview["drawing_frame"], 0);
+    assert_eq!(preview["reduced"], false);
+    assert_eq!(preview["samples"][0]["rgba"], json!([29, 136, 185, 255]));
+    assert_eq!(preview["samples"][1]["rgba"], json!([255, 255, 255, 255]));
+    assert_eq!(preview["samples"][2]["rgba"], json!([255, 255, 255, 255]));
+    assert!(preview.get("image_block").is_none());
+    request["image"] = json!(true);
+    request["side"] = json!(32);
+    let shown = call(&mut s, request.clone());
+    assert_eq!(shown["size"], json!([32, 20]));
+    assert_eq!(shown["samples"][0]["proof_pixel"], json!([6, 5]));
+    assert_eq!(shown["image_block"]["mimeType"], "image/png");
+    assert!(
+        shown["image_block"]["data"]
+            .as_str()
+            .unwrap()
+            .starts_with("iVBOR")
+    );
+    assert!(
+        s.execute(
+            "sue_batch",
+            &json!({"steps":[{"tool":"sue_color_pins","arguments":request}]})
+        )
+        .is_err()
+    );
+    for invalid in [
+        json!({"frame":9}),
+        json!({"end_frame":0}),
+        json!({"samples":[[64,0]]}),
+        json!({"side":1025}),
+        json!({"samples":[[2.5,3]]}),
+        json!({"image":"yes"}),
+    ] {
+        let mut bad = request.clone();
+        bad.as_object_mut()
+            .unwrap()
+            .extend(invalid.as_object().unwrap().clone());
+        assert!(s.execute("sue_color_pins", &bad).is_err());
+    }
+    assert_eq!(s.runtime.engine.history.depth(), depth);
+    let list = call(&mut s, json!({"action":"list","layer":folder.to_string()}));
+    assert!(list["pins"].as_array().unwrap().is_empty());
+}

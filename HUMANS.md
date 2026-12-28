@@ -2637,3 +2637,11 @@ For a turning head, put rear hair in the lowest animation folder.
 Place the neck above it, then the face, then foreground locks. Draw the
 neck behind the jaw and continue the eyes behind the bangs. This lets
 you change one color without cutting holes in a different part.
+
+### Checking an animated drawing in the full stack
+
+Choose Animation > Auto Paint Frames. Add a mark to the ink drawing. Select All Layers to see the proposed color with the other artwork in place. For example, you can check the hair below a neck and the bangs above an eyelid. Use Previous, Next or the frame number for exact poses, including holds. Play loops the chosen range. Zoom to inspect an edge and drag to pan. Edit Marks returns to the drawing. Cancel leaves the paint and timing unchanged. The proof includes the paper and leaves the camera and onion skins off. Large previews are reduced. If the stack cannot be previewed, Sue says so.
+
+Drag a folder near the top or bottom edge of another folder to place the whole stack in front or behind it. Use the middle of an ordinary folder to put something inside. Animation tracks stay separate when dragged across one another. On a phone, open Layers, then Actions to move the selected row. A folder moves with all of its contents. Move Up and Move Down can step ordinary layers through regular folder edges. Use a deliberate drag to move a drawing out of its animation track, since doing so blanks its old exposures.
+
+If two parts move separately, check areas that pass behind other artwork. The tracker can follow nearby details, yet a large turn or a change in the line art can still need a correction. Review uncertain marks and play the shot through before applying.

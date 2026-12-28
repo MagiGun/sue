@@ -293,6 +293,13 @@ fn protected_tracks_folders_and_drawings_cannot_be_bypassed() {
     s.context(|cx| cx.apply(ArenaEdit(add))).unwrap();
     let (assign, cel) = anim::cels::new_cel(&s.runtime.engine.world.arena, pic, folder, 0).unwrap();
     s.context(|cx| cx.apply(ArenaEdit(assign))).unwrap();
+    let arena = &s.runtime.engine.world.arena;
+    let original = anim::timeline(arena, pic).unwrap();
+    let index = anim::track_of(original, folder).unwrap();
+    let mut locked = anim::assign(original, index, 1, None, pic, anim::length(arena, pic));
+    locked.tracks[index].locked = true;
+    s.context(|cx| cx.apply(ArenaEdit(SetExtension::set(pic, locked))))
+        .unwrap();
     for layer in [folder, cel] {
         assert!(
             s.execute(
@@ -302,6 +309,19 @@ fn protected_tracks_folders_and_drawings_cannot_be_bypassed() {
             .is_err()
         );
     }
+    // A blank key used to make the entire picture appear locked.
+    let state = s
+        .execute("sue_layer", &json!({"action":"inspect","layer":id}))
+        .unwrap();
+    assert_eq!(state["item"]["effective_locked"], false);
+    undo(&mut s);
+    assert!(
+        s.execute(
+            "sue_layer",
+            &json!({"action":"move","layer":cel.to_string(),"folder":id})
+        )
+        .is_err()
+    );
     // A pre-existing camera inside an animation folder is read-only.
     let nest = doc::set_folder(&s.runtime.engine.world.arena, outer, Some(folder)).unwrap();
     s.context(|cx| cx.apply(ArenaEdit(nest))).unwrap();

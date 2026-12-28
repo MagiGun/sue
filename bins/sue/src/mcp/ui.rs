@@ -1,5 +1,7 @@
 //! Use the live applet catalog and accessible controls, including
 //! features that do not yet have their own parameterized agent tool.
+mod modal;
+
 use super::*;
 use egui::{Event, Modifiers, PointerButton, Pos2, Rect, pos2, vec2};
 use std::time::Duration;
@@ -168,8 +170,8 @@ impl Session {
             .platform_output
             .accesskit_update
             .iter()
-            .flat_map(|u| &u.nodes)
-            .filter_map(|(_, node)| {
+            .flat_map(|u| modal::visible_nodes(&self.ctx, u))
+            .filter_map(|node| {
                 let b = node.bounds()?;
                 let rect = bounds.intersect(Rect::from_min_max(
                     pos2(b.x0 as f32, b.y0 as f32),

@@ -9,7 +9,9 @@ use sue_paint::doc::{self, swatches};
 use sue_wm::{AppletContext, ArenaEdit};
 
 mod input;
+mod proof;
 mod report;
+pub(super) use report::Pages;
 #[cfg(test)]
 mod tests;
 
@@ -43,13 +45,17 @@ pub(super) fn pins_tool() -> Tool {
             "Only resolved regions paint. Holds and reused drawings change everywhere. Prior fills on unresolved or excluded regions remain. ",
             "Use save_marks to validate and store explicit instructions without tracking, even on longer timelines. ",
             "It returns tracked=false. Use preview for issues. If a pass reaches a capacity limit, narrow its range at the reported frame. ",
+            "Use proof at a frame with picture-space samples or image=true to view the proposed paint in context before applying. It shows all visible layers over paper without the camera. ",
             "List includes limits.max_drawings and limits.review_bytes. List, candidates, preview and preview_clear never edit. Use preview_clear with a saved pin number and optional frame range to check removal, then clear_fills with the same arguments and if_revision to remove just the unmodified generated fills. Ink and marks stay."
         ),
         json!({
-            "action":{"enum":["list","candidates","preview","apply","save_marks","preview_clear","clear_fills"]},
+            "action":{"enum":["list","candidates","preview","proof","apply","save_marks","preview_clear","clear_fills"]},
             "pin":{"type":"integer","minimum":1,"maximum":u32::MAX,"description":"Saved pin number for preview_clear and clear_fills."},
             "layer":{"type":"string","format":"uuid","description":"Animation folder UUID. Required except when listing folders."},
-            "frame":{"type":"integer","minimum":0,"description":"Exposed drawing for candidates."},
+            "frame":{"type":"integer","minimum":0,"description":"Exposed drawing for candidates or proof."},
+            "image":{"type":"boolean","description":"For proof, include the PNG in the reply. Off by default. Image replies cannot be batched."},
+            "side":{"type":"integer","minimum":16,"maximum":1024,"description":"Longest proof edge. Defaults to 1024. Reduced samples refer to preview pixels."},
+            "samples":{"type":"array","minItems":1,"maxItems":64,"items":{"type":"array","minItems":2,"maxItems":2,"items":{"type":"integer","minimum":0}},"description":"For proof, [x,y] pairs in original picture coordinates. Opaque RGBA8 returned in order."},
             "start_frame":{"type":"integer","minimum":0,"description":"Inclusive review start. Defaults to 0."},
             "end_frame":{"type":"integer","minimum":0,"description":"Inclusive review end. Defaults to the last frame."},
             "reverse":{"type":"boolean","description":"Track from last to first in the same inclusive range."},
@@ -60,7 +66,13 @@ pub(super) fn pins_tool() -> Tool {
             "issue_offset":{"type":"integer","minimum":0,"description":"Use next_issue_offset for more preview issues."}
         }),
         &["action"],
-        |s, a| s.on_picture(a, run),
+        |s, a| {
+            let page = s.active_picture()?;
+            let mut pages = s.auto_paint_pages.take();
+            let result = s.context(|cx| run(cx, page, a, &mut pages));
+            s.auto_paint_pages = pages;
+            result
+        },
     );
     entry.schema["title"] = json!(sue_lang::text("paint", "color-pins-title"));
     entry
@@ -151,14 +163,17 @@ impl<'a> Folder<'a> {
     }
 }
 
-fn run(cx: &mut AppletContext<'_>, page: EntityId, a: &Json) -> Answer {
+fn run(cx: &mut AppletContext<'_>, page: EntityId, a: &Json, cache: &mut Option<Pages>) -> Answer {
     let action = a["action"].as_str().ok_or("Supply a color pin action.")?;
     let mut allowed = vec!["action", "layer"];
     match action {
         "list" => allowed.push("offset"),
         "preview_clear" | "clear_fills" => allowed.extend(["pin", "start_frame", "end_frame"]),
         "candidates" => allowed.extend(["frame", "gap", "offset"]),
-        "preview" | "apply" | "save_marks" => {
+        "preview" | "proof" | "apply" | "save_marks" => {
+            if action == "proof" {
+                allowed.extend(["frame", "samples", "side", "image"]);
+            }
             allowed.extend(["pins", "gap", "start_frame", "end_frame", "reverse"]);
             if action == "preview" {
                 allowed.extend(["offset", "issue_offset"]);
@@ -197,6 +212,13 @@ fn run(cx: &mut AppletContext<'_>, page: EntityId, a: &Json) -> Answer {
         cx.apply(ArenaEdit(edit)).map_err(err)?;
         return Ok(result);
     }
+    let offsets = [offset, issue_offset];
+    if action == "preview"
+        && let Some(pages) = cache.as_ref()
+        && pages.matches(&folder, &frames, reverse, &saved, &added)
+    {
+        return Ok(pages.reply(arena, a, offsets));
+    }
     let mut review =
         pins::Review::try_new(arena, page, folder.layer, frames.clone(), reverse, saved)
             .map_err(|e| report::review_error(&e, &folder, &frames, reverse))?;
@@ -231,16 +253,19 @@ fn run(cx: &mut AppletContext<'_>, page: EntityId, a: &Json) -> Answer {
                 .map_or(msg, |e| report::review_error(e, &folder, &frames, reverse)));
         }
     }
+    if action == "proof" {
+        return proof::report(&folder, &review, frames, a);
+    }
+    let pages = Pages::build(&folder, &review, frames, reverse, added);
     if action == "apply" {
         let edit = review.edit(arena, false)?;
         cx.apply(ArenaEdit(edit)).map_err(err)?;
     }
-    Ok(report::review(
-        cx.arena(),
-        &review,
-        a,
-        frames,
-        &added,
-        [offset, issue_offset],
-    ))
+    let reply = pages.reply(cx.arena(), a, offsets);
+    if action == "preview"
+        && (!reply["next_offset"].is_null() || !reply["next_issue_offset"].is_null())
+    {
+        *cache = Some(pages);
+    }
+    Ok(reply)
 }

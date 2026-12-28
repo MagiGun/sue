@@ -116,3 +116,123 @@ fn moving_landmarks_leave_missing_or_ambiguous_regions_dry_then_resume() {
         check_hit(&last[1], 162, 34);
     }
 }
+
+fn nested(dx: u32, left: bool, right: bool, inner: bool) -> Vec<u8> {
+    let mut rgba = blank();
+    for (cx, ring) in [(40 + dx, left), (108 + dx, right)] {
+        if ring {
+            outline(&mut rgba, cx - 15, 20, cx + 15, 42);
+        }
+        if ring || inner {
+            outline(&mut rgba, cx - 5, 25, cx + 5, 37);
+        }
+    }
+    // A small independent landmark. Its position follows the drawing.
+    outline(&mut rgba, 60 + dx, 64, 90 + dx, 72);
+    rgba
+}
+
+#[test]
+fn alternating_occlusions_do_not_give_a_newly_visible_detail_the_other_sides_color() {
+    let first = nested(2, true, true, false);
+    let mut tracker = Tracker::new();
+    let marks = [
+        pin(1, 31., 31.),
+        pin(2, 42., 31.),
+        pin(3, 119., 31.),
+        pin(4, 110., 31.),
+    ];
+    tracker.step(&first, W, H, &marks, 0).unwrap();
+    for (dx, left, right) in [(17, true, false), (22, false, true), (34, true, true)] {
+        let rgba = nested(dx, left, right, false);
+        let hits = tracker.step(&rgba, W, H, &[], 0).unwrap();
+        for (side, center, pair) in [(left, 40 + dx, &hits[..2]), (right, 108 + dx, &hits[2..])] {
+            if side {
+                check_hit(&pair[0], center + 10, 31);
+                check_hit(&pair[1], center, 31);
+            } else {
+                assert!(
+                    pair.iter()
+                        .all(|h| h.problem.is_some() && h.spans.is_empty())
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn losing_an_outer_contour_does_not_erase_the_matching_closed_detail() {
+    let mut tracker = Tracker::new();
+    let marks = [pin(1, 30., 31.), pin(2, 40., 31.)];
+    tracker
+        .step(&nested(0, true, true, false), W, H, &marks, 0)
+        .unwrap();
+    let hits = tracker
+        .step(&nested(8, false, true, true), W, H, &[], 0)
+        .unwrap();
+    assert!(hits[0].problem.is_some() && hits[0].spans.is_empty());
+    check_hit(&hits[1], 48, 31);
+    // An explicit change of sides always wins.
+    let correction = [pin(2, 120., 31.)];
+    let hits = tracker
+        .step(&nested(12, true, true, false), W, H, &correction, 0)
+        .unwrap();
+    assert_eq!(hits[1].score, 1.);
+    check_hit(&hits[1], 120, 31);
+}
+
+// Two independent movements with similar shapes. One detail can be
+// hidden by a fold exactly as a different one reaches its old position.
+fn moving_details(top: Option<(u32, bool)>, bottom: u32) -> Vec<u8> {
+    let mut pixels = blank();
+    for (x, y, visible) in top
+        .map(|(x, v)| (x, 28, v))
+        .into_iter()
+        .chain([(bottom, 91, true)])
+    {
+        if visible {
+            outline(&mut pixels, x - 7, y - 6, x + 7, y + 6);
+        }
+        outline(&mut pixels, x - 31, y - 6, x - 17, y + 6);
+        outline(&mut pixels, x - 17, y + 10, x - 1, y + 18);
+        outline(&mut pixels, x + 13, y - 11, x + 25, y + 5);
+        outline(&mut pixels, x - 9, y - 21, x + 9, y - 13);
+    }
+    pixels
+}
+
+#[test]
+fn independent_groups_keep_their_colors_past_a_moving_fold() {
+    let mut tracker = Tracker::new();
+    tracker
+        .step(
+            &moving_details(Some((60, true)), 140),
+            W,
+            H,
+            &[pin(1, 60., 28.), pin(2, 140., 91.)],
+            0,
+        )
+        .unwrap();
+    for (x, seen) in [(84, true), (108, false), (132, true), (156, true)] {
+        let pixels = moving_details(Some((x, seen)), 200 - x);
+        let hits = tracker.step(&pixels, W, H, &[], 0).unwrap();
+        check_hit(&hits[1], 200 - x, 91);
+        if seen {
+            check_hit(&hits[0], x, 28)
+        } else {
+            assert!(hits[0].problem.is_some());
+            assert!(hits[0].spans.is_empty());
+        }
+    }
+}
+
+#[test]
+fn losing_an_entire_group_never_recolors_a_remote_copy() {
+    let mut tracker = Tracker::new();
+    let pixels = moving_details(Some((52, true)), 145);
+    tracker.step(&pixels, W, H, &[pin(1, 52., 28.)], 0).unwrap();
+    let pixels = moving_details(None, 147);
+    let hits = tracker.step(&pixels, W, H, &[], 0).unwrap();
+    assert!(hits[0].problem.is_some());
+    assert!(hits[0].spans.is_empty());
+}

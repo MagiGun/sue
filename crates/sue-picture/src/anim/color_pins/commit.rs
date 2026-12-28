@@ -38,7 +38,7 @@ pub struct Fill {
     pub spans: Vec<[u32; 3]>,
 }
 
-fn owner(entity: &Entity) -> Option<(EntityId, u32)> {
+pub(crate) fn owner(entity: &Entity) -> Option<(EntityId, u32)> {
     let Value::List(data) = entity.property(TAG)? else {
         return None;
     };
@@ -127,6 +127,16 @@ struct Region {
     at: [i64; 2],
     color: Color,
     link: Option<EntityId>,
+}
+
+pub(crate) fn original_result(
+    arena: &Arena,
+    folder: EntityId,
+    id: EntityId,
+    ink: EntityId,
+    pin: u32,
+) -> bool {
+    Region::original(arena, folder, id, ink, pin).is_some()
 }
 
 impl Region {

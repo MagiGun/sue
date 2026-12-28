@@ -6119,3 +6119,15 @@ color-pins-remove-hint = Remove the mark and keep existing paint. Use Clear Fill
 color-pins-remove-kept = Removing a mark keeps its paint. Undo Mark Edit to return to the fill controls.
 
 auto-paint-terms = Color Pins | AutoFill | Auto Fill | Frame Range | Speedfill | Apply to All Frames | Paint Multiple Drawings | Fill Across Frames | Multi Frame Fill | Color Marks | CTG | Automatic Coloring
+
+color-pins-all-layers = All Layers
+color-pins-edit-marks = Edit Marks
+color-pins-proof-view = All Layers shows the proposed paint without the camera or onion skins. Drag to pan when zoomed in.
+color-pins-proof-unsupported = This drawing cannot be previewed with the other layers. Choose Edit Marks to review the ink and paint.
+color-pins-proof-empty = No editable drawing on this track at this frame.
+
+# Position shown under the dragged layer name in the Layer palette
+layer-drop-above = Above { $name }
+layer-drop-below = Below { $name }
+layer-drop-inside = Inside { $name }
+layer-drop-blocked = Cannot move here

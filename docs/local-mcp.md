@@ -603,6 +603,17 @@ drawings show the same result at every exposure, even outside the range.
 Unresolved regions keep existing paint. Check sample pixels with
 `sue_inspect`, or render selected frames with `sue_preview`.
 
+Use `proof` with the same proposed marks and range to check the whole
+layer stack at a `frame` before applying. Include `"samples":[[360,452]]`
+to check the visible color of the neck under the jaw or `"image":true`
+for an inline PNG. Both options work together. The points use picture
+coordinates, including layer transforms. This view uses paper and leaves
+the camera and onion skins off. It follows the requested frame even on a
+hold. The longest edge is limited to 1024 pixels. When `reduced` is true,
+the sample describes the nearest proof pixel and can miss small details.
+Use `sue_inspect` for precise verification of the committed result.
+Only text replies can be batched.
+
 Use `save_marks` to record instructions without tracking or painting.
 It returns `tracked:false`. A new mark receives a persistent ID on save
 or apply. Later corrections include that `id`, for example
@@ -624,8 +635,13 @@ Use `sue_camera2d` for 2D Camera Folder shots. On a separate 1280 by
 960 picture with a timeline, start with
 `{"action":"new_camera","width":928,"height":580}`. Only the first
 camera can choose the shared output size. Pass the returned camera UUID
-as `folder` to `sue_layer` with `action:"move"` and the standalone art
-layer UUID. Then send the following to `sue_camera2d`.
+as `folder` to `sue_layer` with `action:"move"` and the UUID of a single
+art layer or a whole unlocked animation folder. Moving a complete track
+keeps all drawing identities, blanks, holds and reused exposures. Move
+folders in order from back to front. A lock on a different take can
+protect a shared drawing. Inspect `effective_locked` when a move fails.
+Use `sue_cel` for individual assignments. Then send the following to
+`sue_camera2d`.
 
 ```json
 {"action":"key_camera","camera":"CAMERA","frame":0,"x":640,"y":480,"scale":1,"ease":"linear"}
