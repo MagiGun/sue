@@ -76,7 +76,7 @@ pub fn manage_ui(ui: &mut Ui, manager: &mut FontManager, theme: &Theme) -> bool 
             .color(theme.text_muted()),
     );
     ui.add_space(gap);
-    if let Some(family) = super::list_ui(ui, &manager.selected, &manager.filter) {
+    if let Some(family) = super::rows_ui(ui, &manager.selected, &manager.shown(), 0, theme) {
         manager.selected = family;
     }
     ui.add_space(gap);

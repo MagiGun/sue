@@ -563,43 +563,144 @@ const LIST_NAME_SCALE: f32 = 15.0 / 13.0;
 /// How many rows a font list shows before it scrolls.
 const LIST_ROWS: f32 = 12.0;
 
-/// The installed families as a list for a font menu, each name drawn in
-/// its own font, filtered by `filter` (any case) and with `selected`
-/// marked. Rows are as tall as list rows of the [`Density`] the list is
-/// drawn at (taller when a name needs it), and twelve show before it
-/// scrolls. Only the rows on screen are laid out and loaded. Answers the
-/// family clicked.
+/// How many families a font menu remembers.
+const RECENT: usize = 5;
+
+/// The families picked from font menus of late, the last one first.
+fn recent() -> MutexGuard<'static, Vec<String>> {
+    static PICKED: Mutex<Vec<String>> = Mutex::new(Vec::new());
+    PICKED
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// Remembers `name` as the family picked last.
+fn picked_now(name: &str) {
+    let mut recent = recent();
+    recent.retain(|family| !family.eq_ignore_ascii_case(name));
+    recent.insert(0, name.to_owned());
+    recent.truncate(RECENT);
+}
+
+/// What a font menu lists for `query`: the families of late and then all
+/// of `families`, or just those whose name has the query (any case). Also
+/// how many of late lead.
+fn listed(families: Vec<String>, recent: &[String], query: &str) -> (Vec<String>, usize) {
+    let needle = query.trim().to_lowercase();
+    if !needle.is_empty() {
+        let has = |name: &String| name.to_lowercase().contains(&needle);
+        return (families.into_iter().filter(has).collect(), 0);
+    }
+    let mut names: Vec<String> = recent
+        .iter()
+        .filter(|name| families.contains(name))
+        .cloned()
+        .collect();
+    let late = names.len();
+    names.extend(families);
+    (names, late)
+}
+
+/// The families `names` as rows, each drawn in its own font, `selected`
+/// marked and a line under the first `late`. Rows are as tall as list rows
+/// of the [`Density`] they are drawn at (taller when a name needs it), and
+/// twelve show before they scroll. Only those on screen are laid out and
+/// loaded. Answers the one clicked.
 ///
 /// [`Density`]: crate::ui::Density
-pub fn list_ui(ui: &mut egui::Ui, selected: &str, filter: &str) -> Option<String> {
-    let needle = filter.to_lowercase();
-    let names: Vec<String> = families()
-        .into_iter()
-        .filter(|name| needle.is_empty() || name.to_lowercase().contains(&needle))
-        .collect();
+fn rows_ui(
+    ui: &mut egui::Ui,
+    selected: &str,
+    names: &[String],
+    late: usize,
+    theme: &crate::Theme,
+) -> Option<String> {
+    let mut picked = None;
     // The body size egui was given is the theme's body step.
     let size = ui.style().text_styles[&egui::TextStyle::Body].size * LIST_NAME_SCALE;
     let row = crate::ui::Density::of(ui).row().max(size * 1.6);
-    let mut picked = None;
     egui::ScrollArea::vertical()
         .id_salt("sue-font-list")
         .max_height(row * LIST_ROWS)
         .auto_shrink([false, true])
         .show_rows(ui, row, names.len(), |ui, rows| {
+            let from = rows.start;
             let shown = &names[rows];
             preview(ui.ctx(), shown);
-            for name in shown {
+            for (index, name) in shown.iter().enumerate() {
                 let family = preview_family(ui.ctx(), name);
                 let text = egui::RichText::new(name.as_str()).font(egui::FontId::new(size, family));
                 let response = ui.add_sized(
                     [ui.available_width(), row],
-                    egui::Button::selectable(name.eq_ignore_ascii_case(selected), text),
+                    // Nothing at the right, so the name starts at the left.
+                    egui::Button::selectable(name.eq_ignore_ascii_case(selected), text)
+                        .truncate()
+                        .right_text(""),
                 );
+                if from + index + 1 == late {
+                    let line = response.rect.bottom();
+                    ui.painter()
+                        .hline(response.rect.x_range(), line, theme.hairline());
+                }
                 if response.clicked() {
                     picked = Some(name.clone());
                 }
             }
         });
+    picked
+}
+
+/// A font menu: a search field, `default` (the font used when none is
+/// picked), the families picked of late and every installed one, each name
+/// drawn in its own font and `selected` marked. Enter takes the first font
+/// found. Answers the family picked, empty for `default`.
+pub fn menu_ui(
+    ui: &mut egui::Ui,
+    selected: &str,
+    default: &str,
+    theme: &crate::Theme,
+) -> Option<String> {
+    let id = ui.scope_id().with("sue-font-menu");
+    // The query and the frame it was last drawn in: a menu opened again
+    // starts empty, ready to type.
+    let frame = ui.ctx().cumulative_frame_nr();
+    let (mut query, seen) = ui
+        .data(|data| data.get_temp::<(String, u64)>(id))
+        .unwrap_or_default();
+    let opened = seen + 1 < frame;
+    if opened {
+        query.clear();
+    }
+    let hint = tr!("search-fonts");
+    let field = crate::ui::search_field(id.with("search"), &mut query)
+        .hint(&hint)
+        .label(&hint)
+        .width(ui.available_width())
+        .show(ui, theme);
+    // On touch the keyboard waits for a tap on the field.
+    if opened && crate::ui::Density::of(ui) != crate::ui::Density::Touch {
+        field.request_focus();
+    }
+    let enter = field.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter));
+    let (names, late) = listed(families(), &recent(), &query);
+    ui.data_mut(|data| data.insert_temp(id, (query.clone(), frame)));
+    let mut picked = None;
+    if query.trim().is_empty() {
+        if crate::ui::list_row(id.with("default"), default)
+            .selected(selected.is_empty())
+            .show(ui, theme)
+            .response
+            .clicked()
+        {
+            return Some(String::new());
+        }
+    } else if enter {
+        picked = names.first().cloned();
+    }
+    picked = rows_ui(ui, selected, &names, late, theme).or(picked);
+    if let Some(name) = &picked {
+        picked_now(name);
+    }
     picked
 }
 
@@ -875,6 +976,30 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_font_menu_leads_with_the_fonts_of_late_and_finds_by_name() {
+        let all = || {
+            ["Arial", "Comic Neue", "Komika", "Verdana"]
+                .map(str::to_owned)
+                .to_vec()
+        };
+        // One that was uninstalled since is left out.
+        let late = ["Komika", "Gone", "Arial"].map(str::to_owned);
+        let (names, lead) = listed(all(), &late, "");
+        assert_eq!(lead, 2);
+        assert_eq!(names[..3], ["Komika", "Arial", "Arial"]);
+        assert_eq!(names.len(), 6);
+        assert_eq!(
+            listed(all(), &late, " kom "),
+            (vec!["Komika".to_owned()], 0)
+        );
+        // Picked again, a family moves to the front; the list stays short.
+        for name in ["A", "B", "C", "D", "E", "F", "b"] {
+            picked_now(name);
+        }
+        assert_eq!(*recent(), ["b", "F", "E", "D", "C"]);
+    }
+
+    #[test]
     fn the_bundled_fonts_are_read_like_installed_ones() {
         // Write the bundled fonts out as files and scan them.
         let dir = std::env::temp_dir().join(format!("sue-fonts-{}", std::process::id()));
@@ -992,11 +1117,5 @@ mod tests {
             preview_family(&ctx, "No Such Family 123"),
             FontFamily::Proportional
         );
-        let mut picked = None;
-        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
-            picked = list_ui(ui, SANS, "hack");
-        });
-        output.textures_delta.clear();
-        assert_eq!(picked, None);
     }
 }

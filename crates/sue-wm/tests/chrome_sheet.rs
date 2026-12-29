@@ -43,10 +43,10 @@ impl Sheet {
         let mut palette = Palette::open();
         palette.set_query("new");
         let entry = |label: &str, hint: &str| PaletteEntry {
-            aliases: String::new(),
             label: label.to_owned(),
             command: label.to_owned(),
             hint: hint.to_owned(),
+            ..PaletteEntry::default()
         };
         Self {
             theme,
@@ -211,7 +211,7 @@ impl Sheet {
                             ui.set_max_height(200.0);
                             density.scope(ui, |ui| {
                                 ui.set_width(178.0);
-                                let _ = sue_wm::fonts::list_ui(ui, "Hack", "");
+                                let _ = sue_wm::fonts::menu_ui(ui, "Hack", "Inter", &theme);
                             });
                         },
                     );

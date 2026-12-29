@@ -84,7 +84,6 @@ pub(super) fn text_ui(
                 open = !open;
             }
             let width = response.rect.width();
-            let height = theme.space(Space::P48) * 6.0;
             let mut picked = false;
             popover(
                 ui.ctx(),
@@ -94,22 +93,12 @@ pub(super) fn text_ui(
                 theme,
                 |ui| {
                     ui.set_width(width);
-                    egui::ScrollArea::vertical()
-                        .max_height(height)
-                        .show(ui, |ui| {
-                            if ui
-                                .selectable_label(lettering.font.is_empty(), &default_font)
-                                .clicked()
-                            {
-                                lettering.font.clear();
-                                picked = true;
-                            }
-                            let selected = lettering.font.clone();
-                            if let Some(family) = sue_wm::fonts::list_ui(ui, &selected, "") {
-                                lettering.font = family;
-                                picked = true;
-                            }
-                        });
+                    if let Some(family) =
+                        sue_wm::fonts::menu_ui(ui, &lettering.font, &default_font, theme)
+                    {
+                        lettering.font = family;
+                        picked = true;
+                    }
                 },
             );
             open &= !picked;

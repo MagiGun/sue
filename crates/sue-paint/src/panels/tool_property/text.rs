@@ -2,7 +2,7 @@
 
 use egui::Ui;
 use sue_wm::Theme;
-use sue_wm::ui::{Space, TextRole};
+use sue_wm::ui::Space;
 
 use super::{Category, Rows};
 use crate::lettering::Typing;
@@ -15,11 +15,14 @@ pub(super) fn text_properties(
     ui: &mut Ui,
     rows: &mut Rows<'_>,
     sub: &mut SubTool,
-    typing: Option<&mut Typing>,
+    mut typing: Option<&mut Typing>,
     theme: &Theme,
 ) {
     rows.row(ui, "font", Category::Text, |ui, theme, enabled| {
-        ui.add_enabled_ui(enabled, |ui| font_row(ui, sub, theme));
+        let keys = typing
+            .as_deref_mut()
+            .map(|typing| &mut typing.reading_focus);
+        ui.add_enabled_ui(enabled, |ui| font_row(ui, sub, keys, theme));
     });
     rows.slider(
         ui,
@@ -123,8 +126,9 @@ fn style_row(ui: &mut Ui, bits: &mut u8, theme: &Theme, enabled: bool) {
 }
 
 /// The font: Sue's own, or any installed family from Sue's font list,
-/// in a popover under the box.
-fn font_row(ui: &mut Ui, sub: &mut SubTool, theme: &Theme) {
+/// in a popover under the box. While it is open its search has the keys
+/// instead of the words being typed (`elsewhere`).
+fn font_row(ui: &mut Ui, sub: &mut SubTool, elsewhere: Option<&mut bool>, theme: &Theme) {
     // Row labels carry no colon.
     let label = crate::dialogs::bare(tr!("font"));
     let row = super::grid_row(ui, theme, &label);
@@ -134,7 +138,8 @@ fn font_row(ui: &mut Ui, sub: &mut SubTool, theme: &Theme) {
         sub.font.clone()
     };
     let open_id = egui::Id::unique("sue-paint-text-tool-font-open");
-    let mut open = ui.data(|data| data.get_temp::<bool>(open_id).unwrap_or(false));
+    let was = ui.data(|data| data.get_temp::<bool>(open_id).unwrap_or(false));
+    let (mut open, mut picked) = (was, false);
     let field = row.field();
     let response = ui
         .scope_builder(egui::UiBuilder::new().max_rect(field), |ui| {
@@ -160,27 +165,20 @@ fn font_row(ui: &mut Ui, sub: &mut SubTool, theme: &Theme) {
         theme,
         |ui| {
             ui.set_width(field.width().max(theme.space(Space::P48) * 4.0));
-            egui::ScrollArea::vertical()
-                .max_height(theme.line_height(TextRole::Body) * 16.0)
-                .show(ui, |ui| {
-                    if sue_wm::ui::list_row(
-                        "sue-paint-text-font-default",
-                        &tr!("default-font-inter"),
-                    )
-                    .selected(sub.font.is_empty())
-                    .show(ui, theme)
-                    .response
-                    .clicked()
-                    {
-                        sub.font = String::new();
-                    }
-                    let selected = sub.font.clone();
-                    if let Some(family) = sue_wm::fonts::list_ui(ui, &selected, "") {
-                        sub.font = family;
-                    }
-                });
+            if let Some(family) =
+                sue_wm::fonts::menu_ui(ui, &sub.font, &tr!("default-font-inter"), theme)
+            {
+                sub.font = family;
+                picked = true;
+            }
         },
     );
+    open &= !picked;
+    if let Some(elsewhere) = elsewhere
+        && was != open
+    {
+        *elsewhere = open;
+    }
     ui.data_mut(|data| data.insert_temp(open_id, open));
 }
 
