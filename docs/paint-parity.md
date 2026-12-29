@@ -256,7 +256,7 @@ The order of work is the plan at the end.
 | --- | --- | --- | --- |
 | New Raster Layer | Layer > New Layer | done | |
 | New Vector, Text, Balloon, Tone layers | Layer > New Layer | done | |
-| New Gradient, Fill and Paper layers | Layer > New Layer | partial | A gradient layer stays live: the Gradient tool lays its line again or drags an end, Tool Property (Gradient or Object tool) edits its stops, shape and edge; verify fill and paper layers |
+| New Gradient, Fill and Paper layers | Layer > New Layer | done | A gradient layer stays live: the Gradient tool lays its line again or drags an end, Tool Property (Gradient or Object tool) edits its stops, shape and edge; a fill layer and the paper change color with a double click |
 | New 3D Layer | Layer > New Layer | done | Cube, sphere, cylinder, cone, plane |
 | New Frame Border Folder (EX) | Layer > New Layer | done | |
 | New Correction Layer | Layer > New Correction Layer | done | |
@@ -338,7 +338,7 @@ The order of work is the plan at the end.
 | Page Manager | Story > Page Manager | done | A view of the canvas area: spreads read from the bound side, or webtoon columns; double-click opens a page and docks the pages beside it; drag a page to move it; the right-click menu in Clip Studio's order |
 | Add, Insert (advanced), Duplicate and Delete pages | Story | done | |
 | First, Previous, Next and Last page | Story | done | |
-| Page Reordering | Story > Page Reordering | partial | Command exists; the Page Manager also reorders |
+| Page Reordering | Story > Page Reordering | done | Opens the Page Manager, where pages are dragged into order |
 | Combine and Split Pages | Story | done | Two facing pages make a spread and come apart again; gray while the page faces none |
 | Change Project Settings, Page Settings, Story Information | Story | done | Change Story Information holds the settings of the whole work, Change Page Settings those of one page |
 | Story Editor (text of the whole work) | Story > Story Editor | done | Every text of every page as a list, edited and replaced there; says so when no page has text |
@@ -371,7 +371,7 @@ The order of work is the plan at the end.
 | Animation Cels palette | Palette | done | The cel being drawn, then one row per traced layer with its eye, opacity and colors; drag a layer from the Layer palette to register it |
 | Sound on the timeline | Animation, File > Import > Audio | done | Plays along, drag to move, right-click to mute or delete |
 | Exposure sheet (EX) | Animation | done | Animation > Timeline > Exposure Sheet: cels, blanks and holds, set by clicking |
-| Camera track depth (easing curves between keys) | Timeline palette | partial | Keys glide; easing to verify |
+| Camera track depth (easing curves between keys) | Timeline palette | done | A key holds, goes straight or eases; the Graph Editor shapes the curve between keys and moves several at once |
 | New Timeline and Change Settings dialogs, several timelines | Animation > Timeline | done | Name, frame rate, playback time and range, scene, shot, division line; a picker left of the ruler |
 | Editing the timeline: pick, drag, move, Cut, Copy, Paste, Delete | Timeline palette | done | A click picks a cel, a drag picks a box, Shift and a click a run; a drag moves what is picked; Paste lands at the frame shown |
 | Clips: Split, Merge, first and last displayed frame | Timeline palette right click | done | |
@@ -560,7 +560,7 @@ decorations. Light and heavy pressure and a flick need a tablet.
 | Ruler bar and grid, Pixel Grid | View | done | |
 | Grid Settings (gap, divisions, origin) | View > Grid Settings | done | Saved with the picture; Snap to Grid follows the finest lines |
 | Crop marks, inner border and bleed | View | done | On a page with print settings, each with its own switch |
-| Show Tone Area, Paper, Page Image | View | partial | Commands exist; verify |
+| Show Tone Area, Paper, Page Image | View | done | Tone layers tinted blue, the paper on or off, the page image alone |
 | Selection, Transform, Text and Object launchers | View | done | Small bars of buttons under what you work on |
 | Color profile preview | View > Color Profile | done | Coated, uncoated, newsprint and gray paper, or a CMYK profile from a file |
 | Safety Margin, Show Vector Paths, Show Playback FPS, Toggle Special Ruler Snapping | View | done | The margin runs 5 mm inside a page's trim; the rate is what the canvas really shows; the snapping switch is kept with the picture and undoes |

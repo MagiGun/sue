@@ -83,7 +83,8 @@ impl SuePaint {
                             bytes[((py as u32 * raster.width() + px as u32) * 4 + 3) as usize];
                         let at = ((y * small[0] + x) * 4) as usize;
                         if alpha > 0 {
-                            mask[at..at + 4].copy_from_slice(&[40, 120, 255, 110]);
+                            // The blue 40, 120, 255 times its alpha.
+                            mask[at..at + 4].copy_from_slice(&[17, 52, 110, 110]);
                         }
                     }
                 }
