@@ -1043,6 +1043,9 @@ Once a canvas is open:
   words along. `Ctrl+B`, `Ctrl+I` and `Ctrl+U` make them bold, italic and
   underlined. A line makes room for its largest letters. Text of several
   fonts and sizes in a Clip Studio Paint file looks as it did there.
+- **Change a text layer without typing:** pick the layer and the Text tool.
+  Tool Property shows its font, size and style, and what you change there
+  changes the words, one undo step a change.
 - **Fit Text to Balloon** (Story menu, and the Text tool's Tool Property):
   wraps the words to the shape of the balloon they sit on, centers them and
   makes them smaller when they do not fit. It works on Sue's balloons and

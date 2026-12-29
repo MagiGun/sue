@@ -340,9 +340,9 @@ The order of work is the plan at the end.
 | First, Previous, Next and Last page | Story | done | |
 | Page Reordering | Story > Page Reordering | partial | Command exists; the Page Manager also reorders |
 | Combine and Split Pages | Story | done | Two facing pages make a spread and come apart again; gray while the page faces none |
-| Change Project Settings, Page Settings, Story Information | Story | partial | Commands exist; verify |
+| Change Project Settings, Page Settings, Story Information | Story | done | Change Story Information holds the settings of the whole work, Change Page Settings those of one page |
 | Story Editor (text of the whole work) | Story > Story Editor | done | Every text of every page as a list, edited and replaced there; says so when no page has text |
-| Batch Import Text | Story > Batch import text | partial | Command exists; verify |
+| Batch Import Text | Story > Batch import text | done | A blank line starts a new text layer, a line of dashes the next page; a stamp of the drawing color, placed down the page |
 | Open, Duplicate, Export Page, Export All Pages | Story > Page Management | done | |
 | Change binding point and start page | Page Manager | done | The first page alone or facing page 2, also in Change Story Information |
 | Folio and page numbers | Change Story Information | done | Size, outer corner or center, from the first page number; on the canvas and in every export |
@@ -479,7 +479,7 @@ decorations. Light and heavy pressure and a flick need a tablet.
 | Mixed fonts and sizes in one text layer | Text tool | done | Letters picked by dragging, two clicks or the keys take a font, size, color and style of their own |
 | Letter spacing, line spacing, justification | Text tool | done | Tool Property, also for words being typed; kept on the text layer |
 | Font list with previews and recent fonts | Tool Property | done | Each name in its own font, a search, and the last five picked first |
-| Text along a curve or inside a shape | Text tool | partial | Text on Curve done; text that wraps inside a shape to come |
+| Text along a curve or inside a shape | Text tool | done | Text on Curve; Fit Text to Balloon wraps words to a balloon or any closed outline |
 | Character palette (special glyphs) | Palette | missing | |
 
 ## Vector

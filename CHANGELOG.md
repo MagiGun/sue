@@ -27,6 +27,9 @@ follow [Semantic Versioning](https://semver.org/).
   Property or Ctrl+B, Ctrl+I and Ctrl+U. Text of mixed sizes from a
   Clip Studio Paint file now looks right.
 
+- With the Text tool, Tool Property shows the font, size and style of the
+  text layer you pick, and changes them without typing into the words.
+
 - Pick several pictures at once in Import, Image as Separate Layers.
 
 - Keep the filled areas of an SVG drawing when importing it as vector

@@ -3077,7 +3077,10 @@ Words lettered apart (`lettering::words`) are `TextMarks` on the layer that
 hold only what differs from it: `draw_runs` gives each run its own font,
 style, color and size, and a line the room of its largest letters. Their
 size is a multiple of the layer's (`mark_kind::SCALE`), so scaling the
-layer or fitting it to a balloon keeps the proportions.
+layer or fitting it to a balloon keeps the proportions. With the Text tool
+and nothing being typed, Tool Property follows the picked text layer
+(`lettering::follow`): a change there opens the words quietly, without a
+caret, and closes them as one undo step when the drag or click ends.
 Clicked inside a balloon, the Text tool centers the words in it.
 
 **Fit Text to Balloon.** `lettering::fit` turns what the words sit on into

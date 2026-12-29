@@ -974,6 +974,8 @@ pub struct SuePaint {
     pub(crate) transform: Option<crate::transform_ui::TransformSession>,
     /// Words being typed on the canvas with the Text tool.
     pub(crate) typing: Option<crate::lettering::Typing>,
+    /// The picked text layer Tool Property shows.
+    pub(crate) text_follow: Option<crate::lettering::Follow>,
     /// The keys held this frame (Shift frees a transform's aspect).
     pub(crate) modifiers: egui::Modifiers,
     /// Onion skin shows the cels around the current frame.
@@ -1324,6 +1326,7 @@ impl Default for SuePaint {
             timelapse_export: crate::timelapse::Export::default(),
             transform: None,
             typing: None,
+            text_follow: None,
             modifiers: egui::Modifiers::NONE,
             onion: false,
             light_table: true,

@@ -15,11 +15,13 @@ use crate::tools::{STYLE_BOLD, STYLE_ITALIC, STYLE_STRIKE, STYLE_UNDERLINE};
 use sue_type::raster::{Justify, TextSpec, caret_slots_runs};
 
 mod fit;
+mod follow;
 pub mod native;
 mod spans;
 mod words;
 
 pub(crate) use fit::Fitted;
+pub(crate) use follow::Follow;
 
 /// The class of a text layer.
 pub use crate::doc::TEXT;
@@ -517,6 +519,7 @@ impl SuePaint {
         if let Some(typing) = self.typing.as_mut()
             && typing.holds(p)
         {
+            typing.quiet = false;
             typing.pick(p, false);
             return;
         }
@@ -675,6 +678,9 @@ pub(crate) struct Typing {
     pub selected: std::ops::Range<usize>,
     /// The ones whose look the Text tool's settings show.
     shown: std::ops::Range<usize>,
+    /// Only the settings change, in Tool Property: no caret, and the keys
+    /// stay where they are. It ends with the drag or the click there.
+    pub quiet: bool,
     /// The reading typed in Tool Property.
     pub reading: String,
 }
@@ -749,6 +755,19 @@ impl Look {
             justify: text.justify,
             style: text.style,
         }
+    }
+
+    /// Shows it in the Text tool's settings (the color is the drawing
+    /// color, which stays).
+    fn show(&self, sub: &mut crate::tools::SubTool) {
+        sub.font.clone_from(&self.font);
+        sub.tip.size = self.size;
+        sub.kind = u8::from(self.vertical);
+        sub.whole = self.center;
+        sub.tracking = self.tracking;
+        sub.leading = self.leading;
+        sub.justify = self.justify as u8;
+        sub.text_style = style_bits(self.style);
     }
 
     /// `lettering` lettered this way.
@@ -848,16 +867,8 @@ impl SuePaint {
             self.refresh_all(cx);
         }
         // The Text tool shows the words' own settings.
-        let sub = self.toolbox.current_mut();
-        if sub.tool == crate::tools::Tool::Text {
-            sub.font.clone_from(&lettering.font);
-            sub.tip.size = lettering.size;
-            sub.kind = u8::from(lettering.vertical);
-            sub.whole = lettering.center;
-            sub.tracking = lettering.tracking;
-            sub.leading = lettering.leading;
-            sub.justify = lettering.justify as u8;
-            sub.text_style = style_bits(lettering.style);
+        if self.toolbox.tool() == crate::tools::Tool::Text {
+            Look::of(&lettering).show(self.toolbox.current_mut());
         }
         let settings = self.text_look();
         let mut typing = Typing {
@@ -872,6 +883,7 @@ impl SuePaint {
             anchor: 0,
             selected: 0..0,
             shown: 0..0,
+            quiet: false,
             reading: String::new(),
         };
         let caret = match place {
@@ -963,16 +975,24 @@ impl SuePaint {
         size: [u32; 2],
         cx: &mut AppletContext<'_>,
     ) {
+        if self.typing.is_none() {
+            self.follow_text(cx);
+        }
         let Some(typing) = self.typing.as_ref() else {
             return;
         };
         // A field of Tool Property being typed in (a size, a reading, the
         // search of the font list) has the keys until it is done.
         let id = typing_id();
-        let elsewhere = ui.ctx().text_edit_focused() && !ui.memory(|memory| memory.has_focus(id));
+        let busy = ui.ctx().text_edit_focused() && !ui.memory(|memory| memory.has_focus(id));
+        let elsewhere = busy || typing.quiet;
         let done = self.toolbox.tool() != crate::tools::Tool::Text
             || self.picture() != Some(typing.picture)
             || self.dialog.is_some()
+            || (typing.quiet
+                && !busy
+                && !ui.input(|input| input.pointer.any_down())
+                && self.text_look() == typing.settings)
             || (!elsewhere
                 && ui.input_mut(|input| {
                     input.consume_key(egui::Modifiers::NONE, egui::Key::Escape)
@@ -1001,6 +1021,8 @@ impl SuePaint {
         // words being typed, those picked or all of them.
         if look != typing.settings {
             typing.restyle(look);
+            // Another frame sees whether the change is over.
+            ui.ctx().request_repaint();
         }
         let screen = |[x, y]: [f32; 2]| view.to_screen(viewport, size, pos2(x, y));
         let ctx = ui.ctx().clone();
@@ -1144,6 +1166,9 @@ impl SuePaint {
         }
         if !mesh.is_empty() {
             painter.add(egui::Shape::mesh(mesh));
+        }
+        if typing.quiet {
+            return;
         }
         // Clip Studio Paint's frame around the words being typed.
         if let Some([x0, y0, x1, y1]) = typing.area() {
