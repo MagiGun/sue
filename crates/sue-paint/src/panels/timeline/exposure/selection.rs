@@ -20,6 +20,7 @@ pub(super) struct State {
     pub entry: String,
     pub focus_entry: bool,
     pub seen: u64,
+    pub cues: super::cues::Panel,
 }
 
 impl State {

@@ -1210,7 +1210,7 @@ impl SuePaint {
             "vectors" => self.export_vectors(cx, path),
             "model-textures" => self.export_model_textures(cx, path),
             "layer-comps" => self.export_comps(cx, path),
-            "exposure-sheet-out" => self.export_exposure_sheet(cx, path),
+            "exposure-sheet-out" => self.export_exposure_sheet(cx, path, pick),
             "light-table-file" => self.light_table_file(cx, path),
             "figure-bvh" => self.bvh_picked(cx, path),
             "pose-scanner" => self.scan(cx, path, false),

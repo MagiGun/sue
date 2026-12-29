@@ -651,8 +651,9 @@ impl SuePaint {
     /// Clip the new frames are blank and the cel showing at the frame
     /// shows again after them.
     pub(crate) fn insert_frames(&mut self, cx: &mut AppletContext<'_>, form: &InsertForm) {
-        let Some((picture, out, new_length)) = self.inserted(&cx.world.arena, form) else {
-            return;
+        let (picture, out, new_length) = match self.inserted(&cx.world.arena, form) {
+            Ok(change) => change,
+            Err(error) => return cx.fail(error),
         };
         let edit = Edit::new(tr!("insert-frame"))
             .then(sue_core::txn::SetExtension::set(picture, out))
@@ -670,20 +671,22 @@ impl SuePaint {
         &self,
         arena: &sue_core::Arena,
         form: &InsertForm,
-    ) -> Option<(EntityId, Sequence, u32)> {
-        let (picture, sequence, length) = self.timeline_here(arena)?;
+    ) -> Result<(EntityId, Sequence, u32), String> {
+        let (picture, sequence, length) = self
+            .timeline_here(arena)
+            .ok_or_else(|| tr!("make-timeline-first-animation-timeline-new"))?;
         let count = form.count.max(1);
-        let new_length = length + count;
+        let new_length = length.saturating_add(count);
         let picked = form
             .selected_only
             .then(|| self.timeline_selection(arena, &sequence).tracks);
-        let mut out = editing::shift_tracks(
+        let mut out = editing::try_shift_tracks(
             &sequence,
             form.frame,
             i64::from(count),
             new_length,
             picked.as_deref(),
-        );
+        )?;
         if form.split {
             let tracks: Vec<usize> = picked.clone().unwrap_or_else(|| anim::folders(&sequence));
             for track in tracks {
@@ -707,7 +710,7 @@ impl SuePaint {
                 }
             }
         }
-        Some((picture, out, new_length))
+        Ok((picture, out, new_length))
     }
 
     /// The timeline the palette shows: the one there, or while the Insert
@@ -719,7 +722,7 @@ impl SuePaint {
         if let Some(crate::dialogs::Dialog::Anim(dialog)) = &self.dialog
             && let crate::dialogs::AnimDialog::Insert(form) = dialog.as_ref()
             && form.preview
-            && let Some((picture, sequence, length)) = self.inserted(arena, form)
+            && let Ok((picture, sequence, length)) = self.inserted(arena, form)
         {
             return Some((picture, std::borrow::Cow::Owned(sequence), length, true));
         }
@@ -882,6 +885,12 @@ impl SuePaint {
                 &settings,
             )
         } else {
+            if form.length < anim::length(&cx.world.arena, picture)
+                && let Some(sequence) = anim::timeline(&cx.world.arena, picture)
+                && let Err(error) = anim::xdts::check_duration(sequence, form.length)
+            {
+                return cx.fail(error);
+            }
             let mut edit = Edit::new(tr!("change-settings")).then(settings.apply(picture));
             if let Some(retimed) =
                 anim::edit_timeline_at_rate(&cx.world.arena, picture, form.rate, form.length)

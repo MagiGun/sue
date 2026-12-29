@@ -381,10 +381,10 @@ impl SuePaint {
         let facts = Facts::of(cx);
         let registry = crate::commands::registry();
         let groups: &[&[&str]] = &[
+            // Keep both move targets visible above the fold on a short phone.
+            &["layer.order.up", "layer.order.down"],
             &FOLD_COMMANDS,
             &[
-                "layer.order.up",
-                "layer.order.down",
                 "layer.properties",
                 "layer.toggle.lock",
                 "layer.toggle.lock_alpha",

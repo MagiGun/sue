@@ -1,6 +1,7 @@
 //! Exposure sheet editing and timing exchange.
 
 mod controls;
+mod cues;
 mod grid;
 mod selection;
 
@@ -55,6 +56,15 @@ impl SuePaint {
                 State::open(&tracks, track, now, length, selection)
             });
         state.seen = frame;
+        if let Err(error) = state.cues.refresh(sequence, cx.world.arena.revision()) {
+            cx.fail(error);
+            return Outcome::Cancel;
+        }
+        if state.cues.active() {
+            state.cues.show(ui, theme, cx, picture, length);
+            ui.data_mut(|data| data.insert_temp(id, state));
+            return Outcome::Open;
+        }
         let prior = (state.anchor, state.cursor);
         let grid = grid::Grid {
             arena: &cx.world.arena,
@@ -132,8 +142,24 @@ impl SuePaint {
         }
     }
 
-    /// Writes cel timing in the selected format.
-    pub(crate) fn export_exposure_sheet(&mut self, cx: &mut AppletContext<'_>, path: &Path) {
+    /// CSV can represent only drawing columns. Include reserved headings
+    /// in the count even when the column has no cue yet.
+    pub(crate) fn csv_cue_count(
+        arena: &sue_core::Arena,
+        picture: EntityId,
+    ) -> Result<usize, String> {
+        let sequence = anim::timeline(arena, picture)
+            .ok_or_else(|| tr!("make-timeline-first-animation-timeline-new"))?;
+        Ok(cues::count(&anim::xdts::Cues::of(sequence)?))
+    }
+
+    /// Writes timing in the selected format.
+    pub(crate) fn export_exposure_sheet(
+        &mut self,
+        cx: &mut AppletContext<'_>,
+        path: &Path,
+        pick: &sue_wm::FilePick,
+    ) {
         let Some(picture) = self.picture() else {
             return;
         };
@@ -141,16 +167,33 @@ impl SuePaint {
             self.last_dir = Some(dir.to_path_buf());
         }
         let arena = &cx.world.arena;
-        let (bytes, omitted) =
-            match anim::SheetFormat::of(path).and_then(|f| f.encode(arena, picture)) {
-                Ok(bytes) => bytes,
-                Err(error) => {
-                    cx.fail(error);
-                    return;
-                }
-            };
+        let format = match anim::SheetFormat::of(path) {
+            Ok(format) => format,
+            Err(error) => return cx.fail(error),
+        };
+        // A mobile picker can change the suffix. The XDTS path never
+        // passed through the CSV loss confirmation, so fail before writing.
+        let skipped = if format == anim::SheetFormat::Csv {
+            match Self::csv_cue_count(arena, picture) {
+                Ok(count) => count,
+                Err(error) => return cx.fail(error),
+            }
+        } else {
+            0
+        };
+        if skipped > 0 && pick.type_of(path).is_none() {
+            return cx.fail(tr!("sheet-csv-renamed"));
+        }
+        let (bytes, omitted) = match format.encode(arena, picture) {
+            Ok(bytes) => bytes,
+            Err(error) => {
+                cx.fail(error);
+                return;
+            }
+        };
         let length = anim::length(arena, picture);
         match write_atomic(path, &bytes) {
+            Ok(()) if skipped > 0 => cx.saved(path, tr!("sheet-csv-omitted", count = skipped)),
             Ok(()) if omitted > 0 => cx.saved(path, tr!("xdts-omitted", count = omitted)),
             Ok(()) => cx.saved(path, tr!("frames-count", count = length)),
             Err(error) => cx.fail(tr!("cannot-export", error = crate::why(&error))),
@@ -176,7 +219,36 @@ impl SuePaint {
             cx.fail(error.to_string());
             return;
         }
-        match format.decode(&cx.world.arena, picture, &bytes) {
+        self.import_sheet_bytes(cx, picture, format, bytes);
+    }
+
+    fn import_sheet_bytes(
+        &mut self,
+        cx: &mut AppletContext<'_>,
+        picture: EntityId,
+        format: anim::SheetFormat,
+        bytes: Vec<u8>,
+    ) {
+        if format == anim::SheetFormat::Xdts {
+            match anim::xdts::tables(&bytes) {
+                Ok(tables) if tables.len() > 1 => {
+                    self.ask_sheet_table(&cx.world.arena, picture, bytes, tables);
+                    return;
+                }
+                Err(error) => return cx.fail(error),
+                Ok(_) => {}
+            }
+        }
+        let change = format.decode(&cx.world.arena, picture, &bytes);
+        self.finish_sheet_import(cx, change);
+    }
+
+    pub(crate) fn finish_sheet_import(
+        &mut self,
+        cx: &mut AppletContext<'_>,
+        change: Result<Option<crate::doc::Edit>, String>,
+    ) {
+        match change {
             Ok(Some(edit)) => {
                 if Self::apply(cx, edit)
                     && let Some(doc) = self.doc()

@@ -2,13 +2,26 @@ use super::*;
 use serde_json::{Value, json};
 use sue_model::Sequence;
 
-// Serialize one sparse frame at a time. A long hold needs no frame records.
-fn write(out: &mut Vec<u8>, value: &Value) -> Result<(), String> {
-    serde_json::to_writer(&mut *out, value).map_err(|_| tr!("xdts-large"))?;
-    if out.len() > MAX_BYTES {
-        return Err(tr!("xdts-large"));
+// JSON escaping can expand a single string several times. Bound writes
+// while serializing each sparse frame, including strings authored locally.
+struct Limited<'a>(&'a mut Vec<u8>);
+
+impl std::io::Write for Limited<'_> {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        if bytes.len() > MAX_BYTES.saturating_sub(self.0.len()) {
+            return Err(std::io::ErrorKind::FileTooLarge.into());
+        }
+        self.0.extend_from_slice(bytes);
+        Ok(bytes.len())
     }
-    Ok(())
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+pub(super) fn write(out: &mut Vec<u8>, value: &Value) -> Result<(), String> {
+    serde_json::to_writer(Limited(out), value).map_err(|_| tr!("xdts-large"))
 }
 
 fn columns(arena: &Arena, picture: EntityId, sequence: &Sequence) -> Vec<usize> {
@@ -117,7 +130,8 @@ impl<'a> Sheet<'a> {
     }
 }
 
-/// Write cell timing and drawing marks in bottom-to-top layer order.
+/// Write cell timing and drawing marks in bottom-to-top layer order,
+/// followed by dialogue and camera columns in track-number order.
 /// The second return value counts distinct in-between drawings and
 /// completed ticks whose local marks have no XDTS equivalent. Their
 /// exposures still export. The native artwork and marks are untouched.
@@ -133,7 +147,10 @@ pub fn export_with_report(arena: &Arena, picture: EntityId) -> Result<(Vec<u8>, 
         return Err(tr!("xdts-header"));
     }
     let columns = columns(arena, picture, sequence);
-    if columns.is_empty() {
+    let cues = Cues::of(sequence)?;
+    cues.check_length(anim::length(arena, picture))?;
+    let drawings = !columns.is_empty();
+    if !drawings && !cues.has_columns() {
         return Err(tr!("exposure-csv-no-folders"));
     }
     let mut sheet = Sheet {
@@ -155,7 +172,10 @@ pub fn export_with_report(arena: &Arena, picture: EntityId) -> Result<(Vec<u8>, 
     write(&mut out, &json!(sheet.duration))?;
     out.extend_from_slice(br#","name":"#);
     write(&mut out, &json!(settings.name))?;
-    out.extend_from_slice(br#","timeTableHeaders":[{"fieldId":0,"names":["#);
+    out.extend_from_slice(br#","timeTableHeaders":["#);
+    if drawings {
+        out.extend_from_slice(br#"{"fieldId":0,"names":["#);
+    }
     for (i, &index) in columns.iter().enumerate() {
         let name = anim::track_name(arena, &sequence.tracks[index]);
         if name.trim().is_empty() {
@@ -167,7 +187,14 @@ pub fn export_with_report(arena: &Arena, picture: EntityId) -> Result<(Vec<u8>, 
         }
         write(&mut out, &Value::String(name))?;
     }
-    out.extend_from_slice(br#"]}],"fields":[{"fieldId":0,"tracks":["#);
+    if drawings {
+        out.extend_from_slice(b"]}");
+    }
+    cues.write_headers(&mut out, drawings)?;
+    out.extend_from_slice(br#"],"fields":["#);
+    if drawings {
+        out.extend_from_slice(br#"{"fieldId":0,"tracks":["#);
+    }
     for (i, &index) in columns.iter().enumerate() {
         let track = &sequence.tracks[index];
         let folder = anim::track_name(arena, track);
@@ -185,9 +212,11 @@ pub fn export_with_report(arena: &Arena, picture: EntityId) -> Result<(Vec<u8>, 
         }
         out.extend_from_slice(b"]}");
     }
-    out.extend_from_slice(b"]}]}]}\r\n");
-    if out.len() > MAX_BYTES {
-        return Err(tr!("xdts-large"));
+    if drawings {
+        out.extend_from_slice(b"]}");
     }
+    cues.write_fields(&mut out, drawings)?;
+    out.extend_from_slice(b"]}]}\r\n");
+    read::check_size(std::str::from_utf8(&out).map_err(|_| read::malformed())?)?;
     Ok((out, sheet.between.len() + sheet.completed))
 }

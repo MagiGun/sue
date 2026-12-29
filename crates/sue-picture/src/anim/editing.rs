@@ -620,7 +620,30 @@ pub fn shift_tracks(
     length: u32,
     only: Option<&[usize]>,
 ) -> Sequence {
+    try_shift_tracks(sequence, frame, by, length, only).unwrap_or_else(|_| sequence.clone())
+}
+
+/// Shift selected tracks or all tracks and sheet cues as one operation.
+/// Use this checked form before committing a corresponding duration change.
+///
+/// # Errors
+/// Invalid length, or shifting would lose unsupported cue data.
+pub fn try_shift_tracks(
+    sequence: &Sequence,
+    frame: u32,
+    by: i64,
+    length: u32,
+    only: Option<&[usize]>,
+) -> Result<Sequence, String> {
+    if !(1..=super::MAX_TIMELINE_FRAMES).contains(&length)
+        || by.unsigned_abs() > u64::from(super::MAX_TIMELINE_FRAMES)
+    {
+        return Err(tr!("timeline-too-long"));
+    }
     let mut out = sequence.clone();
+    if only.is_none() {
+        super::xdts::shift_cues(&mut out, frame, by, length)?;
+    }
     let rate = out.rate;
     let picked = |index: usize| only.is_none_or(|tracks| tracks.contains(&index));
     for index in folders(sequence).into_iter().filter(|index| picked(*index)) {
@@ -706,7 +729,7 @@ pub fn shift_tracks(
             super::cadence::shift(track, frame as u32, by, length);
         }
     }
-    out
+    Ok(out)
 }
 
 /// The edit that inserts (`count` above 0) or deletes (below 0) frames
@@ -730,7 +753,7 @@ pub fn insert_frames(
     } else {
         (i64::from(length) + count).clamp(1, 100_000) as u32
     };
-    let shifted = shift_tracks(sequence, frame, count, new_length, only);
+    let shifted = try_shift_tracks(sequence, frame, count, new_length, only).ok()?;
     let label = if count > 0 {
         tr!("insert-frame")
     } else {

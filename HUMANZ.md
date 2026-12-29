@@ -5686,3 +5686,23 @@ weights on the original triangle for depth, material and brush hits.
 The GPU preview includes clipped endpoints when bounding its target.
 The distance transform for outlines uses midpoint intersections to
 keep a one-pixel distinction at large coordinates.
+
+### Exposure sheet cues and selected XDTS import
+
+The active sequence holds sparse dialogue and camera fields in
+`anim.xdts.cues`. Cue columns use their numeric slots, including blank
+and repeated headings. A drawing assignment does not reindex them.
+The sheet caches visible rows by arena revision. Paint and the local
+MCP submit a validated heading or instruction edit through the same
+document history. Inserting or deleting frames across tracks repairs
+the surviving continuation. Column moves retain sparse records and
+track metadata. Duration checks prevent silent cue loss.
+
+One selected XDTS table can update the current timeline. Unsupported
+field or instruction IDs and extra root, table or drawing metadata
+stop the import before mutation. Cue metadata survives as JSON values.
+Export writes one table and reports omitted drawing marks. The CSV
+writer counts omitted cue columns before it opens the destination.
+Use `sue_sheet` for local inspection and edits and `sue_file` for
+previewing or exchanging a sheet. Imports can guard the source stamp
+along with the session revision.

@@ -58,10 +58,11 @@ impl Grid<'_> {
         let first = theme.space(Space::P8) * 8.;
         let width = ui.available_width();
         let tracks = self.tracks;
+        let columns = tracks.len() + state.cues.count();
         let fit = ((width - first - 2. * gap) / 100.)
             .floor()
             .max(1.)
-            .min(tracks.len().max(1) as f32);
+            .min(columns.max(1) as f32);
         let col = ((width - first - 2. * gap) / fit).clamp(96., 340.);
         // Keep the footer in the viewport, including on a short phone.
         let available = ui
@@ -77,7 +78,7 @@ impl Grid<'_> {
             let o = ui.max_rect().min;
             // The column headings take the same height as a frame.
             let rows = self.length + 1;
-            ui.set_min_size(vec2(first + tracks.len() as f32 * col, row * rows as f32));
+            ui.set_min_size(vec2(first + columns as f32 * col, row * rows as f32));
             let clip = ui.clip_rect();
             let corner = clip.min.max(o);
             let cells = Rect::from_min_max(corner + vec2(first, row), clip.max);
@@ -91,10 +92,19 @@ impl Grid<'_> {
                 count: tracks.len(),
                 length: self.length,
             };
-            if std::mem::take(&mut state.reveal) {
+            let reveal = std::mem::take(&mut state.reveal);
+            if let Some(at) = state
+                .cues
+                .jump
+                .take()
+                .map(|(col, row)| Cell {
+                    col: tracks.len() + col,
+                    row,
+                })
+                .or_else(|| reveal.then_some(state.cursor))
+            {
                 let mut target = Rect::from_min_size(
-                    area.origin
-                        + vec2(state.cursor.col as f32 * col, state.cursor.row as f32 * row),
+                    area.origin + vec2(at.col as f32 * col, at.row as f32 * row),
                     area.step,
                 );
                 // Include the frozen number strip and header in the request.
@@ -103,7 +113,7 @@ impl Grid<'_> {
             }
             area.drag(ui, state);
             let range = visible(corner.y - o.y, cells.height(), row, self.length as usize);
-            let cols = visible(corner.x - o.x, cells.width(), col, tracks.len());
+            let cols = visible(corner.x - o.x, cells.width(), col, columns);
             let rows = range.start as u32..range.end as u32;
             let body = theme.text_font(TextRole::Body);
             let caption = theme.text_font(TextRole::Caption);
@@ -183,15 +193,71 @@ impl Grid<'_> {
                 pos2(clip.right(), cells.top()),
             ));
             for i in cols {
-                let track = tracks[i];
+                let x = o.x + first + col * i as f32;
+                let title = Rect::from_min_size(pos2(x, corner.y), vec2(col, row)).shrink(gap);
+                let Some(&track) = tracks.get(i) else {
+                    // Cue columns share the scroll and frame scale. Drawing
+                    // selections and clipboard operations stop at the last cel.
+                    let index = i - tracks.len();
+                    let label = if col < 160. {
+                        state.cues.caption(index)
+                    } else {
+                        state.cues.title(index).to_owned()
+                    };
+                    let head = Button::new(
+                        RichText::new(label.lines().next().unwrap_or_default())
+                            .strong()
+                            .font(caption.clone()),
+                    )
+                    .min_size(title.size())
+                    .truncate();
+                    if heads
+                        .place(title, head)
+                        .on_hover_text(state.cues.title(index))
+                        .clicked()
+                    {
+                        state.cues.open(index, state.cursor.row, true);
+                    }
+                    for f in rows.clone() {
+                        let rect = Rect::from_min_size(pos2(x, y(f)), vec2(col, row))
+                            .shrink2(vec2(gap, half_gap));
+                        let mut cell = ui.new_child(
+                            UiBuilder::new()
+                                .id_salt(("sheet-cue", index, f))
+                                .max_rect(rect),
+                        );
+                        cell.set_clip_rect(cells);
+                        let text = state.cues.preview(index, f);
+                        let button = Button::new(
+                            text.as_deref()
+                                .and_then(|s| s.lines().next())
+                                .unwrap_or_default(),
+                        )
+                        .frame(text.is_some())
+                        .min_size(rect.size())
+                        .truncate();
+                        let tip = format!(
+                            "{} / {} / {}",
+                            state.cues.title(index),
+                            f + 1,
+                            text.as_deref().unwrap_or_default()
+                        );
+                        let response = cell.place(rect, button);
+                        response.widget_info(|| {
+                            egui::WidgetInfo::labeled(egui::Role::Button, true, &tip)
+                        });
+                        if response.on_hover_text(tip).clicked() {
+                            state.cues.open(index, f, false);
+                        }
+                    }
+                    continue;
+                };
                 let t = &self.sequence.tracks[track];
                 let editable = self.editable(track);
-                let x = o.x + first + col * i as f32;
                 let mut label = anim::track_name(self.arena, t);
                 if !editable {
                     label = tr!("sheet-read-only", name = label);
                 }
-                let title = Rect::from_min_size(pos2(x, corner.y), vec2(col, row)).shrink(gap);
                 if state.columns().contains(&i) {
                     heads
                         .painter()

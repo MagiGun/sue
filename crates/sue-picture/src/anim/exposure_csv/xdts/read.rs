@@ -4,18 +4,18 @@ use serde_json::Value;
 use sue_core::{Rate, txn::SetProperty};
 use sue_model::SequenceEdit;
 
-fn malformed() -> String {
+pub(super) fn malformed() -> String {
     tr!("xdts-malformed")
 }
 
-fn array<'a>(node: &'a Value, key: &str) -> Result<&'a [Value], String> {
+pub(super) fn array<'a>(node: &'a Value, key: &str) -> Result<&'a [Value], String> {
     node[key]
         .as_array()
         .map(Vec::as_slice)
         .ok_or_else(malformed)
 }
 
-fn number(node: &Value, key: &str) -> Result<u32, String> {
+pub(super) fn number(node: &Value, key: &str) -> Result<u32, String> {
     node[key]
         .as_u64()
         .and_then(|n| n.try_into().ok())
@@ -28,6 +28,45 @@ fn header_number(header: &Value, key: &str) -> Result<u32, String> {
         .filter(|s| (1..=4).contains(&s.len()) && s.bytes().all(|c| c.is_ascii_digit()))
         .and_then(|s| s.parse().ok())
         .ok_or_else(|| tr!("xdts-header"))
+}
+
+// The byte limit alone still allows millions of empty nested objects.
+// Limit JSON structure before building a Value tree, ignoring punctuation
+// inside quoted dialogue and escaped quotes.
+pub(super) fn check_size(text: &str) -> Result<(), String> {
+    if text.len() > MAX_BYTES {
+        return Err(tr!("xdts-large"));
+    }
+    let mut quoted = false;
+    let mut escaped = false;
+    let mut nodes = 0;
+    let mut objects = 0;
+    for byte in text.bytes() {
+        if escaped {
+            escaped = false;
+        } else if quoted && byte == b'\\' {
+            escaped = true;
+        } else if byte == b'"' {
+            quoted = !quoted;
+        } else if !quoted && matches!(byte, b'{' | b'[' | b',') {
+            nodes += 1;
+            objects += usize::from(byte == b'{');
+            if objects > 240_000 || nodes > 1_500_000 {
+                return Err(tr!("xdts-cue-size"));
+            }
+        }
+    }
+    Ok(())
+}
+
+// Where data is translated into native drawing assignments there is no
+// place to retain arbitrary vendor payloads. Refuse before replacing keys.
+fn known(node: &Value, keys: &[&str]) -> Result<(), String> {
+    let object = node.as_object().ok_or_else(malformed)?;
+    if object.keys().any(|key| !keys.contains(&key.as_str())) {
+        return Err(tr!("xdts-extra"));
+    }
+    Ok(())
 }
 
 fn parse(bytes: &[u8]) -> Result<Value, String> {
@@ -43,8 +82,17 @@ fn parse(bytes: &[u8]) -> Result<Value, String> {
     if first.strip_suffix('\r').unwrap_or(first) != MAGIC {
         return Err(malformed());
     }
-    serde_json::from_str(body)
-        .map_err(|e| tr!("xdts-json", line = e.line() + 1, column = e.column()))
+    check_size(body)?;
+    let root: Value = serde_json::from_str(body)
+        .map_err(|e| tr!("xdts-json", line = e.line() + 1, column = e.column()))?;
+    known(&root, &["version", "header", "timeTables"])?;
+    if !root["version"].is_i64() && !root["version"].is_u64() {
+        return Err(malformed());
+    }
+    if array(&root, "timeTables")?.is_empty() {
+        return Err(tr!("xdts-needs-table"));
+    }
+    Ok(root)
 }
 
 // trackNo indexes the names array, regardless of the order of the records.
@@ -56,12 +104,15 @@ fn columns(table: &Value) -> Result<&[Value], String> {
             return Err(malformed());
         }
         match number(header, "fieldId")? {
-            0 if columns.is_none() => columns = Some(names),
+            0 if columns.is_none() => {
+                known(header, &["fieldId", "names"])?;
+                columns = Some(names);
+            }
             3 | 5 => (),
             _ => return Err(tr!("xdts-fields")),
         }
     }
-    columns.ok_or_else(|| tr!("xdts-no-tracks"))
+    Ok(columns.unwrap_or_default())
 }
 
 #[derive(Default)]
@@ -73,6 +124,7 @@ struct Frame<'a> {
 
 impl<'a> Frame<'a> {
     fn add(&mut self, data: &'a Value, frame: u32) -> Result<(), String> {
+        known(data, &["id", "values"])?;
         let invalid = || tr!("xdts-instruction", frame = frame + 1);
         let [value] = array(data, "values")? else {
             return Err(invalid());
@@ -96,6 +148,7 @@ impl<'a> Frame<'a> {
 fn instructions(track: &Value, duration: u32) -> Result<BTreeMap<u32, Frame<'_>>, String> {
     let mut frames = BTreeMap::<u32, Frame<'_>>::new();
     for record in array(track, "frames")? {
+        known(record, &["frame", "data"])?;
         let frame = number(record, "frame")?;
         if frame >= duration {
             return Err(tr!("xdts-duration"));
@@ -198,27 +251,76 @@ impl Sheet<'_> {
     }
 }
 
-/// Prepare a single undoable import onto existing layers. Only supplied
-/// cell tracks and frames within the table's duration are replaced. Grow
-/// a shorter timeline, keep the native frame rate and retain drawing roles
-/// where the sheet supplies no drawing mark.
-///
-/// # Errors
-/// Reject invalid files, unresolved or locked targets and instructions
-/// Sue cannot represent before any changes reach the document.
-pub fn import(arena: &Arena, picture: EntityId, bytes: &[u8]) -> Result<Option<Edit>, String> {
-    let root = parse(bytes)?;
-    if !root["version"].is_i64() && !root["version"].is_u64() {
-        return Err(malformed());
-    }
-    let [table] = array(&root, "timeTables")? else {
-        return Err(tr!("xdts-tables"));
-    };
+/// A selection label for a table in file order.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TableInfo {
+    /// The exact sheet name. Duplicate names are distinguished by index.
+    pub name: String,
+    /// Length in frames.
+    pub duration: u32,
+}
+
+fn info(table: &Value) -> Result<TableInfo, String> {
     let duration = number(table, "duration")?;
-    if !(1..=100_000).contains(&duration) {
+    if !(1..=anim::MAX_TIMELINE_FRAMES).contains(&duration) {
         return Err(tr!("xdts-duration"));
     }
-    let name = table["name"].as_str().ok_or_else(malformed)?;
+    let name = table["name"].as_str().ok_or_else(malformed)?.to_owned();
+    Ok(TableInfo { name, duration })
+}
+
+/// List sheets in input order. Validate instructions on selection.
+///
+/// # Errors
+/// Invalid signature, version, table list, name or duration.
+pub fn tables(bytes: &[u8]) -> Result<Vec<TableInfo>, String> {
+    let root = parse(bytes)?;
+    array(&root, "timeTables")?.iter().map(info).collect()
+}
+
+/// Import the only table in a file. Use [`import_table`] for a chosen cut.
+///
+/// # Errors
+/// Ambiguous or invalid files, unresolved or locked targets, or data
+/// Sue cannot retain. No changes reach the document on failure.
+pub fn import(arena: &Arena, picture: EntityId, bytes: &[u8]) -> Result<Option<Edit>, String> {
+    let root = parse(bytes)?;
+    let [table] = array(&root, "timeTables")? else {
+        return Err(tr!("xdts-select-table"));
+    };
+    prepare(arena, picture, &root, table)
+}
+
+/// Import only the selected zero-based table as one undoable edit. Replace
+/// explicit tracks within its duration and grow a shorter native timeline.
+/// Keep the existing frame rate and all unsupplied tracks.
+///
+/// # Errors
+/// An invalid table index or the same validation failures as [`import`].
+pub fn import_table(
+    arena: &Arena,
+    picture: EntityId,
+    bytes: &[u8],
+    index: usize,
+) -> Result<Option<Edit>, String> {
+    let root = parse(bytes)?;
+    let table = array(&root, "timeTables")?
+        .get(index)
+        .ok_or_else(|| tr!("xdts-select-table"))?;
+    prepare(arena, picture, &root, table)
+}
+
+fn prepare(
+    arena: &Arena,
+    picture: EntityId,
+    root: &Value,
+    table: &Value,
+) -> Result<Option<Edit>, String> {
+    known(table, &["duration", "name", "timeTableHeaders", "fields"])?;
+    let TableInfo { name, duration } = info(table)?;
+    if arena.get_by_id(picture).is_ok_and(picture::is_locked) {
+        return Err(tr!("timeline-locked-rows"));
+    }
     let columns = columns(table)?;
     let sequence = anim::timeline(arena, picture)
         .ok_or_else(|| tr!("make-timeline-first-animation-timeline-new"))?;
@@ -234,23 +336,24 @@ pub fn import(arena: &Arena, picture: EntityId, bytes: &[u8]) -> Result<Option<E
     };
     let mut next = sequence.clone();
     let mut selected = BTreeSet::new();
-    let fields = table.get("fields").ok_or_else(|| tr!("xdts-no-tracks"))?;
-    for field in fields.as_array().ok_or_else(malformed)? {
-        let kind = number(field, "fieldId")?;
-        if !matches!(kind, 0 | 3 | 5) {
+    let fields = match table.get("fields") {
+        Some(_) => array(table, "fields")?,
+        None => &[],
+    };
+    let incoming = Cues::from_table(table, fields, duration)?;
+    let mut drawings = false;
+    for field in fields {
+        if number(field, "fieldId")? != 0 {
+            continue;
+        }
+        if drawings {
             return Err(tr!("xdts-fields"));
         }
+        drawings = true;
+        known(field, &["fieldId", "tracks"])?;
         for source in array(field, "tracks")? {
+            known(source, &["trackNo", "frames"])?;
             let index = number(source, "trackNo")? as usize;
-            if kind != 0 {
-                // Empty dialog and camera placeholders are common.
-                for frame in array(source, "frames")? {
-                    if !array(frame, "data")?.is_empty() {
-                        return Err(tr!("xdts-other-fields"));
-                    }
-                }
-                continue;
-            }
             let folder = columns
                 .get(index)
                 .and_then(Value::as_str)
@@ -267,9 +370,13 @@ pub fn import(arena: &Arena, picture: EntityId, bytes: &[u8]) -> Result<Option<E
             sheet.apply_track(track, folder, source)?;
         }
     }
-    if selected.is_empty() {
-        return Err(tr!("xdts-no-tracks"));
+    if selected.is_empty() && !incoming.has_columns() {
+        return Err(tr!("xdts-needs-columns"));
     }
+    let mut cues = Cues::of(sequence)?;
+    cues.check_length(old_length)?;
+    cues.overlay(incoming, duration)?;
+    cues.store(&mut next)?;
 
     let title = tr!("exposure-sheet");
     let mut edit = Edit::new(&title);
@@ -306,6 +413,7 @@ pub fn import(arena: &Arena, picture: EntityId, bytes: &[u8]) -> Result<Option<E
         changed = true;
     }
     if let Some(header) = root.get("header") {
+        known(header, &["cut", "scene"])?;
         for (key, property, old) in [
             ("scene", setup::SCENE, settings.scene),
             ("cut", setup::SHOT, settings.shot),

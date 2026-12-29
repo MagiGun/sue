@@ -5,6 +5,8 @@ use std::io::Write;
 use sue_paint::{anim, clip_io, psd_io};
 use sue_wm::ArenaEdit;
 
+mod sheet;
+
 impl Session {
     pub(super) fn exchange(&self, args: &Json, name: &str) -> Answer {
         if self.workspace.join(name).try_exists().map_err(err)? {
@@ -69,55 +71,6 @@ impl Session {
         published["report"] = report;
         published["poster_frame"] = json!(frame.unwrap_or(0));
         Ok(published)
-    }
-
-    /// Use the same whole-folder import as the exposure sheet. Validate
-    /// before publishing any edit, including the size of the private copy.
-    pub(super) fn exchange_sheet(&mut self, args: &Json, name: &str, import: bool) -> Answer {
-        let pic = self.active_picture()?;
-        let format = anim::SheetFormat::of(std::path::Path::new(name))?;
-        if args.as_object().is_none_or(|obj| obj.len() != 2) {
-            return Err("Supply just the action and the sheet filename.".into());
-        }
-        let arena = &self.runtime.engine.world.arena;
-        if !import {
-            let (bytes, omitted) = format.encode(arena, pic)?;
-            let mut result = self.publish(name, |out| out.write_all(&bytes))?;
-            result["frames"] = json!(anim::length(arena, pic));
-            result["omitted_marks"] = json!(omitted);
-            return Ok(result);
-        }
-        if sue_model::picture::is_locked(arena.get_by_id(pic).map_err(err)?) {
-            return Err("The picture is locked.".into());
-        }
-        let too_large = format!("Use a UTF-8 exposure sheet up to {} bytes.", format.limit());
-        if std::fs::symlink_metadata(self.workspace.join(name))
-            .map_err(err)?
-            .len()
-            > format.limit() as u64
-        {
-            return Err(too_large);
-        }
-        let target = self.input_copy(name)?;
-        let read = || {
-            let mut bytes = Vec::new();
-            use std::io::Read;
-            std::fs::File::open(&target)?
-                .take(format.limit() as u64 + 1)
-                .read_to_end(&mut bytes)?;
-            Ok::<_, std::io::Error>(bytes)
-        };
-        let bytes = read();
-        let _ = std::fs::remove_file(&target);
-        let next = format.decode(arena, pic, &bytes.map_err(err)?)?;
-        let changed = next.is_some();
-        if let Some(edit) = next {
-            self.context(|cx| cx.apply(ArenaEdit(edit))).map_err(err)?;
-            self.frames(3);
-        }
-        Ok(
-            json!({"file":name,"changed":changed,"frames":anim::length(&self.runtime.engine.world.arena,pic)}),
-        )
     }
 
     pub(super) fn import_frames(&mut self, args: &Json) -> Answer {

@@ -67,6 +67,7 @@ tool errors without a separate library.
 | `sue_path` | Paint lines, curves, pressure contours and antialiased fills as one raster edit. |
 | `sue_ink` | Search built-in presets and paint real pressure-sensitive strokes on a raster layer. |
 | `sue_cel` | Create, inspect, expose, hold and reuse animation drawings. |
+| `sue_sheet` | Inspect, preview and edit dialogue and camera columns on the active exposure sheet. |
 | `sue_light` | Inspect and key light and fog on standalone 3D models and World members. |
 | `sue_playback` | Inspect playback markers and set frame preparation, preview size, timing and the 2D camera view. |
 | `sue_timing` | Inspect actor timing and set independent drawing and movement rates for a range. |
@@ -1306,32 +1307,129 @@ tool call for each image. Numerical previews can run in `sue_batch`.
 For large scenes request the numbers first and use a frame export to
 check the whole shot.
 
-## Exchange cel timing
+## Exchange cel timing and sheet cues
 
-On an open Paint canvas use `sue_file`. Start with an export to learn
-the exact folder and drawing names. Use a fresh output filename. Change
-timing in a copy and import either Sue CSV or a single XDTS table.
+Use `sue_file` with an open picture and timeline. A sheet uses existing
+drawings by name and preserves the timeline rate. Import can extend the
+timeline. Export to a fresh filename and keep the original file. The
+limit is 16 MiB. Frame indices in tool calls and XDTS start at zero.
+
+### Inspect and edit cues
+
+Call `sue_sheet` with `{"action":"list"}`. Track numbers start at zero
+within each of `dialogue` and `camera`. Names can repeat or be empty.
+Append at the field's column count or rename an existing track. Send
+each example separately. Replace the revisions with the actual values
+returned by preview.
 
 ```json
-{"action":"export_sheet","name":"Take 1.xdts"}
+{"action":"preview","field":"dialogue","track":0,"heading":"Voice"}
 ```
+
 ```json
-{"action":"import_sheet","name":"Retimed.xdts"}
+{"action":"apply","field":"dialogue","track":0,"heading":"Voice","if_revision":41}
 ```
 
-The suffix selects the format. The export response gives `frames` and
-`omitted_marks`. On XDTS output review this count for in-between drawing
-roles or completed ticks without a standard symbol. CSV carries timing
-alone. Import changes only the listed folders. It resolves existing cels
-by name, keeps the picture rate, and never shortens a longer timeline.
-Check `changed` before using Undo. A matching sheet makes no undo step.
+```json
+{"action":"preview","field":"dialogue","track":0,"frame":2,"values":["Pax","Now!"]}
+```
 
-Use one-based frames in Sue CSV and zero-based frames in XDTS. For CSV
-use a Frame header followed by folder names. Empty cells and skipped
-rows hold. A lowercase x clears the cel. Prefix a drawing literally
-named x with an apostrophe. XDTS can exchange key and breakdown marks
-and timing ticks. Send cel tracks only. Dialogue and camera instructions
-cannot be applied. Sheets are limited to 16 MiB.
+```json
+{"action":"apply","field":"dialogue","track":0,"frame":2,"values":["Pax","Now!"],"if_revision":42}
+```
+
+`preview` and `apply` show the prior heading or record, the proposal and
+`would_change`. Apply requires the current `if_revision`. Each change
+takes one undo. Use `sue_action` with `{"kind":"undo"}` or
+`{"kind":"redo"}`. On a stale revision read and preview again.
+
+```json
+{"action":"read","field":"dialogue","track":0,"frame":2}
+```
+
+Omit `frame` for sparse rows. Pass `next_offset` as `offset` to page
+through rows or columns, 16 at a time. A missing row has `present:false`.
+A stored row with no instruction has `present:true` and `values:[]`.
+Extension counts report retained properties at each level. Null means
+the object is absent. List entries use short text. Read one frame for
+up to 64 KiB per instruction. Avoid replaying truncated snippets.
+
+Use `move_to` to move a whole column with its records, or
+`remove_empty:true` to remove a column for which read reports
+`can_remove_empty:true`. A destination is the new zero-based position
+in the same field. Refresh list after each move or removal, since
+numbered slots can change. Apply the same change with the returned
+revision after reviewing the preview.
+
+```json
+{"action":"preview","field":"dialogue","track":1,"move_to":0}
+```
+
+```json
+{"action":"preview","field":"camera","track":2,"remove_empty":true}
+```
+
+Dialogue takes a speaker and optional line. For a camera column, enter
+direction, x, y, magnification percent, angle and center x and y as
+strings. Trailing values can be omitted. Keep empty strings and exact
+number spelling. These notes drive neither audio nor camera movement.
+
+```json
+{"action":"preview","field":"camera","track":0,"frame":4,"values":["PAN LEFT","001.0","","105.50","-3","32","18"]}
+```
+
+Use `["SYMBOL_HYPHEN"]` to continue the preceding instruction on the
+next frame. Camera continuations may include their own parameters.
+Use `[]` to clear one instruction. Check `restart_frame` for a following
+continuation restarting as a new instruction.
+
+### Import one table or publish a copy
+
+On `sue_file`, preview an XDTS book to see table numbers, names and
+durations. Use `table_offset` for the next page. For several tables,
+choose by number and preview again to validate the selected instructions.
+Replace `STAMP` with the returned `source_stamp` to catch file changes.
+
+```json
+{"action":"import_sheet","name":"Book.xdts","preview":true}
+```
+
+```json
+{"action":"import_sheet","name":"Book.xdts","table":1,"preview":true,"if_source":"STAMP"}
+```
+
+```json
+{"action":"import_sheet","name":"Book.xdts","table":1,"if_source":"STAMP","if_revision":43}
+```
+
+Single-table files need no `table`. Only the chosen table enters the
+picture. Explicit tracks replace rows within its duration. Unspecified
+tracks and later frames remain. Unsupported instructions that cannot
+be preserved stop the import. Check `changed` before undoing.
+
+```json
+{"action":"export_sheet","name":"Take.xdts"}
+```
+
+XDTS exports one active timeline, including dialogue, camera notes,
+key and breakdown marks and timing ticks. CSV exports only drawing timing.
+Preview first to see `warnings`, `omitted_marks` and `omitted_cue_columns`.
+If `has_omissions` is true, publication requires `allow_omissions:true`.
+This applies even to empty reserved cue columns in CSV and unsupported
+drawing marks in XDTS.
+
+```json
+{"action":"export_sheet","name":"Timing.csv","preview":true}
+```
+
+```json
+{"action":"export_sheet","name":"Timing.csv","allow_omissions":true,"if_revision":44}
+```
+
+In Sue CSV use a Frame header followed by folder names. Rows start at
+frame **1**. Empty entries and skipped rows hold. A lowercase x clears
+the cel. Prefix a drawing literally named x with an apostrophe. CSV
+import replaces each listed drawing track in full and leaves cues intact.
 
 ### Bristle gaps in sue_ink
 

@@ -528,7 +528,11 @@ fn frame_insert_delete(paint: &mut SuePaint, cx: &mut AppletContext<'_>, call: C
         return;
     }
     let (by, new_length) = (-1, length.saturating_sub(1).max(1));
-    let sequence = anim::shift(&sequence, here.frame, by, new_length);
+    let sequence =
+        match anim::editing::try_shift_tracks(&sequence, here.frame, by, new_length, None) {
+            Ok(shifted) => shifted,
+            Err(error) => return cx.fail(error),
+        };
     let edit = Edit::new(if by > 0 {
         tr!("insert-frame")
     } else {

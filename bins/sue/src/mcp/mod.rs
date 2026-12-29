@@ -16,6 +16,7 @@ mod pins;
 mod playback;
 mod protocol;
 mod rates;
+mod sheet;
 mod swatches;
 mod timeline_effects;
 mod timing;
@@ -98,6 +99,7 @@ fn registry() -> Vec<Tool> {
         swatches::tool_spec(),
         timeline_effects::tool_spec(),
         cels::cel_tool(),
+        sheet::tool_spec(),
         pins::pins_tool(),
         document::preview_tool(),
         document::inspect_tool(),
@@ -142,7 +144,13 @@ fn registry() -> Vec<Tool> {
                 }
             }
         }
-        entry.schema["inputSchema"]["properties"]["if_revision"] = json!({"type":"integer","minimum":0,"description":"Optional. Reject stale changes after another edit."});
+        let revision = if entry.schema["name"] == "sue_sheet" {
+            "Required for apply. Use the revision from the reviewed sheet."
+        } else {
+            "Optional. Reject stale changes after another edit."
+        };
+        entry.schema["inputSchema"]["properties"]["if_revision"] =
+            json!({"type":"integer","minimum":0,"description":revision});
     }
     tools
 }
@@ -334,6 +342,12 @@ impl Session {
             }
         }
         let before = self.runtime.revision();
+        if name == "sue_sheet"
+            && args["action"] == "apply"
+            && args["if_revision"].as_u64().is_none()
+        {
+            return Err("Apply requires if_revision from a current sheet review.".into());
+        }
         if args["if_revision"].as_u64().is_some_and(|r| r != before) {
             return Err(format!("Stale revision. Current revision is {before}"));
         }
@@ -360,6 +374,7 @@ impl Session {
                 name,
                 "sue_between"
                     | "sue_limb"
+                    | "sue_sheet"
                     | "sue_timing"
                     | "sue_motion"
                     | "sue_timeline_effects"

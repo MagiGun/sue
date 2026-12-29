@@ -13,6 +13,7 @@ use crate::studio::SuePaint;
 
 mod camera;
 mod goto;
+mod sheet;
 
 /// Onion Skin Settings, as Clip Studio Paint lays them out: how many cels
 /// show before and after, their colors, and how faint they are.
@@ -132,6 +133,13 @@ impl SuePaint {
             return;
         }
         if let Some(picture) = self.picture()
+            && length < crate::anim::length(&cx.world.arena, picture)
+            && let Some(sequence) = crate::anim::timeline(&cx.world.arena, picture)
+            && let Err(error) = crate::anim::xdts::check_duration(sequence, length)
+        {
+            return cx.fail(error);
+        }
+        if let Some(picture) = self.picture()
             && let Some(edit) =
                 crate::anim::edit_timeline_at_rate(&cx.world.arena, picture, rate, length)
         {
@@ -166,6 +174,8 @@ use sue_wm::ui::{self as wm_ui, TextRole};
 pub(crate) enum AnimDialog {
     /// Move the playhead without changing the timeline.
     GoToFrame(goto::Form),
+    /// Choose one XDTS table or confirm a cel-only CSV export.
+    Sheet(sheet::Form),
     /// The name and output frame of a new 2D camera folder.
     Camera(camera::Form),
     /// New Timeline, or Change Settings of the one shown.
@@ -206,6 +216,7 @@ impl AnimDialog {
     pub(super) fn title(&self) -> String {
         match self {
             Self::GoToFrame(_) => tr!("go-to-frame"),
+            Self::Sheet(form) => form.title(),
             Self::Camera(_) => tr!("camera-folder-2d"),
             Self::Timeline(form) if form.new => tr!("new-timeline-2"),
             Self::Timeline(_) => tr!("change-settings"),
@@ -236,6 +247,7 @@ impl AnimDialog {
         let row = wm_ui::Density::Regular.row();
         let rows: f32 = match self {
             Self::GoToFrame(_) => return egui::Vec2::new(row * 11., row * 6.),
+            Self::Sheet(_) => 5.0,
             Self::Camera(_) => 5.5,
             Self::Timeline(_) => 11.5,
             Self::Movie(_) => 10.5,
@@ -257,6 +269,7 @@ impl AnimDialog {
     pub(super) fn ui(&mut self, ui: &mut Ui, theme: &Theme, arena: &sue_core::Arena) -> Outcome {
         match self {
             Self::GoToFrame(form) => form.ui(ui, theme),
+            Self::Sheet(form) => form.ui(ui, theme),
             Self::Camera(form) => form.ui(ui, theme),
             Self::Timeline(form) => timeline_form_ui(ui, form, theme),
             Self::Movie(form) => movie_ui(ui, form, theme),
@@ -294,6 +307,7 @@ impl SuePaint {
     pub(super) fn anim_dialog_ok(&mut self, cx: &mut AppletContext<'_>, dialog: AnimDialog) {
         match dialog {
             AnimDialog::GoToFrame(form) => form.apply(self, &cx.world.arena),
+            AnimDialog::Sheet(form) => form.apply(self, cx),
             AnimDialog::Camera(form) => form.apply(self, cx),
             AnimDialog::Timeline(form) => self.timeline_form_ok(cx, &form),
             AnimDialog::Movie(form) => self.ask_movie_file(cx, form),

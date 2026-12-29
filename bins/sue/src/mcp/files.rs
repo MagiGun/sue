@@ -30,7 +30,7 @@ impl Drop for Private {
 pub(super) fn tool_spec() -> Tool {
     tool(
         "sue_file",
-        "List workspace inputs, open a private copy, drop an image into the current canvas (or 2 to 4096 pictures together via files for Import Pictures review) or a .suebrush or .suepack for review with sue_ui, save a new .sue checkpoint, export a new .clip/.psd/.psb with a frame preview and conversion report, import_frames from files in playback order, export_frames as a .zip of full-resolution PNGs or export_movie as .avi or .mp4 where supported (up to 4096 frames, playback range and timeline rate by default), export_sheet or import_sheet (.csv or .xdts), or answer/cancel the pending file picker. CSV frame numbers start at 1. XDTS cel timing and key or breakdown marks use zero-based frame numbers. Review omitted_marks on XDTS export. Import replaces each listed animation folder in full, using existing drawings. Empty entries hold, x clears. Use single filenames. Native Save works in private storage. Use this tool to publish a copy before disconnecting.",
+        "List workspace inputs, open a private copy, drop an image into the current canvas (or 2 to 4096 pictures together via files for Import Pictures review) or a .suebrush or .suepack for review with sue_ui, save a new .sue checkpoint, export a new .clip/.psd/.psb with a frame preview and conversion report, import_frames from files in playback order, export_frames as a .zip of full-resolution PNGs or export_movie as .avi or .mp4 where supported (up to 4096 frames, playback range and timeline rate by default), export_sheet or import_sheet (.csv or .xdts), or answer/cancel the pending file picker. CSV frame numbers start at 1. XDTS uses zero-based frames for drawing timing, marks, dialogue and camera cues. Use preview to choose an XDTS table or check export omissions. Inspect cues with sue_sheet. CSV replaces listed drawing tracks, empty entries hold and x clears. Use single filenames. Native Save works in private storage. Use this tool to publish a copy before disconnecting.",
         json!({
             "action":{"enum":["list","open","drop","save","export","import_frames","export_frames","export_movie","export_sheet","import_sheet","answer","cancel"]},"name":{"type":"string"},
             "x":{"type":"number"},"y":{"type":"number"},
@@ -43,6 +43,11 @@ pub(super) fn tool_spec() -> Tool {
             "fps":{"type":"number","minimum":1,"maximum":240,"description":"Whole fps or 23.976, 29.97, 59.94. Omit to export at the timeline rate. For import_frames use 1 to 120 fps for a new timeline, default 12. Use rate for another exact fraction."},
             "rate":rates::schema(),
             "files":{"type":"array","items":{"type":"string"},"minItems":1,"maxItems":4096,"description":"For import_frames, list filenames in playback order and use name for the animation folder. For drop, list 2 to 4096 picture files up to 512 MiB combined and omit name."},
+            "preview":{"type":"boolean","description":"On import_sheet or export_sheet validate without editing or publishing. For multi-table XDTS input list tables before choosing one."},
+            "table":{"type":"integer","minimum":0,"description":"Zero-based XDTS table index on import_sheet. Required to import one of several tables."},
+            "table_offset":{"type":"integer","minimum":0,"description":"For import_sheet with preview, page the XDTS table list using next_offset."},
+            "if_source":{"type":"string","description":"On import_sheet reject changed file contents using the preview's source_stamp."},
+            "allow_omissions":{"type":"boolean","description":"Set true on export_sheet only after reviewing omitted drawing marks or cue columns."},
             "hold_identical":{"type":"boolean","description":"Retain one drawing per consecutive run of identical frames."}
         }),
         &["action"],
@@ -185,6 +190,19 @@ impl Session {
 
     fn file(&mut self, a: &Json) -> Answer {
         let action = a["action"].as_str().unwrap_or_default();
+        if !matches!(action, "import_sheet" | "export_sheet")
+            && [
+                "table",
+                "table_offset",
+                "if_source",
+                "preview",
+                "allow_omissions",
+            ]
+            .iter()
+            .any(|&key| a.get(key).is_some())
+        {
+            return Err("Use sheet arguments only with import_sheet or export_sheet.".into());
+        }
         if (a.get("fps").is_some() || a.get("rate").is_some())
             && !matches!(action, "import_frames" | "export_frames" | "export_movie")
         {

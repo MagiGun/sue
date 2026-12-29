@@ -294,13 +294,6 @@ fn invalid_instructions_are_rejected_before_any_commit() {
             "{from} to {to}"
         );
     }
-    for kind in [3, 5] {
-        let mut root = json_body(EXAMPLE.as_bytes());
-        root["timeTables"][0]["fields"][1] = json!({"fieldId":kind, "tracks":[
-            {"trackNo":0, "frames":[{"frame":0,"data":[{"id":0,"values":["Speaker", "Text"]}]}]}
-        ]});
-        assert!(import(&arena, picture, &file(&root)).is_err());
-    }
     let mut root = json_body(EXAMPLE.as_bytes());
     let copy = root["timeTables"][0].clone();
     root["timeTables"].as_array_mut().unwrap().push(copy);
@@ -346,3 +339,5 @@ fn protect_unrecognized_drawing_roles_and_planned_assignments() {
     anim::set(picture, seq, "Plan").apply(&mut arena).unwrap();
     assert!(export_with_report(&arena, picture).is_err());
 }
+
+mod mixed;

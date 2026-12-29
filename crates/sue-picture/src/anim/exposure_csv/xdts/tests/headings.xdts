@@ -1,0 +1,22 @@
+exchangeDigitalTimeSheet Save Data
+{
+  "version": 10,
+  "header": {"scene": "2", "cut": "7"},
+  "timeTables": [{
+    "name": "Turn",
+    "duration": 4,
+    "timeTableHeaders": [
+      {"fieldId": 0, "names": ["Body"]},
+      {"fieldId": 3, "names": ["Guide"]},
+      {"fieldId": 5, "names": ["Cam B"]}
+    ],
+    "fields": [
+      {"fieldId": 0, "tracks": [{"trackNo": 0, "frames": [
+        {"frame": 0, "data": [{"id": 0, "values": ["1"]}]},
+        {"frame": 2, "data": [{"id": 0, "values": ["2"]}]}
+      ]}]},
+      {"fieldId": 3, "tracks": [{"trackNo": 0, "frames": []}]},
+      {"fieldId": 5, "tracks": [{"trackNo": 0, "frames": []}]}
+    ]
+  }]
+}

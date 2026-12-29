@@ -2921,3 +2921,21 @@ outlines. Sue can use fewer samples while you move the camera or use
 a reduced playback preview. A large frame can take longer at full
 detail. You can move through a model and still see the parts of a
 triangle in front of the camera's near clipping plane.
+
+### Timing dialogue and camera directions
+
+In **Animation > Timeline > Exposure Sheet**, open **Cues** to add a
+dialogue or camera column. Tap the heading to rename it. Tap a cell
+to enter a speaker and a line, or a direction and its camera settings.
+Use **Continue previous cue** on the next frame to carry the line
+forward. **Clear** removes the selected frame's cue. If the cue
+continues past that frame, the next frame restarts the instruction.
+Open a heading to move its column within the dialogue or camera group.
+You can remove an empty column after clearing the cues inside it.
+Sue protects columns with stored XDTS records or metadata.
+These are notes for the team. They do not play audio or move the camera.
+
+Choose one table when importing a book of XDTS sheets. Save a new XDTS
+file for the active timeline and keep the original book for other cuts.
+CSV carries drawing timing only. Sue asks before leaving out dialogue or
+camera columns. Clear or move late cues before shortening the timeline.

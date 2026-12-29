@@ -6886,3 +6886,58 @@ movie-output-limit = This movie would be too long. Select a shorter range or a l
 timeline-rate-fraction = Custom frame rate
 timeline-rate-fraction-range = Enter a fraction from 1 to { $max } fps, such as 2997/100.
 timeline-rate-apply = Apply
+
+xdts-cues = Check the dialogue and camera columns. Use one header per field, one track per heading and one record per frame.
+xdts-cue-cell = Check frame { $frame }. Use a speaker and optional line or a camera direction and up to six parameters. A continuation needs a preceding cue.
+xdts-cue-cut = This duration would remove dialogue or camera cues. Move or clear those cues before shortening the timeline.
+xdts-extra = This change would discard unsupported XDTS information. The sheet has been left unchanged.
+xdts-cue-size = This sheet has too many records or columns. Split it into shorter cuts with fewer tracks.
+xdts-needs-table = Choose an XDTS file with at least one timesheet.
+xdts-select-table = Select one timesheet to import.
+xdts-needs-columns = Choose a sheet with a drawing track, dialogue heading or camera heading.
+
+# Dialogue and camera notes on exposure sheets
+sheet-cues = Cues
+sheet-cues-tip = Add or edit dialogue and camera columns
+sheet-cue-dialogue = Dialogue
+sheet-cue-camera = Camera
+sheet-cue-dialogue-short = D{ $index } / { $name }
+sheet-cue-camera-short = C{ $index } / { $name }
+sheet-cue-title = { $kind } { $index } / { $name }
+sheet-cue-hold = Continue
+sheet-cue-empty = Empty cue
+sheet-cue-note = Dialogue and camera cues are sheet notes. They do not play audio or move the camera.
+sheet-cue-continue = Continue previous cue
+sheet-cue-continued = This frame continues the previous line. Turn off Continue to enter a new line.
+sheet-cue-add = Add
+sheet-cue-apply = Apply
+sheet-cue-add-column = Add column
+sheet-cue-column = Column
+sheet-cue-type = Type
+sheet-cue-heading = Heading
+sheet-cue-speaker = Speaker
+sheet-cue-x = X
+sheet-cue-y = Y
+sheet-cue-zoom = Zoom (%)
+sheet-cue-changed = The sheet changed while you were working. Reopen it and try again.
+sheet-table-select = Choose an XDTS table
+sheet-table-item = { $frames ->
+    [one] { $index } / { $name } (1 frame)
+   *[other] { $index } / { $name } ({ $frames } frames)
+    }
+sheet-table-help = Choose one table to import into the current timeline. Other tables stay in the source file. Export creates a single table.
+sheet-csv-confirm = Export drawing columns only?
+sheet-csv-renamed = The file picker changed the XDTS filename to CSV. Saving stopped to protect dialogue and camera cues. Choose a filename ending in .xdts or export CSV explicitly.
+sheet-csv-loss = { $count ->
+    [one] CSV leaves out one cue column.
+   *[other] CSV leaves out { $count } cue columns.
+    } Choose OK to export drawing timing only, or Cancel and export XDTS to keep dialogue and camera cues.
+sheet-csv-omitted = Saved drawing timing only. { $count ->
+    [one] CSV omitted one cue column.
+   *[other] CSV omitted { $count } cue columns.
+    } Use XDTS to keep dialogue and camera cues.
+
+sheet-cue-move-left = Move left
+sheet-cue-move-right = Move right
+sheet-cue-remove-empty = Remove empty column
+sheet-cue-protected = Only empty columns without stored cues or extra XDTS data can be removed.

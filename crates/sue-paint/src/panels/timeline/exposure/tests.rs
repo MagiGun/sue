@@ -212,3 +212,46 @@ fn typing_an_exposure_advances_and_keeps_the_field_ready_for_the_next_name() {
         assert_eq!(paint.doc().unwrap().frame, 4);
     });
 }
+
+#[test]
+fn touch_cues_and_cancel_leave_drawing_shortcuts_outside_the_editor() {
+    with_test_layers(vec![], |paint, cx, _| {
+        let picture = paint.picture().unwrap();
+        let (add, folder, track) = anim::add_folder(&cx.world.arena, picture, None);
+        assert!(SuePaint::apply(cx, add));
+        let (add, _) = anim::new_cel(&cx.world.arena, picture, folder, 0).unwrap();
+        assert!(SuePaint::apply(cx, add));
+        paint.pick_timing(&cx.world.arena, track, 0, false);
+        let depth = cx.history.depth();
+        let ctx = egui::Context::default();
+        cx.theme.apply(&ctx, None, None);
+        let id = egui::Id::unique(("sheet-pick", picture));
+        let active = || ctx.data(|data| data.get_temp::<State>(id).unwrap().cues.active());
+        frame(&ctx, paint, cx, Density::Touch, vec![]);
+        for (x, editing) in [(178., true), (36., false)] {
+            let pos = pos2(x, 477.);
+            let press = |pressed| Event::PointerButton {
+                pos,
+                pressed,
+                button: egui::PointerButton::Primary,
+                modifiers: Modifiers::NONE,
+            };
+            for event in [Event::PointerMoved(pos), press(true), press(false)] {
+                frame(&ctx, paint, cx, Density::Touch, vec![event]);
+            }
+            frame(&ctx, paint, cx, Density::Touch, vec![]);
+            assert_eq!(active(), editing);
+            if editing {
+                frame(
+                    &ctx,
+                    paint,
+                    cx,
+                    Density::Touch,
+                    vec![key(Key::Delete, Modifiers::NONE)],
+                );
+            }
+        }
+        assert_eq!(cx.history.depth(), depth);
+        assert_eq!(SuePaint::csv_cue_count(&cx.world.arena, picture), Ok(0));
+    });
+}

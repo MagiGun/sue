@@ -302,9 +302,12 @@ fn exposure_sheet(paint: &mut SuePaint, cx: &mut AppletContext<'_>, call: Call<'
         );
         (vec![kind], pick)
     };
-    cx.request(ShellRequest::PickFile(
-        pick.types(types).starting_in(paint.last_dir.clone()),
-    ));
+    let pick = pick.types(types).starting_in(paint.last_dir.clone());
+    if call.name == "file.export.exposure_sheet" {
+        paint.ask_sheet_csv(cx, pick);
+    } else {
+        cx.request(ShellRequest::PickFile(pick));
+    }
 }
 
 /// Import a pattern, a vector drawing or a movie onto the canvas.

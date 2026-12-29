@@ -13,19 +13,23 @@ use std::collections::{BTreeMap, BTreeSet};
 use sue_core::{Arena, EntityId};
 use sue_model::{Track, picture};
 
+mod cues;
 mod read;
 #[cfg(test)]
 mod tests;
 mod write;
 
-pub use read::import;
+pub(in crate::anim) use cues::shift_cues;
+pub use cues::{ColumnEdit, CueKind, Cues, arrange_column, check_duration, set_cue, set_heading};
+pub use read::{TableInfo, import, import_table, tables};
 pub use write::export_with_report;
 
 /// Bound reads in callers too, before loading a file into memory.
 pub const MAX_BYTES: usize = super::MAX_SHEET_BYTES;
 const MAGIC: &str = "exchangeDigitalTimeSheet Save Data";
 const BLANK: &str = "SYMBOL_NULL_CELL";
-const HOLD: &str = "SYMBOL_HYPHEN";
+/// Explicit continuation of the preceding XDTS instruction.
+pub const HOLD: &str = "SYMBOL_HYPHEN";
 const TICK: &str = "SYMBOL_TICK_1";
 const REVERSE: &str = "SYMBOL_TICK_2";
 const KEY: &str = "CEL_MARK_1";

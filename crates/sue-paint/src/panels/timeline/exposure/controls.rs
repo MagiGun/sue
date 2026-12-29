@@ -29,7 +29,9 @@ impl Grid<'_> {
         choice: &mut Choice,
     ) {
         let Some(picked) = self.tracks.get(state.columns()) else {
-            ui.label(tr!("sheet-no-columns"));
+            if state.cues.count() == 0 {
+                ui.label(tr!("sheet-no-columns"));
+            }
             return;
         };
         let writable = picked.iter().all(|&track| self.editable(track));
@@ -258,7 +260,7 @@ impl Grid<'_> {
         let gap = theme.space(Space::P4);
         let width = ui.available_width();
         let (row, _) = ui.allocate_exact_size(vec2(width, side), Sense::hover());
-        let button_width = ((width - 2. * gap) / 3.).min(76.);
+        let button_width = ((width - 3. * gap) / 4.).min(76.);
         let first = Rect::from_min_size(row.min, vec2(button_width, side));
         let locate = first.translate(egui::Vec2::X * (button_width + gap));
         let close = Rect::from_min_size(pos2(row.right() - button_width, row.top()), first.size());
@@ -285,15 +287,29 @@ impl Grid<'_> {
             choice.picked = true;
             state.reveal = true;
         }
-        if wm::button("sheet-locate", &tr!("sheet-find-frame"))
+        let find = if button_width < 76. {
+            tr!("go-to-frame-go")
+        } else {
+            tr!("sheet-find-frame")
+        };
+        if wm::button("sheet-locate", &find)
             .show_at(ui, locate, theme)
+            .on_hover_text(tr!("sheet-find-frame"))
             .clicked()
         {
             state.reveal = true;
         }
+        let cues = close.translate(-egui::Vec2::X * (button_width + gap));
+        if wm::button("sheet-cues", &tr!("sheet-cues"))
+            .show_at(ui, cues, theme)
+            .on_hover_text(tr!("sheet-cues-tip"))
+            .clicked()
+        {
+            state.cues.open(0, state.cursor.row, false);
+        }
         let summary = Rect::from_min_max(
             pos2(locate.right() + gap, row.top()),
-            pos2(close.left() - gap, row.bottom()),
+            pos2(cues.left() - gap, row.bottom()),
         );
         if summary.width() > side {
             let text = if state.cursor != state.anchor {

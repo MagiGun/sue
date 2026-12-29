@@ -13,6 +13,9 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Edit dialogue and camera notes alongside exposure timing. Choose a
+  table from an XDTS book and check what a CSV copy will leave out.
+
 - Keep full model detail in large World Space exports. Blend layers
   in depth order and keep visible parts of triangles when moving
   the camera through close geometry.
@@ -657,6 +660,9 @@ follow [Semantic Versioning](https://semver.org/).
   name and its control across the whole row, so it wraps less.
 
 ### Fixed
+
+- Keep both layer move buttons in view when opening Actions on a
+  phone held sideways.
 
 - Auto Paint Frames could paint through a broken reflection when a nearby
   highlight took over its Keep Clear mark. Sue now checks the surrounding

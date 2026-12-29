@@ -1196,6 +1196,9 @@ pub fn edit_timeline_at_rate(
     if sequence.rate == rate && previous == length {
         return None;
     }
+    if length < previous {
+        xdts::check_duration(sequence, length).ok()?;
+    }
     let mut changed = retimed(sequence, rate, length);
     motion::retime_visual_clips(&mut changed, sequence.rate, previous, length);
     let mut edit = Edit::new(tr!("edit-timeline"))
