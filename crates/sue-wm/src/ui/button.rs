@@ -708,7 +708,7 @@ impl<'a> Button<'a> {
 pub struct IconButton<'a> {
     salt: IdSalt,
     min_icon: f32,
-    caption: Option<&'a str>,
+    caption: Option<(&'a str, TextRole)>,
     icon: Icon,
     name: &'a str,
     kind: ButtonKind,
@@ -740,7 +740,21 @@ impl<'a> IconButton<'a> {
     /// A short caption below the icon when there is room. The full
     /// accessible name and the entire hit target stay unchanged.
     pub fn caption(mut self, label: &'a str) -> Self {
-        self.caption = Some(label);
+        self.caption = Some((label, TextRole::Caption));
+        self
+    }
+
+    /// Give a short action or mode name the weight of a button label.
+    /// Uses the same fit and fallback as [`Self::caption`].
+    pub fn strong_caption(mut self, label: &'a str) -> Self {
+        self.caption = Some((label, TextRole::BodyStrong));
+        self
+    }
+
+    /// Use the glyph for the current mode while keeping the same
+    /// button, shortcut and accessible name.
+    pub fn icon(mut self, icon: Icon) -> Self {
+        self.icon = icon;
         self
     }
 
@@ -854,11 +868,11 @@ impl<'a> IconButton<'a> {
         };
         let mut center = rect.center();
         let mut glyph = side;
-        if let Some(caption) = self
+        if let Some((caption, role)) = self
             .caption
-            .filter(|s| !s.is_empty() && rect.height() >= 42.)
+            .filter(|(s, _)| !s.is_empty() && rect.height() >= 42.)
         {
-            let mut font = theme.text_font(TextRole::Caption);
+            let mut font = theme.text_font(role);
             font.size = font.size.min(13.);
             let room = (rect.width() - 3.).max(0.);
             let mut text = painter.layout_no_wrap(caption.to_owned(), font.clone(), ink);
@@ -1758,9 +1772,9 @@ fn live_column(ui: &mut Ui, theme: &Theme) {
         .show(ui, theme);
 }
 
-/// What the tests of the buttons and the choices drive them with.
+/// Shared test harness for controls and keyboard navigation.
 #[cfg(test)]
-pub(super) mod testkit {
+pub(crate) mod testkit {
     use egui::accesskit::{Node, Role as NodeRole, Toggled};
     use egui::{
         Context, Event, FullOutput, Key, Modifiers, PointerButton, Pos2, RawInput, Rect, Ui, pos2,
@@ -2214,6 +2228,34 @@ mod tests {
         assert_eq!(node(&output, "Export").0, NodeRole::Button);
         assert_eq!(node(&output, "More ways to export").0, NodeRole::Button);
         assert_eq!(node(&output, "Read the guide").0, NodeRole::Link);
+    }
+
+    #[test]
+    fn changing_a_touch_mode_keeps_its_name_hit_target_and_checked_state() {
+        let mut bench = Bench::new();
+        let name = "Draw with Fingers";
+        for (on, icon, caption, checked) in [
+            (true, Icon::FingerDraw, "Draw", Toggled::True),
+            (false, Icon::ToolHand, "Pan", Toggled::False),
+        ] {
+            for height in [44., 52.] {
+                let hit = Rect::from_min_size(pos2(40., 40.), vec2(44., height));
+                let (response, output) = bench.frame(Density::Touch, Vec::new(), |ui, theme| {
+                    icon_button("fingers", Icon::Finger, name)
+                        .selected(on)
+                        .icon(icon)
+                        .strong_caption(caption)
+                        .show_at(ui, hit, theme)
+                });
+                assert_eq!(response.rect, hit);
+                assert_eq!(node(&output, name).2, Some(checked));
+                assert!(output.shapes.iter().any(|clipped| {
+                    matches!(&clipped.shape, egui::Shape::Text(text)
+                        if text.galley.text() == caption
+                            && hit.contains_rect(Rect::from_min_size(text.pos, text.galley.size())))
+                }));
+            }
+        }
     }
 
     #[test]

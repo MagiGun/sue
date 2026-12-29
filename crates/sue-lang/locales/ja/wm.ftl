@@ -169,3 +169,6 @@ start-about-hint = バージョンとライセンス、ソースコード
 start-recovery-hint = 以前保存したデータのコピーを開く
 start-startup = 起動時に Sue START を表示
 start-startup-help = オフにすると直接ワークスペースを開きます
+
+sheet-large = 拡大
+sheet-small = 縮小

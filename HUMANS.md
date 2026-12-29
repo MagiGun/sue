@@ -3110,3 +3110,12 @@ Android Back first dismisses a menu, panel, search or other open control.
 From Projects or More it returns to Home. From the editor it returns to
 Sue START and leaves the drawing open. From Home the usual quit checks
 still ask about unsaved work.
+
+### Finger drawing and Layers on phones and tablets
+
+In Simple Mode, a finger drawing a line means a finger can draw on the
+canvas. Tap it to see a hand for panning. A pen keeps drawing in both
+modes. In Layers, tap the title or the arrow to make room for more rows.
+Drag the top edge to resize the panel. Tap Find to narrow the list by
+name and Done to return to all layers. The button with an X closes the
+panel.

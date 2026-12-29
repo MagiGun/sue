@@ -46,6 +46,18 @@ pub(super) const FINGER: Art = Art {
     solid: &[Part::Fill(FINGER_OUTLINE), Part::Stroke(FINGER_OUTLINE)],
 };
 
+const FINGER_TRAIL: &str = "M12.75 5.75 C15.25 0.25 17.75 9.5 20.25 3.75";
+
+pub(super) const FINGER_DRAW: Art = Art {
+    keyline: Keyline::Square,
+    line: &[Part::Stroke(FINGER_OUTLINE), Part::Stroke(FINGER_TRAIL)],
+    solid: &[
+        Part::Fill(FINGER_OUTLINE),
+        Part::Stroke(FINGER_OUTLINE),
+        Part::Stroke(FINGER_TRAIL),
+    ],
+};
+
 pub(super) const TOOL_ROTATE_VIEW: Art = Art {
     keyline: Keyline::Circle,
     line: &[

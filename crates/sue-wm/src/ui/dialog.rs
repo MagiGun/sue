@@ -1488,6 +1488,7 @@ pub struct Sheet<'a> {
     theme: &'a Theme,
     max_width: f32,
     touch_header: bool,
+    large_header: bool,
     palette_height: Option<f32>,
     adjust: Option<(bool, bool)>,
 }
@@ -1525,6 +1526,7 @@ impl<'a> Sheet<'a> {
             theme,
             max_width: SHEET_WIDTH,
             touch_header: false,
+            large_header: false,
             palette_height: None,
             adjust: None,
         }
@@ -1543,6 +1545,13 @@ impl<'a> Sheet<'a> {
     pub fn touch_header(mut self) -> Self {
         self.touch_header = true;
         self
+    }
+
+    /// Use larger touch controls, named actions and a tappable drag handle.
+    /// A tap on the heading changes size only on an expandable sheet.
+    pub fn large_touch_header(mut self) -> Self {
+        self.large_header = true;
+        self.touch_header()
     }
 
     /// Give a palette which scrolls its own contents a bounded body of
@@ -1625,12 +1634,16 @@ impl<'a> Sheet<'a> {
         } else {
             theme.dialog_margin()
         };
-        let grip_height = theme.space(if self.touch_header {
+        let grip_height = theme.space(if self.large_header {
+            Space::P12
+        } else if self.touch_header {
             Space::P8
         } else {
             Space::P24
         });
-        let title_height = if self.touch_header {
+        let title_height = if self.large_header {
+            theme.space(Space::P48)
+        } else if self.touch_header {
             Density::Touch.control_height()
         } else if self.title.is_empty() {
             0.0
@@ -1680,42 +1693,98 @@ impl<'a> Sheet<'a> {
                                 ui.allocate_space(vec2(width, grip_height + title_height));
                             let mut drag = top;
                             if self.touch_header {
-                                let side = Density::Touch.icon_button().min(top.width());
+                                let side = if self.large_header {
+                                    title_height
+                                } else {
+                                    Density::Touch.icon_button()
+                                }
+                                .min(top.width());
                                 let close = Rect::from_min_size(
                                     pos2(top.right() - side, top.bottom() - side),
                                     vec2(side, side),
                                 );
                                 drag.max.x = close.left();
                                 if self.adjust.is_some() && drag.width() > side * 2. {
-                                    let button = close.translate(vec2(-side, 0.));
+                                    let mut button = close.translate(vec2(-side, 0.));
+                                    if self.large_header && top.width() >= 280. {
+                                        button.min.x -= theme.space(Space::P16);
+                                    }
                                     drag.max.x = button.left();
                                     let (symbol, label) = if expanded {
                                         (crate::icons::Icon::ChevronDown, tr!("sheet-reduce"))
                                     } else {
                                         (crate::icons::Icon::ChevronUp, tr!("sheet-enlarge"))
                                     };
-                                    toggle_expansion = super::icon_button(
+                                    let resize = super::icon_button(
                                         self.id.with("sheet-adjust"),
                                         symbol,
                                         &label,
-                                    )
-                                    .show_at(ui, button, theme)
+                                    );
+                                    toggle_expansion = if self.large_header {
+                                        let caption = if expanded {
+                                            tr!("sheet-small")
+                                        } else {
+                                            tr!("sheet-large")
+                                        };
+                                        resize
+                                            .min_icon_size(theme.space(Space::P24))
+                                            .strong_caption(&caption)
+                                            .show_at(ui, button, theme)
+                                    } else {
+                                        resize.show_at(ui, button, theme)
+                                    }
                                     .clicked();
                                 }
-                                leave |= close_button(
-                                    ui,
-                                    self.id.with("sue-sheet-close"),
-                                    close,
-                                    &tr!("dialog-close"),
-                                    theme,
-                                )
+                                leave |= if self.large_header {
+                                    let label = tr!("dialog-close");
+                                    super::icon_button(
+                                        self.id.with("sue-sheet-close"),
+                                        crate::icons::Icon::Close,
+                                        &label,
+                                    )
+                                    .min_icon_size(theme.space(Space::P24))
+                                    .strong_caption(&label)
+                                    .show_at(ui, close, theme)
+                                } else {
+                                    close_button(
+                                        ui,
+                                        self.id.with("sue-sheet-close"),
+                                        close,
+                                        &tr!("dialog-close"),
+                                        theme,
+                                    )
+                                }
                                 .clicked();
                             }
-                            let grip =
-                                ui.interact(drag, self.id.with("sue-sheet-grip"), Sense::DRAG);
+                            let tappable = self.large_header && self.adjust.is_some();
+                            let sense = if tappable {
+                                Sense::click_and_drag()
+                            } else {
+                                Sense::DRAG
+                            };
+                            let grip = ui.interact(drag, self.id.with("sue-sheet-grip"), sense);
+                            if self.large_header && !self.title.is_empty() {
+                                grip.widget_info(|| {
+                                    WidgetInfo::labeled(
+                                        if tappable { Role::Button } else { Role::Label },
+                                        true,
+                                        self.title,
+                                    )
+                                });
+                            }
+                            if tappable && !popup_open && grip.clicked() {
+                                toggle_expansion = true;
+                            }
                             let bar = Rect::from_center_size(
                                 pos2(top.center().x, top.top() + grip_height / 2.0),
-                                vec2(theme.space(Space::P48), theme.space(Space::P4)),
+                                vec2(
+                                    if self.large_header {
+                                        theme.space(Space::P32) * 2.
+                                    } else {
+                                        theme.space(Space::P48)
+                                    },
+                                    theme.space(Space::P4),
+                                ),
                             );
                             ui.painter().rect_filled(
                                 bar,
@@ -1726,7 +1795,11 @@ impl<'a> Sheet<'a> {
                                 let title = one_line(
                                     ui,
                                     self.title,
-                                    TextRole::Title,
+                                    if self.large_header {
+                                        TextRole::Heading
+                                    } else {
+                                        TextRole::Title
+                                    },
                                     theme.text,
                                     (drag.width() - margin * 2.0).max(0.0),
                                     theme,

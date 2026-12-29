@@ -530,6 +530,10 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- Distinguish finger drawing and panning, clarify the selected START
+  page and give Simple Mode on touch screens larger layer controls and a
+  heading you can tap to expand.
+
 - Give phones and tablets a bottom bar on Sue START, with larger canvas
   presets and separate Projects and More pages. Enlarge Simple Mode's
   painting controls and keep them out of the artwork.

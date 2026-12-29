@@ -7089,3 +7089,9 @@ simple-presets = Brush presets
 simple-choose-tool = { $tool }. Choose a painting tool
 simple-return-tool = Return to { $tool }
 simple-size-pixels = Brush size { $size } px
+
+phone-layer-add = New
+phone-layer-folder = Folder
+phone-layer-lock = Lock
+phone-layer-unlock = Unlock
+phone-layer-find = Find

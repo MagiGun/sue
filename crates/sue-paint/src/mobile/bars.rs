@@ -121,7 +121,8 @@ impl SuePaint {
             }
             return Some("file.start_page".to_owned());
         }
-        let start = if creating {
+        let quiet = creating || (!studio && self.side_palette_open(ui));
+        let start = if quiet {
             bar.right()
         } else {
             bar.right() - cell * (count - 1) as f32
@@ -149,7 +150,7 @@ impl SuePaint {
                 theme.text,
             );
         }
-        if creating {
+        if quiet {
             return None;
         }
         let mut x = start;

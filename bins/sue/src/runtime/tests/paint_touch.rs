@@ -30,6 +30,8 @@ struct TouchDriver {
     size: egui::Vec2,
     /// What the last frame told assistive technology.
     told: Vec<Told>,
+    /// Text target reported to the platform on this specific frame.
+    ime: Option<egui::Rect>,
 }
 
 impl TouchDriver {
@@ -57,6 +59,7 @@ impl TouchDriver {
             root,
             size,
             told: Vec::new(),
+            ime: None,
         };
         driver.settle(6);
         driver
@@ -95,6 +98,7 @@ impl TouchDriver {
         let output = self
             .ctx
             .run_ui(raw, |ui| runtime.ui(ui, &mut NoTextures, now));
+        self.ime = output.platform_output.ime.as_ref().map(|ime| ime.rect);
         self.told = output
             .platform_output
             .accesskit_update

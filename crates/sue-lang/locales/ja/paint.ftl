@@ -2089,3 +2089,9 @@ simple-presets = ブラシプリセット
 simple-choose-tool = { $tool }。描画ツールを選択
 simple-return-tool = { $tool } に戻る
 simple-size-pixels = ブラシサイズ { $size } px
+
+phone-layer-add = 新規
+phone-layer-folder = フォルダー
+phone-layer-lock = ロック
+phone-layer-unlock = 解除
+phone-layer-find = 検索

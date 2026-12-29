@@ -699,6 +699,9 @@ icons! {
     /// other fingers curled and the thumb out to the left. Fingers on a
     /// touch screen: whether they draw. Its solid twin is the hand filled.
     Finger = "finger" => tools::FINGER,
+    /// A raised index finger trailing a short wavy stroke to the right.
+    /// Draw with a finger. The solid twin fills just the hand.
+    FingerDraw = "finger-draw" => tools::FINGER_DRAW,
     /// A crescent moon. The dark look.
     Moon = "moon" => edit::MOON,
     /// A sun: a ring with eight short rays. The light look.

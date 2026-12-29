@@ -2,7 +2,8 @@
 //! with the desktop launcher and with the studio's keyboard shortcuts.
 
 use super::*;
-use crate::ui::{Radius, focus_ring};
+use crate::fonts::{Weight, weight_family};
+use crate::ui::{MIN_TEXT_SIZE, Radius, focus_ring, focus_visible};
 use egui::{Response, Sense, WidgetInfo};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -79,7 +80,8 @@ impl Item {
         let pressed = response.is_pointer_button_down_on();
         let p = ui.painter();
         let compact = hit.height() < 62.;
-        let edge = theme.space(Space::P2);
+        // Leave a clear gap inside the keyboard ring, including on Draw
+        // and on the current page's mark. Keep the entire hit box live.
         let inset = theme.space(Space::P4);
         let role = if hit.width() >= 78. {
             TextRole::Title
@@ -89,14 +91,32 @@ impl Item {
         let size = if compact { 23. } else { 26. };
         let ink = if draw {
             theme.surface(0)
-        } else if selected || response.hovered() {
+        } else if selected
+            || response.hovered()
+            || (response.has_focus() && focus_visible(ui.ctx()))
+        {
             theme.text
         } else {
             theme.text_muted_on(theme.panel)
         };
-        let label = p.layout_no_wrap(self.label.clone(), theme.text_font(role), ink);
-        let inline = compact && hit.width() >= label.size().x + size + 20.;
-        let show = inline || (!compact && label.size().x + 4. <= hit.width());
+        let mut font = theme.text_font(role);
+        if selected {
+            font.family = weight_family(Weight::SemiBold);
+        }
+        let room = if compact {
+            hit.width() - size - 20.
+        } else {
+            hit.width() - inset * 2.
+        };
+        let mut label = p.layout_no_wrap(self.label.clone(), font.clone(), ink);
+        if label.size().x > room && room > 0. {
+            font.size = (font.size * room / label.size().x)
+                .floor()
+                .max(MIN_TEXT_SIZE);
+            label = p.layout_no_wrap(self.label.clone(), font.clone(), ink);
+        }
+        let show = label.size().x <= room;
+        let inline = compact && show;
         let center = hit.center();
         let mid = if inline {
             center - Vec2::X * (label.size().x + 6.) / 2.
@@ -108,14 +128,14 @@ impl Item {
         let icon = Rect::from_center_size(mid, Vec2::splat(size));
         let radius = theme.radius(Radius::Lg) * 2.;
         if draw {
-            let pad = if compact { 3. } else { 5. };
-            let area = hit.shrink2(vec2(edge, pad));
+            let pad = if compact { inset } else { 5. };
+            let area = hit.shrink2(vec2(inset, pad));
             let fill = if pressed { theme.silver() } else { theme.text };
             p.rect_filled(area, radius, fill);
         } else {
             if pressed || (response.hovered() && !selected) {
                 p.rect_filled(
-                    hit.shrink2(vec2(edge, inset)),
+                    hit.shrink(inset),
                     radius,
                     if pressed {
                         theme.fill_selected()
@@ -124,13 +144,12 @@ impl Item {
                     },
                 );
             }
-            // Underline the active page at the top of its cell. Only the
-            // primary action has a solid face, even when Home has focus.
+            // The page mark stays visible as keyboard focus moves.
             if selected {
                 let width = (hit.width() * 0.56).min(theme.space(Space::P48));
                 let height = theme.space(Space::P4);
                 let mark = Rect::from_center_size(
-                    pos2(center.x, hit.top() + height * 0.5),
+                    pos2(center.x, hit.top() + inset + height * 0.5),
                     vec2(width, height),
                 );
                 p.rect_filled(mark, theme.corner(Radius::Xs), ink);
@@ -150,7 +169,7 @@ impl Item {
             };
             let at = pos2(
                 (center.x - label.size().x / 2.).round(),
-                cap_centered_top(center.y, theme.text_size(role)),
+                cap_centered_top(center.y, font.size),
             );
             p.galley(at, label, ink);
         }
@@ -332,5 +351,65 @@ impl Shell {
             TextRole::Heading
         };
         welcome::line(&header, title, &label, role, theme.text, theme);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ui::button::testkit::{Bench, key, rects, ring_around};
+    use crate::ui::{FOCUS_RING_WIDTH, contrast};
+    use egui::Color32;
+
+    #[test]
+    fn the_page_mark_and_draw_face_stay_clear_of_keyboard_focus() {
+        for (to, icon, label) in [
+            (Destination::Page(Tab::Projects), Icon::Projects, "Projects"),
+            (Destination::Action(StartButton::Draw), Icon::Draw, "Draw"),
+        ] {
+            let item = Item {
+                to,
+                icon,
+                label: label.into(),
+                hint: label.into(),
+            };
+            let mut bench = Bench::new();
+            let light = Theme {
+                panel: Color32::from_gray(244),
+                void: Color32::WHITE,
+                text: Color32::from_gray(30),
+                border_active: Color32::from_gray(60),
+                ..bench.theme.clone()
+            };
+            for theme in [bench.theme.clone(), light] {
+                // Five buttons on two phones, a tablet and a short landscape bar.
+                for (width, height) in [(320., 76.), (398., 76.), (768., 76.), (520., 56.)] {
+                    let hit = Rect::from_min_size(
+                        pos2(20., 20.),
+                        vec2((width - 8.) / 5. - 2., height - 2.),
+                    );
+                    let show = |ui: &mut Ui, _: &Theme| item.show(ui, hit, Tab::Projects, &theme);
+                    let (first, _) = bench.frame(Density::Touch, Vec::new(), show);
+                    if !first.has_focus() {
+                        let _ = bench.frame(Density::Touch, vec![key(Key::Tab)], show);
+                    }
+                    let (_, output) = bench.frame(Density::Touch, Vec::new(), show);
+                    assert!(ring_around(&output, hit), "{label} at {width}");
+                    assert!(contrast(theme.focus(), theme.panel) >= 3.);
+                    let inside = hit.shrink(FOCUS_RING_WIDTH + 1.);
+                    assert!(
+                        rects(&output).iter().any(|(area, fill, _)| {
+                            *fill == theme.text && inside.contains_rect(*area)
+                        }),
+                        "{label} touches its focus ring at {width}"
+                    );
+                    assert!(output.shapes.iter().any(|clipped| {
+                        matches!(&clipped.shape, egui::Shape::Text(text)
+                            if text.galley.text() == label
+                                && inside.contains_rect(Rect::from_min_size(text.pos, text.galley.size())))
+                    }), "{label} is missing or clipped at {width}");
+                }
+            }
+        }
     }
 }

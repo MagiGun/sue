@@ -547,3 +547,6 @@ start-star-empty = Star a project to see it here
 start-show-more = Show more ({ $count })
 
 start-custom-size = Custom
+
+sheet-large = Expand
+sheet-small = Reduce

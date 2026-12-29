@@ -418,6 +418,20 @@ impl SuePaint {
         facts: &Facts<'_>,
         theme: &Theme,
     ) -> bool {
+        self.touch_command_caption(ui, rect, command, None, facts, theme)
+    }
+
+    /// An optional short caption keeps the command name, shortcut,
+    /// enablement, check state and accessible role of the original control.
+    pub(crate) fn touch_command_caption(
+        &self,
+        ui: &Ui,
+        rect: Rect,
+        command: &str,
+        caption: Option<&str>,
+        facts: &Facts<'_>,
+        theme: &Theme,
+    ) -> bool {
         let registry = crate::commands::registry();
         let icon = registry
             .find(command)
@@ -430,6 +444,11 @@ impl SuePaint {
             .enabled(state.enabled)
             .min_icon_size(GLYPH)
             .shortcut(&keys);
+        if let Some(label) = caption {
+            button = button
+                .strong_caption(label)
+                .min_icon_size(theme.space(sue_wm::ui::Space::P24));
+        }
         let finger_action;
         if let Some(on) = state.checked {
             button = button.selected(on);
@@ -440,7 +459,12 @@ impl SuePaint {
                 } else {
                     tr!("drag-pan")
                 };
-                button = button.caption(&finger_action);
+                button = if facts.rice.get_str(crate::simple::MODE_KEY) == Some("studio") {
+                    button.caption(&finger_action)
+                } else {
+                    let icon = if on { Icon::FingerDraw } else { Icon::ToolHand };
+                    button.icon(icon).strong_caption(&finger_action)
+                };
             }
         }
         button.show_at(ui, rect, theme).clicked()

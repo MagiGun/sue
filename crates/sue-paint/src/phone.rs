@@ -109,6 +109,18 @@ impl Sheet {
 }
 
 impl SuePaint {
+    pub(crate) fn simple_sheet(&self, cx: &AppletContext<'_>) -> bool {
+        self.bare
+            && cx.view.form_factor != sue_platform::FormFactor::Desktop
+            && !crate::simple::studio_mode(cx)
+    }
+
+    /// The open sheet owns input. Do not show a piece of a disabled
+    /// toolbar behind a side panel or on the edges of an expanded one.
+    pub(crate) fn side_palette_open(&self, ui: &Ui) -> bool {
+        self.sheet.is_some_and(Sheet::adjustable) && Sheet::side(ui.ctx().content_rect())
+    }
+
     /// Fitted pictures stay visible when a palette opens. Manual zoom
     /// still applies to the visible region and closing restores the room.
     pub(crate) fn beside_palette(&self, ui: &Ui, mut canvas: egui::Rect) -> egui::Rect {
@@ -170,6 +182,7 @@ impl SuePaint {
             .unwrap_or(false);
         let side = Sheet::side(screen);
         let compact = sheet.adjustable() && !expanded;
+        let simple = self.simple_sheet(cx);
         let width = if side && compact {
             (screen.width() * 0.45).clamp(322., 452.)
         } else {
@@ -177,6 +190,10 @@ impl SuePaint {
         };
         let height = if compact && side {
             Some(screen.height())
+        } else if compact && simple && sheet == Sheet::Layers {
+            // Keep three complete rows on a short phone, five on a tall
+            // one. The host still caps this to the available safe area.
+            Some((screen.height() * 0.54 - 68.).clamp(330., 520.))
         } else if compact {
             let fraction = if sheet == Sheet::Layers { 0.49 } else { 0.59 };
             Some((screen.height() * fraction - 60.).clamp(225., 520.))
@@ -189,6 +206,9 @@ impl SuePaint {
         let mut host = ui::Sheet::new(("sue-paint-sheet", sheet), &title, theme)
             .touch_header()
             .max_width(width);
+        if simple {
+            host = host.large_touch_header();
+        }
         if sheet.adjustable() {
             host = host.expandable(expanded, side);
         }

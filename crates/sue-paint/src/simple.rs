@@ -89,13 +89,16 @@ impl SuePaint {
         if self.touch.hide_sliders && controls.sliders.is_some() {
             controls = strip::Layout::new(full, false);
         }
-        let page_room = self.beside_palette(ui, controls.canvas);
+        let alongside = self.side_palette_open(ui);
+        let page_room = self.beside_palette(ui, if alongside { full } else { controls.canvas });
         self.canvas_area(ui, page_room, cx, theme);
-        bars::band(ui, controls.band, theme);
-        if let Some(sliders) = controls.sliders {
-            self.simple_sliders(ui, sliders, theme);
+        if !alongside {
+            bars::band(ui, controls.band, theme);
+            if let Some(sliders) = controls.sliders {
+                self.simple_sliders(ui, sliders, theme);
+            }
+            self.paint_strip(ui, &controls, theme);
         }
-        self.paint_strip(ui, &controls, theme);
         if let Some(sheet) = self.sheet {
             self.phone_sheet(ui, controls.canvas, sheet, cx, theme, &mut run);
         }

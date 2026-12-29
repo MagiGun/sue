@@ -189,3 +189,87 @@ fn phone_studio_timeline_expands_and_returns_to_the_same_dock_after_rotation() {
     assert!(driver.find(&expand).is_none());
     assert!(driver.find(&sue_lang::text("paint", "play-stop")).is_none());
 }
+
+#[test]
+fn mobile_sheet_simple_layer_header_taps_and_drags_survive_rotation() {
+    let _english = sue_lang::scope(sue_lang::ENGLISH);
+    let mut d = TouchDriver::new("simple-sheet-layers", "phone", "simple", vec2(320., 568.));
+    let layers = layer_count(&d.runtime);
+    let depth = d.runtime.engine.history.depth();
+    let expand = sue_lang::text("wm", "sheet-enlarge");
+    let reduce = sue_lang::text("wm", "sheet-reduce");
+    let dismiss = sue_lang::text("wm", "dialog-close");
+    let open = hit(&d, "layers-3").center();
+    d.finger(1, open, open);
+    let compact = d.rect(&expand);
+    let exit = d.rect(&dismiss);
+    assert!(compact.width() >= 60. && compact.height() >= 47.5);
+    assert!(exit.width() >= 47.5 && compact.right() <= exit.left() + 0.01);
+    let page = hit(&d, "phone-actions");
+    let duplicate = hit(&d, "duplicate-layer");
+    assert!(page.height() >= 51.5 && duplicate.height() >= 51.5);
+    assert!(duplicate.left() > hit(&d, "raster-layer-2").right());
+    assert!(duplicate.right() < hit(&d, "search-layer").left());
+
+    // The broad title target changes size without needing the small grip.
+    let title = pos2(compact.left() * 0.5, compact.center().y);
+    d.finger(2, title, title);
+    let large = d.rect(&reduce);
+    assert!(large.top() < compact.top() - 60.);
+    let handle = pos2(large.left() * 0.5, large.center().y);
+    d.finger(3, handle, handle + vec2(0., 78.));
+    assert!((d.rect(&expand).top() - compact.top()).abs() < 1.);
+    assert_eq!(d.runtime.engine.history.depth(), depth);
+
+    let find = hit(&d, "search-layer").center();
+    d.step(touch_down(8, find, None));
+    let mut lift = touch_up(8, find);
+    lift.push(egui::Event::PointerGone);
+    d.step(lift);
+    assert!(
+        d.ime.is_some_and(|target| target.contains(find)),
+        "the keyboard needs a target at lift, before the browser closes the gesture"
+    );
+    d.settle(6);
+    assert!(d.ime.is_some_and(|target| !target.contains(find)));
+    hit(&d, "phone-filter-layers");
+    assert!(
+        d.ctx.text_edit_focused(),
+        "one Find tap puts typing in the layer filter"
+    );
+    d.step(vec![egui::Event::Text(
+        "unmatched-review-needle".to_owned(),
+    )]);
+    d.settle(4);
+    assert!(
+        d.find(&sue_lang::text("wm", "field-clear")).is_some(),
+        "typing reached the filter"
+    );
+    let done = hit(&d, "search-layer").center();
+    d.finger(9, done, done);
+    assert!(
+        d.find(&sue_lang::text("paint", "phone-filter-layers"))
+            .is_none()
+    );
+    assert_eq!(d.runtime.engine.history.depth(), depth);
+
+    let at = hit(&d, "duplicate-layer").center();
+    d.finger(4, at, at);
+    assert_eq!(layer_count(&d.runtime), layers + 1);
+    assert_eq!(d.runtime.engine.history.depth(), depth + 1);
+    let actions = hit(&d, "phone-actions").center();
+    d.finger(5, actions, actions);
+    hit(&d, "phone-move-up");
+    d.size = vec2(568., 320.);
+    d.settle(15);
+    hit(&d, "phone-move-down");
+    let enlarge = d.rect(&expand).center();
+    d.finger(6, enlarge, enlarge);
+    assert!(d.find(&reduce).is_some());
+    hit(&d, "phone-properties");
+    let close = d.rect(&dismiss).center();
+    d.finger(7, close, close);
+    assert!(d.find(&reduce).is_none());
+    assert_eq!(layer_count(&d.runtime), layers + 1);
+    assert_eq!(d.runtime.engine.history.depth(), depth + 1);
+}

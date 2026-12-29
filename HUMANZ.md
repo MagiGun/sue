@@ -5867,3 +5867,12 @@ takes the event only on Android. The shell lets the top control, page
 or launcher handle the request before the normal quit flow. The trial
 manifest requests legacy key delivery on SDK 35. Gesture animations
 are not part of that route.
+
+### Touch controls and layer navigation
+
+Simple Mode on phones and tablets uses a larger touch header.
+Resize by tapping the heading or dragging the handle. The command and
+palette captions use the same responses as their icons. Preserve full
+control names and checked state for keyboard and accessibility clients
+when a translation needs an icon alone. The active START page marker
+stays inside the keyboard focus outline.

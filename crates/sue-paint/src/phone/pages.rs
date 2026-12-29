@@ -59,23 +59,44 @@ fn tab_rect(row: Rect, gap: f32, index: usize, count: usize) -> Rect {
 
 /// Try icon and title, then the title, then a full-size symbol. The
 /// current page is also named in the sheet heading on a narrow display.
-fn tabs(ui: &mut Ui, body: Rect, sheet: Sheet, selected: usize, theme: &Theme) -> (Rect, usize) {
+fn tabs(
+    ui: &mut Ui,
+    body: Rect,
+    sheet: Sheet,
+    selected: usize,
+    simple: bool,
+    theme: &Theme,
+) -> (Rect, usize) {
     let actions = choices(sheet);
     let gap = theme.space(Space::P4);
-    let height = Density::Touch.control_height();
+    let height = Density::Touch.control_height()
+        + if simple && body.height() >= 270. {
+            theme.space(Space::P8)
+        } else if simple && body.height() >= 240. {
+            theme.space(Space::P4)
+        } else {
+            0.
+        };
     let row = Rect::from_min_size(body.min, vec2(body.width(), height));
     let mut chosen = selected.min(actions.len().saturating_sub(1));
-    let all_labels = actions.iter().enumerate().all(|(index, (_, name))| {
-        ui::toggle_button(("phone-tab", sheet, index), name, false)
-            .size(ui.painter(), theme, Density::Touch)
-            .x
-            <= tab_rect(row, gap, index, actions.len()).width()
-    });
+    let all_labels = !simple
+        && actions.iter().enumerate().all(|(index, (_, name))| {
+            ui::toggle_button(("phone-tab", sheet, index), name, false)
+                .size(ui.painter(), theme, Density::Touch)
+                .x
+                <= tab_rect(row, gap, index, actions.len()).width()
+        });
     for (index, (icon, name)) in actions.iter().enumerate() {
         let rect = tab_rect(row, gap, index, actions.len());
         let id = ("phone-tab", sheet, index);
         let button = ui::toggle_button(id, name, index == selected);
-        let response = if all_labels {
+        let response = if simple {
+            ui::icon_button(id, *icon, name)
+                .min_icon_size(theme.space(Space::P24))
+                .strong_caption(name)
+                .selected(index == selected)
+                .show_at(ui, rect, theme)
+        } else if all_labels {
             let both = ui::toggle_button(id, name, index == selected).icon(*icon);
             if both.size(ui.painter(), theme, Density::Touch).x <= rect.width()
                 && rect.width() >= 112.0
@@ -128,7 +149,7 @@ impl SuePaint {
         } else {
             page(ui.ctx(), sheet)
         };
-        let (body, chosen) = tabs(ui, body, sheet, selected, theme);
+        let (body, chosen) = tabs(ui, body, sheet, selected, self.simple_sheet(cx), theme);
         if !body.is_positive() {
             return;
         }
