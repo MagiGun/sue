@@ -740,9 +740,18 @@ fn paint(
             [x0.min(a), y0.min(b), x1.max(c), y1.max(d)]
         }));
     };
-    // A made bold is the glyph drawn again a little along the line and
-    // a little up, so upright and level strokes both grow (stems and
-    // bars alike), centred on where the glyph sits.
+    // A made bold is the glyph drawn again all around where it sits, so
+    // its strokes grow alike whichever way they run, with round corners.
+    const AROUND: [[f32; 2]; 8] = [
+        [0.6, 0.0],
+        [0.42, 0.42],
+        [0.0, 0.6],
+        [-0.42, 0.42],
+        [-0.6, 0.0],
+        [-0.42, -0.42],
+        [0.0, -0.6],
+        [0.42, -0.42],
+    ];
     for line in &laid {
         for &(letter, origin, turn) in &line.glyphs {
             *missing += usize::from(letter.missing);
@@ -752,11 +761,7 @@ fn paint(
             let font = faces.get(letter.face);
             let heavier = spec.size * letter.scale * EMBOLDEN;
             let slant = if letter.italic { SLANT } else { 0.0 };
-            let passes: &[[f32; 2]] = if letter.bold {
-                &[[-0.5, -0.5], [0.5, -0.5], [-0.5, 0.5], [0.5, 0.5]]
-            } else {
-                &[[0.0, 0.0]]
-            };
+            let passes: &[[f32; 2]] = if letter.bold { &AROUND } else { &[[0.0, 0.0]] };
             for &[ahead, up] in passes {
                 // Up from the baseline is against the turn's normal.
                 let at = [
@@ -1252,6 +1257,13 @@ mod tests {
             let fullest = (0..width).map(|x| alpha(pixels, x, y)).max().unwrap();
             y as f32 + 1.0 - f32::from(fullest) / 255.0
         };
+        // Hack comes without a bold.
+        let hack = TextSpec {
+            font: sue_wm::fonts::MONO,
+            ..spec("Bold words", false)
+        };
+        plain.fill(0);
+        draw_text(&mut plain, width, height, &hack);
         let mut bold = vec![0; (width * height * 4) as usize];
         draw_text(
             &mut bold,
@@ -1262,7 +1274,7 @@ mod tests {
                     bold: true,
                     ..TextStyle::default()
                 },
-                ..spec("Bold words", false)
+                ..hack
             },
         );
         assert!(top(&bold) < top(&plain), "{} {}", top(&bold), top(&plain));

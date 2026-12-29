@@ -39,7 +39,18 @@ fn emoji() -> Option<File> {
 fn family(files: &mut Vec<File>, name: &str, regular: File, styles: [bool; 4]) -> [usize; 4] {
     let mut choices = [files.len(); 4];
     files.push(regular);
-    let Some(family) = (!name.is_empty()).then(|| fonts::find(name)).flatten() else {
+    if name.is_empty() || name.eq_ignore_ascii_case(fonts::SANS) {
+        // Sue's own family has a heavier face, and no italic.
+        if (styles[1] || styles[3])
+            && let Some(bold) = fonts::face_bytes(name, true, false)
+        {
+            choices[1] = files.len();
+            choices[3] = files.len();
+            files.push(bold);
+        }
+        return choices;
+    }
+    let Some(family) = fonts::find(name) else {
         return choices;
     };
     // A family with bold but no bold italic gets its actual bold face with
