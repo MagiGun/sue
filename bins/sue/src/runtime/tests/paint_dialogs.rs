@@ -98,14 +98,15 @@ fn click_named(driver: &mut PaintDriver, name: &str) {
         .map(|(_, rect)| *rect)
         .collect();
     // Below the menu bar first: Sue Paint's menus have an Animation of
-    // their own, as New's kinds of work do. Of those, the one in front:
-    // a dialog lies over the palettes, and the Layer palette has a
-    // Blending mode of its own.
-    let layer = |rect: &&egui::Rect| driver.ctx.layer_id_at(rect.center()).map(|id| id.order);
+    // their own, as New's kinds of work do. Of those, the one nearest OK:
+    // the Layer palette has a Blending mode of its own, and the controls
+    // are told in no fixed order.
+    let ok = driver.rect_of("OK").map(|rect| rect.center());
+    let away = |rect: &egui::Rect| ok.map_or(0.0, |ok| rect.distance_to_pos(ok));
     let at = named
         .iter()
         .filter(|rect| rect.top() > MENU_BAR)
-        .max_by_key(layer)
+        .min_by(|a, b| away(a).total_cmp(&away(b)))
         .or_else(|| named.first())
         .map(egui::Rect::center)
         .unwrap_or_else(|| {

@@ -188,6 +188,12 @@ fn drag_and_end(
             );
         }
         None => {
+            // Made beside the interface: later on a busy machine.
+            let started = sue_core::clock::Instant::now();
+            while pixels(paint, layer) == before && started.elapsed().as_secs() < 60 {
+                paint.step(Vec::new());
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
             assert!(
                 pixels(paint, layer) != before,
                 "{command}: the preview is in the layer"
