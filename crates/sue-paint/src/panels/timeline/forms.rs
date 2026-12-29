@@ -66,8 +66,8 @@ pub(crate) struct TimelineForm {
     pub new: bool,
     /// Its name.
     pub name: String,
-    /// Frames a second.
-    pub fps: u32,
+    /// Preserve the exact time base when unrelated settings change.
+    pub rate: Rate,
     /// Its length in frames.
     pub length: u32,
     /// The first frame played, counted from 1.
@@ -91,7 +91,7 @@ impl TimelineForm {
         Self {
             new: true,
             name: tr!("timeline-number", value = count + 1),
-            fps: 24,
+            rate: Rate::FPS_24,
             length: 24,
             start: 1,
             end: 24,
@@ -111,7 +111,7 @@ impl TimelineForm {
         Some(Self {
             new: false,
             name: settings.name,
-            fps: anim::fps(sequence).round().max(1.0) as u32,
+            rate: sequence.rate,
             length,
             start: start + 1,
             end: end + 1,
@@ -125,7 +125,7 @@ impl TimelineForm {
     /// 0; the last frame left open when it is the timeline's end).
     #[must_use]
     pub(crate) fn settings(&self) -> anim::setup::Settings {
-        let length = self.length.max(1);
+        let length = self.length.clamp(1, anim::MAX_TIMELINE_FRAMES);
         let end = self.end.clamp(1, length);
         let start = self.start.clamp(1, end);
         anim::setup::Settings {
@@ -152,8 +152,10 @@ pub(crate) struct MovieForm {
     pub source: [u32; 2],
     /// Keep the shape when one side changes.
     pub keep_shape: bool,
-    /// Frames a second.
-    pub fps: u32,
+    /// The timeline clock to restore after trying a conversion.
+    pub source_rate: Rate,
+    /// The clock for both video and audio output.
+    pub rate: Rate,
     /// How much it is squeezed.
     pub quality: MovieQuality,
     /// Seen through the 2D camera folders.
@@ -179,15 +181,20 @@ impl MovieForm {
     /// The settings the sink is opened with, for `frames` frames.
     #[must_use]
     pub(crate) fn settings(&self) -> sue_io::MovieSettings {
-        let mut settings = sue_io::MovieSettings::new(self.size[0], self.size[1], self.fps.max(1));
-        settings.quality = self.quality;
-        if self.sound && self.has_sound && self.chosen().carries_sound() {
-            settings.sound = Some(sue_io::MovieSound {
+        let sound = (self.sound && self.has_sound && self.chosen().carries_sound()).then_some(
+            sue_io::MovieSound {
                 rate: anim::MIX_RATE,
                 channels: 2,
-            });
+            },
+        );
+        sue_io::MovieSettings {
+            width: self.size[0],
+            height: self.size[1],
+            rate: (self.rate.numerator(), self.rate.denominator()),
+            quality: self.quality,
+            sound,
+            bitrate: None,
         }
-        settings
     }
 
     /// Sets the width, and the height with it while the shape is kept.
@@ -242,11 +249,28 @@ pub fn sequence_frame_indices(
     fps: Option<u32>,
 ) -> Option<impl ExactSizeIterator<Item = u32>> {
     let target = match fps {
-        None => source,
-        Some(fps @ 1..=240) => Rate::new(fps, 1),
+        None => None,
+        Some(fps @ 1..=240) => Some(Rate::new(fps, 1)),
         _ => return None,
     };
-    let order = retimed(count, source, target);
+    sequence_frame_indices_at_rate(count, source, target)
+}
+
+/// Like [`sequence_frame_indices`], with an exact output rate. Omitting
+/// the target keeps one frame per source picture, even at unusual rates.
+#[must_use]
+pub fn sequence_frame_indices_at_rate(
+    count: u32,
+    source: Rate,
+    target: Option<Rate>,
+) -> Option<impl ExactSizeIterator<Item = u32>> {
+    if let Some(rate) = target
+        && !(rate.denominator()..=rate.denominator().saturating_mul(240))
+            .contains(&rate.numerator())
+    {
+        return None;
+    }
+    let order = retimed(count, source, target.unwrap_or(source));
     (order.len() <= 100_000).then_some(order)
 }
 
@@ -270,7 +294,7 @@ pub(crate) struct SequenceForm {
     pub length: u32,
     pub played: (u32, u32),
     /// None keeps the exact timeline rate, including fractional rates.
-    pub fps: Option<u32>,
+    pub rate: Option<Rate>,
     /// The size each picture is written at, in percent.
     pub scale: u32,
     /// The output frame, if this canvas has one.
@@ -295,7 +319,7 @@ impl Default for SequenceForm {
             source_rate: Rate::FPS_24,
             length: 24,
             played: (0, 23),
-            fps: None,
+            rate: None,
             scale: 100,
             output: None,
             crop: true,
@@ -307,7 +331,7 @@ impl Default for SequenceForm {
 
 impl SequenceForm {
     pub(crate) fn output_fps(&self) -> f64 {
-        self.fps.map_or(self.source_rate.as_f64(), f64::from)
+        self.rate.unwrap_or(self.source_rate).as_f64()
     }
 
     /// Check the output count before allocating names or opening a file.
@@ -316,7 +340,7 @@ impl SequenceForm {
         count: u32,
         source: Rate,
     ) -> Result<impl ExactSizeIterator<Item = u32>, String> {
-        let order = sequence_frame_indices(count, source, self.fps)
+        let order = sequence_frame_indices_at_rate(count, source, self.rate)
             .ok_or_else(|| tr!("sequence-output-limit"))?;
         if self.archive && order.len() >= usize::from(u16::MAX) {
             return Err(tr!("animation-zip-limit"));
@@ -405,7 +429,7 @@ pub(crate) struct AnimatedForm {
     /// The frames written.
     pub range: Range,
     /// Frames a second (read from the timeline, shown only).
-    pub fps: u32,
+    pub rate: Rate,
     /// Seen through the 2D camera folders.
     pub camera: bool,
     /// Dithered, so smooth shading shows as dots instead of bands (GIF
@@ -679,6 +703,28 @@ mod tests {
     }
 
     #[test]
+    fn exact_sequence_settings_resample_long_cuts_and_restore_matching_rate() {
+        let mut form = SequenceForm {
+            source_rate: Rate::FPS_24,
+            rate: Some(Rate::FPS_23_976),
+            archive: false,
+            ..Default::default()
+        };
+        let mut sampled = form.indices(100_000, form.source_rate).unwrap();
+        assert_eq!(sampled.len(), 99_900);
+        assert_eq!(sampled.nth(1000), Some(1001));
+        assert_eq!(sampled.last(), Some(99_998));
+        form.rate = Some(Rate::new(121, 5));
+        assert_eq!(form.indices(120, form.source_rate).unwrap().len(), 121);
+        form.rate = None;
+        assert!(
+            form.indices(100_000, form.source_rate)
+                .unwrap()
+                .eq(0..100_000)
+        );
+    }
+
+    #[test]
     fn sequence_limits_count_the_requested_files_before_rendering() {
         let rate = Rate::new(1, 1);
         assert_eq!(
@@ -690,7 +736,7 @@ mod tests {
         assert!(sequence_frame_indices(1, rate, Some(241)).is_none());
         assert!(sequence_frame_indices(u32::MAX, Rate::new(1, u32::MAX), Some(240)).is_none());
         let mut form = SequenceForm {
-            fps: Some(2),
+            rate: Some(Rate::new(2, 1)),
             archive: true,
             ..Default::default()
         };
@@ -720,7 +766,8 @@ mod tests {
             size: [1920, 1080],
             source: [1920, 1080],
             keep_shape: true,
-            fps: 24,
+            source_rate: Rate::FPS_24,
+            rate: Rate::FPS_24,
             quality: MovieQuality::Normal,
             camera: true,
             sound: true,

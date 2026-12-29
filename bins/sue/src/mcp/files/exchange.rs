@@ -1,6 +1,6 @@
 //! Read and export using the same layered encoders, frame sampler and
 //! per-layer conversion reports as interactive File commands.
-use super::{Answer, Json, Session, err, filename, json};
+use super::{Answer, Json, Session, err, filename, json, rates};
 use std::io::Write;
 use sue_paint::{anim, clip_io, psd_io};
 use sue_wm::ArenaEdit;
@@ -126,15 +126,9 @@ impl Session {
             .as_array()
             .filter(|a| !a.is_empty() && a.len() <= 4096)
             .ok_or("Supply 1 to 4096 workspace image filenames in playback order.")?;
-        let fps = match args.get("fps") {
-            None => 12,
-            Some(v) => v
-                .as_u64()
-                .filter(|f| (1..=120).contains(f))
-                .ok_or("Expected a rate from 1 to 120 fps.")?,
-        };
+        let rate = rates::read(args, 120)?.unwrap_or(sue_core::Rate::new(12, 1));
         let timing = anim::SequenceTiming {
-            new_fps: fps as f64,
+            new_fps: rate,
             retained_bytes: Some(512 * 1024 * 1024),
             hold_identical: args.get("hold_identical").map_or(Ok(false), |v| {
                 v.as_bool().ok_or("Expected a boolean for hold_identical.")
@@ -178,7 +172,8 @@ impl Session {
             Ok(source)
         });
         let label = sue_lang::tr!("paint", "import-pictures", count = list.len());
-        let (edit, track) = anim::import_sequence(arena, pic, None, title, frames, timing, &label)?;
+        let (edit, track) =
+            anim::import_sequence_at_rate(arena, pic, None, title, frames, timing, &label)?;
         self.context(|cx| cx.apply(ArenaEdit(edit))).map_err(err)?;
         self.frames(3);
         let arena = &self.runtime.engine.world.arena;
@@ -186,7 +181,7 @@ impl Session {
         let row = sequence.tracks.get(track).ok_or("Missing new track.")?;
         let folder = anim::track_folder(row).ok_or("Missing animation folder.")?;
         Ok(
-            json!({"track":track,"folder":folder.to_string(),"frames":list.len(),"drawings":anim::cels(arena,pic,folder).len(),"fps":sequence.rate.as_f64()}),
+            json!({"track":track,"folder":folder.to_string(),"frames":list.len(),"drawings":anim::cels(arena,pic,folder).len(),"fps":sequence.rate.as_f64(),"rate":rates::pair(sequence.rate)}),
         )
     }
 }

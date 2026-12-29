@@ -4,6 +4,7 @@
 //! Clip Settings and a timeline label.
 
 use egui::{RichText, Ui};
+use sue_core::Rate;
 use sue_wm::{AppletContext, Theme};
 
 use super::{Outcome, ok_cancel};
@@ -100,18 +101,21 @@ pub(super) fn onion_ui(ui: &mut Ui, onion: &mut crate::anim::Onion, theme: &Them
 
 /// Change Frame Rate (Edit Timeline): frames a second and length in
 /// frames. The rest of a timeline's settings are in Change Settings.
-pub(super) fn timeline_ui(ui: &mut Ui, fps: &mut u32, length: &mut u32, theme: &Theme) -> Outcome {
+pub(super) fn timeline_ui(
+    ui: &mut Ui,
+    rate: &mut Rate,
+    length: &mut u32,
+    theme: &Theme,
+) -> Outcome {
     let mut outcome = Outcome::Open;
     wm_ui::form_grid(ui, "anim-edit-timeline", theme, |grid| {
-        grid.row(&tr!("form-frame-rate"), |ui| {
-            whole(ui, "anim-edit-fps", fps, 1..=120, &tr!("fps"), theme);
-        });
+        super::frame_rate::row(grid, "anim-edit-fps", rate, theme);
         grid.row(&tr!("form-playback-time"), |ui| {
             whole(
                 ui,
                 "anim-edit-length",
                 length,
-                1..=100_000,
+                1..=crate::anim::MAX_TIMELINE_FRAMES,
                 &tr!("frames"),
                 theme,
             );
@@ -123,9 +127,13 @@ pub(super) fn timeline_ui(ui: &mut Ui, fps: &mut u32, length: &mut u32, theme: &
 
 impl SuePaint {
     /// Changes the timeline's frame rate and length.
-    pub(super) fn timeline_ok(&mut self, cx: &mut AppletContext<'_>, fps: u32, length: u32) {
+    pub(super) fn timeline_ok(&mut self, cx: &mut AppletContext<'_>, rate: Rate, length: u32) {
+        if !Self::check_timeline_length(cx, length) {
+            return;
+        }
         if let Some(picture) = self.picture()
-            && let Some(edit) = crate::anim::edit_timeline(&cx.world.arena, picture, fps, length)
+            && let Some(edit) =
+                crate::anim::edit_timeline_at_rate(&cx.world.arena, picture, rate, length)
         {
             Self::apply(cx, edit);
         }
@@ -404,23 +412,14 @@ fn timeline_form_ui(ui: &mut Ui, form: &mut TimelineForm, theme: &Theme) -> Outc
         grid.row(&tr!("timeline-name"), |ui| {
             wm_ui::text_field("anim-timeline-name", &mut form.name).show(ui, theme);
         });
-        grid.row(&tr!("form-frame-rate"), |ui| {
-            whole(
-                ui,
-                "anim-timeline-fps",
-                &mut form.fps,
-                1..=120,
-                &tr!("fps"),
-                theme,
-            );
-        });
+        super::frame_rate::row(grid, "anim-timeline-fps", &mut form.rate, theme);
         grid.row(&tr!("form-playback-time"), |ui| {
             let was = form.length;
             if whole(
                 ui,
                 "anim-timeline-length",
                 &mut form.length,
-                1..=100_000,
+                1..=crate::anim::MAX_TIMELINE_FRAMES,
                 &tr!("frames"),
                 theme,
             ) && form.end == was
@@ -435,7 +434,7 @@ fn timeline_form_ui(ui: &mut Ui, form: &mut TimelineForm, theme: &Theme) -> Outc
                 ui,
                 "anim-timeline-start",
                 &mut form.start,
-                1..=100_000,
+                1..=crate::anim::MAX_TIMELINE_FRAMES,
                 "",
                 theme,
             );
@@ -445,7 +444,7 @@ fn timeline_form_ui(ui: &mut Ui, form: &mut TimelineForm, theme: &Theme) -> Outc
                 ui,
                 "anim-timeline-end",
                 &mut form.end,
-                1..=100_000,
+                1..=crate::anim::MAX_TIMELINE_FRAMES,
                 "",
                 theme,
             );
@@ -494,6 +493,37 @@ fn timeline_form_ui(ui: &mut Ui, form: &mut TimelineForm, theme: &Theme) -> Outc
     outcome
 }
 
+// Use the same exact conversion and reset control for movies and image sequences.
+fn export_rate(grid: &mut wm_ui::FormGrid<'_, '_>, source: Rate, target: &mut Rate, theme: &Theme) {
+    super::frame_rate::row_up_to(grid, "anim-output-fps", target, 240, theme);
+    if *target != source
+        && grid.wide(|ui| {
+            wm_ui::button("anim-output-match", &tr!("sequence-match-timeline"))
+                .show(ui, theme)
+                .clicked()
+        })
+    {
+        *target = source;
+    }
+    if *target != source {
+        help(
+            grid.ui(),
+            &tr!(
+                "movie-rate-conversion",
+                source = source.to_string(),
+                target = target.to_string()
+            ),
+            theme,
+        );
+    } else if target.denominator() != 1 {
+        help(
+            grid.ui(),
+            &tr!("fps-of-the-timeline", value = target.to_string()),
+            theme,
+        );
+    }
+}
+
 /// The movie export settings of D22: the format (MP4 first where the
 /// system has an encoder), size, frame rate, quality, 2D camera, sound and
 /// range.
@@ -533,16 +563,7 @@ fn movie_ui(ui: &mut Ui, form: &mut MovieForm, theme: &Theme) -> Outcome {
                 theme,
             );
         });
-        grid.row(&tr!("form-frame-rate"), |ui| {
-            whole(
-                ui,
-                "anim-movie-fps",
-                &mut form.fps,
-                1..=240,
-                &tr!("fps"),
-                theme,
-            );
-        });
+        export_rate(grid, form.source_rate, &mut form.rate, theme);
         grid.row(&tr!("movie-quality"), |ui| {
             let mut chosen = sue_io::MovieQuality::ALL
                 .iter()
@@ -662,27 +683,9 @@ fn sequence_ui(ui: &mut Ui, form: &mut SequenceForm, theme: &Theme) -> Outcome {
                 theme,
             );
         });
-        grid.row(&tr!("form-frame-rate"), |ui| {
-            // Focusing and leaving a 29.97 field must keep the exact rate.
-            let mut fps = (form.output_fps() * 1000.0).round() / 1000.0;
-            let decimals = if fps.fract() == 0.0 { 0 } else { 3 };
-            let changed = wm_ui::number_field("anim-sequence-fps", &mut fps)
-                .range(1.0..=240.0)
-                .decimals(decimals)
-                .suffix(&tr!("fps"))
-                .label(&tr!("form-frame-rate"))
-                .show(ui, theme)
-                .changed();
-            let mut timeline = form.fps.is_none() && !changed;
-            tick(
-                ui,
-                "anim-sequence-timeline-rate",
-                &tr!("sequence-match-timeline"),
-                &mut timeline,
-                theme,
-            );
-            form.fps = (!timeline).then(|| fps.round().clamp(1.0, 240.0) as u32);
-        });
+        let mut rate = form.rate.unwrap_or(form.source_rate);
+        export_rate(grid, form.source_rate, &mut rate, theme);
+        form.rate = (rate != form.source_rate).then_some(rate);
         grid.row("", |ui| {
             tick(
                 ui,
@@ -764,7 +767,11 @@ fn animated_ui(ui: &mut Ui, form: &mut AnimatedForm, theme: &Theme) -> Outcome {
             });
         }
         grid.row(&tr!("form-frame-rate"), |ui| {
-            help(ui, &tr!("fps-of-the-timeline", value = form.fps), theme);
+            help(
+                ui,
+                &tr!("fps-of-the-timeline", value = form.rate.to_string()),
+                theme,
+            );
         });
         if form.kind == Animated::Gif {
             grid.row(&tr!("export-options"), |ui| {

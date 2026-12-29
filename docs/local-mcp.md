@@ -1361,3 +1361,64 @@ and neighbors with `proof`. Try a small `gap` or repair the outline. In
 a short retry range supply marks on a drawing inside the range. Check
 `summary.unseeded_ids` and the revised preview before applying.
 Unresolved areas keep previous paint. Reused cels share their fills.
+
+### Exact frame rates
+
+Use `fps` for a whole number or a preset. Use `rate` for an exact
+`[numerator, denominator]` pair of positive 32-bit integers. Supply at most
+one of these fields. For example, `"fps":29.97` selects `[30000,1001]`,
+while `"rate":[2997,100]` keeps that exact decimal fraction.
+
+| Preset in `fps` | Exact `rate` |
+| --- | --- |
+| 23.976 | `[24000,1001]` |
+| 29.97 | `[30000,1001]` |
+| 59.94 | `[60000,1001]` |
+
+On a still picture, this `sue_canvas` request creates a 120-frame timeline.
+
+```json
+{"action":"timeline","frames":120,"fps":23.976}
+```
+
+New timelines accept 1 to 120 fps. The default is 24 fps for `sue_canvas`
+and 12 fps when `sue_file` creates a timeline through `import_frames`.
+An existing timeline keeps its rate on import. Read the exact pair from
+`sue_state.timeline.rate` or from `rate` in a `sue_playback` reply.
+Both still include the numeric `fps` field.
+
+For `sue_file` actions `export_frames` and `export_movie`, omit both rate
+fields to keep the timeline rate. Choose 1 to 240 fps to convert. Sue
+samples the picture visible at each output timestamp and rounds the total
+duration to the nearest output frame, keeping at least one frame. Each
+reply includes `source_rate` and `rate`, plus `source_fps` and `fps`.
+
+On a 12 fps timeline this request writes 60 PNGs from 24 source frames.
+File numbering starts at the first selected frame.
+
+```json
+{"action":"export_frames","name":"Tide.zip","frame":0,"last_frame":23,"fps":30}
+```
+
+### Exporting a movie
+
+Use `sue_file` with a fresh `.avi` filename for Motion JPEG. Use `.mp4`
+for H.264 on a system with the required encoder. Both use the playback
+range by default. Supply `frame` and `last_frame` for a different cut.
+Both endpoints are inclusive and zero based.
+When using the exclusive `end` from `sue_playback`, subtract one for
+`last_frame`.
+
+```json
+{"action":"export_movie","name":"Lift.avi","frame":6,"last_frame":23,"rate":[30000,1001]}
+```
+
+Movies include the paper, use the configured output frame and apply 2D
+camera motion. Set `camera` to false to omit that camera transform.
+Sue includes timeline audio when the cut contains sound. Set `sound` to
+false for a silent file. The reply gives `sound` for the actual output and
+`encoded_size` for the final dimensions, including any MP4 padding.
+
+Both frame and movie exports allow up to 4,096 source frames and 4,096
+output frames per call. Canvas and output sizes each have a limit of
+33,554,432 pixels. Individual encoders can have lower limits.

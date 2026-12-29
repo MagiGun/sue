@@ -237,7 +237,11 @@ mod windows_mp4 {
             }
             // The frames make the movie's length: sound past it is cut.
             self.flush_sound(self.settings.frame_time(self.frames))?;
-            let bytes = self.writer.finish().map_err(movie_error)?;
+            let mut bytes = self.writer.finish().map_err(movie_error)?;
+            let (n, d) = self.settings.rate;
+            if d != 1 {
+                sue_io::mp4_set_cadence(&mut bytes, sue_core::Rate::new(n, d), self.frames)?;
+            }
             // Media Foundation puts the index last; a file whose index
             // cannot be moved is still a valid MP4, so it is kept as is.
             Ok(sue_io::mp4_index_first(&bytes).unwrap_or(bytes))
@@ -347,6 +351,38 @@ mod tests {
                     RasterTile2D::from_bytes(65, 49, PixelFormat::Rgba8, pixels).unwrap()
                 })
                 .collect()
+        }
+
+        #[test]
+        fn fractional_movies_start_at_zero_and_keep_presentation_times() {
+            if !mp4_available() {
+                return;
+            }
+            for (n, d) in [
+                (24000, 1001),
+                (30000, 1001),
+                (60000, 1001),
+                (2997, 100),
+                (121, 5),
+            ] {
+                let mut settings = MovieSettings::new(65, 49, n);
+                settings.rate.1 = d;
+                let mut sink = open(MovieFormat::Mp4H264, settings).unwrap();
+                for frame in animation() {
+                    sink.push_frame(&frame).unwrap();
+                }
+                let data = sink.finish().unwrap();
+                let read = read_mp4(&data, 0).unwrap();
+                assert_eq!(read.frames, 12);
+                assert_eq!(read.times.len(), 12);
+                for (i, time) in read.times.iter().enumerate() {
+                    let target = settings.frame_time(i as u64) as i64;
+                    assert!(
+                        time.abs_diff(target) <= 3,
+                        "{n}/{d} frame {i} at {time}, expected {target}"
+                    );
+                }
+            }
         }
 
         #[test]

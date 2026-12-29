@@ -25,6 +25,7 @@ mod comps;
 mod fill;
 mod filter;
 mod frame;
+mod frame_rate;
 pub mod hand_scanner;
 mod limb;
 mod lines_tones;
@@ -151,7 +152,7 @@ pub(crate) enum Dialog {
     /// Export Webtoon, including a scrollable reader and file boundaries.
     Webtoon(Box<webtoon::Webtoon>),
     /// Edit Timeline: frames a second and length in frames.
-    Timeline(u32, u32),
+    Timeline(sue_core::Rate, u32),
     /// New 3D Layer: which of Sue Paint's shapes.
     Shape3D(usize),
     /// Register Workspace: its name.
@@ -897,7 +898,7 @@ impl SuePaint {
             Dialog::Gamut(tolerance, all) => gamut_ui(ui, tolerance, all, theme),
             Dialog::Webtoon(form) => form.show(ui, cx, theme),
             Dialog::DivideFrame(spec) => crate::comic::divide_frame_ui(ui, spec, theme),
-            Dialog::Timeline(fps, length) => timeline_ui(ui, fps, length, theme),
+            Dialog::Timeline(rate, length) => timeline_ui(ui, rate, length, theme),
             Dialog::Shape3D(kind) => shape_3d_ui(ui, kind, theme),
             Dialog::Material(form) => register::register_ui(ui, form, theme),
             Dialog::Pattern(form) => form.show(ui, theme),
@@ -1055,7 +1056,7 @@ impl SuePaint {
             Dialog::Webtoon(form) => self.accept_webtoon(cx, form),
             Dialog::DivideFrame(spec) => self.divide_frame_ok(cx, &spec),
             Dialog::Shape3D(kind) => self.shape_3d_ok(cx, kind),
-            Dialog::Timeline(fps, length) => self.timeline_ok(cx, fps, length),
+            Dialog::Timeline(rate, length) => self.timeline_ok(cx, rate, length),
             Dialog::Onion(onion) => self.onion_ok(cx, &onion),
             Dialog::Correction(layer, filter, before, made) => {
                 Self::correction_ok(cx, layer, &filter, &before, made);

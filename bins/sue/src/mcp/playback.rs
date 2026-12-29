@@ -67,7 +67,7 @@ fn run(cx: &mut AppletContext<'_>, picture: EntityId, args: &Json) -> Answer {
         .ok_or("Preview frame byte count is too large.")?;
     let applied = args["action"] == "apply" && current != next;
     let reply = json!({
-        "picture":picture.to_string(), "fps":seq.rate.as_f64(), "frames":frames,
+        "picture":picture.to_string(), "fps":seq.rate.as_f64(), "rate":super::rates::pair(seq.rate), "frames":frames,
         "start":start, "end":end, "playback_frames":end-start,
         "render_first":next.render_first, "preview_divisor":next.preview_divisor,
         "real_time":next.real_time, "render_camera":next.render_camera,

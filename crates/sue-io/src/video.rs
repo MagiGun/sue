@@ -13,10 +13,12 @@
 //! The texts stay English here; the interface reads them in the language in
 //! use through `sue_lang::translate("io", ...)`.
 
-use sue_core::{PixelFormat, RasterTile2D};
+use sue_core::{PixelFormat, RasterTile2D, Rate};
 
 mod avi;
+mod cadence;
 pub use avi::MjpegAvi;
+pub use cadence::mp4_set_cadence;
 
 /// "MP4 (H.264)", the name a dialog shows for [`MovieFormat::Mp4H264`].
 const MP4_NAME: &str = "MP4 (H.264)";
@@ -927,18 +929,32 @@ pub const MAX_FRAMES: usize = 3_000;
 /// The frames of a movie or an animated picture, each a straight RGBA8
 /// tile, and its frames per second: animated GIF, animated PNG, animated
 /// WebP and Motion JPEG AVI (as Sue writes it). At most [`MAX_FRAMES`].
+/// Keeps the legacy 1 to 120 fps range. Use [`decode_frames_at_rate`]
+/// to retain exact movie rates up to 240 fps.
 ///
 /// # Errors
 /// If the file is none of these or cannot be read.
 pub fn decode_frames(bytes: &[u8]) -> Result<(Vec<RasterTile2D>, f64), String> {
+    decode_frames_at_rate(bytes).map(|(tiles, rate)| (tiles, rate.as_f64().clamp(1.0, 120.0)))
+}
+
+/// Like [`decode_frames`], with the stream's exact clock for a new timeline.
+/// Animated pictures with unequal delays use their mean frame duration.
+///
+/// # Errors
+/// If the file is unsupported or its pictures cannot be decoded.
+pub fn decode_frames_at_rate(bytes: &[u8]) -> Result<(Vec<RasterTile2D>, Rate), String> {
     use image::AnimationDecoder;
     use std::io::Cursor;
-    let collect = |frames: image::Frames<'_>| -> Result<(Vec<RasterTile2D>, f64), String> {
+    let collect = |frames: image::Frames<'_>| -> Result<(Vec<RasterTile2D>, Rate), String> {
         let mut tiles = Vec::new();
         let mut total_ms = 0.0;
+        let mut first = None;
+        let mut constant = true;
         for frame in frames.take(MAX_FRAMES) {
             let frame = frame.map_err(|error| error.to_string())?;
             let (numer, denom) = frame.delay().numer_denom_ms();
+            constant &= *first.get_or_insert((numer, denom)) == (numer, denom);
             total_ms += f64::from(numer) / f64::from(denom.max(1));
             let buffer = frame.into_buffer();
             let (width, height) = buffer.dimensions();
@@ -955,13 +971,24 @@ pub fn decode_frames(bytes: &[u8]) -> Result<(Vec<RasterTile2D>, f64), String> {
         if tiles.is_empty() {
             return Err("the file has no frames".to_owned());
         }
-        let each = total_ms / tiles.len() as f64;
-        let fps = if each > 0.0 {
-            (1000.0 / each).clamp(1.0, 120.0)
+        // An APNG delay can hold an exact frame ratio. GIF and WebP
+        // usually have whole millisecond delays, even when they vary.
+        let ticks = 1000 * tiles.len() as u32;
+        let rate = if total_ms == 0.0 {
+            Rate::new(12, 1)
+        } else if constant
+            && let Some((n, d)) = first
+            && let Some(hz) = d.checked_mul(1000)
+            && (n..=n.saturating_mul(240)).contains(&hz)
+        {
+            Rate::new(hz, n)
+        } else if total_ms.fract() == 0.0 && (1.0..=f64::from(ticks)).contains(&total_ms) {
+            Rate::new(ticks.min((total_ms as u32) * 240), total_ms as u32)
         } else {
-            12.0
+            let fps = (f64::from(ticks) / total_ms).clamp(1.0, 240.0);
+            Rate::new((fps * 1_000_000.0).round() as u32, 1_000_000)
         };
-        Ok((tiles, fps))
+        Ok((tiles, rate))
     };
     if bytes.starts_with(b"GIF8") {
         let decoder = image::codecs::gif::GifDecoder::new(Cursor::new(bytes))
@@ -979,7 +1006,7 @@ pub fn decode_frames(bytes: &[u8]) -> Result<(Vec<RasterTile2D>, f64), String> {
             return collect(frames);
         }
         let tile = crate::decode_png(bytes)?.tile;
-        return Ok((vec![tile], 12.0));
+        return Ok((vec![tile], Rate::new(12, 1)));
     }
     if bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP") {
         let decoder = image::codecs::webp::WebPDecoder::new(Cursor::new(bytes))
@@ -992,50 +1019,110 @@ pub fn decode_frames(bytes: &[u8]) -> Result<(Vec<RasterTile2D>, f64), String> {
     Err("Sue reads movies as animated GIF, PNG or WebP, or Motion JPEG AVI".to_owned())
 }
 
-/// The JPEG frames of a Motion JPEG AVI and its frame rate.
-fn avi_frames(bytes: &[u8]) -> Result<(Vec<RasterTile2D>, f64), String> {
-    let read = |at: usize| -> Option<u32> {
-        Some(u32::from_le_bytes(bytes.get(at..at + 4)?.try_into().ok()?))
-    };
-    let mut fps = 12.0;
-    if let Some(avih) = bytes.windows(4).position(|tag| tag == b"avih")
-        && let Some(micros) = read(avih + 8).filter(|micros| *micros > 0)
-    {
-        fps = (1_000_000.0 / f64::from(micros)).clamp(1.0, 120.0);
-    }
-    let movi = bytes
-        .windows(4)
-        .position(|tag| tag == b"movi")
-        .ok_or("the AVI has no frames")?;
-    let mut at = movi + 4;
-    let mut tiles = Vec::new();
-    while at + 8 <= bytes.len() && tiles.len() < MAX_FRAMES {
-        let tag = &bytes[at..at + 4];
-        if tag == b"idx1" {
-            break;
+// Walk RIFF boundaries so a stream tag in JUNK, audio or JPEG data
+// cannot supply the clock. Split before adding any padding on 32-bit.
+fn avi_chunk<'a>(bytes: &mut &'a [u8]) -> Option<(&'a [u8], &'a [u8])> {
+    let data = *bytes;
+    let (header, rest) = data.split_at_checked(8)?;
+    let size = u32::from_le_bytes(header[4..].try_into().ok()?) as usize;
+    let (body, rest) = rest.split_at_checked(size)?;
+    *bytes = rest.get(size % 2..)?;
+    Some((&header[..4], body))
+}
+
+fn avi_clock(mut header: &[u8], video: u8) -> Rate {
+    let mut fallback = Rate::new(12, 1);
+    let mut stream_index = 0_usize;
+    while let Some((tag, data)) = avi_chunk(&mut header) {
+        if tag == b"avih" && data.len() >= 56 {
+            let micros = u32::from_le_bytes(data[..4].try_into().unwrap());
+            if (4166..=1_000_000).contains(&micros) {
+                // Old headers may have only integer microseconds. Recover
+                // familiar clocks only within that one tick of uncertainty.
+                let rounded = (1_000_000 + micros / 2) / micros;
+                fallback = [
+                    Rate::new(rounded, 1),
+                    Rate::FPS_23_976,
+                    Rate::FPS_29_97,
+                    Rate::FPS_59_94,
+                ]
+                .into_iter()
+                .find(|rate| {
+                    let scale = u64::from(rate.numerator());
+                    (scale * u64::from(micros)).abs_diff(1_000_000 * u64::from(rate.denominator()))
+                        < scale
+                })
+                .unwrap_or_else(|| Rate::new(1_000_000, micros));
+            }
         }
-        let size = read(at + 4).ok_or("the AVI is cut short")? as usize;
-        let body = bytes
-            .get(at + 8..at + 8 + size)
-            .ok_or("the AVI is cut short")?;
+        if tag == b"LIST"
+            && let Some(mut stream) = data.strip_prefix(b"strl")
+        {
+            let index = stream_index;
+            stream_index += 1;
+            if index != usize::from(video) {
+                continue;
+            }
+            while let Some((kind, body)) = avi_chunk(&mut stream) {
+                if kind != b"strh" {
+                    continue;
+                }
+                if body.len() >= 56 && body.starts_with(b"vids") {
+                    let scale = u32::from_le_bytes(body[20..24].try_into().unwrap());
+                    let rate = u32::from_le_bytes(body[24..28].try_into().unwrap());
+                    if scale != 0 && (scale..=scale.saturating_mul(240)).contains(&rate) {
+                        return Rate::new(rate, scale);
+                    }
+                }
+                break;
+            }
+        }
+    }
+    fallback
+}
+
+/// The JPEG frames of a Motion JPEG AVI and its frame rate.
+fn avi_frames(mut bytes: &[u8]) -> Result<(Vec<RasterTile2D>, Rate), String> {
+    let (_, riff) = avi_chunk(&mut bytes).ok_or("the AVI is cut short")?;
+    let mut lists = riff.strip_prefix(b"AVI ").ok_or("the AVI has no frames")?;
+    let mut header = &[][..];
+    let mut movie = loop {
+        let (tag, body) = avi_chunk(&mut lists).ok_or("the AVI has no frames")?;
         if tag == b"LIST" {
-            // A list of chunks: step inside it.
-            at += 12;
+            if let Some(data) = body.strip_prefix(b"hdrl") {
+                header = data;
+            } else if let Some(data) = body.strip_prefix(b"movi") {
+                break data;
+            }
+        }
+    };
+    let mut tiles = Vec::new();
+    let mut video = None;
+    let mut record: &[u8] = &[];
+    while (!movie.is_empty() || !record.is_empty()) && tiles.len() < MAX_FRAMES {
+        let in_record = !record.is_empty();
+        let (tag, body) = avi_chunk(if in_record { &mut record } else { &mut movie })
+            .ok_or("the AVI is cut short")?;
+        if !in_record && tag == b"LIST" {
+            record = body.strip_prefix(b"rec ").unwrap_or_default();
             continue;
         }
-        if tag[2..] == *b"dc" || tag[2..] == *b"db" {
+        if (tag[2..] == *b"dc" || tag[2..] == *b"db") && tag[..2].iter().all(u8::is_ascii_digit) {
+            // The first two digits select a strl by its order in hdrl.
+            // A second video stream cannot change the first one's clock.
+            let stream = (tag[0] - b'0') * 10 + (tag[1] - b'0');
+            if *video.get_or_insert(stream) != stream {
+                continue;
+            }
             if body.starts_with(&[0xFF, 0xD8]) {
                 tiles.push(crate::decode_jpeg(body)?.tile);
             } else {
                 return Err("only Motion JPEG AVI movies are read".to_owned());
             }
         }
-        at += 8 + size + size % 2;
     }
-    if tiles.is_empty() {
-        return Err("the AVI has no frames".to_owned());
-    }
-    Ok((tiles, fps))
+    let video = video.ok_or("the AVI has no frames")?;
+    Ok((tiles, avi_clock(header, video)))
 }
 
 #[cfg(test)]
@@ -1044,6 +1131,82 @@ mod tests {
 
     fn read(bytes: &[u8], at: usize) -> u32 {
         u32::from_le_bytes([bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]])
+    }
+
+    fn scored_avi(rate: Rate) -> Vec<u8> {
+        let mut settings = MovieSettings::new(8, 8, 24);
+        settings.rate = (rate.numerator(), rate.denominator());
+        settings.sound = Some(MovieSound {
+            rate: 48_000,
+            channels: 2,
+        });
+        let mut writer = MjpegAvi::sink(settings).unwrap();
+        writer.write_frame(&solid(8, 8, [40, 60, 80, 255])).unwrap();
+        writer.finish()
+    }
+
+    #[test]
+    fn exact_video_clocks_round_trip_through_avi_and_apng() {
+        for rate in [
+            Rate::FPS_23_976,
+            Rate::FPS_29_97,
+            Rate::FPS_59_94,
+            Rate::new(2997, 100),
+            Rate::new(25, 2),
+            Rate::FPS_24,
+            Rate::new(240, 1),
+        ] {
+            let avi = scored_avi(rate);
+            assert_eq!(decode_frames_at_rate(&avi).unwrap().1, rate);
+            assert_eq!(decode_frames(&avi).unwrap().1, rate.as_f64().min(120.0));
+            let mut png = std::io::Cursor::new(Vec::new());
+            crate::write_animation(&mut png, crate::AnimationFormat::Apng, rate, 2, |i| {
+                Ok(solid(8, 8, [i as u8, 30, 50, 255]))
+            })
+            .unwrap();
+            assert_eq!(decode_frames_at_rate(png.get_ref()).unwrap().1, rate);
+        }
+    }
+
+    #[test]
+    fn avi_uses_only_video_headers_even_with_audio_first_or_bad_metadata() {
+        let rate = Rate::new(2997, 100);
+        let mut bytes = scored_avi(rate);
+        let find = |data: &[u8], tag: &[u8; 4]| data.windows(4).position(|s| s == tag).unwrap();
+        let avih = find(&bytes, b"avih") + 8;
+        bytes[avih..avih + 4].copy_from_slice(&50_000_u32.to_le_bytes());
+        let video_list = find(&bytes, b"strl") - 8;
+        let width = 8 + read(&bytes, video_list + 4) as usize;
+        let movie = find(&bytes, b"movi");
+        bytes[video_list..movie - 8].rotate_left(width);
+        // Renumber the interleaved video and PCM chunks for the new order.
+        let sound = movie + 12 + (read(&bytes, movie + 8) as usize).next_multiple_of(2);
+        bytes[movie + 4..movie + 6].copy_from_slice(b"01");
+        bytes[sound..sound + 2].copy_from_slice(b"00");
+        let audio = find(&bytes, b"auds");
+        let video = find(&bytes, b"vids");
+        assert!(audio < video);
+        bytes[audio + 20..audio + 24].copy_from_slice(&1_u32.to_le_bytes());
+        bytes[audio + 24..audio + 28].copy_from_slice(&48_u32.to_le_bytes());
+        assert_eq!(decode_frames_at_rate(&bytes).unwrap().1, rate);
+        let mut unrelated = bytes.clone();
+        unrelated[audio..audio + 4].copy_from_slice(b"vids");
+        assert_eq!(decode_frames_at_rate(&unrelated).unwrap().1, rate);
+        for (scale, hz) in [(0_u32, 30_u32), (1, 0), (1, u32::MAX), (u32::MAX, 1)] {
+            let mut bad = bytes.clone();
+            bad[video + 20..video + 24].copy_from_slice(&scale.to_le_bytes());
+            bad[video + 24..video + 28].copy_from_slice(&hz.to_le_bytes());
+            assert_eq!(decode_frames_at_rate(&bad).unwrap().1, Rate::new(20, 1));
+        }
+        // A plausible strh inside another chunk is not a stream.
+        bytes[video - 20..video - 16].copy_from_slice(b"JUNK");
+        assert_eq!(decode_frames_at_rate(&bytes).unwrap().1, Rate::new(20, 1));
+        bytes[avih..avih + 4].copy_from_slice(&33_366_u32.to_le_bytes());
+        assert_eq!(decode_frames_at_rate(&bytes).unwrap().1, Rate::FPS_29_97);
+        bytes[avih..avih + 4].fill(0);
+        assert_eq!(decode_frames_at_rate(&bytes).unwrap().1, Rate::new(12, 1));
+        bytes[movie + 8..movie + 12].fill(255);
+        assert!(decode_frames_at_rate(&bytes).is_err());
     }
 
     #[test]

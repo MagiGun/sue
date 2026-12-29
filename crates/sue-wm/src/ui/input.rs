@@ -2054,6 +2054,7 @@ pub(super) fn wheel_is_ours(ui: &Ui, id: Id, rect: Rect, hovered: bool) -> bool 
 #[must_use = "a dropdown is drawn by `show`"]
 pub struct Dropdown<'a, S> {
     salt: IdSalt,
+    enter_accepts_form: bool,
     chosen: &'a mut usize,
     preview: Option<&'a mut Option<usize>>,
     options: &'a [S],
@@ -2078,6 +2079,7 @@ pub fn dropdown<'a, S: AsRef<str>>(
 ) -> Dropdown<'a, S> {
     Dropdown {
         salt: IdSalt::new(salt),
+        enter_accepts_form: false,
         chosen,
         preview: None,
         options,
@@ -2088,6 +2090,14 @@ pub fn dropdown<'a, S: AsRef<str>>(
 }
 
 impl<'a, S: AsRef<str>> Dropdown<'a, S> {
+    /// When this closed list is part of a numeric entry, let Enter
+    /// commit the surrounding form. Space and Alt+Down open the list,
+    /// the arrows step it and Enter still picks a row while open.
+    pub fn enter_accepts_form(mut self) -> Self {
+        self.enter_accepts_form = true;
+        self
+    }
+
     /// Reports the hovered row or keyboard highlight while the list is
     /// open. Leaving the rows restores the current choice. Closing the
     /// list, including after a pick, returns this to `None`.
@@ -2194,6 +2204,17 @@ impl<'a, S: AsRef<str>> Dropdown<'a, S> {
         // A click of the pointer opens and closes it. Enter and Space
         // count as clicks in egui too, but they are the list's keys here.
         let pointer_click = enabled && response.clicked_by(egui::PointerButton::Primary);
+        // A numeric form can land here on Tab. Release focus before
+        // the host checks Enter, just as a one-line number field does.
+        if self.enter_accepts_form
+            && enabled
+            && !state.open
+            && response.has_focus()
+            && !pointer_click
+            && ui.input(|i| i.modifiers == Modifiers::NONE && i.key_pressed(Key::Enter))
+        {
+            response.surrender_focus();
+        }
         // The keys, while it holds focus and is closed.
         if enabled && !state.open && response.has_focus() && !pointer_click {
             ui.memory_mut(|memory| {

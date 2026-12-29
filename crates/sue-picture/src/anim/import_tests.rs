@@ -35,6 +35,77 @@ const HOLD: SequenceTiming = SequenceTiming {
 };
 
 #[test]
+fn movie_import_uses_the_exact_clock_once_and_preserves_existing_timing() {
+    for rate in [
+        Rate::FPS_23_976,
+        Rate::FPS_29_97,
+        Rate::FPS_59_94,
+        Rate::new(2997, 100),
+        Rate::new(25, 2),
+        Rate::FPS_24,
+    ] {
+        let (mut arena, picture) = canvas();
+        let frames = [frame(1), frame(2), frame(3)];
+        let (edit, row) =
+            import_frames_at_rate(&arena, picture, None, "Clip", &frames, rate).unwrap();
+        let mut history = UndoStack::new();
+        history.apply(&mut arena, edit).unwrap();
+        let initial = timeline(&arena, picture).unwrap().clone();
+        assert_eq!(initial.rate, rate);
+        assert_eq!(length(&arena, picture), 3);
+        for (i, clip) in initial.tracks[row].clips().iter().enumerate() {
+            assert_eq!(clip.start, Time::from_frames(i as i64, rate));
+            assert_eq!(clip.end(), Time::from_frames(i as i64 + 1, rate));
+        }
+        let (second, _) =
+            import_frames_at_rate(&arena, picture, None, "Other", &frames, Rate::FPS_50).unwrap();
+        history.apply(&mut arena, second).unwrap();
+        let imported = timeline(&arena, picture).unwrap();
+        assert_eq!(imported.rate, rate);
+        assert_eq!(imported.tracks[row], initial.tracks[row]);
+        history.undo(&mut arena).unwrap();
+        assert_eq!(timeline(&arena, picture), Some(&initial));
+        history.undo(&mut arena).unwrap();
+        assert!(timeline(&arena, picture).is_none());
+        history.redo(&mut arena).unwrap();
+        assert_eq!(timeline(&arena, picture), Some(&initial));
+    }
+}
+
+#[test]
+fn decimal_movie_callers_and_held_sequences_keep_fractional_rates() {
+    for (fps, expected) in [
+        (23.976, Rate::FPS_23_976),
+        (29.97, Rate::FPS_29_97),
+        (59.94, Rate::FPS_59_94),
+        (12.5, Rate::new(25, 2)),
+        (8.0, Rate::new(8, 1)),
+    ] {
+        let (mut arena, picture) = canvas();
+        let mut edit = import_frames(&arena, picture, None, "Clip", &[frame(0)], fps)
+            .unwrap()
+            .0;
+        edit.apply(&mut arena).unwrap();
+        assert_eq!(timeline(&arena, picture).unwrap().rate, expected);
+        edit.revert(&mut arena).unwrap();
+        let files = [1, 1, 2, 2].map(|v| Ok(("A".to_owned(), frame(v))));
+        let timing = SequenceTiming {
+            new_fps: expected.as_f64(),
+            ..HOLD
+        };
+        let (mut edit, row) =
+            import_sequence(&arena, picture, None, "Cut", files, timing, "Import").unwrap();
+        edit.apply(&mut arena).unwrap();
+        let sequence = timeline(&arena, picture).unwrap();
+        assert_eq!(sequence.rate, expected);
+        let clips = sequence.tracks[row].clips();
+        assert_eq!(clips.len(), 2);
+        assert_eq!(clips[0].end(), Time::from_frames(2, expected));
+        assert_eq!(clips[1].end(), Time::from_frames(4, expected));
+    }
+}
+
+#[test]
 fn thirty_six_source_frames_hold_eight_cels_through_undo_and_redo() {
     let (mut arena, picture) = canvas();
     let initial_layers = layers(&arena, picture).len();

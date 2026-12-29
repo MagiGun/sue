@@ -83,15 +83,18 @@ impl SuePaint {
         Some((picture, sequence.clone(), length))
     }
 
-    /// Makes a new animation of `frames` frames at `fps`: a picture with a
+    /// Makes a new animation of `frames` frames at `rate`: a picture with a
     /// timeline whose first folder shows its first layer, renamed `1`.
     pub(crate) fn make_animation(
         &mut self,
         cx: &mut AppletContext<'_>,
         spec: &NewPicture,
         frames: u32,
-        fps: u32,
+        rate: sue_core::Rate,
     ) {
+        if !Self::check_timeline_length(cx, frames) {
+            return;
+        }
         let (edit, picture) = match doc::create(spec) {
             Ok(made) => made,
             Err(error) => {
@@ -102,7 +105,7 @@ impl SuePaint {
         if !Self::apply(cx, edit) {
             return;
         }
-        let timeline = anim::new_timeline(&cx.world.arena, picture, fps, frames);
+        let timeline = anim::new_timeline_at_rate(&cx.world.arena, picture, rate, frames);
         if Self::apply(cx, timeline) {
             self.activate(&cx.world.arena, picture);
             // The first layer becomes cel 1, in the animation folder.

@@ -24,9 +24,52 @@ fn remap(time: Time, old: Rate, new: Rate) -> Time {
         return to;
     }
     let offset = (i128::from(time.flicks()) - i128::from(base.flicks())).clamp(0, width);
-    // A sample that preceded a key must stay strictly before it.
-    let dt = ((offset * span + width / 2) / width).min(span - 1);
+    // Subframe edges must stay strictly between the two frame samples.
+    // Only a one-flick target frame has no interior position available.
+    let first = i128::from(offset > 0 && span > 1);
+    let dt = ((offset * span + width / 2) / width).clamp(first, span - 1);
     Time(to.flicks().saturating_add(dt as i64))
+}
+
+/// Keep trimmed visual clips on the same frames as their motion keys.
+/// A single full-length layer or camera still covers the whole shot.
+/// Audio and other studios' tracks stay on their own time bases.
+pub(in crate::anim) fn retime_visual_clips(
+    sequence: &mut sue_model::Sequence,
+    old: Rate,
+    previous: u32,
+    length: u32,
+) {
+    use crate::anim::setup::{CAMERA, LAYER};
+
+    let new = sequence.rate;
+    let old_end = Time::from_frames(i64::from(previous), old);
+    let new_end = Time::from_frames(i64::from(length), new);
+    for track in &mut sequence.tracks {
+        if track.kind != LAYER && track.kind != CAMERA {
+            continue;
+        }
+        if let [clip] = track.clips_mut().as_mut_slice()
+            && clip.start == Time::ZERO
+            && clip.end() == old_end
+        {
+            clip.duration = new_end;
+        } else if old != new {
+            for clip in track.clips_mut() {
+                let end = remap(clip.end(), old, new);
+                clip.start = remap(clip.start, old, new);
+                clip.duration = end - clip.start;
+            }
+        }
+        if old == new {
+            continue;
+        }
+        for transition in &mut track.transitions {
+            let end = remap(transition.end(), old, new);
+            transition.start = remap(transition.start, old, new);
+            transition.duration = end - transition.start;
+        }
+    }
 }
 
 fn change(channel: &mut graph::Channel, old: Rate, new: Rate, end: Time) -> bool {

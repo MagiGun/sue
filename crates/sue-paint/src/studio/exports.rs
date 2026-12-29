@@ -119,7 +119,6 @@ pub(crate) struct Steps<'a>(Option<&'a JobContext>);
 
 impl Steps<'_> {
     /// An export made at once: no progress, never stopped.
-    #[cfg(test)]
     pub(crate) const NOW: Steps<'static> = Steps(None);
 
     /// Says how far it is, 0 to 1.

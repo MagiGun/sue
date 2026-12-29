@@ -75,8 +75,8 @@ pub use sniff::{
 pub use tile_cache::{TileCache, TileCacheStats, TileKey};
 pub use video::{
     MAX_FRAMES, MP4_MOST_BLOCKS, MjpegAvi, MovieError, MovieFormat, MovieQuality, MovieSettings,
-    MovieSink, MovieSound, Nv12, PADDED_NOTE, TICKS_PER_SECOND, decode_frames, mp4_index_first,
-    rgba_to_nv12, rgba_to_nv12_into,
+    MovieSink, MovieSound, Nv12, PADDED_NOTE, TICKS_PER_SECOND, decode_frames,
+    decode_frames_at_rate, mp4_index_first, mp4_set_cadence, rgba_to_nv12, rgba_to_nv12_into,
 };
 
 /// One codec compiled into this build.

@@ -73,7 +73,7 @@ impl SuePaint {
         }
         self.world_action(cx, Action::Attach(plane));
         let mut form = TimelineForm::new_timeline(cx.arena(), picture);
-        form.length = form.fps * 4;
+        form.length = form.rate.timecode_base() * 4;
         form.end = form.length;
         self.timeline_form_ok(cx, &form);
     }

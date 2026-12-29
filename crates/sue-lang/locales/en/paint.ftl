@@ -6871,3 +6871,18 @@ between-mcp-conflict = Check first_only and last_only against the final pairs. I
 
 ## Auto Paint Frames review
 color-pins-open-outline = A Keep Clear outline may be open. Check the ink or try a small Gap (px).
+
+## Choosing an exact frame rate
+timeline-rate-duration = { $seconds } s ({ $total } frames)
+timeline-timecode-limit = Maximum of { $total } frames (timecode { $seconds } s { $frames } f).
+timeline-length-range = Enter a playback time from 1 to { $limit } frames.
+timeline-rate-whole = Whole fps
+timeline-rate-fps = { $value } fps
+timeline-rate-preset = Frame rate preset
+timeline-rate-help = Enter a whole number or choose a fractional frame rate.
+timeline-rate-exact = Exact rate of { $value } frames per second. Choose Whole fps to enter a whole number.
+movie-rate-conversion = Converting { $source } fps to { $target } fps. Sue rounds the duration to the nearest output frame.
+movie-output-limit = This movie would be too long. Select a shorter range or a lower export rate.
+timeline-rate-fraction = Custom frame rate
+timeline-rate-fraction-range = Enter a fraction from 1 to { $max } fps, such as 2997/100.
+timeline-rate-apply = Apply

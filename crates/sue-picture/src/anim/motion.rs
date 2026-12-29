@@ -34,7 +34,7 @@ pub mod presets;
 pub(super) mod range;
 mod retime;
 pub mod transform;
-pub(super) use retime::retime_layer;
+pub(super) use retime::{retime_layer, retime_visual_clips};
 
 /// Keyframes count on this layer (`Bool`): Enable keyframes on this
 /// layer.

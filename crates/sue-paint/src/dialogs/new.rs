@@ -3,19 +3,21 @@
 //! settings (a comic's pages and borders, an animation's output frame
 //! and timeline, a moving illustration's frames).
 
+mod layout;
+
 use egui::Ui;
 use sue_core::txn::SetProperty;
-use sue_core::{Color, EntityId, Preset, PresetLibrary, Properties, Value};
+use sue_core::{Color, EntityId, Preset, PresetLibrary, Properties, Rate, Value};
 use sue_wm::icons::Icon;
 use sue_wm::ui::{
-    Density, FormGrid, Space, Tab, combo, dropdown, form_grid, icon_button, segmented, tab_strip,
-    text_field,
+    Density, FormGrid, Space, Tab, combo, dropdown, form_grid, icon_button, tab_strip, text_field,
 };
 use sue_wm::{AppletContext, Theme};
 
 use super::canvas::anchor_ui;
 use super::fill::{Reads, bare_check, check, number};
 use super::{Outcome, bare, label, note, tip};
+use crate::anim::MAX_TIMELINE_FRAMES;
 use crate::anim::setup::{OutputFrame, Overflow, Settings};
 use crate::doc::{self, Edit, NewPicture};
 use crate::studio::SuePaint;
@@ -306,8 +308,8 @@ pub(crate) struct NewDialog {
     pub right_bound: bool,
     /// Frames of an animation (its playback time).
     pub frames: u32,
-    /// Frames a second of an animation.
-    pub fps: u32,
+    /// Exact frames per second of an animation.
+    pub rate: Rate,
     pub name: String,
     /// The canvas, or for an animation the output frame.
     pub width: u32,
@@ -474,7 +476,7 @@ impl NewDialog {
             // The 1920 x 1080 preset with blank space, as an animation
             // starts in Clip Studio Paint, five seconds long.
             self.apply_animation(&animation_presets()[2]);
-            self.frames = self.fps * 5;
+            self.frames = self.rate.timecode_base() * 5;
         } else {
             self.blank = [0; 4];
             self.overflow = None;
@@ -487,7 +489,7 @@ impl NewDialog {
             pages: 8,
             right_bound: true,
             frames: 24,
-            fps: 24,
+            rate: Rate::FPS_24,
             name: spec.name.clone(),
             width: spec.width,
             height: spec.height,
@@ -575,7 +577,7 @@ impl NewDialog {
         [self.width, self.height] = preset.size;
         self.dpi = f64::from(preset.dpi);
         self.blank = preset.blank_space();
-        self.fps = preset.fps;
+        self.rate = Rate::new(preset.fps.max(1), 1);
         self.overflow = None;
         self.preset = Some(preset.name());
         self.size = 0;
@@ -614,11 +616,11 @@ impl NewDialog {
         if let Some(expression) = number("expression") {
             self.expression = Expression::from_index(expression.min(2) as u8);
         }
-        if let Some(fps) = number("fps") {
-            self.fps = fps.clamp(1, 120);
+        if let Some(rate) = text("fps").and_then(preset_rate) {
+            self.rate = rate;
         }
         if let Some(frames) = number("frames") {
-            self.frames = frames.max(1);
+            self.frames = frames.clamp(1, MAX_TIMELINE_FRAMES);
         }
         if let Some(pages) = number("pages") {
             self.pages = pages.max(1);
@@ -631,6 +633,10 @@ impl NewDialog {
         }
         if let Some(moving) = text("moving") {
             self.moving = moving == "1";
+            if self.moving && number("frames").is_some_and(|frames| frames > MAX_TIMELINE_FRAMES) {
+                // Keep the limit visible when an old moving preset was too long.
+                self.more = true;
+            }
         }
         if let Some(color) = text("paper_color")
             .and_then(|hex| u32::from_str_radix(hex.trim_start_matches('#'), 16).ok())
@@ -654,8 +660,11 @@ impl NewDialog {
             ("expression".to_owned(), self.expression.index().to_string()),
         ];
         if self.project == Project::Animation || self.moving {
-            more.push(("fps".to_owned(), self.fps.to_string()));
-            more.push(("frames".to_owned(), self.frames.to_string()));
+            more.push(("fps".to_owned(), self.rate.to_string()));
+            more.push((
+                "frames".to_owned(),
+                self.frames.clamp(1, MAX_TIMELINE_FRAMES).to_string(),
+            ));
         }
         if self.project == Project::Animation {
             let [top, bottom, left, right] = self.blank;
@@ -787,13 +796,19 @@ fn project_row(ui: &mut Ui, new: &mut NewDialog, theme: &Theme) {
         .position(|project| *project == new.project)
         .unwrap_or(0);
     let label = bare(tr!("project"));
-    let strip = tab_strip("sue-paint-new-project", &tabs, chosen)
-        .label(&label)
-        .show(ui, theme);
-    if let Some(picked) = strip.chosen
-        && let Some(project) = Project::ALL.get(picked)
-    {
-        new.choose(*project);
+    let per_row = layout::tabs_per_row(ui, &names, theme);
+    for (row, group) in tabs.chunks(per_row).enumerate() {
+        let offset = row * per_row;
+        // A chosen index outside the group leaves that row unselected.
+        let local = chosen.checked_sub(offset).unwrap_or(usize::MAX);
+        let strip = if per_row == tabs.len() {
+            tab_strip("sue-paint-new-project", group, local)
+        } else {
+            tab_strip(("sue-paint-new-project", row), group, local)
+        };
+        if let Some(picked) = strip.label(&label).show(ui, theme).chosen {
+            new.choose(Project::ALL[offset + picked]);
+        }
     }
 }
 
@@ -807,7 +822,16 @@ pub(super) fn new_ui(ui: &mut Ui, new: &mut NewDialog, theme: &Theme) -> Outcome
     project_row(ui, new, theme);
     ui.add_space(theme.space(Space::P8));
     let animation = new.project == Project::Animation;
-    if animation || new.project.is_comic() {
+    let details = animation || new.project.is_comic();
+    if details && ui.available_width() < 8.0 * Density::of(ui).number_box() {
+        // All the project types share the host's vertical scroll on a
+        // phone. Wheel scrolling over a list must not change its value.
+        sue_wm::ui::input::dropdown_wheel_on_focus(ui, |ui| {
+            canvas_form(ui, new, theme);
+            ui.add_space(theme.space(Space::P8));
+            details_form(ui, new, theme);
+        });
+    } else if details {
         // A comic's or an animation's own settings stand beside the
         // canvas, so the dialog fits a small window without scrolling.
         // The two forms stand a wide gap apart.
@@ -817,18 +841,24 @@ pub(super) fn new_ui(ui: &mut Ui, new: &mut NewDialog, theme: &Theme) -> Outcome
                 return;
             };
             canvas_form(left, new, theme);
-            if animation {
-                timeline_ui(right, new, theme);
-            } else {
-                form_grid(right, "sue-paint-new-comic", theme, |form| {
-                    comic_ui(form, new, theme);
-                });
-            }
+            details_form(right, new, theme);
         });
+    } else if layout::compact(ui) {
+        sue_wm::ui::input::dropdown_wheel_on_focus(ui, |ui| canvas_form(ui, new, theme));
     } else {
         canvas_form(ui, new, theme);
     }
     Outcome::Open
+}
+
+fn details_form(ui: &mut Ui, new: &mut NewDialog, theme: &Theme) {
+    if new.project == Project::Animation {
+        timeline_ui(ui, new, theme);
+    } else if new.project.is_comic() {
+        form_grid(ui, "sue-paint-new-comic", theme, |form| {
+            comic_ui(form, new, theme);
+        });
+    }
 }
 
 /// The main form: file name, preset, the canvas (an animation's output
@@ -842,7 +872,20 @@ fn canvas_form(ui: &mut Ui, new: &mut NewDialog, theme: &Theme) {
                 .show(ui, theme);
             tip(response, &name, "", theme);
         });
-        form.row(&bare(tr!("preset")), |ui| preset_row(ui, new, theme));
+        if layout::compact(form.ui()) {
+            layout::compact_preset(form.ui(), new, theme);
+            form.row(&bare(tr!("unit")), |ui| unit_list(ui, new, theme));
+        } else {
+            form.row(&bare(tr!("preset")), |ui| {
+                let density = Density::of(ui);
+                let gap = ui.spacing().item_spacing.x;
+                let list =
+                    ui.available_width() - density.icon_button() - density.number_box() - 2. * gap;
+                preset_list(ui, new, list.max(0.), false, theme);
+                delete_preset(ui, new, theme);
+                unit_list(ui, new, theme);
+            });
+        }
         canvas_ui(form, new, theme);
         let [width, height] = new.canvas_size();
         let size = tr!(
@@ -885,9 +928,8 @@ fn more_rows(form: &mut FormGrid<'_, '_>, new: &mut NewDialog, theme: &Theme) {
     });
 }
 
-/// The Preset list (with the animation presets when making an
-/// animation), Delete preset, and the Unit.
-fn preset_row(ui: &mut Ui, new: &mut NewDialog, theme: &Theme) {
+/// The Preset list includes output-frame presets for animation.
+fn preset_list(ui: &mut Ui, new: &mut NewDialog, list_width: f32, compact: bool, theme: &Theme) {
     let animation = new.project == Project::Animation;
     let mut presets = new_presets();
     for own in &new.own {
@@ -907,13 +949,11 @@ fn preset_row(ui: &mut Ui, new: &mut NewDialog, theme: &Theme) {
         .as_ref()
         .and_then(|shown| names.iter().position(|name| name == shown))
         .unwrap_or(0);
-    // The list takes the row but for Delete and the unit beside it.
-    let density = Density::of(ui);
-    let gap = ui.spacing().item_spacing.x;
-    let unit_width = density.number_box();
-    let list_width = (ui.available_width() - density.icon_button() - unit_width - gap * 2.0)
-        .max(density.number_box());
     let name = bare(tr!("preset"));
+    if compact {
+        // Match stored names before adapting the visible list to its width.
+        layout::fit_animation_names(ui, theme, list_width, &anims, &mut names[1..]);
+    }
     let response = dropdown("sue-paint-preset", &mut chosen, &names)
         .label(&name)
         .width(list_width)
@@ -927,8 +967,10 @@ fn preset_row(ui: &mut Ui, new: &mut NewDialog, theme: &Theme) {
             new.apply_preset(preset);
         }
     }
-    // Delete takes away a preset registered here (Register preset is in
-    // the footer).
+}
+
+fn delete_preset(ui: &mut Ui, new: &mut NewDialog, theme: &Theme) {
+    // Only user-registered presets can be removed.
     let own = new
         .preset
         .as_ref()
@@ -944,6 +986,10 @@ fn preset_row(ui: &mut Ui, new: &mut NewDialog, theme: &Theme) {
     if response.clicked() {
         new.preset_action = Some(false);
     }
+}
+
+fn unit_list(ui: &mut Ui, new: &mut NewDialog, theme: &Theme) {
+    let unit_width = Density::of(ui).number_box();
     let units: Vec<&str> = Unit::ALL.iter().map(|unit| unit.label()).collect();
     let mut unit = Unit::ALL
         .iter()
@@ -964,39 +1010,43 @@ fn preset_row(ui: &mut Ui, new: &mut NewDialog, theme: &Theme) {
 fn canvas_ui(form: &mut FormGrid<'_, '_>, new: &mut NewDialog, theme: &Theme) {
     size_rows(form, new, theme);
     let name = bare(tr!("basic-expression-color"));
-    form.row(&name, |ui| {
-        let colors: Vec<String> = Expression::ALL.iter().map(|e| e.label()).collect();
-        let chosen = Expression::ALL
-            .iter()
-            .position(|expression| *expression == new.expression);
-        let strip = segmented("sue-paint-color-mode", &colors, chosen).show(ui, theme);
-        tip(strip.response, &name, "", theme);
-        if let Some(picked) = strip.picked {
-            new.expression = Expression::ALL[picked];
-        }
-    });
+    let colors: Vec<String> = Expression::ALL.iter().map(|e| e.label()).collect();
+    if let Some(picked) = layout::selection(
+        form,
+        &name,
+        "sue-paint-color-mode",
+        &colors,
+        usize::from(new.expression.index()),
+        theme,
+    ) {
+        new.expression = Expression::ALL[picked];
+    }
     if new.expression == Expression::Monochrome {
         // Which inks a monochrome work draws, and its tones' lines an
         // inch.
-        form.row(&tr!("mono-drawing-colors"), |ui| {
-            let black = tr!("mono-black");
-            check(
-                ui,
-                "sue-paint-new-mono-black",
-                &mut new.mono_black,
-                &black,
-                "",
-                theme,
-            );
-            let white = tr!("mono-white");
-            check(
-                ui,
-                "sue-paint-new-mono-white",
-                &mut new.mono_white,
-                &white,
-                "",
-                theme,
-            );
+        let above = layout::compact(form.ui());
+        layout::row(form, &tr!("mono-drawing-colors"), above, theme, |ui| {
+            let row = egui::UiBuilder::new().layout(ui.layout().with_main_wrap(true));
+            ui.scope_builder(row, |ui| {
+                let black = tr!("mono-black");
+                check(
+                    ui,
+                    "sue-paint-new-mono-black",
+                    &mut new.mono_black,
+                    &black,
+                    "",
+                    theme,
+                );
+                let white = tr!("mono-white");
+                check(
+                    ui,
+                    "sue-paint-new-mono-white",
+                    &mut new.mono_white,
+                    &white,
+                    "",
+                    theme,
+                );
+            });
             if !new.mono_black && !new.mono_white {
                 new.mono_black = true;
             }
@@ -1023,6 +1073,11 @@ fn canvas_ui(form: &mut FormGrid<'_, '_>, new: &mut NewDialog, theme: &Theme) {
     form.row(&name, |ui| {
         bare_check(ui, "sue-paint-new-paper", &mut new.paper, &name, theme);
         ui.add_enabled_ui(new.paper, |ui| {
+            if Density::of(ui) == Density::Touch {
+                // Leave the checkbox its own hit area beside the color wheel.
+                ui.add_space(theme.space(Space::P8));
+                ui.spacing_mut().interact_size.y = Density::Touch.control_height();
+            }
             let [r, g, b] = new.paper_color;
             let mut rgba = [r, g, b, 255];
             if sue_wm::color_button(ui, "sue-paint-new-paper-color", &mut rgba, false, theme)
@@ -1037,6 +1092,10 @@ fn canvas_ui(form: &mut FormGrid<'_, '_>, new: &mut NewDialog, theme: &Theme) {
 /// Width, height (with the paper sizes and the swap button) and
 /// resolution, as rows of `form`.
 fn size_rows(form: &mut sue_wm::ui::FormGrid<'_, '_>, new: &mut NewDialog, theme: &Theme) {
+    let separate = new.project != Project::Animation && layout::compact(form.ui());
+    if separate {
+        form.row(&tr!("paper-size"), |ui| paper_list(ui, new, theme));
+    }
     let name = bare(tr!("width"));
     form.row(&name, |ui| {
         if length_field(
@@ -1059,24 +1118,8 @@ fn size_rows(form: &mut sue_wm::ui::FormGrid<'_, '_>, new: &mut NewDialog, theme
             std::mem::swap(&mut new.width, &mut new.height);
             new.size = 0;
         }
-        if new.project != Project::Animation {
-            let sizes: Vec<String> = SIZES
-                .iter()
-                .map(|(name, ..)| crate::localize(name))
-                .collect();
-            let mut size = new.size;
-            let label = tr!("paper-size");
-            let response = dropdown("sue-paint-size", &mut size, &sizes)
-                .label(&label)
-                .show(ui, theme);
-            if tip(response, &label, "", theme).changed() && size > 0 {
-                let (_, width, height, dpi) = SIZES[size];
-                new.width = width;
-                new.height = height;
-                new.dpi = dpi;
-                new.size = size;
-                new.preset = None;
-            }
+        if new.project != Project::Animation && !separate {
+            paper_list(ui, new, theme);
         }
     });
     let name = bare(tr!("height"));
@@ -1096,6 +1139,31 @@ fn size_rows(form: &mut sue_wm::ui::FormGrid<'_, '_>, new: &mut NewDialog, theme
     });
     let name = bare(tr!("resolution"));
     form.row(&name, |ui| resolution_combo(ui, &mut new.dpi, &name, theme));
+}
+
+fn paper_list(ui: &mut Ui, new: &mut NewDialog, theme: &Theme) {
+    let sizes: Vec<String> = SIZES
+        .iter()
+        .map(|(name, ..)| crate::localize(name))
+        .collect();
+    let mut size = new.size;
+    let label = tr!("paper-size");
+    let list = dropdown("sue-paint-size", &mut size, &sizes).label(&label);
+    let room = ui.available_width();
+    let list = if room < 3. * Density::of(ui).control_height() {
+        list.width(room)
+    } else {
+        list
+    };
+    let response = list.show(ui, theme);
+    if tip(response, &label, "", theme).changed() && size > 0 {
+        let (_, width, height, dpi) = SIZES[size];
+        new.width = width;
+        new.height = height;
+        new.dpi = dpi;
+        new.size = size;
+        new.preset = None;
+    }
 }
 
 /// The common resolutions New offers in its Resolution list, in dots per
@@ -1153,15 +1221,17 @@ fn comic_ui(form: &mut FormGrid<'_, '_>, new: &mut NewDialog, theme: &Theme) {
         );
     });
     let name = bare(tr!("binding"));
-    form.row(&name, |ui| {
-        let sides = [tr!("right-manga-right-to-left"), tr!("left-left-to-right")];
-        let chosen = usize::from(!new.right_bound);
-        let strip = segmented("sue-paint-new-binding", &sides, Some(chosen)).show(ui, theme);
-        tip(strip.response, &name, "", theme);
-        if let Some(picked) = strip.picked {
-            new.right_bound = picked == 0;
-        }
-    });
+    let sides = [tr!("right-manga-right-to-left"), tr!("left-left-to-right")];
+    if let Some(picked) = layout::selection(
+        form,
+        &name,
+        "sue-paint-new-binding",
+        &sides,
+        usize::from(!new.right_bound),
+        theme,
+    ) {
+        new.right_bound = picked == 0;
+    }
     let mm = tr!("mm");
     let reads = Reads {
         range: 0.0..=50.0,
@@ -1240,7 +1310,7 @@ fn moving_ui(form: &mut FormGrid<'_, '_>, new: &mut NewDialog, theme: &Theme) {
 /// frame templates and the ones registered with Edit, Register Material,
 /// Template).
 fn template_ui(form: &mut FormGrid<'_, '_>, new: &mut NewDialog, theme: &Theme) {
-    form.wide(|ui| {
+    let toggle = |ui: &mut Ui, new: &mut NewDialog| {
         let name = tr!("template");
         let help = tr!("new-template-hint");
         check(
@@ -1251,6 +1321,8 @@ fn template_ui(form: &mut FormGrid<'_, '_>, new: &mut NewDialog, theme: &Theme) 
             &help,
             theme,
         );
+    };
+    let picker = |ui: &mut Ui, new: &mut NewDialog| {
         ui.add_enabled_ui(new.template && !new.templates.is_empty(), |ui| {
             let names: Vec<String> = new
                 .templates
@@ -1267,88 +1339,168 @@ fn template_ui(form: &mut FormGrid<'_, '_>, new: &mut NewDialog, theme: &Theme) 
             .show(ui, theme);
             tip(response, &label, "", theme);
         });
-    });
+    };
+    if layout::compact(form.ui()) {
+        form.ui().horizontal(|ui| toggle(ui, new));
+        form.ui().horizontal(|ui| picker(ui, new));
+    } else {
+        form.wide(|ui| {
+            toggle(ui, new);
+            picker(ui, new);
+        });
+    }
+}
+
+/// Integer presets keep their existing spelling. Fractional presets use
+/// Rate's exact numerator/denominator form, independent of the UI language.
+fn preset_rate(value: &str) -> Option<Rate> {
+    if let Some((n, d)) = value.split_once('/') {
+        let n = n.parse::<u32>().ok()?;
+        let d = d.parse::<u32>().ok()?;
+        return (d != 0 && n >= d && n <= d.saturating_mul(120)).then(|| Rate::new(n, d));
+    }
+    Some(Rate::new(value.parse::<u32>().ok()?.clamp(1, 120), 1))
+}
+
+/// Limits of the seconds and remaining frames boxes. The last second
+/// may have room for only part of a nominal timecode second.
+fn timecode_limits(rate: Rate, seconds: u32) -> (u32, u32) {
+    let base = rate.timecode_base();
+    let last = MAX_TIMELINE_FRAMES / base;
+    let rest = if seconds < last {
+        base - 1
+    } else {
+        MAX_TIMELINE_FRAMES % base
+    };
+    (last, rest)
+}
+
+fn timecode_count(rate: Rate, seconds: u32, rest: u32) -> u32 {
+    let (last, remaining) = timecode_limits(rate, seconds);
+    (seconds.min(last) * rate.timecode_base() + rest.min(remaining)).max(1)
 }
 
 /// Frame rate and playback time, as rows of `form`.
 fn rate_and_time(form: &mut sue_wm::ui::FormGrid<'_, '_>, new: &mut NewDialog, theme: &Theme) {
-    let fps = tr!("fps");
-    let name = bare(tr!("frame-rate-2"));
-    form.row(&name, |ui| {
-        count_field(
-            ui,
-            "sue-paint-new-fps",
-            &mut new.fps,
-            1..=120,
-            &fps,
-            &name,
-            theme,
-        );
-    });
+    super::frame_rate::row(form, "sue-paint-new-fps", &mut new.rate, theme);
     let name = bare(tr!("playback-time"));
-    form.row(&name, |ui| {
+    let compact = layout::compact(form.ui());
+    let above = compact && new.time_unit == TimeUnit::SecondsFrames;
+    let mut units_below = false;
+    layout::row(form, &name, above, theme, |ui| {
         match new.time_unit {
             TimeUnit::Frames => {
                 count_field(
                     ui,
                     "sue-paint-new-frames",
                     &mut new.frames,
-                    1..=100_000,
+                    1..=MAX_TIMELINE_FRAMES,
                     "",
                     &name,
                     theme,
                 );
             }
             TimeUnit::SecondsFrames => {
-                let rate = new.fps.max(1);
+                // The seconds and frames fields use nominal timecode. The
+                // line underneath reports the actual duration.
+                let rate = new.rate.timecode_base();
                 let (mut seconds, mut rest) = (new.frames / rate, new.frames % rate);
                 let s = tr!("seconds-short");
                 let f = tr!("frames-short");
-                let changed = count_field(
+                let (last, _) = timecode_limits(new.rate, seconds);
+                let seconds_changed = count_field(
                     ui,
                     "sue-paint-new-seconds",
                     &mut seconds,
-                    0..=3600,
+                    0..=last,
                     &s,
                     &name,
                     theme,
-                ) | count_field(
+                );
+                // Re-evaluate after a seconds edit, before displaying the remainder.
+                let (_, available) = timecode_limits(new.rate, seconds);
+                rest = rest.min(available);
+                let rest_changed = count_field(
                     ui,
                     "sue-paint-new-rest",
                     &mut rest,
-                    0..=rate - 1,
+                    0..=available,
                     &f,
                     &name,
                     theme,
                 );
-                if changed {
-                    new.frames = (seconds * rate + rest).max(1);
+                if seconds_changed || rest_changed {
+                    new.frames = timecode_count(new.rate, seconds, rest);
                 }
             }
         }
-        let units = [tr!("time-unit-frames"), tr!("time-unit-seconds-frames")];
-        let mut unit = usize::from(new.time_unit == TimeUnit::SecondsFrames);
-        let label = tr!("playback-time-unit");
-        let response = dropdown("sue-paint-new-time-unit", &mut unit, &units)
-            .label(&label)
-            .show(ui, theme);
-        if tip(response, &label, "", theme).changed() {
-            new.time_unit = if unit == 1 {
-                TimeUnit::SecondsFrames
-            } else {
-                TimeUnit::Frames
-            };
+        let minimum = if compact {
+            Density::of(ui).number_box() * 2.5
+        } else {
+            3.0 * Density::of(ui).control_height()
+        };
+        units_below = ui.available_width() < minimum;
+        if !units_below {
+            time_unit(ui, new, theme);
         }
     });
+    if units_below {
+        if compact {
+            form.ui().horizontal(|ui| time_unit(ui, new, theme));
+        } else {
+            form.wide(|ui| time_unit(ui, new, theme));
+        }
+    }
     form.wide(|ui| {
-        note(ui, &playback_line(new.frames, new.fps), theme);
+        note(ui, &playback_line(new.frames, new.rate), theme);
     });
+    let base = new.rate.timecode_base();
+    let last = MAX_TIMELINE_FRAMES / base;
+    if new.frames == MAX_TIMELINE_FRAMES
+        || (new.time_unit == TimeUnit::SecondsFrames && new.frames / base == last)
+    {
+        form.wide(|ui| {
+            note(
+                ui,
+                &tr!(
+                    "timeline-timecode-limit",
+                    total = MAX_TIMELINE_FRAMES,
+                    seconds = last,
+                    frames = MAX_TIMELINE_FRAMES % base
+                ),
+                theme,
+            );
+        });
+    }
 }
 
-/// The playback time as people read it: seconds and frames, and the
-/// count of frames.
-pub(crate) fn playback_line(frames: u32, fps: u32) -> String {
-    let rate = fps.max(1);
+fn time_unit(ui: &mut Ui, new: &mut NewDialog, theme: &Theme) {
+    let units = [tr!("time-unit-frames"), tr!("time-unit-seconds-frames")];
+    let mut unit = usize::from(new.time_unit == TimeUnit::SecondsFrames);
+    let label = tr!("playback-time-unit");
+    let response = dropdown("sue-paint-new-time-unit", &mut unit, &units)
+        .label(&label)
+        .show(ui, theme);
+    if tip(response, &label, "", theme).changed() {
+        new.time_unit = if unit == 1 {
+            TimeUnit::SecondsFrames
+        } else {
+            TimeUnit::Frames
+        };
+    }
+}
+
+/// The playback time in seconds and frames. For fractional rates show
+/// elapsed seconds so a long shot's duration does not drift.
+pub(crate) fn playback_line(frames: u32, rate: Rate) -> String {
+    if rate.denominator() != 1 {
+        return tr!(
+            "timeline-rate-duration",
+            total = frames,
+            seconds = sue_lang::number(f64::from(frames) / rate.as_f64(), 3)
+        );
+    }
+    let rate = rate.numerator();
     tr!(
         "playback-time-line",
         seconds = frames / rate,
@@ -1444,25 +1596,36 @@ fn blank_space_ui(form: &mut FormGrid<'_, '_>, new: &mut NewDialog, theme: &Them
             tr!("blank-left"),
             tr!("blank-right"),
         ];
+        let field = |ui: &mut Ui, index: usize, new: &mut NewDialog| {
+            if count_field(
+                ui,
+                &format!("sue-paint-new-blank-{index}"),
+                &mut new.blank[index],
+                0..=doc::MAX_SIDE,
+                &px,
+                &names[index],
+                theme,
+            ) {
+                new.preset = None;
+            }
+        };
+        let narrow = layout::compact(form.ui());
         for pair in [[0_usize, 1], [2, 3]] {
-            form.row(&names[pair[0]], |ui| {
-                for index in pair {
-                    if index == pair[1] {
+            if narrow {
+                form.ui().columns(2, |columns| {
+                    for (ui, index) in columns.iter_mut().zip(pair) {
+                        ui.spacing_mut().item_spacing.y = theme.space(Space::P4);
                         label(ui, &names[index], theme);
+                        field(ui, index, new);
                     }
-                    if count_field(
-                        ui,
-                        &format!("sue-paint-new-blank-{index}"),
-                        &mut new.blank[index],
-                        0..=doc::MAX_SIDE,
-                        &px,
-                        &names[index],
-                        theme,
-                    ) {
-                        new.preset = None;
-                    }
-                }
-            });
+                });
+            } else {
+                form.row(&names[pair[0]], |ui| {
+                    field(ui, pair[0], new);
+                    label(ui, &names[pair[1]], theme);
+                    field(ui, pair[1], new);
+                });
+            }
         }
     }
 }
@@ -1593,13 +1756,13 @@ impl SuePaint {
         let before = self.picture();
         match new.project {
             Project::Illustration | Project::Webtoon if new.moving => {
-                self.make_animation(cx, &spec, new.frames, new.fps);
+                self.make_animation(cx, &spec, new.frames, new.rate);
             }
             Project::Illustration | Project::Webtoon => self.make_picture(cx, &spec),
             Project::Comic | Project::Fanzine | Project::ComicAll => {
                 self.make_story(cx, &spec, new.pages as usize, new.right_bound);
             }
-            Project::Animation => self.make_animation(cx, &spec, new.frames, new.fps),
+            Project::Animation => self.make_animation(cx, &spec, new.frames, new.rate),
         }
         // Nothing more when the work could not be made.
         let Some(picture) = self.picture().filter(|now| Some(*now) != before) else {
@@ -1726,6 +1889,8 @@ pub(crate) fn settings_edit(
 mod tests {
     use super::*;
 
+    mod narrow;
+
     #[test]
     fn presets_and_paper_sizes_fill_the_dialog() {
         let library = new_presets();
@@ -1827,7 +1992,7 @@ mod tests {
         new.choose(Project::Animation);
         new.unit = Unit::Mm;
         new.expression = Expression::Gray;
-        new.fps = 12;
+        new.rate = Rate::new(12, 1);
         new.frames = 48;
         let line = new.to_preset("Cut".to_owned()).to_line();
         let preset = CanvasPreset::from_line(line.trim_end()).unwrap().preset();
@@ -1836,9 +2001,81 @@ mod tests {
         assert_eq!(back.project, Project::Animation);
         assert_eq!(back.unit, Unit::Mm);
         assert_eq!(back.expression, Expression::Gray);
-        assert_eq!((back.fps, back.frames), (12, 48));
+        assert_eq!((back.rate, back.frames), (Rate::new(12, 1), 48));
         assert_eq!(back.blank, [108, 108, 192, 192]);
         assert_eq!(back.canvas_size(), [2304, 1296]);
+    }
+
+    #[test]
+    fn timecode_inputs_bound_seconds_and_the_partial_final_second_at_each_rate() {
+        let fast = Rate::FPS_59_94;
+        assert_eq!(timecode_limits(fast, 1665), (1666, 59));
+        assert_eq!(timecode_limits(fast, 1666), (1666, 40));
+        assert_eq!(timecode_count(fast, 1800, 0), 99_960);
+        assert_eq!(timecode_count(fast, 1666, 59), MAX_TIMELINE_FRAMES);
+        assert_eq!(timecode_count(fast, 1666, 40), MAX_TIMELINE_FRAMES);
+        for rate in [
+            Rate::new(1, 1),
+            Rate::FPS_23_976,
+            Rate::FPS_29_97,
+            fast,
+            Rate::new(120, 1),
+        ] {
+            let base = rate.timecode_base();
+            for count in [1, 100, MAX_TIMELINE_FRAMES - 1, MAX_TIMELINE_FRAMES] {
+                assert_eq!(timecode_count(rate, count / base, count % base), count);
+            }
+            assert_eq!(timecode_count(rate, 0, 0), 1);
+            assert_eq!(
+                timecode_count(rate, u32::MAX, u32::MAX),
+                MAX_TIMELINE_FRAMES
+            );
+        }
+    }
+
+    #[test]
+    fn an_oversized_animation_preset_shows_and_saves_the_playable_length() {
+        let mut form = NewDialog::new(&NewPicture::default());
+        form.choose(Project::Animation);
+        form.rate = Rate::FPS_59_94;
+        let mut preset = form.to_preset("Long".into());
+        let (_, frames) = preset
+            .more
+            .iter_mut()
+            .find(|(key, _)| key == "frames")
+            .unwrap();
+        *frames = "108000".into();
+        let mut loaded = NewDialog::new(&NewPicture::default());
+        loaded.apply_preset(&preset.preset());
+        assert_eq!(loaded.rate, Rate::FPS_59_94);
+        assert_eq!(loaded.frames, MAX_TIMELINE_FRAMES);
+        assert!(playback_line(loaded.frames, loaded.rate).contains(&sue_lang::number(1668.333, 3)));
+        let line = loaded.to_preset("Long".into()).to_line();
+        assert!(line.contains("\tframes=100000"));
+    }
+
+    #[test]
+    fn fractional_preset_rates_survive_registration_and_show_elapsed_seconds() {
+        for rate in [Rate::FPS_23_976, Rate::FPS_29_97, Rate::FPS_59_94] {
+            let mut new = NewDialog::new(&NewPicture::default());
+            new.choose(Project::Animation);
+            new.rate = rate;
+            new.frames = rate.numerator();
+            let line = new.to_preset("Shot".into()).to_line();
+            let preset = CanvasPreset::from_line(line.trim_end()).unwrap().preset();
+            let mut back = NewDialog::new(&NewPicture::default());
+            back.apply_preset(&preset);
+            assert_eq!((back.rate, back.frames), (rate, new.frames));
+            let elapsed = sue_lang::number(1001.0, 3);
+            assert!(playback_line(back.frames, back.rate).contains(&elapsed));
+            back.apply_animation(&animation_presets()[2]);
+            assert_eq!(back.rate, Rate::FPS_24);
+        }
+        for bad in ["0/0", "1/0", "0/1001", "24000/", "-1", "120001/1000"] {
+            assert_eq!(preset_rate(bad), None);
+        }
+        assert_eq!(preset_rate("0"), Some(Rate::new(1, 1)));
+        assert_eq!(preset_rate("240"), Some(Rate::new(120, 1)));
     }
 
     #[test]
@@ -1853,12 +2090,12 @@ mod tests {
         assert_eq!(new.blank, [108, 108, 192, 192]);
         assert_eq!(new.spec().width, 2304);
         assert_eq!(new.spec().height, 1296);
-        assert_eq!(new.fps, 24);
+        assert_eq!(new.rate, Rate::FPS_24);
         assert_eq!(new.preset.as_deref(), Some(presets[2].name().as_str()));
         // The square one has no blank space and plays at 30.
         new.apply_animation(&presets[4]);
         assert_eq!(new.canvas_size(), [1080, 1080]);
-        assert_eq!(new.fps, 30);
+        assert_eq!(new.rate, Rate::FPS_30);
         // An overflow frame sets the canvas instead.
         new.overflow = Some(([1500, 1200], 4));
         assert_eq!(new.canvas_size(), [1500, 1200]);
@@ -1870,7 +2107,7 @@ mod tests {
 
     #[test]
     fn the_playback_time_reads_in_seconds_and_frames() {
-        assert_eq!(playback_line(120, 24), "5 s 0 f (120 frames)");
-        assert_eq!(playback_line(30, 24), "1 s 6 f (30 frames)");
+        assert_eq!(playback_line(120, Rate::FPS_24), "5 s 0 f (120 frames)");
+        assert_eq!(playback_line(30, Rate::FPS_24), "1 s 6 f (30 frames)");
     }
 }

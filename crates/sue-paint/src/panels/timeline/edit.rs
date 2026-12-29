@@ -849,6 +849,19 @@ impl SuePaint {
         }
     }
 
+    /// Check command and dialog submissions before creating a picture or
+    /// applying timeline metadata. The fields use the same limits.
+    pub(crate) fn check_timeline_length(cx: &mut AppletContext<'_>, length: u32) -> bool {
+        if (1..=anim::MAX_TIMELINE_FRAMES).contains(&length) {
+            return true;
+        }
+        cx.fail(tr!(
+            "timeline-length-range",
+            limit = anim::MAX_TIMELINE_FRAMES
+        ));
+        false
+    }
+
     /// Keeps New Timeline or Change Settings, as one undo step. A new
     /// timeline gives every layer a track and makes no folder; one there
     /// already stays one pick away in the timeline list.
@@ -856,13 +869,22 @@ impl SuePaint {
         let Some(picture) = self.picture() else {
             return;
         };
+        if !Self::check_timeline_length(cx, form.length) {
+            return;
+        }
         let settings = form.settings();
         let edit = if form.new {
-            anim::setup::create_timeline(&cx.world.arena, picture, form.fps, form.length, &settings)
+            anim::setup::create_timeline_at_rate(
+                &cx.world.arena,
+                picture,
+                form.rate,
+                form.length,
+                &settings,
+            )
         } else {
             let mut edit = Edit::new(tr!("change-settings")).then(settings.apply(picture));
             if let Some(retimed) =
-                anim::edit_timeline(&cx.world.arena, picture, form.fps, form.length)
+                anim::edit_timeline_at_rate(&cx.world.arena, picture, form.rate, form.length)
             {
                 edit = edit.then(retimed);
             }

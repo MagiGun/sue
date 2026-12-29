@@ -56,6 +56,8 @@ use crate::doc::MEMBER;
 pub const CELS: &str = "sue.paint.cels";
 /// A picture's timeline length in frames (`Int`).
 pub const LENGTH: &str = "anim.length";
+/// Upper bound shared by timeline entry, stored lengths and playback.
+pub const MAX_TIMELINE_FRAMES: u32 = 100_000;
 /// A key that shows nothing (a clip property).
 pub(crate) const BLANK: &str = "anim.blank";
 /// The kind of track that plays a window of an audio entity per clip.
@@ -860,7 +862,9 @@ pub fn length(arena: &Arena, picture: EntityId) -> u32 {
         .ok()
         .and_then(|entity| entity.property(LENGTH))
         .and_then(Value::as_i64)
-        .map_or(24, |frames| frames.clamp(1, 100_000) as u32)
+        .map_or(24, |frames| {
+            frames.clamp(1, i64::from(MAX_TIMELINE_FRAMES)) as u32
+        })
 }
 
 /// Frames a second.
@@ -1174,13 +1178,30 @@ pub fn retimed(sequence: &Sequence, rate: Rate, length: u32) -> Sequence {
 /// The edit that sets `picture`'s timeline to `fps` and `length` frames.
 #[must_use]
 pub fn edit_timeline(arena: &Arena, picture: EntityId, fps: u32, length: u32) -> Option<Edit> {
+    edit_timeline_at_rate(arena, picture, Rate::new(fps.max(1), 1), length)
+}
+
+/// Change the exact rate or length in frames. Leave the sequence untouched
+/// when only its display settings changed, including any subframe timing.
+#[must_use]
+pub fn edit_timeline_at_rate(
+    arena: &Arena,
+    picture: EntityId,
+    rate: Rate,
+    length: u32,
+) -> Option<Edit> {
     let sequence = timeline(arena, picture)?;
-    let length = length.max(1);
-    let rate = Rate::new(fps.max(1), 1);
+    let length = length.clamp(1, MAX_TIMELINE_FRAMES);
+    let previous = self::length(arena, picture);
+    if sequence.rate == rate && previous == length {
+        return None;
+    }
+    let mut changed = retimed(sequence, rate, length);
+    motion::retime_visual_clips(&mut changed, sequence.rate, previous, length);
     let mut edit = Edit::new(tr!("edit-timeline"))
-        .then(SetExtension::set(picture, retimed(sequence, rate, length)))
+        .then(SetExtension::set(picture, changed))
         .then(SetProperty::new(picture, LENGTH, i64::from(length)));
-    if sequence.rate != rate || length < self::length(arena, picture) {
+    if sequence.rate != rate || length < previous {
         for layer in sue_model::picture::layers(arena, picture) {
             if let Some(change) = motion::retime_layer(arena, layer, sequence.rate, rate, length) {
                 edit = edit.then(change);
@@ -1369,17 +1390,20 @@ pub fn with_folder(sequence: &Sequence, name: &str) -> Sequence {
 /// with one animation folder, a layer folder on top of its layers.
 #[must_use]
 pub fn new_timeline(arena: &Arena, picture: EntityId, fps: u32, length: u32) -> Edit {
+    new_timeline_at_rate(arena, picture, Rate::new(fps.max(1), 1), length)
+}
+
+/// Like [`new_timeline`], with an exact frame rate from the New dialog.
+#[must_use]
+pub fn new_timeline_at_rate(arena: &Arena, picture: EntityId, rate: Rate, length: u32) -> Edit {
     let name = folder_name(arena, picture);
     let (spawn, folder) = spawn_folder(&name, crate::doc::key_above(arena, picture, None), picture);
-    let sequence = with_linked_folder(
-        &Sequence::new(Rate::new(fps.max(1), 1), MIX_RATE),
-        &name,
-        folder,
-    );
+    let sequence = with_linked_folder(&Sequence::new(rate, MIX_RATE), &name, folder);
+    let length = length.clamp(1, MAX_TIMELINE_FRAMES);
     Edit::new(tr!("new-timeline"))
         .then(spawn)
         .then(SetExtension::set(picture, sequence))
-        .then(SetProperty::new(picture, LENGTH, i64::from(length.max(1))))
+        .then(SetProperty::new(picture, LENGTH, i64::from(length)))
 }
 
 /// The edit that brings `frames` (a movie's) into `picture` as cels of a
@@ -1397,18 +1421,37 @@ pub fn import_frames(
     frames: &[sue_core::RasterTile2D],
     fps: f64,
 ) -> Result<(Edit, usize), String> {
-    let cels = frames
+    import_frames_at_rate(arena, picture, below, name, frames, import_rate(fps))
+}
+
+/// Import a movie using its stream ratio when a timeline is created.
+/// Every source picture occupies one frame on an existing timeline.
+///
+/// # Errors
+/// The same errors as [`import_sequence`].
+pub fn import_frames_at_rate(
+    arena: &Arena,
+    picture: EntityId,
+    below: Option<EntityId>,
+    name: &str,
+    frames: &[sue_core::RasterTile2D],
+    rate: Rate,
+) -> Result<(Edit, usize), String> {
+    let pictures = frames
         .iter()
         .enumerate()
-        .map(|(index, frame)| (format!("{name} {}", index + 1), frame.clone()))
-        .collect();
-    import_cels(
+        .map(|(index, frame)| Ok((format!("{name} {}", index + 1), frame.clone())));
+    import_sequence_at_rate(
         arena,
         picture,
         below,
         name,
-        cels,
-        fps,
+        pictures,
+        SequenceTiming {
+            new_fps: rate,
+            hold_identical: false,
+            retained_bytes: None,
+        },
         &tr!("import-movie", name = name),
     )
 }
@@ -1446,9 +1489,9 @@ pub fn import_cels(
 
 /// How the source files in an image sequence become cel exposures.
 #[derive(Clone, Copy, Debug)]
-pub struct SequenceTiming {
+pub struct SequenceTiming<R = f64> {
     /// Frames per second for a new timeline. Existing timelines keep their rate.
-    pub new_fps: f64,
+    pub new_fps: R,
     /// Let a run of identical pictures hold the first cel for its full duration.
     pub hold_identical: bool,
     /// Bound fitted pixels retained by this import. Repeated exposures are free.
@@ -1463,6 +1506,24 @@ impl Default for SequenceTiming {
             retained_bytes: None,
         }
     }
+}
+
+// Decimal-only callers can name the common presets by their short label
+// or their quotient. Exact stream ratios never pass through this helper.
+fn import_rate(fps: f64) -> Rate {
+    for (label, rate) in [
+        (23.976, Rate::FPS_23_976),
+        (29.97, Rate::FPS_29_97),
+        (59.94, Rate::FPS_59_94),
+    ] {
+        if fps == label || (fps - rate.as_f64()).abs() < 1e-9 {
+            return rate;
+        }
+    }
+    Rate::new(
+        ((fps * 1_000_000.0).round() as u32).clamp(1_000_000, 120_000_000),
+        1_000_000,
+    )
 }
 
 /// Raster equality checks dimensions, format and bytes, ignoring tile
@@ -1533,6 +1594,27 @@ pub fn import_sequence(
     name: &str,
     pictures: impl IntoIterator<Item = Result<(String, sue_core::RasterTile2D), String>>,
     timing: SequenceTiming,
+    label: &str,
+) -> Result<(Edit, usize), String> {
+    let timing = SequenceTiming {
+        new_fps: import_rate(timing.new_fps),
+        hold_identical: timing.hold_identical,
+        retained_bytes: timing.retained_bytes,
+    };
+    import_sequence_at_rate(arena, picture, below, name, pictures, timing, label)
+}
+
+/// Like [`import_sequence`], with an exact clock for a new timeline.
+///
+/// # Errors
+/// The same errors as [`import_sequence`].
+pub fn import_sequence_at_rate(
+    arena: &Arena,
+    picture: EntityId,
+    below: Option<EntityId>,
+    name: &str,
+    pictures: impl IntoIterator<Item = Result<(String, sue_core::RasterTile2D), String>>,
+    timing: SequenceTiming<Rate>,
     label: &str,
 ) -> Result<(Edit, usize), String> {
     let size = arena
@@ -1609,8 +1691,7 @@ pub fn import_sequence(
     let (sequence, length) = match timeline(arena, picture) {
         Some(sequence) => (sequence, length(arena, picture).max(count)),
         None => {
-            let rate = (timing.new_fps.round() as u32).clamp(1, 120);
-            fresh = Sequence::new(Rate::new(rate, 1), MIX_RATE);
+            fresh = Sequence::new(timing.new_fps, MIX_RATE);
             (&fresh, count)
         }
     };
@@ -2393,6 +2474,179 @@ mod tests {
         );
         edit.revert(&mut arena).unwrap();
         assert_eq!(length(&arena, id), 24, "undone");
+    }
+
+    #[test]
+    fn fractional_rate_edits_preserve_cel_and_visual_frame_edges_and_audio_time() {
+        let mut arena = Arena::new();
+        let page = Entity::empty("Shot", sue_model::class::IMAGE);
+        let picture = page.id();
+        arena.insert(page);
+        let old = Rate::new(13, 1);
+        let target = Rate::FPS_23_976;
+        new_timeline_at_rate(&arena, picture, old, 60)
+            .apply(&mut arena)
+            .unwrap();
+        let first = EntityId::new();
+        let seq = timeline(&arena, picture).unwrap();
+        let mut seq = assign(seq, 0, 5, Some(first), picture, 60);
+        let mut layer = setup::layer_track("Trim", first, old, 60);
+        let clip = &mut layer.clips_mut()[0];
+        clip.start = Time::from_frames(5, old);
+        clip.duration = Time::from_frames(34, old) - clip.start;
+        seq.tracks.push(layer);
+        seq.tracks
+            .push(setup::camera_track("Camera", EntityId::new(), old, 60));
+        let mut audio = Track::new("Voice", AUDIO);
+        audio.insert(Clip::new(
+            EntityId::new(),
+            Time::from_samples(125, MIX_RATE),
+            Time::from_seconds(2.0),
+        ));
+        seq.tracks.push(audio);
+        set(picture, seq.clone(), "Clips")
+            .apply(&mut arena)
+            .unwrap();
+        assert!(edit_timeline_at_rate(&arena, picture, old, 60).is_none());
+        let mut edit = edit_timeline_at_rate(&arena, picture, target, 60).unwrap();
+        edit.apply(&mut arena).unwrap();
+        let changed = timeline(&arena, picture).unwrap();
+        assert_eq!(changed.rate, target);
+        assert_eq!(keys(&changed.tracks[0], target), [(5, Some(first))]);
+        let trimmed = &changed.tracks[1].clips()[0];
+        assert_eq!(trimmed.start, Time::from_frames(5, target));
+        assert_eq!(trimmed.end(), Time::from_frames(34, target));
+        assert_eq!(
+            changed.tracks[2].clips()[0].end(),
+            Time::from_frames(60, target)
+        );
+        assert_eq!(changed.tracks[3], seq.tracks[3]);
+        edit.revert(&mut arena).unwrap();
+        assert_eq!(timeline(&arena, picture), Some(&seq));
+    }
+
+    #[test]
+    fn resizing_without_a_rate_change_keeps_full_layers_and_cameras_in_step() {
+        let mut arena = Arena::new();
+        let page = Entity::empty("Shot", sue_model::class::IMAGE);
+        let picture = page.id();
+        arena.insert(page);
+        let rate = Rate::FPS_23_976;
+        new_timeline_at_rate(&arena, picture, rate, 24)
+            .apply(&mut arena)
+            .unwrap();
+        let layer = EntityId::new();
+        let mut seq = Sequence::new(rate, MIX_RATE);
+        seq.tracks.push(setup::layer_track("Full", layer, rate, 24));
+        seq.tracks
+            .push(setup::camera_track("Camera", EntityId::new(), rate, 24));
+        seq.tracks
+            .push(setup::layer_track("Trim out", EntityId::new(), rate, 11));
+        let mut trim = setup::camera_track("Trim in", EntityId::new(), rate, 24);
+        let clip = &mut trim.clips_mut()[0];
+        let start = Time::from_frames(2, rate);
+        clip.duration = clip.end() - start;
+        clip.start = start;
+        seq.tracks.push(trim);
+        let mut audio = Track::new("Voice", AUDIO);
+        audio.insert(Clip::new(
+            EntityId::new(),
+            Time::ZERO,
+            Time::from_frames(24, rate),
+        ));
+        seq.tracks.push(audio);
+        set(picture, seq.clone(), "Clips")
+            .apply(&mut arena)
+            .unwrap();
+        for length in [48, 12] {
+            let mut edit = edit_timeline_at_rate(&arena, picture, rate, length).unwrap();
+            edit.apply(&mut arena).unwrap();
+            let changed = timeline(&arena, picture).unwrap();
+            for track in &changed.tracks[..2] {
+                assert_eq!(
+                    track.clips()[0].end(),
+                    Time::from_frames(i64::from(length), rate)
+                );
+            }
+            assert!(!setup::off_clip(changed, length - 1).contains(&layer));
+            assert!(setup::off_clip(changed, length).contains(&layer));
+            assert_eq!(&changed.tracks[2..], &seq.tracks[2..]);
+            edit.revert(&mut arena).unwrap();
+            assert_eq!(timeline(&arena, picture), Some(&seq));
+        }
+    }
+
+    #[test]
+    fn a_one_flick_trim_stays_after_the_frame_sample_at_a_faster_rate() {
+        let old = Rate::FPS_23_976;
+        let new = Rate::FPS_59_94;
+        let late = EntityId::new();
+        let exact = EntityId::new();
+        let mut seq = Sequence::new(old, MIX_RATE);
+        for (id, offset) in [(late, Time(1)), (exact, Time::ZERO)] {
+            let mut track = setup::layer_track("Trim", id, old, 12);
+            let clip = &mut track.clips_mut()[0];
+            clip.start = Time::from_frames(5, old) + offset;
+            clip.duration = Time::from_frames(8, old) + offset - clip.start;
+            seq.tracks.push(track);
+        }
+        assert_eq!(setup::off_clip(&seq, 5), [late]);
+        assert_eq!(setup::off_clip(&seq, 8), [exact]);
+        let mut changed = retimed(&seq, new, 12);
+        motion::retime_visual_clips(&mut changed, old, 12, 12);
+        for frame in 0..12 {
+            assert_eq!(
+                setup::off_clip(&changed, frame),
+                setup::off_clip(&seq, frame)
+            );
+        }
+        for (track, offset) in changed.tracks.iter().zip([Time(1), Time::ZERO]) {
+            let clip = &track.clips()[0];
+            assert_eq!(clip.start, Time::from_frames(5, new) + offset);
+            assert_eq!(clip.end(), Time::from_frames(8, new) + offset);
+        }
+    }
+
+    #[test]
+    fn timeline_writers_bound_the_stored_length_to_the_playable_range() {
+        let mut arena = Arena::new();
+        let page = Entity::empty("Shot", sue_model::class::IMAGE);
+        let picture = page.id();
+        arena.insert(page);
+        let rate = Rate::FPS_59_94;
+        let check = |arena: &Arena, expected: u32| {
+            let raw = arena
+                .get_by_id(picture)
+                .unwrap()
+                .property(LENGTH)
+                .and_then(Value::as_i64);
+            assert_eq!(raw, Some(i64::from(expected)));
+            assert_eq!(length(arena, picture), expected);
+        };
+        new_timeline_at_rate(&arena, picture, rate, 108_000)
+            .apply(&mut arena)
+            .unwrap();
+        check(&arena, MAX_TIMELINE_FRAMES);
+        edit_timeline_at_rate(&arena, picture, rate, 0)
+            .unwrap()
+            .apply(&mut arena)
+            .unwrap();
+        check(&arena, 1);
+        edit_timeline_at_rate(&arena, picture, rate, u32::MAX)
+            .unwrap()
+            .apply(&mut arena)
+            .unwrap();
+        check(&arena, MAX_TIMELINE_FRAMES);
+        setup::create_timeline_at_rate(
+            &arena,
+            picture,
+            rate,
+            108_000,
+            &setup::Settings::named("New"),
+        )
+        .apply(&mut arena)
+        .unwrap();
+        check(&arena, MAX_TIMELINE_FRAMES);
     }
 
     #[test]

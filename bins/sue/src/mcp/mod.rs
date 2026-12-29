@@ -15,6 +15,7 @@ mod paths;
 mod pins;
 mod playback;
 mod protocol;
+mod rates;
 mod swatches;
 mod timeline_effects;
 mod timing;
@@ -385,6 +386,7 @@ impl Session {
                             | "drop"
                             | "import_frames"
                             | "export_frames"
+                            | "export_movie"
                             | "export"
                             | "import_sheet"
                             | "export_sheet"

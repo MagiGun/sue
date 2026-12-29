@@ -5632,3 +5632,32 @@ An unresolved hit can carry the affected exclusion's ID. The review
 selects it first and exposes the same ID in MCP. No additional project
 fields or stored frame buffers are required. This local test can miss a
 rapid jump, a missing surrounding contour or a large change of shape.
+
+### Exact timing in the editor and exchange
+
+The shared rate picker passes a reduced `sue_core::Rate` from New, the
+timeline forms, movie import and export. Broadcast decimals are labels for
+the standard ratios. Custom input validates both positive components and
+checks the upper bound in integer arithmetic. The playback range has the
+same 100,000-frame limit as the editor. Key and clip boundaries use
+integer time conversion, including subframe edges.
+
+Motion JPEG AVI carries the rational rate in the video stream header.
+Windows can round the MP4 stream clock even when the sink receives
+precise timestamps. Before moving the MP4 index, Sue checks the encoded
+picture count and retimes the constant-rate sample tables and any
+composition offsets. Unsupported layouts fail before publication. The
+AAC track can end with a padded packet. Source sampling and the
+selected audio range follow the two actual rates.
+The local movie writer uses the regular Paint export path, stages output
+and checks the workspace again when publishing it. MCP limits a request
+to 4,096 source and output frames. Animated pictures with uneven delays
+still use an average duration for a new fixed-rate timeline.
+
+### New project form and frame rate keys
+
+The New dialog measures localized tabs in its available space. Compact
+forms split compound rows, keeping the same project choices, validation,
+preset data and scroll host. The optional `Dropdown::enter_accepts_form`
+allows a closed rate selector to yield Enter to the containing form.
+Other dropdowns retain their ordinary keyboard controls.

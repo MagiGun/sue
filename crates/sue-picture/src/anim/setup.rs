@@ -216,8 +216,11 @@ impl Settings {
 /// and cameras. A tool can finish the sequence before attaching it.
 #[must_use]
 pub fn new_sequence(arena: &Arena, picture: EntityId, fps: u32, length: u32) -> Sequence {
-    let length = length.max(1);
-    let rate = Rate::new(fps.max(1), 1);
+    new_sequence_at_rate(arena, picture, Rate::new(fps.max(1), 1), length)
+}
+
+fn new_sequence_at_rate(arena: &Arena, picture: EntityId, rate: Rate, length: u32) -> Sequence {
+    let length = length.clamp(1, super::MAX_TIMELINE_FRAMES);
     let mut sequence = Sequence::new(rate, MIX_RATE);
     let mut stack = crate::doc::layers(arena, picture);
     stack.reverse();
@@ -254,8 +257,20 @@ pub fn create_timeline(
     length: u32,
     settings: &Settings,
 ) -> Edit {
-    let length = length.max(1);
-    let sequence = new_sequence(arena, picture, fps, length);
+    create_timeline_at_rate(arena, picture, Rate::new(fps.max(1), 1), length, settings)
+}
+
+/// Like [`create_timeline`], using the exact time base for every initial clip.
+#[must_use]
+pub fn create_timeline_at_rate(
+    arena: &Arena,
+    picture: EntityId,
+    rate: Rate,
+    length: u32,
+    settings: &Settings,
+) -> Edit {
+    let length = length.clamp(1, super::MAX_TIMELINE_FRAMES);
+    let sequence = new_sequence_at_rate(arena, picture, rate, length);
     let mut edit = Edit::new(tr!("new-timeline"));
     if let Some(aside) = kept_aside(arena, picture) {
         // The new one goes last in the picker.

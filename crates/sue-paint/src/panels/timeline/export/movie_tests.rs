@@ -4,7 +4,7 @@ mod world;
 
 use super::{Frames, MovieForm, Range, Steps, encode_movie, scaled, write_movie};
 use crate::{anim, doc};
-use sue_core::{Arena, Color, EntityId, PCMFloat1D, ReversibleTransaction, SueFile, Time};
+use sue_core::{Arena, Color, EntityId, PCMFloat1D, Rate, ReversibleTransaction, SueFile, Time};
 use sue_io::MovieSettings;
 use sue_platform::time::Instant;
 
@@ -50,6 +50,152 @@ fn two_holds(width: u32, height: u32) -> (Frames, EntityId) {
         }
     }
     (movie(arena, picture), folder)
+}
+
+#[test]
+fn movie_and_animated_export_default_to_the_exact_timeline_clock() {
+    use crate::dialogs::{AnimDialog, Dialog};
+    use crate::studio::SuePaint;
+
+    for rate in [
+        Rate::FPS_23_976,
+        Rate::FPS_29_97,
+        Rate::FPS_59_94,
+        Rate::new(2997, 100),
+        Rate::FPS_24,
+    ] {
+        crate::canvas::with_test_layers(vec![], |paint, cx, _| {
+            let picture = paint.picture().unwrap();
+            let length = rate.numerator();
+            let edit = anim::new_timeline_at_rate(&cx.world.arena, picture, rate, length);
+            assert!(SuePaint::apply(cx, edit));
+            paint.ask_export_animation(cx, "file.export.movie");
+            let Some(Dialog::Anim(dialog)) = paint.dialog.take() else {
+                panic!("movie dialog")
+            };
+            let AnimDialog::Movie(mut form) = *dialog else {
+                panic!("movie form")
+            };
+            assert_eq!((form.source_rate, form.rate), (rate, rate));
+            form.has_sound = true;
+            let settings = form.settings();
+            assert_eq!(settings.rate, (rate.numerator(), rate.denominator()));
+            // The numerator in frames is exactly the denominator in seconds.
+            let seconds = u64::from(rate.denominator());
+            assert_eq!(
+                settings.frame_time(u64::from(length)),
+                seconds * sue_io::TICKS_PER_SECOND
+            );
+            assert_eq!(settings.sound_frames(length as usize), seconds * 48_000);
+            assert!(super::retimed(length, rate, form.rate).eq(0..length));
+            form.rate = Rate::FPS_24;
+            assert_eq!(form.settings().rate, (24, 1));
+            assert_eq!(
+                super::retimed(length, rate, form.rate).len(),
+                seconds as usize * 24
+            );
+
+            paint.ask_export_animation(cx, "file.export.apng");
+            let Some(Dialog::Anim(dialog)) = paint.dialog.take() else {
+                panic!("animated dialog")
+            };
+            let AnimDialog::Animated(form) = *dialog else {
+                panic!("animated form")
+            };
+            assert_eq!(form.rate, rate);
+            assert_eq!(anim::timeline(&cx.world.arena, picture).unwrap().rate, rate);
+        });
+    }
+}
+
+#[test]
+fn slow_movie_sources_keep_their_duration_with_a_bounded_output() {
+    let (mut frames, _) = two_holds(8, 8);
+    frames.frames = 0..1;
+    let settings = MovieSettings::new(8, 8, 24);
+    frames.sequence.rate = Rate::new(1, 2);
+    let count = encode_movie(&frames, settings, None, Steps::NOW, |_, _| Ok(())).unwrap();
+    assert_eq!(count, 48);
+    frames.sequence.rate = Rate::new(1, u32::MAX);
+    assert!(
+        encode_movie(&frames, settings, None, Steps::NOW, |_, _| {
+            panic!("an unbounded export reached the sink")
+        })
+        .is_err()
+    );
+}
+
+#[test]
+fn fractional_movie_cuts_align_holds_and_audio_at_both_edges() {
+    let (mut frames, _) = two_holds(8, 8);
+    let source = Rate::FPS_29_97;
+    anim::edit_timeline_at_rate(&frames.arena, frames.picture, source, 36)
+        .unwrap()
+        .apply(&mut frames.arena)
+        .unwrap();
+    let pcm = PCMFloat1D::new(
+        48_000,
+        1,
+        (0..60_000).map(|i| i as f32 / 60_000.0).collect(),
+    )
+    .unwrap();
+    let sequence = anim::timeline(&frames.arena, frames.picture).unwrap();
+    let (mut edit, _) = anim::add_audio(frames.picture, sequence, "Ramp", pcm, 0);
+    edit.apply(&mut frames.arena).unwrap();
+    frames.sequence = anim::timeline(&frames.arena, frames.picture)
+        .unwrap()
+        .clone();
+    let range = Range::Frames(17, 21);
+    frames.frames = range.frames(36, (0, 35));
+    assert_eq!(frames.samples(), 25_625..33_633);
+    let mixer = anim::audio::Mixer::new(&frames.arena, &frames.sequence);
+    let full = anim::mix(&frames.arena, &frames.sequence).unwrap();
+    let selected = &full.samples()[25_625 * 2..33_633 * 2];
+    for (rate, expected) in [
+        (source, 5),
+        (Rate::FPS_23_976, 4),
+        (Rate::FPS_59_94, 10),
+        (Rate::new(28, 1), 5),
+    ] {
+        let form = MovieForm {
+            formats: vec![sue_io::MovieFormat::MjpegAvi],
+            format: 0,
+            size: [8, 8],
+            source: [8, 8],
+            keep_shape: true,
+            source_rate: source,
+            rate,
+            quality: sue_io::MovieQuality::Normal,
+            camera: true,
+            sound: true,
+            has_sound: true,
+            range,
+        };
+        let settings = form.settings();
+        let mut avi = sue_io::MjpegAvi::sink(settings).unwrap();
+        let mut audio = Vec::new();
+        let n = encode_movie(
+            &frames,
+            settings,
+            Some(&mixer),
+            Steps::NOW,
+            |tile, sound| {
+                audio.extend_from_slice(sound);
+                avi.write_sound(sound)?;
+                avi.write_frame(tile)
+            },
+        )
+        .unwrap();
+        assert_eq!(n, expected);
+        assert_eq!(audio.len(), settings.sound_frames(n) as usize * 2);
+        assert_eq!(&audio[..selected.len()], selected);
+        // Rounding to five frames at 28 fps extends the cut by 563 samples.
+        assert!(audio[selected.len()..].iter().all(|v| *v == 0.0));
+        let (decoded, back) = sue_io::decode_frames_at_rate(&avi.finish()).unwrap();
+        assert_eq!((decoded.len(), back), (expected, rate));
+        assert!(decoded[0].bytes().unwrap()[0] < 16);
+        assert!(decoded[n - 1].bytes().unwrap()[0] > 200);
+    }
 }
 
 #[test]
@@ -168,7 +314,8 @@ fn movie_36_frames_1080p_24fps() {
         size: [1920, 1080],
         source: [1920, 1080],
         keep_shape: true,
-        fps: 24,
+        source_rate: sue_core::Rate::FPS_24,
+        rate: sue_core::Rate::FPS_24,
         quality: sue_io::MovieQuality::Normal,
         camera: true,
         sound: true,
@@ -291,7 +438,8 @@ fn write_orbit_trial() {
         size,
         source: size,
         keep_shape: true,
-        fps: 24,
+        source_rate: sue_core::Rate::FPS_24,
+        rate: sue_core::Rate::FPS_24,
         quality: sue_io::MovieQuality::Normal,
         camera: true,
         sound: false,
@@ -398,10 +546,15 @@ fn sequence_numbers_a_retimed_subrange_from_its_own_start() {
     let range = Range::Frames(13, 21);
     frames.frames = range.frames(36, (0, 35));
     // Black from frame 13 to 18, red from frame 19 to 21, at 24 fps.
-    for (fps, total, red) in [(30, 11, 8), (12, 5, 3)] {
+    for (rate, total, red) in [
+        (Rate::FPS_30, 11, 8),
+        (Rate::new(12, 1), 5, 3),
+        (Rate::FPS_23_976, 9, 6),
+        (Rate::FPS_59_94, 22, 15),
+    ] {
         let form = super::SequenceForm {
             range,
-            fps: Some(fps),
+            rate: Some(rate),
             ..Default::default()
         };
         let mut written = 0;

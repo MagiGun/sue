@@ -18,7 +18,9 @@ pub(super) fn canvas_tool() -> Tool {
         json!({
             "action":{"enum":["new","layer","timeline","shade","seek","exposures","move_exposure"]},"name":{"type":"string"},
             "width":{"type":"integer","minimum":1,"maximum":8192},"height":{"type":"integer","minimum":1,"maximum":8192},
-            "transparent":{"type":"boolean"},"fps":{"type":"integer","minimum":1,"maximum":120},
+            "transparent":{"type":"boolean"},
+            "fps":{"type":"number","minimum":1,"maximum":120,"description":"Timeline only. Whole fps or 23.976, 29.97, 59.94. Defaults to 24. Use rate for another exact fraction."},
+            "rate":rates::schema(),
         "layer":{"type":"string","description":"Source, generated shadow or isolated Normal folder UUID for shade or animation folder UUID for exposures and move_exposure."},
             "layers":{"type":"array","items":{"type":"string"},"minItems":2,"maxItems":128,"description":"Neighboring flat raster layer UUIDs to light as a group. Omit layer."},
             "keep_previous":{"type":"boolean","description":"Add a variation and hide the previous shadow. Required to preserve hand-painted shadow edits."},
@@ -107,6 +109,7 @@ impl Session {
                 let frames = anim::length(arena, pic);
                 let settings = anim::setup::Settings::of(arena, pic);
                 status["timeline"] = json!({"frames":frames,"fps":seq.rate.as_f64(),"tracks":seq.tracks.len(),"playback":settings.range(frames),"cel_tracks":anim::folders(seq).len(),"scene":settings.scene,"shot":settings.shot,"division":settings.division,"output_frame":anim::setup::OutputFrame::of(arena,pic).map(|r|r.rect())});
+                status["timeline"]["rate"] = json!(rates::pair(seq.rate));
             }
             if let Some(applet) = self.runtime.applets.get(&self.paint) {
                 status["active_layer"] = json!(
@@ -163,6 +166,9 @@ impl Session {
     }
 
     fn canvas(&mut self, a: &Json) -> Answer {
+        if a["action"] != "timeline" && (a.get("rate").is_some() || a.get("fps").is_some()) {
+            return Err("Use fps or rate when creating a timeline.".into());
+        }
         let name = a["name"].as_str().unwrap_or("Drawing");
         files::filename(name)?;
         match a["action"].as_str() {
@@ -223,10 +229,11 @@ impl Session {
                 if anim::timeline(arena, pic).is_some() {
                     return Err("This picture already has a timeline.".into());
                 }
-                let edit = anim::setup::create_timeline(
+                let rate = rates::read(a, 120)?.unwrap_or(sue_core::Rate::FPS_24);
+                let edit = anim::setup::create_timeline_at_rate(
                     arena,
                     pic,
-                    a["fps"].as_u64().unwrap_or(24) as u32,
+                    rate,
                     a["frames"].as_u64().unwrap_or(96) as u32,
                     &anim::setup::Settings::named(name),
                 );

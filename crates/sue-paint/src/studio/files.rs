@@ -1093,21 +1093,11 @@ impl SuePaint {
         Ok(None)
     }
 
-    /// File, Import, Vector, Movie or Pattern from Image: the file at
-    /// `path` as a vector layer, as cels of a new animation folder, or
-    /// tiled over a new layer.
-    pub(crate) fn import_file(&mut self, cx: &mut AppletContext<'_>, purpose: &str, path: &Path) {
-        let Some(picture) = self.picture() else {
-            return;
-        };
-        let editable = if purpose == "import-movie" {
-            self.sequence_import_editable(&cx.world.arena)
-        } else {
-            self.layer_import_editable(&cx.world.arena, 1)
-        };
-        if !editable {
-            return cx.fail(tr!("timeline-import-locked"));
-        }
+    fn read_import(
+        &mut self,
+        cx: &mut AppletContext<'_>,
+        path: &Path,
+    ) -> Option<(String, Vec<u8>)> {
         if let Some(dir) = path.parent() {
             self.last_dir = Some(dir.to_path_buf());
         }
@@ -1115,16 +1105,82 @@ impl SuePaint {
             || tr!("imported"),
             |stem| stem.to_string_lossy().into_owned(),
         );
-        let bytes = match sue_platform::fs::read(path) {
-            Ok(bytes) => bytes,
+        match sue_platform::fs::read(path) {
+            Ok(bytes) => Some((name, bytes)),
             Err(error) => {
                 cx.fail(tr!(
                     "cannot-read",
                     path = path.display(),
                     error = crate::why(&error)
                 ));
-                return;
+                None
             }
+        }
+    }
+
+    /// Decode before creating a canvas. New from Movie starts at the
+    /// source rate and length, even when the clip is under 24 frames.
+    pub(crate) fn import_movie(
+        &mut self,
+        cx: &mut AppletContext<'_>,
+        path: &Path,
+        new: Option<&doc::NewPicture>,
+    ) {
+        if new.is_none() && !self.sequence_import_editable(&cx.world.arena) {
+            return cx.fail(tr!("timeline-import-locked"));
+        }
+        let Some((name, bytes)) = self.read_import(cx, path) else {
+            return;
+        };
+        let result = sue_io::decode_frames_at_rate(&bytes).and_then(|(frames, rate)| {
+            let before = self.picture();
+            if let Some(spec) = new {
+                self.make_animation(cx, spec, frames.len() as u32, rate);
+            }
+            let Some(picture) = self
+                .picture()
+                .filter(|id| new.is_none() || Some(*id) != before)
+            else {
+                return Ok(());
+            };
+            let (edit, track) = crate::anim::import_frames_at_rate(
+                &cx.world.arena,
+                picture,
+                self.layer(),
+                &name,
+                &frames,
+                rate,
+            )?;
+            if Self::apply(cx, edit) {
+                self.panels.timeline = true;
+                if let Some(doc) = self.doc_mut() {
+                    doc.track = track;
+                }
+            }
+            Ok(())
+        });
+        if let Err(error) = result {
+            cx.fail(tr!(
+                "cannot-import",
+                name = name,
+                error = crate::why(&error)
+            ));
+        }
+    }
+
+    /// File, Import, Vector, Movie or Pattern from Image.
+    pub(crate) fn import_file(&mut self, cx: &mut AppletContext<'_>, purpose: &str, path: &Path) {
+        let Some(picture) = self.picture() else {
+            return;
+        };
+        if purpose == "import-movie" {
+            return self.import_movie(cx, path, None);
+        }
+        if !self.layer_import_editable(&cx.world.arena, 1) {
+            return cx.fail(tr!("timeline-import-locked"));
+        }
+        let Some((name, bytes)) = self.read_import(cx, path) else {
+            return;
         };
         let arena = &cx.world.arena;
         let below = self.doc().and_then(|doc| doc.layer);
@@ -1150,14 +1206,6 @@ impl SuePaint {
                         Some(id),
                     ))
                 }),
-            "import-movie" => sue_io::decode_frames(&bytes).and_then(|(frames, fps)| {
-                let (edit, track) =
-                    crate::anim::import_frames(arena, picture, below, &name, &frames, fps)?;
-                if let Some(doc) = self.doc_mut() {
-                    doc.track = track;
-                }
-                Ok((edit, None))
-            }),
             _ => photo::pattern(path, &bytes, size).and_then(|(raster, profile_ignored)| {
                 ignored = profile_ignored;
                 let (spawn, id) =
@@ -1171,9 +1219,6 @@ impl SuePaint {
         match made {
             Ok((edit, layer)) => {
                 if Self::apply(cx, edit) {
-                    if purpose == "import-movie" {
-                        self.panels.timeline = true;
-                    }
                     if ignored {
                         self.files
                             .review
@@ -1420,6 +1465,46 @@ fn file_name(path: &Path) -> String {
 #[cfg(test)]
 mod tests {
     use super::save_as_types;
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn import_and_mobile_new_from_movie_use_the_source_rate_and_short_length() {
+        use crate::anim;
+        use sue_core::{EntityId, PixelFormat, RasterTile2D, Rate};
+        use sue_platform::fs;
+
+        crate::canvas::with_test_layers(vec![], |paint, cx, _| {
+            let path = std::env::temp_dir().join(format!("sue-movie-{}.avi", EntityId::new()));
+            let original = paint.picture().unwrap();
+            let depth = cx.history.depth();
+            fs::write(&path, b"invalid").unwrap();
+            paint.new_from_movie(&path, cx);
+            assert_eq!(paint.picture(), Some(original));
+            assert_eq!(cx.history.depth(), depth);
+
+            let mut settings = sue_io::MovieSettings::new(8, 8, 24);
+            settings.rate = (30_000, 1001);
+            let mut avi = sue_io::MjpegAvi::sink(settings).unwrap();
+            for shade in [0, 255] {
+                let bytes = [shade, 40, 60, 255].repeat(64);
+                avi.write_frame(
+                    &RasterTile2D::from_bytes(8, 8, PixelFormat::Rgba8, bytes).unwrap(),
+                )
+                .unwrap();
+            }
+            fs::write(&path, avi.finish()).unwrap();
+            paint.import_file(cx, "import-movie", &path);
+            paint.new_from_movie(&path, cx);
+            fs::remove_file(&path).unwrap();
+            let created = paint.picture().unwrap();
+            assert_ne!(created, original);
+            for picture in [original, created] {
+                let sequence = anim::timeline(&cx.world.arena, picture).unwrap();
+                assert_eq!(sequence.rate, Rate::FPS_29_97);
+                assert_eq!(anim::length(&cx.world.arena, picture), 2);
+            }
+        });
+    }
 
     #[test]
     fn save_as_offers_every_picture_and_the_photoshop_documents_last() {

@@ -89,10 +89,7 @@ fn timeline_edit(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) 
         return;
     };
     if let Some((sequence, length)) = &here.timeline {
-        paint.dialog = Some(crate::dialogs::Dialog::Timeline(
-            anim::fps(sequence).round() as u32,
-            *length,
-        ));
+        paint.dialog = Some(crate::dialogs::Dialog::Timeline(sequence.rate, *length));
     } else {
         cx.fail(tr!("make-timeline-first-animation-timeline-new"));
     }

@@ -163,7 +163,7 @@ impl SuePaint {
                         self.make_story(cx, &spec, defaults.pages as usize, defaults.right_bound)
                     }
                     Work::Animation => {
-                        self.make_animation(cx, &spec, defaults.frames, defaults.fps);
+                        self.make_animation(cx, &spec, defaults.frames, defaults.rate);
                     }
                 }
                 self.new_canvas.category = None;
@@ -217,9 +217,7 @@ impl SuePaint {
             height: 1080,
             ..crate::doc::NewPicture::default()
         };
-        let defaults = crate::dialogs::NewDialog::new(&spec);
-        self.make_animation(cx, &spec, defaults.frames, defaults.fps);
-        self.import_file(cx, "import-movie", path);
+        self.import_movie(cx, path, Some(&spec));
         self.new_canvas.category = None;
     }
 }

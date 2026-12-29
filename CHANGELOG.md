@@ -13,6 +13,13 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- New fits narrow Studio screens with wrapped project tabs, a wider
+  preset picker and stacked animation and comic settings.
+
+- Choose exact broadcast or custom frame rates for an animation and
+  export at the shot's own rate or a different cadence. Movie exchange
+  keeps fractional timing. Local agents can export a movie with sound.
+
 - Generate Inbetweens accepts different stroke counts. Choose when lines
   appear, let them follow nearby ink and use Unpair to separate a false
   match without stretching one detail into another.

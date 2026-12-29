@@ -1,9 +1,10 @@
-//! Send a whole shot in one call. Only the previous PNG and its
-//! evaluated frame survive the current iteration. No document clone
-//! or second session and no temporary directory full of images.
+//! Send a whole shot in one call. The ZIP streams one PNG at a time.
+//! Movies use the same renderer and audio mix as Paint's export dialog.
 
-use super::{Answer, Json, Session, json};
+use super::{Answer, Json, Session, err, json, rates};
+use sue_core::Rate;
 use sue_io::zip::ZipWriter;
+use sue_io::{MovieFormat, MovieSettings, MovieSound};
 use sue_model::picture;
 use sue_paint::{
     anim,
@@ -19,30 +20,26 @@ struct Range {
     paper: bool,
     crop: bool,
     camera: bool,
-    fps: Option<u32>,
+    rate: Option<Rate>,
+    sound: bool,
 }
 
 impl Range {
     fn of(args: &Json, n: u32, play: (u32, u32)) -> Result<Self, String> {
+        let movie = args["action"] == "export_movie";
         if args.as_object().is_none_or(|o| {
-            o.keys().any(|key| {
-                !matches!(
-                    key.as_str(),
-                    "action"
-                        | "name"
-                        | "frame"
-                        | "last_frame"
-                        | "paper"
-                        | "crop"
-                        | "camera"
-                        | "fps"
-                )
+            o.keys().any(|key| match key.as_str() {
+                "action" | "name" | "frame" | "last_frame" | "camera" | "fps" | "rate" => false,
+                "paper" | "crop" => movie,
+                "sound" => !movie,
+                _ => true,
             })
         }) {
-            return Err(
-                "Use name, frame, last_frame, paper, crop, camera and fps with export_frames."
-                    .into(),
-            );
+            return Err(if movie {
+                "Use name, frame, last_frame, camera, sound and fps or rate with export_movie."
+            } else {
+                "Use name, frame, last_frame, paper, crop, camera and fps or rate with export_frames."
+            }.into());
         }
         let number = |key: &str, default: u32| -> Result<u32, String> {
             let value = args.get(key).map_or(Some(u64::from(default)), Json::as_u64);
@@ -69,15 +66,8 @@ impl Range {
             paper: flag("paper")?,
             crop: flag("crop")?,
             camera: flag("camera")?,
-            fps: args
-                .get("fps")
-                .map(|v| {
-                    v.as_u64()
-                        .filter(|f| (1..=240).contains(f))
-                        .map(|n| n as u32)
-                        .ok_or("Choose a whole output rate from 1 to 240 fps.")
-                })
-                .transpose()?,
+            rate: rates::read(args, 240)?,
+            sound: flag("sound")?,
         })
     }
 }
@@ -89,45 +79,116 @@ fn entry(frame: u32) -> String {
 
 impl Session {
     pub(super) fn export_frames(&self, args: &Json, name: &str) -> Answer {
-        if !name.to_ascii_lowercase().ends_with(".zip") {
+        let lower = name.to_ascii_lowercase();
+        let movie = if args["action"] == "export_movie" {
+            let format = if lower.ends_with(".avi") {
+                MovieFormat::MjpegAvi
+            } else if lower.ends_with(".mp4") {
+                MovieFormat::Mp4H264
+            } else {
+                return Err("Choose a new .avi or .mp4 filename for a movie.".into());
+            };
+            Some(format)
+        } else if lower.ends_with(".zip") {
+            None
+        } else {
             return Err("Choose a new .zip filename for a PNG sequence.".into());
-        }
+        };
         let pic = self.active_picture()?;
         let arena = &self.runtime.engine.world.arena;
         let timeline =
             anim::timeline(arena, pic).ok_or("Make a timeline before exporting frames.")?;
         let n = anim::length(arena, pic);
         let settings = anim::setup::Settings::of(arena, pic);
-        let Range {
-            first,
-            last,
-            paper,
-            crop,
-            camera,
-            fps,
-        } = Range::of(args, n, settings.range(n))?;
-        let offsets = sue_paint::sequence_frame_indices(last - first + 1, timeline.rate, fps)
-            .filter(|indices| indices.len() <= MAX_FRAMES as usize)
-            .ok_or("Choose a range and frame rate that produce 1 to 4096 images.")?;
-        let count = offsets.len() as u32;
-        let last_name = first
-            .checked_add(count - 1)
-            .filter(|v| *v < u32::MAX)
-            .ok_or("Choose an earlier frame or a shorter export.")?;
+        let range = Range::of(args, n, settings.range(n))?;
+        let (first, last) = (range.first, range.last);
+        let offsets =
+            sue_paint::sequence_frame_indices_at_rate(last - first + 1, timeline.rate, range.rate)
+                .filter(|indices| indices.len() <= MAX_FRAMES as usize)
+                .ok_or("Choose a range and frame rate that produce 1 to 4096 frames.")?;
+        let output = range.rate.unwrap_or(timeline.rate);
         let [width, height] = picture::size(arena.get_by_id(pic).map_err(super::err)?)
             .ok_or("Missing canvas size.")?;
         if width == 0 || height == 0 || u64::from(width) * u64::from(height) > MAX_PIXELS {
-            return Err("Use a canvas up to 32 megapixels for a local PNG sequence.".into());
+            return Err("Use a canvas up to 32 megapixels for a local animation export.".into());
         }
-        let area = if crop {
+        let area = if range.crop {
             anim::setup::OutputFrame::of(arena, pic)
         } else {
             None
         };
         let size = area.map_or([width, height], |frame| frame.size);
         if size.contains(&0) || u64::from(size[0]) * u64::from(size[1]) > MAX_PIXELS {
-            return Err("Use an output frame up to 32 megapixels for a local PNG sequence.".into());
+            return Err(
+                "Use an output frame up to 32 megapixels for a local animation export.".into(),
+            );
         }
+        let mut result = if let Some(format) = movie {
+            if self.workspace.join(name).try_exists().map_err(err)? {
+                return Err("Choose a new output filename.".into());
+            }
+            if format == MovieFormat::Mp4H264 && !sue_platform::movie::mp4_available() {
+                return Err(sue_io::MovieError::NoEncoder.to_string());
+            }
+            let mut options = MovieSettings::new(size[0], size[1], output.numerator());
+            options.rate.1 = output.denominator();
+            options.sound = range.sound.then_some(MovieSound {
+                rate: anim::MIX_RATE,
+                channels: 2,
+            });
+            let staged = self.root.stage(name)?;
+            let (written, audio) = sue_paint::SuePaint::write_timeline_movie(
+                arena,
+                pic,
+                first..last + 1,
+                range.camera,
+                format,
+                options,
+                &staged,
+            )?;
+            let published = self.publish_staged(name, &staged);
+            let _ = std::fs::remove_file(&staged);
+            let mut result = published?;
+            result["frames"] = json!(written);
+            result["sound"] = json!(audio);
+            result["encoded_size"] = json!(options.encoded_size(format));
+            result
+        } else {
+            self.publish_frames(name, pic, &range, area, offsets)?
+        };
+        result["source_fps"] = json!(timeline.rate.as_f64());
+        result["source_rate"] = json!(rates::pair(timeline.rate));
+        result["fps"] = json!(output.as_f64());
+        result["rate"] = json!(rates::pair(output));
+        result["size"] = json!(size);
+        result["canvas_size"] = json!([width, height]);
+        result["output_rect"] = json!(area.map(|frame| frame.rect()));
+        result["camera"] = json!(range.camera);
+        result["paper"] = json!(range.paper);
+        result["range"] = json!([first, last]);
+        Ok(result)
+    }
+
+    fn publish_frames(
+        &self,
+        name: &str,
+        pic: sue_core::EntityId,
+        range: &Range,
+        area: Option<anim::setup::OutputFrame>,
+        offsets: impl ExactSizeIterator<Item = u32>,
+    ) -> Answer {
+        let arena = &self.runtime.engine.world.arena;
+        let Range {
+            first,
+            paper,
+            camera,
+            ..
+        } = *range;
+        let count = offsets.len() as u32;
+        let last_name = first
+            .checked_add(count - 1)
+            .filter(|v| *v < u32::MAX)
+            .ok_or("Choose an earlier frame or a shorter export.")?;
         let mut rendered = 0;
         let mut result = self.publish(name, |out| {
             let mut zip = ZipWriter::new();
@@ -169,14 +230,6 @@ impl Session {
         })?;
         result["frames"] = json!(count);
         result["rendered"] = json!(rendered);
-        result["source_fps"] = json!(timeline.rate.as_f64());
-        result["fps"] = json!(fps.map_or(timeline.rate.as_f64(), f64::from));
-        result["size"] = json!(size);
-        result["canvas_size"] = json!([width, height]);
-        result["output_rect"] = json!(area.map(|frame| frame.rect()));
-        result["camera"] = json!(camera);
-        result["paper"] = json!(paper);
-        result["range"] = json!([first, last]);
         result["first_file"] = json!(entry(first));
         result["last_file"] = json!(entry(last_name));
         Ok(result)

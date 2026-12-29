@@ -196,15 +196,14 @@ fn encode_movie(
     steps: Steps<'_>,
     mut send: impl FnMut(&RasterTile2D, &[f32]) -> Result<(), sue_io::MovieError>,
 ) -> Result<usize, String> {
-    // Preserve the movie exporter's minimum source rate of one fps.
-    let source = frames.sequence.rate;
-    let source = Rate::new(
-        source.numerator().max(source.denominator()),
-        source.denominator(),
-    );
     let target = Rate::new(settings.rate.0.max(1), settings.rate.1.max(1));
-    let order = retimed(frames.len() as u32, source, target);
+    let order = retimed(frames.len() as u32, frames.sequence.rate, target);
     let total = order.len();
+    // Preserve the previous bound (a full timeline at 1 fps exported at
+    // 240 fps), without speeding up a slower source to fit that bound.
+    if total > anim::MAX_TIMELINE_FRAMES as usize * 240 {
+        return Err(tr!("movie-output-limit"));
+    }
     let mut render = frames.renderer(frames.output, true);
     let mut last: Option<(usize, composite::FrameView, RasterTile2D)> = None;
     let mut sound = Vec::new();
@@ -258,7 +257,16 @@ fn write_movie(
     form: &MovieForm,
     steps: Steps<'_>,
 ) -> Result<Done, String> {
-    let mut settings = form.settings();
+    write_movie_output(target, frames, form.chosen(), form.settings(), steps).map(|(done, _)| done)
+}
+
+fn write_movie_output(
+    target: &Path,
+    frames: &Frames,
+    format: sue_io::MovieFormat,
+    mut settings: sue_io::MovieSettings,
+    steps: Steps<'_>,
+) -> Result<(Done, bool), String> {
     let mix = settings
         .sound
         .map(|_| anim::audio::Mixer::new(&frames.arena, &frames.sequence))
@@ -270,7 +278,7 @@ fn write_movie(
         files: 1,
         ..Done::default()
     };
-    if form.chosen() == sue_io::MovieFormat::MjpegAvi {
+    if format == sue_io::MovieFormat::MjpegAvi {
         sue_platform::fs::write_atomic_seekable(target, |out| {
             let error = std::io::Error::other;
             let mut avi = sue_io::MjpegAvi::stream(settings, out)
@@ -288,7 +296,7 @@ fn write_movie(
         })
         .map_err(|error| error.to_string())?;
     } else {
-        let mut sink = sue_platform::movie::open(form.chosen(), settings).map_err(movie_error)?;
+        let mut sink = sue_platform::movie::open(format, settings).map_err(movie_error)?;
         done.frames = encode_movie(frames, settings, mix.as_ref(), steps, |frame, sound| {
             if !sound.is_empty() {
                 sink.push_sound(sound)?;
@@ -299,7 +307,7 @@ fn write_movie(
         done.bytes = bytes.len();
         write_whole(target, &bytes, steps)?;
     }
-    Ok(done)
+    Ok((done, mix.is_some()))
 }
 
 /// Stream each frame to the atomic temporary file. A failed frame
@@ -347,6 +355,47 @@ fn write_animated(
 }
 
 impl SuePaint {
+    /// Write a movie on the calling thread using the regular timeline
+    /// renderer, output frame, mixer and encoders. The source range is
+    /// zero-based and excludes its end. Returns the frame count and
+    /// whether the selected range contained an exported sound track.
+    ///
+    /// # Errors
+    /// A missing timeline, invalid range, unsupported settings or encoder,
+    /// render or file error. Sound must use the stereo timeline mix.
+    pub fn write_timeline_movie(
+        arena: &sue_core::Arena,
+        picture: EntityId,
+        range: std::ops::Range<u32>,
+        camera: bool,
+        format: sue_io::MovieFormat,
+        settings: sue_io::MovieSettings,
+        target: &Path,
+    ) -> Result<(usize, bool), String> {
+        let sequence = anim::timeline(arena, picture)
+            .ok_or_else(|| tr!("make-timeline-first-animation-timeline-new"))?;
+        if range.is_empty() || range.end > anim::length(arena, picture) {
+            return Err(movie_error(sue_io::MovieError::NoFrames));
+        }
+        if settings
+            .sound
+            .is_some_and(|s| s.rate != anim::MIX_RATE || s.channels != 2)
+        {
+            return Err(movie_error(sue_io::MovieError::BadSound));
+        }
+        settings.check(format).map_err(movie_error)?;
+        let frames = Frames {
+            arena: arena.clone(),
+            picture,
+            frames: range,
+            camera,
+            output: anim::setup::OutputFrame::of(arena, picture).map(|frame| frame.rect()),
+            sequence: sequence.clone(),
+        };
+        write_movie_output(target, &frames, format, settings, Steps::NOW)
+            .map(|(done, sound)| (done.frames, sound))
+    }
+
     /// The size an export starts from: the output frame's, else the
     /// canvas's.
     pub(crate) fn export_size(&self, arena: &sue_core::Arena) -> [u32; 2] {
@@ -374,7 +423,7 @@ impl SuePaint {
         };
         let arena = &cx.world.arena;
         let size = self.export_size(arena);
-        let fps = anim::fps(&sequence).round().max(1.0) as u32;
+        let rate = sequence.rate;
         let played = anim::setup::Settings::of(arena, picture).range(length);
         let range = if played == (0, length.saturating_sub(1)) {
             Range::All
@@ -391,7 +440,8 @@ impl SuePaint {
                 size,
                 source: size,
                 keep_shape: true,
-                fps,
+                source_rate: rate,
+                rate,
                 quality: sue_io::MovieQuality::Normal,
                 camera: true,
                 sound: true,
@@ -405,7 +455,7 @@ impl SuePaint {
                 source: size,
                 loops: 0,
                 range,
-                fps,
+                rate,
                 camera: true,
                 dither: false,
             })
@@ -504,18 +554,17 @@ impl SuePaint {
         let form = self.anim_ui.pending.movie.take().unwrap_or_else(|| {
             // A pick with no dialog before it: the AVI at the canvas size.
             let size = self.export_size(&cx.world.arena);
-            let fps = self
-                .timeline_here(&cx.world.arena)
-                .map_or(24, |(_, sequence, _)| {
-                    anim::fps(&sequence).round().max(1.0) as u32
-                });
+            let rate = self
+                .current_timeline(&cx.world.arena)
+                .map_or(Rate::FPS_24, |(_, sequence, _)| sequence.rate);
             MovieForm {
                 formats: vec![sue_io::MovieFormat::MjpegAvi],
                 format: 0,
                 size,
                 source: size,
                 keep_shape: true,
-                fps,
+                source_rate: rate,
+                rate,
                 quality: sue_io::MovieQuality::Normal,
                 camera: true,
                 sound: true,

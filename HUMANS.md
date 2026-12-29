@@ -2874,3 +2874,36 @@ ink and review the drawing again. Check the next closed outline too,
 especially when there are two similar highlights. Existing paint on an
 unresolved drawing stays in place. You can clear a saved mark's generated
 fills for a range before retrying it. Reused cels share the result.
+
+### Choosing an exact frame rate
+
+In the new animation or timeline settings, pick **23.976**, **29.97** or
+**59.94 fps** for broadcast timing. Sue keeps the exact rate when you save
+or rename the shot. Select **Whole fps** to type a rate such as 12 or 60.
+
+For a different rate choose **Custom**, enter a fraction and choose
+**Apply**. For example, 30000/1001 gives the broadcast rate. A project
+that really needs the decimal number 29.97 uses 2997/100. These are
+slightly different rates even when a short readout looks the same.
+
+A timeline can hold up to 100,000 frames. The seconds and remaining
+frames in a timecode use the nominal frame count. Check the displayed
+elapsed duration before recording sound.
+
+When exporting an image sequence or movie, use the
+timeline rate to preserve each drawing and hold. Choose another rate
+to sample the drawing visible at each output frame. Sue rounds the
+duration to the nearest output frame. Choose **Match timeline** to
+restore the original rate before export.
+
+### A new canvas on a phone
+
+In Studio, open **File > New**. On a narrow screen the project tabs wrap
+into rows. Select **Animation** and scroll below the canvas settings
+to find the timeline and the output frame. A preset can show a shorter
+name here. Check the four blank space values for the margins. **OK**,
+**Cancel** and **Register preset** stay in the footer.
+
+When a frame rate preset has focus, use the arrow keys to step through
+rates. Space or Alt+Down opens the list. Enter selects a row while
+the list is open. With the list closed, Enter confirms the form.
