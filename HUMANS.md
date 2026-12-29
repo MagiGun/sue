@@ -3127,3 +3127,9 @@ includes how many brushes were installed and the name of the selected
 brush. Check the preview or missing-material counts before painting.
 Your brush list belongs to the current session. An import alone leaves
 the project history unchanged.
+
+### Undo a brush stroke before leaving
+
+On a plain drawing, Undo can return you to a clean blank or a saved
+canvas. Redo brings back the stroke and the warning about unsaved work.
+The warning stays in place when Sue cannot confirm an exact return.

@@ -445,12 +445,14 @@ impl SueApplet for SuePaint {
         self.clip_paths.clear();
         self.files.clip_stamps.clear();
         self.clean.clear();
+        self.stroke_marks = Default::default();
         if path.is_some() {
             for (_, entity) in arena
                 .iter()
                 .filter(|(_, entity)| picture::is_picture(entity))
             {
                 self.saved_at.insert(entity.id(), sue_core::NodeId::ROOT);
+                self.stroke_marks.saved_now(entity.id(), arena);
             }
         }
     }
@@ -483,7 +485,7 @@ impl SueApplet for SuePaint {
     }
 
     fn unsaved(&self, arena: &sue_core::Arena) -> Vec<(String, String)> {
-        // New Window shares the picture and its first view's clean mark.
+        // Reordered tabs still share the original view's clean mark.
         let mut seen = std::collections::HashSet::new();
         let colors = self
             .project_colors
@@ -494,12 +496,14 @@ impl SueApplet for SuePaint {
             .chain(
                 self.docs
                     .iter()
-                    .filter(|doc| seen.insert(doc.picture))
+                    .filter(|doc| !doc.secondary && seen.insert(doc.picture))
                     .filter(|doc| {
                         let (_, _, version) = doc.compositor.display();
-                        self.clean
-                            .get(&doc.picture)
-                            .is_some_and(|clean| *clean != version)
+                        self.stroke_marks.pending(doc.picture)
+                            || self
+                                .clean
+                                .get(&doc.picture)
+                                .is_some_and(|clean| *clean != version)
                     })
                     .filter_map(|doc| {
                         let name = arena.get_by_id(doc.picture).ok()?.name().to_owned();
@@ -548,14 +552,15 @@ impl SueApplet for SuePaint {
         let version = self
             .docs
             .iter()
-            .find(|view| view.picture == doc.picture)?
+            .find(|view| !view.secondary && view.picture == doc.picture)?
             .compositor
             .display()
             .2;
-        let unsaved = self
-            .clean
-            .get(&doc.picture)
-            .is_some_and(|clean| *clean != version);
+        let unsaved = self.stroke_marks.pending(doc.picture)
+            || self
+                .clean
+                .get(&doc.picture)
+                .is_some_and(|clean| *clean != version);
         // Clip Studio names the color profile in use; Sue Paint's one is
         // View, Color Profile, Preview (the picture as printed).
         let profile = if self.proof_on {

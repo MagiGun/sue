@@ -40,6 +40,7 @@ mod media;
 pub(crate) mod proof;
 mod rulers;
 mod saving;
+mod stroke_marks;
 pub(crate) mod swatches;
 mod three;
 mod world;
@@ -124,6 +125,11 @@ pub fn opens(path: &Path) -> bool {
 #[derive(Debug)]
 pub(crate) struct Doc {
     pub picture: EntityId,
+    /// New Window shares the original view's save indicator even if
+    /// the user moves this tab to the front. All views close together.
+    pub(crate) secondary: bool,
+    /// Last arena revision checked while another view of this picture was active.
+    mirror_check: Option<u64>,
     pub view: View,
     /// Last size of this view, including desktop to touch transitions.
     pub fit_viewport: Option<egui::Vec2>,
@@ -172,6 +178,8 @@ impl Doc {
     pub(crate) fn new(picture: EntityId) -> Self {
         Self {
             picture,
+            secondary: false,
+            mirror_check: None,
             view: View::default(),
             fit_viewport: None,
             compositor: Compositor::new(picture),
@@ -684,6 +692,8 @@ pub struct SuePaint {
     /// Each picture's version when last saved or opened, for the tabs'
     /// modified dot.
     pub(crate) clean: HashMap<EntityId, u64>,
+    /// Exact brush-history returns, independent of display generations.
+    pub(crate) stroke_marks: stroke_marks::StrokeMarks,
     /// The canvases composited on the graphics card.
     pub(crate) gpu: crate::canvas::gpu::GpuShows,
     /// Where in the undo history each picture was last saved or opened
@@ -1374,6 +1384,7 @@ impl Default for SuePaint {
             color_ui: crate::colorsets::ColorUi::default(),
             nav_tab: 0,
             clean: HashMap::new(),
+            stroke_marks: stroke_marks::StrokeMarks::default(),
             gpu: crate::canvas::gpu::GpuShows::default(),
             pending_export: None,
             shown: false,

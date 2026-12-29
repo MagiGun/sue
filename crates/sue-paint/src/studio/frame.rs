@@ -49,11 +49,25 @@ impl SuePaint {
         if self.picture() != current {
             self.leave_trace();
         }
+        // A second view can be the only one the artist sees. Keep the
+        // original display generation current without rendering the
+        // hidden canvas. All tabs share its saved state.
+        let other = self
+            .docs
+            .get(self.active)
+            .filter(|doc| doc.secondary)
+            .map(|doc| doc.picture);
         for (index, doc) in self.docs.iter_mut().enumerate() {
-            // The version drives the modified dot and quit prompt even
-            // when another picture is active. Track only changed linked
-            // sources here and defer the actual rendering until shown.
-            if index != self.active && doc.compositor.artwork_changed(arena) {
+            let alternate = !doc.secondary
+                && other == Some(doc.picture)
+                && doc.mirror_check != Some(arena.revision());
+            if alternate {
+                doc.mirror_check = Some(arena.revision());
+            }
+            if index != self.active
+                && (doc.compositor.artwork_changed(arena)
+                    || (alternate && !doc.compositor.same_document(arena)))
+            {
                 doc.compositor.park();
                 doc.compositor.sync(arena);
             }
@@ -95,6 +109,7 @@ impl SuePaint {
             Ok((edit, picture)) => {
                 if Self::apply(cx, edit) {
                     self.activate(&cx.world.arena, picture);
+                    self.stroke_marks.saved_now(picture, cx.arena());
                 }
             }
             Err(error) => cx.fail(error),
@@ -373,6 +388,7 @@ impl SuePaint {
                 self.clean.insert(doc.picture, doc.compositor.display().2);
             }
         }
+        self.settle_stroke_mark(cx.arena());
         if self.gpu.take_waiting() {
             // The GPU program is being made beside the interface.
             ui.ctx()

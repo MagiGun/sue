@@ -5884,3 +5884,17 @@ Compare the receipt name and serial before accepting a brush drop with
 no project revision. Count previews, missing materials and temporary
 resources independently. Material packs keep the existing review path.
 See docs/local-mcp.md for the result fields.
+
+### Brush history and saved drawings
+
+Track ordinary direct raster strokes with a per-picture revision pair
+attached to the reversible pixel transaction. Its visit moves on undo,
+redo and branch checkout. A return to a saved revision only clears the
+display mark when the compositor has caught up and no gesture or preview
+is active. Intervening writes, linked artwork, timelines, books and
+other untracked edits keep the conservative display check. No raster
+snapshot is stored. The touch launcher and Web navigation checks cover
+both the visible stroke and its unsaved state. New Window follows the
+original view's saved generation even when tabs move. Keep the hidden
+original in step without drawing it. A save completed after another
+edit can never adopt the old display as clean by reordering views.

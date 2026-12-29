@@ -21,6 +21,65 @@ fn press(d: &mut TouchDriver, id: u64, label: &str) {
 }
 
 #[test]
+fn draw_on_phone_undo_and_redo_track_the_blank_canvas_and_leave_warning() {
+    let mut d = TouchDriver::launcher("draw-undo-phone", "phone", "simple", vec2(398., 863.));
+    home(&mut d);
+    press(&mut d, 1, "Draw");
+    let id = AppletId::new(sue_paint::ID).unwrap();
+    let picture = d.runtime.applets.get(&id).unwrap().focus().unwrap();
+    let protected = |d: &TouchDriver| {
+        d.runtime.applets.holds_preview()
+            || d.runtime
+                .applets
+                .iter()
+                .any(|(_, applet)| !applet.unsaved(&d.runtime.engine.world.arena).is_empty())
+    };
+    let ink = |d: &TouchDriver| {
+        let arena = &d.runtime.engine.world.arena;
+        let top = sue_paint::doc::layers(arena, picture)
+            .into_iter()
+            .rev()
+            .find_map(|layer| sue_paint::doc::raster(arena, layer.id))
+            .unwrap();
+        top.bytes()
+            .unwrap()
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .any(|p| p[3] != 0)
+    };
+    assert!(!protected(&d) && !ink(&d));
+    let canvas = d
+        .ctx
+        .read_response(egui::Id::unique("sue-paint-canvas"))
+        .unwrap()
+        .rect;
+    let from = canvas.center() - vec2(56., 16.);
+    let to = canvas.center() + vec2(56., 16.);
+    d.step(touch_down(2, from, Some(0.65)));
+    for i in 1..=10 {
+        d.step(touch_move(
+            2,
+            from + (to - from) * (i as f32 / 10.),
+            Some(0.65),
+        ));
+    }
+    let mut up = touch_up(2, to);
+    up.push(egui::Event::PointerGone);
+    d.step(up);
+    d.settle(24);
+    assert!(ink(&d) && protected(&d));
+    press(&mut d, 3, &sue_lang::text("paint", "undo"));
+    assert!(!ink(&d));
+    assert!(
+        !protected(&d),
+        "undo restored the blank, including its save state"
+    );
+    press(&mut d, 4, &sue_lang::text("paint", "redo"));
+    assert!(ink(&d) && protected(&d));
+}
+
+#[test]
 fn touch_start_routes_fingers_without_drawing_through_the_navigation_bar() {
     for (form, mode, size) in [
         ("phone", "simple", vec2(390., 844.)),

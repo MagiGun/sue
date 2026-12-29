@@ -173,6 +173,8 @@ pub(crate) struct EngineStroke {
     layer: EntityId,
     /// Only contacts on the same picture and raster can share the queue.
     picture: EntityId,
+    /// Arena revision when this worker acquired its raster.
+    origin_revision: u64,
     /// The raster the stroke is drawn on: the layer's, or its mask's.
     target: EntityId,
     /// Where the stroke's pixel `(0, 0)` is in the picture.
@@ -1345,6 +1347,7 @@ impl SuePaint {
             keep,
             layer: info.id,
             picture: doc.picture,
+            origin_revision: arena.revision(),
             target,
             offset,
             plane,
@@ -1788,6 +1791,8 @@ impl SuePaint {
         }
         let EngineStroke {
             copies,
+            picture,
+            origin_revision,
             layer,
             target,
             offset,
@@ -1820,6 +1825,12 @@ impl SuePaint {
             finished.push(done);
         }
         let (visible, step) = self.on_screen;
+        let direct = (lay.is_none()
+            && plane.is_none()
+            && target == layer
+            && keep.is_none()
+            && origin_revision == cx.arena().revision())
+        .then_some(origin_revision);
         let (edits, rects) = match lay {
             Some(mut lay) => {
                 // The last of what the workers laid, then what changed.
@@ -1907,7 +1918,7 @@ impl SuePaint {
             return;
         }
         if edits.len() == 1 {
-            cx.record(ArenaEdit(edits.remove(0)));
+            self.record_brush(cx, picture, direct, edits.remove(0));
         } else {
             let mut batch = Batch::new(label);
             for edit in edits {

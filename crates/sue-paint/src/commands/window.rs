@@ -157,6 +157,7 @@ fn canvas_state(paint: &SuePaint, _: &Facts<'_>, call: Call<'_>) -> ItemState {
 fn new_window(paint: &mut SuePaint, _: &mut AppletContext<'_>, _: Call<'_>) {
     if let Some(doc) = paint.doc() {
         let mut view = Doc::new(doc.picture);
+        view.secondary = true;
         view.view = doc.view;
         view.layer = doc.layer;
         view.frame = doc.frame;

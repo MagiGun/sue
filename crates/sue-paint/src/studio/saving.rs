@@ -58,6 +58,7 @@ impl SaveTarget {
 #[derive(Debug)]
 pub(super) struct ProjectMark {
     scope: EntityId,
+    point: super::stroke_marks::Point,
     node: Option<NodeId>,
     display: u64,
     revision: u64,
@@ -343,7 +344,7 @@ impl SuePaint {
         cursor: &dyn Fn(EntityId) -> NodeId,
     ) {
         self.files.project_marks.clear();
-        for doc in &self.docs {
+        for doc in self.docs.iter().filter(|doc| !doc.secondary) {
             let picture = doc.picture;
             if arena.get_by_id(picture).is_err() {
                 continue;
@@ -352,6 +353,7 @@ impl SuePaint {
                 let scope = scope_of(arena, picture);
                 ProjectMark {
                     scope,
+                    point: self.stroke_marks.checkpoint(picture, arena),
                     node: Some(cursor(scope)),
                     display: doc.compositor.display().2,
                     revision: arena.revision(),
@@ -382,6 +384,8 @@ impl SuePaint {
                     .insert(picture, SaveTarget::Project(path.to_owned()));
                 self.files.written.insert(picture, path.to_owned());
             }
+            self.stroke_marks
+                .saved(picture, mark.point, mark.revision, arena);
             let node = mark.node.filter(|_| scope_of(arena, picture) == mark.scope);
             match node {
                 Some(at) => {
@@ -391,7 +395,11 @@ impl SuePaint {
                     self.saved_at.remove(&picture);
                 }
             }
-            let Some(doc) = self.docs.iter().find(|doc| doc.picture == picture) else {
+            let Some(doc) = self
+                .docs
+                .iter()
+                .find(|doc| !doc.secondary && doc.picture == picture)
+            else {
                 continue;
             };
             let display = doc.compositor.display().2;
@@ -400,14 +408,10 @@ impl SuePaint {
             {
                 self.mark_display_saved(picture, display);
             } else {
-                // A later edit can precede its first repaint. Even then
-                // the tab and the quit prompt must still show it as dirty.
-                let before = if mark.display == display {
-                    u64::MAX
-                } else {
-                    mark.display
-                };
-                self.clean.insert(picture, before);
+                // A later edit can precede its first repaint. A hidden
+                // view can still carry an older display generation.
+                // Only a successful save or verified return can clear it.
+                self.clean.insert(picture, u64::MAX);
             }
         }
     }
@@ -452,8 +456,12 @@ impl SuePaint {
     pub(super) fn finish_revert(&mut self, arena: &Arena) {
         if let Some((picture, revision)) = self.files.reverted.take()
             && revision == arena.revision()
-            && let Some(doc) = self.docs.iter().find(|doc| doc.picture == picture)
+            && let Some(doc) = self
+                .docs
+                .iter()
+                .find(|doc| !doc.secondary && doc.picture == picture)
         {
+            self.stroke_marks.saved_now(picture, arena);
             self.mark_display_saved(picture, doc.compositor.display().2);
         }
     }
@@ -513,7 +521,12 @@ impl SuePaint {
         // project snapshot that might still be in flight.
         self.files.project_marks.remove(&picture);
         self.saved_at.insert(picture, cx.history.cursor());
-        if let Some(doc) = self.docs.iter().find(|doc| doc.picture == picture) {
+        self.stroke_marks.saved_now(picture, cx.arena());
+        if let Some(doc) = self
+            .docs
+            .iter()
+            .find(|doc| !doc.secondary && doc.picture == picture)
+        {
             self.mark_display_saved(picture, doc.compositor.display().2);
         }
     }

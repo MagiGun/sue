@@ -547,6 +547,53 @@ fn dirty_pictures(driver: &PaintDriver) -> Vec<String> {
 }
 
 #[test]
+fn brush_undo_returns_to_a_clean_blank_and_redo_restores_the_quit_prompt() {
+    let mut driver = save_driver("brush-undo-blank");
+    let blank = driver.runtime.engine.history.cursor();
+    let dirty = [canvas(&driver).to_string()];
+    assert!(dirty_pictures(&driver).is_empty());
+    save_stroke(&mut driver, -12.0);
+    assert_eq!(dirty_pictures(&driver), dirty);
+    let first = driver.runtime.engine.history.cursor();
+    assert_ne!(blank, first);
+    driver.command("edit.undo");
+    driver.settle(8);
+    assert_eq!(driver.runtime.engine.history.cursor(), blank);
+    assert!(dirty_pictures(&driver).is_empty());
+    driver.command("edit.redo");
+    driver.settle(8);
+    assert_eq!(driver.runtime.engine.history.cursor(), first);
+    assert_eq!(dirty_pictures(&driver), dirty);
+}
+
+#[test]
+fn brush_undo_to_saved_picture_is_clean_on_either_side_of_the_save() {
+    let mut driver = save_driver("brush-undo-saved");
+    save_stroke(&mut driver, -18.0);
+    let path = driver.root.join("pencil.sue");
+    driver.runtime.save_project_to(&path).unwrap();
+    let saved = driver.runtime.engine.history.cursor();
+    let dirty = [canvas(&driver).to_string()];
+    assert!(dirty_pictures(&driver).is_empty());
+    save_stroke(&mut driver, 18.0);
+    for (command, clean) in [
+        ("edit.undo", true),
+        ("edit.undo", false),
+        ("edit.redo", true),
+        ("edit.redo", false),
+    ] {
+        driver.command(command);
+        driver.settle(8);
+        assert_eq!(driver.runtime.engine.history.cursor() == saved, clean);
+        if clean {
+            assert!(dirty_pictures(&driver).is_empty());
+        } else {
+            assert_eq!(dirty_pictures(&driver), dirty);
+        }
+    }
+}
+
+#[test]
 fn shared_project_keeps_both_artists_work_after_conflicting_saves() {
     let _english = sue_lang::scope(sue_lang::ENGLISH);
     let mut ours = save_driver("shared-project-painter");

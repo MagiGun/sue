@@ -55,9 +55,16 @@ impl SuePaint {
         let Some(picture) = self.docs.get(index).map(|doc| doc.picture) else {
             return false;
         };
+        if self.stroke_marks.pending(picture) {
+            return true;
+        }
         // A picture shown in two tabs (New Window) is as saved as its
-        // first view says, the one Save marks clean.
-        let Some(doc) = self.docs.iter().find(|doc| doc.picture == picture) else {
+        // original view says, the one Save marks clean.
+        let Some(doc) = self
+            .docs
+            .iter()
+            .find(|doc| !doc.secondary && doc.picture == picture)
+        else {
             return false;
         };
         let (_, _, version) = doc.compositor.display();

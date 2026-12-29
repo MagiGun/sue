@@ -705,6 +705,9 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Avoid an extra save warning after undoing ordinary brush strokes
+  back to a clean drawing. Redo protects the restored stroke.
+
 - Report successful brush installations to local agents even when the
   open picture stays unchanged. Include the selected brush and the
   numbers of installed, skipped and temporary brushes.

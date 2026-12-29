@@ -41,7 +41,21 @@ def check(tab, base):
     tab.mouse.up()
     tab.wait_for_function(guard, timeout=15000)
     tab.wait_for_timeout(600)
-    assert ink(450) >= 100, "no visible line after first drag"
+    first = ink(450)
+    assert first >= 100, "no visible line after first drag"
+
+    # Compare the real pixels as well as the leave prompt. Move the brush
+    # cursor away before comparing the image returned by history.
+    tab.mouse.move(425, 380)
+    tab.keyboard.press("Control+z")
+    tab.wait_for_function(f"() => !({guard})", timeout=12000)
+    assert ink(450) == 0, "Undo must return to a clean blank drawing"
+    tab.keyboard.press("Control+Shift+z")
+    tab.wait_for_function(guard, timeout=12000)
+    tab.wait_for_timeout(650)
+    assert ink(450) == first, "Redo must restore the first stroke"
+    assert tab.evaluate(guard), "Leaving a redone stroke must still ask"
+    print("Clean undo and protected redo", first, flush=True)
 
     session = tab.context.new_cdp_session(tab)
     def finger(phase, x=470):

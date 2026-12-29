@@ -956,6 +956,7 @@ impl SuePaint {
                         self.clean.insert(picture_id, u64::MAX);
                     } else {
                         self.saved_at.insert(picture_id, cx.history.cursor());
+                        self.stroke_marks.saved_now(picture_id, cx.arena());
                     }
                     if !virtual_image && super::saving::writes_back(path, bytes, format) {
                         self.opened_from(
@@ -1010,6 +1011,7 @@ impl SuePaint {
             self.activate(&cx.world.arena, picture);
             self.show_imported_timeline(&cx.world.arena, picture, None);
             self.saved_at.insert(picture, cx.history.cursor());
+            self.stroke_marks.saved_now(picture, cx.arena());
             self.opened_from(
                 picture,
                 super::saving::SaveTarget::ClipAsk(path.to_path_buf()),
@@ -1079,6 +1081,7 @@ impl SuePaint {
         if Self::apply(cx, edit) {
             self.activate(&cx.world.arena, picture);
             self.saved_at.insert(picture, cx.history.cursor());
+            self.stroke_marks.saved_now(picture, cx.arena());
             if let Some(top) = doc::layers(&cx.world.arena, picture)
                 .iter()
                 .rev()

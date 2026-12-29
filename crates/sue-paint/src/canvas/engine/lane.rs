@@ -54,6 +54,7 @@ impl EngineStroke {
             return;
         }
         debug_assert!(self.keep.is_none() && self.plane.is_none());
+        self.origin_revision = arena.revision();
         if let Some(canvas) = &mut self.canvas {
             canvas.snapshot = doc::raster(arena, self.target).cloned();
         }
