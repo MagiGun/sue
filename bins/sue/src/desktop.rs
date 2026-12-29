@@ -14,6 +14,12 @@ use crate::runtime::Runtime;
 /// The window title (house style: exactly `Sue`).
 pub const TITLE: &str = "Sue";
 
+/// Seed the context before egui-winit converts the first window and pointer
+/// coordinates. Later changes use the shell's deferred zoom after a gesture.
+fn initial_scale(ctx: &egui::Context, config: &sue_wm::WmConfig) {
+    ctx.options_mut(|options| options.zoom_factor = config.ui_scale.factor());
+}
+
 #[derive(Default)]
 struct DesktopShell {
     runtime: Option<Runtime>,
@@ -52,6 +58,7 @@ impl DesktopApp for DesktopShell {
         // Sue starts in the system's language when it has it.
         sue_lang::set_system(&sue_platform::system_languages());
         let engine = Engine::boot_with(&*host, options)?;
+        initial_scale(host.egui(), &engine.config);
         sue_lang::set_language(&engine.config.language);
         let mut runtime = Runtime::new(engine)?.interactive(true);
         runtime.shell.set_own_frame(sue_platform::own_frames());
@@ -191,4 +198,48 @@ fn startup_preferences() -> (GpuPreference, AppIcon) {
             (gpu, AppIcon::from_rice(&rice))
         })
         .unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_first_frame_uses_the_saved_scale_and_device_density_once() {
+        for (saved, expected, native) in [
+            ("auto", 0.9, 1.),
+            ("100", 0.9, 1.25),
+            ("90", 0.81, 2.),
+            ("75", 0.675, 3.),
+            ("200", 1.8, 1.5),
+        ] {
+            let mut rice = RiceSchema::parse(&format!(
+                "[display]\nui_scale = \"{saved}\" # {{auto|75|90|100|200}}\n"
+            ))
+            .unwrap();
+            sue_wm::register_rice(&mut rice).unwrap();
+            let config = sue_wm::WmConfig::from_rice(&rice).unwrap();
+            let ctx = egui::Context::default();
+            initial_scale(&ctx, &config);
+            // The host reads zoom before it hands egui the very first input.
+            assert_eq!(ctx.zoom_factor(), expected);
+            let pixels = egui::vec2(1170., 2532.);
+            let size = pixels / (native * ctx.zoom_factor());
+            let mut raw = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+                ..Default::default()
+            };
+            raw.viewports
+                .entry(raw.viewport_id)
+                .or_default()
+                .native_pixels_per_point = Some(native);
+            ctx.run_ui(raw, |ui| {
+                let ppp = ui.ctx().pixels_per_point();
+                assert_eq!(ppp, native * expected);
+                let content = ui.ctx().input(|input| input.content_rect());
+                assert!((content.size() * ppp - pixels).length() < 0.001);
+            })
+            .drop_without_applying_deltas();
+        }
+    }
 }

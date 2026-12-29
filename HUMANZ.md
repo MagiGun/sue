@@ -5783,3 +5783,10 @@ A detached window inherits native density and applies the same UI
 factor. System bars and the software keyboard arrive in device logical
 pixels, so remove their overlap in the matching units. Defer changes
 until the last touch and the primary pointer both release.
+
+Use the boot configuration to set zoom before the host reads the
+first input. For detached native viewports, reapply requested sizes
+and limits on density changes even if the dimensions in points
+have not changed. Honor manual sizing. Measure space for wrapped
+answers at the actual client width and let the dialog body scroll
+within the remaining bounds.

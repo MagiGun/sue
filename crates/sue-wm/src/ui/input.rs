@@ -1784,11 +1784,18 @@ fn show_list(
             let previewing = state.preview_pass.is_some();
             state.preview_rows = previewing.then(|| (inner.height() / metrics.row) as usize);
             let mut rows = ui.new_child(UiBuilder::new().max_rect(inner));
+            // An open list is often the only way to reach a value on a
+            // small screen. Keep a scroll thumb visible when it overflows.
+            rows.spacing_mut().scroll = super::ScrollView::style(theme, density, true);
             ScrollArea::vertical()
                 .id_salt(id.with("sue-list-scroll"))
                 // Keep the highlighted name in step with the canvas when
                 // jumping through modes. Wheel and touch scrolling stay free.
-                .animated(!previewing)
+                // A touch can land as soon as the list opens. Reveal the
+                // selection before the next tap instead of gliding rows
+                // underneath a stationary fingertip.
+                .animated(!previewing && density != Density::Touch)
+                .min_scrolled_height(0.)
                 .max_height(inner.height())
                 .auto_shrink([false, false])
                 .show(&mut rows, |ui| {

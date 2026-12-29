@@ -613,7 +613,7 @@ impl<'a> Dialog<'a> {
             0.0
         };
         let density = touch_or(ctx, Density::Regular);
-        let chrome = bar
+        let one_row = bar
             + self.chrome(
                 density,
                 theme.dialog_margin(),
@@ -630,16 +630,32 @@ impl<'a> Dialog<'a> {
             .data(|data| data.get_temp::<Placed>(memory))
             .filter(|known| known.pass + 1 >= pass);
         let kept = places::remembered(ctx, self.id);
-        // Never taller than the screen it opens on: the body scrolls past
-        // that.
+        // The monitor size is already in UI points. A wide form can exceed
+        // even a desktop screen at a large zoom or high display density.
         let monitor = ctx.input(|input| input.viewport().monitor_size);
+        let width = monitor.map_or(self.width, |screen| {
+            self.width
+                .min((screen.x - 2. * theme.space(Space::P16)).max(1.))
+        });
+        // The native footer stacks buttons when their row no longer fits.
+        let labels = self.footer_labels(ctx);
+        let gap = theme.space(Space::P8);
+        let row_width = Self::footer_width(&labels, gap) + 2. * theme.dialog_margin().round();
+        let frame_height = |width: f32| {
+            if width < row_width {
+                one_row + labels.len().saturating_sub(1) as f32 * (density.control_height() + gap)
+            } else {
+                one_row
+            }
+        };
+        let chrome = frame_height(width);
         let tallest = monitor.map_or(f32::INFINITY, |screen| {
             (screen.y * 0.85 - chrome).max(theme.space(Space::P48) * 2.0)
         });
         let parent = ctx
             .input(|input| input.viewport().outer_rect)
             .unwrap_or_else(|| ctx.content_rect());
-        let fitted = |body_height: f32| vec2(self.width, chrome + body_height.min(tallest));
+        let fitted = |body_height: f32| vec2(width, chrome + body_height.min(tallest));
         let user_size = kept.and_then(|kept| kept.size).filter(|_| self.resizable);
         let mut builder = ViewportBuilder::default()
             .with_title(self.title)
@@ -694,7 +710,9 @@ impl<'a> Dialog<'a> {
         }
         if self.resizable {
             builder = builder.with_min_inner_size(vec2(
-                (self.width * 0.6).min(theme.space(Space::P48) * 6.0),
+                (self.width * 0.6)
+                    .min(theme.space(Space::P48) * 6.0)
+                    .min(width),
                 chrome + theme.space(Space::P48) * 2.0,
             ));
         }
@@ -713,10 +731,14 @@ impl<'a> Dialog<'a> {
                 closed = crate::widgets::title_bar(ui, top, self.title, false, theme);
                 ui.add_space(bar);
             }
+            let room = (rect.height() - frame_height(rect.width())).max(0.0);
             let height = if placed.user_sized {
-                (rect.height() - chrome).max(0.0)
+                room
             } else {
-                self.height.unwrap_or(placed.body_height).min(tallest)
+                self.height
+                    .unwrap_or(placed.body_height)
+                    .min(tallest)
+                    .min(room)
             };
             let fixed = placed.user_sized || self.height.is_some();
             let popup_open = egui::Popup::is_any_open(ui.ctx());
@@ -886,17 +908,22 @@ impl<'a> Dialog<'a> {
                 .inner_margin(Margin::symmetric(margin.round().clamp(0.0, 127.0) as i8, 0))
                 .show(ui, |ui| {
                     // A vertical-only scroll area grows as wide as its
-                    // widest child. Keep desktop panels inside the touch
-                    // viewport, allowing a pan only if wrapping fails.
+                    // widest child. Allow scrolling when a desktop form
+                    // cannot wrap inside a touch screen or a narrow window.
                     // A horizontal bar takes space *inside* this height.
                     let height = height.max(0.0);
                     let touch = embedded.is_some() && density == Density::Touch;
-                    let scroll = if touch {
+                    let narrow_window = embedded.is_none() && width + 1. < self.width;
+                    let scroll = if touch || narrow_window {
                         ui.set_max_height(height);
-                        ScrollArea::both()
+                        let scroll = ScrollArea::both()
                             .min_scrolled_width(0.0)
-                            .min_scrolled_height(0.0)
-                            .scroll_source(egui::scroll_area::ScrollSource::ALL)
+                            .min_scrolled_height(0.0);
+                        if touch {
+                            scroll.scroll_source(egui::scroll_area::ScrollSource::ALL)
+                        } else {
+                            scroll
+                        }
                     } else if fixed {
                         ScrollArea::vertical().min_scrolled_height(height)
                     } else {

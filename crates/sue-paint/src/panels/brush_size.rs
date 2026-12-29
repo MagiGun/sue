@@ -83,18 +83,22 @@ impl SuePaint {
         let painter = ui.painter();
         for (index, size) in SIZES.iter().enumerate() {
             let (row, column) = (index / columns, index % columns);
-            let rect = sue_wm::ui::snap_rect(Rect::from_min_size(
+            // Keep equal hit targets. Snapping the edges to device pixels
+            // can make adjacent 44-point buttons alternately wider and
+            // narrower on a fractional scale. Only snap the artwork.
+            let target = Rect::from_min_size(
                 pos2(
                     left + column as f32 * cell.x,
                     body.top() + row as f32 * cell.y,
                 ),
                 cell,
-            ));
-            if !ui.is_rect_visible(rect) {
+            );
+            let rect = sue_wm::ui::snap_rect(target);
+            if !ui.is_rect_visible(target) {
                 continue;
             }
             let response = ui.interact(
-                rect,
+                target,
                 super::panel_id(ui, Id::unique(("sue-paint-size-cell", index))),
                 if locked {
                     Sense::hover()

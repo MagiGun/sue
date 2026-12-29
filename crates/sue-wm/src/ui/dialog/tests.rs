@@ -821,6 +821,50 @@ fn windows_of_their_own(
 }
 
 #[test]
+fn a_wide_native_form_keeps_its_answers_on_a_short_scaled_monitor() {
+    let bench = Bench::new();
+    bench.ctx.set_embed_viewports(false);
+    windows_of_their_own(
+        |_| Vec::new(),
+        std::rc::Rc::new(std::cell::Cell::new((0, Pos2::ZERO))),
+    );
+    // A 1366 by 768 monitor at 125% native DPI and 200% in Sue.
+    let monitor = vec2(1366., 768.) / (1.25 * 1.8);
+    let mut raw = RawInput {
+        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, monitor)),
+        ..Default::default()
+    };
+    raw.viewports
+        .entry(raw.viewport_id)
+        .or_default()
+        .monitor_size = Some(monitor);
+    let id = plain(&bench.theme).viewport();
+    let mut done = bench.ctx.run_ui(raw, |ui| {
+        let shown = plain(&bench.theme)
+            .host(DialogHost::Window)
+            .width(880.)
+            .height(340.)
+            .resizable()
+            .show(ui.ctx(), |ui| {
+                ui.allocate_space(vec2(848., 340.));
+            });
+        // The system gave it an even narrower window. The body scrolls
+        // independently of OK and Cancel.
+        assert_eq!(shown.buttons.len(), 2);
+        for (_, button) in shown.buttons {
+            assert!(
+                shown.rect.contains_rect(button),
+                "{button:?} in {:?}",
+                shown.rect
+            );
+        }
+    });
+    done.textures_delta.clear();
+    let size = done.viewport_output[&id].builder.inner_size.unwrap();
+    assert!(size.x <= monitor.x && size.y <= monitor.y, "{size:?}");
+}
+
+#[test]
 fn a_dialogs_own_window_moves_by_its_title_bar_and_opens_where_it_was_left() {
     let grip = pos2(100.0, crate::widgets::TITLE_BAR / 2.0);
     let place = std::rc::Rc::new(std::cell::Cell::new((0, pos2(500.0, 300.0))));

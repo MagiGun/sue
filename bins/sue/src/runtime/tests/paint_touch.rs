@@ -164,12 +164,98 @@ impl TouchDriver {
             let at = from + (to - from) * (index as f32 / 12.0);
             self.step(touch_move(id, at, None));
         }
-        self.step(touch_up(id, to));
+        // As in egui-winit, retire the emulated pointer at lift. A tap
+        // elsewhere must not drag from the previous finger's location.
+        let mut release = touch_up(id, to);
+        release.push(egui::Event::PointerGone);
+        self.step(release);
         self.settle(20);
     }
 
     fn rice(&self) -> &sue_rice::RiceSchema {
         &self.runtime.engine.world.rice
+    }
+}
+
+#[test]
+fn phone_settings_scale_can_be_recovered_with_a_finger() {
+    const KEY: &str = sue_wm::scale::UI_SCALE_KEY;
+    let mut d = TouchDriver::new(
+        "recover-interface-size",
+        "phone",
+        "studio",
+        vec2(390., 844.),
+    );
+    for pixels in [vec2(334., 692.), vec2(826., 394.)] {
+        d.runtime
+            .engine
+            .world
+            .rice
+            .set(KEY, sue_rice::RiceValue::Text("200".into()))
+            .unwrap();
+        d.size = pixels / 1.8;
+        d.settle(8);
+        d.runtime.request(
+            ShellRequest::OpenSettings(Some("appearance".into())),
+            &mut NoTextures,
+            d.now,
+        );
+        d.settle(12);
+        assert_eq!(d.ctx.zoom_factor(), 1.8);
+        let back = d.rect("All settings");
+        let body = egui::Rect::from_min_max(
+            pos2(back.left(), back.bottom() + 4.),
+            pos2(back.right(), d.size.y - 12.),
+        );
+        let from = pos2(body.right() - 11., body.bottom() - 8.);
+        let to = from - vec2(0., (body.height() * 0.4).min(57.));
+        for i in 0..12 {
+            if d.find("Interface scale")
+                .is_some_and(|(_, r, _)| body.contains(r.center()) && r.height() > 23.)
+            {
+                break;
+            }
+            d.finger(i + 1, from, to);
+        }
+        let picker = d.rect("Interface scale");
+        assert!(body.contains(picker.center()), "{picker:?}, {body:?}");
+        d.finger(20, picker.center(), picker.center());
+        for i in 0..10 {
+            if d.find("100%").is_some_and(|(_, r, _)| r.height() > 19.) {
+                break;
+            }
+            let choices = d
+                .told
+                .iter()
+                .filter(|(name, r, _)| name.ends_with('%') && r.height() > 12.);
+            let top = choices
+                .min_by(|a, b| a.1.top().total_cmp(&b.1.top()))
+                .expect("visible percentages");
+            let from = top.1.center();
+            let dy = if top.0.trim_end_matches('%').parse::<u16>().unwrap_or(0) > 100 {
+                42.
+            } else {
+                -42.
+            };
+            d.finger(21 + i, from, from + vec2(0., dy));
+        }
+        let at = d.rect("100%").center();
+        d.finger(40, at, at);
+        d.size = pixels / 0.9;
+        d.settle(8);
+        assert_eq!(d.ctx.zoom_factor(), 0.9);
+        assert_eq!(d.rice().get_str(KEY), Some("100"));
+        // The page can unfold into a sidebar when shrinking the UI.
+        // Let the next tap compare another size without another search.
+        let again = d.rect("Interface scale");
+        assert!(
+            again.height() >= 43.5 && again.top() >= 0. && again.bottom() <= d.size.y,
+            "{again:?}"
+        );
+        d.finger(41, again.center(), again.center());
+        assert!(d.find("100%").is_some(), "the picker reopens");
+        d.runtime.shell.close_window();
+        d.settle(6);
     }
 }
 

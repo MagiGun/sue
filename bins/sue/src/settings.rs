@@ -324,6 +324,8 @@ pub struct Settings {
     recorder: Recorder,
     key_editor: keys::Editor,
     last_pass: Option<u64>,
+    /// Last pass and zoom with the scale picker in view.
+    scale_in_view: Option<(u64, f32)>,
     texts: HashMap<String, String>,
     error: Option<String>,
     /// On a phone: a page is open (with a back arrow) instead of the list
@@ -579,6 +581,25 @@ impl Settings {
                             .label(&name)
                             .width(self.field)
                             .show(ui, theme);
+                    if path == sue_wm::scale::UI_SCALE_KEY {
+                        // A scale step can move the heading into the scroller
+                        // or fold the sidebar, placing the control off screen.
+                        // Follow a visible picker through that change only.
+                        let pass = ui.ctx().cumulative_pass_nr();
+                        let zoom = ui.ctx().zoom_factor();
+                        if self
+                            .scale_in_view
+                            .is_some_and(|(last, old)| pass <= last + 1 && old != zoom)
+                        {
+                            ui.scroll_to_rect_animation(
+                                response.rect,
+                                Some(Align::Center),
+                                egui::style::ScrollAnimation::none(),
+                            );
+                        }
+                        self.scale_in_view =
+                            ui.is_rect_visible(response.rect).then_some((pass, zoom));
+                    }
                     let response = ui::tooltip(response, &tip, theme);
                     (response.changed() && Some(index) != selected)
                         .then(|| Edit::Set(path, RiceValue::Text(options[index].clone())))
@@ -916,7 +937,8 @@ impl Settings {
                 ui.set_max_width(width);
                 // Room for the reset button beside the control.
                 self.field = (width - Density::of(ui).icon_button() - theme.space(Space::P8))
-                    .max(Density::of(ui).control_height() * 3.0);
+                    .max(Density::of(ui).control_height() * 3.0)
+                    .min(width);
                 edit = self.control(ui, entry, cx);
                 if let Some(reset) = Self::reset_button(ui, entry, cx) {
                     edit = Some(reset);
@@ -1320,6 +1342,9 @@ impl Settings {
             ui.spacing_mut().item_spacing.y = egui::Vec2::ZERO.y;
             if let Some(index) = page_list(ui, pages, chosen, false, theme) {
                 self.page = index;
+                // Keep the chosen page open when a scale change folds the
+                // sidebar into the single-page layout.
+                self.opened = true;
                 self.recording = None;
                 self.notice = None;
                 self.filter.clear();
@@ -1458,6 +1483,106 @@ impl Settings {
         ui::tooltip(response, &Tip::new(&name).help(&help), theme);
     }
 
+    fn reset_all_label(&self) -> String {
+        if self.confirm_reset {
+            tr!("settings-reset-all-confirm")
+        } else {
+            tr!("settings-reset-all")
+        }
+    }
+
+    // Measure localized labels at this density. A long page title must
+    // never sit underneath a reset button, even when the button is disabled.
+    fn heading_width(
+        &self,
+        ui: &Ui,
+        title: &str,
+        page: Option<&SettingsPage>,
+        theme: &Theme,
+    ) -> f32 {
+        let mut width = ui
+            .painter()
+            .layout_no_wrap(
+                title.to_owned(),
+                theme.text_font(TextRole::Heading),
+                theme.text,
+            )
+            .size()
+            .x;
+        if let Some(page) = page {
+            let button = |label: &str| {
+                theme.space(Space::P8)
+                    + ui::button("measure", label)
+                        .size(ui.painter(), theme, Density::of(ui))
+                        .x
+            };
+            width += button(&tr!("settings-reset-page"));
+            if page.id == ADVANCED_PAGE {
+                width += button(&self.reset_all_label());
+            }
+        }
+        width
+    }
+
+    fn page_heading(
+        &mut self,
+        ui: &mut Ui,
+        title: &str,
+        page: Option<&SettingsPage>,
+        cx: &mut AppletContext<'_>,
+    ) {
+        let theme = cx.theme.clone();
+        if self.heading_width(ui, title, page, &theme) > ui.available_width() {
+            words(ui, title, TextRole::Heading, false, &theme);
+            if let Some(page) = page {
+                ui.add_space(theme.space(Space::P4));
+                self.reset_buttons(ui, page, cx, true);
+            }
+        } else {
+            let density = Density::of(ui);
+            let row = density.row();
+            let width = ui.available_width();
+            let (header, _) = ui.allocate_exact_size(vec2(width, row), Sense::hover());
+            let heading = ui.painter().layout_no_wrap(
+                title.to_owned(),
+                theme.text_font(TextRole::Heading),
+                theme.text,
+            );
+            ui.painter().galley(
+                egui::pos2(
+                    header.left(),
+                    ui::cap_centered_top(header.center().y, TextRole::Heading.size()),
+                ),
+                heading,
+                theme.text,
+            );
+            // Back to how Sue ships: this page, or (on Advanced) everything,
+            // asked twice.
+            if let Some(page) = page {
+                let mut buttons = ui.new_child(
+                    egui::UiBuilder::new()
+                        .max_rect(header)
+                        .layout(Layout::right_to_left(Align::Center)),
+                );
+                self.reset_buttons(&mut buttons, page, cx, false);
+            }
+        }
+        if let Some(error) = self.error.clone() {
+            ui.add_space(theme.space(Space::P8));
+            ui.horizontal_wrapped(|ui| {
+                let side = theme.text_size(TextRole::Body);
+                let (mark, _) = ui.allocate_exact_size(egui::Vec2::splat(side), Sense::hover());
+                sue_wm::icons::paint(ui.painter(), mark, Icon::Warning, theme.text);
+                words(ui, &error, TextRole::Body, false, &theme);
+            });
+        }
+        if let Some(notice) = self.notice.clone() {
+            ui.add_space(theme.space(Space::P8));
+            words(ui, &notice, TextRole::Body, false, &theme);
+        }
+        ui.add_space(theme.space(Space::P16));
+    }
+
     /// The open page's title and its groups of settings, or every page's
     /// settings that match the filter. The title row holds the page's
     /// name in Heading and, at its right, Reset This Page (and on the
@@ -1481,47 +1606,16 @@ impl Settings {
         } else {
             tr!("results-for", filter = self.filter.trim())
         };
-        let density = Density::of(ui);
-        let row = density.row();
-        let width = ui.available_width();
-        let (header, _) = ui.allocate_exact_size(vec2(width, row), Sense::hover());
-        let heading =
-            ui.painter()
-                .layout_no_wrap(title, theme.text_font(TextRole::Heading), theme.text);
-        ui.painter().galley(
-            egui::pos2(
-                header.left(),
-                ui::cap_centered_top(header.center().y, TextRole::Heading.size()),
-            ),
-            heading,
-            theme.text,
-        );
-        // Back to how Sue ships: this page, or (on Advanced) everything,
-        // asked twice.
-        if needle.is_empty()
-            && let Some(page) = pages.get(self.page)
-        {
-            let mut buttons = ui.new_child(
-                egui::UiBuilder::new()
-                    .max_rect(header)
-                    .layout(Layout::right_to_left(Align::Center)),
-            );
-            self.reset_buttons(&mut buttons, page, cx);
+        let page = pages.get(self.page).filter(|_| needle.is_empty());
+        // Keep enough height for an entire touch row, its explanation and
+        // the control. At high zoom put the title inside the same scroller.
+        let scroll_heading = ui.available_height() < 4.0 * Density::of(ui).row()
+            || self.heading_width(ui, &title, page, &theme) > ui.available_width()
+            || self.error.is_some()
+            || self.notice.is_some();
+        if !scroll_heading {
+            self.page_heading(ui, &title, page, cx);
         }
-        if let Some(error) = self.error.clone() {
-            ui.add_space(theme.space(Space::P8));
-            ui.horizontal_wrapped(|ui| {
-                let side = theme.text_size(TextRole::Body);
-                let (mark, _) = ui.allocate_exact_size(egui::Vec2::splat(side), Sense::hover());
-                sue_wm::icons::paint(ui.painter(), mark, Icon::Warning, theme.text);
-                words(ui, &error, TextRole::Body, false, &theme);
-            });
-        }
-        if let Some(notice) = self.notice.clone() {
-            ui.add_space(theme.space(Space::P8));
-            words(ui, &notice, TextRole::Body, false, &theme);
-        }
-        ui.add_space(theme.space(Space::P16));
         let shown: Vec<&SettingsPage> = if needle.is_empty() {
             pages.get(self.page).into_iter().collect()
         } else {
@@ -1533,6 +1627,9 @@ impl Settings {
             // what it scrolls.
             ui.set_max_width(ui.available_width() - theme.space(Space::P16));
             ui.spacing_mut().item_spacing.y = egui::Vec2::ZERO.y;
+            if scroll_heading {
+                self.page_heading(ui, &title, page, cx);
+            }
             let mut first = true;
             for page in shown {
                 for group in &page.groups {
@@ -1596,9 +1693,25 @@ impl Settings {
     }
 
     /// Reset This Page, a quiet button, and on the Advanced page Reset
-    /// All Settings (asked twice), drawn right to left into `ui`.
-    fn reset_buttons(&mut self, ui: &mut Ui, page: &SettingsPage, cx: &mut AppletContext<'_>) {
+    /// All Settings (asked twice). Stack them when the title needs its own row.
+    fn reset_buttons(
+        &mut self,
+        ui: &mut Ui,
+        page: &SettingsPage,
+        cx: &mut AppletContext<'_>,
+        stacked: bool,
+    ) {
         let theme = cx.theme.clone();
+        let show = |ui: &mut Ui, button: ui::Button<'_>| {
+            if stacked {
+                let mut size = button.size(ui.painter(), &theme, Density::of(ui));
+                size.x = size.x.min(ui.available_width());
+                let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+                button.show_at(ui, rect, &theme)
+            } else {
+                button.show(ui, &theme)
+            }
+        };
         let on_page: Vec<RiceEntry> = page
             .groups
             .iter()
@@ -1611,22 +1724,20 @@ impl Settings {
         ui.spacing_mut().item_spacing.x = theme.space(Space::P8);
         let label = tr!("settings-reset-page");
         let help = tr!("settings-reset-page-hint");
-        if ui::button("sue-settings-reset-page", &label)
-            .ghost()
-            .enabled(!page_changes.is_empty())
-            .hint(&help)
-            .show(ui, &theme)
-            .clicked()
+        if show(
+            ui,
+            ui::button("sue-settings-reset-page", &label)
+                .ghost()
+                .enabled(!page_changes.is_empty())
+                .hint(&help),
+        )
+        .clicked()
         {
             reset = Some(page_changes.clone());
         }
         if page.id == ADVANCED_PAGE {
             let all_changes = changed(cx.rice().entries(), cx.rice());
-            let label = if self.confirm_reset {
-                tr!("settings-reset-all-confirm")
-            } else {
-                tr!("settings-reset-all")
-            };
+            let label = self.reset_all_label();
             let help = tr!("settings-reset-all-hint");
             let button = ui::button("sue-settings-reset-all", &label)
                 .enabled(!all_changes.is_empty())
@@ -1636,7 +1747,7 @@ impl Settings {
             } else {
                 button.ghost()
             };
-            if button.show(ui, &theme).clicked() {
+            if show(ui, button).clicked() {
                 if self.confirm_reset {
                     reset = Some(all_changes.clone());
                     self.confirm_reset = false;

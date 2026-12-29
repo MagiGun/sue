@@ -1975,6 +1975,12 @@ Double-click the action to run the steps again.
 In Settings > Appearance, 100% now gives you the size previously
 called 90%. All sizes use the same new base. Choose 110% to get close
 to the previous default. Sue keeps a saved percentage when you upgrade.
+If you used 90%, choose 100% to keep your previous size. Sue applies
+the setting before showing START. On small screens you can scroll
+inside the list of percentages. After a change the picker stays in
+view so you can compare another size. A wide dialog can scroll sideways
+on a small display. Its action buttons stay below the scroll area.
+
 Ctrl+Alt+= and Ctrl+Alt+- step through these sizes. Canvas zoom stays
 separate. In Shortcut Settings, search by command or key and open
 a command to edit it. Resolve any conflicts, then choose Apply. Cancel

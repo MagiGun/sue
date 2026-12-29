@@ -685,6 +685,11 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Open Sue at the chosen scale on the first frame. Keep detached
+  dialogs in reach when the display size or interface scale changes.
+  Keep the scale picker in view and give each brush size the same
+  tap area at fractional scales.
+
 - Keep both layer move buttons in view when opening Actions on a
   phone held sideways.
 

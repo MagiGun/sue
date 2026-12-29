@@ -19,7 +19,7 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
 
-use egui::{ViewportBuilder, ViewportId};
+use egui::{ViewportBuilder, ViewportCommand, ViewportId};
 use winit::event::WindowEvent;
 use winit::event_loop::ActiveEventLoop;
 use winit::window::{Window, WindowId};
@@ -38,6 +38,37 @@ struct Child {
     /// for something else (a dialog as tall as what it now holds, a new
     /// title) changes the window to it.
     builder: ViewportBuilder,
+    /// Density at which the system last received sizes from the builder.
+    pixels_per_point: f32,
+}
+
+/// The builder compares sizes in points. A zoom or monitor change can
+/// require a new pixel size even when the same points are requested.
+fn window_commands(
+    previous: &mut ViewportBuilder,
+    requested: ViewportBuilder,
+    old_density: f32,
+    density: f32,
+) -> Vec<ViewportCommand> {
+    let changed = (old_density - density).abs() >= f32::EPSILON;
+    if changed {
+        // Only reapply sizes still requested. A moved palette or manually
+        // resized dialog omits its opening position and size.
+        previous.inner_size = None;
+        previous.min_inner_size = None;
+        previous.max_inner_size = None;
+    }
+    let (mut commands, _) = previous.patch(requested);
+    if changed
+        && let Some(index) = commands
+            .iter()
+            .position(|command| matches!(command, ViewportCommand::InnerSize(_)))
+    {
+        // Apply updated limits first so the old minimum cannot prevent a shrink.
+        let size = commands.remove(index);
+        commands.push(size);
+    }
+    commands
 }
 
 /// What one viewport drew this frame.
@@ -84,7 +115,14 @@ pub(crate) fn install(ctx: &egui::Context, shared: &Shared) {
                     // made is the backend's part. Without it a dialog
                     // stayed the size of its first frame, before it knew
                     // how tall its body is, and scrolled what it holds.
-                    let (commands, _) = child.builder.patch(viewport.builder.clone());
+                    let density = egui_winit::pixels_per_point(ctx, &child.window);
+                    let commands = window_commands(
+                        &mut child.builder,
+                        viewport.builder.clone(),
+                        child.pixels_per_point,
+                        density,
+                    );
+                    child.pixels_per_point = density;
                     if !commands.is_empty() {
                         let mut info = egui::ViewportInfo::default();
                         egui_winit::process_viewport_commands(
@@ -107,7 +145,7 @@ pub(crate) fn install(ctx: &egui::Context, shared: &Shared) {
                     ))]
                     raw.events.extend(crate::wayland_pen::events_for(
                         &child.window,
-                        egui_winit::pixels_per_point(ctx, &child.window),
+                        density,
                         ctx.input(|input| input.modifiers),
                     ));
                     let info = raw.viewports.entry(id).or_default();
@@ -238,6 +276,7 @@ impl Viewports {
             self.children.insert(
                 id,
                 Child {
+                    pixels_per_point: egui_winit::pixels_per_point(ctx, &window),
                     window,
                     surface,
                     state,
@@ -407,6 +446,30 @@ impl Viewports {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_scale_change_resizes_auto_dialogs_and_preserves_hand_sized_palettes() {
+        let size = egui::vec2(480., 360.);
+        let minimum = egui::vec2(288., 120.);
+        let request = ViewportBuilder::default()
+            .with_inner_size(size)
+            .with_min_inner_size(minimum);
+        let mut known = request.clone().with_position(egui::pos2(-530., 24.));
+        assert!(window_commands(&mut known, request.clone(), 1.8, 1.8).is_empty());
+        assert_eq!(
+            window_commands(&mut known, request.clone(), 1.8, 0.675),
+            [
+                ViewportCommand::MinInnerSize(minimum),
+                ViewportCommand::InnerSize(size),
+            ]
+        );
+        assert!(window_commands(&mut known, request, 0.675, 0.675).is_empty());
+        let palette = ViewportBuilder::default().with_min_inner_size(minimum);
+        assert_eq!(
+            window_commands(&mut known, palette, 0.675, 1.35),
+            [ViewportCommand::MinInnerSize(minimum)]
+        );
+    }
 
     #[test]
     fn a_viewport_asks_for_its_window_and_still_draws() {
