@@ -499,8 +499,8 @@ the next request can be read. Keep each session to a single trusted writer.
 ## Extending Sue
 
 Register a public Paint command in its existing command registry or supply
-another applet's public palette entries. START templates come from the
-applets themselves. Label accessible controls so an agent can find them.
+another applet's public palette entries. Canvas templates and optional studies come
+from the applets themselves. Label accessible controls so an agent can find them.
 New public commands appear in the next build without a second MCP command
 list. A parameterized family still needs a concrete member ID. Hidden
 commands stay private. A new dedicated structured tool needs its own schema,
@@ -603,6 +603,22 @@ desktop with `{"action":"viewport","width":1440,"height":900,"interface":"deskto
 This simulates the layout. Input remains a single pointer. Use
 `sue_state.project_revision` to check for artwork changes. The session
 `revision` used by `if_revision` also tracks layout settings.
+
+After switching panels or changing a control, list controls again.
+A row with `focused: true` has focus. The optional fields `selected`,
+`expanded` and `toggled` report the states that the widget supplies.
+A toggle can also say `"mixed"`. Missing states are unknown. For
+example, on phone Home the Home button reports `toggled: true`, while
+Projects and More report false. Draw is a separate action. Read the
+fresh row before changing a switch, so an agent can leave an already
+enabled option alone. The flags never include the contents of a field.
+
+To skip unrelated controls, request
+`{"action":"list","state":"active"}` for selected or switched-on
+controls. The other filters are `inactive`, `mixed`, `expanded`,
+`collapsed` and `focused`. Only explicit off or unselected states count
+as inactive. Filtering works together with text search. Always use
+control IDs from the new result.
 
 List the controls again after resizing. To inspect a menu before choosing
 an item, send `{"action":"hover","control":"ID"}`. Hover also accepts

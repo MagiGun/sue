@@ -13,6 +13,10 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Enlarge canvas presets on tall phones and tablets and make Draw
+  easier to distinguish from the current page. Keep the desktop
+  empty state compact. Expose active controls to local agents.
+
 - Keep Sue START focused on personal work and new canvas sizes. Remove
   the example artwork from Home on all layouts. Add two editable
   studies to the local MCP catalog.

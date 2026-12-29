@@ -3142,3 +3142,11 @@ settings before changing it.
 In Projects, type a name or label and press Enter. Sue uses the whole
 search, including the characters committed by the keyboard as you
 press Enter. If there are no matches, the search stays open.
+
+### The touch launcher
+
+The mark above Home, Projects or More shows which page is active.
+Tap the round pen to draw. On taller screens, the preset names,
+line icons and sizes have more room. Returning to a drawing works
+the same way in either orientation. On desktop you can still drop a
+file anywhere on Sue START or choose **Open file**.

@@ -50,7 +50,17 @@ fn action(
         },
         fill,
     );
-    let side = if compact { 21. } else { 26. };
+    let resume = cmd.what == StartButton::Draw
+        && !compact
+        && Density::of(ui) == Density::Touch
+        && ui.clip_rect().height() >= presets::TALL;
+    let side = if compact {
+        21.
+    } else if resume {
+        32.
+    } else {
+        26.
+    };
     let pad = if compact { 10. } else { 14. };
     let icon = Rect::from_center_size(
         rect.left_center() + Vec2::X * (side / 2. + pad),
@@ -74,6 +84,8 @@ fn action(
     }
     if compact {
         line(ui, label, title, TextRole::Title, ink, theme);
+    } else if resume {
+        presets::labels(ui, label, title, detail, None, muted, theme);
     } else {
         let by = Vec2::Y * 11.;
         line(ui, label.translate(-by), title, TextRole::Title, ink, theme);
@@ -240,13 +252,15 @@ impl Shell {
             theme.text,
             theme,
         );
-        y = self.start_canvases(
-            ui,
-            row(head.bottom() + if stacked { 54. } else { 10. }, 0.),
-            &studio,
-            io,
-            theme,
-        );
+        let first = head.bottom() + if stacked { 54. } else { 10. };
+        // Base sizing on content above the grid, independent of scroll
+        // position or a transient notification covering the bottom.
+        let room = if plan.scroll.height() >= presets::TALL {
+            (plan.scroll.height() - (first - top) - 22.).max(0.)
+        } else {
+            0.
+        };
+        y = self.start_canvases(ui, row(first, room), &studio, io, theme);
         ui.set_min_height(y - top + self.toasts.covered().max(22.));
     }
 

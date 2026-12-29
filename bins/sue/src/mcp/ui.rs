@@ -1,5 +1,6 @@
 //! Use the live applet catalog and accessible controls, including
 //! features that do not yet have their own parameterized agent tool.
+mod flags;
 mod modal;
 
 use super::*;
@@ -39,17 +40,19 @@ pub(super) struct Control {
     role: String,
     rect: Rect,
     enabled: bool,
+    flags: flags::Flags,
 }
 
 pub(super) fn tool_spec() -> Tool {
     tool(
         "sue_ui",
-        "List, hover or interact with live controls. Label rows include visible static text for reading. Set the private viewport with width, height and optional interface and mode for Studio, tablet or phone layouts. Use control IDs from the latest listing, or absolute viewport coordinates. Search again after a change. Key names use egui spelling such as Enter and Escape.",
+        "List, hover or interact with live controls. List can filter by state. Active means selected or switched on. Focus, selection, toggle and expansion are optional. Label rows include visible static text for reading. Set the private viewport with width, height and optional interface and mode for Studio, tablet or phone layouts. Use control IDs from the latest listing, or absolute viewport coordinates. Search again after a change. Key names use egui spelling such as Enter and Escape.",
         json!({
             "action":{"enum":["list","click","hover","leave","drag","key","text","scroll","wait","viewport"]},
             "width":{"type":"integer","minimum":240,"maximum":2560},"height":{"type":"integer","minimum":240,"maximum":2560},
             "interface":{"enum":["auto","desktop","tablet","phone"]},"mode":{"enum":["simple","studio"]},
             "query":{"type":"string"},"offset":{"type":"integer","minimum":0},
+            "state":{"enum":["active","inactive","mixed","expanded","collapsed","focused"]},
             "control":{"type":"string"},"x":{"type":"number"},"y":{"type":"number"},"to_x":{"type":"number"},"to_y":{"type":"number"},
             "key":{"type":"string"},"text":{"type":"string"},"ctrl":{"type":"boolean"},"shift":{"type":"boolean"},"alt":{"type":"boolean"},
             "steps":{"type":"integer","minimum":1,"maximum":120},"delta":{"type":"number","minimum":-4096,"maximum":4096}
@@ -211,7 +214,7 @@ impl Session {
             .accesskit_update
             .iter()
             .flat_map(|u| modal::visible_nodes(&self.ctx, u))
-            .filter_map(|(node, visible)| {
+            .filter_map(|(node, visible, focused)| {
                 // AccessKit's root scales the children after layer and scroll clipping.
                 let rect = bounds.intersect(visible? * output.pixels_per_point);
                 let label = readable_label(node)?;
@@ -223,6 +226,7 @@ impl Session {
                     role: format!("{:?}", node.role()),
                     rect,
                     enabled: node.role() != egui::Role::Label && !node.is_disabled(),
+                    flags: flags::Flags::read(node, focused),
                 })
             })
             .collect();
@@ -394,10 +398,23 @@ impl Session {
     }
 
     fn controls_page(&self, a: &Json) -> Answer {
-        let items=self.controls.iter().enumerate().map(|(i,c)|{
-            let r=c.rect;
-            json!({"control":format!("{}-{i}",self.generation),"label":c.label,"role":c.role,"enabled":c.enabled,"bounds":[r.left(),r.top(),r.right(),r.bottom()]})
-        }).collect();
+        let filter = a["state"].as_str();
+        let items = self
+            .controls
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| c.flags.matches(filter))
+            .map(|(i, c)| {
+                let r = c.rect;
+                let mut row = json!({
+                    "control":format!("{}-{i}", self.generation),
+                    "label":c.label, "role":c.role, "enabled":c.enabled,
+                    "bounds":[r.left(), r.top(), r.right(), r.bottom()]
+                });
+                c.flags.add_to(&mut row);
+                row
+            })
+            .collect();
         let mut result = page(items, a);
         result["viewport"] = json!(self.viewport);
         Ok(result)

@@ -29,12 +29,12 @@ impl Placement {
     }
 }
 
-/// Nodes on accessible layers, paired with their visible bounds when
-/// available. The caller lists only named nodes with a positive rectangle.
+/// Accessible nodes with visible bounds and the tree's current focus.
+/// The caller lists only named nodes with a positive rectangle.
 pub(super) fn visible_nodes<'a>(
     ctx: &Context,
     update: &'a TreeUpdate,
-) -> impl Iterator<Item = (&'a Node, Option<Rect>)> {
+) -> impl Iterator<Item = (&'a Node, Option<Rect>, bool)> {
     // prev_pass generated this very tree. Avoid calling back into the
     // context while the viewport or memory is locked.
     let mut layers: HashMap<_, _> = ctx.viewport(|v| {
@@ -103,7 +103,7 @@ pub(super) fn visible_nodes<'a>(
     });
     update.nodes.iter().filter_map(move |(id, node)| {
         let placement = widgets.get(id).copied().unwrap_or(fallback)?;
-        Some((node, placement.bounds(node)))
+        Some((node, placement.bounds(node), *id == update.focus))
     })
 }
 
@@ -149,14 +149,14 @@ mod tests {
 
     fn names<'a>(ctx: &'a Context, tree: &'a TreeUpdate) -> Vec<&'a str> {
         visible_nodes(ctx, tree)
-            .filter_map(|(node, _)| readable_label(node))
+            .filter_map(|(node, _, _)| readable_label(node))
             .collect()
     }
 
     fn bounds(ctx: &Context, tree: &TreeUpdate, name: &str) -> Option<Rect> {
         visible_nodes(ctx, tree)
-            .find(|(node, _)| readable_label(node) == Some(name))
-            .and_then(|(_, bounds)| bounds)
+            .find(|(node, _, _)| readable_label(node) == Some(name))
+            .and_then(|(_, bounds, _)| bounds)
     }
 
     #[test]
@@ -256,7 +256,7 @@ mod tests {
         assert_eq!(shown.iter().filter(|&&s| s == "Zoom In").count(), 1);
         assert!(
             visible_nodes(&ctx, &tree)
-                .any(|(n, _)| readable_label(n) == Some("Apply") && n.is_disabled())
+                .any(|(n, _, _)| readable_label(n) == Some("Apply") && n.is_disabled())
         );
         assert!(bounds(&ctx, &tree, "Apply").is_some());
 

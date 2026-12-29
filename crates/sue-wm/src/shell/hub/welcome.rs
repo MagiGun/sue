@@ -1,6 +1,7 @@
 //! Start a canvas or continue your own work.
 
 mod home;
+mod presets;
 
 use super::*;
 use crate::ui::{Radius, button, focus_ring, search_field};
@@ -347,47 +348,22 @@ impl Shell {
                 }
                 y = file.bottom() + 16.;
             } else {
-                let room = !narrow && w >= 510.;
-                let inset = theme.space(if room { Space::P16 } else { Space::P8 });
-                let strip = row(y, hit + inset * 2.);
-                let paper = theme.surface(1);
-                let corners = theme.corner(Radius::Lg);
-                ui.painter().rect_filled(strip, corners, paper);
-                ui.painter()
-                    .rect_stroke(strip, corners, theme.hairline(), StrokeKind::Inside);
-                let content = strip.shrink(inset);
+                let content = row(y, hit);
                 let caption = tr!("start-browse");
                 let browse = button("start-browse", &caption).icon(Icon::FileOpen);
                 let mut open = content;
-                if room {
+                if !narrow && w >= 510. {
                     let width = browse
                         .size(ui.painter(), theme, Density::of(ui))
                         .x
                         .max(hit * 3.)
                         .min(content.width() * 0.5);
                     open.min.x = content.right() - width;
-                    let side = Density::Touch.icon();
-                    let icon = Rect::from_center_size(
-                        content.left_center() + Vec2::X * (side / 2.),
-                        Vec2::splat(side),
-                    );
-                    crate::icons::paint(ui.painter(), icon, Icon::FileOpen, theme.text_muted());
-                    let text = Rect::from_min_max(
-                        pos2(icon.right() + theme.space(Space::P24), content.top()),
-                        pos2(open.left() - inset, content.bottom()),
-                    );
-                    let offset = Vec2::Y * (text.height() / 4.);
+                    let mut hint = content;
+                    hint.max.x = open.left() - theme.space(Space::P16);
                     line(
                         ui,
-                        text.translate(-offset),
-                        &tr!("start-drop-title"),
-                        TextRole::Title,
-                        theme.text,
-                        theme,
-                    );
-                    line(
-                        ui,
-                        text.translate(offset),
+                        hint,
                         &tr!("start-first-hint"),
                         TextRole::Body,
                         theme.text_muted(),
@@ -397,7 +373,7 @@ impl Shell {
                 if browse.show_at(ui, open, theme).clicked() {
                     acts.push(HubRow::Button(StartButton::Open));
                 }
-                y = strip.bottom();
+                y = content.bottom();
             }
         }
         for (index, item) in recents.iter().enumerate() {
@@ -527,20 +503,20 @@ impl Shell {
         } else {
             min_card
         };
-        let (columns, rows, cell) = preset_grid(width, card_width, choices.len());
+        let roomy = mobile && head.height() > 0.;
+        let presets::Grid {
+            columns,
+            rows,
+            cell,
+            height,
+            gap,
+        } = presets::grid(head, card_width, choices.len(), mobile);
         let glyph_size = if mobile {
             (cell - min_card - pad).clamp(24., 32.)
         } else {
             Density::Touch.icon()
         };
         let icon = (mobile || cell >= 157.) && cell >= min_card + pad + glyph_size;
-        let height = if mobile {
-            if cell < 164. { 76. } else { 86. }
-        } else if width < 440. {
-            56.
-        } else {
-            68.
-        };
         let mut top = head.top();
         let mut radius = theme.radius(Radius::Lg);
         if mobile {
@@ -563,8 +539,8 @@ impl Shell {
                 continue;
             };
             let origin = pos2(
-                head.left() + (i % columns) as f32 * (cell + 10.),
-                top + (i / columns) as f32 * (height + 10.),
+                head.left() + (i % columns) as f32 * (cell + gap),
+                top + (i / columns) as f32 * (height + gap),
             );
             let area = Rect::from_min_size(origin, vec2(cell, height));
             let response = ui.interact(
@@ -596,55 +572,67 @@ impl Shell {
                     painter.rect_stroke(area, radius, theme.hairline(), StrokeKind::Inside);
                 }
                 let key = theme.text_muted_on(panel);
-                let col = if mobile
-                    && icon
-                    && let Some(symbol) = choice.icon
-                {
-                    let glyph = Rect::from_center_size(
-                        area.left_center() + Vec2::X * (pad + glyph_size / 2.),
-                        Vec2::splat(glyph_size),
+                if roomy {
+                    presets::labels(
+                        ui,
+                        area,
+                        name,
+                        &detail,
+                        Some(choice.icon.unwrap_or(Icon::Picture)),
+                        key,
+                        theme,
                     );
-                    crate::icons::paint(painter, glyph, symbol, theme.text);
-                    glyph.right() + pad
-                } else if icon {
-                    let ratio = w.max(1) as f32 / h.max(1) as f32;
-                    let side = Density::Touch.icon();
-                    let glyph = vec2(
-                        side * ratio.clamp(0.4, 1.),
-                        side * ratio.recip().clamp(0.4, 1.),
-                    );
-                    let paper = Rect::from_center_size(
-                        area.left_center() + Vec2::X * (pad + side / 2.),
-                        glyph,
-                    );
-                    let corners = theme.corner(Radius::Xs);
-                    painter.rect_filled(paper, corners, theme.surface(2));
-                    painter.rect_stroke(
-                        paper,
-                        corners,
-                        egui::Stroke::new(theme.icon_stroke(side), key),
-                        StrokeKind::Inside,
-                    );
-                    area.left() + pad * 2. + side
                 } else {
-                    area.left() + pad
-                };
-                let line_height = theme.line_height(name_role) + theme.space(Space::P2);
-                let text = |top| {
-                    Rect::from_min_size(
-                        pos2(col, top),
-                        vec2((area.right() - col - inset).max(0.), line_height),
-                    )
-                };
-                line(
-                    ui,
-                    text(area.center().y - line_height),
-                    name,
-                    name_role,
-                    theme.text,
-                    theme,
-                );
-                line(ui, text(area.center().y), &detail, caption_role, key, theme);
+                    let col = if mobile
+                        && icon
+                        && let Some(symbol) = choice.icon
+                    {
+                        let glyph = Rect::from_center_size(
+                            area.left_center() + Vec2::X * (pad + glyph_size / 2.),
+                            Vec2::splat(glyph_size),
+                        );
+                        crate::icons::paint(painter, glyph, symbol, theme.text);
+                        glyph.right() + pad
+                    } else if icon {
+                        let ratio = w.max(1) as f32 / h.max(1) as f32;
+                        let side = Density::Touch.icon();
+                        let glyph = vec2(
+                            side * ratio.clamp(0.4, 1.),
+                            side * ratio.recip().clamp(0.4, 1.),
+                        );
+                        let paper = Rect::from_center_size(
+                            area.left_center() + Vec2::X * (pad + side / 2.),
+                            glyph,
+                        );
+                        let corners = theme.corner(Radius::Xs);
+                        painter.rect_filled(paper, corners, theme.surface(2));
+                        painter.rect_stroke(
+                            paper,
+                            corners,
+                            egui::Stroke::new(theme.icon_stroke(side), key),
+                            StrokeKind::Inside,
+                        );
+                        area.left() + pad * 2. + side
+                    } else {
+                        area.left() + pad
+                    };
+                    let line_height = theme.line_height(name_role) + theme.space(Space::P2);
+                    let text = |top| {
+                        Rect::from_min_size(
+                            pos2(col, top),
+                            vec2((area.right() - col - inset).max(0.), line_height),
+                        )
+                    };
+                    line(
+                        ui,
+                        text(area.center().y - line_height),
+                        name,
+                        name_role,
+                        theme.text,
+                        theme,
+                    );
+                    line(ui, text(area.center().y), &detail, caption_role, key, theme);
+                }
                 focus_ring(ui, &response, radius, theme);
             }
             if response.clicked() {
@@ -655,7 +643,7 @@ impl Shell {
             }
             response.on_hover_text(format!("{name}\n{detail}"));
         }
-        top + rows as f32 * (height + 10.) - 10.
+        top + rows as f32 * (height + gap) - gap
     }
 }
 

@@ -89,9 +89,8 @@ impl Item {
             TextRole::BodyStrong
         };
         let size = if compact { 23. } else { 26. };
-        let ink = if draw {
-            theme.surface(0)
-        } else if selected
+        let ink = if selected
+            || draw
             || response.hovered()
             || (response.has_focus() && focus_visible(ui.ctx()))
         {
@@ -100,11 +99,13 @@ impl Item {
             theme.text_muted_on(theme.panel)
         };
         let mut font = theme.text_font(role);
-        if selected {
+        if selected || draw {
             font.family = weight_family(Weight::SemiBold);
         }
+        // Reserve the whole pen disc and a gap beside the label.
+        let glyph = if compact && draw { 34. } else { size };
         let room = if compact {
-            hit.width() - size - 20.
+            hit.width() - glyph - 20.
         } else {
             hit.width() - inset * 2.
         };
@@ -121,24 +122,35 @@ impl Item {
         let mid = if inline {
             center - Vec2::X * (label.size().x + 6.) / 2.
         } else if show {
-            center - Vec2::Y * 10.
+            center - Vec2::Y * if draw { 12. } else { 10. }
         } else {
             center
         };
         let icon = Rect::from_center_size(mid, Vec2::splat(size));
         let radius = theme.radius(Radius::Lg) * 2.;
         if draw {
-            let pad = if compact { inset } else { 5. };
-            let area = hit.shrink2(vec2(inset, pad));
             let fill = if pressed { theme.silver() } else { theme.text };
-            p.rect_filled(area, radius, fill);
+            // The pen is a permanent action in either orientation. Reserve
+            // the tab shape and the top marker for the current page.
+            let disc = if compact {
+                glyph * 0.5
+            } else {
+                (hit.width() * 0.5 - inset).clamp(0., 19.)
+            };
+            let face = Rect::from_center_size(mid, Vec2::splat(disc + disc));
+            p.rect_filled(face, disc, fill);
         } else {
+            if selected && !pressed {
+                let size = hit.shrink(inset).size();
+                let face = Rect::from_center_size(center, vec2(size.x.min(110.), size.y));
+                p.rect_filled(face, radius, theme.fill_selected());
+            }
             if pressed || (response.hovered() && !selected) {
                 p.rect_filled(
                     hit.shrink(inset),
                     radius,
                     if pressed {
-                        theme.fill_selected()
+                        theme.fill_pressed()
                     } else {
                         theme.fill_hover()
                     },
@@ -160,10 +172,11 @@ impl Item {
         } else {
             crate::icons::IconStyle::Line
         };
-        crate::icons::paint_styled(p, icon, self.icon, style, ink);
+        let icon_ink = if draw { theme.surface(0) } else { ink };
+        crate::icons::paint_styled(p, icon, self.icon, style, icon_ink);
         if show {
             let center = if inline {
-                pos2(icon.right() + 6. + label.size().x / 2., center.y)
+                pos2(mid.x + glyph * 0.5 + 6. + label.size().x * 0.5, center.y)
             } else {
                 pos2(center.x, center.y + 17.)
             };
@@ -397,6 +410,29 @@ mod tests {
                     assert!(ring_around(&output, hit), "{label} at {width}");
                     assert!(contrast(theme.focus(), theme.panel) >= 3.);
                     let inside = hit.shrink(FOCUS_RING_WIDTH + 1.);
+                    if to == Destination::Action(StartButton::Draw) {
+                        let face = rects(&output)
+                            .into_iter()
+                            .find_map(|(rect, fill, _)| {
+                                (fill == theme.text && rect.height() >= 32.).then_some(rect)
+                            })
+                            .expect("Draw has its own light or dark disc");
+                        assert!((face.width() - face.height()).abs() < 0.1);
+                        if height >= 62. {
+                            // Match the browser safe-area scan at the default scale.
+                            let y = hit.bottom() + 1. - 54. / 0.9;
+                            assert!(face.contains(pos2(hit.center().x, y)));
+                        } else {
+                            assert!(output.shapes.iter().any(|shape| {
+                                matches!(&shape.shape, egui::Shape::Text(text)
+                                    if text.galley.text() == label && text.pos.x > face.right())
+                            }));
+                        }
+                    } else {
+                        assert!(rects(&output).iter().any(|(r, fill, _)| {
+                            *fill == theme.fill_selected() && inside.contains_rect(*r)
+                        }));
+                    }
                     assert!(
                         rects(&output).iter().any(|(area, fill, _)| {
                             *fill == theme.text && inside.contains_rect(*area)

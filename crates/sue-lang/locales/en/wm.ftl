@@ -519,7 +519,6 @@ start-canvas-size = { $width } by { $height } px
 start-recents = Recent projects
 start-find-project = Search recent projects
 start-no-result = No matching projects
-start-drop-title = Drop a picture or project here
 start-first-hint = Your recent files will appear here.
 start-browse = Open file
 start-startup = Show Sue START at launch

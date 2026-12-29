@@ -5920,3 +5920,15 @@ sliders use the same lock test as the Simple controls.
 The Projects list was built before the current text input. Recompute
 it when the same event batch changes the filter and submits it. Keep
 the same reference time as the visible list and skip missing entries.
+
+### Layout and accessibility in Sue START
+
+Use the space below the header and current project row to size touch
+presets. The hit rectangle includes the icon and both measured labels.
+Keep compact rows in a short viewport. Page selection and keyboard
+focus have independent cues. Home has no example shelf.
+
+The MCP control list forwards selection, toggles and disclosure states
+from visible AccessKit nodes. Focus follows the same tree after clipping
+and modal filtering. Absent states remain absent. Never expose an input
+value as a side effect of reporting a state.
