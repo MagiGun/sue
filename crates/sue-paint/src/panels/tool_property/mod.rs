@@ -610,6 +610,8 @@ impl<'h> Rows<'h> {
                 || matches!(id, "watercolor-range" | "watercolor-blur")
             {
                 1
+            } else if matches!(id, "letter-spacing" | "line-spacing" | "fit-margin") {
+                2
             } else {
                 0
             };

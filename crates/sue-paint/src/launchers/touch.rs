@@ -98,6 +98,7 @@ fn caption(button: &Button) -> String {
         "launcher.text.larger" => tr!("touch-larger"),
         "launcher.text.vertical" => tr!("pref-vertical"),
         "launcher.text.center" => tr!("pivot-middle"),
+        "launcher.text.fit" => tr!("fit"),
         "launcher.light.flip" => tr!("flip"),
         "anim.light_table.reset" => tr!("reset"),
         _ => button.name.clone(),

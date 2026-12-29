@@ -953,7 +953,8 @@ impl SuePaint {
     }
 
     /// The Text launcher, under the current text layer's words: edit
-    /// them, make them smaller or larger, set them upright or centered.
+    /// them, make them smaller or larger, set them upright or centered,
+    /// fit them to their balloon.
     pub(crate) fn text_launcher(
         &mut self,
         ui: &mut Ui,
@@ -998,6 +999,7 @@ impl SuePaint {
             Button::own("text.vertical", Icon::TextVertical, tr!("vertical-text"))
                 .lit(lettering.vertical),
             Button::own("text.center", Icon::TextCenter, tr!("center-text")).lit(lettering.center),
+            Button::own("text.fit", Icon::ToolBalloon, tr!("fit-text-to-balloon")),
         ]
         .map(Slot::Button);
         let (Some(clicked), _) =
@@ -1014,6 +1016,10 @@ impl SuePaint {
             "launcher.text.smaller" => next.size = (next.size / 1.2).max(4.0),
             "launcher.text.larger" => next.size = (next.size * 1.2).min(2000.0),
             "launcher.text.vertical" => next.vertical = !next.vertical,
+            "launcher.text.fit" => {
+                self.fit_text(cx);
+                return;
+            }
             _ => next.center = !next.center,
         }
         self.put_text(cx, Some(layer), &next);
