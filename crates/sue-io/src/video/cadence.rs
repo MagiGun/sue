@@ -7,6 +7,8 @@
 
 use super::{MovieError, Rate, mp4_boxes, mp4_child, mp4_header, mp4_u32};
 
+mod audio;
+
 fn child_mut<'a>(body: &'a mut [u8], kind: &[u8; 4]) -> Option<&'a mut [u8]> {
     let mut matches = mp4_boxes(body)?.into_iter().filter(|b| &b.kind == kind);
     let found = matches.next()?;

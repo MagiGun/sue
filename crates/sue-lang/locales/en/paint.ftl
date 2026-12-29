@@ -6949,3 +6949,50 @@ world-live-edit-help = Edit the original text, vectors or folder layers on the f
 
 world-track-source = Choose the visible, unlocked animation folder itself. Each timeline needs one exposure row for it. Use direct RGBA8 raster cels with valid assignments and at least one drawing on the active timeline.
 world-track-mcp-attach = Member ID from list. Attach accepts a raster, model, vector, text layer, ordinary folder or raster animation folder. For existing exposures, pass the animation folder ID to keep its timeline row. Use list with frame to read held_cel. For an ordinary live folder, place, key_placement, facing and detach also accept a child ID and act on its root.
+
+board-movie-full-size = Full-size animatic
+board-overlap-error = Check the overlap on panel { $number }. The first panel starts with a cut. Leave at least one frame of each panel outside its transitions.
+board-sound-cut-error = Check the sound cuts on panel { $number }. Sound in must precede or match sound out. Each offset can be up to 100,000 frames early or late.
+board-movie-size = For a full-size animatic, keep the canvas and output frame within 33,554,432 pixels each and 32,767 pixels per side.
+board-movie-rate = AVI animatics need a storyboard rate from 1 to 240 fps.
+board-movie-avi-limit = This animatic would exceed the classic AVI limit of 4 GiB. Shorten the board or reduce the output frame size.
+board-movie-web-limit = This animatic exceeds the browser's 128 MiB movie limit. Shorten the board or export it from the desktop app.
+
+
+# Storyboard timing and animatic quality
+board-tab-panel = Panel
+board-tab-timing = Timing & sound
+board-minimum = Shortest duration with these cuts is { $count } frames.
+board-first-cut = The first panel starts with a cut. Select a later panel to add a dissolve or wipe.
+board-no-overlap = Lengthen this panel or its neighbor to make room for a transition.
+board-transition = Transition in
+board-cut = Cut
+board-dissolve = Dissolve
+board-wipe = Wipe
+board-overlap = Overlap (max { $count })
+board-card-overlap = { $duration } fr / { $mode } { $count }
+board-sound-in = Sound start
+board-sound-out = Sound end
+board-sound-hint = Sound offsets are in storyboard frames from the start and end of this panel. Negative values move the cut earlier. Positive values move it later.
+board-panel-muted = The sound cuts meet. This panel is silent.
+board-apply-failed = Sue could not apply the storyboard edit. Your draft is still open.
+board-no-sound = No source audio is available for this storyboard.
+board-move-overlap = A transition would leave a panel with no frame of its own. Shorten the overlap or lengthen that panel first.
+board-avi-full = Export Full-size AVI
+board-avi-hint = Export Animatic creates a preview up to 640 x 360. Full-size AVI uses the output frame or full canvas.
+
+
+# Exposure sheet. Navigation remains in one dialogue or camera column.
+sheet-table-import-count = { $count ->
+    [one] Import XDTS (1 table)
+   *[other] Import XDTS ({ $count } tables)
+}
+sheet-cue-previous = Previous cue in this column
+sheet-cue-next = Next cue in this column
+sheet-cue-source = Continues the cue from frame { $frame }
+sheet-cue-camera-hold = Camera values stored on frame { $frame }
+sheet-cue-finish-first = Apply or cancel these edits before navigating.
+sheet-cue-read-dialogue = D{ $column } / { $frame }   { $text }
+sheet-cue-read-camera = C{ $column } / { $frame }   { $text }
+
+board-tab-short-time = Timing

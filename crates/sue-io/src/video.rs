@@ -786,10 +786,6 @@ fn mp4_first_presentation(stbl: &[u8]) -> Option<i64> {
 /// the track at its first shown picture, as other MP4 writers do.
 fn mp4_track_with_edit(trak: &[u8]) -> Option<Vec<u8>> {
     let body = trak.get(mp4_header(trak)..)?;
-    let children = mp4_boxes(body)?;
-    if children.iter().any(|child| &child.kind == b"edts") {
-        return None;
-    }
     let tkhd = mp4_child(body, b"tkhd")?;
     let stbl = mp4_child(mp4_child(mp4_child(body, b"mdia")?, b"minf")?, b"stbl")?;
     let start = mp4_first_presentation(stbl)?;
@@ -802,6 +798,15 @@ fn mp4_track_with_edit(trak: &[u8]) -> Option<Vec<u8>> {
     } else {
         u64::from(mp4_u32(tkhd, 20)?)
     };
+    mp4_add_edit(body, duration, start)
+}
+
+// Duration is in movie ticks. Start is on this track's media clock.
+fn mp4_add_edit(body: &[u8], duration: u64, start: i64) -> Option<Vec<u8>> {
+    let children = mp4_boxes(body)?;
+    if children.iter().any(|child| &child.kind == b"edts") {
+        return None;
+    }
     let mut elst = Vec::with_capacity(28);
     if let (Ok(duration), Ok(start)) = (u32::try_from(duration), i32::try_from(start)) {
         elst.extend_from_slice(&[0, 0, 0, 0, 0, 0, 0, 1]);
@@ -871,6 +876,12 @@ fn mp4_index_with_edits(moov: &[u8]) -> Vec<u8> {
 /// a 32-bit offset table would overflow (a file of nearly 4 GB); the file
 /// as given is still a valid MP4 then.
 pub fn mp4_index_first(bytes: &[u8]) -> Result<Vec<u8>, MovieError> {
+    mp4_reindex(bytes, None)
+}
+
+// The encoder can finish an audio track before fast start. Relocate
+// chunks once, with the final sizes of both the audio and video edits.
+fn mp4_reindex(bytes: &[u8], edited: Option<Vec<u8>>) -> Result<Vec<u8>, MovieError> {
     let broken = || MovieError::Encoder("the MP4 boxes cannot be read".to_owned());
     let boxes = mp4_boxes(bytes).ok_or_else(broken)?;
     let moov = boxes
@@ -882,8 +893,8 @@ pub fn mp4_index_first(bytes: &[u8]) -> Result<Vec<u8>, MovieError> {
     };
     let index = &boxes[moov];
     let old_index = &bytes[index.start..index.start + index.len];
-    let mut index_bytes = mp4_index_with_edits(old_index);
-    if moov < first_data && index_bytes.len() == old_index.len() {
+    let mut index_bytes = edited.unwrap_or_else(|| mp4_index_with_edits(old_index));
+    if moov < first_data && index_bytes == old_index {
         return Ok(bytes.to_vec());
     }
     // The new order: what came before the data, the index, then the rest.

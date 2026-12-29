@@ -13,6 +13,12 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Set dissolves, wipes and separate sound cuts in Storyboard. Export a
+  full-size AVI or keep the smaller review movie. Windows MP4 exports
+  mark the soundtrack end at the submitted audio sample count.
+- Step between dialogue and camera cues. Read the source line from a
+  continuation without changing the timing of the drawings.
+
 - Attach editable text, vector art, layered folders and existing
   raster animation folders to a World Space camera. Edit the source
   in place or use the local MCP to update native lettering.

@@ -236,6 +236,34 @@ fn sue_paint_storyboard_navigates_panels_then_accepts_or_discards_one_draft() {
 }
 
 #[test]
+fn sue_paint_storyboard_number_keys_finish_only_the_field() {
+    let mut paint = PaintDriver::new("paint-board-number");
+    paint.new_timeline();
+    paint.command("anim.storyboard.add");
+    paint.settle(4);
+    let before = arena_bytes(&paint);
+    open_board(&mut paint);
+    paint.click_text("Timing & sound");
+    paint.settle(3);
+    for (value, finish) in [("23", egui::Key::Enter), ("31", egui::Key::Escape)] {
+        let field = right_of(&paint, "Duration (frames)").center();
+        click_at(&mut paint, field);
+        paint.step(vec![key(egui::Key::A, egui::Modifiers::COMMAND)]);
+        paint.step(vec![egui::Event::Text(value.to_owned())]);
+        paint.settle(2);
+        press(&mut paint, finish);
+        assert!(paint.rect_of("Storyboard").is_some(), "{finish:?}");
+        assert!(arena_bytes(&paint) == before);
+    }
+    paint.click_text("OK");
+    paint.settle(3);
+    assert_eq!(read_board(&paint).panels[0].duration, 23);
+    paint.command("edit.undo");
+    paint.settle(3);
+    assert!(arena_bytes(&paint) == before);
+}
+
+#[test]
 fn sue_paint_storyboard_exports_pdf_and_holds_in_a_silent_movie() {
     let mut paint = PaintDriver::new("paint-board-output");
     paint.new_timeline();

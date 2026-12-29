@@ -2966,3 +2966,34 @@ keyboard, open command search with Ctrl+Enter.
 Agents can create and revise native lettering with `sue_text`. Inspect
 or preview the words and their bounds, then apply the revision to the
 same layer. You can continue adjusting the lettering with the Text tool.
+
+### Cutting pictures and sound in Storyboard
+
+Select the incoming panel and open **Timing & sound**. On smaller
+screens, use the arrows below the tabs and choose **Timing**. Choose **Cut**,
+**Dissolve** or **Wipe**. Overlap counts toward both panels. Two
+12-frame shots with a three-frame dissolve play for 21 frames. Leave
+each panel at least one frame to itself.
+
+Enter a negative **Sound start** to hear a voice before the new image.
+A positive **Sound end** lets a sound continue under the next shot.
+Use the source recording's available lead and tail. Concurrent sounds
+mix together, so check the level of the overlap.
+
+On a small screen, open **Export** first. Use **Export Animatic**
+for a review AVI up to 640 x 360. Choose
+**Export Full-size AVI** for the output frame or full canvas. Check
+the sound switch before exporting. The Windows MP4 writer now marks the
+intended end of the soundtrack when the encoder pads its last block.
+
+### Read and browse exposure sheet cues
+
+Select a dialogue or camera cell. The arrows beside Frame move to the previous and next instruction in that column. They skip blank frames and continuations. On a held frame, Previous goes to the original instruction. The ends of the column stop navigation.
+
+A held dialogue row shows the original frame, speaker and full wrapped text. To revise the line for the entire hold, use Previous to edit the original. To start a different line here, turn off Continue previous cue. A camera continuation shows its source instruction above the values stored on this particular frame. Camera values keep the strings you enter, including empty positions. Cues are sheet notes and do not play audio or move the camera.
+
+Apply or cancel a draft before navigating, adding a column or changing the continuation. Clear removes the stored cue when no edits are pending. On compact screens, the plus beside Column adds a column.
+
+On a tall phone, a flat preview above the footer shows the column, frame and part of a cue. D means dialogue and C means camera. When the current frame is blank, the preview offers an upcoming cue, or the last previous one if there are no more. Use its arrows to browse and tap the text to read the complete instruction. This leaves the drawing selection and any unfinished cel name intact. Cues in the footer opens the selected drawing frame in the remembered column. Short windows keep the preview space for the grid. Their editor has the same navigation arrows.
+
+When an XDTS file contains several tables, the Import XDTS title shows their count. Choose one table by its number, name and duration. The other tables stay in the source file.

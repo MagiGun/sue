@@ -70,6 +70,7 @@ tool errors without a separate library.
 | `sue_sheet` | Inspect, preview and edit dialogue and camera columns on the active exposure sheet. |
 | `sue_light` | Inspect and key light and fog on standalone 3D models and World members. |
 | `sue_playback` | Inspect playback markers and set frame preparation, preview size, timing and the 2D camera view. |
+| `sue_storyboard` | Inspect a panel, preview timing, or apply one storyboard edit. |
 | `sue_timing` | Inspect actor timing and set independent drawing and movement rates for a range. |
 | `sue_motion` | Inspect, preview, add and clear 2D layer and folder keys. |
 | `sue_vector` | Create or inspect the editable strokes in a cel. |
@@ -83,7 +84,7 @@ tool errors without a separate library.
 | `sue_timeline_effects` | Sample, preview and key an ordered set of layer effects. |
 | `sue_world` | Inspect cameras, planes, models and exposures. Add models and planes, set orientation, animate cels or write keys. |
 | `sue_preview` | Get a PNG of a frame, raster layer or offscreen window, or save a new PNG. |
-| `sue_file` | List files, open a private copy, drop a file, import frames, exchange exposure sheets, answer a picker, save a new .sue checkpoint or export .clip, .psd or .psb. |
+| `sue_file` | List files, open a private copy, drop a file, import frames, exchange exposure sheets, export animatics, answer a picker, save a new .sue checkpoint or export .clip, .psd or .psb. |
 | `sue_batch` | Run up to 64 ordered calls. Each edit keeps its native undo boundaries. |
 
 Search accepts multiple words in any order. Exact control labels and
@@ -1606,3 +1607,41 @@ false for a silent file. The reply gives `sound` for the actual output and
 Both frame and movie exports allow up to 4,096 source frames and 4,096
 output frames per call. Canvas and output sizes each have a limit of
 33,554,432 pixels. Individual encoders can have lower limits.
+
+## Time a storyboard and export an animatic
+
+Use `sue_storyboard` with `{"action":"inspect"}` on an open Paint canvas with a timeline. The reply includes the active source, its length, the board's exact rate, the total panel count and the effective frame count. For an existing board, include `"panel":1` to inspect the second panel. Panel indices and source frames are zero-based. Both endpoints are inclusive. Set `last` below `first` to play the source backwards, or omit `last` on append to hold one frame.
+
+For example, on a new empty board with a timeline of at least 24 frames, first preview a panel from the active timeline.
+
+```json
+{"action":"preview","append":true,"first":0,"last":11,"duration":12,"title":"Arrival"}
+```
+
+Check `would_change`, `frames` and the returned `panel`. Repeat the same request with `"action":"apply"` and supply the returned revision as `if_revision`. One apply creates at most one undo step. Repeat this preview and apply process for the incoming shot.
+
+```json
+{"action":"preview","append":true,"first":12,"last":23,"duration":12,"title":"Reaction","transition":"dissolve","overlap":3,"sound_in":-2}
+```
+
+The second shot starts at board frame 9 and the whole board plays for 21 frames. `transition` is `cut`, `dissolve` or `wipe`. A cut uses zero overlap. A dissolve or wipe needs at least one shared frame. Each shot needs one frame of its own after its incoming and outgoing overlaps. Inspect `panel.max_overlap` for the incoming limit. Adjust an existing panel by index.
+
+```json
+{"action":"preview","panel":1,"transition":"wipe","overlap":2,"sound_in":-3,"sound_out":-1}
+```
+
+Duration, overlap and both sound offsets use storyboard frames. Negative `sound_in` starts audio before the picture cut. Positive `sound_out` continues audio after the picture ends. The sound window may close to silence when `sound_in` equals `duration + sound_out`. Each offset can range from -100000 to 100000. The source timelines retain their own frame rates and keys.
+
+After applying the edits, request a new workspace file with `sue_file`.
+
+```json
+{"action":"export_animatic","name":"Reaction.avi"}
+```
+
+The defaults are full size and source sound when available. Full size uses the animation output frame or canvas. To produce a quiet review copy bounded by 640 x 360, give the file a new name.
+
+```json
+{"action":"export_animatic","name":"Reaction-review.avi","full":false,"sound":false}
+```
+
+The export covers the entire saved board at its own rate and camera setting. The reply includes `frames`, `panels`, `rate`, `full`, `camera`, `sound`, `file` and `bytes`. Here `sound` reports an actual audio stream. MCP allows 1 to 4096 board frames per export. The native AVI size, output dimensions and frame-rate limits also apply. Existing files stay untouched. Finish any open storyboard dialog before publishing.

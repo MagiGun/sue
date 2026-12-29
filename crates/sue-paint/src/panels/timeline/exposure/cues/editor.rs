@@ -1,28 +1,91 @@
 //! One frame or heading at a time. Keep the commit controls in view
 //! even on a phone with the software keyboard open.
 
-use super::{Action, Camera, Cues, Dialogue, Draft, Editor, HOLD, Panel};
+use super::{Action, Camera, Cues, Dialogue, Draft, Editor, HOLD, Panel, reading};
 use egui::{Rect, Sense, Ui, vec2};
 use sue_wm::{
     Theme,
+    icons::Icon,
     ui::{self as wm, Density, ScrollView, Space},
 };
 
+#[derive(Clone, Copy)]
+pub(super) enum Browse {
+    Cell(usize, u32),
+    Add,
+    Toggle,
+}
+
+fn room(ui: &Ui, theme: &Theme) -> f32 {
+    // The vertical scroller can reserve part of the right edge. Do not
+    // offer that space to a button, even while a scrollbar is fading.
+    let clip = ui.clip_rect().right() - ui.cursor().left();
+    (ui.available_width().min(clip) - theme.space(Space::P4)).max(1.)
+}
+
+fn row(ui: &mut Ui, theme: &Theme) -> Rect {
+    let size = vec2(room(ui, theme), Density::of(ui).control_height());
+    ui.allocate_exact_size(size, Sense::hover()).0
+}
+
 impl Editor {
+    fn typed(&self, data: &Cues) -> bool {
+        let Draft::Cell { values, .. } = &self.draft else {
+            return false;
+        };
+        let original = data
+            .cell(self.kind, self.track, self.frame)
+            .unwrap_or_default();
+        if original.first().is_some_and(|s| s == HOLD) {
+            values.first().is_none_or(|v| !v.is_empty()) || values.get(1..) != original.get(1..)
+        } else {
+            values.as_slice() != original
+        }
+    }
+
+    // Recheck after drawing the fields. A click and a text commit can
+    // arrive in the same pass. Keep the typed draft in that case.
+    pub(super) fn browse(&mut self, panel: &Panel, next: Browse, length: u32) -> bool {
+        let data = &panel.data;
+        if !matches!(self.draft, Draft::Cell { .. }) {
+            return false;
+        }
+        match next {
+            Browse::Toggle => {
+                if self.typed(data) {
+                    return false;
+                }
+                let Draft::Cell { hold, .. } = &mut self.draft else {
+                    return false;
+                };
+                if !*hold
+                    && (self.frame == 0
+                        || data.cell(self.kind, self.track, self.frame - 1).is_none())
+                {
+                    return false;
+                }
+                *hold = !*hold;
+            }
+            _ if self.dirty(data) => return false,
+            Browse::Cell(index, frame) if index < panel.count() && frame < length => {
+                *self = Self::cell(data, index, frame);
+            }
+            Browse::Add => *self = Self::add(self.kind, self.frame),
+            _ => return false,
+        }
+        true
+    }
+
     fn dirty(&self, data: &Cues) -> bool {
         match &self.draft {
             Draft::Add(name) => !name.trim().is_empty(),
             Draft::Rename(name) => name != &data.names(self.kind)[self.track],
-            Draft::Cell { values, hold } => {
-                let original = data
+            Draft::Cell { hold, .. } => {
+                let original_hold = data
                     .cell(self.kind, self.track, self.frame)
-                    .unwrap_or_default();
-                if *hold {
-                    original.first().is_none_or(|s| s != HOLD)
-                        || original.get(1..) != values.get(1..)
-                } else {
-                    values.as_slice() != original
-                }
+                    .and_then(|values| values.first())
+                    .is_some_and(|s| s == HOLD);
+                original_hold != *hold || self.typed(data)
             }
         }
     }
@@ -48,7 +111,9 @@ impl Editor {
             .auto_shrink(false, false)
             .show(ui, theme, |ui| {
                 if cell {
-                    self.cell_form(ui, theme, panel, length);
+                    wm::input::dropdown_wheel_on_focus(ui, |ui| {
+                        self.cell_form(ui, theme, panel, length, height);
+                    });
                 } else {
                     self.heading_form(ui, theme, panel);
                     if matches!(self.draft, Draft::Rename(_)) {
@@ -172,64 +237,68 @@ impl Editor {
         });
     }
 
-    fn cell_form(&mut self, ui: &mut Ui, theme: &Theme, panel: &Panel, length: u32) {
+    fn target(&self, ui: &mut Ui, theme: &Theme, panel: &Panel, length: u32) -> Option<Browse> {
         let data = &panel.data;
-        let dirty = self.dirty(data);
         let mut index = self.index(data);
         let mut frame = f64::from(self.frame + 1);
-        let mut add = false;
-        let add_title = tr!("sheet-cue-add-column");
-        let hold_title = tr!("sheet-cue-continue");
-        let measure = |label: &str| {
-            ui.painter()
-                .layout_no_wrap(
-                    label.to_owned(),
-                    theme.text_font(wm::TextRole::Body),
-                    theme.text,
-                )
-                .size()
-                .x
-        };
-        let side = Density::of(ui).control_height();
-        let add_width = measure(&add_title) + theme.space(Space::P16) * 2.;
-        let inline = ui.available_width()
-            > add_width.max(measure(&hold_title) + side) + side * 5. + theme.space(Space::P16);
-        let mut change_hold = false;
+        let dirty = self.dirty(data);
         let previous = self.frame > 0 && data.cell(self.kind, self.track, self.frame - 1).is_some();
         let continuing = matches!(self.draft, Draft::Cell { hold: true, .. });
-        let toggle = |ui: &mut Ui| {
-            wm::checkbox("sheet-cue-continue", &hold_title, continuing)
-                .enabled(previous || continuing)
-                .show(ui, theme)
-                .clicked()
-        };
-        let add_column = |ui: &mut Ui| {
-            wm::button("sheet-cue-new", &add_title)
-                .enabled(!dirty)
-                .show(ui, theme)
-                .clicked()
-        };
+        let density = Density::of(ui);
+        let side = density.control_height();
+        let gap = theme.space(Space::P4);
+        let hold_title = tr!("sheet-cue-continue");
+        let can_change = (previous || continuing) && !self.typed(data);
+        let toggle =
+            || wm::checkbox("sheet-cue-continue", &hold_title, continuing).enabled(can_change);
+        let mut held_inline = false;
+        let mut change_hold = false;
+        let mut next = None;
+        let mut add = false;
         wm::form_grid(ui, "sheet-cue-target", theme, |grid| {
             let label = tr!("sheet-cue-column");
             grid.row(&label, |ui| {
-                let mut width = ui.available_width();
-                if inline {
-                    width -= add_width + ui.spacing().item_spacing.x;
-                }
+                let rect = row(ui, theme);
+                let title = tr!("sheet-cue-add-column");
+                let button = wm::button("sheet-cue-new", &title).enabled(!dirty);
+                let natural = button.size(ui.painter(), theme, density).x;
+                let full = rect.width() >= natural + gap + side * 3.5;
+                let width = if full { natural } else { side };
+                let button_rect =
+                    Rect::from_min_max(egui::pos2(rect.right() - width, rect.top()), rect.max);
+                let dropdown = Rect::from_min_max(
+                    rect.min,
+                    egui::pos2(button_rect.left() - gap, rect.bottom()),
+                );
                 wm::dropdown("sheet-cue-track", &mut index, panel.titles.as_ref())
                     .label(&label)
-                    .width(width)
                     .enabled(!dirty)
-                    .show(ui, theme);
-                if inline {
-                    add = add_column(ui);
-                }
+                    .show_at(ui, dropdown, theme);
+                add = if full {
+                    button.show_at(ui, button_rect, theme).clicked()
+                } else {
+                    let response = wm::icon_button("sheet-cue-new", Icon::Plus, &title)
+                        .enabled(!dirty)
+                        .show_at(ui, button_rect, theme);
+                    wm::tooltip(response, &wm::Tip::new(&title), theme).clicked()
+                };
             });
-            if !inline {
-                add = grid.wide(add_column);
-            }
             let label = tr!("frame");
             grid.row(&label, |ui| {
+                let rect = row(ui, theme);
+                let field = (rect.width() - 2. * (side + gap)).clamp(1., 94.);
+                let first = Rect::from_min_size(rect.min, vec2(side, side));
+                let entry =
+                    Rect::from_min_size(rect.min + egui::Vec2::X * (side + gap), vec2(field, side));
+                let last = first.translate(egui::Vec2::X * (side + 2. * gap + field));
+                next = reading::arrows(
+                    ui,
+                    theme,
+                    "sheet-cue-step",
+                    [first, last],
+                    panel.neighbors(self.index(data), self.frame),
+                    !dirty,
+                );
                 wm::number_field("sheet-cue-frame", &mut frame)
                     .range(1.0..=f64::from(length))
                     .step(1.)
@@ -237,35 +306,81 @@ impl Editor {
                     .decimals(0)
                     .label(&label)
                     .enabled(!dirty)
-                    .show(ui, theme);
-                if inline {
-                    change_hold = toggle(ui);
+                    .show_at(ui, entry, theme);
+                let available = rect.right() - last.right() - 2. * gap;
+                let size = toggle().size(ui.painter(), theme, density);
+                held_inline = available >= size.x;
+                if held_inline {
+                    let hold_rect = Rect::from_min_size(
+                        rect.min + egui::Vec2::X * (rect.width() - available),
+                        size,
+                    );
+                    change_hold = toggle().show_at(ui, hold_rect, theme).clicked();
                 }
             });
         });
-        if !inline {
-            change_hold = toggle(ui);
+        if !held_inline {
+            change_hold = toggle().show(ui, theme).clicked();
         }
-        let frame = (frame.round() as u32)
-            .saturating_sub(1)
-            .min(length.saturating_sub(1));
+        let frame = next.unwrap_or_else(|| {
+            (frame.round() as u32)
+                .saturating_sub(1)
+                .min(length.saturating_sub(1))
+        });
         if add {
-            *self = Self::add(self.kind, frame);
-            return;
+            Some(Browse::Add)
+        } else if index != self.index(data) || frame != self.frame {
+            Some(Browse::Cell(index, frame))
+        } else if change_hold {
+            Some(Browse::Toggle)
+        } else {
+            None
         }
-        if index != self.index(data) || frame != self.frame {
-            *self = Self::cell(data, index, frame);
+    }
+
+    fn cell_form(&mut self, ui: &mut Ui, theme: &Theme, panel: &Panel, length: u32, height: f32) {
+        let next = self.target(ui, theme, panel, length);
+        self.fields(ui, theme, panel, height);
+        if let Some(next) = next
+            && self.browse(panel, next, length)
+        {
+            ui.ctx().request_repaint();
         }
+    }
+
+    fn fields(&mut self, ui: &mut Ui, theme: &Theme, panel: &Panel, height: f32) {
+        let index = self.index(&panel.data);
+        let frame = self.frame;
         let Draft::Cell { values, hold } = &mut self.draft else {
             return;
         };
-        if change_hold {
-            *hold = !*hold;
+        if *hold {
+            if let Some(start) = frame
+                .checked_sub(1)
+                .and_then(|row| panel.origin(index, row))
+                && let Some(text) = panel.preview(index, start)
+            {
+                ui.add(
+                    egui::Label::new(
+                        egui::RichText::new(tr!("sheet-cue-source", frame = start + 1))
+                            .font(theme.text_font(wm::TextRole::Caption))
+                            .color(theme.text_muted()),
+                    )
+                    .wrap(),
+                );
+                ui.add(egui::Label::new(text).wrap());
+            }
+            if self.kind == Dialogue {
+                ui.add(egui::Label::new(tr!("sheet-cue-continued")).wrap());
+                return;
+            }
+            ui.add(egui::Label::new(tr!("sheet-cue-camera-hold", frame = frame + 1)).wrap());
         }
-        if *hold && self.kind == Dialogue {
-            ui.label(tr!("sheet-cue-continued"));
-            return;
-        }
+        let one = Density::of(ui).control_height();
+        let room_for_text = height - 4. * (one + theme.form_row_gap());
+        let lines = (room_for_text / theme.line_height(wm::TextRole::Body))
+            .floor()
+            .clamp(3., 12.) as usize;
         let labels = match self.kind {
             Dialogue => vec![tr!("sheet-cue-speaker"), tr!("text")],
             Camera => vec![
@@ -282,13 +397,15 @@ impl Editor {
             for (i, label) in labels.iter().enumerate().skip(usize::from(*hold)) {
                 grid.row(label, |ui| {
                     let lines = if self.kind == Dialogue && i == 1 {
-                        3
+                        lines
                     } else {
                         1
                     };
                     let mut empty = String::new();
                     let field = values.get_mut(i).unwrap_or(&mut empty);
+                    let width = room(ui, theme);
                     let changed = wm::text_field(("sheet-cue-field", index, frame, i), field)
+                        .width(width)
                         .lines(lines)
                         .label(label)
                         .show(ui, theme)

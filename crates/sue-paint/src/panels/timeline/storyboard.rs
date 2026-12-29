@@ -5,6 +5,7 @@ mod export;
 mod sound;
 #[cfg(test)]
 mod tests;
+mod timing;
 mod view;
 
 use crate::anim;
@@ -28,6 +29,7 @@ enum Finish {
     Jump,
     Sheet,
     Movie,
+    FullMovie,
 }
 
 #[derive(Clone, Debug)]
@@ -39,6 +41,7 @@ pub(crate) struct Form {
     playing: Option<(f64, u32)>,
     sound: bool,
     has_sound: bool,
+    timing: bool,
     preview: sound::Preview,
     cache: view::Cache,
     finish: Finish,
@@ -66,9 +69,12 @@ impl Form {
             self.error = Some(tr!("board-full"));
             return;
         }
-        let Some(panel) = self.board.panels.get(self.selected).cloned() else {
+        let Some(mut panel) = self.board.panels.get(self.selected).cloned() else {
             return;
         };
+        // Duplicate the shot without duplicating the preceding edit.
+        panel.overlap = 0;
+        panel.transition = Default::default();
         self.board.panels.insert(self.selected + 1, panel);
         self.select(self.selected + 1);
     }
@@ -76,10 +82,52 @@ impl Form {
     fn move_by(&mut self, delta: isize) {
         let i = self.selected;
         let j = i.saturating_add_signed(delta);
-        if j < self.board.panels.len() {
-            self.board.panels.swap(i, j);
-            self.select(j);
+        if i == j || j >= self.board.panels.len() {
+            return;
         }
+        // A transition belongs to the cut. Sound offsets travel with the
+        // shot. If a new neighbor is too short, restore the entire draft.
+        self.swap_shots(i, j);
+        let end = (i.max(j) + 2).min(self.board.panels.len());
+        for index in i.min(j)..end {
+            if self.board.panels[index].overlap > self.board.max_overlap(index) {
+                self.swap_shots(i, j);
+                self.playing = None;
+                self.error = Some(tr!("board-move-overlap"));
+                return;
+            }
+        }
+        self.select(j);
+    }
+
+    fn swap_shots(&mut self, i: usize, j: usize) {
+        let panels = &mut self.board.panels;
+        let first = (panels[i].transition, panels[i].overlap);
+        let second = (panels[j].transition, panels[j].overlap);
+        panels.swap(i, j);
+        (panels[i].transition, panels[i].overlap) = first;
+        (panels[j].transition, panels[j].overlap) = second;
+    }
+
+    fn remove_selected(&mut self) {
+        let i = self.selected;
+        let panels = &mut self.board.panels;
+        if i > 0
+            && let Some(next) = panels.get(i + 1)
+            && panels[i - 1].duration <= panels[i - 1].overlap + next.overlap
+        {
+            self.playing = None;
+            self.error = Some(tr!("board-move-overlap"));
+            return;
+        }
+        panels.remove(i);
+        if i == 0
+            && let Some(first) = panels.first_mut()
+        {
+            first.overlap = 0;
+            first.transition = Default::default();
+        }
+        self.select(i);
     }
 
     fn time(&self) -> u32 {
@@ -193,6 +241,7 @@ impl SuePaint {
                     playing: None,
                     sound: !self.anim_ui.board.silent,
                     has_sound,
+                    timing: false,
                     preview: Default::default(),
                     cache: Default::default(),
                     finish: Finish::Keep,
@@ -232,6 +281,10 @@ impl SuePaint {
         if let Some(edit) = edit
             && !Self::apply(cx, edit)
         {
+            form.finish = Finish::Keep;
+            form.playing = None;
+            form.error = Some(tr!("board-apply-failed"));
+            self.dialog = Some(Dialog::Anim(Box::new(AnimDialog::Board(form))));
             return;
         }
         self.anim_ui.board.visited =
@@ -240,9 +293,12 @@ impl SuePaint {
         match form.finish {
             Finish::Keep => {}
             Finish::Jump => self.jump_to_panel(&cx.world.arena, &form.board, form.selected),
-            Finish::Sheet | Finish::Movie => {
-                self.pick_board_export(cx, form.board.picture(), form.finish == Finish::Movie)
-            }
+            Finish::Sheet | Finish::Movie | Finish::FullMovie => self.pick_board_export(
+                cx,
+                form.board.picture(),
+                form.finish != Finish::Sheet,
+                form.finish == Finish::FullMovie,
+            ),
         }
     }
 }

@@ -3,11 +3,11 @@
 //! Reordering or retiming a panel never rewrites source keys or exposures.
 
 use super::{Edit, length, setup, timeline};
-use crate::composite;
 use std::collections::{BTreeMap, BTreeSet};
 use sue_core::txn::SetProperty;
 use sue_core::{Arena, EntityId, Rate, Value};
 
+mod render;
 mod score;
 pub use score::Score;
 
@@ -19,6 +19,16 @@ const BOARD: &str = "anim.storyboard";
 pub const MAX_PANELS: usize = 512;
 /// Maximum length of one panel, in the storyboard's frames.
 pub const MAX_FRAMES: u32 = 100_000;
+
+/// How the incoming panel replaces the previous picture during an overlap.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Transition {
+    /// Blend the two pictures in proportion to elapsed time.
+    #[default]
+    Dissolve,
+    /// Reveal the incoming shot from left to right.
+    Wipe,
+}
 
 /// One named timeline the current picture owns.
 #[derive(Clone, Debug)]
@@ -49,6 +59,14 @@ pub struct Panel {
     pub last: u32,
     /// How many frames this panel takes on the board.
     pub duration: u32,
+    /// Frames shared with the end of the preceding picture. Zero is a cut.
+    pub overlap: u32,
+    /// Picture transition over the shared interval.
+    pub transition: Transition,
+    /// Board frames from picture in to sound in. Negative leads the picture.
+    pub sound_in: i32,
+    /// Board frames from picture out to sound out. Positive trails the picture.
+    pub sound_out: i32,
 }
 
 impl Panel {
@@ -70,19 +88,35 @@ impl Panel {
         }
     }
 
-    fn value(&self) -> Value {
-        Value::Map(BTreeMap::from([
+    fn value(&self, version: u32) -> Value {
+        let mut data = BTreeMap::from([
             ("timeline".to_owned(), Value::Text(self.source.to_string())),
             ("title".to_owned(), Value::Text(self.title.clone())),
             ("notes".to_owned(), Value::Text(self.notes.clone())),
             ("first".to_owned(), Value::Int(i64::from(self.first))),
             ("last".to_owned(), Value::Int(i64::from(self.last))),
             ("duration".to_owned(), Value::Int(i64::from(self.duration))),
-        ]))
+        ]);
+        if version == 2 {
+            let transition = match self.transition {
+                Transition::Dissolve => "dissolve",
+                Transition::Wipe => "wipe",
+            };
+            data.insert("overlap".into(), Value::Int(i64::from(self.overlap)));
+            data.insert("transition".into(), Value::Text(transition.into()));
+            data.insert("sound_in".into(), Value::Int(i64::from(self.sound_in)));
+            data.insert("sound_out".into(), Value::Int(i64::from(self.sound_out)));
+        }
+        Value::Map(data)
     }
 
-    fn load(value: &Value) -> Option<Self> {
+    fn load(value: &Value, version: u32) -> Option<Self> {
         let Value::Map(data) = value else { return None };
+        // All fields below are required. Extra fields may describe edits
+        // from a newer writer that we cannot safely round-trip.
+        if data.len() != if version == 1 { 6 } else { 10 } {
+            return None;
+        }
         let number = |name: &str| integer(data.get(name)?);
         let text = |name: &str| data.get(name)?.as_str();
         let title = text("title")?;
@@ -98,11 +132,36 @@ impl Panel {
         {
             return None;
         }
+        let (overlap, transition, sound_in, sound_out) = if version == 2 {
+            let offset = |key: &str| {
+                let Value::Int(value) = data.get(key)? else {
+                    return None;
+                };
+                i32::try_from(*value).ok()
+            };
+            let transition = match text("transition")? {
+                "dissolve" => Transition::Dissolve,
+                "wipe" => Transition::Wipe,
+                _ => return None,
+            };
+            (
+                number("overlap")?,
+                transition,
+                offset("sound_in")?,
+                offset("sound_out")?,
+            )
+        } else {
+            (0, Transition::Dissolve, 0, 0)
+        };
         Some(Self {
             source: text("timeline")?.parse().ok()?,
             first,
             last,
             duration,
+            overlap,
+            transition,
+            sound_in,
+            sound_out,
             title: title.to_owned(),
             notes: notes.to_owned(),
         })
@@ -117,25 +176,16 @@ pub struct Frame {
     holder: EntityId,
     frame: u32,
     camera: bool,
+    blend: Option<Blend>,
 }
 
-impl Frame {
-    /// Sample one frame through its timeline's exposure sheet, camera,
-    /// keyed layers and output crop without changing the active timeline.
-    #[must_use]
-    pub fn render(self, arena: &Arena, max: [u32; 2]) -> Option<(Vec<u8>, [u32; 2])> {
-        let sequence = timeline(arena, self.holder)?;
-        let view = setup::frame_on(
-            arena,
-            self.picture,
-            sequence,
-            self.frame,
-            None,
-            Some(self.camera),
-        );
-        let output = setup::OutputFrame::of(arena, self.picture).map(|frame| frame.rect());
-        composite::preview_frame(arena, self.picture, max, &view, output)
-    }
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+struct Blend {
+    holder: EntityId,
+    frame: u32,
+    transition: Transition,
+    step: u32,
+    denominator: u32,
 }
 
 /// An editable draft. Source identity tags are written with the first
@@ -215,7 +265,8 @@ impl Board {
                     .filter(|&n| n > 0)
                     .ok_or_else(invalid)
             };
-            if number("version")? != 1 {
+            let version = number("version")?;
+            if data.len() != 5 || !matches!(version, 1 | 2) {
                 return Err(invalid());
             }
             board.rate = Rate::new(number("rate")?, number("denominator")?);
@@ -231,9 +282,10 @@ impl Board {
             }
             board.panels = panels
                 .iter()
-                .map(Panel::load)
+                .map(|panel| Panel::load(panel, version))
                 .collect::<Option<_>>()
                 .ok_or_else(invalid)?;
+            board.validate_timing()?;
         }
         if !(0.01..=1000.0).contains(&board.rate.as_f64()) {
             return Err(invalid());
@@ -242,8 +294,18 @@ impl Board {
     }
 
     fn value(&self) -> Value {
+        let version = if self.panels.iter().any(|p| {
+            p.overlap != 0
+                || p.transition != Transition::Dissolve
+                || p.sound_in != 0
+                || p.sound_out != 0
+        }) {
+            2
+        } else {
+            1
+        };
         Value::Map(BTreeMap::from([
-            ("version".to_owned(), Value::Int(1)),
+            ("version".to_owned(), Value::Int(i64::from(version))),
             (
                 "rate".to_owned(),
                 Value::Int(i64::from(self.rate.numerator())),
@@ -255,7 +317,7 @@ impl Board {
             ("camera".to_owned(), Value::Bool(self.camera)),
             (
                 "panels".to_owned(),
-                Value::List(self.panels.iter().map(Panel::value).collect()),
+                Value::List(self.panels.iter().map(|p| p.value(version)).collect()),
             ),
         ]))
     }
@@ -337,6 +399,10 @@ impl Board {
             first,
             last,
             duration,
+            overlap: 0,
+            transition: Transition::Dissolve,
+            sound_in: 0,
+            sound_out: 0,
         });
         Ok(index)
     }
@@ -369,31 +435,48 @@ impl Board {
         Ok(first)
     }
 
-    /// Total playback frames.
+    /// Largest incoming overlap that leaves at least one unshared frame
+    /// on each side of the transition and cannot produce a three-way blend.
+    #[must_use]
+    pub fn max_overlap(&self, index: usize) -> u32 {
+        if index == 0 || index >= self.panels.len() {
+            return 0;
+        }
+        let previous = &self.panels[index - 1];
+        self.span(index)
+            .min(previous.duration.saturating_sub(previous.overlap))
+            .saturating_sub(1)
+    }
+
+    /// Number of board frames owned by this panel. The following panel
+    /// owns their shared frames, including its incoming transition.
+    fn span(&self, index: usize) -> u32 {
+        self.panels[index]
+            .duration
+            .saturating_sub(self.panels.get(index + 1).map_or(0, |p| p.overlap))
+    }
+
+    /// Total playback frames, counting each overlap only once.
     #[must_use]
     pub fn frames(&self) -> u32 {
-        self.panels
-            .iter()
-            .fold(0u32, |total, panel| total.saturating_add(panel.duration))
+        self.start(self.panels.len())
     }
 
     /// Board frame where a panel starts.
     #[must_use]
     pub fn start(&self, index: usize) -> u32 {
-        self.panels
-            .iter()
-            .take(index)
-            .fold(0u32, |total, panel| total.saturating_add(panel.duration))
+        (0..index.min(self.panels.len())).fold(0u32, |total, i| total.saturating_add(self.span(i)))
     }
 
     /// Panel number and local frame at a board playback frame.
     #[must_use]
     pub fn at(&self, mut frame: u32) -> Option<(usize, u32)> {
-        for (i, panel) in self.panels.iter().enumerate() {
-            if frame < panel.duration {
+        for i in 0..self.panels.len() {
+            let span = self.span(i);
+            if frame < span {
                 return Some((i, frame));
             }
-            frame -= panel.duration;
+            frame -= span;
         }
         None
     }
@@ -402,16 +485,43 @@ impl Board {
     /// timeline or choosing a different frame after a timeline was trimmed.
     #[must_use]
     pub fn frame(&self, index: usize, local: u32) -> Option<Frame> {
+        if local >= self.panels.get(index)?.duration {
+            return None;
+        }
+        let span = self.span(index);
+        let (index, local) = if local >= span {
+            (index + 1, local - span)
+        } else {
+            (index, local)
+        };
         let source = &self.sources[self.source(index)?];
         let panel = &self.panels[index];
         if panel.first.max(panel.last) >= source.length || local >= panel.duration {
             return None;
         }
+        let blend = if local < panel.overlap {
+            let earlier = index.checked_sub(1)?;
+            let prev = &self.panels[earlier];
+            let source = &self.sources[self.source(earlier)?];
+            if prev.first.max(prev.last) >= source.length {
+                return None;
+            }
+            Some(Blend {
+                holder: source.holder,
+                frame: prev.frame(prev.duration.checked_sub(panel.overlap)? + local),
+                transition: panel.transition,
+                step: local + 1,
+                denominator: panel.overlap.checked_add(1)?,
+            })
+        } else {
+            None
+        };
         Some(Frame {
             picture: self.picture,
             holder: source.holder,
             frame: panel.frame(local),
             camera: self.camera,
+            blend,
         })
     }
 
@@ -429,11 +539,28 @@ impl Board {
             .or_else(|| (0..self.panels.len()).find(|&i| covers(i)))
     }
 
+    fn validate_timing(&self) -> Result<(), String> {
+        for (i, panel) in self.panels.iter().enumerate() {
+            if panel.overlap > self.max_overlap(i) {
+                return Err(tr!("board-overlap-error", number = i + 1));
+            }
+            if panel.sound_in.unsigned_abs() > MAX_FRAMES
+                || panel.sound_out.unsigned_abs() > MAX_FRAMES
+                || i64::from(panel.sound_in)
+                    > i64::from(panel.duration) + i64::from(panel.sound_out)
+            {
+                return Err(tr!("board-sound-cut-error", number = i + 1));
+            }
+        }
+        Ok(())
+    }
+
     /// Reject an unresolved card before playing, saving or exporting.
     pub fn validate(&self) -> Result<(), String> {
         if self.panels.len() > MAX_PANELS {
             return Err(tr!("board-full"));
         }
+        self.validate_timing()?;
         for (i, panel) in self.panels.iter().enumerate() {
             if self.frame(i, 0).is_none() || panel.duration > MAX_FRAMES {
                 return Err(tr!("board-relink", number = i + 1));

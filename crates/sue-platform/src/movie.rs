@@ -155,14 +155,14 @@ mod windows_mp4 {
             })
         }
 
-        /// Hands over the pushed sound that falls before `until` (in
-        /// ticks), in pieces.
-        fn flush_sound(&mut self, until: u64) -> Result<(), MovieError> {
+        /// Send complete sound frames through the current picture boundary.
+        fn flush_sound(&mut self) -> Result<(), MovieError> {
             let Some(sound) = self.settings.sound else {
                 return Ok(());
             };
             let (rate, channels) = (u64::from(sound.rate), usize::from(sound.channels));
-            let due = (u128::from(until) * u128::from(rate) / u128::from(TICKS_PER_SECOND)) as u64;
+            // Converting through whole 100 ns ticks can lose a sample.
+            let due = self.settings.sound_frames(self.frames());
             while self.sound_written < due && !self.sound.is_empty() {
                 let pending = (self.sound.len() / channels) as u64;
                 let take = (due - self.sound_written).min(pending).min(SOUND_PIECE);
@@ -213,7 +213,7 @@ mod windows_mp4 {
                 .write_video(&self.nv12, time as i64, (end - time) as i64)
                 .map_err(movie_error)?;
             self.frames += 1;
-            self.flush_sound(end)
+            self.flush_sound()
         }
 
         fn push_sound(&mut self, samples: &[f32]) -> Result<(), MovieError> {
@@ -224,7 +224,7 @@ mod windows_mp4 {
                 return Err(MovieError::BadSound);
             }
             self.sound.extend_from_slice(samples);
-            self.flush_sound(self.settings.frame_time(self.frames))
+            self.flush_sound()
         }
 
         fn frames(&self) -> usize {
@@ -236,15 +236,10 @@ mod windows_mp4 {
                 return Err(MovieError::NoFrames);
             }
             // The frames make the movie's length: sound past it is cut.
-            self.flush_sound(self.settings.frame_time(self.frames))?;
-            let mut bytes = self.writer.finish().map_err(movie_error)?;
-            let (n, d) = self.settings.rate;
-            if d != 1 {
-                sue_io::mp4_set_cadence(&mut bytes, sue_core::Rate::new(n, d), self.frames)?;
-            }
-            // Media Foundation puts the index last; a file whose index
-            // cannot be moved is still a valid MP4, so it is kept as is.
-            Ok(sue_io::mp4_index_first(&bytes).unwrap_or(bytes))
+            self.flush_sound()?;
+            let frames = self.frames();
+            let bytes = self.writer.finish().map_err(movie_error)?;
+            self.settings.finish_mp4(bytes, frames, self.sound_written)
         }
     }
 }
@@ -459,6 +454,37 @@ mod tests {
                     .sum::<f64>()
                     / luma as f64;
                 assert!(error < 4.0, "frame {index}: mean luma error {error:.2}");
+            }
+        }
+
+        #[test]
+        fn mp4_with_short_mono_sound_keeps_the_picture_clock() {
+            if !mp4_sound_available() {
+                return;
+            }
+            let mut settings = MovieSettings::new(64, 64, 60000);
+            settings.rate.1 = 1001;
+            settings.sound = Some(MovieSound {
+                rate: 44_100,
+                channels: 1,
+            });
+            for (count, samples) in [(1, 317), (61, 1357)] {
+                let mut sink = open(MovieFormat::Mp4H264, settings).unwrap();
+                let mut click = vec![0.; samples];
+                click[52..88].fill(0.5);
+                sink.push_sound(&click).unwrap();
+                let image = frame(64, 64, [200, 30, 30, 255]);
+                for _ in 0..count {
+                    sink.push_frame(&image).unwrap();
+                }
+                let data = sink.finish().unwrap();
+                let movie = read_mp4(&data, 0).unwrap();
+                assert_eq!(movie.frames, count);
+                assert_eq!(movie.sound, Some((44_100, 1)));
+                assert_eq!(movie.times.first(), Some(&0));
+                assert_eq!(movie.times.len(), count);
+                let last = settings.frame_time(count as u64 - 1);
+                assert!(movie.times[count - 1].abs_diff(last as i64) <= 3);
             }
         }
 

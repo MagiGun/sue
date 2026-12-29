@@ -68,7 +68,23 @@ impl Grid<'_> {
         let available = ui
             .available_height()
             .min(ui.clip_rect().bottom() - ui.cursor().top());
-        let height = (available - header - ui.spacing().item_spacing.y).max(row * 2.);
+        state.cues.follow(state.cursor.row);
+        // Give a compact, tall sheet one flat readout. Never steal room
+        // from the cel entry, footer or a short landscape viewport.
+        let preview_height =
+            header.max(theme.line_height(TextRole::Body) * 2. + theme.space(Space::P8));
+        let reading =
+            if width >= header * 5. && width < 580. && available >= header * 8. + preview_height {
+                state.cues.reading()
+            } else {
+                None
+            };
+        let reserve = if reading.is_some() {
+            preview_height + ui.spacing().item_spacing.y
+        } else {
+            0.
+        };
+        let height = (available - header - reserve - ui.spacing().item_spacing.y).max(row * 2.);
         let scroll = ScrollView::both(("cel_sheet", self.picture))
             .max_height(height)
             .min_scrolled_height(0.)
@@ -236,17 +252,23 @@ impl Grid<'_> {
                         .frame(text.is_some())
                         .min_size(rect.size())
                         .truncate();
-                        let tip = format!(
-                            "{} / {} / {}",
-                            state.cues.title(index),
-                            f + 1,
-                            text.as_deref().unwrap_or_default()
-                        );
+                        // A long held line can cover the entire visible sheet.
+                        // Resolve the source text only for a reader or a hover.
+                        let tip = || {
+                            state
+                                .cues
+                                .tip(index, f, text.as_deref().unwrap_or_default())
+                        };
                         let response = cell.place(rect, button);
                         response.widget_info(|| {
-                            egui::WidgetInfo::labeled(egui::Role::Button, true, &tip)
+                            egui::WidgetInfo::labeled(egui::Role::Button, true, tip())
                         });
-                        if response.on_hover_text(tip).clicked() {
+                        if response
+                            .on_hover_ui(|ui| {
+                                ui.add(egui::Label::new(tip()).wrap());
+                            })
+                            .clicked()
+                        {
                             state.cues.open(index, f, false);
                         }
                     }
@@ -548,6 +570,9 @@ impl Grid<'_> {
                 );
             }
         });
+        if let Some((index, frame)) = reading {
+            state.cues.strip(ui, theme, index, frame, preview_height);
+        }
         self.footer(ui, theme, state, &mut choice);
         choice
     }

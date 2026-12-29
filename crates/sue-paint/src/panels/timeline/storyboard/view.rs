@@ -1,5 +1,7 @@
 //! Only the visible strip and current animatic frame need textures.
 
+mod compact;
+
 use super::*;
 use crate::anim::storyboard::{Frame, MAX_FRAMES};
 use egui::{
@@ -16,6 +18,8 @@ pub(super) struct Cache {
     tiles: VecDeque<(Frame, TextureHandle)>,
     large: Option<(Frame, TextureHandle)>,
     made_tile: bool,
+    page: compact::Page,
+    editing: bool,
 }
 
 impl std::fmt::Debug for Cache {
@@ -108,11 +112,14 @@ fn button(ui: &mut Ui, theme: &Theme, id: &'static str, text: &str, enabled: boo
         .clicked()
 }
 
-fn caption(ui: &mut Ui, theme: &Theme, text: &str) {
-    ui.label(
-        RichText::new(text)
-            .font(theme.text_font(TextRole::Caption))
-            .color(theme.text_muted()),
+pub(super) fn caption(ui: &mut Ui, theme: &Theme, text: &str) {
+    ui.add(
+        egui::Label::new(
+            RichText::new(text)
+                .font(theme.text_font(TextRole::Caption))
+                .color(theme.text_muted()),
+        )
+        .wrap(),
     );
 }
 
@@ -131,66 +138,73 @@ fn number(ui: &mut Ui, theme: &Theme, id: &'static str, value: &mut u32, max: u3
 
 impl Form {
     fn toolbar(&mut self, ui: &mut Ui, theme: &Theme, arena: &Arena) {
+        ui.horizontal_wrapped(|ui| {
+            self.manage(ui, theme, arena);
+            self.switches(ui, theme);
+        });
+    }
+
+    fn manage(&mut self, ui: &mut Ui, theme: &Theme, arena: &Arena) {
         let count = self.board.panels.len();
         let room = count < MAX_PANELS;
-        ui.horizontal_wrapped(|ui| {
-            if button(ui, theme, "board-add", &tr!("board-add"), room) {
-                match append(&mut self.board, arena, self.range) {
-                    Ok(index) => self.select(index),
-                    Err(reason) => self.error = Some(reason),
-                }
+        if button(ui, theme, "board-add", &tr!("board-add"), room) {
+            match append(&mut self.board, arena, self.range) {
+                Ok(index) => self.select(index),
+                Err(reason) => self.error = Some(reason),
             }
-            if button(ui, theme, "board-labels", &tr!("board-labels"), room) {
-                match self.board.add_labels(arena) {
-                    Ok(index) => self.select(index),
-                    Err(reason) => self.error = Some(reason),
-                }
+        }
+        if button(ui, theme, "board-labels", &tr!("board-labels"), room) {
+            match self.board.add_labels(arena) {
+                Ok(index) => self.select(index),
+                Err(reason) => self.error = Some(reason),
             }
-            if button(
-                ui,
-                theme,
-                "board-copy",
-                &tr!("board-duplicate"),
-                count > 0 && room,
-            ) {
-                self.duplicate()
-            }
-            if button(
-                ui,
-                theme,
-                "board-earlier",
-                &tr!("board-earlier"),
-                self.selected > 0,
-            ) {
-                self.move_by(-1)
-            }
-            if button(
-                ui,
-                theme,
-                "board-later",
-                &tr!("board-later"),
-                self.selected + 1 < count,
-            ) {
-                self.move_by(1)
-            }
-            if button(ui, theme, "board-remove", &tr!("board-remove"), count > 0) {
-                self.board.panels.remove(self.selected);
-                self.select(self.selected);
-            }
-            if wm_ui::checkbox("board-camera", &tr!("board-camera"), self.board.camera)
+        }
+        if button(
+            ui,
+            theme,
+            "board-copy",
+            &tr!("board-duplicate"),
+            count > 0 && room,
+        ) {
+            self.duplicate()
+        }
+        if button(
+            ui,
+            theme,
+            "board-earlier",
+            &tr!("board-earlier"),
+            self.selected > 0,
+        ) {
+            self.move_by(-1)
+        }
+        if button(
+            ui,
+            theme,
+            "board-later",
+            &tr!("board-later"),
+            self.selected + 1 < count,
+        ) {
+            self.move_by(1)
+        }
+        if button(ui, theme, "board-remove", &tr!("board-remove"), count > 0) {
+            self.remove_selected();
+        }
+    }
+
+    fn switches(&mut self, ui: &mut Ui, theme: &Theme) {
+        if wm_ui::checkbox("board-camera", &tr!("board-camera"), self.board.camera)
+            .show(ui, theme)
+            .clicked()
+        {
+            self.board.camera = !self.board.camera;
+        }
+        if self.has_sound
+            && wm_ui::checkbox("board-sound", &tr!("board-sound"), self.sound)
                 .show(ui, theme)
                 .clicked()
-            {
-                self.board.camera = !self.board.camera;
-            }
-            if self.has_sound
-                && wm_ui::checkbox("board-sound", &tr!("board-sound"), self.sound)
-                    .show(ui, theme)
-                    .clicked()
-            {
-                self.sound = !self.sound;
-            }
-        });
+        {
+            self.sound = !self.sound;
+        }
     }
 
     fn strip(&mut self, ui: &mut Ui, theme: &Theme, arena: &Arena) {
@@ -252,14 +266,27 @@ impl Form {
             text.text(
                 pos2(card.left() + 6.0, card.bottom() - 18.0),
                 Align2::LEFT_TOP,
-                tr!(
-                    "board-card-time",
-                    count = panel.duration,
-                    seconds = format!(
-                        "{:.2}",
-                        f64::from(panel.duration) / self.board.rate().as_f64()
+                if panel.overlap > 0 {
+                    let mode = match panel.transition {
+                        crate::anim::storyboard::Transition::Dissolve => tr!("board-dissolve"),
+                        crate::anim::storyboard::Transition::Wipe => tr!("board-wipe"),
+                    };
+                    tr!(
+                        "board-card-overlap",
+                        mode = mode,
+                        count = panel.overlap,
+                        duration = panel.duration
                     )
-                ),
+                } else {
+                    tr!(
+                        "board-card-time",
+                        count = panel.duration,
+                        seconds = format!(
+                            "{:.2}",
+                            f64::from(panel.duration) / self.board.rate().as_f64()
+                        )
+                    )
+                },
                 theme.text_font(TextRole::Caption),
                 theme.text_muted(),
             );
@@ -277,6 +304,31 @@ impl Form {
     }
 
     fn details(&mut self, ui: &mut Ui, theme: &Theme) {
+        let tabs = [tr!("board-tab-panel"), tr!("board-tab-timing")];
+        if let Some(index) =
+            wm_ui::segmented("board-properties", &tabs, Some(usize::from(self.timing)))
+                .full_width()
+                .show(ui, theme)
+                .picked
+        {
+            self.timing = index == 1;
+        }
+        self.edit_fields(ui, theme);
+    }
+
+    fn edit_fields(&mut self, ui: &mut Ui, theme: &Theme) {
+        let i = self.selected;
+        if self.timing {
+            self.timing_ui(ui, theme);
+        } else {
+            self.panel_ui(ui, theme);
+        }
+        self.local = self
+            .local
+            .min(self.board.panels[i].duration.saturating_sub(1));
+    }
+
+    fn panel_ui(&mut self, ui: &mut Ui, theme: &Theme) {
         let i = self.selected;
         let source = self.board.source(i);
         let mut choices: Vec<_> = self
@@ -297,7 +349,9 @@ impl Form {
                         .show(ui, theme);
                 });
                 grid.row(&tr!("board-source"), |ui| {
-                    wm_ui::dropdown("board-source", &mut index, &choices).show(ui, theme);
+                    wm_ui::dropdown("board-source", &mut index, &choices)
+                        .width(ui.available_width())
+                        .show(ui, theme);
                 });
                 if Some(index) != source && index < self.board.sources().len() {
                     self.board.relink(i, index);
@@ -320,17 +374,14 @@ impl Form {
                     number(ui, theme, "board-last", &mut n, length);
                     panel.last = n - 1;
                 });
-                grid.row(&tr!("board-duration"), |ui| {
-                    number(ui, theme, "board-duration", &mut panel.duration, MAX_FRAMES)
-                });
+                self.duration_row(grid, theme);
                 grid.row(&tr!("board-notes"), |ui| {
-                    wm_ui::text_field("board-notes", &mut panel.notes)
+                    wm_ui::text_field("board-notes", &mut self.board.panels[i].notes)
                         .lines(2)
                         .show(ui, theme);
                 });
             });
         });
-        self.local = self.local.min(self.board.panels[i].duration - 1);
     }
 
     fn large(&mut self, ui: &mut Ui, theme: &Theme, arena: &Arena) {
@@ -361,8 +412,7 @@ impl Form {
         );
     }
 
-    fn transport(&mut self, ui: &mut Ui, theme: &Theme, now: f64) {
-        let count = self.board.panels.len();
+    fn transport_keys(&mut self, ui: &mut Ui, now: f64) {
         let key = |key| ui.input_mut(|input| input.consume_key(Modifiers::NONE, key));
         if !ui.ctx().text_edit_focused() {
             if key(Key::PageUp) {
@@ -375,6 +425,10 @@ impl Form {
                 self.toggle(now);
             }
         }
+    }
+    fn transport(&mut self, ui: &mut Ui, theme: &Theme, now: f64) {
+        let count = self.board.panels.len();
+        self.transport_keys(ui, now);
         ui.horizontal_wrapped(|ui| {
             if button(
                 ui,
@@ -394,31 +448,40 @@ impl Form {
             ) {
                 self.select(self.selected + 1)
             }
-            if button(ui, theme, "board-first-panel", &tr!("board-rewind"), true) {
-                self.select(0)
-            }
-            let play = if self.playing.is_some() {
-                tr!("board-pause")
-            } else {
-                tr!("board-play")
-            };
-            if button(ui, theme, "board-play", &play, true) {
-                self.toggle(now)
-            }
-            caption(
-                ui,
-                theme,
-                &tr!(
-                    "board-clock",
-                    count = self.board.frames(),
-                    rate = format!("{:.2}", self.board.rate().as_f64()),
-                    seconds = format!(
-                        "{:.2}",
-                        f64::from(self.board.frames()) / self.board.rate().as_f64()
-                    )
-                ),
-            );
+            self.play_controls(ui, theme, now);
+            self.clock(ui, theme);
         });
+        self.scrub(ui, theme);
+    }
+    fn play_controls(&mut self, ui: &mut Ui, theme: &Theme, now: f64) {
+        if button(ui, theme, "board-first-panel", &tr!("board-rewind"), true) {
+            self.select(0)
+        }
+        let play = if self.playing.is_some() {
+            tr!("board-pause")
+        } else {
+            tr!("board-play")
+        };
+        if button(ui, theme, "board-play", &play, true) {
+            self.toggle(now)
+        }
+    }
+    fn clock(&self, ui: &mut Ui, theme: &Theme) {
+        caption(
+            ui,
+            theme,
+            &tr!(
+                "board-clock",
+                count = self.board.frames(),
+                rate = format!("{:.2}", self.board.rate().as_f64()),
+                seconds = format!(
+                    "{:.2}",
+                    f64::from(self.board.frames()) / self.board.rate().as_f64()
+                )
+            ),
+        );
+    }
+    fn scrub(&mut self, ui: &mut Ui, theme: &Theme) {
         let mut time = f64::from(self.time() + 1);
         let frames = self.board.frames();
         if wm_ui::slider("board-scrub", &mut time, 1.0..=f64::from(frames.max(2)))
@@ -434,37 +497,49 @@ impl Form {
         }
     }
 
+    fn actions(&mut self, ui: &mut Ui, theme: &Theme) {
+        ui.horizontal_wrapped(|ui| {
+            if button(ui, theme, "board-go", &tr!("board-jump"), true) {
+                self.finish = Finish::Jump
+            }
+            if button(ui, theme, "board-sheet", &tr!("board-sheet"), true) {
+                self.finish = Finish::Sheet
+            }
+            if button(ui, theme, "board-avi", &tr!("board-movie"), true) {
+                self.finish = Finish::Movie
+            }
+            if button(ui, theme, "board-avi-full", &tr!("board-avi-full"), true) {
+                self.finish = Finish::FullMovie
+            }
+        });
+        caption(ui, theme, &tr!("board-avi-hint"));
+    }
+
     pub(crate) fn ui(&mut self, ui: &mut Ui, theme: &Theme, arena: &Arena) -> bool {
+        // A numeric field releases focus on Enter. Keep the same key
+        // from also accepting (or discarding) the entire storyboard.
+        // Escape can clear focus at the start of the pass, before
+        // a field gets to draw its final value.
+        let editing = self.cache.editing || ui.ctx().text_edit_focused();
         self.cache.made_tile = false;
         let now = ui.input(|input| input.time);
         self.tick(now);
-        self.toolbar(ui, theme, arena);
-        if self.board.panels.is_empty() {
-            caption(ui, theme, &tr!("board-empty"));
+        if compact::needed(ui, theme) {
+            self.compact(ui, theme, arena, now);
         } else {
-            self.transport(ui, theme, now);
-            self.strip(ui, theme, arena);
-            if ui.available_width() >= 610.0 {
+            self.toolbar(ui, theme, arena);
+            if self.board.panels.is_empty() {
+                caption(ui, theme, &tr!("board-empty"));
+            } else {
+                self.transport(ui, theme, now);
+                self.strip(ui, theme, arena);
+                self.actions(ui, theme);
                 ui.columns(2, |cols| {
                     self.large(&mut cols[0], theme, arena);
                     cols[1].add_enabled_ui(self.playing.is_none(), |ui| self.details(ui, theme));
                 });
-            } else {
-                self.large(ui, theme, arena);
-                ui.add_enabled_ui(self.playing.is_none(), |ui| self.details(ui, theme));
+                caption(ui, theme, &tr!("board-note"));
             }
-            ui.horizontal_wrapped(|ui| {
-                if button(ui, theme, "board-go", &tr!("board-jump"), true) {
-                    self.finish = Finish::Jump
-                }
-                if button(ui, theme, "board-sheet", &tr!("board-sheet"), true) {
-                    self.finish = Finish::Sheet
-                }
-                if button(ui, theme, "board-avi", &tr!("board-movie"), true) {
-                    self.finish = Finish::Movie
-                }
-            });
-            caption(ui, theme, &tr!("board-note"));
         }
         if let Some(reason) = &self.error {
             ui.label(RichText::new(reason).color(theme.warning()));
@@ -473,6 +548,13 @@ impl Form {
             ui.ctx().request_repaint_after(Duration::from_secs_f64(
                 1.0 / self.board.rate().as_f64().clamp(1.0, 60.0),
             ));
+        }
+        self.cache.editing = ui.ctx().text_edit_focused();
+        if editing {
+            ui.input_mut(|input| {
+                input.consume_key(Modifiers::NONE, Key::Enter);
+                input.consume_key(Modifiers::NONE, Key::Escape);
+            });
         }
         self.finish != Finish::Keep
     }

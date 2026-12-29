@@ -5725,3 +5725,25 @@ member preserves its dormant placement curves.
 The Paint lettering facade shares native rendering, history and lock
 checks with the editor. The MCP bounds are in source space. A guarded
 edit keeps the layer identity, including attachment to its camera.
+
+### Storyboard cuts and sound windows
+
+The existing six panel fields remain readable. A transition or an
+independent sound cut extends the saved board. The overlap belongs to
+the incoming cut. Panel moves keep transitions at the edit positions
+and sound offsets with their source panels. A transition sampler drives
+preview and delivery. The full-size path draws the second image in
+strips. The camera and effect caches have separate working budgets.
+
+The score uses source and board sample boundaries. A still image can
+carry a running recording. Reversed panels reverse the sound too.
+The mixer sums simultaneous sources and clamps at the output. AVI
+exports keep the exact rate and PCM timing. The Windows MP4 sink
+uses the actual count of submitted samples for the audio edit and
+last packet duration. Decoders that ignore presentation timing may
+still return a complete last AAC block.
+
+A cue column keeps its own index of explicit starts, independent of
+the drawing selection. Previous can resolve a continuation. Next skips
+to the following start. The editor protects dirty text and displays
+the source row separately from per-frame camera values.

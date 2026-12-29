@@ -11,7 +11,7 @@ use sue_paint::{
     composite::{FrameView, RenderOptions},
 };
 
-const MAX_FRAMES: u32 = 4096;
+pub(super) const MAX_FRAMES: u32 = 4096;
 const MAX_PIXELS: u64 = 33_554_432;
 
 struct Range {

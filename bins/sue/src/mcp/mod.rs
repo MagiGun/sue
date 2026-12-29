@@ -17,6 +17,7 @@ mod playback;
 mod protocol;
 mod rates;
 mod sheet;
+mod storyboard;
 mod swatches;
 mod text;
 mod timeline_effects;
@@ -101,6 +102,7 @@ fn registry() -> Vec<Tool> {
         timeline_effects::tool_spec(),
         cels::cel_tool(),
         sheet::tool_spec(),
+        storyboard::tool_spec(),
         pins::pins_tool(),
         document::preview_tool(),
         document::inspect_tool(),
@@ -148,6 +150,8 @@ fn registry() -> Vec<Tool> {
         }
         let revision = if entry.schema["name"] == "sue_text" {
             "Required for apply. Use the revision returned by the text preview."
+        } else if entry.schema["name"] == "sue_storyboard" {
+            "Required for apply. Use the revision returned by the storyboard preview."
         } else if entry.schema["name"] == "sue_sheet" {
             "Required for apply. Use the revision from the reviewed sheet."
         } else {
@@ -350,6 +354,12 @@ impl Session {
         {
             return Err("Apply requires if_revision from a current text preview.".into());
         }
+        if name == "sue_storyboard"
+            && args["action"] == "apply"
+            && args["if_revision"].as_u64().is_none()
+        {
+            return Err("Apply requires if_revision from a current storyboard preview.".into());
+        }
         if name == "sue_sheet"
             && args["action"] == "apply"
             && args["if_revision"].as_u64().is_none()
@@ -383,6 +393,7 @@ impl Session {
                 "sue_between"
                     | "sue_limb"
                     | "sue_sheet"
+                    | "sue_storyboard"
                     | "sue_text"
                     | "sue_timing"
                     | "sue_motion"
@@ -411,6 +422,7 @@ impl Session {
                             | "import_frames"
                             | "export_frames"
                             | "export_movie"
+                            | "export_animatic"
                             | "export"
                             | "import_sheet"
                             | "export_sheet"

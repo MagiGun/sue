@@ -10,6 +10,17 @@ use crate::composite::{scene::CameraRasters, view::render_layers};
 const RETAINED_BYTES: usize = 128 * 1024 * 1024;
 
 impl FrameView {
+    /// Retain camera rasters across strips of an animatic transition.
+    /// The caller supplies a nonempty rectangle inside the canvas.
+    pub(crate) fn export_region_renderer(
+        arena: &Arena,
+        picture: EntityId,
+        options: RenderOptions,
+    ) -> impl FnMut(&Self, [u32; 4]) -> Vec<u8> + '_ {
+        let mut gather = frames(arena, picture, options, RETAINED_BYTES);
+        move |view, rect| render_layers(gather(view), rect)
+    }
+
     /// Flatten successive views of a single picture, including arbitrary
     /// seeks. The borrow keeps the source document fixed for the lifetime
     /// of this export. Dropping the renderer releases its camera rasters.
@@ -19,10 +30,10 @@ impl FrameView {
         options: RenderOptions,
     ) -> impl FnMut(&Self) -> Option<RasterTile2D> + '_ {
         let size = arena.get_by_id(picture).ok().and_then(picture::size);
-        let mut gather = frames(arena, picture, options, RETAINED_BYTES);
+        let mut render = Self::export_region_renderer(arena, picture, options);
         move |view| {
             let [w, h] = size?;
-            let pixels = render_layers(gather(view), [0, 0, w, h]);
+            let pixels = render(view, [0, 0, w, h]);
             RasterTile2D::from_bytes(w, h, PixelFormat::Rgba8, pixels).ok()
         }
     }

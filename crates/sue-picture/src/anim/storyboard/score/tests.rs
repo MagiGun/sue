@@ -142,3 +142,69 @@ fn adjacent_fractional_cuts_join_on_the_exact_timeline_sample() {
     score.render(0, &mut out);
     assert!(out == full.samples()[..16016]);
 }
+
+#[test]
+fn independent_sound_handles_keep_sync_through_an_overlap_and_random_seeks() {
+    let (mut arena, picture) = canvas();
+    add_take(&mut arena, picture, "One", 1.0);
+    add_take(&mut arena, picture, "Two", -1.0);
+    let mut board = Board::open(&arena, picture).unwrap();
+    board.add(0, 1, 2, "Out".into()).unwrap();
+    board.add(1, 2, 3, "In".into()).unwrap();
+    // Extend each voice one frame into the adjacent picture. The two
+    // middle frames mix without moving either recording's sync point.
+    board.panels[0].sound_out = 1;
+    board.panels[1].sound_in = -1;
+    let score = board.score(&arena).unwrap();
+    assert_eq!(score.samples(), 16_000);
+    let mut all = vec![0.0; 32_000];
+    score.render(0, &mut all);
+    for (i, expected) in [(100, 0.125), (4100, 0.125), (8100, 0.125), (12100, -0.375)] {
+        assert_eq!(&all[i * 2..i * 2 + 2], &[expected, -expected]);
+    }
+    let mut block = [0.0; 1414];
+    for at in [11999, 0, 7491, 3629, 11000, 5299] {
+        score.render(at as u64, &mut block);
+        assert_eq!(&block[..], &all[at * 2..at * 2 + block.len()]);
+    }
+    // Picture overlap and offset sound cuts are independent. Here both
+    // voices leave a one-frame silent gap during the dissolve.
+    board.panels[1].overlap = 1;
+    board.panels[0].sound_out = -1;
+    board.panels[1].sound_in = 1;
+    let score = board.score(&arena).unwrap();
+    assert_eq!(score.samples(), 12_000);
+    score.render(0, &mut all);
+    assert_eq!(all[200], 0.125);
+    assert!(all[8000..16_000].iter().all(|v| *v == 0.0));
+    assert_eq!(all[16_200], -0.375);
+    assert!(all[24_000..].iter().all(|v| *v == 0.0));
+    board.panels[0].sound_out = -2;
+    board.panels[1].sound_in = 2;
+    assert!(board.score(&arena).is_none());
+}
+
+#[test]
+fn extending_a_held_or_reversed_panel_uses_available_handles_and_then_silence() {
+    let (mut arena, picture) = canvas();
+    add_take(&mut arena, picture, "One", 1.0);
+    let mut board = Board::open(&arena, picture).unwrap();
+    board.add(0, 10, 11, "Lead".into()).unwrap();
+    board.add(0, 2, 2, "Voice".into()).unwrap();
+    board.add(0, 10, 11, "Tail".into()).unwrap();
+    board.panels[1].duration = 1;
+    board.panels[1].sound_in = -2;
+    board.panels[1].sound_out = 2;
+    let mut samples = vec![0.0; 40_000];
+    board.score(&arena).unwrap().render(0, &mut samples);
+    for (i, expected) in [0.0, 0.125, 0.25, 0.375, 0.0].into_iter().enumerate() {
+        assert_eq!(samples[8000 * i + 200], expected);
+    }
+    board.panels[1].last = 1;
+    board.panels[1].duration = 2;
+    let mut samples = vec![0.0; 48_000];
+    board.score(&arena).unwrap().render(0, &mut samples);
+    for (i, expected) in [0.0, 0.375, 0.25, 0.125, 0.0, 0.0].into_iter().enumerate() {
+        assert_eq!(samples[8000 * i + 200], expected);
+    }
+}

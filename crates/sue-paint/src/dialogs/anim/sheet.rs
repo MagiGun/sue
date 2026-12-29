@@ -85,7 +85,7 @@ impl SuePaint {
 impl Form {
     pub(super) fn title(&self) -> String {
         match self.choice {
-            Choice::Table { .. } => tr!("sheet-table-select"),
+            Choice::Table { ref names, .. } => tr!("sheet-table-import-count", count = names.len()),
             Choice::Csv { .. } => tr!("sheet-csv-confirm"),
         }
     }
@@ -173,6 +173,7 @@ mod tests {
             paint.import_exposure_sheet(cx, &path);
             fs::remove_file(path).unwrap();
             let mut form = take(paint);
+            assert_eq!(form.title(), tr!("sheet-table-import-count", count = 2));
             let Choice::Table {
                 names, selected, ..
             } = &mut form.choice

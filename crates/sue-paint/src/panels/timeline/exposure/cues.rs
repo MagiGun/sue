@@ -2,6 +2,9 @@
 //! but they have no relationship to a folder, cel or camera key.
 
 mod editor;
+mod reading;
+#[cfg(test)]
+mod reading_tests;
 #[cfg(test)]
 mod tests;
 
@@ -47,6 +50,13 @@ pub(super) struct Panel {
     revision: Option<u64>,
     data: Arc<Cues>,
     titles: Arc<[String]>,
+    /// Sparse frame starts. A hold can have its own camera parameters
+    /// but never becomes a navigation stop.
+    starts: Arc<[Vec<u32>]>,
+    /// Browsing a note must not replace the drawing selection or cel entry.
+    focus: Option<(usize, u32)>,
+    drawing: Option<u32>,
+    suggestion: Option<(usize, u32)>,
     editor: Option<Editor>,
     pub(super) jump: Option<(usize, u32)>,
 }
@@ -59,7 +69,18 @@ impl Panel {
                 return Err(tr!("sheet-cue-changed"));
             }
             self.titles = (0..count(&next)).map(|i| title(&next, i)).collect();
+            self.starts = (0..count(&next))
+                .map(|i| {
+                    let (kind, track) = column(&next, i);
+                    next.cells(kind, track)
+                        .filter(|(_, values)| values.first().is_some_and(|s| s != HOLD))
+                        .map(|(frame, _)| frame)
+                        .collect()
+                })
+                .collect();
+            self.focus = self.jump.or(self.focus).filter(|(i, _)| *i < count(&next));
             self.data = Arc::new(next);
+            self.suggestion = self.drawing.and_then(|frame| self.suggest(frame));
             self.revision = Some(revision);
         }
         Ok(())
@@ -106,6 +127,9 @@ impl Panel {
     }
 
     pub(super) fn open(&mut self, index: usize, frame: u32, heading: bool) {
+        if index < self.count() && !heading {
+            self.focus = Some((index, frame));
+        }
         self.editor = Some(if self.count() == 0 {
             Editor::add(Dialogue, frame)
         } else {
@@ -140,6 +164,13 @@ impl Panel {
             return;
         };
         let action = editor.show(ui, theme, self, length);
+        if matches!(editor.draft, Draft::Cell { .. }) {
+            let cell = (editor.index(&self.data), editor.frame);
+            if self.focus != Some(cell) {
+                self.focus = Some(cell);
+                self.jump = Some(cell);
+            }
+        }
         let keep = match action {
             Action::Stay => true,
             Action::Cancel => false,

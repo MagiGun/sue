@@ -305,7 +305,7 @@ impl Grid<'_> {
             .on_hover_text(tr!("sheet-cues-tip"))
             .clicked()
         {
-            state.cues.open(0, state.cursor.row, false);
+            state.cues.reopen(state.cursor.row);
         }
         let summary = Rect::from_min_max(
             pos2(locate.right() + gap, row.top()),
