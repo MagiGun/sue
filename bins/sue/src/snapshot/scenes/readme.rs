@@ -1,7 +1,8 @@
-//! The README's pictures: `SUE_SNAPSHOT_ONLY=readme` shoots Sue at 1920
-//! by 1080 with the sample artwork of `readme_art` open, named as the
-//! files in `docs/media` are: `workspace`, `paint`, `comic`,
-//! `animation`, `figure-3d`, `layout` and `start`.
+//! Pictures for the README: `SUE_SNAPSHOT_ONLY=readme` shoots Sue at 1920
+//! by 1080 with the sample artwork of `readme_art` open. `docs/media` keeps
+//! `paint`, `comic`, `animation`, `layout` and `start` under these names.
+//! `workspace` and `figure-3d` are for other pages about Sue. The banner,
+//! `depth` and `devices` were made by hand from a project drawn in Sue.
 
 use egui::{Pos2, pos2};
 use sue_core::{EntityId, PixelFormat, RasterTile2D};

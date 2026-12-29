@@ -1,18 +1,15 @@
 <p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/media/banner-dark.png">
-    <img src="docs/media/banner-light.png" alt="Sue, the Singular Unified Environment" width="100%">
-  </picture>
+  <img src="docs/media/banner.webp" alt="Sue, professional tools for artists: brushes, color, layers, comics and animation around a painting of a whale" width="100%">
 </p>
 
 <p align="center">
-  <b>One environment for drawing, comics and animation.</b><br>
-  Free, offline, and built to grow without turning into a pile of separate apps.
+  <b>Professional tools for illustration, comics and animation.</b><br>
+  Free, offline, and together in one place.
 </p>
 
 <p align="center">
   <a href="https://github.com/MagiGun/sue/releases"><img alt="Latest release" src="https://img.shields.io/github/v/release/MagiGun/sue?include_prereleases&label=release&color=111111"></a>
-  <img alt="Platforms" src="https://img.shields.io/badge/Windows%20%7C%20Linux%20%7C%20macOS%20%7C%20Android-333333">
+  <img alt="Platforms" src="https://img.shields.io/badge/Windows%20%7C%20Linux%20%7C%20macOS%20%7C%20Android%20%7C%20Browser-333333">
   <img alt="Works offline" src="https://img.shields.io/badge/works-offline-444444">
   <img alt="Written in Rust" src="https://img.shields.io/badge/written%20in-Rust-555555?logo=rust">
   <a href="LICENSE"><img alt="License: AGPL 3.0 or later" src="https://img.shields.io/badge/license-AGPL--3.0--or--later-666666"></a>
@@ -21,6 +18,8 @@
 <p align="center">
   <a href="https://github.com/MagiGun/sue/releases"><b>Download</b></a>
   &nbsp;|&nbsp;
+  <a href="https://magigun.github.io/sue/try/">Try it in your browser</a>
+  &nbsp;|&nbsp;
   <a href="https://magigun.github.io/sue/">Website</a>
   &nbsp;|&nbsp;
   <a href="https://discord.gg/h4Hp2bKrHd">Discord</a>
@@ -28,64 +27,77 @@
   <a href="HUMANS.md">User guide</a>
 </p>
 
-<p align="center">
-  <img src="docs/media/workspace.png" alt="The Sue workspace with a painting open" width="100%">
-</p>
-
 ## What Sue is
 
-**Sue is the Singular Unified Environment:** one window, one project file and
-one undo history for everything you make. Drawing comes first. Illustration,
-comics and animation work today, and each new ability (lettering, storyboards,
-video editing, 3D) arrives as a feature of the same workspace, never as
-another program to install and learn.
+Sue is a studio for people who draw. Sketch an idea, paint it, lay it out as a
+comic or bring it to life, all in the same window. Drawing always comes first,
+and everything else is there when you want it.
 
 If you have used Clip Studio Paint you will feel at home: the tools, palettes
 and menus sit where you expect them. Sue opens your `.clip` files, brings in
 Clip Studio Paint and Photoshop brushes, and saves `.clip` and Photoshop
 documents.
 
+The name is short for **Singular Unified Environment**: one window, one
+project file and one undo history for everything you make.
+
 > "A jack of all trades is a master of none, but oftentimes better than a
 > master of one."
 
-## What you can do today
+## What you can do
 
 ### Draw and paint
 
-<img src="docs/media/paint.png" alt="Brushes, layers and color palettes" width="100%">
+<img src="docs/media/paint.webp" alt="A lake at dusk being painted, with brushes, colors and layers around it" width="100%">
 
-- Pens, pencils, brushes, airbrushes, blenders and erasers with pen pressure,
-  tilt and stabilization.
+- Pens, pencils, chalk, watercolor, oils, airbrushes and blenders that answer
+  to pressure, tilt and speed, with stabilization for clean lines.
+- Ink that keeps up with your hand. Start the next stroke while a wet brush is
+  still finishing the last one.
 - Layers with 28 blend modes, folders, clipping, masks and locks.
-- Selections, fills, gradients, rulers, figures and vector lines you can
+- Selections, smart fills, gradients, rulers, figures and vector lines you can
   correct after drawing them.
-- Tonal correction and a full set of filters.
+- Shading Assist, which turns a movable light into a shadow layer you can edit.
 
 ### Make comics
 
-<img src="docs/media/comic.png" alt="A comic page with frames, balloons and text" width="100%">
+<img src="docs/media/comic.webp" alt="A comic page with frames, balloons, tones and text" width="100%">
 
-- Frames, balloons, text and tones.
+- Frames, balloons, tones and lettering that stay editable.
 - Stories of many pages in one project, with templates for new pages.
 
 ### Animate
 
-<img src="docs/media/animation.png" alt="The animation timeline with cels" width="100%">
+<img src="docs/media/animation.webp" alt="A bouncing ball with onion skin and the animation timeline" width="100%">
 
-- A timeline with cels, onion skin and a light table.
-- Export a movie, an animated GIF or an image sequence.
+- A timeline with cels, onion skin, a light table and an exposure sheet.
+- Draw the key poses, then let Sue suggest inbetweens you can edit.
+- Paint a color once and carry it through the drawings that follow.
+- Move layers, effects and a 2D camera with keyframes, and plan the whole
+  piece in Storyboard.
+- Export a movie with sound, an animated GIF or an image sequence.
 
-### Pose 3D reference
+### Add depth when you want it
 
-<img src="docs/media/figure-3d.png" alt="A 3D body posed on the canvas" width="100%">
+<img src="docs/media/depth.webp" alt="The whale painting with its layers standing at different depths and casting shadows" width="100%">
 
-- Put a 3D body or hand on the canvas and pose it to draw over.
-- The Hand Scanner reads a pose from your own hand through the camera. It
-  runs on your computer and nothing is sent anywhere.
+- Place your drawings nearer or farther away, light them and move a camera
+  through the shot. They stay normal layers you can paint on.
+- Pose a body or a hand as a reference to draw over. The Hand Scanner can read
+  the pose from your own hand through the camera, on your computer only.
 
-### Arrange it your way
+### Draw on any screen
 
-<img src="docs/media/layout.png" alt="Palettes arranged in a different layout" width="100%">
+<img src="docs/media/devices.webp" alt="Sue on a phone and on a tablet" width="100%">
+
+- On a phone, the pen, eraser, sizes, colors and layers stay under your thumb.
+- On a tablet, use the same simple view or the whole studio.
+- In the [browser](https://magigun.github.io/sue/try/), draw without
+  installing anything.
+
+### Make it yours
+
+<img src="docs/media/layout.webp" alt="The same painting with the palettes arranged another way" width="100%">
 
 - Drag any palette anywhere: a side, the top bar, a tab beside another
   palette, or floating.
@@ -94,19 +106,19 @@ documents.
 - Two quiet themes, Gray and Dark Gray, so your picture is the only color on
   screen.
 
-### Start where you left off
+### Pick up where you left off
 
-<img src="docs/media/start.png" alt="Sue START with recent projects" width="100%">
+<img src="docs/media/start.webp" alt="Sue START with recent projects and new canvas sizes" width="100%">
 
-Sue START shows your recent projects and nothing else. Work that was never
-saved is kept and waits there too.
+Sue START shows your recent projects and the canvas sizes you need for a new
+one. Work that was never saved is kept and waits there too.
 
-## Why one environment
+## Why one place for everything
 
 Most creative suites are several programs that pass files to each other. In
-Sue every picture, page, cel and clip lives in the same project and is the
-same data everywhere. A drawing placed on a timeline is not exported and
-imported again; it is the same drawing, and undo works across all of it.
+Sue every picture, page and cel lives in the same project. A drawing placed on
+a timeline is not exported and imported again. It is the same drawing, and
+undo works across all of it.
 
 - **One file.** A `.sue` project holds everything you made, and JPEG XL,
   PNG, JPEG, WebP and more go in and out.
@@ -136,14 +148,10 @@ current.
 ## Where Sue stands
 
 Sue is young and moves fast: the version is still 0.0.x, files from an older
-version may not open in a newer one, and some features are rough. It is
-already a real drawing program, and
+version may not open in a newer one, and some features are rough.
 [`docs/paint-parity.md`](docs/paint-parity.md) tracks, feature by feature, how
 close it is to Clip Studio Paint EX. [`CHANGELOG.md`](CHANGELOG.md) says what
 changed in each release.
-
-Next on the way: writing and lettering tools for storyboards, and a video
-editing mode for the animation timeline.
 
 ## Build it yourself
 
@@ -169,6 +177,8 @@ commands for checking and rendering Sue.
 | File | For whom |
 | --- | --- |
 | [`HUMANS.md`](HUMANS.md) | People who use Sue: what it is and how the screen works, in plain English |
+| [`docs/avatars.md`](docs/avatars.md) | Artists who want to turn a layered drawing into a talking avatar |
+| [`docs/local-mcp.md`](docs/local-mcp.md) | People who want an AI agent on their own computer to work in Sue |
 | [`docs/development.md`](docs/development.md) | Developers: the crates and the commands |
 | [`HUMANZ.md`](HUMANZ.md) | Systems engineers: the full architecture |
 | [`CONTRIBUTING.md`](CONTRIBUTING.md) | New contributors: setting up, where a change goes and the checks to run |
