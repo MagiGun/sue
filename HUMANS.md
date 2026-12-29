@@ -3119,3 +3119,11 @@ modes. In Layers, tap the title or the arrow to make room for more rows.
 Drag the top edge to resize the panel. Tap Find to narrow the list by
 name and Done to return to all layers. The button with an X closes the
 panel.
+
+### Import a brush with an agent
+
+On an open canvas, ask the local agent to drop a brush file. The result
+includes how many brushes were installed and the name of the selected
+brush. Check the preview or missing-material counts before painting.
+Your brush list belongs to the current session. An import alone leaves
+the project history unchanged.

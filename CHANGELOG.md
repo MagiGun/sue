@@ -705,6 +705,10 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Report successful brush installations to local agents even when the
+  open picture stays unchanged. Include the selected brush and the
+  numbers of installed, skipped and temporary brushes.
+
 - Keep the weight of quick, firm pen strokes when the browser sends
   the first few pressure readings together. Existing recordings keep
   their original response.

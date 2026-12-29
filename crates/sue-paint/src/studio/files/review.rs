@@ -183,6 +183,8 @@ impl Recent {
 pub(in crate::studio) struct Review {
     pages: HashMap<EntityId, bool>,
     recent: VecDeque<Recent>,
+    // Keep successful palette changes separate from unread import issues.
+    pub(in crate::studio) last_brush_import: Option<sue_wm::BrushImport>,
 }
 
 pub(super) fn rows(image: &Entity) -> Option<(&[Value], bool)> {
@@ -248,7 +250,29 @@ impl Review {
         });
     }
 
-    pub(in crate::studio) fn brushes(&mut self, file: &str, brushes: Brushes) {
+    pub(in crate::studio) fn brushes(
+        &mut self,
+        file: &str,
+        brushes: Brushes,
+        added: usize,
+        tool: &'static str,
+        picked: &str,
+    ) {
+        let serial = self
+            .last_brush_import
+            .as_ref()
+            .map_or(1, |last| last.serial.wrapping_add(1));
+        self.last_brush_import = Some(sue_wm::BrushImport {
+            serial,
+            file: short(file, 256),
+            added,
+            skipped: brushes.skipped.count,
+            preview: brushes.preview.count,
+            missing: brushes.missing.count,
+            temporary: brushes.unsaved.count,
+            tool,
+            picked: short(picked, 256),
+        });
         if brushes.any() {
             self.push(None, file, Issue::Brushes(brushes));
         }

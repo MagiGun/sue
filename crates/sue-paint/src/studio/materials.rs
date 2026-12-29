@@ -322,7 +322,14 @@ impl SuePaint {
         if added == 0 {
             cx.fail(tr!("no-brush-in-file", file = file));
         } else {
-            self.files.review.brushes(file, issues);
+            let picked = self.toolbox.current();
+            self.files.review.brushes(
+                file,
+                issues,
+                added,
+                picked.tool.id(),
+                &crate::localize(&picked.name),
+            );
             let mut notes = vec![tr!("brushes-added-from", count = added, file = file)];
             if status.thumbnail {
                 notes.push(tr!("brush-import-thumbnail"));

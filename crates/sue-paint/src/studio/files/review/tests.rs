@@ -2,7 +2,7 @@ use super::*;
 use crate::canvas::with_test_layers;
 use crate::studio::files::comic::Sheet;
 use sue_io::brushes::{ImportedBrush, sut::MaterialStatus};
-use sue_wm::{AppletContext, Shell, ShellRequest, Theme, WmConfig};
+use sue_wm::{AppletContext, Shell, ShellRequest, SueApplet, Theme, WmConfig};
 
 // Dispatch routine notices through the real shell with the shipped settings.
 // Results must remain discoverable after the requests are consumed.
@@ -44,6 +44,19 @@ fn import_review_names_only_affected_brushes_without_a_toast_or_automatic_dialog
         };
         let cursor = cx.history.cursor();
         paint.add_imported_brushes(cx, "Plain.sut", vec![brush("Good", false, false)]);
+        let clean = paint.last_brush_import().unwrap().clone();
+        assert_eq!(
+            (
+                clean.added,
+                clean.skipped,
+                clean.preview,
+                clean.missing,
+                clean.temporary
+            ),
+            (1, 0, 0, 0, 0)
+        );
+        assert_eq!(clean.file, "Plain.sut");
+        assert_eq!(clean.picked, "Good");
         assert!(!paint.files.has_brush_report());
         assert!(!paint.files.import_attention(&cx.world.arena, picture));
         paint.add_imported_brushes(
@@ -59,6 +72,15 @@ fn import_review_names_only_affected_brushes_without_a_toast_or_automatic_dialog
                 },
             ],
         );
+        let mixed = paint.last_brush_import().unwrap();
+        assert_ne!(mixed.serial, clean.serial);
+        assert_eq!(mixed.file, "Pencils.sut");
+        assert_eq!(
+            (mixed.added, mixed.skipped, mixed.preview, mixed.missing),
+            (3, 1, 1, 1)
+        );
+        assert_eq!(mixed.picked, "Frayed edge");
+        assert_eq!(mixed.tool, paint.toolbox.tool().id());
         dispatch_quietly(cx);
         assert!(!paint.files.dialog_open());
         assert!(paint.files.import_attention(&cx.world.arena, picture));
@@ -190,7 +212,13 @@ fn import_review_saved_page_details_and_palette_notes_share_one_copy() {
     let mut files = Files::default();
     let mut brushes = Brushes::default();
     brushes.added("Session pencil", MaterialStatus::default(), false);
-    files.review.brushes("Charcoal.sut", brushes);
+    files
+        .review
+        .brushes("Charcoal.sut", brushes, 1, "pencil", "Session pencil");
+    assert_eq!(
+        files.review.last_brush_import.as_ref().unwrap().temporary,
+        1
+    );
     let original = Sheet::new(Some(&page), &files.review).unwrap();
     assert!(original.can_filter());
     let text = original.text();

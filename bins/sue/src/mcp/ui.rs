@@ -96,7 +96,17 @@ fn page(mut rows: Vec<Json>, args: &Json) -> Json {
     json!({"total":rows.len(),"items":&rows[offset..end],"next_offset":(end<rows.len()).then_some(end)})
 }
 
+/// The palette and a modal review can change independently of the canvas.
+pub(super) struct DropOutcome {
+    pub pending_review: bool,
+    pub brush_import: Option<sue_wm::BrushImport>,
+}
+
 impl Session {
+    fn last_brush_import(&self) -> Option<&sue_wm::BrushImport> {
+        self.runtime.applets.get(&self.paint)?.last_brush_import()
+    }
+
     /// MCP addresses the private window in output pixels, including on CPU.
     /// Only egui's layout and input use zoom-dependent points.
     pub(super) fn window_rect(&self) -> Rect {
@@ -104,7 +114,11 @@ impl Session {
         Rect::from_min_size(Pos2::ZERO, vec2(w as f32, h as f32))
     }
 
-    pub(super) fn drop_on_canvas(&mut self, paths: Vec<PathBuf>, a: &Json) -> Result<bool, String> {
+    pub(super) fn drop_on_canvas(
+        &mut self,
+        paths: Vec<PathBuf>,
+        a: &Json,
+    ) -> Result<DropOutcome, String> {
         #[derive(Debug)]
         struct DropFile(PathBuf);
         impl egui::DroppedFile for DropFile {
@@ -134,6 +148,13 @@ impl Session {
         let before = self.runtime.revision();
         let error = self.runtime.shell.last_error().0;
         self.frame(vec![Event::PointerMoved(point / scale)], false)?;
+        // Only a single file can import a brush set. Snapshot after the
+        // preparatory frames, immediately before delivering this drop.
+        let source = match paths.as_slice() {
+            [path] => path.file_name().and_then(|s| s.to_str()).map(str::to_owned),
+            _ => None,
+        };
+        let previous = self.last_brush_import().map(|import| import.serial);
         let files = paths
             .into_iter()
             .map(|path| Arc::new(DropFile(path)) as egui::DroppedFileHandle)
@@ -144,15 +165,23 @@ impl Session {
         if error != serial {
             return Err(message.to_owned());
         }
-        // Some formats open a review instead of committing a canvas edit.
+        let brush_import = self
+            .last_brush_import()
+            .filter(|import| {
+                Some(import.serial) != previous
+                    && import.added > 0
+                    && source.as_deref() == Some(import.file.as_str())
+            })
+            .cloned();
         // A drop is already refused if a dialog was active on entry.
-        if self.runtime.applets.captures_keys() {
-            return Ok(true);
-        }
-        if before == self.runtime.revision() {
+        let pending_review = self.runtime.applets.captures_keys();
+        if before == self.runtime.revision() && !pending_review && brush_import.is_none() {
             return Err("The drop made no edit. Check the canvas and current tool.".into());
         }
-        Ok(false)
+        Ok(DropOutcome {
+            pending_review,
+            brush_import,
+        })
     }
     fn frame(&mut self, events: Vec<Event>, screen: bool) -> Result<Option<Vec<u8>>, String> {
         self.draw_frame(events, screen, vec![])

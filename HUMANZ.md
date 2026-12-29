@@ -5876,3 +5876,11 @@ palette captions use the same responses as their icons. Preserve full
 control names and checked state for keyboard and accessibility clients
 when a translation needs an icon alone. The active START page marker
 stays inside the keyboard focus outline.
+
+### Brush import receipts
+
+The Paint library increments its receipt serial on an immediate import.
+Compare the receipt name and serial before accepting a brush drop with
+no project revision. Count previews, missing materials and temporary
+resources independently. Material packs keep the existing review path.
+See docs/local-mcp.md for the result fields.

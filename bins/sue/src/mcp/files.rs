@@ -31,7 +31,7 @@ impl Drop for Private {
 pub(super) fn tool_spec() -> Tool {
     tool(
         "sue_file",
-        "List workspace inputs, open a private copy, drop an image into the current canvas (or 2 to 4096 pictures together via files for Import Pictures review) or a .suebrush or .suepack for review with sue_ui, save a new .sue checkpoint, export a new .clip/.psd/.psb with a frame preview and conversion report, import_frames from files in playback order, export_frames as a .zip of full-resolution PNGs or export_movie as .avi or .mp4 where supported (up to 4096 frames, playback range and timeline rate by default), export_animatic for a full-size or review AVI, export_sheet or import_sheet (.csv or .xdts), or answer/cancel the pending file picker. CSV frame numbers start at 1. XDTS uses zero-based frames for drawing timing, marks, dialogue and camera cues. Use preview to choose an XDTS table or check export omissions. Inspect cues with sue_sheet. CSV replaces listed drawing tracks, empty entries hold and x clears. Use single filenames. Native Save works in private storage. Use this tool to publish a copy before disconnecting.",
+        "List workspace inputs, open a private copy, drop an image into the current canvas (or 2 to 4096 pictures together via files for Import Pictures review) or a .suebrush or .suepack for review with sue_ui. Drop one .sut, .abr, .gbr or .gih to install brushes in the private session. Check brush_import for counts and the picked tool even when changed is false. Save a new .sue checkpoint, export a new .clip/.psd/.psb with a frame preview and conversion report, import_frames from files in playback order, export_frames as a .zip of full-resolution PNGs or export_movie as .avi or .mp4 where supported (up to 4096 frames, playback range and timeline rate by default), export_animatic for a full-size or review AVI, export_sheet or import_sheet (.csv or .xdts), or answer/cancel the pending file picker. CSV frame numbers start at 1. XDTS uses zero-based frames for drawing timing, marks, dialogue and camera cues. Use preview to choose an XDTS table or check export omissions. Inspect cues with sue_sheet. CSV replaces listed drawing tracks, empty entries hold and x clears. Use single filenames. Native Save works in private storage. Use this tool to publish a copy before disconnecting.",
         json!({
             "action":{"enum":["list","open","drop","save","export","import_frames","export_frames","export_movie","export_animatic","export_sheet","import_sheet","answer","cancel"]},"name":{"type":"string"},
             "x":{"type":"number"},"y":{"type":"number"},
@@ -182,10 +182,18 @@ impl Session {
                 .ok_or("The selected files grew beyond 512 MiB.")?;
             staged.push(target);
         }
-        let review = self.drop_on_canvas(staged, a)?;
+        let drop = self.drop_on_canvas(staged, a)?;
         let mut state = self.state(&json!({}))?;
-        if review {
+        if drop.pending_review {
             state["pending_review"] = true.into();
+        }
+        if let Some(import) = drop.brush_import {
+            state["brush_import"] = json!({
+                "serial":import.serial, "file":import.file, "added":import.added,
+                "skipped":import.skipped, "preview":import.preview,
+                "missing":import.missing, "temporary":import.temporary,
+                "tool":import.tool, "picked":import.picked
+            });
         }
         Ok(state)
     }
@@ -395,6 +403,98 @@ mod tests {
                 .unwrap_err()
                 .contains("no space")
         );
+    }
+
+    #[test]
+    fn brush_drop_reports_each_install_without_reusing_results_or_adding_undo() {
+        use super::{Private, Session, fs};
+        use serde_json::json;
+        use sue_io::brushes::sut;
+        use sue_model::{
+            BrushPreset,
+            brush::{EngineKind, Pick, PictureRef, Spacing, TipSource, param},
+        };
+
+        let root = Private::new().unwrap();
+        let mut preset = BrushPreset::new("Kite Reed");
+        let rgba = (0..64)
+            .flat_map(|i| [0u8, 0, 0, if i % 8 == i / 8 { 255 } else { 0 }])
+            .collect::<Vec<_>>();
+        let png = sue_io::encode_png_rgba(8, 8, &rgba).unwrap();
+        let hash = sut::sha256(&png);
+        preset.engine = EngineKind::Dab;
+        preset.spacing = Spacing::Ratio;
+        preset.set(param::SIZE, 24.).set(param::SPACING, 0.08);
+        preset.tip = TipSource::Images {
+            pictures: vec![PictureRef::Hash(hash)],
+            pick: Pick::Sequence,
+            keep_colors: false,
+        };
+        let bytes = sut::export(&preset, &|id| (*id == hash).then(|| png.clone())).unwrap();
+        let path = root.0.join("Nib.SUT");
+        fs::write(&path, &bytes).unwrap();
+        for name in ["A.png", "B.png"] {
+            fs::write(root.0.join(name), &png).unwrap();
+        }
+
+        let mut session = Session::boot(&root.0, true).unwrap();
+        session
+            .execute(
+                "sue_canvas",
+                &json!({"action":"new","width":432,"height":320}),
+            )
+            .unwrap();
+        session.frames(9);
+        let before = session.execute("sue_state", &json!({})).unwrap();
+        let drop = json!({"action":"drop","name":"Nib.SUT"});
+        let installed = session.execute("sue_file", &drop).unwrap();
+        let receipt = &installed["brush_import"];
+        assert_eq!(receipt["file"], "Nib.SUT");
+        assert_eq!(receipt["added"], 1);
+        for field in ["skipped", "missing", "preview", "temporary"] {
+            assert_eq!(receipt[field], 0, "{field}");
+        }
+        assert_eq!(receipt["picked"], "Kite Reed");
+        assert!(receipt["tool"].as_str().is_some_and(|id| !id.is_empty()));
+        assert!(installed.get("pending_review").is_none());
+        assert_eq!(installed["changed"], false);
+        assert_eq!(installed["project_revision"], before["project_revision"]);
+        assert_eq!(installed["undo_steps"], before["undo_steps"]);
+
+        // Repeat under the very same name. Neither a matching old file name
+        // nor an unchanged shell message may turn a failed drop into success.
+        fs::write(&path, b"not a brush").unwrap();
+        for _ in 0..2 {
+            assert!(session.execute("sue_file", &drop).is_err());
+        }
+        fs::write(&path, bytes).unwrap();
+        let again = session.execute("sue_file", &drop).unwrap();
+        assert_eq!(
+            again["brush_import"]["serial"].as_u64().unwrap(),
+            receipt["serial"].as_u64().unwrap() + 1
+        );
+        assert_eq!(again["brush_import"]["added"], 1);
+        assert_eq!(again["undo_steps"], before["undo_steps"]);
+
+        // Grouped pictures open a pending review. Cancelling it and dropping
+        // one picture must not claim another palette installation.
+        let pending = session
+            .execute(
+                "sue_file",
+                &json!({"action":"drop","files":["A.png","B.png"]}),
+            )
+            .unwrap();
+        assert_eq!(pending["pending_review"], true);
+        assert!(pending.get("brush_import").is_none());
+        session
+            .execute("sue_ui", &json!({"action":"key","key":"Escape"}))
+            .unwrap();
+        let placed = session
+            .execute("sue_file", &json!({"action":"drop","name":"A.png"}))
+            .unwrap();
+        assert_eq!(placed["changed"], true);
+        assert!(placed.get("brush_import").is_none());
+        assert!(placed.get("pending_review").is_none());
     }
 
     #[test]

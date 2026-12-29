@@ -312,6 +312,10 @@ impl SueApplet for SuePaint {
         self.picture()
     }
 
+    fn last_brush_import(&self) -> Option<&sue_wm::BrushImport> {
+        self.files.review.last_brush_import.as_ref()
+    }
+
     fn active_item(&self) -> Option<EntityId> {
         self.layer()
     }

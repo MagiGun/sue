@@ -457,6 +457,17 @@ tools and any eraser warning before choosing Add to Sub Tool or Cancel.
 New brushes belong to this session's private profile. Repeated errors
 report on the call that raised them, even if an older notice is visible.
 
+Drop one `.sut`, `.abr`, `.gbr` or `.gih` on an open canvas with
+`sue_file`, for example `{"action":"drop","name":"Kite Reed.sut"}`.
+A successful installation returns `brush_import` even when `changed` is
+false. Check `added` and `skipped`, then `tool` (tool ID) and `picked`
+(selected sub tool display name, shortened over 256 characters).
+`preview`, `missing` and `temporary` count added tools with substituted
+previews, missing materials or unsaved resources. Counts can overlap.
+`file` and the session-local `serial` distinguish repeated imports.
+The palette belongs to this private session. Installing a brush alone
+adds no drawing undo step. Use `sue_ui` to draw with the selected brush.
+
 Use `{"action":"drop","name":"Tide pool.suepack"}` for a material pack.
 Opening the pack also starts a review. Inspect `sue_ui` for the pictures,
 tags and possible conflicts. Review the selected items and choose Add to

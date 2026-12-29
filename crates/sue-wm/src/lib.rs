@@ -65,9 +65,9 @@ mod work;
 mod world;
 
 pub use applet::{
-    AppletContext, AppletError, AppletId, AppletManifest, AppletRole, FilePick, FileTemplate,
-    FileType, PaletteEntry, PlaybackCursor, ShellRequest, ShellView, StartSample, SueAction,
-    SueApplet, Tick, sue_menu,
+    AppletContext, AppletError, AppletId, AppletManifest, AppletRole, BrushImport, FilePick,
+    FileTemplate, FileType, PaletteEntry, PlaybackCursor, ShellRequest, ShellView, StartSample,
+    SueAction, SueApplet, Tick, sue_menu,
 };
 pub use catalog::{
     Catalog, Choice, CommandButton, InfoTable, KeyCommand, KeyGroup, KeyMap, Property,

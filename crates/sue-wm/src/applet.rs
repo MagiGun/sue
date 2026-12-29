@@ -855,6 +855,30 @@ pub struct StartSample {
     pub preview: fn() -> Option<crate::files::Thumb>,
 }
 
+/// A completed brush installation in the applet's session palette.
+/// Counts are per sub tool. A single tool can have multiple caveats.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BrushImport {
+    /// Changes for each successful installation, including a repeated file.
+    pub serial: u64,
+    /// File name without the containing directory.
+    pub file: String,
+    /// Sub tools installed in the palette.
+    pub added: usize,
+    /// Sub tools the applet could not install.
+    pub skipped: usize,
+    /// Added tools that use at least one preview image as a substitute.
+    pub preview: usize,
+    /// Added tools for which at least one material is missing.
+    pub missing: usize,
+    /// Added tools whose resources were not all saved.
+    pub temporary: usize,
+    /// Stable identifier of the selected tool family.
+    pub tool: &'static str,
+    /// Display name of the sub tool picked by the import.
+    pub picked: String,
+}
+
 /// Current view of a timeline. Scrubbing changes the view without
 /// creating a document edit or changing the project's undo history.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -931,6 +955,13 @@ pub trait SueApplet: Send {
 
     /// The entity this studio or tool works on, for the Sue menu's Send To.
     fn focus(&self) -> Option<sue_core::EntityId> {
+        None
+    }
+
+    /// Last successful brush installation in this applet's palette.
+    /// Compare serials around an action. Failures and cancelled reviews
+    /// do not publish a new result or alter the document's undo history.
+    fn last_brush_import(&self) -> Option<&BrushImport> {
         None
     }
 
