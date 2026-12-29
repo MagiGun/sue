@@ -1,6 +1,8 @@
 //! Artwork choices for shell surfaces, desktop windows and browser tabs.
 //! Raster entries are generated from the editable SVGs in assets/icons.
 //! The OS launcher uses the package's default independently of this setting.
+//! No drawing has a background. App icons carry a thin gray edge that keeps
+//! them clear on a light taskbar. Inside Sue the logo goes without it.
 
 use std::sync::OnceLock;
 
@@ -47,10 +49,10 @@ impl AppIcon {
         CHOICES[self as usize]
     }
 
-    /// Native SVGs with a more open silhouette up to 32 physical pixels.
+    /// Native SVGs with a bolder drawing up to 48 physical pixels.
     #[must_use]
     pub const fn svg(self, side: u32) -> &'static str {
-        if side <= 32 {
+        if side <= 48 {
             match self {
                 Self::Plume => include_str!("../../../assets/icons/plume-small.svg"),
                 Self::SingleTurn => include_str!("../../../assets/icons/single-turn-small.svg"),
@@ -78,14 +80,26 @@ impl AppIcon {
         }
     }
 
+    /// The artwork alone, without the app icon's edge, at the same sizes.
+    #[must_use]
+    pub const fn logo(self) -> &'static [u8] {
+        match self {
+            Self::Plume => include_bytes!("../../../assets/icons/plume-logo.ico"),
+            Self::SingleTurn => include_bytes!("../../../assets/icons/single-turn-logo.ico"),
+            Self::Nocturne => include_bytes!("../../../assets/icons/nocturne-logo.ico"),
+            Self::Daybreak => include_bytes!("../../../assets/icons/daybreak-logo.ico"),
+        }
+    }
+
     /// Pixels owned by the windowing host. No background file access.
     #[must_use]
     pub fn pixels(self, side: u32) -> Option<(Vec<u8>, u32)> {
         pixels(self.ico(), side)
     }
 
-    /// Decode each selected resolution once. The upload key distinguishes
-    /// both size and artwork so dialogs and main windows can coexist.
+    /// Draws the logo. Each selected resolution is decoded once. The upload
+    /// key distinguishes both size and artwork so dialogs and main windows
+    /// can coexist.
     pub fn paint(self, painter: &Painter, textures: &mut dyn TextureUpload, rect: Rect) -> bool {
         let side = rect.width().min(rect.height());
         if !side.is_finite() || side <= 0. {
@@ -97,7 +111,7 @@ impl AppIcon {
         let slot = SIZES.partition_point(|&n| n < need).min(SIZES.len() - 1);
         let index = self as usize * SIZES.len() + slot;
         let Some((rgba, width)) = CACHE[index]
-            .get_or_init(|| self.pixels(SIZES[slot]))
+            .get_or_init(|| pixels(self.logo(), SIZES[slot]))
             .as_ref()
         else {
             return false;
@@ -117,7 +131,8 @@ impl AppIcon {
     }
 }
 
-const SIZES: [u32; 11] = [16, 20, 24, 28, 32, 40, 48, 64, 96, 128, 256];
+/// 24, 30, 36, 48, 60 and 72 are the Windows taskbar at its usual scales.
+const SIZES: [u32; 15] = [16, 20, 24, 28, 30, 32, 36, 40, 48, 60, 64, 72, 96, 128, 256];
 
 /// Sue's application id. Linux desktops match the window to
 /// `io.github.MagiGun.Sue.desktop` by it, and the Flatpak is named after it.
@@ -259,9 +274,9 @@ mod tests {
                 .unwrap();
             let reopened = load(&rice.to_suerice());
             assert_eq!(AppIcon::from_rice(&reopened), icon);
-            assert_ne!(icon.svg(32), icon.svg(33));
+            assert_ne!(icon.svg(48), icon.svg(49));
             for source in [icon.svg(16), icon.svg(512)] {
-                assert!(source.contains("viewBox=\"0 0 576 576\""));
+                assert!(source.contains("id=\"edge\"") && !source.contains("<rect"));
                 assert!(
                     !source.contains("<image")
                         && !source.contains("data:image")
@@ -280,6 +295,55 @@ mod tests {
             }
         }
         assert_eq!(distinct.len(), AppIcon::ALL.len());
+    }
+
+    #[test]
+    fn icons_and_logos_have_no_background_and_fill_their_square() {
+        for icon in AppIcon::ALL {
+            for n in SIZES {
+                for (what, ico) in [("icon", icon.ico()), ("logo", icon.logo())] {
+                    let (rgba, width) = pixels(ico, n).unwrap();
+                    assert_eq!(width, n);
+                    let alpha = |x: u32, y: u32| rgba[((y * n + x) * 4 + 3) as usize];
+                    for (x, y) in [(0, 0), (n - 1, 0), (0, n - 1), (n - 1, n - 1)] {
+                        assert!(alpha(x, y) < 40, "{icon:?} {what} {n} at {x}, {y}");
+                    }
+                    // A tile would fill nearly all of the square.
+                    let solid = (0..n * n).filter(|at| alpha(at % n, at / n) > 200).count();
+                    assert!(
+                        solid * 4 < (n * n) as usize * 3,
+                        "{icon:?} {what} {n}: {solid}"
+                    );
+                    // The shape reaches from top to bottom, so it reads as
+                    // large as the icons beside it.
+                    let rows = (0..n).filter(|&y| (0..n).any(|x| alpha(x, y) > 60)).count();
+                    assert!(rows * 10 >= n as usize * 9, "{icon:?} {what} {n}: {rows}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn app_icons_stay_visible_on_a_white_taskbar() {
+        // The edge draws the outline. Without it the white parts vanish.
+        for icon in AppIcon::ALL {
+            for n in [24, 30, 36, 48, 60, 72] {
+                let dark = |ico: &[u8]| {
+                    let (rgba, _) = pixels(ico, n).unwrap();
+                    rgba.as_chunks::<4>()
+                        .0
+                        .iter()
+                        .filter(|pixel| {
+                            let light = pixel[..3].iter().map(|&c| u32::from(c)).max().unwrap();
+                            let alpha = u32::from(pixel[3]);
+                            (light * alpha + 255 * (255 - alpha)) / 255 < 200
+                        })
+                        .count()
+                };
+                let (edged, plain) = (dark(icon.ico()), dark(icon.logo()));
+                assert!(edged >= plain + n as usize, "{icon:?} {n}: {edged} {plain}");
+            }
+        }
     }
 
     #[test]

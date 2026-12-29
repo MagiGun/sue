@@ -2123,13 +2123,17 @@ picture dropped on the canvas is noted for that frame
 (`Chrome::drops`), so the file the shell hands back as `import` becomes
 a layer; anything else handed to Sue Paint opens as a canvas.
 
-**App icon preference.** The editable masters in `assets/icons` have a 576 by
-576 viewBox. `sue_icon.svg` is Plume. Each alternate has its own file.
-Use the dedicated small artwork up to 32 physical pixels. Regenerate
-the eleven Windows entries and platform sizes with
-`python tools/app_icons.py` using resvg-py 0.6.0 and FFmpeg with libjxl.
-The Android themed mask has a separate vector source. Package launchers
-use Plume. The older monochrome and inverted assets remain available.
+**App icon preference.** The editable masters in `assets/icons` are square
+SVGs without a background, cropped to the shape. `sue_icon.svg` is Plume.
+Each alternate has its own file. Their `edge` path is a thin see-through
+outline, gray on a light taskbar and unseen on a dark one. `AppIcon::paint` draws the
+`-logo` files, which leave it out, everywhere inside Sue. Use the dedicated
+small artwork up to 48 physical pixels. Regenerate the fifteen Windows
+entries and platform sizes with `python tools/app_icons.py` using resvg-py
+0.6.0 and FFmpeg with libjxl. macOS, iOS and Android put a plate behind
+every icon, so only their files get a slate tile (`sue_tile_*.png`). The
+Android themed mask has a separate vector source. Package launchers use
+Plume. The older monochrome and inverted assets remain available.
 
 `display.app_icon` is a profile preference. The shell uses
 `sue_wm::brand::AppIcon` and caches textures by choice and size.

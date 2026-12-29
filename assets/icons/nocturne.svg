@@ -1,10 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 576 576" width="576" height="576" role="img">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="64 41 483 483" width="576" height="576" role="img">
   <title>Sue | Nocturne</title>
   <defs>
-    <linearGradient id="slate" x1="0.35" y1="0" x2="0.65" y2="1">
-      <stop stop-color="#202126"/>
-      <stop offset="1" stop-color="#0c0c0f"/>
-    </linearGradient>
     <linearGradient id="pearl" gradientUnits="userSpaceOnUse" x1="220" y1="184" x2="322" y2="480">
       <stop offset="0" stop-color="#fff"/>
       <stop offset="0.333" stop-color="#d9dae7"/>
@@ -12,9 +8,9 @@
       <stop offset="1" stop-color="#f7f8ff"/>
     </linearGradient>
     <linearGradient id="veil" gradientUnits="userSpaceOnUse" x1="332" y1="375" x2="198" y2="105">
-      <stop offset="0" stop-color="#434252"/>
-      <stop offset="0.5" stop-color="#313039"/>
-      <stop offset="1" stop-color="#868696"/>
+      <stop offset="0" stop-color="#7b7a8e"/>
+      <stop offset="0.5" stop-color="#696877"/>
+      <stop offset="1" stop-color="#9c9cad"/>
     </linearGradient>
     <linearGradient id="flash" gradientUnits="userSpaceOnUse" x1="367" y1="99" x2="292" y2="333">
       <stop offset="0" stop-color="#888997"/>
@@ -87,8 +83,7 @@
       <stop offset=".97" stop-color="#fff" stop-opacity="0"/>
     </radialGradient>
   </defs>
-  <rect id="tile" width="576" height="576" rx="165" fill="url(#slate)"/>
-
+  <path id="edge" opacity=".6" fill="#1b1c22" stroke="#1b1c22" stroke-width="14" stroke-linejoin="round" d="M142 442C118 328 429 378 428 269C499 406 381 513 218 513C305 485 342 449 316 407C241 417 176 451 142 442ZM142 245C15 55 527 -52 474 194C461 257 384 310 329 324C467 226 368 125 223 193ZM333 58C202 85 149 201 318 226C384 236 414 270 383 299C315 364 149 338 91 434C74 294 429 367 180 276C8 214 121 61 333 58ZM91 434C82 333 187 352 288 333C155 391 159 501 317 491C190 548 96 490 91 434ZM465 340a28 28 0 1 0 56 0a28 28 0 1 0 -56 0ZM184 284a94 94 0 1 0 188 0a94 94 0 1 0 -188 0Z"/>
   <path id="lower-loop" fill="url(#veil)" d="M142 442C118 328 429 378 428 269C499 406 381 513 218 513C305 485 342 449 316 407C241 417 176 451 142 442Z"/>
   <path id="upper-loop" fill="url(#flash)" d="M142 245C15 55 527 -52 474 194C461 257 384 310 329 324C467 226 368 125 223 193Z"/>
   <g id="spectrum" transform="translate(278 284) scale(0.94)">

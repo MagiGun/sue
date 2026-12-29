@@ -47,9 +47,8 @@ cp LICENSE NOTICE "$app/Contents/Resources/"
 icon_png() {
   local pixels="$1" target="$2"
   case "$pixels" in
-    16|32|512) cp "assets/icons/sue_icon_${pixels}.png" "$target" ;;
-    1024) cp assets/icons/sue_icon.png "$target" ;;
-    *) sips -z "$pixels" "$pixels" assets/icons/sue_icon.png --out "$target" >/dev/null ;;
+    16|32|1024) cp "assets/icons/sue_tile_${pixels}.png" "$target" ;;
+    *) sips -z "$pixels" "$pixels" assets/icons/sue_tile_1024.png --out "$target" >/dev/null ;;
   esac
 }
 iconset="$work/sue.iconset"

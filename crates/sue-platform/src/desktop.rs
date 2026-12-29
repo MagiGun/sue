@@ -192,6 +192,9 @@ fn system_attributes(
 #[cfg(target_os = "windows")]
 type IconSource = dyn Fn(u32) -> Option<(Vec<u8>, u32)>;
 
+/// The title bar shows 16 points and the taskbar 24. Windows asks for its
+/// larger icon and shrinks what it gets, so an icon of the exact size stays
+/// sharp there.
 #[cfg(any(target_os = "windows", test))]
 fn icon_sizes(scale: f64) -> [u32; 2] {
     let scale = if scale.is_finite() && scale > 0. {
@@ -199,7 +202,7 @@ fn icon_sizes(scale: f64) -> [u32; 2] {
     } else {
         1.
     };
-    [16., 32.].map(|points| (points * scale).round().clamp(16., 256.) as u32)
+    [16., 24.].map(|points| (points * scale).round().clamp(16., 256.) as u32)
 }
 
 /// Ask for each optical size separately. Fall back to the corresponding
@@ -2586,12 +2589,12 @@ mod tests {
 
     #[test]
     fn window_and_taskbar_icons_follow_the_monitor_scale() {
-        assert_eq!(icon_sizes(1.), [16, 32]);
-        assert_eq!(icon_sizes(1.25), [20, 40]);
-        assert_eq!(icon_sizes(1.5), [24, 48]);
-        assert_eq!(icon_sizes(2.), [32, 64]);
-        assert_eq!(icon_sizes(10.), [160, 256]);
-        assert_eq!(icon_sizes(f64::NAN), [16, 32]);
+        assert_eq!(icon_sizes(1.), [16, 24]);
+        assert_eq!(icon_sizes(1.25), [20, 30]);
+        assert_eq!(icon_sizes(1.5), [24, 36]);
+        assert_eq!(icon_sizes(2.), [32, 48]);
+        assert_eq!(icon_sizes(10.), [160, 240]);
+        assert_eq!(icon_sizes(f64::NAN), [16, 24]);
     }
 
     #[test]

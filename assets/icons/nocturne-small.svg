@@ -1,19 +1,15 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 576 576" width="576" height="576" role="img">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="46 25 519 519" width="576" height="576" role="img">
   <title>Sue | Nocturne | Small</title>
   <defs>
-    <linearGradient id="slate" x1="0.35" y1="0" x2="0.65" y2="1">
-      <stop stop-color="#202126"/>
-      <stop offset="1" stop-color="#0c0c0f"/>
-    </linearGradient>
     <linearGradient id="light-silk" gradientUnits="userSpaceOnUse" x1="170" y1="105" x2="240" y2="339">
       <stop offset="0" stop-color="#fff"/>
       <stop offset="0.5" stop-color="#e2e5f4"/>
       <stop offset="1" stop-color="#b9bed8"/>
     </linearGradient>
     <linearGradient id="shade" gradientUnits="userSpaceOnUse" x1="331" y1="99" x2="415" y2="454">
-      <stop offset="0" stop-color="#777b91"/>
-      <stop offset="0.5" stop-color="#464955"/>
-      <stop offset="1" stop-color="#a6abc1"/>
+      <stop offset="0" stop-color="#9094a9"/>
+      <stop offset="0.5" stop-color="#6c7080"/>
+      <stop offset="1" stop-color="#b0b5c9"/>
     </linearGradient>
     <linearGradient id="hem" gradientUnits="userSpaceOnUse" x1="125" y1="346" x2="289" y2="501">
       <stop offset="0" stop-color="#ededff"/>
@@ -86,8 +82,7 @@
       <stop offset=".97" stop-color="#fff" stop-opacity="0"/>
     </radialGradient>
   </defs>
-  <rect id="tile" width="576" height="576" rx="165" fill="url(#slate)"/>
-
+  <path id="edge" opacity=".6" fill="#1b1c22" stroke="#1b1c22" stroke-width="26" stroke-linejoin="round" d="M101 214C60 37 533 -46 485 167C474 217 443 261 376 301C457 183 373 136 270 178ZM102 424C201 290 397 370 439 251C475 394 355 513 188 516C292 459 336 377 280 382ZM348 46C132 106 240 207 300 230C386 265 407 312 347 331C201 379 151 402 89 458C52 296 378 385 169 283C9 205 120 25 348 46ZM89 458C62 359 227 350 309 337C157 405 200 505 328 485C201 565 102 524 89 458ZM436 383a45 45 0 1 0 90 0a45 45 0 1 0 -90 0ZM177 282a109 109 0 1 0 218 0a109 109 0 1 0 -218 0Z"/>
   <path id="loop" fill="url(#shade)" d="M101 214C60 37 533 -46 485 167C474 217 443 261 376 301C457 183 373 136 270 178Z"/>
   <path id="reverse" fill="url(#shade)" d="M102 424C201 290 397 370 439 251C475 394 355 513 188 516C292 459 336 377 280 382Z"/>
   <g id="spectrum" transform="translate(286 282) scale(1.09)">

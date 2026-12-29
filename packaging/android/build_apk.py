@@ -224,7 +224,7 @@ def main() -> None:
     if args.trial:
         manifest = trial_manifest(manifest)
     (work / "AndroidManifest.xml").write_text(manifest, encoding="utf-8")
-    shutil.copy2(ROOT / "assets" / "icons" / "sue_icon.png", work / "res" / "mipmap-xxxhdpi" / "ic_launcher.png")
+    shutil.copy2(ROOT / "assets" / "icons" / "sue_tile_1024.png", work / "res" / "mipmap-xxxhdpi" / "ic_launcher.png")
     shutil.copytree(HERE / "res", work / "res", dirs_exist_ok=True)
     aapt2 = tool(build_tools, "aapt2")
     run([aapt2, "compile", "--dir", work / "res", "-o", work / "res.zip"])

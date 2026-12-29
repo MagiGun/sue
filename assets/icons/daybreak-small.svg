@@ -1,10 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 576 576" width="576" height="576" role="img">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="37 40 491 491" width="576" height="576" role="img">
   <title>Sue | Nocturne | Daybreak | Small</title>
   <defs>
-    <linearGradient id="slate" x1="0.35" y1="0" x2="0.65" y2="1">
-      <stop stop-color="#202126"/>
-      <stop offset="1" stop-color="#0c0c0f"/>
-    </linearGradient>
     <linearGradient id="face" gradientUnits="userSpaceOnUse" x1="310" y1="49" x2="166" y2="492">
       <stop offset="0" stop-color="#ffffff"/>
       <stop offset="0.5" stop-color="#fcfcff"/>
@@ -91,8 +87,7 @@
       <stop offset=".97" stop-color="#fff" stop-opacity="0"/>
     </radialGradient>
   </defs>
-  <rect id="tile" width="576" height="576" rx="165" fill="url(#slate)"/>
-
+  <path id="edge" opacity=".6" fill="#1b1c22" stroke="#1b1c22" stroke-width="26" stroke-linejoin="round" d="M126 243C29 86 407 -22 471 124C487 160 476 203 447 236C486 138 352 108 265 170C227 214 221 244 227 282ZM94 393C113 361 158 342 203 350C339 377 393 320 401 291C519 389 323 570 157 500C111 481 79 433 94 393ZM343 56C245 56 42 129 117 246C195 367 397 314 344 440C398 413 469 307 370 265C303 236 194 231 209 154C218 111 282 66 343 56ZM343 406C330 485 141 464 94 378C51 493 200 555 331 487C416 444 441 341 392 282C409 335 351 362 343 406ZM329 202a43 43 0 1 0 86 0a43 43 0 1 0 -86 0ZM145 320a113 113 0 1 0 226 0a113 113 0 1 0 -226 0Z"/>
   <path id="curl" fill="url(#back)" d="M126 243C29 86 407 -22 471 124C487 160 476 203 447 236C486 138 352 108 265 170C227 214 221 244 227 282Z"/>
   <path id="shadow" fill="url(#window)" d="M94 393C113 361 158 342 203 350C339 377 393 320 401 291C519 389 323 570 157 500C111 481 79 433 94 393Z"/>
   <g id="spectrum" transform="translate(258 320) scale(1.13)">

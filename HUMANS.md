@@ -282,7 +282,8 @@ to Plume. This preference belongs to your profile and leaves drawings
 and tool icon packs alone.
 
 The Sue button, Sue START, About, browser tab and supported window icons
-follow the choice. A pinned shortcut, the phone's home screen and other
+follow the choice. The icons have no background. Phones, tablets and
+Macs place a plate behind every icon, so Sue brings a dark one there. A pinned shortcut, the phone's home screen and other
 launchers that use the installed package can still show Plume.
 
 **Settings, Packages** lists the optional downloads: files Sue can use
