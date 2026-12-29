@@ -112,16 +112,22 @@ fn mark(paint: &PaintDriver, id: &str) -> Option<Pos2> {
 /// Tool Property's label `label` (the left column of the page),
 /// scrolled into view.
 fn in_view(paint: &mut PaintDriver, label: &str) -> egui::Rect {
-    let (top, bottom) = (120.0, 560.0);
+    let top = 120.0;
     for _ in 0..40 {
-        let found = paint
-            .settle(2)
+        let texts = paint.settle(2);
+        // The palette ends where the tabs of the one below it begin.
+        let bottom = texts
+            .iter()
+            .filter(|(text, rect)| text == "Color Wheel" && rect.left() < 300.0)
+            .map(|(_, rect)| rect.top())
+            .fold(560.0, f32::min);
+        let found = texts
             .into_iter()
             .filter(|(text, rect)| text == label && rect.left() < 300.0)
             .map(|(_, rect)| rect)
             .next();
         let by = match found {
-            Some(rect) if rect.top() >= top && rect.bottom() + 30.0 <= bottom => {
+            Some(rect) if rect.top() >= top && rect.bottom() + 40.0 <= bottom => {
                 // Let the scrolling come to rest before anything is
                 // clicked there.
                 let rect = paint

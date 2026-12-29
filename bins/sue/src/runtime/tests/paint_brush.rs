@@ -666,6 +666,11 @@ impl Paint {
         paint
     }
 
+    /// How many steps the history holds.
+    fn steps(&self) -> usize {
+        self.runtime.engine.history.depth()
+    }
+
     /// One frame with `events`, 16 thousandths of a second on.
     fn step(&mut self, events: Vec<egui::Event>) {
         let raw = next_frame_input(&self.ctx, events);
@@ -925,7 +930,16 @@ fn gesture(
     for command in tool {
         paint.command(command);
     }
+    let steps = paint.steps();
     paint.drag(from, from + to, from + lift, modifiers);
+    if tool.contains(&"tool.pen") {
+        // A stroke lands beside the interface, later on a busy computer.
+        let given_up = Instant::now() + Duration::from_secs(20);
+        while paint.steps() == steps && Instant::now() < given_up {
+            std::thread::sleep(Duration::from_millis(2));
+            paint.settle(1);
+        }
+    }
     for command in after {
         paint.command(command);
     }

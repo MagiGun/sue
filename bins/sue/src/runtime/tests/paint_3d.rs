@@ -112,6 +112,9 @@ const COLUMN: f32 = 200.0;
 /// Where the control named `name` is, scrolled into Tool Property's view
 /// with the wheel when it is above or below it.
 pub(super) fn control(paint: &mut PaintDriver, name: &str) -> egui::Rect {
+    // The list glides on after the wheel stops: a row is handed out once
+    // two looks in a row find it in the same place.
+    let mut seen = None;
     // (A figure's Tool Property is long: its face alone has thirty
     // sliders.)
     for _ in 0..300 {
@@ -148,8 +151,16 @@ pub(super) fn control(paint: &mut PaintDriver, name: &str) -> egui::Rect {
             .fold(top, |edge, (_, _, rect)| edge.max(rect.bottom() + 4.));
         let y = found.center().y;
         if y >= top && y <= bottom {
-            return found;
+            if seen
+                .replace(y)
+                .is_some_and(|last: f32| (last - y).abs() < 0.1)
+            {
+                return found;
+            }
+            paint.settle(2);
+            continue;
         }
+        seen = None;
         let over = pos2(x, (top + bottom) / 2.0);
         let by = if y > bottom { -40.0 } else { 40.0 };
         paint.step(vec![

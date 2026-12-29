@@ -565,11 +565,15 @@ fn settings_fits_each_screen_and_how_it_is_held() {
     // A desktop's keeps a largest size, 880 by 620 by the spec, and fits
     // a small window with a margin round it.
     let big = sheet(&mut runtime, "desktop", 1920.0, 1080.0);
-    assert_eq!(big.size(), vec2(880.0, 620.0));
+    // The edges lie on whole pixels, which may add part of one.
+    let fits = |rect: egui::Rect, size: egui::Vec2| {
+        (rect.size() - size).abs().max_elem() <= 1.0 / ctx.pixels_per_point()
+    };
+    assert!(fits(big, vec2(880.0, 620.0)), "{big:?}");
     let small = sheet(&mut runtime, "desktop", 600.0, 420.0);
     let window = egui::Rect::from_min_size(Pos2::ZERO, vec2(600.0, 420.0));
     assert!(window.contains_rect(small), "{small:?}");
-    assert_eq!(small.size(), vec2(600.0 - 48.0, 420.0 - 64.0), "{small:?}");
+    assert!(fits(small, vec2(600.0 - 48.0, 420.0 - 64.0)), "{small:?}");
     let _ = std::fs::remove_dir_all(&root);
 }
 

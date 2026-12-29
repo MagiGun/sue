@@ -183,7 +183,9 @@ fn frame(
                 }
             }
             egui::Shape::LineSegment { points, stroke }
-                if (points[0].y - points[1].y).abs() < 0.5 && clip.contains(points[0]) =>
+                // The clip's edges lie on whole pixels, the line's need not.
+                if (points[0].y - points[1].y).abs() < 0.5
+                    && clip.expand(1.5).contains(points[0]) =>
             {
                 let (a, b) = (points[0].x, points[1].x);
                 lines.push((points[0].y, [a.min(b), a.max(b)], stroke.color, clip));

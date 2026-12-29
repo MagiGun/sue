@@ -222,6 +222,7 @@ fn every_built_in_brush_paints_through_the_engine_and_ends_no_wider_than_its_bod
             // no edge to its line: a tip that falls at an end may be one
             // of the larger ones, never a blob over what the body holds.
             let scattered = scatters(&preset);
+            let bristled = preset.value("paint.bristles").is_some_and(|v| v > 0.0);
             // The brush's size in layer pixels (the view is at 100 %).
             let tip = preset.value(sue_model::brush::param::SIZE).unwrap_or(0.0);
             // The Multiple layers eraser is laid plain into every layer
@@ -287,8 +288,12 @@ fn every_built_in_brush_paints_through_the_engine_and_ends_no_wider_than_its_bod
                 // column. Its end may hold two tips of the brush's own size
                 // overlapping in a column (a third more than one), or a
                 // column a sixth more than the body's, never a blob.
+                // Loose bristles leave gaps by chance (each stroke has its
+                // own seed), so one column may hold a few more of them.
                 let allowed = if scattered {
                     (body + body / 6 + 1).max((tip * 4.0 / 3.0).ceil() as usize + 1)
+                } else if bristled {
+                    body + body / 6 + 1
                 } else {
                     body + 1
                 };
