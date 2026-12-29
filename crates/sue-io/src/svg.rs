@@ -22,6 +22,11 @@ pub struct SvgShape {
     pub fill: Option<[u8; 3]>,
     /// Its stroke width, in the drawing's pixels.
     pub width: f32,
+    /// Another outline of the shape before it (a path of several): the
+    /// two fill together, so a hole stays open.
+    pub joined: bool,
+    /// Fills by the even-odd rule instead of the nonzero one.
+    pub even_odd: bool,
 }
 
 /// An SVG drawing: its size and its shapes, in drawing order.
@@ -65,6 +70,7 @@ struct Style {
     transform: Affine,
     stroke: Option<[u8; 3]>,
     fill: Option<[u8; 3]>,
+    even_odd: bool,
     width: f32,
 }
 
@@ -117,6 +123,7 @@ pub fn parse_svg(text: &str) -> Result<SvgDrawing, String> {
             transform: IDENTITY,
             stroke: None,
             fill: Some([0, 0, 0]),
+            even_odd: false,
             width: 1.0,
         });
         let mut style = parent;
@@ -126,6 +133,7 @@ pub fn parse_svg(text: &str) -> Result<SvgDrawing, String> {
         let mut paint = |key: &str, value: &str| match key {
             "stroke" => style.stroke = color(value),
             "fill" => style.fill = color(value),
+            "fill-rule" => style.even_odd = value.trim() == "evenodd",
             "stroke-width" => {
                 if let Some(width) = number_prefix(value) {
                     style.width = width;
@@ -133,7 +141,7 @@ pub fn parse_svg(text: &str) -> Result<SvgDrawing, String> {
             }
             _ => {}
         };
-        for key in ["stroke", "fill", "stroke-width"] {
+        for key in ["stroke", "fill", "fill-rule", "stroke-width"] {
             if let Some(value) = get(key) {
                 paint(key, value);
             }
@@ -209,10 +217,12 @@ pub fn parse_svg(text: &str) -> Result<SvgDrawing, String> {
             - style.transform[1] * style.transform[2])
             .abs()
             .sqrt();
+        let before = drawing.shapes.len();
         for (points, closed) in outlines {
             if points.len() < 2 || (style.stroke.is_none() && style.fill.is_none()) {
                 continue;
             }
+            let joined = drawing.shapes.len() > before;
             drawing.shapes.push(SvgShape {
                 points: points
                     .into_iter()
@@ -222,6 +232,8 @@ pub fn parse_svg(text: &str) -> Result<SvgDrawing, String> {
                 stroke: style.stroke,
                 fill: style.fill,
                 width: style.width * scale,
+                joined,
+                even_odd: style.even_odd,
             });
         }
     }
@@ -815,6 +827,8 @@ mod tests {
                     stroke: None,
                     fill: Some([200, 30, 40]),
                     width: 1.0,
+                    joined: false,
+                    even_odd: false,
                 },
                 SvgShape {
                     points: vec![[0.0, 0.0], [100.0, 50.0]],
@@ -822,6 +836,8 @@ mod tests {
                     stroke: Some([0, 0, 0]),
                     fill: None,
                     width: 3.0,
+                    joined: false,
+                    even_odd: false,
                 },
             ],
         };

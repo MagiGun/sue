@@ -1199,15 +1199,17 @@ impl SuePaint {
                 .and_then(|text| sue_io::svg::parse_svg(&text))
                 .and_then(|drawing| {
                     let lines = crate::vector::from_svg(&drawing, size);
-                    if lines.is_empty() {
+                    let fills = crate::vector::fills::from_svg(&drawing, size);
+                    let Some((spawns, id)) =
+                        doc::add_vector_drawing(arena, picture, below, &name, &lines, fills)?
+                    else {
                         return Err(tr!("the-drawing-has-no-lines"));
-                    }
-                    let (spawn, id) =
-                        doc::add_vector_lines(arena, picture, below, name.clone(), &lines)?;
-                    Ok((
-                        doc::Edit::new(tr!("import-vector", name = name)).then(spawn),
-                        Some(id),
-                    ))
+                    };
+                    let edit = spawns.into_iter().fold(
+                        doc::Edit::new(tr!("import-vector", name = name)),
+                        doc::Edit::then,
+                    );
+                    Ok((edit, Some(id)))
                 }),
             _ => photo::pattern(path, &bytes, size).and_then(|(raster, profile_ignored)| {
                 ignored = profile_ignored;

@@ -28,6 +28,7 @@ use sue_model::{AttributeData, BrushPreset, Domain, Geometry, PrimKind, Response
 use crate::brush::{Copy2D, Finish, SAME, Sample, Stroke, Tip, TipShape};
 use crate::doc::Edit;
 
+pub mod fills;
 pub mod transform;
 
 /// The class of a vector layer.
@@ -199,6 +200,8 @@ pub fn svg_shapes(lines: &[Line], offset: [f32; 2]) -> Vec<sue_io::svg::SvgShape
                 stroke: None,
                 fill: Some(rgb),
                 width: 0.0,
+                joined: false,
+                even_odd: false,
             }
         })
         .collect()
@@ -340,29 +343,17 @@ fn texts<'a>(geometry: &'a Geometry, domain: Domain, name: &str) -> Option<&'a [
     }
 }
 
-/// The shapes of an SVG `drawing` as lines: each stroked shape along its
-/// outline in its stroke color and width, each filled one along its
-/// outline in its fill color, made smaller to fit `size` when larger.
+/// The strokes of an SVG `drawing` as lines, each along its outline in
+/// its color and width, made smaller to fit `size` when larger.
+/// [`fills::from_svg`] has what is filled.
 #[must_use]
 pub fn from_svg(drawing: &sue_io::svg::SvgDrawing, size: [u32; 2]) -> Vec<Line> {
-    let scale = if drawing.width > 0.0 && drawing.height > 0.0 {
-        (size[0] as f32 / drawing.width)
-            .min(size[1] as f32 / drawing.height)
-            .min(1.0)
-    } else {
-        1.0
-    };
+    let scale = fills::fit(drawing, size);
     drawing
         .shapes
         .iter()
         .filter_map(|shape| {
-            let color = shape.stroke.or(shape.fill)?;
-            let rgb = color.map(|channel| f32::from(channel) / 255.0);
-            let width = if shape.stroke.is_some() {
-                shape.width
-            } else {
-                1.0
-            };
+            let rgb = shape.stroke?.map(|channel| f32::from(channel) / 255.0);
             let mut points = shape.points.clone();
             if shape.closed
                 && let Some(first) = points.first().copied()
@@ -384,7 +375,7 @@ pub fn from_svg(drawing: &sue_io::svg::SvgDrawing, size: [u32; 2]) -> Vec<Line> 
             Some(Line {
                 samples,
                 tip: Tip {
-                    size: (width * scale).max(1.0),
+                    size: (shape.width * scale).max(1.0),
                     ..Tip::default()
                 },
                 colors: [rgb, rgb],
@@ -2924,7 +2915,8 @@ mod tests {
     fn an_svg_drawing_becomes_lines_that_fit_the_canvas() {
         let drawing = sue_io::svg::parse_svg(
             r##"<svg width="200" height="100"><path d="M0 0 L200 100" stroke="#ff0000" stroke-width="4"/>
-            <rect x="10" y="10" width="20" height="20" fill="blue"/></svg>"##,
+            <rect x="10" y="10" width="20" height="20" fill="blue" stroke="blue"/>
+            <circle cx="150" cy="50" r="20" fill="green"/></svg>"##,
         )
         .unwrap();
         let lines = from_svg(&drawing, [100, 100]);
@@ -2937,6 +2929,10 @@ mod tests {
         assert!((lines[0].tip.size - 2.0).abs() < 1e-3);
         assert_eq!(lines[0].colors[0], [1.0, 0.0, 0.0]);
         assert_eq!(lines[1].samples.len(), 5, "the square closes");
+        assert!(
+            fills::from_svg(&drawing, [100, 100]).is_some(),
+            "the circle is only filled, so it is no line"
+        );
         assert!(render(&lines, 100, 100).is_some());
     }
 

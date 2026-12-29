@@ -1490,6 +1490,7 @@ imported = Imported
 the-file-is-not-text = The file is not text
 the-drawing-has-no-lines = The drawing has no lines
 import-vector = Import Vector { $name }
+vector-fills = { $name } fills
 the-picture-has-no-pixels = The picture has no pixels
 pattern-from = Pattern from { $name }
 draw-tips-shape-layer-first = Draw the tip's shape on the layer first

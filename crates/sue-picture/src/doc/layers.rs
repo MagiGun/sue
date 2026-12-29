@@ -335,6 +335,62 @@ pub fn add_vector_lines(
     Ok((landed(arena, picture, below, layer), id))
 }
 
+/// An imported vector drawing right above `below`: its `lines` on a
+/// vector layer, and its `fills`, when it has any, on a raster layer under
+/// them; the spawns, and the layer to pick. `None` when it has neither.
+///
+/// # Errors
+/// If the lines cannot be drawn or the fills are not the picture's size.
+pub fn add_vector_drawing(
+    arena: &Arena,
+    picture: EntityId,
+    below: Option<EntityId>,
+    name: &str,
+    lines: &[crate::vector::Line],
+    fills: Option<RasterTile2D>,
+) -> Result<Option<(Vec<SpawnEntity>, EntityId)>, String> {
+    let [width, height] = size_of(arena, picture)?;
+    let mut parts = Vec::new();
+    if let Some(raster) = fills {
+        if raster.width() != width || raster.height() != height {
+            return Err(tr!("layer-not-pictures-size"));
+        }
+        let name = if lines.is_empty() {
+            name.to_owned()
+        } else {
+            tr!("vector-fills", name = name)
+        };
+        parts.push(Entity::new(name, raster).with_class(class::LAYER));
+    }
+    if !lines.is_empty() {
+        let raster =
+            crate::vector::render(lines, width, height).ok_or(tr!("the-lines-cannot-be-drawn"))?;
+        parts.push(
+            Entity::new(name.to_owned(), raster)
+                .with_class(crate::vector::CLASS)
+                .with_ext(crate::vector::to_geometry(lines)),
+        );
+    }
+    let Some(picked) = parts.last().map(Entity::id) else {
+        return Ok(None);
+    };
+    let (keys, folder) = landing(arena, picture, below, parts.len());
+    let spawns = parts
+        .into_iter()
+        .zip(keys)
+        .map(|(layer, order)| {
+            let id = layer.id();
+            joined(
+                SpawnEntity::new(layer)
+                    .with_relation(Relation::new(picture, CHILD, id).ordered(order)),
+                folder,
+                id,
+            )
+        })
+        .collect();
+    Ok(Some((spawns, picked)))
+}
+
 /// A paper layer under every other layer.
 #[must_use]
 pub fn add_paper(arena: &Arena, picture: EntityId, color: Color) -> (SpawnEntity, EntityId) {
