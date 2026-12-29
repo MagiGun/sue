@@ -231,7 +231,11 @@ pub(crate) const TREE: &[Entry] = &[
     ),
     Sub(
         || tr!("audio"),
-        &[Item("anim.audio.settings"), Item("anim.export.audio")],
+        &[
+            Item("anim.audio.settings"),
+            Item("anim.audio.clip_delete"),
+            Item("anim.export.audio"),
+        ],
     ),
 ];
 

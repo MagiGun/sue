@@ -1465,6 +1465,12 @@ Once a canvas is open:
   timeline from the frame you are on. It plays along when you play the
   animation; drag its bar to move it, and right-click it to mute or delete
   it.
+- **Cut a recording:** Click a sound's bar to choose it. Drag its left or
+  right edge to trim it, and the handles at its top corners to fade it in
+  or out. Split Clip in its menu cuts it at the playhead, and Delete takes
+  the chosen piece away. Pieces may overlap: both play. Click again to
+  reach the piece underneath. Audio Clip Settings has the volume and
+  exact numbers.
 - **Timeline:** Animation, Timeline, Change Frame Rate changes the frame
   rate and length without moving your keys; Export Animation, Animation Cels
   saves every cel as its own picture.

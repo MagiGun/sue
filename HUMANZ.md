@@ -2851,6 +2851,16 @@ audio clip is mixed into one stereo `Shared` buffer at 48 kHz (mixed again
 only when the clips change) and the shared Transport plays it from the
 frame shown, again at each loop, and stops with playback.
 
+A track holds any number of clips, and clips that overlap add up. A clip is
+named by its track and its id. `anim::audio::clips::shaped` gives what one
+gesture (move, trim, fade, split, delete) makes of a clip, for the preview
+under the pointer and for the edit alike, and `change` returns the new
+`Sequence` for one `SequenceEdit`. A split never copies samples. When it
+goes through a fade, each half keeps its place on the same ramp in
+`audio.fade_in_from` and `audio.fade_out_to`, and resampling reads across
+the cut, so the halves mix to the very samples of the uncut clip. Playback,
+export, the waveform and lip cues all read a clip through `audio::Window`.
+
 **3D layers.** A 3D layer (`sue.paint.layer3d`, Layer, New Layer, 3D Layer
 with a cube, sphere, cylinder, cone or plane, or File, Import, 3D Data for an
 OBJ model through `sue_io::ObjFormat`) links by `sue.ref` to a model entity

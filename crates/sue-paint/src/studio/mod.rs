@@ -857,9 +857,6 @@ pub struct SuePaint {
     pub(crate) webtoon_source: Option<(EntityId, [u32; 2])>,
     /// The timeline drives what shows (Enable Timeline).
     pub(crate) timeline_on: bool,
-    /// An audio clip being dragged in the timeline: its track, where the
-    /// drag began (frame) and the clip's start then.
-    pub(crate) audio_drag: Option<(usize, i64, i64)>,
     /// Where the Timeline palette looks: its zoom, the first frame at its
     /// left and how far its tracks are scrolled.
     pub(crate) timeline_view: crate::panels::timeline::TimelineView,
@@ -1279,7 +1276,6 @@ impl Default for SuePaint {
             webtoon: (1280, 800),
             webtoon_source: None,
             timeline_on: true,
-            audio_drag: None,
             timeline_view: crate::panels::timeline::TimelineView::default(),
             anim_ui: crate::panels::timeline::AnimUi::default(),
             camera_pending: None,

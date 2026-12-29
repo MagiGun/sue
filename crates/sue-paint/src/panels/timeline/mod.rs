@@ -164,6 +164,7 @@ pub(crate) const MENU: &[&str] = &[
     "anim.time_unit.seconds",
     "anim.time_unit.timecode",
     "anim.audio.settings",
+    "anim.audio.clip_delete",
     "anim.export.audio",
 ];
 
@@ -310,6 +311,8 @@ pub(crate) struct AnimUi {
     pub sound_settings: Option<SoundSettings>,
     /// The audio track last picked.
     pub audio_track: Option<usize>,
+    /// The audio clip chosen, and a drag of it.
+    pub clips: tracks::sound::Clips,
     /// How big the cels' pictures are.
     pub thumbs: Thumbs,
     /// How times read.
@@ -330,8 +333,8 @@ pub(crate) struct AnimUi {
     /// The changes a marker's drag has shown so far, undone and kept as
     /// one step when it ends.
     pub marker_live: Vec<crate::doc::Edit>,
-    /// Each audio track's waveform, keyed by clip settings and source revision.
-    pub peaks: HashMap<usize, (u64, Vec<f32>)>,
+    /// Each recording's waveform and the revision it was read at.
+    pub peaks: HashMap<EntityId, (u64, Vec<f32>)>,
     /// Playback measured: when the frame last changed, and the frames a
     /// second seen over the last second.
     pub clock: Option<(sue_platform::time::Instant, u32)>,

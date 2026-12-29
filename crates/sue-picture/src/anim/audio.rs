@@ -9,7 +9,13 @@ use sue_model::Clip;
 
 use super::{MIX_RATE, VOLUME};
 
+pub mod clips;
+
 const FADES: [&str; 2] = ["audio.fade_in", "audio.fade_out"];
+// Where in the recording a fade in starts and a fade out ends, for a clip
+// that was cut in the middle of one. Both halves then share the ramp.
+// Without it a fade starts at its end of the clip.
+const RAMPS: [&str; 2] = ["audio.fade_in_from", "audio.fade_out_to"];
 
 /// Complete sample frames before a video frame at this rational rate.
 /// Use the absolute frame at both ends of a cut to avoid rounding drift.
@@ -19,9 +25,14 @@ pub fn sample_at(frame: u32, rate: sue_core::Rate) -> u64 {
     u64::try_from(count / u128::from(rate.numerator())).unwrap_or(u64::MAX)
 }
 
-/// Fade lengths in seconds, measured from the cut edges.
-#[must_use]
-pub fn fades(clip: &Clip) -> [f64; 2] {
+fn ramp(clip: &Clip, side: usize) -> Option<Time> {
+    match clip.properties.get(RAMPS[side]) {
+        Some(Value::Time(at)) => Some(*at),
+        _ => None,
+    }
+}
+
+fn lengths(clip: &Clip) -> [f64; 2] {
     FADES.map(|key| {
         clip.properties
             .get(key)
@@ -29,6 +40,31 @@ pub fn fades(clip: &Clip) -> [f64; 2] {
             .filter(|s| s.is_finite() && *s > 0.0)
             .unwrap_or_default()
     })
+}
+
+/// Fade lengths in seconds, measured from the cut edges.
+#[must_use]
+pub fn fades(clip: &Clip) -> [f64; 2] {
+    let [rise, fall] = lengths(clip);
+    let span = clip.duration.seconds();
+    [
+        ramp(clip, 0).map_or(rise, |from| {
+            ((from - clip.source_in).seconds() + rise).clamp(0.0, span)
+        }),
+        ramp(clip, 1).map_or(fall, |to| {
+            ((clip.source_in + clip.duration - to).seconds() + fall).clamp(0.0, span)
+        }),
+    ]
+}
+
+/// The fades with everything about them that is heard or drawn, to tell
+/// one state of a clip from another.
+#[must_use]
+pub fn fade_key(clip: &Clip) -> ([u64; 2], [Option<Time>; 2]) {
+    (
+        lengths(clip).map(f64::to_bits),
+        [0, 1].map(|side| ramp(clip, side)),
+    )
 }
 
 /// Change the gain of just this use of the recording.
@@ -45,10 +81,10 @@ pub fn set_volume(clip: &mut Clip, volume: f32) {
 /// ends, all in seconds. Reject empty or invalid edits without changing
 /// the clip. The clip stays at the same place on the timeline.
 #[must_use]
-pub fn set_timing(clip: &mut Clip, pcm: &PCMFloat1D, cuts: [f64; 2], fades: [f64; 2]) -> bool {
+pub fn set_timing(clip: &mut Clip, pcm: &PCMFloat1D, cuts: [f64; 2], ramps: [f64; 2]) -> bool {
     if cuts
         .into_iter()
-        .chain(fades)
+        .chain(ramps)
         .any(|v| !v.is_finite() || v < 0.0)
     {
         return false;
@@ -59,14 +95,22 @@ pub fn set_timing(clip: &mut Clip, pcm: &PCMFloat1D, cuts: [f64; 2], fades: [f64
     if left == 0 {
         return false;
     }
+    let shown = fades(clip);
+    let kept = Window::new(clip, pcm).cuts();
     clip.source_in = Time::from_samples(head as i64, rate);
     clip.duration = Time::from_samples(left as i64, rate);
-    for (key, seconds) in FADES.into_iter().zip(fades) {
-        if seconds == 0.0 {
-            clip.properties.remove(key);
+    for side in 0..2 {
+        // The rest of a ramp that was cut through stays as it is until
+        // its own end or length changes.
+        if ramp(clip, side).is_some() && ramps[side] == shown[side] && cuts[side] == kept[side] {
+            continue;
+        }
+        clip.properties.remove(RAMPS[side]);
+        if ramps[side] == 0.0 {
+            clip.properties.remove(FADES[side]);
         } else {
             clip.properties
-                .set(key, seconds.min(pcm.duration_seconds()));
+                .set(FADES[side], ramps[side].min(pcm.duration_seconds()));
         }
     }
     true
@@ -90,8 +134,16 @@ pub struct Window<'a> {
 struct Trim {
     first: usize,
     frames: usize,
-    fade_in: usize,
-    fade_out: usize,
+    // In sample frames of the recording: where the fade in starts and
+    // how long it is, where the fade out ends and how long it is.
+    rise: (usize, usize),
+    fall: (usize, usize),
+    // The mix sample on which the recording's own first sample would
+    // play. Cutting a clip never moves it, so both halves read the same
+    // recording at the same instants as the whole did.
+    zero: i64,
+    // The mix sample the clip itself starts on.
+    start: i64,
 }
 
 impl<'a> Window<'a> {
@@ -102,14 +154,35 @@ impl<'a> Window<'a> {
         let rate = pcm.sample_rate();
         let first = frames_at(clip.source_in.seconds(), rate).min(pcm.frames());
         let frames = frames_at(clip.duration.seconds(), rate).min(pcm.frames() - first);
-        let [fade_in, fade_out] = fades(clip).map(|s| frames_at(s, rate).min(frames));
+        let [rise, fall] = lengths(clip).map(|s| frames_at(s, rate));
+        let sample = |at: Time| frames_at(at.seconds(), rate);
         Self {
             pcm,
             trim: Trim {
                 first,
                 frames,
-                fade_in,
-                fade_out,
+                rise: ramp(clip, 0).map_or((first, rise.min(frames)), |at| (sample(at), rise)),
+                fall: ramp(clip, 1)
+                    .map_or((first + frames, fall.min(frames)), |at| (sample(at), fall)),
+                zero: (clip.start - clip.source_in).sample(MIX_RATE),
+                start: clip.start.sample(MIX_RATE),
+            },
+        }
+    }
+
+    /// The whole recording, to draw it once for all its clips.
+    #[must_use]
+    pub fn whole(pcm: &'a PCMFloat1D) -> Self {
+        let frames = pcm.frames();
+        Self {
+            pcm,
+            trim: Trim {
+                first: 0,
+                frames,
+                rise: (0, 0),
+                fall: (frames, 0),
+                zero: 0,
+                start: 0,
             },
         }
     }
@@ -140,18 +213,36 @@ impl<'a> Window<'a> {
             [self.trim.first * channels..(self.trim.first + self.trim.frames) * channels]
     }
 
+    /// The first sample frame of the recording that plays.
+    #[must_use]
+    pub fn first(self) -> usize {
+        self.trim.first
+    }
+
     /// A linear ramp reaches silence on its outermost sample, including
-    /// a one-sample fade. When the two ramps overlap both apply.
+    /// a one-sample fade. When the two ramps overlap both apply. `frame`
+    /// counts from the start of the recording.
     fn level(self, frame: usize) -> f32 {
         let mut gain = 1.0;
-        if frame < self.trim.fade_in {
-            gain *= frame as f32 / (self.trim.fade_in - 1).max(1) as f32;
-        }
-        let remaining = self.trim.frames - 1 - frame;
-        if remaining < self.trim.fade_out {
-            gain *= remaining as f32 / (self.trim.fade_out - 1).max(1) as f32;
-        }
+        let mut apply = |passed: usize, count: usize| {
+            if passed < count {
+                gain *= passed as f32 / (count - 1).max(1) as f32;
+            }
+        };
+        let (from, count) = self.trim.rise;
+        apply(frame.saturating_sub(from), count);
+        let (to, count) = self.trim.fall;
+        apply(to.saturating_sub(frame + 1), count);
         gain
+    }
+
+    /// No fade touches this clip-relative range.
+    #[must_use]
+    pub fn steady(self, range: Range<usize>) -> bool {
+        let (from, rise) = self.trim.rise;
+        let (to, fall) = self.trim.fall;
+        self.trim.first + range.start >= from.saturating_add(rise)
+            && self.trim.first + range.end <= to.saturating_sub(fall)
     }
 
     /// The largest absolute sample in a clip-relative range, all channels.
@@ -162,13 +253,13 @@ impl<'a> Window<'a> {
         let channels = self.channels();
         let samples = &self.samples()[first * channels..end * channels];
         let peak = |frame: &[f32]| frame.iter().fold(0.0_f32, |p, s| p.max(s.abs()));
-        if first >= self.trim.fade_in && end <= self.trim.frames - self.trim.fade_out {
+        if self.steady(first..end) {
             return peak(samples);
         }
         samples
             .chunks_exact(channels)
             .enumerate()
-            .map(|(index, frame)| peak(frame) * self.level(first + index))
+            .map(|(index, frame)| peak(frame) * self.level(self.trim.first + first + index))
             .fold(0.0, f32::max)
     }
 
@@ -179,15 +270,12 @@ impl<'a> Window<'a> {
         if self.trim.frames == 0 {
             return None;
         }
-        if self.trim.frames == self.pcm.frames()
-            && self.trim.fade_in == 0
-            && self.trim.fade_out == 0
-        {
+        if self.trim.frames == self.pcm.frames() && self.steady(0..self.trim.frames) {
             return Some(Cow::Borrowed(self.pcm));
         }
         let mut out = Vec::with_capacity(self.samples().len());
         for (frame, values) in self.samples().chunks_exact(self.channels()).enumerate() {
-            let gain = self.level(frame);
+            let gain = self.level(self.trim.first + frame);
             out.extend(values.iter().map(|sample| sample * gain));
         }
         PCMFloat1D::new(self.pcm.sample_rate(), self.pcm.channels(), out)
@@ -195,18 +283,46 @@ impl<'a> Window<'a> {
             .map(Cow::Owned)
     }
 
-    fn mixed_frames(self) -> u64 {
-        (self.trim.frames as f64 * f64::from(MIX_RATE) / f64::from(self.pcm.sample_rate())).ceil()
-            as u64
+    /// The mix samples `clip` plays on. A clip that runs to the end of
+    /// its recording plays all of it. Any other stops where a clip that
+    /// starts at that time would begin.
+    fn plays(self, clip: &Clip) -> Range<u64> {
+        let end = if self.trim.first + self.trim.frames == self.pcm.frames() {
+            let frames = self.pcm.frames() as f64 * f64::from(MIX_RATE);
+            self.trim.zero + (frames / f64::from(self.pcm.sample_rate())).ceil() as i64
+        } else {
+            clip.end().sample(MIX_RATE)
+        };
+        let start = clip.start.sample(MIX_RATE).max(0);
+        start as u64..end.max(start) as u64
     }
 
-    /// Interpolate faded samples inside this clip only. The last sample
-    /// holds until the cut and never borrows from the discarded tail.
+    /// How many of the clip's sample frames play before this mix sample.
+    /// None do before the clip starts, also when the cut fell between two
+    /// samples of the recording.
+    #[must_use]
+    pub fn before(self, sample: u64) -> usize {
+        if i128::from(sample) <= i128::from(self.trim.start) {
+            return 0;
+        }
+        let passed = (i128::from(sample) - i128::from(self.trim.zero)).max(0) as u128;
+        let frame = (passed * u128::from(self.pcm.sample_rate())).div_ceil(u128::from(MIX_RATE));
+        usize::try_from(frame)
+            .unwrap_or(usize::MAX)
+            .saturating_sub(self.trim.first)
+            .min(self.trim.frames)
+    }
+
+    /// Add the recording at sample frame `t`, between two samples in
+    /// proportion. A cut picks when the recording is heard and not what
+    /// it is made of, so the last instant before one still leans on the
+    /// sample after it. That is what makes a cut inaudible.
     fn add(self, frame: &mut [f32], t: f64, volume: f32) {
-        let samples = self.samples();
+        let samples = self.pcm.samples();
         let channels = self.channels();
-        let first = (t as usize).min(self.trim.frames - 1);
-        let second = (first + 1).min(self.trim.frames - 1);
+        let last = self.pcm.frames() - 1;
+        let first = (t as usize).min(last);
+        let second = (first + 1).min(last);
         let fraction = (t - first as f64) as f32;
         let a = self.level(first);
         let b = self.level(second);
@@ -273,8 +389,7 @@ impl Mixer {
                 if sound.frames() == 0 {
                     continue;
                 }
-                let start = clip.start.sample(MIX_RATE).max(0) as u64;
-                let end = start.saturating_add(sound.mixed_frames());
+                let Range { start, end } = sound.plays(clip);
                 through = through.max(end);
                 clips.push(Placed {
                     pcm: pcm.clone(),
@@ -333,7 +448,7 @@ impl Mixer {
             let until = end.min(clip.end);
             let block = &mut out[(from - first) as usize * 2..(until - first) as usize * 2];
             for (i, frame) in block.as_chunks_mut::<2>().0.iter_mut().enumerate() {
-                let t = ((from - clip.start) + i as u64) as f64 * clip.ratio;
+                let t = ((from as i64 + i as i64) - clip.trim.zero) as f64 * clip.ratio;
                 sound.add(frame, t, clip.volume);
             }
         }
@@ -357,7 +472,8 @@ impl Mixer {
             for (i, frame) in out.as_chunks_mut::<2>().0.iter_mut().enumerate() {
                 let at = position(i);
                 if (start..end).contains(&at) {
-                    sound.add(frame, (at - start) * clip.ratio, clip.volume);
+                    let t = (at - clip.trim.zero as f64) * clip.ratio;
+                    sound.add(frame, t, clip.volume);
                 }
             }
         }
@@ -512,7 +628,7 @@ mod tests {
     }
 
     #[test]
-    fn audio_edits_resample_inside_the_cuts_and_keep_the_last_sample() {
+    fn audio_edits_resample_across_the_cuts_and_hold_the_last_sample_of_the_recording() {
         let mut arena = Arena::new();
         let pcm = PCMFloat1D::new(24_000, 1, vec![1.0, 0.25, 0.5, -1.0]).unwrap();
         let entity = Entity::new("Tone", pcm);
@@ -529,7 +645,7 @@ mod tests {
         track.insert(clip);
         let mut sequence = Sequence::new(Rate::FPS_24, MIX_RATE);
         sequence.tracks.push(track);
-        let expected = [0.25, 0.25, 0.375, 0.375, 0.5, 0.5, 0.5, 0.5];
+        let expected = [0.25, 0.25, 0.375, 0.375, 0.5, 0.5, -0.25, -0.25];
         assert_eq!(anim::mix(&arena, &sequence).unwrap().samples(), &expected);
         assert_eq!(
             anim::scrub(&arena, &sequence, 0).unwrap().samples(),
@@ -543,6 +659,12 @@ mod tests {
             anim::mix_range(&arena, &sequence, 4, 99)
                 .unwrap()
                 .is_empty()
+        );
+        let clip = &mut sequence.tracks[0].clips_mut()[0];
+        assert!(set_timing(clip, source(&arena, id), [0.0; 2], [0.0; 2]));
+        assert_eq!(
+            anim::mix(&arena, &sequence).unwrap().samples()[12..],
+            [-1.0; 4]
         );
         sequence.tracks[0].clips_mut()[0].enabled = false;
         assert!(anim::mix(&arena, &sequence).is_none());
