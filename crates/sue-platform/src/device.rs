@@ -119,6 +119,28 @@ impl FormFactor {
         }
     }
 
+    /// A canvas can still have its 300 by 150 backing buffer when winit
+    /// opens it. Use its CSS box for split views. Limit the result to the
+    /// real screen for phones requesting a wider desktop site. Neither
+    /// measurement depends on the initial interface zoom.
+    #[cfg(any(test, target_arch = "wasm32"))]
+    pub(crate) fn for_page(
+        touch: bool,
+        mobile_agent: bool,
+        screen: Option<f32>,
+        canvas: Option<f32>,
+        surface: f32,
+    ) -> Self {
+        let valid = |side: &f32| side.is_finite() && *side > 0.;
+        let screen = screen.filter(valid);
+        let page = canvas.filter(valid).or(screen).unwrap_or(surface);
+        Self::for_browser(
+            touch,
+            mobile_agent,
+            screen.map_or(page, |side| side.min(page)),
+        )
+    }
+
     /// `true` when a browser's user agent says it is on a phone or tablet
     /// (Android, iPhone, iPad, or a "Mobile" browser). A phone's browser
     /// asked for the desktop site says it is a computer instead.
@@ -335,6 +357,38 @@ mod tests {
         // A computer, touch screen or not, with a mouse.
         assert_eq!(layout(mac, false, 900.0), FormFactor::Desktop);
         assert_eq!(layout(phone, false, 412.0), FormFactor::Desktop);
+    }
+
+    #[test]
+    fn browser_layout_uses_the_css_size_before_the_surface_resizes() {
+        use FormFactor::{Desktop, Mobile, Tablet};
+        let for_page = FormFactor::for_page;
+        for surface in [0., 1., 150., 768., 1536.] {
+            assert_eq!(
+                for_page(true, true, Some(768.), Some(768.), surface),
+                Tablet
+            );
+            assert_eq!(
+                for_page(true, false, Some(820.), Some(600.), surface),
+                Tablet
+            );
+            assert_eq!(
+                for_page(true, true, Some(768.), Some(412.), surface),
+                Mobile
+            );
+            assert_eq!(for_page(true, true, None, Some(768.), surface), Tablet);
+            assert_eq!(for_page(true, true, Some(768.), Some(0.), surface), Tablet);
+            assert_eq!(
+                for_page(true, false, Some(390.), Some(980.), surface),
+                Desktop
+            );
+            assert_eq!(
+                for_page(false, true, Some(768.), Some(768.), surface),
+                Desktop
+            );
+        }
+        assert_eq!(for_page(true, true, None, None, 768.), Tablet);
+        assert_eq!(for_page(true, true, None, None, 390.), Mobile);
     }
 
     #[test]

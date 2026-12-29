@@ -483,6 +483,15 @@ pub(crate) fn user_agent() -> String {
         .unwrap_or_default()
 }
 
+/// The page lays out this element before winit receives its first
+/// resize. The canvas width and height attributes refer to its backing
+/// buffer, so read the layout in CSS pixels from the element instead.
+pub(crate) fn canvas_size() -> Option<[u32; 2]> {
+    let canvas = document()?.get_element_by_id("sue")?;
+    let (w, h) = (canvas.client_width(), canvas.client_height());
+    (w > 0 && h > 0).then_some([w as u32, h as u32])
+}
+
 /// The shorter side of the device's screen in CSS pixels, when the
 /// browser tells.
 pub(crate) fn screen_side() -> Option<f32> {

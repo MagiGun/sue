@@ -40,10 +40,33 @@ use crate::{
 
 #[cfg(any(target_os = "android", test))]
 mod android_input;
+#[cfg(any(target_arch = "wasm32", test))]
+mod page_size;
 #[cfg(any(target_os = "windows", target_arch = "wasm32", test))]
 mod pen_contacts;
 #[cfg(target_os = "windows")]
 mod windows_drop;
+
+fn main_pixels(
+    window: &Window,
+    measured: winit::dpi::PhysicalSize<u32>,
+    _gpu: &GpuContext,
+) -> (winit::dpi::PhysicalSize<u32>, f32) {
+    let scale = window.scale_factor() as f32;
+    #[cfg(target_arch = "wasm32")]
+    {
+        page_size::resolve(
+            measured,
+            crate::web::page::canvas_size(),
+            scale,
+            _gpu.device.limits().max_texture_dimension_2d,
+        )
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        (measured, scale)
+    }
+}
 
 /// What the application wants from the loop after a frame.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -509,10 +532,27 @@ impl DesktopHost {
         false
     }
 
+    /// Keep the drawable area and its logical size in sync.
+    fn resize_main(&mut self, measured: winit::dpi::PhysicalSize<u32>) {
+        let (size, scale) = main_pixels(&self.window, measured, &self.gpu);
+        // Android keeps the measured size until it regains the surface.
+        if let Some(surface) = self
+            .surface
+            .as_mut()
+            .filter(|_| size.width > 0 && size.height > 0)
+        {
+            surface.resize(&self.gpu, size.width, size.height);
+        }
+        self.info.width = size.width as f32 / scale;
+        self.info.height = size.height as f32 / scale;
+        self.info.scale_factor = scale;
+        self.window.request_redraw();
+    }
+
     /// Makes the painter and every window's surface on `gpu`, just opened
     /// with `surface` for the main window; `false` when it cannot draw.
     fn adopt_gpu(&mut self, gpu: GpuContext, surface: wgpu::Surface<'static>) -> bool {
-        let size = self.window.inner_size();
+        let (size, _) = main_pixels(&self.window, self.window.inner_size(), &gpu);
         let Ok(surface) = WindowSurface::new(surface, &gpu, size.width.max(1), size.height.max(1))
         else {
             return false;
@@ -600,7 +640,7 @@ impl DesktopHost {
         options: &DesktopOptions,
     ) -> Result<Self, PlatformError> {
         let window = opened.window;
-        let size = window.inner_size();
+        let (size, scale) = main_pixels(&window, window.inner_size(), &gpu);
         let surface = WindowSurface::new(surface, &gpu, size.width, size.height)?;
         let painter = EguiPainter::new(&gpu, surface.format());
 
@@ -609,7 +649,7 @@ impl DesktopHost {
             ctx.clone(),
             egui::ViewportId::ROOT,
             event_loop,
-            Some(window.scale_factor() as f32),
+            Some(scale),
             window.theme(),
             Some(painter.max_texture_side()),
         );
@@ -648,7 +688,6 @@ impl DesktopHost {
             display_refresh_hz: refresh_hz,
             ..HardwareCapabilities::probe_portable()
         });
-        let scale = window.scale_factor() as f32;
         // Phones and tablets by their shorter side; computers are desktops.
         // A browser is a phone or tablet when touch is how it is used, and
         // a desktop when a phone's browser was asked for the desktop site.
@@ -658,14 +697,12 @@ impl DesktopHost {
         #[cfg(target_arch = "wasm32")]
         let form_factor = {
             capabilities.touch = crate::web::page::touch_screen();
-            // The device's screen, not the page: a phone showing the
-            // desktop site lays the page out wider than it is.
-            let side = crate::web::page::screen_side()
-                .map_or(shorter_side, |screen| screen.min(shorter_side));
-            FormFactor::for_browser(
+            FormFactor::for_page(
                 capabilities.touch,
                 FormFactor::mobile_agent(&crate::web::page::user_agent()),
-                side,
+                crate::web::page::screen_side(),
+                crate::web::page::canvas_size().map(|[w, h]| w.min(h) as f32),
+                shorter_side,
             )
         };
         let info = SurfaceInfo {
@@ -1190,6 +1227,16 @@ impl DesktopHost {
         // The page's clipboard events, and files dropped on it (staged).
         #[cfg(target_arch = "wasm32")]
         {
+            // Pointer positions already use the page density. The observer's
+            // initial (or CSS-only) buffer must not shrink egui's hit area.
+            raw.screen_rect = Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(self.info.width, self.info.height) / self.ctx.zoom_factor(),
+            ));
+            raw.viewports
+                .entry(egui::ViewportId::ROOT)
+                .or_default()
+                .native_pixels_per_point = Some(self.info.scale_factor);
             let (events, dropped) = crate::web::page::take_input(&self.ctx);
             raw.events.extend(events);
             raw.dropped_files
@@ -2411,22 +2458,10 @@ impl<A: DesktopApp> ApplicationHandler<Wake> for Runner<A> {
                 }
                 host.window.request_redraw();
             }
-            OsWindowEvent::Resized(size) => {
-                // While the system has the window (Android in the
-                // background), its surface is gone; the size is used when
-                // the surface is made again.
-                if let Some(surface) = host
-                    .surface
-                    .as_mut()
-                    .filter(|_| size.width > 0 && size.height > 0)
-                {
-                    surface.resize(&host.gpu, size.width, size.height);
-                }
-                let scale = host.window.scale_factor() as f32;
-                host.info.width = size.width as f32 / scale;
-                host.info.height = size.height as f32 / scale;
-                host.info.scale_factor = scale;
-                host.window.request_redraw();
+            OsWindowEvent::Resized(size) => host.resize_main(size),
+            #[cfg(target_arch = "wasm32")]
+            OsWindowEvent::ScaleFactorChanged { .. } => {
+                host.resize_main(host.window.inner_size());
             }
             OsWindowEvent::RedrawRequested => {
                 host.frame(&mut self.app);
