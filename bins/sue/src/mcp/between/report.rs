@@ -35,14 +35,7 @@ fn sample(line: &vector::Line, stroke: &mut Json) -> Result<(), String> {
     Ok(())
 }
 
-fn proof(
-    arena: &Arena,
-    plan: &Plan,
-    weight: f32,
-    size: [u32; 2],
-    reply: &mut Json,
-) -> Result<(), String> {
-    let image = plan.bitmap(arena, weight, size)?;
+pub(super) fn proof(image: &between::Bitmap, reply: &mut Json) -> Result<(), String> {
     let png = sue_io::encode_png_rgba(image.size[0], image.size[1], &image.rgba)?;
     if png.len() > 6 * 1024 * 1024 {
         return Err("Inline image too large. Reduce the preview size.".into());
@@ -53,6 +46,36 @@ fn proof(
         "type":"image","mimeType":"image/png","data":sue_io::publish::base64(&png)
     });
     Ok(())
+}
+
+// Both raster and vector proofs must sample the same scheduled drawing,
+// including gaps before the first insertion and the exact last key.
+pub(super) fn held_sample(
+    start: u32,
+    end: u32,
+    frames: &[u32],
+    timing: Timing,
+    a: &Json,
+) -> Result<(u32, u32, f32), String> {
+    let middle = start + (end - start) / 2;
+    let preview_frame = a
+        .get("preview_frame")
+        .map_or(Ok(middle.max(frames[0])), input::frame)?;
+    if !(start..=end).contains(&preview_frame) {
+        return Err(format!("Choose preview_frame from {start} through {end}."));
+    }
+    let held = if preview_frame == end {
+        end
+    } else {
+        frames
+            .iter()
+            .rev()
+            .copied()
+            .find(|&f| f <= preview_frame)
+            .unwrap_or(start)
+    };
+    let weight = timing.frame_weight(held - start, end - start);
+    Ok((preview_frame, held, weight))
 }
 
 pub(super) fn review(
@@ -75,27 +98,7 @@ pub(super) fn review(
             .ok_or("Use the returned next_offset for another page of strokes.")
     })?;
     let size = input::size(a)?;
-    let middle = plan.start + (plan.end - plan.start) / 2;
-    let preview_frame = a
-        .get("preview_frame")
-        .map_or(Ok(middle.max(frames[0])), input::frame)?;
-    if !(plan.start..=plan.end).contains(&preview_frame) {
-        return Err(format!(
-            "Choose preview_frame from {} through {}.",
-            plan.start, plan.end
-        ));
-    }
-    let held = if preview_frame == plan.end {
-        plan.end
-    } else {
-        frames
-            .iter()
-            .rev()
-            .copied()
-            .find(|&f| f <= preview_frame)
-            .unwrap_or(plan.start)
-    };
-    let weight = timing.frame_weight(held - plan.start, plan.end - plan.start);
+    let (preview_frame, held, weight) = held_sample(plan.start, plan.end, frames, timing, a)?;
     let preview = a["action"] == "preview";
     // The same native validation runs on a plan even when only reporting
     // endpoints. Invalid anchors must fail before an agent accepts a plan.
@@ -163,7 +166,7 @@ pub(super) fn review(
         reply["held_frame"] = held.into();
         reply["weight"] = json!(weight);
         if let Some(size) = size {
-            proof(arena, plan, weight, size, reply)?;
+            proof(&plan.bitmap(arena, weight, size)?, reply)?;
         }
     }
     Ok(())

@@ -7005,3 +7005,81 @@ movie-web-no-h264 = This browser has no available H.264 export. Use AVI here.
 movie-device-no-h264 = H.264 export is unavailable on this device. Use AVI here.
 world-strip-frame = Frame { $frame }
 world-camera-auto-key = Key Camera (auto)
+
+between-raster-create = Create raster in-betweens
+between-raster-gap = Start on a raster cel or its hold. The next assignment must be a different drawing with at least one frame between the two keys. A blank or planned cel ends the hold.
+between-raster-unsupported = Choose two plain, visible RGBA8 drawings that cover the canvas at its origin. Remove effects, clipping, layer motion and linked content from the copies you want to use.
+between-raster-folder = Use two raster cels or two flat cel folders with up to eight raster layers each. In folders, keep the same layer order and change just one layer.
+between-raster-mask = Use matching canvas-sized masks at the origin on both keys. Keep the pixels, format, link and visibility settings the same.
+between-raster-parent = Use an animation folder and enclosing groups without clipping or effects. Keep shared masks stationary at the canvas origin.
+between-raster-empty = Both key drawings need visible pixels on the moving layer.
+between-raster-region-empty = A guided region has no visible ink on either key. Adjust the masks or bring the region forward.
+between-raster-regions = Use one to eight regions in back to front order.
+between-raster-guides = Place at least one guide pair. Each region can have up to 16 pairs.
+between-raster-polygon = Draw a simple mask on both keys with 3 to 128 points each. Keep the points on the canvas, include at least one pixel and leave the closing edge to Sue.
+between-raster-point = Keep guide points on the canvas and each bend within 20000 pixels of the straight path.
+between-raster-outside = Place both ends of a guide inside the masks of its own region.
+between-raster-duplicate = Give each guide its own point on each key.
+between-raster-fold = These guides fold the drawing or stretch it too far. Move the guides apart, reduce the bend or isolate overlapping parts with separate masks.
+between-raster-budget = Try fewer frames, a smaller canvas or simpler regions. The new drawings and their preview must fit together in memory.
+
+# Matching raster drawing keys
+raster-guide-choose = Select an animation folder with two raster or vector drawing keys and at least one free frame between them.
+raster-guide-budget = There is no room for a raster inbetween at this canvas size. Try a smaller canvas.
+raster-guide-proof = Raster drawing preview
+raster-guide-midpoint = Motion midpoint
+raster-guide-masks = Masks
+raster-guide-add = Add pair
+raster-guide-remove = Remove pair
+raster-guide-cancel = Cancel pair
+raster-guide-straight = Straighten
+raster-guide-pick-first = Tap a detail on the first drawing.
+raster-guide-pick-last = Tap the same detail on the last drawing.
+raster-guide-match-help = Drag a numbered point to adjust it. Add pair matches another detail on the two drawings.
+raster-guide-bend-help = Drag the selected midpoint or tap its new position. The two keys stay in place.
+raster-guide-mask-help = Tap around the part on both drawings. Three points close an outline. Drag a corner to refine it.
+raster-guide-status = Pairs { $pairs } / Regions { $regions }
+raster-guide-intro = Match connects the same detail on both drawings. Bend shapes its path. Use Masks to separate overlapping parts.
+raster-guide-crop = Edges crop at the canvas. Check the preview for gaps where a part moves away.
+raster-guide-pan = Drag empty space to pan. Fit shows the whole drawing.
+raster-guide-fit = Choose Fit to check the whole drawing before you generate.
+raster-guide-fallback = First key (motion unavailable)
+raster-guide-fix = Preview paused. Check the point pairs and both outlines in Match and Masks.
+raster-guide-review = Open Preview to check the motion before you generate.
+raster-guide-base = Remaining artwork
+raster-guide-region = Region { $index }
+raster-guide-area = Active region
+raster-guide-pair = Point pair
+raster-guide-x = X (px)
+raster-guide-y = Y (px)
+raster-guide-bend-x = Bend X (px)
+raster-guide-bend-y = Bend Y (px)
+raster-guide-translate = One pair moves the region. Add another to guide rotation and scale.
+raster-guide-segment = Two pairs define a moving line. Add more to guide local changes.
+raster-guide-warp = More pairs guide local changes. Keep neighboring points in the same order.
+raster-guide-no-pairs = This region switches in place. Use Match and Add pair to move it.
+raster-guide-new-region = Add region
+raster-guide-vertices = Outline points / First { $first } / Last { $last } / Limit { $max }
+raster-guide-copy-mask = Copy to other key
+raster-guide-clear-mask = Clear outline
+raster-guide-switch = Switch to last drawing at
+raster-guide-back = Backward
+raster-guide-front = Forward
+raster-guide-drop = Remove region
+raster-guide-front-wins = Higher region numbers cover lower ones. The remaining artwork moves behind them.
+raster-guide-outside = Higher regions cover lower ones. Outside the masks, the first drawing stays in place.
+
+between-raster-mcp-tool =
+    Plan, preview and generate guided raster inbetweens between two consecutive native cels. Use zero-based frames.
+    Plan returns the key cels, moving layers, visible key_bounds [left,top,right,bottom] with exclusive ends, a suggested schedule and reusable regions.
+    Preview returns the held frame, each region's source and guide positions, and visible pixel bounds and mean RGB from an isolated cel proof. Add size for a PNG.
+    Plan and preview leave the picture unchanged. Resend layer, frame, frames, timing and the full regions on apply with if_revision from the review.
+    Apply inserts independent cels in one undo and keeps both keys. New calls start from the default guide when regions are omitted.
+between-raster-mcp-regions =
+    Replace the entire guide set. Omit for one translation between visible ink centers.
+    Order regions back to front. The front region owns overlapping source pixels.
+    Only the first region may omit both polygons to cover remaining content.
+    With polygons on every region, unselected ink holds the first drawing.
+between-raster-mcp-note = The canvas clips moving pixels. Uncovered areas can stay transparent. No background is inferred.
+raster-guide-turn = Turn around pair
+raster-guide-turn-help = Drag a midpoint, or use the selected pair as a pivot. Turning replaces the other bends in this part. Undo restores them.

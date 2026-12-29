@@ -76,6 +76,7 @@ tool errors without a separate library.
 | `sue_vector` | Create or inspect the editable strokes in a cel. |
 | `sue_text` | Inspect, preview and edit native text layers. |
 | `sue_between` | Check matches, preview and generate vector inbetweens. |
+| `sue_raster_between` | Plan, inspect and insert guided raster cels between two drawings. |
 | `sue_color_pins` | Place color marks and exclusions, review an Auto Paint Frames pass and paint linked masks. |
 | `sue_camera2d` | Frame a shot and key a 2D camera. |
 | `sue_limb` | Set up and pose a two-part arm or leg and an optional hand or foot. |
@@ -1033,6 +1034,108 @@ For apply, resend both lists with the collected `pairs` from all pages,
 the same frame settings and `if_revision`. Each request starts from the
 automatic matches. To rejoin these two details, set both lists to `[]` and
 include `{"from":0,"to":1,"anchors":[]}` alongside the retained pair.
+
+### Guide a raster inbetween
+
+Use `sue_raster_between` on a held raster cel followed by a different
+drawing. Get the animation folder UUID from `sue_cel` list. Replace
+`FOLDER` below with that UUID. Frame numbers start at zero.
+
+```json
+{"action":"plan","layer":"FOLDER","frame":5}
+```
+
+The plan finds the held key and its successor. It returns `first` and
+`last` cel IDs, `start_frame`, `end_frame`, the actual `moving_layers`,
+`canvas_size` and two `key_bounds` boxes around visible moving ink.
+The boxes use picture pixels in left, top, right, bottom order and exclude
+the right and bottom edges. The default guide joins their centers.
+`frames` suggests new drawing starts within the gap. Keep them strictly
+increasing and use at most `frame_limit` entries.
+
+Use unlocked, visible, canvas-sized RGBA8 rasters with ordinary layer
+settings. Matching flat cel folders can contain one to eight raster
+layers. One pair moves and the other layers must match in stack order
+and pixels. Aligned matching static masks can stay editable. A blank,
+a planned key, moved artwork, linked fills, mixed artwork, nested folders
+or effects can prevent generation.
+
+#### Match, bend and separate parts
+
+Suppose the keys start at 2 and 10 on a 96 by 64 pixel picture and the
+plan returned revision 42. Move a detail from (16, 32) to (48, 32) with
+an eight-pixel upward bend halfway through. Keep the other ink still.
+
+```json
+{
+  "action": "preview",
+  "layer": "FOLDER",
+  "frame": 5,
+  "frames": [4, 6, 9],
+  "preview_frame": 7,
+  "timing": "smooth",
+  "if_revision": 42,
+  "regions": [{
+    "first_mask": [[8,24],[24,24],[24,40],[8,40]],
+    "last_mask": [[40,24],[56,24],[56,40],[40,40]],
+    "guides": [{"from":[16,32],"to":[48,32],"offset":[0,-8]}],
+    "switch_at": 0.75
+  }]
+}
+```
+
+Coordinates start at the top left with positive x right and positive y
+down. Pixel centers are half integers. One guide translates a region.
+More guides deform it. The optional `offset` reaches its full value
+at half motion and fades to zero at both keys. Use up to 16 distinct
+guide pairs per region. An empty guide list keeps that part still.
+Keep a guide in at least one region.
+
+Supply up to eight regions, back to front. A front region owns overlapping
+source pixels and covers parts behind it. Each selection needs a simple
+polygon of 3 to 128 vertices on each key. Omit the repeated closing point
+and keep guide endpoints inside their respective polygons. Only the first
+region can omit both polygons or use two empty arrays to move all remaining
+ink. If every region has polygons, unselected pixels hold the first key.
+The canvas clips moving pixels and gaps can stay transparent. Review the
+result before applying, especially around overlaps and newly exposed areas.
+
+`timing` accepts `linear` (default), `ease_in`, `ease_out` or `smooth`.
+A region switches to the last key's pixels when the eased motion reaches
+`switch_at`, by default 0.5. Both exact keys keep their original pixels.
+In this example frame 7 holds frame 6, `weight` is 0.5 and
+`region_samples` reports the first silhouette at guide position (32, 24).
+
+#### Review and insert cels
+
+Preview can show either key or any frame in the gap. A text-only preview
+reports `proof_pixels.size`, visible pixel count, nontransparent bounds
+and alpha-weighted mean RGB bytes for the isolated cel, including eligible
+static layers and masks. Empty proofs have null bounds and color. These
+measurements use the proof's pixels, with exclusive right and bottom edges.
+The default proof fits within 256 by 256 and can miss fine marks.
+`proof_bounds` gives the whole viewport in picture pixels, including
+transparent margins. Add `"size":[96,64]` to request a PNG and numeric
+measurements at that resolution. Each side can be 1 to 2048. Request
+images outside `sue_batch` and reduce the size if the PNG exceeds 6 MiB.
+
+For a turn, give a region two or more distinct landmarks and set
+`turn_about` to the zero-based index of the pivot in its `guides` array.
+Only this pivot may carry a custom `offset`. For example, match the
+wrist first and a knuckle second, then set `turn_about` to 0. The
+returned region spells out the fitted offsets, ready for review
+and manual changes. This fits the midpoint, so check intermediate frames.
+
+Plan and preview leave the document unchanged. Every request starts fresh.
+To insert drawings, send the reviewed `layer`, `frame`, `frames`, `timing`
+and the complete returned `regions` array with `action` set to `apply`
+and `if_revision` set to the review's `revision`. Omit `preview_frame` and
+`size`. Omitting `regions` restores the automatic whole-drawing guide.
+Apply requires explicit frame starts and the current revision. If the
+revision is stale, plan and review again. A projection can fail at a
+different frame even after one preview succeeds. Apply prepares the whole
+sequence before inserting any cels. The result lists each `inserted` frame
+and cel ID. Both keys stay intact and one undo removes the generated cels.
 
 ### Import several pictures for review
 

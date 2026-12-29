@@ -13,6 +13,9 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Match landmarks on two raster keys, bend the motion and separate
+  overlapping parts. Preview before creating editable inbetweens.
+
 - Use the previous 90% interface size at the new default of 100%.
   The other sizes adjust proportionally. Choose 110% for a layout
   close to the former default.
@@ -684,6 +687,11 @@ follow [Semantic Versioning](https://semver.org/).
   name and its control across the whole row, so it wraps less.
 
 ### Fixed
+
+- Keep the weight of quick, firm pen strokes when the browser sends
+  the first few pressure readings together. Existing recordings keep
+  their original response.
+- Give canvas preset names room to fit on a narrow Start screen.
 
 - Open Sue at the chosen scale on the first frame. Keep detached
   dialogs in reach when the display size or interface scale changes.

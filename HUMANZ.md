@@ -5790,3 +5790,36 @@ and limits on density changes even if the dimensions in points
 have not changed. Honor manual sizing. Measure space for wrapped
 answers at the actual client width and let the dialog body scroll
 within the remaining bounds.
+
+### Raster registration
+
+Paint and `sue_raster_between` use the same checked exposure, paired
+polygon masks, motion guides, timing and one document transaction.
+Each endpoint maps into the proposed drawing separately. The rear
+region owns remaining pixels. The frontmost covering region wins where
+outlines overlap. One silhouette controls coverage to avoid double ink.
+The mesh must stay oriented throughout each generated drawing. Keep
+both key layers, shared masks and unchanged child rasters editable.
+
+Preview caches the per-key masks and mesh, keyed to source revision
+and the active guide plan. It borrows the source pixels to render each
+requested frame. The common affine motion goes through a direct sampler
+when possible. Local deformation keeps disconnected components separate.
+For four or more guides on one surface, a bounded grid interpolates the
+residual and each vertex carries an endpoint and midpoint trajectory.
+Check contractions and folds in the same way on both paths.
+
+Use a native-size preview for fine lines. Small previews reduce coverage
+and can hide defects. An optional turn_about fits the
+half-angle about a moving pivot and returns explicit offsets.
+A successful preview of a frame does not establish
+that every other projection will fit or stay inside the work limits.
+
+### Pen pressure at contact
+
+Each new line brush opts into `input.confirm_landing` at creation.
+The lower of two actual contact readings confirms a firm landing
+without promoting a single spike. Replaying a preset without the
+field must retain the original pressure response. Keep the existing
+stroke checksums. Compare a fast burst with a paced sequence that
+uses the same positions and device timestamps after release.

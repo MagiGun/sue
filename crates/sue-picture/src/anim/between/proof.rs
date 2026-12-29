@@ -11,7 +11,16 @@ fn span(side: u32, inset: f32) -> std::ops::Range<u32> {
     start..end.max(start + 1)
 }
 
-pub(super) fn render(lines: &[Line], canvas: [u32; 2], size: [u32; 2]) -> Result<Bitmap, String> {
+struct Fit {
+    scale: f32,
+    dx: f32,
+    dy: f32,
+    bounds: [f32; 4],
+    cols: std::ops::Range<u32>,
+    rows: std::ops::Range<u32>,
+}
+
+fn fit(canvas: [u32; 2], size: [u32; 2]) -> Fit {
     let [w, h] = size.map(|n| n as f32);
     let [cw, ch] = canvas.map(|n| n as f32);
     let scale = (w / cw).min(h / ch);
@@ -20,6 +29,67 @@ pub(super) fn render(lines: &[Line], canvas: [u32; 2], size: [u32; 2]) -> Result
     let bounds = [-dx / scale, -dy / scale, cw + dx / scale, ch + dy / scale];
     let cols = span(size[0], dx);
     let rows = span(size[1], dy);
+    Fit {
+        scale,
+        dx,
+        dy,
+        bounds,
+        cols,
+        rows,
+    }
+}
+
+pub(super) fn raster(bytes: &[u8], canvas: [u32; 2], size: [u32; 2]) -> Bitmap {
+    let Fit {
+        scale,
+        dx,
+        dy,
+        bounds,
+        cols,
+        rows,
+    } = fit(canvas, size);
+    let [cw, ch] = canvas.map(|n| n as f32);
+    // A single point sample can lose a whole stroke at thumbnail size.
+    // Reduce coverage before sampling fractional letterbox positions.
+    let reduced;
+    let (source, [sw, sh]) = if scale < 1. {
+        let crop = [cols.len() as u32, rows.len() as u32];
+        reduced = crate::doc::resize_rgba(bytes, canvas, crop);
+        if crop == size && dx == 0. && dy == 0. {
+            return Bitmap {
+                size,
+                rgba: reduced,
+                bounds,
+            };
+        }
+        (reduced.as_slice(), crop)
+    } else {
+        (bytes, canvas)
+    };
+    let mut rgba = vec![0; (size[0] * size[1] * 4) as usize];
+    let sx = sw as f32 / (cw * scale);
+    let sy = sh as f32 / (ch * scale);
+    for y in rows {
+        let v = ((y as f32 + 0.5 - dy) * sy).clamp(0.5, sh as f32 - 0.5);
+        for x in cols.clone() {
+            let u = ((x as f32 + 0.5 - dx) * sx).clamp(0.5, sw as f32 - 0.5);
+            let i = ((y * size[0] + x) * 4) as usize;
+            rgba[i..i + 4].copy_from_slice(&crate::warp::sample(source, sw, sh, u, v));
+        }
+    }
+    Bitmap { size, rgba, bounds }
+}
+
+pub(super) fn render(lines: &[Line], canvas: [u32; 2], size: [u32; 2]) -> Result<Bitmap, String> {
+    let Fit {
+        scale,
+        dx,
+        dy,
+        bounds,
+        cols,
+        rows,
+    } = fit(canvas, size);
+    let [cw, ch] = canvas.map(|n| n as f32);
     let crop = [cols.len() as u32, rows.len() as u32];
     let error = || tr!("the-lines-cannot-be-drawn");
 

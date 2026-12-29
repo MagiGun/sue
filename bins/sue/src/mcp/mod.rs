@@ -92,6 +92,7 @@ fn registry() -> Vec<Tool> {
         camera2d::tool_spec(),
         vector_ink::tool_spec(),
         between::tool_spec(),
+        between::raster_tool_spec(),
         limb::tool_spec(),
         timing::tool_spec(),
         playback::tool_spec(),
@@ -152,6 +153,8 @@ fn registry() -> Vec<Tool> {
             "Required for apply. Use the revision returned by the text preview."
         } else if entry.schema["name"] == "sue_storyboard" {
             "Required for apply. Use the revision returned by the storyboard preview."
+        } else if entry.schema["name"] == "sue_raster_between" {
+            "Required for apply. Use the revision returned by plan or preview."
         } else if entry.schema["name"] == "sue_sheet" {
             "Required for apply. Use the revision from the reviewed sheet."
         } else {
@@ -360,6 +363,12 @@ impl Session {
         {
             return Err("Apply requires if_revision from a current storyboard preview.".into());
         }
+        if name == "sue_raster_between"
+            && args["action"] == "apply"
+            && args["if_revision"].as_u64().is_none()
+        {
+            return Err("Apply requires if_revision from a current raster plan or preview.".into());
+        }
         if name == "sue_sheet"
             && args["action"] == "apply"
             && args["if_revision"].as_u64().is_none()
@@ -391,6 +400,7 @@ impl Session {
             || (matches!(
                 name,
                 "sue_between"
+                    | "sue_raster_between"
                     | "sue_limb"
                     | "sue_sheet"
                     | "sue_storyboard"
@@ -478,8 +488,10 @@ impl Session {
         for (index, step) in steps.iter().enumerate() {
             let name = step["tool"].as_str().unwrap_or_default();
             if matches!(name, "sue_batch" | "sue_preview")
-                || (matches!(name, "sue_between" | "sue_timeline_effects")
-                    && step["arguments"].get("size").is_some())
+                || (matches!(
+                    name,
+                    "sue_between" | "sue_raster_between" | "sue_timeline_effects"
+                ) && step["arguments"].get("size").is_some())
                 || (name == "sue_limb" && step["arguments"].get("side").is_some())
                 || (name == "sue_avatar"
                     && step["arguments"]["action"] == "preview"

@@ -221,8 +221,8 @@ pub(crate) enum Dialog {
     TimelineFx(Box<timeline_fx::Form>),
     /// Keep movement or drawing exposure on a local timing grid.
     ActorTiming(Box<actor_timing::Form>),
-    /// Review vector strokes and guide inserted drawings.
-    Between(Box<between::Review>),
+    /// Review vector strokes or raster guides before inserting drawings.
+    Between(between::Drawings),
     Companion,
     /// The Hand Scanner: the camera poses the 3D hand (its camera,
     /// tracker and the pose to go back to live on the studio).

@@ -1,9 +1,10 @@
-//! Generate independent, editable vector drawings inside one held exposure.
-//! A plan retains correspondence and search data only. The original brush
-//! records and paths are read again from the arena when rendering.
+//! Generate independent, editable drawings inside one held exposure.
+//! Vector and raster plans retain the correspondence and read the
+//! original artwork from the arena when rendering.
 mod extras;
 mod matching;
 mod proof;
+pub mod raster;
 mod strokes;
 #[cfg(test)]
 mod tests;
@@ -12,7 +13,9 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use sue_core::txn::SpawnEntity;
-use sue_core::{Arena, CHILD, Entity, EntityId, Relation, ReversibleTransaction, Time, TxnError};
+use sue_core::{
+    Arena, CHILD, Entity, EntityId, OrderKey, Relation, ReversibleTransaction, Time, TxnError,
+};
 use sue_model::{Clip, Sequence, SequenceEdit, picture};
 
 use crate::anim::{self, cels, editing};
@@ -136,11 +139,12 @@ pub struct Bitmap {
 
 struct Span<'a> {
     sequence: &'a Sequence,
+    picture: EntityId,
+    folder: EntityId,
     track: usize,
     index: usize,
     frames: [u32; 2],
     ids: [EntityId; 2],
-    ink: [EntityId; 2],
 }
 
 // Auto Paint Frames puts the original drawing and its linked flats in a
@@ -193,8 +197,8 @@ fn span(
     picture: EntityId,
     folder: EntityId,
     frame: u32,
+    invalid: impl Fn() -> String + Copy,
 ) -> Result<Span<'_>, String> {
-    let invalid = || tr!("between-vector-gap");
     let sequence = anim::timeline(arena, picture).ok_or_else(invalid)?;
     let track = anim::track_of(sequence, folder).ok_or_else(invalid)?;
     let row = &sequence.tracks[track];
@@ -254,15 +258,77 @@ fn span(
     }
     Ok(Span {
         sequence,
+        picture,
+        folder,
         track,
         index,
         frames,
         ids,
-        ink: [
-            source_ink(arena, picture, ids[0])?,
-            source_ink(arena, picture, ids[1])?,
-        ],
     })
+}
+
+impl Span<'_> {
+    fn ink(&self, arena: &Arena) -> Result<[EntityId; 2], String> {
+        Ok([
+            source_ink(arena, self.picture, self.ids[0])?,
+            source_ink(arena, self.picture, self.ids[1])?,
+        ])
+    }
+
+    fn check_frames(&self, frames: &[u32]) -> Result<(), String> {
+        if !(1..=MAX_FRAMES).contains(&frames.len())
+            || frames.windows(2).any(|ab| ab[0] >= ab[1])
+            || frames[0] <= self.frames[0]
+            || frames[frames.len() - 1] >= self.frames[1]
+        {
+            return Err(tr!("between-vector-spacing"));
+        }
+        Ok(())
+    }
+
+    // Assign names and order keys once for the whole batch. A cel
+    // folder needs consecutive keys for its members and then its root.
+    fn insert(
+        &self,
+        arena: &Arena,
+        frames: &[u32],
+        block: usize,
+        label: String,
+        mut draw: impl FnMut(u32, String, &[OrderKey]) -> Result<(Edit, EntityId), String>,
+    ) -> Result<Generated, String> {
+        let [start, end] = self.frames;
+        let first = self.ids[0];
+        let orders = doc::keys_above(arena, self.picture, Some(first), frames.len() * block);
+        let mut taken: HashSet<_> = anim::cels(arena, self.picture, self.folder)
+            .into_iter()
+            .filter_map(|id| arena.get_by_id(id).ok().map(|e| e.name().to_owned()))
+            .collect();
+        let before = arena.get_by_id(first).map_err(|e| e.to_string())?.name();
+        let guard = Unchanged(Some(arena.revision()), label.clone());
+        let mut edit = Edit::new(label.clone()).then(guard);
+        let mut created = Vec::with_capacity(frames.len());
+        let mut clips = Vec::with_capacity(frames.len());
+        let time = |frame: u32| Time::from_frames(i64::from(frame), self.sequence.rate);
+        for ((index, &frame), keys) in frames.iter().enumerate().zip(orders.chunks_exact(block)) {
+            let name = cels::in_between_name(before, &taken);
+            taken.insert(name.clone());
+            let (spawn, id) = draw(frame, name, keys)?;
+            edit = edit.then(spawn);
+            let until = frames.get(index + 1).copied().unwrap_or(end);
+            clips.push(Clip::new(id, time(frame), time(until) - time(frame)));
+            created.push((frame, id));
+        }
+        // Split only this hold. Keep the original clip's ID, its custom
+        // properties and every unrelated key, label and track intact.
+        let mut sequence = self.sequence.clone();
+        let row = sequence.tracks[self.track].clips_mut();
+        row[self.index].duration = time(frames[0]) - time(start);
+        let at = self.index + 1;
+        row.splice(at..at, clips);
+        let changed = SequenceEdit::between(self.picture, label, self.sequence, &sequence)
+            .ok_or_else(|| tr!("between-vector-stale"))?;
+        Ok((edit.then(changed), created))
+    }
 }
 
 /// Match the cel held at `frame` to the drawing at the very next assignment.
@@ -276,10 +342,10 @@ pub fn plan(
     folder: EntityId,
     frame: u32,
 ) -> Result<Plan, String> {
-    let span = span(arena, picture, folder, frame)?;
+    let span = span(arena, picture, folder, frame, || tr!("between-vector-gap"))?;
     let [first, last] = span.ids;
     let [start, end] = span.frames;
-    let (lookup, pairs) = Lookup::new(arena, span.ink)?;
+    let (lookup, pairs) = Lookup::new(arena, span.ink(arena)?)?;
     Ok(Plan {
         picture,
         folder,
@@ -301,11 +367,11 @@ pub type Generated = (Edit, Vec<(u32, EntityId)>);
 // A prepared edit can wait behind another command. Refuse the first
 // application if the timeline or a stroke changed while it waited.
 // Undo restores the actual data, but gives the entities new revisions.
-struct Unchanged(Option<u64>);
+struct Unchanged(Option<u64>, String);
 
 impl ReversibleTransaction<Arena> for Unchanged {
     fn label(&self) -> String {
-        tr!("between-vector-create")
+        self.1.clone()
     }
 
     fn apply(&mut self, arena: &mut Arena) -> Result<(), TxnError> {
@@ -467,10 +533,12 @@ impl Plan {
     }
 
     fn checked<'a>(&self, arena: &'a Arena) -> Result<Span<'a>, String> {
-        let held = span(arena, self.picture, self.folder, self.start)?;
+        let held = span(arena, self.picture, self.folder, self.start, || {
+            tr!("between-vector-gap")
+        })?;
         if held.frames != [self.start, self.end]
             || held.ids != [self.first, self.last]
-            || held.ink != self.lookup.ids
+            || held.ink(arena)? != self.lookup.ids
             || !self.lookup.current(arena)
         {
             return Err(tr!("between-vector-stale"));
@@ -559,13 +627,7 @@ impl Plan {
         timing: Timing,
     ) -> Result<Generated, String> {
         let held = self.checked(arena)?;
-        if !(1..=MAX_FRAMES).contains(&frames.len())
-            || frames.windows(2).any(|ab| ab[0] >= ab[1])
-            || frames[0] <= self.start
-            || frames[frames.len() - 1] >= self.end
-        {
-            return Err(tr!("between-vector-spacing"));
-        }
+        held.check_frames(frames)?;
         let [w, h] = self
             .canvas(arena)
             .ok_or_else(|| tr!("between-vector-budget"))?;
@@ -573,29 +635,12 @@ impl Plan {
             return Err(tr!("between-vector-budget"));
         }
         let [first, last] = self.lookup.lines(arena)?;
-        // Insert a sibling above the first cel. Landing on a folder
-        // would put the generated drawings inside the first key.
-        let orders = doc::keys_above(arena, self.picture, Some(self.first), frames.len());
-        let mut taken: HashSet<_> = anim::cels(arena, self.picture, self.folder)
-            .into_iter()
-            .filter_map(|id| arena.get_by_id(id).ok().map(|e| e.name().to_owned()))
-            .collect();
-        let before = arena
-            .get_by_id(self.first)
-            .map_err(|e| e.to_string())?
-            .name();
         let label = tr!("between-vector-create");
-        let mut edit = Edit::new(label.clone()).then(Unchanged(Some(arena.revision())));
-        let mut created = Vec::with_capacity(frames.len());
-        let mut clips = Vec::with_capacity(frames.len());
-        let time = |frame: u32| Time::from_frames(i64::from(frame), held.sequence.rate);
-        for ((index, &frame), order) in frames.iter().enumerate().zip(orders) {
+        held.insert(arena, frames, 1, label.clone(), |frame, name, order| {
             let t = timing.frame_weight(frame - self.start, self.end - self.start);
             let lines = self.interpolate(arena, &first, &last, t)?;
             let raster =
                 vector::render(&lines, w, h).ok_or_else(|| tr!("the-lines-cannot-be-drawn"))?;
-            let name = cels::in_between_name(before, &taken);
-            taken.insert(name.clone());
             // Same geometry and raster as add_vector_lines, with distinct
             // order keys allocated for the whole run before any spawn.
             let cel = Entity::new(name, raster)
@@ -603,24 +648,12 @@ impl Plan {
                 .with_ext(vector::to_geometry(&lines))
                 .with_property(cels::drawing::PROPERTY, cels::drawing::Role::Between.name());
             let id = cel.id();
-            edit = edit.then(
+            let spawn = Edit::new(label.clone()).then(
                 SpawnEntity::new(cel)
-                    .with_relation(Relation::new(self.picture, CHILD, id).ordered(order))
+                    .with_relation(Relation::new(self.picture, CHILD, id).ordered(order[0].clone()))
                     .with_relation(Relation::new(self.folder, doc::MEMBER, id)),
             );
-            let until = frames.get(index + 1).copied().unwrap_or(self.end);
-            clips.push(Clip::new(id, time(frame), time(until) - time(frame)));
-            created.push((frame, id));
-        }
-        // Split only this hold. Keep the original clip's ID, its custom
-        // properties and every unrelated key, label and track intact.
-        let mut sequence = held.sequence.clone();
-        let row = sequence.tracks[held.track].clips_mut();
-        row[held.index].duration = time(frames[0]) - time(self.start);
-        let at = held.index + 1;
-        row.splice(at..at, clips);
-        let changed = SequenceEdit::between(self.picture, label, held.sequence, &sequence)
-            .ok_or_else(|| tr!("between-vector-stale"))?;
-        Ok((edit.then(changed), created))
+            Ok((spawn, id))
+        })
     }
 }

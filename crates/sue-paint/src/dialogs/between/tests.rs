@@ -63,6 +63,13 @@ fn with_lines([width, height]: [u32; 2], draw: impl Fn(f32) -> Vec<Line>) -> (Ar
 }
 
 #[test]
+fn drawing_review_keeps_vector_keys_in_the_stroke_editor() {
+    let (arena, review) = scene(false);
+    let active = Drawings::open(&arena, review.picture, review.folder, 2, 12.).unwrap();
+    assert!(matches!(active, Drawings::Vector(_)));
+}
+
+#[test]
 fn timing_includes_both_key_poses_and_holds_while_scrubbing() {
     let mut play = Schedule::new(2, 10, 7, 12.);
     play.expose(3);

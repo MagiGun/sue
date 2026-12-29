@@ -3025,3 +3025,35 @@ tapping. The automatic label means that further moves will record keys.
 
 You can read Japanese dialogue, shot titles and layer names in the
 interface even when your browser or device has no Japanese fonts.
+
+### Match two raster drawings
+
+On the Timeline, select a raster drawing with a hold before the next
+key. Choose **Generate Inbetweens**. Match the same landmark on both
+drawings. One pair moves the artwork. Two can turn and scale it. Add a
+third away from the first two to shorten a forearm in perspective.
+Use **Bend** to arc the path of a fingertip or let a sleeve trail behind.
+
+Select a pair and zoom in for a closer look at both keys. Drag empty
+space to pan each drawing separately. A mouse can also pan with the
+middle button. **Fit** restores the whole view. Opening **Preview**
+after an edit shows the whole drawing first. If a bend fails, its
+handles stay available on the first key so you can adjust it.
+
+For rotation, match at least two landmarks. In **Bend**, choose the
+wrist or another pivot. **Turn around pair** bends the other paths
+to keep the reach at the midpoint. It keeps the pivot's own bend
+and replaces the others. Undo restores their previous paths.
+
+Use **Masks** to separate overlapping parts. Draw a simple outline
+on each key and place the front part last. Choose when each part
+starts using the second silhouette. Check both sides of that change
+in Preview. Draw in any hidden details you want to reveal.
+
+Check spacing and timing before generating. Sue inserts editable
+drawings in one undo step and leaves both original keys in place.
+Matching flat cel folders can have one changing raster and up to seven
+unchanged layers, with identical static masks. Moved layers, linked
+fills, nested folders, mixed layer types and effects can block this
+operation. Save the new cels to keep them. The editor's point pairs
+and masks are temporary.

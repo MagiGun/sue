@@ -201,14 +201,12 @@ pub fn puppet(
 /// Draws the part of `source` under triangle `from` onto `out` where
 /// triangle `to` lies, sampling backwards; laid over what is there when
 /// `over`, else in its place.
-#[allow(clippy::too_many_arguments, reason = "a triangle and where it goes")]
 fn draw_triangle(
     out: &mut [u8],
     [width, height]: [u32; 2],
-    (source, [sw, sh]): (&[u8], [u32; 2]),
     from: &Triangle,
     to: &Triangle,
-    interpolation: Interpolation,
+    read: &impl Fn(f32, f32) -> [u8; 4],
     over: bool,
 ) {
     let [a, b, c] = *to;
@@ -250,18 +248,7 @@ fn draw_triangle(
                 p[i] + d + l1 * (from[1][i] - b[i] - d) + l2 * (from[2][i] - c[i] - d)
             };
             let [sx, sy] = [0, 1].map(source_at);
-            let pixel = match interpolation {
-                Interpolation::Smooth => sample(source, sw, sh, sx, sy),
-                Interpolation::Nearest => {
-                    let (nx, ny) = (sx.floor(), sy.floor());
-                    if nx < 0.0 || ny < 0.0 || nx >= sw as f32 || ny >= sh as f32 {
-                        [0; 4]
-                    } else {
-                        let at = ((ny as u32 * sw + nx as u32) * 4) as usize;
-                        [source[at], source[at + 1], source[at + 2], source[at + 3]]
-                    }
-                }
-            };
+            let pixel = read(sx, sy);
             let at = ((y * width + x) * 4) as usize;
             if !over {
                 out[at..at + 4].copy_from_slice(&pixel);
@@ -366,16 +353,37 @@ pub fn draw_bend(
     if !valid(size, source.len()) || !valid(target, pixels.len()) {
         return;
     }
+    let [sw, sh] = size;
+    draw_bend_with(
+        (pixels, target),
+        faces,
+        over,
+        |sx, sy| match interpolation {
+            Interpolation::Smooth => sample(source, sw, sh, sx, sy),
+            Interpolation::Nearest => {
+                let (nx, ny) = (sx.floor(), sy.floor());
+                if nx < 0.0 || ny < 0.0 || nx >= sw as f32 || ny >= sh as f32 {
+                    [0; 4]
+                } else {
+                    let at = ((ny as u32 * sw + nx as u32) * 4) as usize;
+                    [source[at], source[at + 1], source[at + 2], source[at + 3]]
+                }
+            }
+        },
+    );
+}
+
+/// Rasterize already checked target storage using the selected pixel
+/// filter. All samplers share one top-left rule for seam ownership.
+pub(crate) fn draw_bend_with(
+    (pixels, target): (&mut [u8], [u32; 2]),
+    faces: &[(Triangle, Triangle)],
+    over: bool,
+    read: impl Fn(f32, f32) -> [u8; 4],
+) {
+    debug_assert_eq!(pixels.len(), target[0] as usize * target[1] as usize * 4);
     for (from, to) in faces {
-        draw_triangle(
-            pixels,
-            target,
-            (source, size),
-            from,
-            to,
-            interpolation,
-            over,
-        );
+        draw_triangle(pixels, target, from, to, &read, over);
     }
 }
 

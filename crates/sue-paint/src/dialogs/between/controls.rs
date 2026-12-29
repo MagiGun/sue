@@ -1,6 +1,6 @@
 //! A large proof beside the inspector on desktop. On a narrow display
 //! the proof, its controls and the inspector share the host's scroll.
-use super::{Arena, Mode, Review, marks::widest};
+use super::{Arena, Mode, Review, Schedule, marks::widest};
 use crate::dialogs::note;
 use egui::{Align, Layout, Ui, vec2};
 use std::time::Duration;
@@ -68,7 +68,7 @@ impl Review {
         }
         self.draw(ui, theme, arena, height);
         match self.mode {
-            Mode::Preview => self.transport(ui, theme, now),
+            Mode::Preview => self.schedule.transport(ui, theme, now),
             Mode::Match => {
                 let first = tr!("between-first-frame", frame = self.plan.start + 1);
                 let last = tr!("between-last-frame", frame = self.plan.end + 1);
@@ -108,68 +108,6 @@ impl Review {
         if let Some(warning) = &self.warning {
             note(ui, warning, theme);
         }
-    }
-
-    fn transport(&mut self, ui: &mut Ui, theme: &Theme, now: f64) {
-        let clock = &mut self.schedule;
-        let mut at = f64::from(clock.frame) + 1.;
-        if ui::slider(
-            "between-time",
-            &mut at,
-            (f64::from(clock.first) + 1.)..=(f64::from(clock.last) + 1.),
-        )
-        .name(&tr!("frame"))
-        .step(1.)
-        .decimals(0)
-        .show(ui, theme)
-        .changed()
-        {
-            clock.move_to((at.round() as u32).saturating_sub(1));
-            ui.ctx().request_repaint();
-        }
-        ui.horizontal_wrapped(|ui| {
-            if ui::icon_button("between-prev", Icon::FramePrev, &tr!("between-prev"))
-                .enabled(clock.frame > clock.first)
-                .show(ui, theme)
-                .clicked()
-            {
-                clock.move_to(clock.frame.saturating_sub(1));
-                ui.ctx().request_repaint();
-            }
-            let (icon, action) = if clock.playing() {
-                (Icon::Pause, tr!("between-pause"))
-            } else {
-                (Icon::Play, tr!("play"))
-            };
-            if ui::icon_button("between-play", icon, &action)
-                .show(ui, theme)
-                .clicked()
-            {
-                if clock.playing() {
-                    clock.stop();
-                } else {
-                    clock.play(now);
-                }
-                ui.ctx().request_repaint();
-            }
-            if ui::icon_button("between-next", Icon::FrameNext, &tr!("between-next"))
-                .enabled(clock.frame < clock.last)
-                .show(ui, theme)
-                .clicked()
-            {
-                clock.move_to(clock.frame.saturating_add(1));
-                ui.ctx().request_repaint();
-            }
-            note(
-                ui,
-                &tr!(
-                    "between-readout",
-                    frame = clock.frame + 1,
-                    progress = (100. * clock.fraction()).round() as u32
-                ),
-                theme,
-            );
-        });
     }
 
     fn inspect(&mut self, ui: &mut Ui, theme: &Theme, arena: &Arena, wide: bool) {
@@ -225,69 +163,11 @@ impl Review {
             ui.ctx().request_repaint();
         }
         self.schedule.limit = self.plan.frame_limit(arena) as u32;
-        let count = self.schedule.count();
-        let message = if count == 0 {
-            tr!("between-empty")
-        } else if count > self.schedule.limit {
-            tr!("between-limit", max = self.schedule.limit)
-        } else if count == 1 {
-            tr!("between-one")
-        } else {
-            tr!("between-count", count = count)
-        };
-        note(ui, &message, theme);
+        self.schedule.summary(ui, theme);
     }
 
     fn timing(&mut self, ui: &mut Ui, theme: &Theme) {
-        let clock = &mut self.schedule;
-        // Keep the common exposure choices within reach above custom timing.
-        let labels = [
-            tr!("between-ones"),
-            tr!("between-twos"),
-            tr!("between-threes"),
-        ];
-        let chosen = (clock.stride <= 3).then_some(clock.stride as usize - 1);
-        if let Some(index) = segment(ui, theme, "between-cadence", &labels, chosen) {
-            clock.expose(index as u32 + 1);
-        }
-        ui::form_grid(ui, "between-timing", theme, |form| {
-            form.row(&tr!("between-timing"), |ui| {
-                let labels = [
-                    tr!("between-linear"),
-                    tr!("between-in"),
-                    tr!("between-out"),
-                    tr!("between-both"),
-                ];
-                let mut index = Timing::ALL
-                    .iter()
-                    .position(|t| *t == clock.timing)
-                    .unwrap_or_default();
-                if ui::input::dropdown_wheel_on_focus(ui, |ui| {
-                    ui::dropdown("between-timing", &mut index, &labels)
-                        .label(&tr!("between-timing"))
-                        .show(ui, theme)
-                })
-                .changed()
-                {
-                    clock.timing = Timing::ALL[index];
-                }
-            });
-            form.row(&tr!("between-step"), |ui| {
-                let mut step = f64::from(clock.stride);
-                if ui::number_field("between-step", &mut step)
-                    .label(&tr!("between-step"))
-                    .range(1.0..=f64::from((clock.last - clock.first - 1).max(3)))
-                    .step(1.)
-                    .speed(0.125)
-                    .decimals(0)
-                    .show(ui, theme)
-                    .changed()
-                {
-                    clock.expose(step.round() as u32);
-                }
-            });
-        });
-        note(ui, &tr!("between-timing-help"), theme);
+        self.schedule.timing(ui, theme);
         let pairs = self.plan.pairs.len() as u32;
         note(ui, &tr!("between-pairs", count = pairs), theme);
     }
@@ -570,7 +450,137 @@ impl Review {
     }
 }
 
-fn number(
+impl Schedule {
+    pub(super) fn transport(&mut self, ui: &mut Ui, theme: &Theme, now: f64) {
+        let clock = self;
+        let mut at = f64::from(clock.frame) + 1.;
+        if ui::slider(
+            "between-time",
+            &mut at,
+            (f64::from(clock.first) + 1.)..=(f64::from(clock.last) + 1.),
+        )
+        .name(&tr!("frame"))
+        .step(1.)
+        .decimals(0)
+        .show(ui, theme)
+        .changed()
+        {
+            clock.move_to((at.round() as u32).saturating_sub(1));
+            ui.ctx().request_repaint();
+        }
+        ui.horizontal_wrapped(|ui| {
+            if ui::icon_button("between-prev", Icon::FramePrev, &tr!("between-prev"))
+                .enabled(clock.frame > clock.first)
+                .show(ui, theme)
+                .clicked()
+            {
+                clock.move_to(clock.frame.saturating_sub(1));
+                ui.ctx().request_repaint();
+            }
+            let (icon, action) = if clock.playing() {
+                (Icon::Pause, tr!("between-pause"))
+            } else {
+                (Icon::Play, tr!("play"))
+            };
+            if ui::icon_button("between-play", icon, &action)
+                .show(ui, theme)
+                .clicked()
+            {
+                if clock.playing() {
+                    clock.stop();
+                } else {
+                    clock.play(now);
+                }
+                ui.ctx().request_repaint();
+            }
+            if ui::icon_button("between-next", Icon::FrameNext, &tr!("between-next"))
+                .enabled(clock.frame < clock.last)
+                .show(ui, theme)
+                .clicked()
+            {
+                clock.move_to(clock.frame.saturating_add(1));
+                ui.ctx().request_repaint();
+            }
+            note(
+                ui,
+                &tr!(
+                    "between-readout",
+                    frame = clock.frame + 1,
+                    progress = (100. * clock.fraction()).round() as u32
+                ),
+                theme,
+            );
+        });
+    }
+
+    pub(super) fn summary(&self, ui: &mut Ui, theme: &Theme) {
+        let count = self.count();
+        let message = if count == 0 {
+            tr!("between-empty")
+        } else if count > self.limit {
+            tr!("between-limit", max = self.limit)
+        } else if count == 1 {
+            tr!("between-one")
+        } else {
+            tr!("between-count", count = count)
+        };
+        note(ui, &message, theme);
+    }
+
+    pub(super) fn timing(&mut self, ui: &mut Ui, theme: &Theme) {
+        let clock = self;
+        // Keep the common exposure choices within reach above custom timing.
+        let labels = [
+            tr!("between-ones"),
+            tr!("between-twos"),
+            tr!("between-threes"),
+        ];
+        let chosen = (clock.stride <= 3).then_some(clock.stride as usize - 1);
+        if let Some(index) = segment(ui, theme, "between-cadence", &labels, chosen) {
+            clock.expose(index as u32 + 1);
+        }
+        ui::form_grid(ui, "between-timing", theme, |form| {
+            form.row(&tr!("between-timing"), |ui| {
+                let labels = [
+                    tr!("between-linear"),
+                    tr!("between-in"),
+                    tr!("between-out"),
+                    tr!("between-both"),
+                ];
+                let mut index = Timing::ALL
+                    .iter()
+                    .position(|t| *t == clock.timing)
+                    .unwrap_or_default();
+                if ui::input::dropdown_wheel_on_focus(ui, |ui| {
+                    ui::dropdown("between-timing", &mut index, &labels)
+                        .label(&tr!("between-timing"))
+                        .show(ui, theme)
+                })
+                .changed()
+                {
+                    clock.timing = Timing::ALL[index];
+                }
+            });
+            form.row(&tr!("between-step"), |ui| {
+                let mut step = f64::from(clock.stride);
+                if ui::number_field("between-step", &mut step)
+                    .label(&tr!("between-step"))
+                    .range(1.0..=f64::from((clock.last - clock.first - 1).max(3)))
+                    .step(1.)
+                    .speed(0.125)
+                    .decimals(0)
+                    .show(ui, theme)
+                    .changed()
+                {
+                    clock.expose(step.round() as u32);
+                }
+            });
+        });
+        note(ui, &tr!("between-timing-help"), theme);
+    }
+}
+
+pub(super) fn number(
     ui: &mut Ui,
     theme: &Theme,
     id: &str,
@@ -591,7 +601,7 @@ fn number(
         .then(|| n.round() as usize - 1)
 }
 
-fn segment(
+pub(super) fn segment(
     ui: &mut Ui,
     theme: &Theme,
     id: &str,

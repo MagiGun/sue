@@ -4,7 +4,7 @@
 use super::*;
 use std::collections::HashSet;
 
-fn fields(object: &Json, allowed: &[&str]) -> Result<(), String> {
+pub(super) fn fields(object: &Json, allowed: &[&str]) -> Result<(), String> {
     let obj = object.as_object().ok_or("Expected an object.")?;
     if let Some(field) = obj.keys().find(|k| !allowed.contains(&k.as_str())) {
         return Err(format!(
@@ -65,17 +65,17 @@ pub(super) fn frame(value: &Json) -> Result<u32, String> {
         .ok_or_else(|| "Use integer frame numbers from zero to 99999.".into())
 }
 
-pub(super) fn schedule(plan: &Plan, a: &Json, limit: usize) -> Result<Vec<u32>, String> {
+pub(super) fn schedule(start: u32, end: u32, a: &Json, limit: usize) -> Result<Vec<u32>, String> {
     if limit == 0 {
         return Err("No new drawing fits the inbetween memory budget.".into());
     }
     let Some(value) = a.get("frames") else {
         // Same initial stride as the interactive review. It is a suggestion
         // only. An apply request must give the exact assignment starts.
-        let available = plan.end - plan.start - 1;
+        let available = end - start - 1;
         let stride = available / (limit as u32 + 1) + 1;
         return Ok((1..=available / stride)
-            .map(|i| plan.start + i * stride)
+            .map(|i| start + i * stride)
             .collect());
     };
     let requested = value
@@ -85,13 +85,12 @@ pub(super) fn schedule(plan: &Plan, a: &Json, limit: usize) -> Result<Vec<u32>, 
             format!("Supply 1 to {limit} inbetween frames for this gap and drawing size.")
         })?;
     let mut frames = Vec::with_capacity(requested.len());
-    let mut previous = plan.start;
+    let mut previous = start;
     for value in requested {
         let f = frame(value)?;
-        if f <= previous || f >= plan.end {
+        if f <= previous || f >= end {
             return Err(format!(
-                "Frame {f} must follow {previous} and precede {}. Existing assignments cannot be replaced.",
-                plan.end
+                "Frame {f} must follow {previous} and precede {end}. Existing assignments cannot be replaced."
             ));
         }
         frames.push(f);

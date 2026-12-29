@@ -1,6 +1,6 @@
-//! Review a held exposure using Paint's own vector correspondence and
-//! generation. Every request resolves the source cels afresh. No preview
-//! or partial edit survives an unsuccessful call.
+//! Review a held exposure using Paint's vector or raster planner.
+//! Every request resolves the source cels afresh. No preview or partial
+//! edit survives an unsuccessful call.
 use super::{Answer, EntityId, Json, Tool, err, json, tool};
 use sue_core::{Arena, CHILD};
 use sue_model::picture;
@@ -17,7 +17,9 @@ use sue_paint::{
 use sue_wm::{AppletContext, ArenaEdit};
 
 mod input;
+mod raster;
 mod report;
+pub(super) use raster::tool_spec as raster_tool_spec;
 #[cfg(test)]
 mod tests;
 
@@ -79,12 +81,7 @@ pub(super) fn tool_spec() -> Tool {
     )
 }
 
-fn checked_plan(
-    arena: &Arena,
-    page: EntityId,
-    layer: EntityId,
-    frame: u32,
-) -> Result<Plan, String> {
+fn check_target(arena: &Arena, page: EntityId, layer: EntityId, frame: u32) -> Result<(), String> {
     let seq = anim::timeline(arena, page).ok_or("Create an animation timeline first.")?;
     let row = anim::track_of(seq, layer)
         .filter(|_| anim::is_animation_folder(arena, layer))
@@ -94,7 +91,7 @@ fn checked_plan(
     }
     let size = picture::size(arena.get_by_id(page).map_err(err)?).ok_or("Missing picture size.")?;
     if size.iter().any(|&n| !(1..=doc::MAX_SIDE).contains(&n)) {
-        return Err("Invalid picture size for vector inbetweens.".into());
+        return Err("Invalid picture size for inbetweens.".into());
     }
     // The native planner checks both direct cel memberships, unique row,
     // exact key times and locks. Also reject ambiguous folder ancestry
@@ -119,7 +116,7 @@ fn checked_plan(
     if !seq.tracks[row].clips().is_sorted_by_key(|clip| clip.start) {
         return Err("Repair the out-of-order assignments on this timeline row.".into());
     }
-    between::plan(arena, page, layer, frame)
+    Ok(())
 }
 
 fn run(cx: &mut AppletContext<'_>, page: EntityId, a: &Json) -> Answer {
@@ -127,10 +124,11 @@ fn run(cx: &mut AppletContext<'_>, page: EntityId, a: &Json) -> Answer {
     let layer = input::layer(a)?;
     let frame = input::frame(&a["frame"])?;
     let arena = cx.arena();
-    let mut plan = checked_plan(arena, page, layer, frame)?;
+    check_target(arena, page, layer, frame)?;
+    let mut plan = between::plan(arena, page, layer, frame)?;
     input::correct(&mut plan, a)?;
     let limit = plan.frame_limit(arena);
-    let frames = input::schedule(&plan, a, limit)?;
+    let frames = input::schedule(plan.start, plan.end, a, limit)?;
     let (name, timing) = input::timing(a)?;
     let mut reply = json!({
         "action":action,"picture":page.to_string(),"layer":layer.to_string(),"frame":frame,

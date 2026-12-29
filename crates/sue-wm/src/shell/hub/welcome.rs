@@ -578,12 +578,37 @@ impl Shell {
             return head.top();
         }
         let width = head.width();
-        let min_cell = if width < 440. { 116. } else { 164. };
-        let columns = (((width + 10.) / min_cell).floor() as usize).clamp(1, choices.len());
-        // Prefer two even rows to leaving one preset on its own.
-        let rows = choices.len().div_ceil(columns);
-        let columns = choices.len().div_ceil(rows);
-        let cell = (width - (columns - 1) as f32 * 10.) / columns as f32;
+        // Size each row for the actual translated dimensions. A third
+        // narrow card can otherwise hide half the height on a phone.
+        let pad = theme.card_padding();
+        let inset = theme.space(Space::P8);
+        let caption = theme.text_font(TextRole::Caption);
+        let title_font = theme.text_font(TextRole::BodyStrong);
+        let mut text_width = 0_f32;
+        let sizes: Vec<_> = choices
+            .iter()
+            .map(|choice| {
+                let [w, h] = choice.canvas?;
+                let detail = tr!(
+                    "start-canvas-size",
+                    width = w.to_string(),
+                    height = h.to_string()
+                );
+                let measure = |label: String, font| {
+                    ui.painter()
+                        .layout_no_wrap(label, font, theme.text)
+                        .size()
+                        .x
+                };
+                text_width = text_width
+                    .max(measure(detail.clone(), caption.clone()))
+                    .max(measure(choice.label.clone(), title_font.clone()).min(208.));
+                Some((w, h, detail))
+            })
+            .collect();
+        let min_card = text_width.ceil() + pad + inset;
+        let (columns, rows, cell) = preset_grid(width, min_card, choices.len());
+        let icon = cell >= 157. && cell >= min_card + pad + Density::Touch.icon();
         let height = if width < 440. { 56. } else { 68. };
         let title =
             Rect::from_min_size(head.min, vec2(width, theme.line_height(TextRole::Heading)));
@@ -597,8 +622,8 @@ impl Shell {
         );
         let top = title.bottom() + theme.space(Space::P12);
         let radius = theme.radius(Radius::Lg);
-        for (i, choice) in choices.iter().enumerate() {
-            let Some([w, h]) = choice.canvas else {
+        for (i, (choice, size)) in choices.iter().zip(sizes).enumerate() {
+            let Some((w, h, detail)) = size else {
                 continue;
             };
             let origin = pos2(
@@ -612,11 +637,6 @@ impl Shell {
                 Sense::click(),
             );
             let name = &choice.label;
-            let detail = tr!(
-                "start-canvas-size",
-                width = w.to_string(),
-                height = h.to_string()
-            );
             response.widget_info(|| {
                 WidgetInfo::labeled(
                     egui::Role::Button,
@@ -640,8 +660,7 @@ impl Shell {
                     painter.rect_stroke(area, radius, theme.hairline(), StrokeKind::Inside);
                 }
                 let key = theme.text_muted_on(panel);
-                let pad = theme.card_padding();
-                let col = if cell >= 157. {
+                let col = if icon {
                     let ratio = w.max(1) as f32 / h.max(1) as f32;
                     let side = Density::Touch.icon();
                     let glyph = vec2(
@@ -668,10 +687,7 @@ impl Shell {
                 let text = |top| {
                     Rect::from_min_size(
                         pos2(col, top),
-                        vec2(
-                            (area.right() - col - theme.space(Space::P8)).max(0.),
-                            line_height,
-                        ),
+                        vec2((area.right() - col - inset).max(0.), line_height),
                     )
                 };
                 line(
@@ -702,6 +718,30 @@ impl Shell {
         }
         top + rows as f32 * (height + 10.) - 10.
     }
+}
+
+fn preset_grid(width: f32, min_card: f32, count: usize) -> (usize, usize, f32) {
+    let stride = (min_card + 10.).max(if width < 440. { 116. } else { 164. });
+    let columns = (((width + 10.) / stride).floor() as usize).clamp(1, count);
+    // Prefer two even rows to leaving one preset on its own.
+    let rows = count.div_ceil(columns);
+    let columns = count.div_ceil(rows);
+    let cell = (width - (columns - 1) as f32 * 10.) / columns as f32;
+    (columns, rows, cell)
+}
+
+#[cfg(test)]
+#[test]
+fn start_preset_grid_reserves_room_for_the_canvas_dimensions() {
+    for width in [258., 300., 341., 395., 425., 480., 632., 960.] {
+        for label in [112., 126., 158., 204.] {
+            let (cols, rows, cell) = preset_grid(width, label, 8);
+            assert!(cell >= label && rows * cols >= 8);
+            assert!(((cell + 10.) * cols as f32 - 10. - width).abs() < 0.01);
+        }
+    }
+    assert_eq!(preset_grid(341., 122., 8).0, 2);
+    assert_eq!(preset_grid(138., 186., 8).0, 1);
 }
 
 /// Full-width rows give small screens room to show multiple file names

@@ -1,10 +1,11 @@
-//! Match the actual vector strokes, edit their correspondence on a
-//! reduced proof, and add only the chosen inbetween exposures on OK.
+//! Match vector strokes or guide raster drawings on a reduced proof.
+//! Only Generate adds exposures to the document.
 
 mod card;
 mod controls;
 mod guides;
 mod marks;
+mod raster;
 #[cfg(test)]
 mod tests;
 mod timing;
@@ -108,13 +109,6 @@ impl Review {
             error: None,
             warning: None,
         })
-    }
-
-    pub(super) fn footer(&self) -> Footer {
-        Footer {
-            accept: Some(tr!("between-apply")),
-            ..Footer::ok_cancel()
-        }
     }
 
     pub(super) fn can_apply(&self) -> bool {
@@ -284,6 +278,50 @@ impl Review {
     }
 }
 
+#[derive(Clone, Debug)]
+pub(crate) enum Drawings {
+    Vector(Box<Review>),
+    Raster(Box<raster::Review>),
+}
+
+impl Drawings {
+    fn open(
+        arena: &Arena,
+        picture: EntityId,
+        folder: EntityId,
+        frame: u32,
+        fps: f64,
+    ) -> Result<Self, String> {
+        if between::raster::applicable(arena, picture, folder, frame) {
+            raster::Review::new(arena, picture, folder, frame, fps)
+                .map(|r| Self::Raster(Box::new(r)))
+        } else {
+            Review::new(arena, picture, folder, frame, fps).map(|r| Self::Vector(Box::new(r)))
+        }
+    }
+
+    pub(super) fn footer(&self) -> Footer {
+        Footer {
+            accept: Some(tr!("between-apply")),
+            ..Footer::ok_cancel()
+        }
+    }
+
+    pub(super) fn can_apply(&self) -> bool {
+        match self {
+            Self::Vector(r) => r.can_apply(),
+            Self::Raster(r) => r.can_apply(),
+        }
+    }
+
+    pub(super) fn show(&mut self, ui: &mut Ui, theme: &Theme, arena: &Arena) -> Outcome {
+        match self {
+            Self::Vector(r) => r.show(ui, theme, arena),
+            Self::Raster(r) => r.show(ui, theme, arena),
+        }
+    }
+}
+
 impl SuePaint {
     pub(crate) fn open_between(&mut self, cx: &mut AppletContext<'_>) {
         let arena = &cx.world.arena;
@@ -307,48 +345,68 @@ impl SuePaint {
             Some((doc.picture, folder, doc.frame, anim::fps(sequence)))
         });
         let Some((picture, folder, frame, fps)) = target else {
-            cx.fail(tr!("between-choose"));
+            cx.fail(tr!("raster-guide-choose"));
             return;
         };
-        match Review::new(arena, picture, folder, frame, fps) {
+        match Drawings::open(arena, picture, folder, frame, fps) {
             Ok(review) => {
                 if let Some(doc) = self.doc_mut() {
                     doc.playing = None;
                 }
-                self.dialog = Some(Dialog::Between(Box::new(review)));
+                self.dialog = Some(Dialog::Between(review));
             }
             Err(error) => cx.fail(error),
         }
     }
 
-    pub(super) fn between_ok(&mut self, cx: &mut AppletContext<'_>, review: &mut Review) -> bool {
+    pub(super) fn between_ok(&mut self, cx: &mut AppletContext<'_>, review: &mut Drawings) -> bool {
         let arena = &cx.world.arena;
-        if self.picture() != Some(review.picture) || review.revision != arena.revision() {
+        let (picture, folder, revision, schedule) = match &*review {
+            Drawings::Vector(r) => (r.picture, r.folder, r.revision, &r.schedule),
+            Drawings::Raster(r) => (r.picture, r.folder, r.revision, &r.schedule),
+        };
+        if self.picture() != Some(picture) || revision != arena.revision() {
             cx.fail(tr!("between-stale"));
             return false;
         }
         if !review.can_apply() {
             return false;
         }
-        let frames = review.schedule.frames();
-        let (edit, inserted) = match review.plan.generate(arena, &frames, review.schedule.timing) {
+        let frames = schedule.frames();
+        let result = match &*review {
+            Drawings::Vector(r) => r.plan.generate(arena, &frames, schedule.timing),
+            Drawings::Raster(r) => {
+                r.plan
+                    .generate_reviewed(arena, &frames, schedule.timing, r.prepared())
+            }
+        };
+        let (edit, inserted) = match result {
             Ok(result) => result,
             Err(error) => {
                 cx.fail(error);
                 return false;
             }
         };
-        let Some(&(frame, cel)) = inserted
-            .iter()
-            .min_by_key(|(frame, _)| frame.abs_diff(review.schedule.frame))
-        else {
+        // A raster preview displays the exposure held at the playhead.
+        // On threes and longer holds the nearest start may be the next
+        // drawing. At the original keys prefer the adjacent new cel.
+        let selected = match &*review {
+            Drawings::Raster(_) => {
+                let end = inserted.partition_point(|(frame, _)| *frame <= schedule.frame);
+                inserted.get(end.saturating_sub(1))
+            }
+            Drawings::Vector(_) => inserted
+                .iter()
+                .min_by_key(|(frame, _)| frame.abs_diff(schedule.frame)),
+        };
+        let Some(&(frame, cel)) = selected else {
             return false;
         };
         if !Self::apply(cx, edit) {
             return false;
         }
-        let track = anim::timeline(&cx.world.arena, review.picture)
-            .and_then(|sequence| anim::track_of(sequence, review.folder));
+        let track = anim::timeline(&cx.world.arena, picture)
+            .and_then(|sequence| anim::track_of(sequence, folder));
         self.anim_ui.selection = None;
         if let Some(doc) = self.doc_mut() {
             doc.playing = None;
