@@ -112,6 +112,8 @@ pub(super) fn overlays(tour: &mut Tour<'_>) -> Result<(), String> {
         command: "no.such.command".to_owned(),
     });
     tour.shoot("19l-notices")?;
+    // An untouched canvas closes without a question.
+    tour.paint_command("layer.new");
     let unsaved = tour
         .runtime
         .applets

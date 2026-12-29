@@ -6,9 +6,9 @@
 //! which loads the driver's `wintab32.dll` from System32 and keeps its own
 //! calls in it (this crate stays free of `unsafe`). Its packet queue is
 //! drained every frame and every packet goes to the pen's stream
-//! ([`crate::stylus`]) as one reading, in its order: the pressure, lean
-//! and twist the pen had in that packet, at the time the driver stamped
-//! it with. The pen still moves the system pointer, so where it is in the
+//! ([`crate::stylus`]) as one reading, in its order: the pressure, lean,
+//! twist and end (tip or eraser) the pen had in that packet, at the time
+//! the driver stamped it with. The pen still moves the system pointer, so where it is in the
 //! window comes with the window's pointer events; the stream places each
 //! packet along the pointer's path by how far the pen had travelled on
 //! the tablet (`stylus/route.rs`).
@@ -19,7 +19,7 @@ use winit::window::Window;
 use crate::stylus::{self, DeviceClock, PenSource, Reading};
 
 wintab::packet! {
-    struct Packet { time, buttons, x, y, normal_pressure, orientation }
+    struct Packet { status, time, buttons, x, y, normal_pressure, orientation }
 }
 
 /// What the tablet says of its axes.
@@ -101,6 +101,7 @@ fn readings(packets: &[Packet], axes: Axes, clock: &mut DeviceClock, now: f64) -
             // By value: the packet is packed as the driver writes it.
             let buttons = { packet.buttons };
             let orientation = { packet.orientation };
+            let status = { packet.status };
             let held = axes.orientation.map(|[azimuth, altitude, twist]| {
                 (
                     azimuth
@@ -118,7 +119,7 @@ fn readings(packets: &[Packet], axes: Axes, clock: &mut DeviceClock, now: f64) -
                 pressure: touching(packet.normal_pressure, buttons.is_pressed(0), axes.pressure),
                 tilt: held.and_then(|(lean, _)| lean),
                 twist: held.and_then(|(_, twist)| twist),
-                eraser: false,
+                eraser: turned_over(status, axes.orientation, orientation.altitude),
                 at: Some([f64::from(packet.x), f64::from(packet.y)]),
             }
         })
@@ -138,6 +139,17 @@ fn touching(raw: u32, tip: bool, range: Option<wintab::Axis>) -> Option<f32> {
         || (raw as f32 / if raw > 1024 { 8191.0 } else { 1023.0 }).clamp(0.0, 1.0),
         |axis| axis.normalize(value),
     ))
+}
+
+/// The pen is held by its tip, with the eraser end to the tablet: the
+/// driver says so in the packet's status, or gives an altitude below the
+/// tablet, as WinTab has it for a pen turned over.
+fn turned_over(
+    status: wintab::Status,
+    orientation: Option<[wintab::Axis; 3]>,
+    altitude: i32,
+) -> bool {
+    status.inverted() || (orientation.is_some() && altitude < 0)
 }
 
 /// How far a pen leans, `[x, y]` as [`crate::stylus::PenSample::tilt`]
@@ -185,6 +197,7 @@ mod tests {
 
     fn packet(time: u32, tip: bool, x: i32, pressure: u32) -> Packet {
         Packet {
+            status: wintab::Status(0),
             time,
             buttons: wintab::Buttons(u32::from(tip)),
             x,
@@ -224,6 +237,30 @@ mod tests {
         // A driver without the reading says 0 and 0: no lean, not flat.
         assert_eq!(lean(0.0, 0.0), None);
         assert_eq!(lean(f64::NAN, 45.0), None);
+    }
+
+    #[test]
+    fn a_pen_turned_over_reports_its_eraser_end() {
+        const INVERTED: u32 = 0x10;
+        let tip = packet(70_000, true, 100, 2048);
+        let mut told = packet(70_005, true, 110, 2048);
+        told.status = wintab::Status(INVERTED);
+        // Some drivers only turn the altitude around.
+        let mut below = packet(70_010, true, 120, 2048);
+        below.orientation.altitude = -450;
+        let ends = |axes: Axes| -> Vec<bool> {
+            readings(&[tip, told, below], axes, &mut DeviceClock::default(), 2.0)
+                .iter()
+                .map(|reading| reading.eraser)
+                .collect()
+        };
+        assert_eq!(ends(axes()), [false, true, true]);
+        // A pen that does not say how it is held has no altitude to read.
+        let plain = Axes {
+            orientation: None,
+            ..axes()
+        };
+        assert_eq!(ends(plain), [false, true, false]);
     }
 
     #[test]
