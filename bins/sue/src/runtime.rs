@@ -460,6 +460,9 @@ impl Runtime {
         }
         self.poll_system_dialogs(textures, now);
         self.follow_history();
+        if self.engine.os.take_system_back(ui.ctx()) {
+            self.shell.request_system_back();
+        }
         {
             let mut io = shell_io!(self, textures);
             self.shell.ui(ui, &mut io, now);

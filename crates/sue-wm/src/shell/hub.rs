@@ -3,6 +3,7 @@
 //! Studios supply real templates and may offer one editable example.
 //! The keyboard starts at the first recent project or at Draw.
 
+mod back;
 mod library;
 mod touch;
 mod welcome;
@@ -449,6 +450,7 @@ impl Shell {
         };
         if touch
             && live
+            && !self.pending_back
             && self.window().is_none()
             && !self.palette_open()
             && !self.sue_menu_open()

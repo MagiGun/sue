@@ -4,6 +4,7 @@
 //! runs on the page's one thread; nothing needs wasm threads, which a
 //! static host such as GitHub Pages cannot enable.
 
+pub(crate) mod ime;
 mod leave;
 pub(crate) mod page;
 mod pen;

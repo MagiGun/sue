@@ -685,7 +685,19 @@ impl MenuState {
             self.finish(ctx);
             return MenuEvent::Closed;
         }
+        // Right-click and long-press menus are independent of the
+        // shell's menu bar. They also get first refusal of Back.
+        let pass = ctx.cumulative_pass_nr();
+        ctx.data_mut(|d| d.insert_temp(Id::unique("sue-menu-visible-pass"), pass));
         MenuEvent::Open
+    }
+
+    pub(crate) fn visible_last_pass(ctx: &Context) -> bool {
+        let pass = ctx.cumulative_pass_nr();
+        ctx.data(|d| {
+            d.get_temp::<u64>(Id::unique("sue-menu-visible-pass"))
+                .is_some_and(|last| last.saturating_add(1) == pass)
+        })
     }
 
     /// One menu of the open ones.

@@ -217,9 +217,21 @@ fn start_lists_recent_projects_greys_gone_ones_and_brings_kept_work_back() {
             .map(|file| file.path.clone())
             .collect()
     };
+    // Observe the Undo button just after the entrance animation. Waiting
+    // for background previews to finish can otherwise advance the test
+    // clock beyond the entire ten-second undo interval on a busy host.
+    let click_and_show_undo = |runtime: &mut Runtime, center| {
+        let mut click = click_at(center);
+        for frame in 0..24 {
+            let raw = next_frame_input(&ctx, click(frame));
+            let now = start + Duration::from_millis(16 * frame as u64);
+            ctx.run_ui(raw, |ui| runtime.ui(ui, &mut NoTextures, now))
+                .drop_without_applying_deltas();
+        }
+    };
     let listed = order(&runtime);
     let remove = hub_row(&runtime, &HubRow::Remove(album.clone())).unwrap();
-    frames(&mut runtime, &ctx, size, start, click_at(remove.center()));
+    click_and_show_undo(&mut runtime, remove.center());
     assert!(!runtime.work().recent().any(|file| file.path == album));
     assert!(album.exists(), "the file itself is never touched");
     // Its notice names it and its Undo puts it back where it stood.
@@ -246,7 +258,7 @@ fn start_lists_recent_projects_greys_gone_ones_and_brings_kept_work_back() {
     // The kept work's Discard throws it away at once; its notice's Undo
     // brings it back.
     let discard = hub_row(&runtime, &HubRow::Discard(kept.id.clone())).unwrap();
-    frames(&mut runtime, &ctx, size, start, click_at(discard.center()));
+    click_and_show_undo(&mut runtime, discard.center());
     assert_eq!(runtime.work().unsaved().count(), 0, "discarded");
     assert!(hub_row(&runtime, &HubRow::Recover(kept.id.clone())).is_none());
     assert!(runtime.shell.hub_open(), "discarding opens nothing");

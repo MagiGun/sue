@@ -207,6 +207,8 @@ pub struct Shell {
     scripts: (Vec<String>, String),
     /// Sue START's pictures and keyboard walk.
     hub: hub::HubState,
+    /// One system Back is routed to just the front surface this frame.
+    pending_back: bool,
     /// The notices on screen (each [`notify`](Self::notify) puts one up).
     toasts: crate::ui::Toasts,
     /// The notices of saved files still showing, each with the file its
@@ -295,6 +297,7 @@ impl Shell {
             booted: false,
             scripts: (Vec::new(), String::new()),
             hub: hub::HubState::default(),
+            pending_back: false,
             toasts: crate::ui::Toasts::new("sue-notices"),
             revealed: Vec::new(),
             next_steps: Vec::new(),
@@ -974,7 +977,9 @@ impl Shell {
             for path in dropped {
                 io.requests.push(ShellRequest::OpenFile(path));
             }
-            self.global_keys(&ctx, io, now);
+            if !self.pending_back {
+                self.global_keys(&ctx, io, now);
+            }
         }
 
         if !self.window_open {
@@ -982,6 +987,10 @@ impl Shell {
         }
         if self.palette.as_ref().is_some_and(Palette::is_gone) {
             self.palette = None;
+        }
+
+        if self.pending_back {
+            self.route_system_back(&ctx, io, now);
         }
 
         let mut window = root.max_rect();
@@ -1010,6 +1019,7 @@ impl Shell {
         if self.page.is_none() {
             self.hub_ui(root, layout.page, io, &theme, now);
         }
+        self.pending_back = false;
         // The page, wearing its own theme if it has one, with its menus in
         // the bar after the Sue button.
         let page = self

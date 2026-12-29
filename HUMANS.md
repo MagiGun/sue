@@ -3099,3 +3099,14 @@ hide the sliders to free up space for your art. Drag a slider to adjust
 the current value, tap the line to jump, or tap the number to type.
 Sizes opens the preset diameters. The finger button says Draw or Pan
 to show what one finger does. Studio Mode keeps the desktop toolset.
+
+### Phone keyboard and Back
+
+On a phone or tablet in a browser, tap an editable field to type. The
+browser supplies the on-screen keyboard when available. Tap elsewhere
+to leave the field. The desktop keyboard still works.
+
+Android Back first dismisses a menu, panel, search or other open control.
+From Projects or More it returns to Home. From the editor it returns to
+Sue START and leaves the drawing open. From Home the usual quit checks
+still ask about unsaved work.

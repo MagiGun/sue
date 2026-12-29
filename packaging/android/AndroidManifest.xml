@@ -33,8 +33,11 @@
         android:requestLegacyExternalStorage="true"
         android:resizeableActivity="true"
         android:theme="@style/Sue">
+        <!-- Keep Back on the NativeActivity input queue. Sue handles the
+             corresponding winit key and owns the unsaved work prompt. -->
         <activity
             android:name="com.magigun.sue.SueActivity"
+            android:enableOnBackInvokedCallback="false"
             android:exported="true"
             android:launchMode="singleTask"
             android:screenOrientation="unspecified"

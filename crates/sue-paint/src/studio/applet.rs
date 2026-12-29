@@ -885,6 +885,10 @@ impl SueApplet for SuePaint {
             return self.menubar.open(&self.menus, title);
         }
         match target {
+            "back" if self.new_canvas.category.is_some() => {
+                self.new_canvas.category = None;
+                true
+            }
             "dialog/new" => {
                 self.dialog = Some(Dialog::New(NewDialog::new(&NewPicture::default())));
                 true

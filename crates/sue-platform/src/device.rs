@@ -42,6 +42,48 @@ impl OsFamily {
         }
     }
 
+    /// Consume one system Back intent per input batch, including when
+    /// a held key repeats. A browser navigation key on other systems
+    /// always remains available to the app. Winit maps Android's Back
+    /// to BrowserBack, which egui-winit already delivers to us.
+    #[must_use]
+    pub fn take_system_back(self, ctx: &egui::Context) -> bool {
+        if self != Self::Android {
+            return false;
+        }
+        ctx.input_mut(|input| {
+            let mut back = false;
+            input.events.retain(|event| {
+                if let egui::Event::Key {
+                    key: egui::Key::BrowserBack,
+                    pressed,
+                    repeat,
+                    ..
+                } = event
+                {
+                    back |= *pressed && !*repeat;
+                    false
+                } else {
+                    true
+                }
+            });
+            if back {
+                // Some hardware offers Escape as well. Only the owner
+                // chosen by the shell may receive a dismissal.
+                input.events.retain(|event| {
+                    !matches!(
+                        event,
+                        egui::Event::Key {
+                            key: egui::Key::Escape,
+                            ..
+                        }
+                    )
+                });
+            }
+            back && input.focused
+        })
+    }
+
     /// `true` for Android and iOS.
     #[must_use]
     pub const fn is_mobile(self) -> bool {
@@ -323,6 +365,56 @@ impl HardwareCapabilities {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn system_back_is_one_press_and_never_steals_a_desktop_key() {
+        use egui::{Event, Key, Modifiers};
+
+        let ctx = egui::Context::default();
+        let key = |key, pressed| Event::Key {
+            key,
+            physical_key: None,
+            pressed,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        };
+        let check = |events, pressed| {
+            ctx.run_ui(
+                egui::RawInput {
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    let ctx = ui.ctx();
+                    assert!(!OsFamily::Web.take_system_back(ctx));
+                    assert!(!OsFamily::Windows.take_system_back(ctx));
+                    assert_eq!(OsFamily::Android.take_system_back(ctx), pressed);
+                    assert!(!OsFamily::Android.take_system_back(ctx));
+                    assert!(!ui.input(|i| i.key_pressed(Key::BrowserBack)));
+                    assert!(!ui.input(|i| i.key_pressed(Key::Escape)));
+                },
+            )
+            .drop_without_applying_deltas();
+        };
+        check(
+            vec![key(Key::BrowserBack, true), key(Key::Escape, true)],
+            true,
+        );
+        check(vec![key(Key::BrowserBack, true)], false);
+        check(
+            vec![key(Key::BrowserBack, false), key(Key::Escape, false)],
+            false,
+        );
+        check(
+            vec![
+                key(Key::BrowserBack, true),
+                key(Key::BrowserBack, false),
+                key(Key::BrowserBack, true),
+                key(Key::BrowserBack, false),
+            ],
+            true,
+        );
+    }
 
     #[test]
     fn people_can_choose_another_layout_than_their_devices() {

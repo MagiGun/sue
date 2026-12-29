@@ -1240,6 +1240,7 @@ impl DesktopHost {
                 .native_pixels_per_point = Some(self.info.scale_factor);
             let (events, dropped) = crate::web::page::take_input(&self.ctx);
             raw.events.extend(events);
+            crate::web::ime::input(&self.ctx, &mut raw);
             raw.dropped_files
                 .extend(dropped.into_iter().map(crate::web::page::Staged::handle));
         }
@@ -1264,6 +1265,8 @@ impl DesktopHost {
         let ctx = self.ctx.clone();
         let mut output = ctx.run_ui(raw, |ui| {
             app.ui(ui, self);
+            #[cfg(target_arch = "wasm32")]
+            crate::web::ime::finish_tap(ui.ctx());
             // The other windows stay known to egui while they are open.
             #[cfg(not(any(target_arch = "wasm32", target_os = "android", target_os = "ios")))]
             crate::windows::keep(ui.ctx(), &app.windows());
@@ -1281,6 +1284,8 @@ impl DesktopHost {
             // A pen near the window shows the cursor the mouse would.
             pen.set_cursor(output.platform_output.cursor_icon);
         }
+        #[cfg(target_arch = "wasm32")]
+        crate::web::ime::output(&self.ctx, &output.platform_output);
         #[cfg(target_arch = "wasm32")]
         for command in &output.platform_output.commands {
             match command {
@@ -2427,6 +2432,16 @@ impl<A: DesktopApp> ApplicationHandler<Wake> for Runner<A> {
         let Some(event) = host.browser_input(event) else {
             return;
         };
+        // Finish typing for the old owner before routing a new click.
+        #[cfg(target_arch = "wasm32")]
+        if crate::web::ime::before_pointer(&event) {
+            host.frame(&mut self.app);
+            self.last_frame = Some(Instant::now());
+            if host.exit_requested {
+                self.finish(event_loop);
+                return;
+            }
+        }
         if !host.route_pointer(&event) {
             return;
         }
@@ -2442,6 +2457,18 @@ impl<A: DesktopApp> ApplicationHandler<Wake> for Runner<A> {
         #[cfg(target_os = "windows")]
         track_file_point(&host.ctx, &host.window, &mut host.egui, &event);
         let response = host.egui.on_window_event(&host.window, &event);
+        // A requestAnimationFrame is too late for a soft keyboard on iOS.
+        // Use this tap's ordinary UI pass to confirm the field and focus
+        // it within the pointerup gesture. Avoid a second requested draw.
+        #[cfg(target_arch = "wasm32")]
+        if crate::web::ime::tap_frame(&event) {
+            host.frame(&mut self.app);
+            self.last_frame = Some(Instant::now());
+            if host.exit_requested {
+                self.finish(event_loop);
+            }
+            return;
+        }
         // egui asks to repaint after any event, the redraw itself included;
         // answering that one would draw forever.
         if response.repaint && !matches!(event, OsWindowEvent::RedrawRequested) {

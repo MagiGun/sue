@@ -637,11 +637,17 @@ pub(crate) fn connect(waker: impl Fn() + 'static, let_through: impl Fn(bool) + '
     let Some(document) = window.document() else {
         return;
     };
+    if touch_screen() {
+        super::ime::connect(wake);
+    }
     let let_through = std::rc::Rc::new(let_through);
     let awaiting_paste = std::rc::Rc::new(std::cell::Cell::new(false));
     let timer = window.clone();
     let waiting = std::rc::Rc::clone(&awaiting_paste);
     listen(&window, "keydown", true, move |event| {
+        if super::ime::handles(&event) {
+            return;
+        }
         let Some(key) = event.dyn_ref::<KeyboardEvent>() else {
             return;
         };
@@ -676,6 +682,9 @@ pub(crate) fn connect(waker: impl Fn() + 'static, let_through: impl Fn(bool) + '
     });
     let waiting = awaiting_paste;
     listen(&document, "paste", false, move |event| {
+        if super::ime::handles(&event) {
+            return;
+        }
         let Some(event) = event.dyn_ref::<ClipboardEvent>() else {
             return;
         };

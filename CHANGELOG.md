@@ -13,6 +13,9 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Support touch keyboard entry in the browser and route Android Back
+  through the active field, menu, painting workspace or launch page.
+
 - Match landmarks on two raster keys, bend the motion and separate
   overlapping parts. Preview before creating editable inbetweens.
 

@@ -969,6 +969,25 @@ fn check_window_manager(subject: &mut Subject) -> Result<String, String> {
         runtime.shell.hub_open(),
         "the palette's Sue START did not run",
     )?;
+    if !desktop {
+        // A touch Home offers a shortcut to a usable recent. Manage
+        // missing files on Projects, just as a tap on its tab would.
+        run_frames(
+            runtime,
+            &ctx,
+            &mut clock,
+            vec![
+                egui::Event::ModifiersChanged(egui::Modifiers::COMMAND),
+                key(egui::Key::F, egui::Modifiers::COMMAND),
+            ],
+        );
+        run_frames(
+            runtime,
+            &ctx,
+            &mut clock,
+            vec![egui::Event::ModifiersChanged(egui::Modifiers::NONE)],
+        );
+    }
     let card = start_row(runtime, &sue_wm::HubRow::Open(png.clone()))
         .ok_or("Sue START does not list the picture just opened")?;
     click_at(
