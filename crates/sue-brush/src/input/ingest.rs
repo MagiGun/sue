@@ -17,9 +17,8 @@ const MIN_STEP: f64 = 0.001;
 /// downstream works through it tick by tick.
 const MAX_GAP: f64 = 0.25;
 
-/// How fast pressure may rise, in full presses a second: a full press
-/// takes at least 10 ms. A real landing is slower than that over more
-/// than one packet; a spike is not.
+/// How fast the pressure may rise in full presses a second once we
+/// know how firmly the pen landed.
 const RISE: f32 = 100.0;
 
 /// The time the first packet is taken to cover, for the rise limit.
@@ -111,6 +110,9 @@ pub(crate) struct Ingest {
     held: Vec<Raw>,
     /// The pen has said a pressure in this stroke.
     pressed: bool,
+    /// A slot for the first pressure. Absent on legacy recordings or
+    /// after the pen has supplied a second actual reading.
+    landing: Option<f32>,
     /// The last pressure the pen said, after the curve.
     said: f32,
     /// The pressures after the curve, newest last (for the median).
@@ -142,6 +144,7 @@ impl Ingest {
             offset: 0.0,
             held: Vec::new(),
             pressed: false,
+            landing: None,
             said: 0.0,
             curved: VecDeque::new(),
             limited: VecDeque::new(),
@@ -149,6 +152,11 @@ impl Ingest {
             path: VecDeque::new(),
             correct_velocity,
         }
+    }
+
+    pub(super) fn confirm_landing(mut self, enabled: bool) -> Self {
+        self.landing = enabled.then_some(0.);
+        self
     }
 
     /// Takes one device sample and adds what it gives to `out`.
@@ -183,13 +191,22 @@ impl Ingest {
                 out.push(Event::Contact(record));
             }
             Device::Pen => {
+                let mut confirmed = 0.0;
                 if let Some(said) = raw.pressure {
                     self.said = self.curve.eval(said);
-                    if !self.pressed {
+                    if self.pressed {
+                        // The lower of two real readings rejects an isolated spike.
+                        if let Some(first) = self.landing.take() {
+                            confirmed = first.min(self.said);
+                        }
+                    } else {
+                        if let Some(first) = &mut self.landing {
+                            *first = self.said;
+                        }
                         // The packets before the first pressure take it.
                         self.pressed = true;
                         for early in std::mem::take(&mut self.held) {
-                            let pressure = self.condition(early.time, self.said);
+                            let pressure = self.condition(early.time, self.said, 0.0);
                             out.push(Event::Contact(self.record(early, pressure)));
                         }
                     }
@@ -197,7 +214,7 @@ impl Ingest {
                     self.held.push(raw);
                     return;
                 }
-                let pressure = self.condition(raw.time, self.said);
+                let pressure = self.condition(raw.time, self.said, confirmed);
                 out.push(Event::Contact(self.record(raw, pressure)));
             }
         }
@@ -296,7 +313,7 @@ impl Ingest {
 
     /// The pen's pressure `said` (after the curve) at `time`, through
     /// the median, the rise limit and the smoothing.
-    fn condition(&mut self, time: f64, said: f32) -> f32 {
+    fn condition(&mut self, time: f64, said: f32, confirmed: f32) -> f32 {
         push_kept(&mut self.curved, said, 3);
         let median = match self.curved.len() {
             1 => said,
@@ -314,7 +331,10 @@ impl Ingest {
         };
         self.limit_time = Some(time);
         let before = self.limited.back().copied().unwrap_or(0.0);
-        let limited = median.min(before + RISE * step);
+        // Closely spaced packets should not make a sustained, firm tap
+        // lighter than the same contact delivered over several frames.
+        // This floor is zero after landing. Neither time nor speed changes.
+        let limited = median.min((before + RISE * step).max(confirmed));
         push_kept(&mut self.limited, limited, 3);
         let (mut sum, mut weight) = (0.0, 0.0);
         for (value, w) in self.limited.iter().rev().zip(SMOOTH) {
@@ -407,6 +427,7 @@ mod tests {
             [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
             false,
         )
+        .confirm_landing(true)
     }
 
     fn take(ingest: &mut Ingest, samples: &[Sample]) -> Vec<Event> {
@@ -462,6 +483,62 @@ mod tests {
         assert_eq!(events.len(), 2);
         assert!(matches!(events[0], Event::Contact(r) if r.pos == [0.0, 0.0]));
         assert!(matches!(events[1], Event::Lift(r) if r.pos == [1.0, 0.0] && r.pressure == 0.0));
+    }
+
+    #[test]
+    fn a_confirmed_landing_does_not_depend_on_the_packet_interval() {
+        let run = |step: f64, force: f32| {
+            let samples = [0, 1, 2, 3, 4].map(|i| {
+                let kind = if i == 0 { Kind::Down } else { Kind::Move };
+                Sample::new(kind, [i as f32 * 10., 0.], f64::from(i) * step).pressing(force)
+            });
+            contacts(&take(&mut ingest(Device::Pen), &samples))
+                .iter()
+                .map(|r| r.pressure)
+                .collect::<Vec<_>>()
+        };
+        let heavy = run(0.016, 1.);
+        let light = run(0.016, 0.39);
+        for step in [0., 0.000_05, 0.001, 0.002, 0.004] {
+            assert_eq!(run(step, 1.), heavy);
+            assert_eq!(run(step, 0.39), light);
+        }
+        assert!(heavy[0] < 0.51 && heavy[1] > 0.8 && heavy[3] > 0.99);
+        assert!(light.iter().all(|p| (*p - 0.39).abs() < 1e-6));
+    }
+
+    #[test]
+    fn old_recordings_keep_the_original_rise_limit() {
+        let landing = [
+            Sample::new(Kind::Down, [0., 0.], 0.).pressing(1.),
+            Sample::new(Kind::Move, [10., 0.], 0.0001).pressing(1.),
+        ];
+        let old = contacts(&take(
+            &mut ingest(Device::Pen).confirm_landing(false),
+            &landing,
+        ));
+        let now = contacts(&take(&mut ingest(Device::Pen), &landing));
+        assert_eq!(old[0], now[0]);
+        assert!(old[1].pressure < 0.51 && now[1].pressure > 0.8);
+        assert_eq!(now[1].time, old[1].time);
+        assert_eq!(now[1].speed, old[1].speed);
+    }
+
+    #[test]
+    fn a_missing_reading_cannot_confirm_a_landing_spike() {
+        let samples = [
+            Sample::new(Kind::Down, [0., 0.], 0.).pressing(1.),
+            Sample::new(Kind::Move, [1., 0.], 0.0001),
+            Sample::new(Kind::Move, [2., 0.], 0.0002).pressing(0.14),
+            Sample::new(Kind::Move, [3., 0.], 0.0003).pressing(0.14),
+        ];
+        let records = contacts(&take(&mut ingest(Device::Pen), &samples));
+        assert!(records.iter().all(|r| r.pressure < 0.53));
+        let mut samples = samples;
+        samples[1] = samples[1].pressing(0.14);
+        let records = contacts(&take(&mut ingest(Device::Pen), &samples));
+        assert!(records[1].pressure < records[0].pressure);
+        assert!(records[3].pressure < 0.15);
     }
 
     #[test]

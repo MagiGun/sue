@@ -86,6 +86,17 @@ use self::resample::Resampler;
 use self::stabilize::Stabilizer;
 use self::taper::Shaper;
 
+const LANDING: &str = "input.confirm_landing";
+
+/// Record the pressure response with a new line's brush. Older embedded
+/// brushes have no such field and keep their original pressure curve on
+/// replay, including at the first dot. The library preset stays untouched.
+pub fn confirm_pen_landing(preset: &mut BrushPreset) {
+    if preset.extra(LANDING).is_none() {
+        preset.extra.push((LANDING.to_owned(), vec![1]));
+    }
+}
+
 /// How many records a second the resampler makes, in device time.
 pub const RATE: f64 = 400.0;
 
@@ -332,7 +343,8 @@ impl Pipeline {
                 settings.curve,
                 settings.to_layer,
                 response.correct_velocity,
-            ),
+            )
+            .confirm_landing(preset.extra(LANDING) == Some(&[1][..])),
             stroke_preview: response.stroke_preview,
             hold_lift: response.hold_lift,
             steady,

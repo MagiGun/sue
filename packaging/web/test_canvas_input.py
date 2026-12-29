@@ -112,45 +112,83 @@ def check(tab, base):
     assert reads == ["pointerdown", 540, 590, 620, "pointermove", "pointerup"], reads
     paced_light = pen_line(312, force=0.39)
     paced_heavy = pen_line(373, force=1)
-    # Two press/release pairs in one browser task. No repaint in between.
-    # One undo should remove only the heavy contact, including on wasm
-    # where the stroke worker and the interface share one thread.
-    def pair():
-        return (ink(286), ink(495))
+    assert 60 <= paced_light < paced_heavy, "the device ignored pressure"
 
-    assert pair() == (0, 0)
-    canvas.evaluate("""canvas => {
-        for (const [y, pressure] of [[286,0.39],[495,1]]) {
-            const send = (kind, x, buttons) => {
-                const event = new PointerEvent(kind, {
-                    pointerId: 9, pointerType: "pen", isPrimary: true,
-                    clientX: x, clientY: y, buttons,
-                    pressure: buttons ? pressure : 0,
-                    button: kind === "pointermove" ? -1 : 0,
-                    bubbles: true, cancelable: true
-                });
-                canvas.dispatchEvent(event);
-            };
-            send("pointermove", 500, 0);
-            send("pointerdown", 500, 1);
-            for (let x=510;x<=710;x+=10) send("pointermove", x, 1);
-            send("pointerup", 710, 0);
-        }
-    }""")
-    tab.wait_for_timeout(1400)
-    light, heavy = pair()
-    identical = (light, heavy) == (paced_light, paced_heavy)
-    print("Light and heavy contacts, paced", paced_light, paced_heavy, "together", light, heavy)
-    tab.keyboard.press("Control+z")
-    tab.wait_for_timeout(700)
-    saved = pair()
-    print("One undo", saved)
+    # With identical landing positions and device timestamps, compare
+    # separate contacts and two press/release pairs in one browser task.
+    # Comparing differently sampled curves can measure speed taper or the
+    # subpixel phase of the fitted canvas instead of pressure.
+    def masks():
+        raw = tab.screenshot(clip=dict(x=550, y=278, width=100, height=225))
+        image = Image.open(io.BytesIO(raw)).convert("L")
+        return tuple(
+            bytes(value < 160 for value in image.crop((0, y, 100, y + 16)).tobytes())
+            for y in (0, 209)
+        )
+
+    def send(indices, quick=False):
+        canvas.evaluate("""(canvas, {indices, quick}) => {
+            const gap = quick ? 0.1 : 2;
+            const points = quick ? [550,600,650,690]
+                : Array.from({length:21}, (_,i) => 510 + 10*i);
+            const start = quick ? 490 : 500;
+            let time = performance.now() - (points.length+3)*indices.length*gap;
+            for (const i of indices) {
+                const [y, pressure] = [[286,0.39],[495,1]][i];
+                const send = (kind, x, buttons) => {
+                    const event = new PointerEvent(kind, {
+                        pointerId: 9, pointerType: "pen", isPrimary: true,
+                        clientX: x, clientY: y, buttons,
+                        pressure: buttons ? pressure : 0,
+                        button: kind === "pointermove" ? -1 : 0,
+                        bubbles: true, cancelable: true
+                    });
+                    time += gap;
+                    Object.defineProperty(event, "timeStamp", {value:time});
+                    canvas.dispatchEvent(event);
+                };
+                send("pointermove", start, 0);
+                send("pointerdown", start, 1);
+                for (const x of points) send("pointermove", x, 1);
+                send("pointerup", points.at(-1), 0);
+            }
+        }""", dict(indices=indices, quick=quick))
+        tab.wait_for_timeout(1250)
+
+    def undo():
+        tab.keyboard.press("Control+z")
+        tab.wait_for_timeout(850)
+
+    blank = masks()
+    assert not any(map(sum, blank))
+    send([0])
+    send([1])
+    separate = masks()
+    assert 60 <= sum(separate[0]) < sum(separate[1])
+    undo()
+    assert masks() == (separate[0], blank[1]), "separate contacts merged"
+    undo()
+    assert masks() == blank
+    send([0, 1])
+    together = masks()
+    print("Light and heavy contacts, separate", tuple(map(sum, separate)),
+          "together", tuple(map(sum, together)))
+    assert together == separate, "pressure changed inside a batch"
+    undo()
+    assert masks() == (together[0], blank[1]), "lift merged the two contacts"
     tab.keyboard.press("Control+Shift+z")
-    tab.wait_for_timeout(700)
-    redone = pair()
-    print("Redo", redone)
-    assert identical and 60 <= light < heavy, "pressure changed inside a batch"
-    assert saved == (light, 0) and redone == (light, heavy), "lift merged the two contacts"
+    tab.wait_for_timeout(850)
+    assert masks() == together, "redo changed the second contact"
+    undo()
+    undo()
+    assert masks() == blank
+
+    # Four packet moves, delivered less than a millisecond after landing.
+    # A confirmed firm press must not stay at the initial spike guard.
+    send([0, 1], quick=True)
+    light, heavy = map(sum, masks())
+    print("Fast short contacts", light, heavy)
+    assert light >= 60 and heavy > 1.25 * light, "a fast stroke lost its pressure"
     assert not errors, errors
     print("Verified first drag and pen pixels, coalesced pen readings, empty-batch fallback and unsaved navigation guard")
 

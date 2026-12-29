@@ -74,6 +74,7 @@ pub fn preset_of(tip: &Tip, base: Option<&BrushPreset>) -> BrushPreset {
 #[must_use]
 pub fn line_brush(tip: &Tip, base: Option<&BrushPreset>) -> LineBrush {
     let mut preset = preset_of(tip, base);
+    sue_brush::input::confirm_pen_landing(&mut preset);
     let mut pictures = Vec::new();
     if let TipSource::Images {
         pictures: refs,
