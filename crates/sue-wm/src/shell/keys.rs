@@ -16,11 +16,7 @@ impl Shell {
     ) -> Option<(AppletId, Option<sue_rice::Keybinds>)> {
         let manifest = io.applets.with_role(AppletRole::Studio).next()?;
         let applet = io.applets.get(&manifest.id)?;
-        let hint = applet
-            .commands()
-            .into_iter()
-            .find(|entry| entry.command == NEW_FILE)?
-            .hint;
+        let hint = applet.command_keys(NEW_FILE)?;
         let keys = hint
             .parse::<sue_rice::Keybinds>()
             .ok()

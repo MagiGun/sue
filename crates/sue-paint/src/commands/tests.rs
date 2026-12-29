@@ -430,205 +430,34 @@ fn the_shortcuts_keep_the_keys_and_names_they_had() {
 }
 
 #[test]
-fn the_palette_offers_what_it_offered() {
+fn the_palette_offers_every_command_and_says_where_it_is() {
+    use sue_wm::SueApplet as _;
     let _english = sue_lang::scope(sue_lang::ENGLISH);
-    let palette = registry().palette(&sue_rice::RiceSchema::new());
-    let names: Vec<&str> = palette.iter().map(|entry| entry.command.as_str()).collect();
-    assert_eq!(
-        names,
-        [
-            "file.new",
-            "file.new_avatar",
-            "file.open",
-            "file.comic_pages",
-            "file.recover_lettering",
-            "file.import_report",
-            "file.export.png",
-            "file.place_image",
-            "file.preflight",
-            "file.fonts",
-            "file.import.pose_scanner",
-            "file.batch_convert",
-            "story.webtoon.right_to_left",
-            "story.webtoon.left_to_right",
-            "anim.exposure_sheet",
-            "anim.graph",
-            "anim.goto",
-            "anim.pins",
-            "anim.storyboard",
-            "anim.storyboard.add",
-            "anim.storyboard.prev",
-            "anim.storyboard.next",
-            "anim.color_pins",
-            "anim.between",
-            "anim.avatar",
-            "anim.drawing.key",
-            "anim.drawing.breakdown",
-            "anim.drawing.between",
-            "anim.drawing.clear",
-            "anim.drawing.prev",
-            "anim.drawing.next",
-            "anim.light_table.previous",
-            "anim.light_table.next",
-            "anim.light_table.all",
-            "anim.cel.rename_timeline",
-            "anim.cel.rename_layer",
-            // The Timeline palette's own commands (its menu and right
-            // click), offered here so they can be found and given keys.
-            "anim.timeline.settings",
-            "anim.zoom_in",
-            "anim.zoom_out",
-            "anim.edit.cut",
-            "anim.edit.copy",
-            "anim.edit.paste",
-            "anim.edit.paste_copies",
-            "anim.edit.repeat",
-            "anim.actor.timing",
-            "anim.motion",
-            "anim.edit.delete",
-            "anim.clip.split",
-            "anim.clip.merge",
-            "anim.clip.first",
-            "anim.clip.last",
-            "anim.label",
-            "anim.track_note",
-            "anim.track_label.inbetween",
-            "anim.track_label.inbetween-done",
-            "anim.track_label.reverse-sheet",
-            "anim.track_label.none",
-            "anim.play_range.start",
-            "anim.play_range.end",
-            "anim.play_range.clear",
-            "anim.thumbnails.none",
-            "anim.thumbnails.smallest",
-            "anim.thumbnails.small",
-            "anim.thumbnails.medium",
-            "anim.thumbnails.large",
-            "anim.thumbnails.largest",
-            "anim.time_unit.frames",
-            "anim.time_unit.seconds",
-            "anim.time_unit.timecode",
-            "anim.key.layer",
-            "anim.key.new.smooth",
-            "anim.key.new.linear",
-            "anim.key.new.hold",
-            "anim.key.ease.smooth",
-            "anim.key.ease.linear",
-            "anim.key.ease.hold",
-            "anim.key.delete_all",
-            "anim.keyframes",
-            "anim.audio.settings",
-            "anim.audio.mute",
-            "anim.audio.delete",
-            "anim.export.audio",
-            "anim.palette_color.clips",
-            "anim.key.layer_delete",
-            "anim.playback.real_time",
-            "anim.playback.every_frame",
-            "anim.playback.camera",
-            "anim.playback.render_first",
-            "anim.playback.preview_full",
-            "anim.playback.preview_half",
-            "anim.playback.preview_quarter",
-            "anim.preview3d.auto",
-            "anim.preview3d.full",
-            "anim.preview3d.half",
-            "anim.preview3d.draft",
-            "anim.cel.assign_many",
-            "anim.cel.create_supported",
-            "anim.key.edit_keyed",
-            "layer.new.world",
-            "layer.world.attach",
-            "layer.world.return",
-            "window.companion",
-            "window.workspace.manage",
-            "window.interface.auto",
-            "window.interface.desktop",
-            "window.interface.tablet",
-            "window.interface.phone",
-            "window.layout.undo",
-            "window.layout.redo",
-            "window.workspace.back",
-            "window.workspace.preset.illustration",
-            "window.workspace.preset.comics",
-            "window.workspace.preset.animation",
-            "window.workspace.preset.lettering",
-            "window.workspace.preset.concept_art",
-            "help.shortcuts",
-            "help.tips",
-            "help.online_guide",
-            "help.faq",
-            "help.contact",
-            "help.feedback",
-            "figure.key",
-            "figure.key.previous",
-            "figure.key.next",
-            "figure.key.smooth",
-            "figure.key.linear",
-            "figure.key.hold",
-            "figure.key.remove",
-            "figure.light.key",
-            "figure.light.reset",
-            "figure.light.remove",
-            "figure.light.smooth",
-            "figure.light.linear",
-            "figure.light.hold",
-            "tool.pick.pen",
-            "tool.pick.pencil",
-            "tool.pick.brush",
-            "tool.pick.airbrush",
-            "tool.pick.decoration",
-            "tool.pick.fill",
-            "tool.pick.gradient",
-            "tool.pick.figure",
-            "tool.pick.frame",
-            "tool.pick.ruler",
-            "tool.pick.text",
-            "tool.pick.balloon",
-            "tool.previous",
-            "tool.next",
-            "tool.opacity_down",
-            "tool.opacity_up",
-            "sub_tool.find",
-            "color.project.show",
-            "color.project.add",
-            "color.project.copy",
-            "color.project.copy_set",
-            "color.project.use",
-            "color.project.edit",
-            "color.project.replace",
-            "color.project.rename",
-            "color.project.remove",
-            "color.project.undo",
-            "color.project.redo",
-            "color.project.new_fill",
-            "color.project.link",
-            "color.project.unlink",
-            "color.project.animate",
-            "color.project.key",
-            "color.project.unkey",
-            "color.project.previous_key",
-            "color.project.next_key",
-            "color.settings",
-            "color.new_set",
-            "color.edit_sets",
-            "touch.finger_draws",
-            "touch.key_bar",
-        ]
-    );
-    let new = &palette[0];
-    assert_eq!(
-        (new.label.as_str(), new.hint.as_str()),
-        ("New...", "Ctrl+N")
-    );
+    let paint = crate::studio::SuePaint::default();
+    let palette = paint.commands();
+    let of = |name: &str| palette.iter().find(|entry| entry.command == name);
+    // Whatever a menu shows can be found by typing its name.
+    for (label, name) in crate::menus::commands(&crate::menus::menus()) {
+        let listed = registry()
+            .find(&name)
+            .is_some_and(|(command, _)| !command.is_family());
+        assert_eq!(of(&name).is_some(), listed, "{label}: {name}");
+    }
+    let at = |name: &str| {
+        let entry = of(name).expect(name);
+        (
+            entry.group.as_str(),
+            entry.label.as_str(),
+            entry.hint.as_str(),
+        )
+    };
+    assert_eq!(at("file.new"), ("File", "New...", "Ctrl+N"));
+    assert_eq!(at("layer.delete_empty").0, "Layer › Delete Layers");
+    // In no menu: the applet's own name stands in.
+    assert_eq!(at("tool.opacity_up").0, "");
     // Beside the shell's Open File, the studio's Open says what it opens;
     // the File menu keeps the short "Open...".
-    assert_eq!(palette[1].label, "New Avatar Drawing");
-    assert_eq!(palette[2].label, "Open Picture...");
-    assert_eq!(palette[3].label, "Open Comic Pages...");
-    assert_eq!(palette[4].label, "Recover Imported Lettering...");
-    assert_eq!(palette[5].label, "Import Report");
-    assert_eq!(palette[6].label, "Export as PNG...");
+    assert_eq!(at("file.open").1, "Open Picture...");
     let menus = crate::menus::menus();
     assert_eq!(crate::menus::label_of(&menus, "file.open"), Some("Open..."));
 }

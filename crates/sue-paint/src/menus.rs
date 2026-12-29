@@ -57,6 +57,29 @@ pub fn commands(menus: &[Menu]) -> Vec<(String, String)> {
     out
 }
 
+/// Where in `menus` each command is, e.g. `Layer › Layer Mask`: the first
+/// place of one that is in several.
+#[must_use]
+pub fn places(menus: &[Menu]) -> std::collections::HashMap<String, String> {
+    fn walk(items: &[MenuItem], path: &str, out: &mut std::collections::HashMap<String, String>) {
+        for item in items {
+            match item {
+                MenuItem::Action { command, .. } => {
+                    out.entry(command.clone())
+                        .or_insert_with(|| path.to_owned());
+                }
+                MenuItem::Sub { label, items } => walk(items, &format!("{path} › {label}"), out),
+                MenuItem::Separator => {}
+            }
+        }
+    }
+    let mut out = std::collections::HashMap::new();
+    for menu in menus {
+        walk(&menu.items, &menu.title, &mut out);
+    }
+    out
+}
+
 /// The items of Window, Workspace in Clip Studio Paint's order: Reset to
 /// Default, Register Workspace, Manage Workspaces, Sue's Use Current
 /// Workspace as Default, Reload with the name of the workspace in use

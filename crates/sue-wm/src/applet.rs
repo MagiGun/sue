@@ -639,17 +639,22 @@ pub struct ShellView {
 }
 
 /// One entry of the command palette.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PaletteEntry {
+    /// Where the command lives, e.g. `Layer › Layer Mask`; the applet's
+    /// own name stands in when it is empty.
+    pub group: String,
     /// Alternative search phrases separated by a vertical bar. Only the
     /// current display label appears in the command palette.
     pub aliases: String,
-    /// What the user reads, e.g. `Paint: Export .jxl`.
+    /// What the user reads, e.g. `Export .jxl`.
     pub label: String,
     /// The command an applet's [`SueApplet::command`] runs.
     pub command: String,
     /// The shortcut, if any.
     pub hint: String,
+    /// It cannot run right now: found, and shown gray.
+    pub grayed: bool,
 }
 
 /// Moves `steps` one change back, or one forward when `forward` is set.
@@ -1072,6 +1077,21 @@ pub trait SueApplet: Send {
     fn command(&mut self, name: &str, cx: &mut AppletContext<'_>) -> bool {
         let _ = (name, cx);
         false
+    }
+
+    /// The keys of [`Self::commands`]'s `name` (empty for none), or
+    /// `None` when there is no such command.
+    fn command_keys(&self, name: &str) -> Option<String> {
+        self.commands()
+            .into_iter()
+            .find(|entry| entry.command == name)
+            .map(|entry| entry.hint)
+    }
+
+    /// Whether [`Self::commands`]'s `name` can run right now. The command
+    /// palette grays it out when it cannot.
+    fn command_ready(&self, _name: &str, _facts: &crate::Facts<'_>) -> bool {
+        true
     }
 
     /// Moves to a place inside the applet, e.g. a Settings page.

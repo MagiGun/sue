@@ -867,21 +867,37 @@ impl SueApplet for SuePaint {
     }
 
     fn commands(&self) -> Vec<PaletteEntry> {
-        // The palette says whose command it is ("Sue Paint: ..."), in the
+        // The palette says where in the menus each one is, in the
         // language in use now, with the keys Settings has (the default
         // keys until the first tick has read them).
         let mut entries = crate::commands::registry().palette(&sue_rice::RiceSchema::new());
+        let places = crate::menus::places(&crate::menus::menus());
         for entry in &mut entries {
-            if let Some((_, hint)) = self
-                .palette_keys
-                .1
-                .iter()
-                .find(|(command, _)| *command == entry.command)
-            {
+            if let Some(place) = places.get(&entry.command) {
+                entry.group.clone_from(place);
+            }
+            if let Some(hint) = self.palette_keys.1.get(&entry.command) {
                 entry.hint.clone_from(hint);
             }
         }
         entries
+    }
+
+    fn command_keys(&self, name: &str) -> Option<String> {
+        let (command, _) = crate::commands::registry().find(name)?;
+        Some(match self.palette_keys.1.get(name) {
+            Some(keys) => keys.clone(),
+            // The first tick has not read the settings yet.
+            None => command
+                .default_chords()
+                .first()
+                .map(|chord| chord.to_string())
+                .unwrap_or_default(),
+        })
+    }
+
+    fn command_ready(&self, name: &str, facts: &sue_wm::Facts<'_>) -> bool {
+        self.state(name, facts).enabled
     }
 
     fn command(&mut self, name: &str, cx: &mut AppletContext<'_>) -> bool {

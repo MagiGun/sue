@@ -4,11 +4,11 @@ use sue_platform::time::Instant;
 
 use super::{Shell, ShellIo, split, templates};
 use crate::palette::PaletteOutcome;
-use crate::{AppletId, FilePick, PaletteEntry, ShellRequest, Theme};
+use crate::{AppletId, Facts, FilePick, PaletteEntry, ShellRequest, Theme};
 
 /// What a palette entry does.
 #[derive(Clone, Debug, PartialEq)]
-enum PaletteAction {
+pub(super) enum PaletteAction {
     Request(Box<ShellRequest>),
     Undo(bool),
     Applet(AppletId, String),
@@ -16,10 +16,11 @@ enum PaletteAction {
 
 fn entry(label: &str, hint: String) -> PaletteEntry {
     PaletteEntry {
-        aliases: String::new(),
+        group: "Sue".to_owned(),
         label: label.to_owned(),
         command: label.to_owned(),
         hint,
+        ..PaletteEntry::default()
     }
 }
 
@@ -100,18 +101,28 @@ impl Shell {
                 }),
             ));
         }
+        // A command the shell offers itself (Undo, Save) is not listed twice.
+        let own: Vec<String> = entries
+            .iter()
+            .map(|(entry, _)| entry.label.to_lowercase())
+            .collect();
+        let facts = Facts {
+            arena: &io.world.arena,
+            history: &*io.history,
+            rice: &io.world.rice,
+        };
         for (manifest, applet) in io.applets.iter() {
             let _language = sue_lang::scope(&crate::applet_language(&io.world.rice, &manifest.id));
-            for command in applet.commands() {
-                entries.push((
-                    PaletteEntry {
-                        label: format!("{}: {}", manifest.title(), command.label),
-                        aliases: command.aliases,
-                        command: command.command.clone(),
-                        hint: command.hint.clone(),
-                    },
-                    PaletteAction::Applet(manifest.id.clone(), command.command),
-                ));
+            for mut command in applet.commands() {
+                if own.contains(&command.label.trim_end_matches("...").to_lowercase()) {
+                    continue;
+                }
+                if command.group.is_empty() {
+                    command.group = manifest.title();
+                }
+                command.grayed = !applet.command_ready(&command.command, &facts);
+                let action = PaletteAction::Applet(manifest.id.clone(), command.command.clone());
+                entries.push((command, action));
             }
         }
         entries
@@ -127,7 +138,11 @@ impl Shell {
         if self.palette.is_none() {
             return;
         }
-        let entries = self.palette_entries(io);
+        // Read once as the palette opens: nothing changes behind it.
+        if self.palette_rows.is_empty() {
+            self.palette_rows = self.palette_entries(io);
+        }
+        let entries = std::mem::take(&mut self.palette_rows);
         let shown: Vec<PaletteEntry> = entries.iter().map(|(entry, _)| entry.clone()).collect();
         let area = self.page_rect;
         let outcome = self
@@ -137,7 +152,9 @@ impl Shell {
                 palette.ui(ctx, area, &shown, theme)
             });
         self.touch();
-        if let PaletteOutcome::Run(index) = outcome
+        if outcome == PaletteOutcome::Open {
+            self.palette_rows = entries;
+        } else if let PaletteOutcome::Run(index) = outcome
             && let Some((_, action)) = entries.into_iter().nth(index)
         {
             match action {

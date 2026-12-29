@@ -54,6 +54,50 @@ pub fn fuzzy_score(query: &str, label: &str) -> Option<i32> {
     Some(score)
 }
 
+/// How well `query` finds `entry`; `None` if it does not. The words of the
+/// query may come in any order: best all in the name, then together in
+/// one alias, then in the name and the menu it lives in.
+fn score(query: &str, entry: &PaletteEntry) -> Option<i32> {
+    let needle = query.trim().to_lowercase();
+    let words: Vec<&str> = needle.split_whitespace().collect();
+    if words.is_empty() {
+        return Some(0);
+    }
+    let name = entry.label.trim_end_matches("...").to_lowercase();
+    let place = format!("{} {name}", entry.group.to_lowercase());
+    let all_in = |text: &str| words.iter().all(|word| text.contains(word));
+    let base = if name == needle {
+        400
+    } else if name.starts_with(&needle) {
+        300
+    } else if all_in(&name) {
+        200
+    } else if entry
+        .aliases
+        .split('|')
+        .any(|alias| alias.to_lowercase().contains(&needle))
+    {
+        150
+    } else if all_in(&place) {
+        100
+    } else {
+        return None;
+    };
+    // A word found where one starts counts more; so does a short name.
+    let starts = words
+        .iter()
+        .filter(|word| {
+            place
+                .split(|c: char| !c.is_alphanumeric())
+                .any(|part| part.starts_with(**word))
+        })
+        .count();
+    let length = i32::try_from(name.chars().count())
+        .unwrap_or(i32::MAX)
+        .min(80);
+    Some(base + 25 * i32::try_from(starts).unwrap_or(0).min(3) - length / 4)
+}
+
 /// What the palette did this frame.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PaletteOutcome {
@@ -106,25 +150,22 @@ impl Palette {
     /// The entries matching the query, best first, as indices into `entries`.
     #[must_use]
     pub fn matches(&self, entries: &[PaletteEntry]) -> Vec<usize> {
-        let needle = self.query.trim().to_lowercase();
         let mut scored: Vec<(i32, usize)> = entries
             .iter()
             .enumerate()
-            .filter_map(|(index, entry)| {
-                let mut score = fuzzy_score(&self.query, &entry.label);
-                if !needle.is_empty() && !entry.aliases.is_empty() {
-                    for word in entry.aliases.split('|').map(str::trim) {
-                        // Do not let a fuzzy match cross into a second name.
-                        if word.to_lowercase().contains(&needle)
-                            && let Some(value) = fuzzy_score(&needle, word)
-                        {
-                            score = score.max(Some(value - 1));
-                        }
-                    }
-                }
-                score.map(|s| (s, index))
-            })
+            .filter_map(|(index, entry)| score(&self.query, entry).map(|score| (score, index)))
             .collect();
+        // Letters scattered through a name ("tl" for Toggle Timeline)
+        // help only while no name has the words themselves.
+        if scored.is_empty() {
+            scored = entries
+                .iter()
+                .enumerate()
+                .filter_map(|(index, entry)| {
+                    fuzzy_score(&self.query, &entry.label).map(|score| (score, index))
+                })
+                .collect();
+        }
         scored.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
         scored.into_iter().map(|(_, index)| index).collect()
     }
@@ -163,7 +204,10 @@ impl Palette {
                 self.selected = (self.selected + matches.len() - 1) % matches.len();
                 moved = true;
             }
-            if enter && let Some(index) = matches.get(self.selected) {
+            if enter
+                && let Some(index) = matches.get(self.selected)
+                && !entries[*index].grayed
+            {
                 outcome = PaletteOutcome::Run(*index);
             }
             if escape {
@@ -245,21 +289,12 @@ impl Palette {
         theme: &Theme,
     ) -> Option<usize> {
         let caption = theme.text_font(TextRole::Caption);
-        let groups: Vec<(&str, &str)> = matches
-            .iter()
-            .map(|index| split(&entries[*index].label))
-            .collect();
-        let group_width = groups
-            .iter()
-            .map(|(group, _)| {
-                ui.painter()
-                    .layout_no_wrap((*group).to_owned(), caption.clone(), theme.text_muted())
-                    .size()
-                    .x
-            })
-            .fold(0.0_f32, f32::max)
-            .min(width * 0.3)
-            .ceil();
+        // One width while typing, so the names do not shift about.
+        let group_width = if entries.iter().any(|entry| !entry.group.is_empty()) {
+            (width * 0.3).floor()
+        } else {
+            0.0
+        };
         let mut clicked = None;
         let height = ROW * matches.len().min(SHOWN_ROWS) as f32;
         egui::ScrollArea::vertical()
@@ -283,16 +318,26 @@ impl Palette {
                             response.scroll_to_me(None);
                         }
                     }
+                    if !ui.is_rect_visible(rect) {
+                        continue;
+                    }
                     let fill = if chosen {
                         theme.fill_selected()
                     } else {
                         theme.surface(1)
                     };
                     let soft = theme.text_muted_on(fill);
-                    let (group, name) = groups[row];
                     let mut x = rect.left() + INSET;
                     if group_width > 0.0 {
-                        paint_text(ui, x, rect.center().y, group, TextRole::Caption, soft);
+                        let mut job = egui::text::LayoutJob::simple_singleline(
+                            entry.group.clone(),
+                            caption.clone(),
+                            soft,
+                        );
+                        job.wrap = egui::text::TextWrapping::truncate_at_width(group_width);
+                        let galley = ui.painter().layout_job(job);
+                        let top = cap_centered_top(rect.center().y, TextRole::Caption.size());
+                        ui.painter().galley(pos2(snap(x), top), galley, soft);
                         x += group_width + Space::P12.pt();
                     }
                     let hint = (!entry.hint.is_empty()).then(|| {
@@ -301,33 +346,28 @@ impl Palette {
                     });
                     let hint_width = hint.as_ref().map_or(0.0, |hint| hint.size().x + INSET);
                     let room = rect.right() - INSET - hint_width - x;
+                    let ink = if entry.grayed { soft } else { theme.text };
                     let mut job = egui::text::LayoutJob::simple_singleline(
-                        name.to_owned(),
+                        entry.label.clone(),
                         theme.text_font(TextRole::Body),
-                        theme.text,
+                        ink,
                     );
                     job.wrap = egui::text::TextWrapping::truncate_at_width(room.max(0.0));
                     let galley = ui.painter().layout_job(job);
                     let top = cap_centered_top(rect.center().y, TextRole::Body.size());
-                    ui.painter().galley(pos2(snap(x), top), galley, theme.text);
+                    ui.painter().galley(pos2(snap(x), top), galley, ink);
                     if let Some(hint) = hint {
                         let top = cap_centered_top(rect.center().y, TextRole::Caption.size());
                         let left = snap(rect.right() - INSET - hint.size().x);
                         ui.painter().galley(pos2(left, top), hint, soft);
                     }
-                    if response.clicked() {
+                    if response.clicked() && !entry.grayed {
                         clicked = Some(*index);
                     }
                 }
             });
         clicked
     }
-}
-
-/// An entry's label as its group and its name: `Sue Paint: Export` is
-/// the command Export of Sue Paint; a label without a group is Sue's own.
-fn split(label: &str) -> (&str, &str) {
-    label.split_once(": ").unwrap_or(("Sue", label))
 }
 
 /// Paints `text` in `role` with its left end at `left`, its capitals
@@ -346,10 +386,9 @@ mod tests {
 
     fn entry(label: &str) -> PaletteEntry {
         PaletteEntry {
-            aliases: String::new(),
             label: label.to_owned(),
             command: label.to_owned(),
-            hint: String::new(),
+            ..PaletteEntry::default()
         }
     }
 
@@ -377,6 +416,36 @@ mod tests {
         p.set_query("");
         assert_eq!(p.matches(&entries), vec![0, 1]);
         assert_eq!(entries[0].label, "Auto Paint Frames");
+    }
+
+    #[test]
+    fn words_find_a_command_by_its_name_and_by_its_menu() {
+        let at = |group: &str, label: &str| PaletteEntry {
+            group: group.to_owned(),
+            ..entry(label)
+        };
+        let entries = [
+            at("File", "Save As..."),
+            at("Layer › Layer Mask", "Delete Mask"),
+            at("Layer", "Delete Layer"),
+            at("Layer › Ruler", "Delete"),
+            at("File", "Save"),
+            at("View", "Autosave Marks"),
+        ];
+        let mut palette = Palette::open();
+        let mut found = |query: &str| {
+            palette.set_query(query);
+            palette.matches(&entries)
+        };
+        // The very name first, then the names that start with it.
+        assert_eq!(found("save"), [4, 0, 5]);
+        assert_eq!(found("Save As..."), [0]);
+        // Any order; the name before the menu.
+        assert_eq!(found("layer delete"), [2, 3, 1]);
+        assert_eq!(found("ruler delete"), [3]);
+        // Scattered letters only when nothing has the words.
+        assert_eq!(found("dlmsk"), [1]);
+        assert!(found("zebra").is_empty());
     }
 
     #[test]

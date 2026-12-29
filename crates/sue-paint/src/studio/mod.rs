@@ -801,7 +801,7 @@ pub struct SuePaint {
     pub(crate) bound: sue_wm::shortcuts::Bound,
     /// The key each command palette entry shows, as Settings has it, and
     /// the settings' revision it was read at.
-    pub(crate) palette_keys: (Option<u64>, Vec<(String, String)>),
+    pub(crate) palette_keys: (Option<u64>, HashMap<String, String>),
     pub(crate) menubar: MenuBar,
     pub(crate) dialog: Option<Dialog>,
     pub(crate) gesture: Option<Gesture>,
@@ -1251,7 +1251,7 @@ impl Default for SuePaint {
             menus: crate::menus::menus(),
             language: sue_lang::Watch::default(),
             bound: sue_wm::shortcuts::Bound::default(),
-            palette_keys: (None, Vec::new()),
+            palette_keys: (None, HashMap::new()),
             menubar: MenuBar::new(),
             dialog: None,
             gesture: None,

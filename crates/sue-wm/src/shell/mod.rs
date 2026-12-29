@@ -163,6 +163,8 @@ pub struct Shell {
     /// The studio or tool asked for; `None` is Sue START.
     page: Option<AppletId>,
     palette: Option<Palette>,
+    /// What the open palette lists, read as it opened.
+    palette_rows: Vec<(crate::PaletteEntry, command_palette::PaletteAction)>,
     window: Option<AppletId>,
     /// Whether the window is open (it goes once this is off).
     window_open: bool,
@@ -274,6 +276,7 @@ impl Shell {
         Self {
             page: None,
             palette: None,
+            palette_rows: Vec::new(),
             window: None,
             window_open: false,
             sue_menu: MenuBar::new(),
@@ -989,6 +992,7 @@ impl Shell {
         }
         if self.palette.as_ref().is_some_and(Palette::is_gone) {
             self.palette = None;
+            self.palette_rows.clear();
         }
 
         if self.pending_back {

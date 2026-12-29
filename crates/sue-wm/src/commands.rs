@@ -412,13 +412,12 @@ impl<S: 'static> CommandRegistry<S> {
             .collect()
     }
 
-    /// The command palette's entries: every command flagged
-    /// [`Flags::PALETTE`], with the first chord it has in `rice` now.
+    /// The command palette's entries: every command but the families and
+    /// the hidden ones, with the first chord it has in `rice` now.
     #[must_use]
     pub fn palette(&self, rice: &RiceSchema) -> Vec<PaletteEntry> {
         let sparse = shortcuts::SparseKeys::read(rice, self.keys_section);
         self.listed()
-            .filter(|command| command.flags.has(Flags::PALETTE))
             .map(|command| PaletteEntry {
                 aliases: command.aliases(self.namespace),
                 label: sue_lang::text(self.namespace, command.label),
@@ -433,6 +432,7 @@ impl<S: 'static> CommandRegistry<S> {
                 .first()
                 .map(|chord| chord.to_string())
                 .unwrap_or_default(),
+                ..PaletteEntry::default()
             })
             .collect()
     }
@@ -809,7 +809,7 @@ mod tests {
     }
 
     #[test]
-    fn the_palette_lists_flagged_commands_with_the_key_set_now() {
+    fn the_palette_lists_every_command_with_the_key_set_now() {
         let registry = registry();
         let table = registry.shortcuts();
         let mut rice = RiceSchema::new();
@@ -821,13 +821,16 @@ mod tests {
             label: label.to_owned(),
             command: command.to_owned(),
             hint: hint.to_owned(),
+            ..PaletteEntry::default()
         };
-        // The hidden command is flagged for the palette and still left out.
+        // Families and hidden commands are left out.
         assert_eq!(
             registry.palette(&rice),
             [
                 entry("Save", "file.save", "Ctrl+S"),
-                entry("None", "view.grid", "")
+                entry("Cancel", "app.quit", ""),
+                entry("None", "view.grid", ""),
+                entry("Cancel", "edit.undo", ""),
             ]
         );
         // A key someone set shows, for a command with a default and for
@@ -844,7 +847,9 @@ mod tests {
             registry.palette(&rice),
             [
                 entry("Save", "file.save", "F9"),
-                entry("None", "view.grid", "Ctrl+G")
+                entry("Cancel", "app.quit", ""),
+                entry("None", "view.grid", "Ctrl+G"),
+                entry("Cancel", "edit.undo", ""),
             ]
         );
     }
