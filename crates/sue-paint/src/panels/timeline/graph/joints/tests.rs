@@ -191,14 +191,10 @@ fn joint_graph_keeps_a_playable_rig_when_deleting_and_adding_axis_keys() {
         let mut picker = Picker::default();
         let rig = picker.sync(arena, primary, Some(layer), Some(6)).unwrap();
         let field = curve(arena, &rig, 0);
-        field
-            .delete(Pick::key(time(12)))
-            .unwrap()
-            .apply(arena)
-            .unwrap();
+        field.delete(&[time(12)]).unwrap().apply(arena).unwrap();
         let field = curve(arena, &rig, 0);
-        assert!(!field.can_delete());
-        assert!(field.delete(Pick::key(time(0))).is_none());
+        assert!(!field.can_delete(1));
+        assert!(field.delete(&[time(0)]).is_none());
         assert_eq!(curve(arena, &rig, 1).keys().len(), 2);
         assert!(actor::keyed(arena, layer));
         let mut action = Action::default();
@@ -239,7 +235,7 @@ fn joint_graph_respects_fixed_axes_limits_and_protected_actor_targets() {
             assert!(field.read_only());
             let pick = Pick::key(time(12));
             assert!(field.propose(pick, [12., -90.]).is_none());
-            assert!(field.delete(pick).is_none());
+            assert!(field.delete(&[pick.time]).is_none());
             assert!(field.add([4., -40.], &mut Action::default()).is_none());
             lock.revert(arena).unwrap();
         }

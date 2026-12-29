@@ -53,9 +53,7 @@ fn a_camera_only_curve_opens_selected_and_can_be_retimed_and_removed() {
     edit.edit.unwrap().apply(&mut arena).unwrap();
     assert_eq!(motion::key_times(&arena, id), [time]);
     assert_eq!(motion::camera_at(&arena, id, time).unwrap().pan, [0., 0.75]);
-    let mut delete = channel(&arena, id, three::PAN_Y)
-        .delete(Pick::key(time))
-        .unwrap();
+    let mut delete = channel(&arena, id, three::PAN_Y).delete(&[time]).unwrap();
     delete.apply(&mut arena).unwrap();
     assert_eq!(motion::camera_at(&arena, id, time), None);
     delete.revert(&mut arena).unwrap();
@@ -252,4 +250,67 @@ fn a_world_member_edits_one_axis_at_a_time_with_its_own_units_and_baseline() {
     let camera = source(&arena, camera);
     assert!(camera.channels().contains(&three::TRAVEL));
     assert!(!camera.channels().contains(&three::OBJECT_Z));
+}
+
+#[test]
+fn a_group_stops_at_value_limits_and_keeps_the_shape_it_had() {
+    use crate::anim::motion::batch::Op;
+    use group::Grip;
+    let mut arena = Arena::new();
+    let layer = Entity::empty("Drawing", "sue.layer");
+    let id = layer.id();
+    arena.insert(layer);
+    let time = |frame| Time::from_frames(frame, Rate::new(12, 1));
+    for (frame, value) in [(2, 0.25), (6, 0.75), (10, 0.5)] {
+        motion::key(
+            &arena,
+            id,
+            time(frame),
+            &[(motion::OPACITY, value)],
+            Ease::Linear,
+        )
+        .apply(&mut arena)
+        .unwrap();
+    }
+    let field = channel(&arena, id, motion::OPACITY);
+    let two = [time(2), time(6)];
+    // Shown in percent: up by 80 stops with the higher key on 100.
+    let up = field
+        .group_op(&two, Grip::Key(two[0]), [9.0, 80.0])
+        .unwrap();
+    assert_eq!(
+        up,
+        Op::Move {
+            frames: 3,
+            value: 0.25
+        }
+    );
+    let taller = field.group_op(&two, Grip::High, [0.0, 900.0]).unwrap();
+    assert_eq!(
+        taller,
+        Op::Scale {
+            pivot: 0.25,
+            factor: 1.5
+        }
+    );
+    let wider = field.group_op(&two, Grip::First, [-7.0, 0.0]).unwrap();
+    assert_eq!(wider, Op::Retime { first: 0, last: 6 });
+
+    let mut graph = Graph::default();
+    graph.toggle(time(6));
+    assert!(graph.group.times.is_empty() && graph.selected == Some(Pick::key(time(6))));
+    graph.toggle(time(2));
+    assert_eq!(graph.group.times, two);
+    let mut action = Action::default();
+    graph.commit_group(field, Grip::Key(time(6)), up, &mut action);
+    assert_eq!((action.frame, action.shown.is_some()), (Some(9), true));
+    assert_eq!(graph.group.times, [time(5), time(9)]);
+    action.edit.unwrap().apply(&mut arena).unwrap();
+    let field = channel(&arena, id, motion::OPACITY);
+    let keys: Vec<_> = field.keys().iter().map(|k| (k.time, k.value)).collect();
+    assert_eq!(keys, [(time(5), 0.5), (time(9), 1.0), (time(10), 0.5)]);
+    // A key that is gone leaves the group, and one key is no group.
+    graph.refresh_group(&field.keys()[1..]);
+    assert!(graph.group.times.is_empty());
+    assert!(graph.selected == Some(Pick::key(time(9))));
 }

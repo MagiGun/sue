@@ -169,7 +169,7 @@ pub fn remove(arena: &Arena, camera: EntityId, time: Time) -> Result<Edit, Strin
     if !has_key(checked(arena, camera, time)?, time) {
         return Err(tr!("light-key-missing"));
     }
-    super::delete_where(arena, camera, time, tr!("light-key-remove"), |name| {
+    super::delete_where(arena, camera, &[time], tr!("light-key-remove"), |name| {
         CHANNELS.contains(&name)
     })
     .ok_or_else(|| tr!("light-key-missing"))

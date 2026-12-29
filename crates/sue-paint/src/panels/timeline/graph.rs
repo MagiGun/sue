@@ -2,6 +2,7 @@
 //! only in this palette. The document receives one transaction on release.
 
 mod controls;
+mod group;
 mod input;
 mod joints;
 #[cfg(test)]
@@ -19,6 +20,7 @@ use crate::anim::motion::graph::{self, Drag, Side};
 use crate::anim::motion::{self, Ease};
 use crate::studio::SuePaint;
 use crate::{anim, camera, doc, three};
+use group::Group;
 use view::View;
 
 #[derive(Default)]
@@ -30,9 +32,13 @@ pub(crate) struct Graph {
     channel: usize,
     view: Option<View>,
     selected: Option<Pick>,
+    group: Group,
     pending: Option<Pending>,
     scrubbing: bool,
     cancelled: bool,
+    /// The plot, which takes Delete while it has the keyboard.
+    plot: Option<egui::Id>,
+    erase: bool,
 }
 
 #[derive(PartialEq, Eq)]
@@ -88,6 +94,8 @@ struct Pending {
 struct Action {
     edit: Option<Edit>,
     frame: Option<u32>,
+    /// The curve as `edit` leaves it, for the pass that releases a drag.
+    shown: Option<Curve>,
 }
 
 /// Borrow just the active channel, never clone the document or sequence
@@ -303,9 +311,11 @@ impl<'a> Source<'a> {
         }
     }
 
-    fn bounded(self, value: f64) -> f64 {
+    /// The lowest and the highest value a key may have, for a joint on
+    /// the turn that `value` is on.
+    fn limits(self, value: f64) -> [f64; 2] {
         if let Some(joint) = self.joint {
-            return joint.bound(self.channel, value);
+            return joint.limits(self.channel, value);
         }
         match self.name() {
             motion::OPACITY
@@ -313,19 +323,24 @@ impl<'a> Source<'a> {
             | three::MANGA
             | three::AMBIENT
             | three::FOG
-            | three::FOG_HEIGHT => value.clamp(0.0, 1.0),
-            three::PITCH | three::LIGHT_HEIGHT => value.clamp(-89.0, 89.0),
-            three::INTENSITY => value.clamp(0.0, 2.0),
-            three::DISTANCE => value.max(0.5),
-            three::FOV => value.clamp(5.0, 150.0),
-            three::OBJECT_SCALE => value.clamp(
+            | three::FOG_HEIGHT => [0.0, 1.0],
+            three::PITCH | three::LIGHT_HEIGHT => [-89.0, 89.0],
+            three::INTENSITY => [0.0, 2.0],
+            three::DISTANCE => [0.5, f64::INFINITY],
+            three::FOV => [5.0, 150.0],
+            three::OBJECT_SCALE => [
                 f64::from(*three::Placement::SCALES.start()),
                 f64::from(*three::Placement::SCALES.end()),
-            ),
-            camera::SCALE => value.max(0.01),
-            motion::SCALE => value.max(0.001),
-            _ => value,
+            ],
+            camera::SCALE => [0.01, f64::INFINITY],
+            motion::SCALE => [0.001, f64::INFINITY],
+            _ => [f64::NEG_INFINITY, f64::INFINITY],
         }
+    }
+
+    fn bounded(self, value: f64) -> f64 {
+        let [min, max] = self.limits(value);
+        value.clamp(min, max)
     }
 
     fn step(self) -> f64 {
@@ -493,19 +508,16 @@ impl<'a> Source<'a> {
         Some(pick)
     }
 
-    fn can_delete(self) -> bool {
-        !self.read_only() && (self.joint.is_none() || self.keys().len() > 1)
+    /// A pose plays only while every axis of a joint keeps a key.
+    fn can_delete(self, count: usize) -> bool {
+        !self.read_only() && count > 0 && (self.joint.is_none() || self.keys().len() > count)
     }
 
-    fn delete(self, pick: Pick) -> Option<Edit> {
-        if !self.can_delete() {
+    fn delete(self, times: &[Time]) -> Option<Edit> {
+        if !self.can_delete(times.len()) {
             return None;
         }
-        if self.camera {
-            camera::delete_value_key(self.arena, self.entity.id(), self.name(), pick.time)
-        } else {
-            motion::delete_key(self.arena, self.entity.id(), pick.time, Some(self.name()))
-        }
+        self.picks(times).delete(self.arena, self.entity.id())
     }
 }
 
@@ -515,6 +527,7 @@ impl Graph {
         if !open {
             self.target = None;
             self.picker = joints::Picker::default();
+            self.group = Group::default();
         }
         self.last_frame = None;
         self.cancel();
@@ -522,6 +535,8 @@ impl Graph {
 
     fn cancel(&mut self) {
         self.pending = None;
+        self.group.hold = None;
+        self.group.marquee = None;
         self.scrubbing = false;
         self.cancelled = true;
     }
@@ -534,6 +549,7 @@ impl Graph {
 
     fn choose(&mut self, source: Source<'_>) {
         self.cancel();
+        self.group.times.clear();
         self.channel = source.channel;
         self.view = Some(View::fit(source));
         let keys = source.keys();
@@ -549,9 +565,11 @@ impl Graph {
             return;
         }
         action.edit = graph::edit(source.arena, source.entity.id(), source.name(), drag);
-        if action.edit.is_some()
-            && let Drag::Key { to, .. } = drag
-        {
+        if action.edit.is_none() {
+            return;
+        }
+        action.shown = graph::preview(source.entity, source.name(), drag);
+        if let Drag::Key { to, .. } = drag {
             self.selected = Some(Pick::key(to));
             action.frame = Some(source.snap(crate::anim::frame_index(to, source.rate) as f64));
         }
@@ -560,6 +578,7 @@ impl Graph {
     fn show(&mut self, ui: &mut Ui, area: Rect, mut source: Source<'_>, theme: &Theme) -> Action {
         let mut action = Action::default();
         let keys = source.keys();
+        self.refresh_group(keys);
         if let Some(pick) = self.selected
             && source.point(keys, pick).is_none()
         {
@@ -568,6 +587,8 @@ impl Graph {
         let at = Pick::key(source.time(source.frame));
         if (self.selected.is_none() || self.last_frame != Some(source.frame))
             && self.pending.is_none()
+            && self.group.times.is_empty()
+            && !self.group.busy()
             && self.selected.is_none_or(|pick| pick.time != at.time)
             && at.index(keys).is_some()
         {
@@ -577,12 +598,15 @@ impl Graph {
         if !ui.input(|input| input.pointer.primary_down() || input.pointer.primary_released()) {
             self.cancelled = false;
             self.pending = None;
+            self.group.hold = None;
+            self.group.marquee = None;
             self.scrubbing = false;
         }
-        if self.pending.is_some_and(|pending| {
-            pending.revision != source.entity.revision() || source.read_only()
-        }) || ((self.pending.is_some() || self.scrubbing)
-            && ui.input(|i| i.key_pressed(egui::Key::Escape)))
+        let held = self.pending.map(|pending| pending.revision);
+        let revision = held.or(self.group.hold.as_ref().map(|hold| hold.revision));
+        if revision.is_some_and(|held| held != source.entity.revision() || source.read_only())
+            || ((revision.is_some() || self.scrubbing || self.group.marquee.is_some())
+                && ui.input(|i| i.key_pressed(egui::Key::Escape)))
         {
             self.cancel();
         }
@@ -601,13 +625,30 @@ impl Graph {
         self.input(ui, (area, plot), &mut view, source, &mut action, theme);
         self.view = Some(view);
         let drag = self.pending.and_then(|pending| pending.drag);
-        let preview = drag.and_then(|drag| graph::preview(source.entity, source.name(), drag));
+        let mut times = self.group.shown(plot, view, source);
+        let preview = if let Some(curve) = action.shown.take() {
+            Some(curve)
+        } else if let Some(op) = self.group.op() {
+            let picks = source.picks(&self.group.times);
+            picks.preview(source.entity, op).map(|shown| {
+                times = shown.times;
+                shown.curve
+            })
+        } else {
+            drag.and_then(|drag| graph::preview(source.entity, source.name(), drag))
+        };
         let curve = preview.as_ref().or_else(|| source.curve());
+        let grouped = !times.is_empty() || self.group.marquee.is_some();
         let selected = match drag {
             Some(Drag::Key { to, .. }) => Some(Pick::key(to)),
-            _ => self.selected,
+            _ => self.selected.filter(|_| !grouped),
         };
         view.paint(ui, plot, source, curve, selected, theme);
+        if grouped {
+            let keys = curve.map_or(&[][..], Curve::keys);
+            self.group
+                .paint(ui, (plot, view), source, (keys, &times), theme);
+        }
         action
     }
 }

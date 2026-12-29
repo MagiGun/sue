@@ -388,3 +388,68 @@ fn fractional_keys_and_paused_animation_are_protected_but_inspectable() {
         s.runtime.engine.world.arena.get_by_id(id).unwrap()
     ));
 }
+
+#[test]
+fn a_group_of_keys_moves_on_two_channels_as_one_step_or_not_at_all() {
+    let root = Private::new().unwrap();
+    let mut s = Session::boot(&root.0, true).unwrap();
+    let layer = shot(&mut s);
+    call(
+        &mut s,
+        json!({"action":"apply","layer":layer,"keys":[
+            {"frame":0,"x":0,"y":0},{"frame":10,"x":5,"y":1,"opacity":0.5},
+            {"frame":20,"x":9,"y":3},{"frame":40,"y":4}
+        ]}),
+    );
+    let depth = s.runtime.engine.history.depth();
+    let edit = |change: Json| {
+        let mut body = json!({"start":10,"end":21,"channels":["x","y"]});
+        body.as_object_mut()
+            .unwrap()
+            .extend(change.as_object().unwrap().clone());
+        json!({"action":"apply","layer":layer,"move":body})
+    };
+    // y has a key on 40, so the pair cannot reach it on either channel.
+    rejected(&mut s, edit(json!({"frames":20})));
+    rejected(&mut s, edit(json!({"frames":-10})));
+    rejected(&mut s, edit(json!({"first":10,"last":10})));
+    rejected(&mut s, edit(json!({"frames":1,"scale":2})));
+    rejected(&mut s, edit(json!({"frames":0})));
+    let moved = call(&mut s, edit(json!({"first":12,"last":32})));
+    assert_eq!(
+        (&moved["moved"], &moved["applied"]),
+        (&json!(4), &json!(true))
+    );
+    call(
+        &mut s,
+        json!({"action":"apply","layer":layer,"move":{"start":0,"end":180,"channels":["x"],"scale":2,"pivot":5}}),
+    );
+    assert_eq!(s.runtime.engine.history.depth(), depth + 2);
+    let list = call(&mut s, json!({"action":"list","layer":layer}));
+    let keys: Vec<_> = list["keys"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|k| {
+            (
+                k["channel"].as_str().unwrap(),
+                k["frame"].as_i64(),
+                k["value"].as_f64(),
+            )
+        })
+        .collect();
+    let key = |name, frame, value| (name, Some(frame), Some(value));
+    assert_eq!(
+        keys,
+        [
+            key("x", 0, -5.0),
+            key("x", 12, 5.0),
+            key("x", 32, 13.0),
+            key("y", 0, 0.0),
+            key("y", 12, 1.0),
+            key("y", 32, 3.0),
+            key("y", 40, 4.0),
+            key("opacity", 10, 0.5),
+        ]
+    );
+}

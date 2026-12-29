@@ -782,6 +782,7 @@ normal size, and opacity runs from 0 to 1.
 {"action":"preview","layer":"FOLDER","keys":[{"frame":0,"x":0,"y":0,"ease":"smooth"},{"frame":25,"x":20},{"frame":45,"x":-32,"opacity":1},{"frame":59,"opacity":0}]}
 {"action":"list","layer":"FOLDER","frame":49}
 {"action":"preview","layer":"FOLDER","clear":{"start":45,"end":60,"channels":["opacity"]}}
+{"action":"preview","layer":"FOLDER","move":{"start":25,"end":46,"channels":["x"],"first":20,"last":50}}
 ```
 
 On frame 49 the turn has settled. Expect `motion_frame` 45 and
@@ -792,7 +793,11 @@ A layer's keys are shared across takes. Timing overrides are local to the
 take. A batch can set up to 512 different frames. Merge edits at one
 frame into one item. Include `"replace":true` when overwriting keys, and
 omit ease to preserve their manual handles. A clear request only removes
-keys on its specified channels inside the half-open range.
+keys on its specified channels inside the half-open range. A move request
+edits the keys in its range together, as dragging them in the Graph
+Editor does. Use `frames` and `add` to shift them, `first` and `last` to
+spread them over other frames, or `scale` with `pivot` for their values.
+It fails when a key would meet or pass one outside the range.
 
 ### Light a held character
 

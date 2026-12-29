@@ -162,6 +162,7 @@ impl View {
         pos: Pos2,
         source: Source<'_>,
         selected: Option<Pick>,
+        reach: f32,
     ) -> Option<Pick> {
         if !plot.expand(3.0).contains(pos) {
             return None;
@@ -170,10 +171,10 @@ impl View {
         let frame = self.point(plot, pos)[0];
         let i = keys.partition_point(|k| k.time.seconds() * source.rate.as_f64() < frame);
         let mut nearest = None;
-        let mut distance = 8.0;
+        let mut distance = reach;
         // A screen-space tolerance in both dimensions, even in dense
         // curves. Only inspect keys within the horizontal hit radius.
-        let reach = 8.0 * self.span[0] / f64::from(plot.width());
+        let reach = f64::from(reach) * self.span[0] / f64::from(plot.width());
         let left =
             keys[..i].partition_point(|k| k.time.seconds() * source.rate.as_f64() < frame - reach);
         let right = i + keys[i..]
@@ -405,7 +406,7 @@ impl View {
     }
 }
 
-fn key_mark(painter: &Painter, at: Pos2, selected: bool, theme: &Theme) {
+pub(super) fn key_mark(painter: &Painter, at: Pos2, selected: bool, theme: &Theme) {
     let radius = if selected {
         marks::knob(theme) + marks::firm(theme)
     } else {

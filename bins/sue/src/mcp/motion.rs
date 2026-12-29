@@ -11,6 +11,7 @@ use sue_paint::{
         editing::range,
         motion::{
             self, Ease,
+            batch::{Op, Selection},
             transform::{Draft, Update},
         },
     },
@@ -55,7 +56,7 @@ pub(super) fn tool_spec() -> Tool {
             "Rotation is clockwise in degrees, scale is a ratio (1 unchanged), and opacity is 0 to 1. ",
             "The local pose samples movement at motion_frame and opacity at frame, before enclosing folders, rigs or cameras. ",
             "Raw keys include exact times and are paged by channel then time. One channel value counts as one raw key. ",
-            "Preview keys or clear, then apply the same request with if_revision for a single undo step. No seeking."
+            "Preview keys, clear or move, then apply the same request with if_revision for a single undo step. No seeking."
         ),
         json!({
             "action":{"type":"string","enum":["list","preview","apply"]},
@@ -72,6 +73,15 @@ pub(super) fn tool_spec() -> Tool {
                     "start":frame,"end":{"type":"integer","minimum":1,"maximum":100000},
                     "channels":{"type":"array","uniqueItems":true,"minItems":1,"maxItems":FIELDS.len(),
                         "items":{"type":"string","enum":FIELDS.map(|f|f.0)}}
+                }},
+            "move":{"type":"object","additionalProperties":false,"required":["start","end","channels"],
+                "description":"Instead of keys, edit the selected channels' keys within [start,end) together, with one of: frames and/or add (shift time and value), first and last (retime onto these frames), scale with optional pivot, default 0. Fails without changes if a key would meet or pass one that stays.",
+                "properties":{
+                    "start":frame,"end":{"type":"integer","minimum":1,"maximum":100000},
+                    "channels":{"type":"array","uniqueItems":true,"minItems":1,"maxItems":FIELDS.len(),
+                        "items":{"type":"string","enum":FIELDS.map(|f|f.0)}},
+                    "frames":{"type":"integer","minimum":-99999,"maximum":99999},"add":{"type":"number"},
+                    "first":frame,"last":frame,"scale":{"type":"number"},"pivot":{"type":"number"}
                 }}
         }),
         &["action", "layer"],
@@ -258,6 +268,89 @@ fn clear(draft: &mut Draft<'_>, clock: Clock, clear: &Json) -> Result<Counts, St
     Ok(counts)
 }
 
+fn shift(draft: &mut Draft<'_>, clock: Clock, a: &Json) -> Result<usize, String> {
+    let number = |name: &str| match a.get(name) {
+        None => Ok(None),
+        Some(v) => v
+            .as_f64()
+            .filter(|n| n.is_finite())
+            .map(Some)
+            .ok_or_else(|| format!("move.{name} must be a number.")),
+    };
+    let whole = |name: &str| {
+        number(name)?
+            .map(|n| {
+                (n.fract() == 0.0 && n.abs() < 1e6)
+                    .then_some(n as i64)
+                    .ok_or_else(|| format!("move.{name} must be a whole frame."))
+            })
+            .transpose()
+    };
+    let shift = (whole("frames")?, number("add")?);
+    let span = (whole("first")?, whole("last")?);
+    let scale = (number("scale")?, number("pivot")?);
+    let op = match (shift, span, scale) {
+        ((None, None), (None, None), (Some(factor), pivot)) => Op::Scale {
+            pivot: pivot.unwrap_or(0.0),
+            factor,
+        },
+        ((None, None), (Some(first), Some(last)), (None, None)) => Op::Retime { first, last },
+        ((frames, value), (None, None), (None, None)) if frames.is_some() || value.is_some() => {
+            Op::Move {
+                frames: frames.unwrap_or(0),
+                value: value.unwrap_or(0.0),
+            }
+        }
+        _ => {
+            return Err(
+                "In move use frames and/or add, or first and last, or scale with pivot.".into(),
+            );
+        }
+    };
+    let start = clock.boundary(&a["start"], false)?;
+    let end = clock.boundary(&a["end"], true)?;
+    let mut seen = BTreeSet::new();
+    let mut count = 0;
+    for v in a["channels"].as_array().into_iter().flatten() {
+        let &(name, channel, lo, hi) = FIELDS
+            .iter()
+            .find(|f| Some(f.0) == v.as_str())
+            .ok_or("Choose x, y, rotation, scale, center_x, center_y or opacity.")?;
+        if !seen.insert(channel) {
+            return Err(format!("Choose {name} only once."));
+        }
+        let times: Vec<_> = clock
+            .within(draft, channel, start, end)?
+            .iter()
+            .map(|key| key.time)
+            .collect();
+        if times.is_empty() {
+            continue;
+        }
+        let keys = Selection {
+            channel,
+            times: &times,
+            rate: clock.rate,
+            length: clock.frames,
+        };
+        let fits = draft
+            .curve(channel)
+            .and_then(|curve| keys.fit(curve, op, |_| [lo, hi]));
+        if fits != Some(op) {
+            return Err(format!(
+                "The {name} keys would meet or pass another key, or leave the timeline or the range {lo} to {hi}."
+            ));
+        }
+        if draft.stage_group(&keys, op) {
+            count += times.len();
+        }
+    }
+    if count == 0 {
+        return Err("That moves no key. List the layer to see its keys.".into());
+    }
+    Ok(count)
+}
+
 // Page in fixed channel order. An arbitrarily late page only visits the
 // requested keys, without allocating a list proportional to the shot.
 fn page(draft: &Draft<'_>, clock: Clock, offset: usize) -> Result<(Vec<Json>, usize), String> {
@@ -303,13 +396,14 @@ fn run(cx: &mut AppletContext<'_>, picture: EntityId, args: &Json) -> Answer {
     let listing = action == "list";
     let writes = args.get("keys").is_some();
     let removal = args.get("clear").is_some();
-    if listing && (writes || removal || args.get("replace").is_some()) {
+    let moves = args.get("move").is_some();
+    if listing && (writes || removal || moves || args.get("replace").is_some()) {
         return Err("List accepts only layer, frame and offset.".into());
     }
-    if !listing && writes == removal {
-        return Err("Supply either keys or clear for preview and apply.".into());
+    if !listing && [writes, removal, moves].iter().filter(|&&on| on).count() != 1 {
+        return Err("Supply one of keys, clear or move for preview and apply.".into());
     }
-    if removal && args.get("replace").is_some() {
+    if !writes && args.get("replace").is_some() {
         return Err("Use replace only with keys.".into());
     }
     if action == "apply" && args.get("offset").is_some() {
@@ -359,6 +453,11 @@ fn run(cx: &mut AppletContext<'_>, picture: EntityId, args: &Json) -> Answer {
     } else {
         Counts::default()
     };
+    let moved = if moves {
+        shift(&mut draft, clock, &args["move"])?
+    } else {
+        0
+    };
     let movement = cadence::movement_time(arena, layer, master);
     let pose = if draft.changed() {
         draft.pose(movement, master, size)
@@ -390,12 +489,14 @@ fn run(cx: &mut AppletContext<'_>, picture: EntityId, args: &Json) -> Answer {
                 "center_x":pose.center[0],"center_y":pose.center[1],"opacity":opacity},
         "opacity_keyed":pose.opacity.is_some(),"keyframes_enabled":draft.changed() || motion::keyframes_on(entity),
         "editable":issue.is_none(),"reason":issue,
-        "inserted":counts.inserted,"replaced":counts.replaced,"removed":counts.removed,
+        "inserted":counts.inserted,"replaced":counts.replaced,"removed":counts.removed,"moved":moved,
         "would_change":draft.changed(),"applied":apply,
     });
     if apply {
         let label = if removal {
             sue_lang::tr!("paint", "delete-keyframe")
+        } else if moves {
+            sue_lang::tr!("paint", "graph-edit-curve")
         } else {
             sue_lang::tr!("paint", "add-keyframe")
         };
