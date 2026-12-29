@@ -420,7 +420,7 @@ impl Session {
             || (name == "sue_cel" && !matches!(args["action"].as_str(), Some("list" | "inspect")))
             || (name == "sue_layer"
                 && !matches!(args["action"].as_str(), Some("list" | "inspect" | "at")))
-            || (name == "sue_world" && !matches!(args["action"].as_str(), Some("list" | "rig")))
+            || (name == "sue_world" && !world::read_only(&args["action"]))
             || (name == "sue_ink" && args["action"] != "list")
             || (name == "sue_file"
                 && matches!(
@@ -492,7 +492,8 @@ impl Session {
                     name,
                     "sue_between" | "sue_raster_between" | "sue_timeline_effects"
                 ) && step["arguments"].get("size").is_some())
-                || (name == "sue_limb" && step["arguments"].get("side").is_some())
+                || (matches!(name, "sue_limb" | "sue_world")
+                    && step["arguments"].get("side").is_some())
                 || (name == "sue_avatar"
                     && step["arguments"]["action"] == "preview"
                     && (step["arguments"]["image"] == true

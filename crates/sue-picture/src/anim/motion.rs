@@ -34,6 +34,7 @@ pub mod presets;
 pub(super) mod range;
 mod retime;
 pub mod transform;
+pub(crate) mod world_light;
 pub(super) use retime::{retime_layer, retime_visual_clips};
 
 /// Keyframes count on this layer (`Bool`): Enable keyframes on this
@@ -341,6 +342,9 @@ pub(super) fn collect_poses<'a>(
             // Both the lens and lighting follow the project, even on a held actor.
             if let Some(view) = light::animated_view(arena, info.id, time) {
                 frame.views_3d.push((info.id, view));
+            }
+            if let Some(sun) = world_light::sample(info.entity, time) {
+                frame.world_lights.push((info.id, sun));
             }
             // Hiding a drawing does not stop its children's 3D motion.
             if (!frame.hidden.contains(&info.id)
@@ -743,6 +747,10 @@ pub(super) fn accepts(arena: &Arena, layer: EntityId, keys: &[CopiedKey]) -> boo
             .iter()
             .any(|key| light::CHANNELS.contains(&key.channel.as_str()))
             || crate::three::model_of(arena, layer).is_some())
+        && (!keys
+            .iter()
+            .any(|key| crate::three::world::lighting::CHANNELS.contains(&key.channel.as_str()))
+            || crate::three::world::is_world(arena, layer))
         && (!keys
             .iter()
             .any(|key| PLACEMENT_VALUES.contains(&key.channel.as_str()))

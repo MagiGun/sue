@@ -17,6 +17,8 @@ use crate::three::{self, View3D};
 #[cfg(test)]
 mod cache_tests;
 #[cfg(test)]
+mod lighting_tests;
+#[cfg(test)]
 mod live_tests;
 #[cfg(test)]
 mod tests;
@@ -329,7 +331,13 @@ impl CameraRasters {
                 }
             }
             let source = stamp.finish();
-            let sample = view.filter(|_| world).map(|v| shot_frame(v, &affected));
+            let sample = view.filter(|_| world).map(|v| {
+                let mut frame = shot_frame(v, &affected);
+                if let Some(light) = three::world::lighting::resolved(arena, id, Some(v)) {
+                    frame.world_lights.push((id, light));
+                }
+                frame
+            });
             let kept = previous.0.remove(&id).filter(|old| {
                 old.camera == camera
                     && old.source == source

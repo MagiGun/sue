@@ -5,6 +5,8 @@ use super::super::coverage::{PlaneBounds, SOURCE_LOOKUPS};
 use super::*;
 use crate::composite::{PinWarp, RenderOptions};
 
+mod planning;
+
 fn object(scene: &mut Scene, kind: usize) -> EntityId {
     let (mut add, id) = world::add_object(&scene.arena, scene.picture, scene.world, kind).unwrap();
     add.apply(&mut scene.arena).unwrap();
@@ -456,10 +458,13 @@ fn output_windows_match_native_hd_and_uhd_in_every_channel() {
         .unwrap();
         let full = Window::full(size);
         assert_eq!(
-            shot.window_passes(None, None, full, true, |_| panic!("over-budget pass")),
+            shot.window_passes(None, None, full, false, |_| panic!("over-budget pass")),
             Some(false)
         );
-        shot.reference = true;
+        shot.limits = window::Limits {
+            working: usize::MAX,
+            retained: usize::MAX,
+        };
         let native = paint(&shot, None, false).unwrap();
         let interior = native
             .bytes()

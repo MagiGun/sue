@@ -3,6 +3,7 @@
 //! without changing anything that another view or an export can see.
 
 mod cels;
+mod lighting;
 #[cfg(test)]
 mod live_tests;
 mod shots;
@@ -98,7 +99,8 @@ impl SuePaint {
 
     pub(crate) fn static_world_view(&self, arena: &Arena) -> Option<crate::composite::FrameView> {
         let (world_edit, world_place) = self.world_canvas_state(arena);
-        if world_edit.is_none() && world_place.is_none() {
+        let light = self.world_light_preview(arena);
+        if world_edit.is_none() && world_place.is_none() && light.is_none() {
             return None;
         }
         let views_3d = self
@@ -107,6 +109,7 @@ impl SuePaint {
             .collect();
         Some(crate::composite::FrameView {
             views_3d,
+            world_lights: light.into_iter().collect(),
             world_edit,
             world_guide: self.show_world_guide(arena, world_edit),
             world_place,
@@ -486,6 +489,10 @@ impl SuePaint {
             ),
             Action::Detach(member) => world::detach(arena, id, world::member(arena, member)),
             Action::Facing(on) => world::set_facing(arena, id, on),
+            Action::Lighting(request) => {
+                self.commit_world_light(cx, id, request);
+                return;
+            }
             Action::Shot(request) => {
                 self.apply_shot(cx, id, request);
                 return;

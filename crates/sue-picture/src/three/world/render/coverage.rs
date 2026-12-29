@@ -51,6 +51,19 @@ thread_local! {
 #[derive(Default)]
 pub(super) struct PlaneBounds(HashMap<EntityId, Option<Rect>>);
 
+impl PlaneBounds {
+    fn get(
+        cache: Option<&mut Self>,
+        id: EntityId,
+        scan: impl FnOnce() -> Option<Rect>,
+    ) -> Option<Rect> {
+        match cache {
+            Some(planes) => *planes.0.entry(id).or_insert_with(scan),
+            None => scan(),
+        }
+    }
+}
+
 #[cfg(test)]
 thread_local! {
     pub(super) static SOURCE_LOOKUPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
@@ -116,10 +129,15 @@ impl Region {
                 ))
             }
             Source::Artwork(artwork, projection) => {
-                // A border, shadow or bend can put ink anywhere on the
-                // finished sheet. Only its full canvas is a safe bound.
-                let [w, h] = artwork.size.map(f64::from);
-                Some(Self::plane(projection, [0., 0., w, h], size, None))
+                let [w, h] = artwork.size;
+                let full = [0, 0, w, h];
+                let test = |rect: Rect| Self::plane(projection, rect.map(f64::from), size, None);
+                let sheet = test(full);
+                if !sheet.overlaps(area) {
+                    return None;
+                }
+                let rect = PlaneBounds::get(planes, pass.id, || artwork.bounds(source))?;
+                Some(if rect == full { sheet } else { test(rect) })
             }
             Source::Plane(tile, projection) => {
                 let [w, h] = [tile.width(), tile.height()];
@@ -137,11 +155,7 @@ impl Region {
                 if !bent && !test([0, 0, w, h]).overlaps(area) {
                     return None;
                 }
-                let scan = || source(pass.id, tile);
-                let mut rect = match planes {
-                    Some(planes) => *planes.0.entry(pass.id).or_insert_with(scan),
-                    None => scan(),
-                };
+                let mut rect = PlaneBounds::get(planes, pass.id, || source(pass.id, tile));
                 if let Some(live) = &layer.live {
                     let [l, t, r, b] = live.bounds.map(|n| n.clamp(0, i64::from(u32::MAX)) as u32);
                     if l < w && t < h && r > l && b > t {
@@ -289,8 +303,57 @@ impl Grid {
         self.cells.iter().all(Vec::is_empty)
     }
 
+    // In an unwarped output row, pixel centers visit the cells in order.
+    // Skip only empty outer cells. Leave internal gaps to the usual lookup.
+    pub(super) fn span(&self, area: Window, row: usize) -> std::ops::Range<usize> {
+        let first = area.x >> self.shift;
+        let start = (row >> self.shift) * self.columns + first - self.origin;
+        let cells = &self.cells[start..start + self.columns];
+        let Some(left) = cells.iter().position(|cell| !cell.is_empty()) else {
+            return area.x..area.x;
+        };
+        let right = cells
+            .iter()
+            .rposition(|cell| !cell.is_empty())
+            .unwrap_or(left);
+        let x = area.x.max((first + left) << self.shift);
+        x..area.right.min((first + right + 1) << self.shift)
+    }
+
     pub(super) fn at(&self, [x, y]: [f32; 2]) -> &[usize] {
         &self.cells
             [(y as usize >> self.shift) * self.columns + (x as usize >> self.shift) - self.origin]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn row_spans_clip_the_outer_cells_of_an_unaligned_window() {
+        let area = Window {
+            x: 35,
+            y: 19,
+            right: 105,
+            bottom: 78,
+        };
+        let mut grid = Grid::for_window(&[], [121, 100], 1, true, area, None);
+        assert_eq!(grid.columns, 5);
+        grid.cells[0].push(1);
+        grid.cells[6].push(2);
+        grid.cells[8].push(3);
+        grid.cells[19].push(4);
+        assert_eq!(grid.span(area, 19), 35..48);
+        assert_eq!(grid.span(area, 32), 48..96);
+        assert_eq!(grid.span(area, 55), 35..35);
+        assert_eq!(grid.span(area, 77), 96..105);
+        for y in area.y..area.bottom {
+            let span = grid.span(area, y);
+            for x in area.x..area.right {
+                let cell = grid.at([x as f32 + 0.5, y as f32 + 0.5]);
+                assert!(cell.is_empty() || span.contains(&x));
+            }
+        }
     }
 }

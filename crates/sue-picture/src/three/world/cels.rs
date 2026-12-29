@@ -202,7 +202,11 @@ pub fn convert(
         .then(SetProperty::new(folder, anim::ANIMATION, true))
         .then(Unrelate::new(plane, CAMERA, world))
         .then(Relate::new(Relation::new(folder, CAMERA, world)));
-    for key in motion::PLACEMENT_VALUES.into_iter().chain([PLANE_FACING]) {
+    for key in motion::PLACEMENT_VALUES.into_iter().chain([
+        PLANE_FACING,
+        super::lighting::CASTS,
+        super::lighting::RECEIVES,
+    ]) {
         if let Some(value) = layer.property(key) {
             edit = edit
                 .then(SetProperty::new(folder, key, value.clone()))

@@ -36,6 +36,8 @@ pub struct FrameView {
     pub figures: Vec<(EntityId, crate::anim::motion::figure::Sample)>,
     /// World Space sources at their keyed placements for this frame.
     pub world_placements: Vec<(EntityId, crate::three::Placement)>,
+    /// Shared World lighting at project time. A tool preview may append an override.
+    pub world_lights: Vec<(EntityId, crate::three::world::lighting::Light)>,
     /// The source being edited face-on in this canvas only.
     pub world_edit: Option<EntityId>,
     /// Project the rest of the scene onto the editing plane as a light guide.
@@ -119,6 +121,16 @@ impl FrameView {
             .chain(&self.world_placements)
             .find(|(layer, _)| *layer == id)
             .map(|(_, at)| *at)
+    }
+
+    /// The shared light for a World camera, including a preview override.
+    #[must_use]
+    pub fn world_light(&self, id: EntityId) -> Option<crate::three::world::lighting::Light> {
+        self.world_lights
+            .iter()
+            .rev()
+            .find(|(camera, _)| *camera == id)
+            .map(|(_, light)| *light)
     }
 
     /// The camera for a 3D layer, including a preview appended by a tool.

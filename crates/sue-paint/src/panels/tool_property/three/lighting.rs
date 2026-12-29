@@ -29,6 +29,13 @@ impl SuePaint {
         if !open {
             return Slid::default();
         }
+        if let Some(camera) = self.layer()
+            && let Ok(entity) = arena.get_by_id(camera)
+            && crate::three::world::is_camera(entity)
+            && crate::three::world::lighting::Light::of(entity).enabled
+        {
+            ui.label(super::super::small_text(theme)(&tr!("world-light-member")));
+        }
         let Some(now) = self.view3d_now(arena, layer) else {
             return Slid::default();
         };

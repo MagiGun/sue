@@ -52,7 +52,7 @@ pub(super) fn tool_spec() -> Tool {
     tool(
         "sue_light",
         concat!(
-            "List 3D models or inspect sampled lighting and key frames. ",
+            "List 3D models or inspect their own sampled lighting and key frames. When shared_lighting is true, inspect the camera with sue_world action light. ",
             "Key all six light and fog controls on one model, even during a held pose. Omitted controls keep their sampled values. ",
             "A first key after zero anchors stored lighting at zero. Reset inserts a key with the model's stored lighting. ",
             "Replacement keeps existing interpolation and manual handles. Remove deletes only the light keys at this frame. ",
@@ -85,15 +85,15 @@ fn action(args: &Json) -> Result<&str, String> {
 }
 
 #[derive(Clone, Copy)]
-struct Sample {
-    frame: u32,
-    time: Time,
-    rate: Option<Rate>,
-    length: u32,
+pub(super) struct Sample {
+    pub(super) frame: u32,
+    pub(super) time: Time,
+    pub(super) rate: Option<Rate>,
+    pub(super) length: u32,
 }
 
 impl Sample {
-    fn read(arena: &Arena, picture: EntityId, args: &Json) -> Result<Self, String> {
+    pub(super) fn read(arena: &Arena, picture: EntityId, args: &Json) -> Result<Self, String> {
         let frame = picture_frame(arena, picture, args, 0)?;
         let rate = anim::timeline(arena, picture).map(|seq| seq.rate);
         if rate.is_some_and(|r| !(0.01..=10_000.).contains(&r.as_f64())) {
@@ -124,7 +124,7 @@ fn model(arena: &Arena, layer: EntityId) -> bool {
         && three::model_of(arena, layer).is_some()
 }
 
-fn path(arena: &Arena, picture: EntityId, mut id: EntityId) -> bool {
+pub(super) fn path(arena: &Arena, picture: EntityId, mut id: EntityId) -> bool {
     for _ in 0..=32 {
         if arena.relations().sources(id, CHILD) != [picture] {
             return false;
@@ -171,9 +171,13 @@ fn describe(arena: &Arena, picture: EntityId, entity: &Entity, sample: Sample) -
     let layer = entity.id();
     let view = sample.view(arena, entity);
     let reason = issue(arena, picture, entity, sample);
+    let camera = world::owner(arena, layer);
+    let shared = camera
+        .and_then(|id| arena.get_by_id(id).ok())
+        .is_some_and(|owner| world::lighting::Light::of(owner).enabled);
     json!({
         "layer":layer.to_string(), "name":entity.name().chars().take(128).collect::<String>(),
-        "world_camera":world::owner(arena, layer).map(|id|id.to_string()),
+        "world_camera":camera.map(|id|id.to_string()),"shared_lighting":shared,
         "values":values(view), "follow_light":view.follow_light, "shadows":view.shadows, "floor":view.floor,
         "keyed":light::keyed(entity), "active":sample.rate.is_some() && light::active(entity),
         "at_key":sample.rate.is_some() && light::has_key(entity, sample.time),
@@ -184,13 +188,20 @@ fn describe(arena: &Arena, picture: EntityId, entity: &Entity, sample: Sample) -
 
 // A mixed or partial key can come from the graph. Count only exactly
 // addressable key times, never round a key from another take onto this one.
-fn keys(entity: &Entity, sample: Sample, offset: usize, reply: &mut Json) {
+pub(super) fn channel_keys<const N: usize>(
+    entity: &Entity,
+    sample: Sample,
+    offset: usize,
+    names: [&str; N],
+    channels: [&str; N],
+    reply: &mut Json,
+) {
     let mut frames = BTreeSet::new();
     let mut outside = 0usize;
     let mut fields = Vec::new();
     let mut manual = Vec::new();
     if let Some(animation) = entity.ext::<Animation>() {
-        for ((field, ..), channel) in CONTROLS.into_iter().zip(light::CHANNELS) {
+        for (field, channel) in names.into_iter().zip(channels) {
             let Some(curve) = animation.channel(channel) else {
                 continue;
             };
@@ -229,6 +240,48 @@ fn keys(entity: &Entity, sample: Sample, offset: usize, reply: &mut Json) {
     reply["manual_fields"] = json!(manual);
 }
 
+pub(super) fn confirm_handles(
+    entity: &Entity,
+    channels: &[&str],
+    time: Time,
+    replace: bool,
+) -> Result<(), String> {
+    if !replace
+        && channels
+            .iter()
+            .any(|name| graph::manual(entity, name, time))
+    {
+        return Err(
+            "This would reset manual light handles. Inspect and send replace true to confirm."
+                .into(),
+        );
+    }
+    Ok(())
+}
+
+// Writing values never changes the interpolation on an existing light key.
+// Report a stale replace flag even when the caller omitted if_revision.
+pub(super) fn key_ease(
+    existing: bool,
+    replace: bool,
+    current: Option<Ease>,
+    ease: Option<Ease>,
+    action: &str,
+) -> Result<Ease, String> {
+    if existing != replace {
+        return Err(if existing {
+            "This frame already has light keys. Inspect and send replace true to overwrite their values."
+        } else {
+            "No light key to replace at this frame. Omit replace to add a key."
+        }.into());
+    }
+    if existing && ease.is_some() && ease != current {
+        return Err(format!(
+            "Replacement keeps outgoing interpolation. Omit ease and use {action} to change it."
+        ));
+    }
+    Ok(ease.or(current).unwrap_or(Ease::Smooth))
+}
 fn edit(
     arena: &Arena,
     entity: &Entity,
@@ -245,34 +298,17 @@ fn edit(
     }
     if action == "set_ease" {
         let ease = ease.ok_or("Choose hold, linear or smooth for set_ease.")?;
-        if !replace
-            && light::CHANNELS
-                .iter()
-                .any(|name| graph::manual(entity, name, time))
-        {
-            return Err(
-                "This would reset manual light handles. Inspect and send replace true to confirm."
-                    .into(),
-            );
-        }
+        confirm_handles(entity, &light::CHANNELS, time, replace)?;
         return light::set_ease(arena, layer, time, ease);
     }
     let existing = light::has_key(entity, time);
-    if existing != replace {
-        return Err(if existing {
-            "This frame already has light keys. Inspect and send replace true to overwrite their values."
-        } else {
-            "No light key to replace at this frame. Omit replace to add a key."
-        }.into());
-    }
-    let current = light::ease_at(entity, time);
-    if existing && ease.is_some() && ease != current {
-        return Err(
-            "Replacement keeps outgoing interpolation. Omit ease and use set_ease to change it."
-                .into(),
-        );
-    }
-    let ease = ease.or(current).unwrap_or(Ease::Smooth);
+    let ease = key_ease(
+        existing,
+        replace,
+        light::ease_at(entity, time),
+        ease,
+        "set_ease",
+    )?;
     if action == "reset" {
         return light::reset(arena, layer, time, ease);
     }
@@ -333,7 +369,14 @@ fn run(cx: &mut AppletContext<'_>, picture: EntityId, args: &Json) -> Answer {
         )?;
     let entity = arena.get_by_id(layer).map_err(err)?;
     if action == "inspect" {
-        keys(entity, sample, offset, &mut reply);
+        channel_keys(
+            entity,
+            sample,
+            offset,
+            CONTROLS.map(|c| c.0),
+            light::CHANNELS,
+            &mut reply,
+        );
         reply["stored"] = values(View3D::of(entity));
         if let Some(rate) = sample.rate {
             let tick = anim::cadence::movement_time(arena, layer, sample.time);

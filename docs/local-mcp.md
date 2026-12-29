@@ -83,7 +83,7 @@ tool errors without a separate library.
 | `sue_avatar` | Rig layered character art, inspect a pose and export a VTuber avatar or source art. |
 | `sue_swatches` | Edit Project Colors, place color keys and save or apply a named look. |
 | `sue_timeline_effects` | Sample, preview and key an ordered set of layer effects. |
-| `sue_world` | Inspect cameras, planes, models and exposures. Add models and planes, set orientation, animate cels or write keys. |
+| `sue_world` | Inspect cameras, planes and models. Animate cels, poses, shared lighting, shadows and camera movement. |
 | `sue_preview` | Get a PNG of a frame, raster layer or offscreen window, or save a new PNG. |
 | `sue_file` | List files, open a private copy, drop a file, import frames, exchange exposure sheets, export animatics, answer a picker, save a new .sue checkpoint or export .clip, .psd or .psb. |
 | `sue_batch` | Run up to 64 ordered calls. Each edit keeps its native undo boundaries. |
@@ -817,7 +817,9 @@ Each key captures six controls. Omitted values keep their sampled settings.
 `light` is azimuth from -180 to 180 degrees and `light_height` is elevation
 from -89 to 89 degrees. `intensity` runs from 0 to 2. The ranges for
 `ambient`, `fog` and `fog_height` are 0 to 1. Fog height is a fraction of
-the model's height. Shadows and Follow Camera remain static.
+the model's height. Shadows and Follow Camera on the individual
+model remain static. Use the World camera for a shared light that
+can follow an animated angle.
 
 A first key after frame zero anchors the stored lighting at zero.
 `reset` keys the stored settings at the requested frame. Add
@@ -827,6 +829,225 @@ with `hold`, `linear` or `smooth` to change interpolation. Confirm with
 `"replace":true` when this would reset manual handles. `remove` clears only
 the light and fog keys at that frame. Use `next_offset` as `offset` for
 additional models or pages of `inspect` key frames.
+
+### Share one light across a World camera
+
+Send these calls to `sue_world`. Use `list` to find the camera UUID, then
+replace `CAMERA` in each example. Supplying the camera explicitly keeps edits
+on the intended shot when a picture has several World cameras. The default
+is the topmost camera. Frames start at zero.
+
+```json
+{"action":"list","frame":0}
+```
+
+`list` includes the camera's sampled `lighting`, `light_keyed` and
+`light_at_key`. Use `light` to see the camera's stored settings,
+sampled settings, effective direction, key frames and editing permissions.
+
+```json
+{"action":"light","camera":"CAMERA","frame":0}
+```
+
+Shared lighting starts off. Each model keeps its own light and fog.
+With shared lighting on, models use the camera's common light direction,
+intensity and ambient light. A model can cast shadows onto other models
+and painted planes. Use `sue_light` to inspect or edit an individual
+model's own settings. Its `shared_lighting` flag indicates that the
+camera controls the common illumination.
+
+#### Choose which members cast and receive shadows
+
+`list` reports `casts`, `receives` and `shadows_editable` on each member.
+Models cast by default. A drawing plane casts only after opting in, using
+the sampled artwork's alpha. All members receive by default. On a drawing,
+transparent areas stay clear. These switches apply to shadows cast between
+members when shared lighting is enabled. They can be set while the shot
+uses local lighting.
+
+To focus on a single layer, use `light` with `member`. Supply a direct
+member from `list`, a source inside a live folder or a cel inside an
+animated plane. For a nested source, the reply identifies the selected
+`requested_layer` and the direct `member` that owns the switches.
+
+```json
+{"action":"light","camera":"CAMERA","member":"DRAWING"}
+```
+
+For example, let a painted foreground cutout cast its silhouette while
+keeping it free of shadows from other members. Replace 39 with the
+revision returned by inspection.
+
+```json
+{"action":"set_shadows","camera":"CAMERA","member":"DRAWING","casts":true,"receives":false,"if_revision":39}
+```
+
+To stop a model from casting and leave its receiving setting intact,
+send only `casts`. Replace 40 with the latest revision.
+
+```json
+{"action":"set_shadows","camera":"CAMERA","member":"MODEL","casts":false,"if_revision":40}
+```
+
+These static settings cover the entire member, including all drawings
+on an animated plane. Omit `frame`. Each change takes one undo even
+when both switches change. Repeating the current settings leaves history
+unchanged. A light preview uses the member switches currently stored on
+the camera's sources. Use the pixel probes below to check their effect.
+
+#### Compare settings before editing
+
+On a 960 by 540 canvas, compare two points on a drawing and one on
+a nearby model. Choose pixels that matter to the shot. First request
+a reference without any proposed settings.
+
+```json
+{
+  "action": "preview_light",
+  "camera": "CAMERA",
+  "frame": 0,
+  "points": [[290,395],[480,405],[540,260]]
+}
+```
+
+Now try a warm shadow with the light coming from the left. Use the
+`revision` returned by the reference in place of 42. Omit `side` to keep
+the response text-only. Omit both `points` and `side` to inspect only the
+light controls and derived values without rendering any pixels.
+
+```json
+{
+  "action": "preview_light",
+  "camera": "CAMERA",
+  "frame": 0,
+  "if_revision": 42,
+  "lighting": {
+    "enabled": true, "angle": -55, "elevation": 35,
+    "intensity": 1, "ambient": 0.25, "follow": 0.5,
+    "opacity": 0.8, "softness": 0.15, "tint": [0.3,0.12,0.05]
+  },
+  "points": [[290,395],[480,405],[540,260]],
+  "side": 640
+}
+```
+
+`current` is the unedited light at the requested frame. `lighting` is the
+proposed light, ready to send back as one object. Unspecified fields retain
+their sampled values. These previews create no keys, change no layers and
+leave the playhead in place.
+
+- `angle` ranges from -180 to 180 degrees. Zero lights from +Z and 90
+  from +X. `elevation` is -89 to 89 degrees above the ground plane.
+- `intensity` is 0 to 2. `ambient`, `follow`, `opacity` and `softness`
+  are fractions from 0 to 1. `follow` adds that fraction of `camera_yaw`
+  to the angle. With yaw 20, the example gives an `azimuth` of -45 degrees.
+  `direction` is a unit vector pointing toward the light in World coordinates.
+- `tint` multiplies the receiver color by an sRGB triplet with each value
+  from 0 to 1. Black makes the darkest shadow. `shadow_strength` is the
+  maximum opacity after direct and ambient light. The example gives
+  about 0.6. Actual coverage depends on the scene and the soft edge.
+- Request 1 to 64 integer `points` in original picture coordinates from
+  the top left. `pixels` returns each `at` coordinate with straight
+  `rgba` bytes. These samples come from the native projection before
+  any PNG resizing. The PNG fits within `side` pixels, from 1 to 1024,
+  without enlarging the picture. Image requests run outside `sue_batch`.
+- Both outputs show the isolated World camera. They omit paper,
+  camera-layer effects and the surrounding layer stack. Use `sue_preview`
+  for the complete canvas after editing. Pixel and PNG previews require
+  a native canvas of at most 8,388,608 pixels and must fit the session's
+  combined camera and effect budget.
+
+#### Save the light and animate the cast shadows
+
+For a camera without light keys, send the reviewed `lighting` object to
+`set_light`. Omit `frame` because this edits the whole shot. Use the
+review's revision in `if_revision`. Each successful change takes one undo.
+If a revision is stale, inspect and preview again.
+
+```json
+{
+  "action": "set_light",
+  "camera": "CAMERA",
+  "if_revision": 42,
+  "lighting": {
+    "enabled": true, "angle": -55, "elevation": 35,
+    "intensity": 1, "ambient": 0.25, "follow": 0.5,
+    "opacity": 0.8, "softness": 0.15, "tint": [0.3,0.12,0.05]
+  }
+}
+```
+
+With a timeline of at least 13 frames, add a light key on frame 12.
+Replace 43 with the latest revision. The first key after zero anchors
+the saved settings at frame zero. This creates a linear sweep past the
+camera while making the shadows softer and lighter.
+
+```json
+{
+  "action": "key_light",
+  "camera": "CAMERA",
+  "frame": 12,
+  "if_revision": 43,
+  "ease": "linear",
+  "lighting": {"angle":65,"opacity":0.5,"softness":0.35,"tint":[0.2,0.25,0.4]}
+}
+```
+
+```json
+{"action":"light","camera":"CAMERA","frame":6}
+```
+
+Halfway through this example, `lighting.angle` is 5 and `lighting.opacity`
+is about 0.65. The light follows project frames even while a drawing holds.
+`key_light` captures all ten numeric channels, including the three tint
+channels. Omit `lighting` to key the exact sampled settings. New keys
+default to smooth interpolation. Each key action requires an explicit
+frame. `key_frames` pages through 64 frames at a time. Use `next_offset`
+as `offset` on `light`. Check `keyed_fields` and `manual_fields` at a key
+and `off_grid_channel_keys` for channel keys outside the current frame grid.
+
+`enabled` always affects the **whole shot**, even when sent with
+`key_light`. To return to local lighting while preserving the animation,
+send just the switch. Set it to true to bring the shared light back.
+While light keys exist, `set_light` accepts this switch alone.
+
+```json
+{"action":"set_light","camera":"CAMERA","lighting":{"enabled":false}}
+```
+
+#### Revise an existing key
+
+Check `light` before editing. `editable` governs the switch,
+`static_editable` the stored numbers and `key_editable` the timeline
+controls. `active` indicates active animation channels and
+`lighting.enabled` says whether the shared light is in use.
+Use the current `revision` as `if_revision` for each edit.
+The following examples are independent alternatives for the sweep.
+
+```json
+{"action":"key_light","camera":"CAMERA","frame":12,"lighting":{"elevation":20},"replace":true}
+```
+
+```json
+{"action":"ease_light","camera":"CAMERA","frame":0,"ease":"hold"}
+```
+
+```json
+{"action":"reset_light","camera":"CAMERA","frame":12,"replace":true}
+```
+
+```json
+{"action":"remove_light_key","camera":"CAMERA","frame":12}
+```
+
+Replacing values preserves outgoing interpolation and manual handles.
+Set `replace` to true only when overwriting an existing key or confirming
+that `ease_light` may discard manual handles. Interpolation choices are
+`hold`, `linear` and `smooth`. Reset keys the factory numeric defaults and
+preserves the switch. Removal affects only the shared light keys on that
+frame. Removing the final one restores the stored values. Lens, placement
+and model lighting keys are independent. Use `sue_action` with
+`{"kind":"undo"}` or `{"kind":"redo"}` to reverse or restore an edit.
 
 ### Auto Paint Frames
 

@@ -12,6 +12,7 @@ use crate::composite::rows;
 use crate::three::world;
 use sue_core::{PixelFormat, RasterTile2D};
 
+mod bounds;
 mod effects;
 
 const SIDE: u32 = 64;

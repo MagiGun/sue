@@ -5,6 +5,7 @@ use sue_core::{Entity, ReversibleTransaction};
 mod blends;
 mod coverage;
 mod detail;
+mod lighting;
 mod live;
 
 const RED: [u8; 4] = [255, 0, 0, 255];

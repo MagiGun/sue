@@ -8,6 +8,8 @@ use crate::composite::{self, RenderOptions};
 use crate::{effects, vector};
 use sue_core::{SueFile, Time, UndoStack};
 
+mod bounds;
+
 const SIZE: [u32; 2] = [137, 79];
 
 fn line(y: f32) -> vector::Line {

@@ -24,6 +24,86 @@ pub(super) fn shrink(size: [u32; 2], requested: u32, models: usize) -> u32 {
     step
 }
 
+pub(super) type Placed<'a> = (Shape, Option<paint::Coats<'a>>);
+
+#[cfg(test)]
+thread_local! {
+    pub(super) static PLACED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+// Projection and rasterization must use the same pose, material
+// triangles and composed placement.
+pub(super) fn placed<'a>(
+    arena: &'a Arena,
+    layer: &Entity,
+    frame: Option<&crate::composite::FrameView>,
+    at: &Placement,
+) -> Option<Placed<'a>> {
+    #[cfg(test)]
+    PLACED.with(|n| n.set(n.get() + 1));
+    let model = arena.get_by_id(three::model_of(arena, layer.id())?).ok()?;
+    let figure = frame.and_then(|f| f.figure(layer.id()));
+    let local = Placement::of(model);
+    let coats = paint::Coats::of(arena, model);
+    // Painted files need the original material triangle order, even
+    // for a plain OBJ whose unpainted geometry can be drawn directly.
+    let mut shape = if coats.is_some() && !crate::figure::is_figure(model) {
+        let (surface, frame) = crate::model3d::Materials::of(model)?.surface(model, &local)?;
+        Shape::Surface(Box::new(surface), frame)
+    } else {
+        three::shape_at(model, &local, figure)?
+    };
+    match &mut shape {
+        Shape::Flat(mesh, _) => {
+            if !at.is_identity() {
+                *mesh = at.mesh(mesh);
+            }
+        }
+        Shape::Surface(surface, _) => place_surface(surface, at),
+    }
+    Some((shape, coats))
+}
+
+pub(super) fn view(
+    layer: &Entity,
+    frame: Option<&crate::composite::FrameView>,
+    camera: &View3D,
+    shrink: u32,
+) -> View3D {
+    let own = View3D::of(layer);
+    // The scene owns the lens. Each model keeps its own light and fog.
+    let own = frame
+        .and_then(|f| f.view_3d(layer.id()))
+        .map_or(own, |view| crate::anim::motion::light::apply(view, own));
+    View3D {
+        yaw: camera.yaw,
+        pitch: camera.pitch,
+        pan: camera.pan,
+        distance: camera.distance,
+        fov: camera.fov,
+        manga: camera.manga,
+        travel: camera.travel,
+        fast: camera.fast,
+        shrink,
+        line_width: own.line_width.min(20.) / shrink as f32,
+        ..own
+    }
+}
+
+pub(super) fn crop(
+    shape: &Shape,
+    view: &View3D,
+    size: [u32; 2],
+    keep: Window,
+    probe: Option<[f32; 2]>,
+) -> Option<Window> {
+    let positions: &[[f32; 3]] = match shape {
+        Shape::Flat(mesh, _) => mesh.positions(),
+        Shape::Surface(surface, _) => &surface.positions,
+    };
+    object_window(positions, view, size, keep, probe)
+}
+
 pub(super) struct Model {
     color: RasterTile2D,
     depth: Vec<f32>,
@@ -32,80 +112,36 @@ pub(super) struct Model {
 }
 
 impl Model {
-    #[allow(
-        clippy::too_many_arguments,
-        reason = "a model and its camera, optionally sampled at one point"
-    )]
     pub(super) fn draw(
-        arena: &Arena,
-        layer: &Entity,
-        frame: Option<&crate::composite::FrameView>,
-        at: &Placement,
-        camera: &View3D,
+        (shape, coats): Placed<'_>,
+        view: View3D,
         size: [u32; 2],
-        shrink: u32,
         keep: Window,
         probe: Option<[f32; 2]>,
         cull: bool,
+        shadows: Option<(&super::shadows::Map, u32)>,
     ) -> Option<Self> {
-        let model = arena.get_by_id(three::model_of(arena, layer.id())?).ok()?;
-        let figure = frame.and_then(|f| f.figure(layer.id()));
-        let own = View3D::of(layer);
-        // The scene owns the lens. Each model keeps its own light and fog.
-        let own = frame
-            .and_then(|f| f.view_3d(layer.id()))
-            .map_or(own, |view| crate::anim::motion::light::apply(view, own));
-        let view = View3D {
-            yaw: camera.yaw,
-            pitch: camera.pitch,
-            pan: camera.pan,
-            distance: camera.distance,
-            fov: camera.fov,
-            manga: camera.manga,
-            travel: camera.travel,
-            fast: camera.fast,
-            shrink,
-            line_width: own.line_width.min(20.) / shrink as f32,
-            ..own
-        };
-        let local = Placement::of(model);
-        let coats = paint::Coats::of(arena, model);
-        // Painted files need the original material triangle order, even
-        // for a plain OBJ whose unpainted geometry can be drawn directly.
-        let shape = if coats.is_some() && !crate::figure::is_figure(model) {
-            let (surface, frame) = crate::model3d::Materials::of(model)?.surface(model, &local)?;
-            Shape::Surface(Box::new(surface), frame)
+        let keep = if cull {
+            crop(&shape, &view, size, keep, probe)?
         } else {
-            three::shape_at(model, &local, figure)?
+            keep
         };
-        let windows = |positions: &[[f32; 3]]| {
-            let part = if cull {
-                object_window(positions, &view, size, keep, probe)?
-            } else {
-                keep
-            };
-            Some((part, part.padded(view.grid(size))))
-        };
-        let (keep, window, buffers) = match shape {
-            Shape::Flat(mesh, _) => {
-                let mesh = if at.is_identity() {
-                    mesh
-                } else {
-                    at.mesh(&mesh)
-                };
-                let (keep, window) = windows(mesh.positions())?;
-                let buffers = three::framed_window(&mesh, &view, size, Some(FRAME), window);
-                (keep, window, buffers)
-            }
-            Shape::Surface(mut surface, _) => {
-                place_surface(&mut surface, at);
-                let (keep, window) = windows(&surface.positions)?;
-                let buffers =
-                    surface::coated_window(&surface, &view, size, FRAME, coats.as_ref(), window);
-                (keep, window, buffers)
+        let window = keep.padded(view.grid(size));
+        let buffers = match shape {
+            Shape::Flat(mesh, _) => three::framed_window(&mesh, &view, size, Some(FRAME), window),
+            Shape::Surface(surface, _) => {
+                surface::coated_window(&surface, &view, size, FRAME, coats.as_ref(), window)
             }
         };
-        let color = three::draw(&buffers, &view)?;
+        let color = if let Some((map, source)) = shadows {
+            let camera = Camera::new(&view, size, FRAME);
+            three::draw_with(&buffers, &view, |[x, y], _, color| {
+                let point = [(window.x + x) as f32 + 0.5, (window.y + y) as f32 + 0.5];
+                map.shade_model(&camera, source, point, [x, y], &buffers, color);
+            })?
+        } else {
+            three::draw(&buffers, &view)?
+        };
         let depth = scene::depth::outline_depth(buffers, &color, &view);
         // Release the overlap before rendering the next model. The color
         // and depth handed to the compositor cover the same source window.
@@ -131,7 +167,7 @@ impl Model {
         Some(Self {
             color,
             depth,
-            step: shrink as f32,
+            step: view.shrink as f32,
             origin: [keep.x as f32, keep.y as f32],
         })
     }

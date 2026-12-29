@@ -3150,3 +3150,20 @@ Tap the round pen to draw. On taller screens, the preset names,
 line icons and sizes have more room. Returning to a drawing works
 the same way in either orientation. On desktop you can still drop a
 file anywhere on Sue START or choose **Open file**.
+
+### Cast shadows across a World Space scene
+
+Select the World Space camera, open **World Lighting** in Tool Property
+and choose **Shared**. Models now share direction, brightness and
+ambient settings. Turn up camera follow to keep the same lit side
+toward the lens. Use the shadow color, strength and softness to
+match the painted background.
+
+Models cast onto nearby models and drawings. To cast a painted
+silhouette, select its plane and turn on casting in **Shared shadows**.
+Choose whether that layer also receives shadows. The switches apply
+to the whole member, including all cels of an animation folder.
+
+Key lighting at the start and end of a move. Use the camera timeline
+to adjust the timing. Return to **Local** to see each model's own
+lighting without losing the shared setup or its keys.

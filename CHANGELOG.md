@@ -13,6 +13,10 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Share a World Space light across models, cast shadows onto drawings
+  and key the light as the camera moves. Skip empty regions in large
+  model exports.
+
 - Enlarge canvas presets on tall phones and tablets and make Draw
   easier to distinguish from the current page. Keep the desktop
   empty state compact. Expose active controls to local agents.

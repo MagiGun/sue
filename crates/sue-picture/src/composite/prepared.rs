@@ -118,6 +118,7 @@ fn view_bytes(view: &FrameView) -> usize {
         size_of_val(view.fx.as_slice()).saturating_add(OVERHEAD),
         size_of_val(view.cameras.as_slice()),
         size_of_val(view.views_3d.as_slice()),
+        size_of_val(view.world_lights.as_slice()),
         size_of_val(view.figures.as_slice()),
         size_of_val(view.world_placements.as_slice()),
         size_of_val(view.moves.as_slice()),

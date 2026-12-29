@@ -107,20 +107,7 @@ impl Projection {
         let (w, h) = (tile.width(), tile.height());
         let bytes = tile.bytes()?;
         self.filtered(point, [w, h], layer, fast, opaque, |pos, depth| {
-            let ([u, v], cover) = layer.texel(pos);
-            if !(u > -0.5 && v > -0.5 && u < w as f32 + 0.5 && v < h as f32 + 0.5) {
-                return None;
-            }
-            let color = if let Some(live) = &layer.live
-                && live.near([u, v])
-            {
-                live.sample(bytes, w, h, [u, v])
-            } else if u.fract() == 0.5 && v.fract() == 0.5 {
-                bytes.as_chunks::<4>().0[v as usize * w as usize + u as usize]
-            } else {
-                warp::sample(bytes, w, h, u, v)
-            };
-            layer.style(Hit::new(depth, color, cover)?, [u, v], pos)
+            raster_at(bytes, [w, h], layer, pos, depth)
         })
     }
 
@@ -133,14 +120,8 @@ impl Projection {
         opaque: f32,
         local: &mut ArtworkSampler,
     ) -> Option<Hit> {
-        let [w, h] = artwork.size;
         self.filtered(point, artwork.size, layer, fast, opaque, |pos, depth| {
-            let [u, v] = pos;
-            if !(u > -0.5 && v > -0.5 && u < w as f32 + 0.5 && v < h as f32 + 0.5) {
-                return None;
-            }
-            let color = bilinear(pos, |x, y| artwork.texel(x, y, local));
-            layer.style(Hit::new(depth, color, 1.)?, pos, pos)
+            artwork_at(artwork, layer, pos, depth, local)
         })
     }
 
@@ -220,6 +201,45 @@ impl Projection {
             alpha: alpha / (nx * ny) as f32,
         })
     }
+}
+
+pub(super) fn raster_at(
+    bytes: &[u8],
+    [w, h]: [u32; 2],
+    layer: &Layer<'_>,
+    pos: [f32; 2],
+    depth: f32,
+) -> Option<Hit> {
+    let ([u, v], cover) = layer.texel(pos);
+    if !(u > -0.5 && v > -0.5 && u < w as f32 + 0.5 && v < h as f32 + 0.5) {
+        return None;
+    }
+    let color = if let Some(live) = &layer.live
+        && live.near([u, v])
+    {
+        live.sample(bytes, w, h, [u, v])
+    } else if u.fract() == 0.5 && v.fract() == 0.5 {
+        bytes.as_chunks::<4>().0[v as usize * w as usize + u as usize]
+    } else {
+        warp::sample(bytes, w, h, u, v)
+    };
+    layer.style(Hit::new(depth, color, cover)?, [u, v], pos)
+}
+
+pub(super) fn artwork_at(
+    artwork: &Artwork<'_>,
+    layer: &Layer<'_>,
+    pos: [f32; 2],
+    depth: f32,
+    local: &mut ArtworkSampler,
+) -> Option<Hit> {
+    let [w, h] = artwork.size;
+    let [u, v] = pos;
+    if !(u > -0.5 && v > -0.5 && u < w as f32 + 0.5 && v < h as f32 + 0.5) {
+        return None;
+    }
+    let color = bilinear(pos, |x, y| artwork.texel(x, y, local));
+    layer.style(Hit::new(depth, color, 1.)?, pos, pos)
 }
 
 pub(super) struct Live<'a> {

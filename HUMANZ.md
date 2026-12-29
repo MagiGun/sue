@@ -5932,3 +5932,31 @@ The MCP control list forwards selection, toggles and disclosure states
 from visible AccessKit nodes. Focus follows the same tree after clipping
 and modal filtering. Absent states remain absent. Never expose an input
 value as a side effect of reporting a state.
+
+### Directional illumination in World Space
+
+One camera owns the common light and ten animatable channels. Resolve
+the camera and sampled view at the cut's exact project time. Shared
+mode overrides model lighting before fog and ink. Plane shadows modify
+RGB before the normal blend. Coverage and picking remain independent.
+The mode and per-member cast and receive switches are static.
+
+Each cell stores the nearest three distinct casters. Only a fourth
+overlap allocates storage for the next two and the strongest deeper
+one in short runs of cells. Up to six members can contribute separately.
+An exhausted spill allocation keeps the nearest three. Mesh triangles
+never count a second face from the same member. Coverage uses eight
+substeps per byte of alpha.
+
+Filtering follows the receiving plane's angle. Smooth surfaces use
+nearby depths and fall back to the center near edges and depth breaks.
+Final maps fit 768 pixels on each side. Reduced previews fit 256. At
+reductions above 1.25 source pixels per light cell, average up to 17
+samples over the footprint of painted marks. Very thin strokes, large
+scenes, steep angles and deeper stacks can still lose shadow detail.
+One camera supplies one directional light.
+
+For exact model output, estimate and refine object windows until they
+fit the working and retained budgets. Keep contours and filters in the
+padded area. Membership, projected bounds and the selected window
+affect rasterization. Offscreen casters still belong to the light pass.

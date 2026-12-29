@@ -15,10 +15,27 @@ use sue_paint::figure;
 use sue_paint::three::{self, Placement, View3D, world};
 use sue_wm::{AppletContext, ArenaEdit};
 
+mod lighting;
+
+pub(super) fn read_only(action: &Value) -> bool {
+    matches!(
+        action.as_str(),
+        Some("list" | "rig" | "light" | "preview_light")
+    )
+}
+
 // Reject misplaced fields as well as unknown ones. In particular, a typo
 // in a target or key must never silently modify another layer or frame.
 const ACTIONS: &[(&str, &str)] = &[
     ("list", "camera frame"),
+    ("light", "camera frame offset member"),
+    ("set_shadows", "camera member casts receives"),
+    ("preview_light", "camera frame lighting points side"),
+    ("set_light", "camera lighting"),
+    ("key_light", "camera frame lighting ease replace"),
+    ("reset_light", "camera frame ease replace"),
+    ("ease_light", "camera frame ease replace"),
+    ("remove_light_key", "camera frame"),
     ("new_camera", "name"),
     ("save_shot", "camera name frame"),
     ("replace_shot", "camera shot frame"),
@@ -107,6 +124,7 @@ pub(super) fn schema() -> Value {
             "description":"Follow camera, use stored angles, inherit world default, or turn toward this shot once and stay fixed."},
         "ease": {"type":"string", "enum":["linear","smooth","hold"], "description":"Interpolation for new keys. Defaults to smooth."}
     });
+    lighting::extend_schema(&mut properties);
     for &(name, min, max) in NUMBERS {
         properties[name] = json!({"type":"number","minimum":min,"maximum":max});
     }
@@ -115,6 +133,9 @@ pub(super) fn schema() -> Value {
         "description": concat!(
             "Inspect or edit the active picture's World Space. list returns cameras, evaluated member placements and held_cel IDs. ",
             "Use new_camera, then new_plane, add_model (model required), or attach. ",
+            "list shows casts and receives per member. set_shadows changes one or both switches on the direct member for all frames. ",
+            "light inspects shared camera lighting. preview_light samples an isolated shot at points or as a PNG with side. ",
+            "Use set_light for static controls or just enabled, key_light to capture all ten numeric channels, reset_light to key defaults and ease_light or remove_light_key to change an existing frame. The enabled switch applies across the whole shot. ",
             "list reports source_kind and live_source. A live plane keeps its original native layers. detach returns the source to flat compositing and keeps its placement. ",
             "save_shot remembers the playhead lens under a name. list returns shots and camera_keys. use_shot keys a move, cut_shot changes instantly and holds. Both need frame on a timeline. ",
             "rig samples joints, limits, presets and intrinsic model_placement at frame. figure_keys lists pose frames only. figure_keyed indicates active animation. ",
@@ -233,6 +254,7 @@ fn inspect(
     writable: bool,
 ) -> Vec<Value> {
     let sampled = setup::frame_view(arena, pic, frame, None, None);
+    let camera_path = writable && super::light::path(arena, pic, camera);
     world::members(arena, pic, camera)
         .into_iter()
         .filter_map(|member| {
@@ -270,6 +292,9 @@ fn inspect(
                 "id":member.to_string(),"name":layer.name(),"kind":kind,
                 "source_kind":source_kind,"live_source":world::is_live_plane(arena, member),
                 "editable":writable && editable(arena, pic, member),
+                "casts":world::lighting::casts(arena,member),
+                "receives":world::lighting::receives(arena,member),
+                "shadows_editable":camera_path && lighting::shadow_editable(arena,pic,member),
                 "placement":coordinates(position),"world_placement":coordinates(displayed),
                 "figure":figure::of_layer(arena,member).is_some(),
                 "figure_keyed":sampled.as_ref().is_some_and(|view| view.figure(member).is_some()),
@@ -591,7 +616,7 @@ fn plan(arena: &Arena, pic: EntityId, args: &Value) -> Result<(Option<Edit>, Val
     } else {
         cameras.first().copied()
     };
-    if !matches!(action, "list" | "rig") && picture::is_locked(picture) {
+    if !read_only(&args["action"]) && picture::is_locked(picture) {
         return Err("The picture is locked".into());
     }
     let tracked = |id, edit| setup::with_layer_track(arena, pic, id, edit);
@@ -638,11 +663,15 @@ fn plan(arena: &Arena, pic: EntityId, args: &Value) -> Result<(Option<Edit>, Val
             Err(message) => reply["shots_error"] = json!(message),
         }
         reply["camera_keys"] = json!(world::shots::key_frames(arena, camera));
+        lighting::summary(arena, camera_layer, time, &mut reply);
         reply["view"] = lens(&view);
         reply["name"] = json!(camera_layer.name());
         reply["editable"] = json!(writable);
         reply["members"] = Value::Array(inspect(arena, pic, camera, frame, time, writable));
         return Ok((None, reply));
+    }
+    if lighting::handles(action) {
+        return lighting::plan(arena, pic, camera_layer, args, reply);
     }
     if action == "rig" {
         let member = id(args, "member")?;
@@ -739,6 +768,11 @@ fn plan(arena: &Arena, pic: EntityId, args: &Value) -> Result<(Option<Edit>, Val
         return Ok((Some(tracked(member, named(args, member, edit))), reply));
     }
 
+    // Shadow switches belong to the whole member, including every
+    // exposure in a cel track. Check the original source and the root.
+    if action == "set_shadows" {
+        return lighting::set_shadows(arena, pic, camera, args, reply);
+    }
     let member = id(args, "member")?;
     if picture::picture_of(arena, member) != Some(pic) || !editable(arena, pic, member) {
         return Err("Member is missing, hidden, locked or outside the active picture".into());
@@ -757,7 +791,7 @@ fn plan(arena: &Arena, pic: EntityId, args: &Value) -> Result<(Option<Edit>, Val
     if world::owner(arena, member) != Some(camera) {
         return Err("Choose a member of this camera from list".into());
     }
-    // Never redirect a cel, an unrelated child, or an unsupported action.
+    // Other actions never redirect a cel or an unrelated child.
     // Retain the checks on the requested layer as well as the root.
     let root = world::member(arena, member);
     let live = world::is_live_plane(arena, root);
@@ -908,10 +942,25 @@ pub(super) fn run(
     picture: EntityId,
     args: &Value,
 ) -> Result<Value, String> {
-    let (edit, reply) = plan(cx.arena(), picture, args)?;
+    let (edit, mut reply) = plan(cx.arena(), picture, args)?;
     if let Some(edit) = edit {
+        let refresh = if lighting::handles(args["action"].as_str().unwrap_or_default()) {
+            Some((
+                id(&reply, "camera")?,
+                super::light::Sample::read(cx.arena(), picture, args)?,
+            ))
+        } else {
+            None
+        };
         cx.apply(ArenaEdit(edit))
             .map_err(|error| error.to_string())?;
+        // Removing a key can expose different interpolation. Describe the
+        // committed light from the camera without moving the playhead.
+        if let Some((camera, sample)) = refresh
+            && let Ok(entity) = cx.arena().get_by_id(camera)
+        {
+            lighting::describe(cx.arena(), picture, entity, sample, 0, &mut reply);
+        }
     }
     Ok(reply)
 }

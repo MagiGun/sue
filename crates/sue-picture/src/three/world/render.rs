@@ -20,6 +20,7 @@ mod coverage;
 mod mapping;
 mod model;
 mod plane;
+mod shadows;
 #[cfg(test)]
 mod tests;
 mod upscale;
@@ -67,9 +68,10 @@ pub fn render_live(
 }
 
 struct Shot<'a> {
-    // Allow a single full-size reference image in the isolated regression.
+    // Exercise both splitting and unbounded reference renders in tests.
     #[cfg(test)]
-    reference: bool,
+    limits: window::Limits,
+    projected: std::cell::RefCell<HashMap<EntityId, Option<Window>>>,
     arena: &'a Arena,
     picture: EntityId,
     world: EntityId,
@@ -78,6 +80,8 @@ struct Shot<'a> {
     drafts: bool,
     view: View3D,
     camera: Camera,
+    light: Option<super::lighting::Light>,
+    shadows: OnceCell<Option<shadows::Map>>,
     editing: Option<EntityId>,
     artwork: OnceCell<HashMap<EntityId, Arc<Artwork<'a>>>>,
     placements: std::cell::RefCell<super::parent::Resolver<'a>>,
@@ -120,7 +124,8 @@ impl<'a> Shot<'a> {
         };
         Some(Self {
             #[cfg(test)]
-            reference: false,
+            limits: window::LIMITS,
+            projected: Default::default(),
             arena,
             picture,
             world,
@@ -131,6 +136,8 @@ impl<'a> Shot<'a> {
             editing,
             artwork: OnceCell::new(),
             camera: Camera::new(&view, size, FRAME),
+            light: super::lighting::resolved(arena, world, frame),
+            shadows: OnceCell::new(),
             placements: std::cell::RefCell::new(super::parent::Resolver::new(arena, world, frame)),
         })
     }
@@ -142,6 +149,21 @@ impl<'a> Shot<'a> {
     fn plane(&self, id: EntityId) -> Option<plane::Projection> {
         let facing = super::faces_camera(self.arena, self.world, id);
         plane::Projection::new(&self.camera, self.size, &self.place(id)?, facing)
+    }
+
+    fn native(&self, id: EntityId) -> bool {
+        self.arena
+            .get_by_id(id)
+            .is_ok_and(|entity| super::live::native(self.arena, entity))
+            && super::direct_owner(self.arena, id) == Some(self.world)
+    }
+
+    fn art(&self, id: EntityId, frame: Option<&FrameView>) -> Option<&Arc<Artwork<'a>>> {
+        self.artwork
+            .get_or_init(|| {
+                Artwork::gather(self.arena, self.picture, self.world, frame, self.drafts)
+            })
+            .get(&id)
     }
 
     // The compositor already applies motion around the camera. A folder
@@ -192,7 +214,15 @@ impl<'a> Shot<'a> {
             .rev()
             .filter(|&id| Some(id) != self.editing)
             .filter_map(|id| {
-                let layer = Layer::new(arena, id, frame, &outside, self.drafts, dpi)?;
+                let mut layer = Layer::new(arena, id, frame, &outside, self.drafts, dpi)?;
+                layer.live = live
+                    .filter(|ink| ink.layer() == id && !self.native(id))
+                    .and_then(|ink| {
+                        Some(plane::Live {
+                            ink,
+                            bounds: ink.bounds()?,
+                        })
+                    });
                 Some((id, layer, three::is_3d(arena, id)))
             })
             .collect();
@@ -206,40 +236,42 @@ impl<'a> Shot<'a> {
             model::shrink(self.size, self.view.shrink, models)
         };
         let full = Window::full(self.size.map(|n| n.div_ceil(step)));
-        let tiled = exact && (probe.is_some() || area != full);
-        if exact && probe.is_none() && models > 0 {
-            let limit = (model::RETAINED / models).min(model::WORKING);
-            #[cfg(test)]
-            let limit = if self.reference { usize::MAX } else { limit };
-            if area.pixels() > limit {
-                return Some(false);
-            }
+        #[cfg(test)]
+        let limits = self.limits;
+        #[cfg(not(test))]
+        let limits = window::LIMITS;
+        let planned = exact
+            && models > 0
+            && (probe.is_some() || area != full || limits.exceeded(full, models));
+        let mut plan = window::Plan::new(limits);
+        if planned && !plan.fit(self, frame, &layers, area, probe, cull)? {
+            return Some(false);
         }
-        let mut windows = Vec::new();
-        if tiled {
-            let mut remaining = model::RETAINED;
-            for (_, layer, _) in layers.iter().filter(|(_, _, is_model)| *is_model) {
-                let keep = area.source(layer, self.size, probe);
-                if let Some(keep) = keep {
-                    if keep.padded(self.size).pixels() > model::WORKING || keep.pixels() > remaining
-                    {
-                        return Some(false);
-                    }
-                    remaining -= keep.pixels();
-                }
-                windows.push(keep);
-            }
-        }
-        let mut windows = windows.into_iter();
-        for (id, mut layer, model) in layers {
+        // Fit the map once to the entire shot. A model outside this
+        // window, including one behind the camera, can still cast into it.
+        // Keep the same source indices in every window. Picking needs no RGB.
+        let shadows = if let Some(light) = self.light.filter(|l| {
+            layers.len() > 1 && probe.is_none() && l.strength() > 0. && l.tint != [1.; 3]
+        }) {
+            self.shadows
+                .get_or_init(|| shadows::Map::build(self, frame, &layers, light))
+                .as_ref()
+        } else {
+            None
+        };
+        let mut windows = plan.windows.into_iter();
+        for (index, (id, layer, model)) in layers.into_iter().enumerate() {
+            let receiver = shadows
+                .filter(|_| super::lighting::receives(arena, id))
+                .map(|_| index as u32);
             let source = if model {
-                let keep = if tiled {
-                    let Some(window) = windows.next()? else {
+                let (keep, projected) = if planned {
+                    let Some(request) = windows.next()? else {
                         continue;
                     };
-                    window
+                    (request.keep, request.projected)
                 } else {
-                    full
+                    (full, false)
                 };
                 let target = if let Some(at) = probe {
                     let (p, opacity) = layer.locate(at.map(|n| n * self.view.shrink as f32));
@@ -250,35 +282,38 @@ impl<'a> Shot<'a> {
                 } else {
                     None
                 };
+                let entity = arena.get_by_id(id).ok()?;
+                let view = model::view(entity, frame, &self.view, step);
+                let view = self
+                    .light
+                    .map_or(view, |light| light.illuminate(view, self.view.yaw));
+                let placed = if let Some(placed) = plan.prepared.take() {
+                    placed
+                } else {
+                    let Some(placed) = model::placed(arena, entity, frame, &self.place(id)?) else {
+                        continue;
+                    };
+                    placed
+                };
                 let Some(model) = model::Model::draw(
-                    arena,
-                    arena.get_by_id(id).ok()?,
-                    frame,
-                    &self.place(id)?,
-                    &self.view,
+                    placed,
+                    view,
                     self.size,
-                    step,
                     keep,
                     target,
-                    cull,
+                    cull && !projected,
+                    shadows.zip(receiver),
                 ) else {
                     continue;
                 };
                 Source::Model(model)
-            } else if arena
-                .get_by_id(id)
-                .is_ok_and(|entity| super::live::native(arena, entity))
-                && super::direct_owner(arena, id) == Some(self.world)
-            {
+            } else if self.native(id) {
                 let Some(projection) = self.plane(id) else {
                     continue;
                 };
                 // All destination windows and the pick path read the same
                 // unprojected picture coordinates. Gather just once per shot.
-                let artwork = self.artwork.get_or_init(|| {
-                    Artwork::gather(arena, self.picture, self.world, frame, self.drafts)
-                });
-                let art = artwork.get(&id)?;
+                let art = self.art(id, frame)?;
                 if let Some(tile) = art.raster() {
                     Source::Plane(tile, projection)
                 } else {
@@ -293,15 +328,14 @@ impl<'a> Shot<'a> {
                 let Some(projection) = self.plane(id) else {
                     continue;
                 };
-                layer.live = live.filter(|ink| ink.layer() == id).and_then(|ink| {
-                    Some(plane::Live {
-                        ink,
-                        bounds: ink.bounds()?,
-                    })
-                });
                 Source::Plane(tile, projection)
             };
-            visit(Pass { id, layer, source });
+            visit(Pass {
+                id,
+                layer,
+                source,
+                receiver,
+            });
         }
         Some(true)
     }
@@ -365,15 +399,24 @@ fn paint_window<'a>(
     // A partial preview pixel at the right or bottom edge still samples
     // the picture. Its nominal center can fall outside the drawing.
     let last = size.map(|n| (n as f32 - 0.5) / view.shrink as f32);
+    let shadows = shot.shadows.get().and_then(Option::as_ref);
+    let camera = &shot.camera;
     let rows = &mut output[area.y * stride..area.bottom * stride];
     in_bands(rows, stride, |first, band| {
         let mut hits = Vec::with_capacity(passes.len());
         let mut sampler = ArtworkSampler::default();
         for (row, line) in band.chunks_exact_mut(stride).enumerate() {
-            let y = ((area.y + first + row) as f32 + 0.5).min(last[1]);
-            let row = &mut line.as_chunks_mut::<4>().0[area.x..area.right];
+            let y = area.y + first + row;
+            let span = if cull && guide.is_none() && view.shrink == 1 && !view.fast {
+                grid.span(area, y)
+            } else {
+                area.x..area.right
+            };
+            let y = (y as f32 + 0.5).min(last[1]);
+            let start = span.start;
+            let row = &mut line.as_chunks_mut::<4>().0[span];
             for (col, pixel) in row.iter_mut().enumerate() {
-                let x = area.x + col;
+                let x = start + col;
                 let mut point = [(x as f32 + 0.5).min(last[0]), y];
                 if let Some(plane) = &guide {
                     let Some(at) = plane.screen(point.map(|n| n * view.shrink as f32)) else {
@@ -394,7 +437,14 @@ fn paint_window<'a>(
                 let mut opaque = f32::INFINITY;
                 for &index in candidates {
                     let pass = &passes[index];
-                    if let Some(hit) = pass.before(point, view, opaque, &mut sampler) {
+                    if let Some(mut hit) = pass.before(point, view, opaque, &mut sampler) {
+                        if let Some((map, source)) = shadows.zip(pass.receiver)
+                            && !matches!(&pass.source, Source::Model(_))
+                        {
+                            // The same ray and center depth used for plane sorting.
+                            // A clear texel never becomes a shadow catcher.
+                            map.shade_plane(camera, source, point, &mut hit);
+                        }
                         let sample = Sample {
                             hit,
                             blend: pass.layer.blend,
@@ -617,6 +667,7 @@ struct Pass<'a> {
     id: EntityId,
     layer: Layer<'a>,
     source: Source<'a>,
+    receiver: Option<u32>,
 }
 
 impl Pass<'_> {

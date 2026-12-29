@@ -25,6 +25,8 @@ pub(in crate::anim) fn channels(arena: &Arena, layer: EntityId) -> Vec<String> {
             names.extend(camera3d::CHANNELS.map(str::to_owned));
             if crate::three::model_of(arena, layer).is_some() {
                 names.extend(super::light::CHANNELS.map(str::to_owned));
+            } else if crate::three::world::is_world(arena, layer) {
+                names.extend(crate::three::world::lighting::CHANNELS.map(str::to_owned));
             }
             names.extend(super::figure::channels(arena, layer));
         }

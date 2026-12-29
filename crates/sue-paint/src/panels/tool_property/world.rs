@@ -3,6 +3,7 @@
 
 mod attachment;
 mod browser;
+pub(crate) mod lighting;
 pub(crate) mod shots;
 
 use egui::{Response, Ui, vec2};
@@ -38,6 +39,7 @@ pub(crate) enum Action {
     Bind(EntityId, world::Parent, bool),
     Release(EntityId),
     Shot(shots::Request),
+    Lighting(lighting::Request),
     Detach(EntityId),
     Place(EntityId, Placement),
     Facing(bool),
@@ -156,6 +158,7 @@ pub(crate) struct WorldTools {
     menu: Option<egui::Id>,
     attachment: Option<attachment::Pick>,
     pub(crate) shots: shots::Library,
+    lighting: lighting::Editor,
     browser: browser::Browser,
 }
 
@@ -173,6 +176,13 @@ impl SuePaint {
         let time = self.timeline_time_3d(arena);
         let key = self.camera_time_3d(arena, world);
         let frame = self.world_frame();
+        let light = self
+            .extras
+            .world
+            .lighting
+            .open
+            .then(|| lighting::State::of(self, arena, world))
+            .flatten();
         let tools = &mut self.extras.world;
         let facing = world::facing(arena, world);
         let locked = |id| {
@@ -211,6 +221,9 @@ impl SuePaint {
                     tools.plane_mode(ui, theme, facing);
                     tools.shot_controls(ui, theme, arena, world, time.map(|_| frame));
                 });
+                if let Some(request) = tools.lighting.show(ui, theme, light) {
+                    tools.pending = Some(Action::Lighting(request));
+                }
             });
             let mut members = world::members(arena, picture, world);
             members.reverse();
@@ -223,6 +236,12 @@ impl SuePaint {
             ui::section(ui, theme, &tr!("world-panel-layers"), |ui| {
                 tools.browse(ui, theme, arena, world, &members);
                 let id = tools.pick_member(ui, theme, arena, &members);
+                if tools.lighting.open
+                    && let Some(state) = light
+                    && let Some(request) = state.member_controls(ui, theme, arena, id)
+                {
+                    tools.pending = Some(Action::Lighting(request));
+                }
                 let Ok(entity) = arena.get_by_id(id) else {
                     return;
                 };

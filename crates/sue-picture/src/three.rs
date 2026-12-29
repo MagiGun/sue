@@ -1238,6 +1238,16 @@ pub fn lines(buffers: &Buffers, width: f32, crease: f32) -> Vec<f32> {
 /// clear.
 #[must_use]
 pub fn draw(buffers: &Buffers, view: &View3D) -> Option<RasterTile2D> {
+    draw_with(buffers, view, |_, _, _| {})
+}
+
+// World Space can shade the visible model surface before fog, ink and
+// partial coverage, without making another image or modifying the depths.
+fn draw_with(
+    buffers: &Buffers,
+    view: &View3D,
+    shade_surface: impl Fn([usize; 2], f32, &mut [f32; 3]) + Sync,
+) -> Option<RasterTile2D> {
     let [w, h] = buffers.size;
     let line = (view.style > 0).then(|| lines(buffers, view.line_width, view.crease));
     let color = view.line_color.map(|c| f32::from(c) / 255.0);
@@ -1285,10 +1295,9 @@ pub fn draw(buffers: &Buffers, view: &View3D) -> Option<RasterTile2D> {
                         // The surface's own color under the light (plain
                         // clay is white, so it shows the light alone).
                         let own = buffers.color.get(at).copied().unwrap_or([1.0; 3]);
-                        let shade = own.map(|c| {
-                            let c = c * lit;
-                            c + (1.0 - c) * fog
-                        });
+                        let mut lit_color = own.map(|c| c * lit);
+                        shade_surface([x, y], buffers.depth[at], &mut lit_color);
+                        let shade = lit_color.map(|c| c + (1.0 - c) * fog);
                         // A soft edge: the pixel shows as much as the
                         // model covers.
                         let cover = buffers.cover.get(at).copied().unwrap_or(1.0);

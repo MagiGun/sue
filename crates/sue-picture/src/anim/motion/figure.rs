@@ -152,6 +152,7 @@ pub(super) fn accepts(arena: &Arena, layer: EntityId, keys: &[CopiedKey]) -> boo
 /// Handle offsets are relative and follow their key without modification.
 pub(super) fn unwrap_angles(name: &str, curve: &mut Curve) {
     if name != crate::three::LIGHT
+        && name != crate::three::world::lighting::CHANNELS[0]
         && (!name.starts_with(PREFIX) || (!name.contains(".joint.") && !name.contains(".turn.")))
     {
         return;
@@ -176,7 +177,7 @@ pub(super) fn unwrap_angles(name: &str, curve: &mut Curve) {
     *curve = out;
 }
 
-pub(super) fn angle(value: f32) -> f32 {
+pub(crate) fn angle(value: f32) -> f32 {
     if value.abs() <= 180.0 {
         value
     } else {

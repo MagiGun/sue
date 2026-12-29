@@ -448,6 +448,9 @@ impl SuePaint {
                 }
                 view.world_guide = world_guide;
                 view.world_place = world_place;
+                if let Some(light) = self.world_light_preview(arena) {
+                    view.world_lights.push(light);
+                }
             }
             // The live 3D preview already uses the camera at the playhead.
             // Do not draw over the drag with the last committed key.

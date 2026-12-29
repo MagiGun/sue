@@ -14,6 +14,7 @@ pub mod cels;
 mod exposure;
 mod geometry;
 pub mod import;
+pub mod lighting;
 mod live;
 pub use live::is_live_plane;
 pub(crate) use live::live_layers;
