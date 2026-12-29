@@ -1715,6 +1715,19 @@ impl Toolbox {
             .unwrap_or(picked)
     }
 
+    /// The same sub tool as [`Self::of`], to change its settings.
+    pub fn of_mut(&mut self, tool: Tool) -> &mut SubTool {
+        let at = self.slot_of(tool);
+        let slot = &mut self.slots[at];
+        let picked = slot.picked.min(slot.subs.len() - 1);
+        let own = slot.subs.iter().position(|sub| sub.tool == tool);
+        let index = match own {
+            Some(own) if slot.subs[picked].tool != tool => own,
+            _ => picked,
+        };
+        &mut slot.subs[index]
+    }
+
     /// Picks the sub tool before (or, `forward`, after) the current one,
     /// going round (CSP's comma and period).
     pub fn step_sub(&mut self, forward: bool) {

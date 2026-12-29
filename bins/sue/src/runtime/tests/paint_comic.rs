@@ -629,6 +629,37 @@ fn words_picked_on_the_canvas_are_lettered_apart() {
         .filter_map(|info| arena.get_by_id(info.id).ok())
         .find_map(|entity| entity.property("text.underline")?.as_bool());
     assert_eq!(ruled, Some(true));
+    // The next text starts as that layer is, not bold as its last word.
+    let below = middle + vec2(0.0, 120.0);
+    step(
+        &mut runtime,
+        vec![egui::Event::PointerMoved(below), button(below, true)],
+    );
+    step(&mut runtime, vec![button(below, false)]);
+    step(&mut runtime, Vec::new());
+    step(&mut runtime, vec![egui::Event::Text("three".to_owned())]);
+    step(&mut runtime, Vec::new());
+    step(&mut runtime, vec![key(egui::Key::Escape, plain)]);
+    step(&mut runtime, Vec::new());
+    let arena = &runtime.engine.world.arena;
+    let third = sue_paint::doc::layers(arena, picture)
+        .iter()
+        .filter_map(|info| arena.get_by_id(info.id).ok())
+        .find(|entity| {
+            entity
+                .property("text.content")
+                .and_then(sue_core::Value::as_str)
+                == Some("three")
+        })
+        .map(|entity| {
+            ["text.bold", "text.underline"].map(|key| {
+                entity
+                    .property(key)
+                    .and_then(sue_core::Value::as_bool)
+                    .unwrap_or(false)
+            })
+        });
+    assert_eq!(third, Some([false, true]));
     let _ = std::fs::remove_dir_all(&root);
 }
 

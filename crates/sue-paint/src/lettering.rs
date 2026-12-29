@@ -885,9 +885,12 @@ impl SuePaint {
     /// Ends the typing: the words are kept as one undo step (none when
     /// nothing changed).
     pub(crate) fn finish_typing(&mut self, cx: &mut AppletContext<'_>) {
-        let Some(typing) = self.typing.take() else {
+        let Some(mut typing) = self.typing.take() else {
             return;
         };
+        // The tool letters as the layer again, not as the words picked last.
+        typing.selected = 0..0;
+        typing.show_look(self.toolbox.of_mut(crate::tools::Tool::Text));
         // Kept in the picture typed in, even when another tab is in front.
         let Some(index) = self
             .docs
