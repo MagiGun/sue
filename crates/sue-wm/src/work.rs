@@ -83,7 +83,7 @@ fn civil_date(days: u64) -> (i64, u32, u32) {
 }
 
 /// A file name as people read it: `story.sue` gives `story`.
-fn title_of(path: &Path) -> String {
+pub(crate) fn title_of(path: &Path) -> String {
     path.file_stem().or_else(|| path.file_name()).map_or_else(
         || path.display().to_string(),
         |name| name.to_string_lossy().into_owned(),

@@ -101,6 +101,7 @@ macro_rules! shell_io {
             transport: &mut $runtime.transport,
             requests: &mut $runtime.engine.requests,
             work: &$runtime.work,
+            project: $runtime.project.as_deref(),
             transfers: &mut $runtime.transfers,
         }
     };

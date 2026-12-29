@@ -513,6 +513,7 @@ start-draw = Draw
 start-draw-hint = Open Sue Paint or return to your canvas
 start-recovery-hint = Open a copy of an earlier save
 start-return = Back to canvas
+start-return-name = { $project } ({ $canvas })
 start-active = Open in Sue Paint
 start-quick-canvas = New canvas
 start-canvas-size = { $width } by { $height } px

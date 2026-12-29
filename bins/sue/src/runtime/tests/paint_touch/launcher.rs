@@ -379,3 +379,66 @@ fn keyboard_can_enter_more_and_return_to_its_tab() {
     arrow(&mut d, egui::Key::ArrowDown);
     assert_eq!(focus(&d), Some(tab));
 }
+
+#[test]
+fn back_to_canvas_names_the_saved_file_like_projects_does() {
+    let row = |d: &TouchDriver| {
+        d.told
+            .iter()
+            .filter_map(|(label, _, _)| label.strip_prefix("Back to canvas, "))
+            .map(str::to_owned)
+            .collect::<Vec<_>>()
+    };
+    for (form, mode, size) in [
+        ("phone", "simple", vec2(398., 863.)),
+        ("tablet", "studio", vec2(768., 1024.)),
+    ] {
+        let mut d = TouchDriver::launcher(&format!("saved-name-{form}"), form, mode, size);
+        home(&mut d);
+        press(&mut d, 1, "Draw");
+        let paint = AppletId::new(sue_paint::ID).unwrap();
+        let first = d.runtime.applets.get(&paint).unwrap().focus().unwrap();
+        let save = |d: &mut TouchDriver, name: Option<&str>| {
+            let paint = ShellRequest::Open(AppletId::new(sue_paint::ID).unwrap());
+            d.runtime.request(paint, &mut NoTextures, d.now);
+            d.settle(4);
+            let ask = ShellRequest::Command("file.save_as".to_owned());
+            d.runtime.request(ask, &mut NoTextures, d.now);
+            d.settle(4);
+            if let Some(name) = name {
+                let path = d.root.join(name);
+                assert!(d.runtime.answer_pick(&path, &mut NoTextures, d.now));
+                assert_eq!(d.runtime.project(), Some(path.as_path()));
+            } else {
+                let pick = d.runtime.pending_pick.take().unwrap();
+                d.runtime.answered(pick, Picking::Cancelled);
+            }
+            home(d);
+        };
+
+        // Unsaved, and after a cancelled save, it keeps the canvas's name.
+        home(&mut d);
+        let unsaved = row(&d);
+        assert_eq!(unsaved.len(), 1, "{unsaved:?}");
+        let canvas = unsaved[0].clone();
+        save(&mut d, None);
+        assert_eq!(row(&d), unsaved);
+
+        // Saved, both pages name the file; its folder stays out of it.
+        save(&mut d, Some("Southbound 07.sue"));
+        let saved = format!("Southbound 07 ({canvas})");
+        assert_eq!(row(&d), [saved.as_str()]);
+        press(&mut d, 2, "Projects");
+        assert_eq!(row(&d), [saved.as_str()]);
+        save(&mut d, Some("Northbound.sue"));
+        assert_eq!(row(&d), [format!("Northbound ({canvas})")]);
+
+        // A file named like its canvas is named once.
+        save(&mut d, Some(&format!("{canvas}.sue")));
+        assert_eq!(row(&d), [canvas.as_str()]);
+        press(&mut d, 3, "Draw");
+        let focus = d.runtime.applets.get(&paint).unwrap().focus();
+        assert_eq!(focus, Some(first), "the same canvas comes back");
+        let _ = std::fs::remove_dir_all(&d.root);
+    }
+}

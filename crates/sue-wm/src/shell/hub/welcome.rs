@@ -10,8 +10,22 @@ use egui::{Color32, Sense, StrokeKind, WidgetInfo};
 
 struct Studio {
     applet: AppletId,
+    /// The open canvas as Sue START names it ([`named`]).
     current: Option<String>,
     templates: Vec<FileTemplate>,
+}
+
+/// The open canvas by the file it is saved in, as Projects lists it, then
+/// by its own name where that says something else.
+fn named(project: Option<&std::path::Path>, canvas: &str) -> String {
+    let Some(project) = project.map(crate::work::title_of) else {
+        return canvas.to_owned();
+    };
+    if canvas.is_empty() || crate::work::title_of(canvas.as_ref()) == project {
+        project
+    } else {
+        tr!("start-return-name", project = project, canvas = canvas)
+    }
 }
 
 impl Studio {
@@ -21,7 +35,7 @@ impl Studio {
         let current = paint
             .focus()
             .and_then(|id| io.world.arena.get_by_id(id).ok())
-            .map(|entity| entity.name().to_owned());
+            .map(|entity| named(io.project, entity.name()));
         let _lang = sue_lang::scope(&crate::applet_language(&io.world.rice, &applet));
         let templates = paint
             .templates()
@@ -818,5 +832,23 @@ pub(super) fn project_row(
         menu,
         remove,
         action,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::named;
+    use std::path::Path;
+
+    #[test]
+    fn the_open_canvas_goes_by_its_file_then_its_own_name() {
+        let file = |name: &str| Some(Path::new("private").join(name));
+        let named =
+            |project: Option<std::path::PathBuf>, canvas: &str| named(project.as_deref(), canvas);
+        assert_eq!(named(None, "Illustration"), "Illustration");
+        assert_eq!(named(file("Night 2.sue"), "Page 3"), "Night 2 (Page 3)");
+        assert_eq!(named(file("Night 2.sue"), "Night 2"), "Night 2");
+        assert_eq!(named(file("Night 2.sue"), "Night 2.clip"), "Night 2");
+        assert_eq!(named(file("Night 2.sue"), ""), "Night 2");
     }
 }

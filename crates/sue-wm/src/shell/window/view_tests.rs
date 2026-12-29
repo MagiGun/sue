@@ -130,6 +130,7 @@ impl Rig {
             transport: &mut self.transport,
             requests: &mut self.requests,
             work: &self.work,
+            project: None,
             transfers: &mut self.transfers,
         };
         work(&mut self.shell, &mut io)

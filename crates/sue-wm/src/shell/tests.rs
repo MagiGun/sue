@@ -83,6 +83,7 @@ fn a_page_and_its_menus_wear_sues_theme() {
             transport: &mut transport,
             requests: &mut requests,
             work: &work,
+            project: None,
             transfers: &mut transfers,
         };
         ctx.run_ui(egui::RawInput::default(), |ui| {
@@ -171,6 +172,7 @@ impl Rig {
             transport: &mut self.transport,
             requests: &mut self.requests,
             work: &self.work,
+            project: None,
             transfers: &mut self.transfers,
         };
         work(&mut io)

@@ -713,6 +713,9 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Back to canvas on Sue START names the saved file, as Projects does,
+  with the canvas beside it when its name differs.
+
 - Respect locked brush settings in touch Studio, return from Eraser
   to the selected preset and apply the final keystroke to Projects
   search before opening a match.

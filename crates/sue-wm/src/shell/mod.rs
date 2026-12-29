@@ -104,6 +104,8 @@ pub struct ShellIo<'a> {
     pub requests: &'a mut Vec<ShellRequest>,
     /// The files of late and the work Sue kept, for Sue START.
     pub work: &'a WorkList,
+    /// The open project's file, once it was saved or opened.
+    pub project: Option<&'a std::path::Path>,
     /// The files brought in, written out and copied in this run.
     pub transfers: &'a mut crate::Transfers,
 }
