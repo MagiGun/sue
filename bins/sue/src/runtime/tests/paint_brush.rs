@@ -666,14 +666,12 @@ impl Paint {
         paint
     }
 
-    /// How many steps the history holds.
-    fn steps(&self) -> usize {
-        self.runtime.engine.history.depth()
-    }
-
     /// One frame with `events`, 16 thousandths of a second on.
     fn step(&mut self, events: Vec<egui::Event>) {
-        let raw = next_frame_input(&self.ctx, events);
+        self.frame(next_frame_input(&self.ctx, events));
+    }
+
+    fn frame(&mut self, raw: egui::RawInput) {
         self.now += Duration::from_millis(16);
         let (runtime, now) = (&mut self.runtime, self.now);
         self.ctx
@@ -917,6 +915,12 @@ fn gesture(
     after: &[&str],
 ) -> Vec<([i64; 2], usize, Vec<u8>)> {
     let mut paint = Paint::new(tag);
+    // Opening takes more frames on a busy computer, and the clock seeds a
+    // stroke's grain. Every gesture starts at the same moment.
+    paint.frame(egui::RawInput {
+        time: Some(20.0),
+        ..next_frame_input(&paint.ctx, Vec::new())
+    });
     let from = paint.middle() - vec2(100.0, 40.0);
     if before {
         // Something to move: a short line of the pen.
@@ -930,16 +934,7 @@ fn gesture(
     for command in tool {
         paint.command(command);
     }
-    let steps = paint.steps();
     paint.drag(from, from + to, from + lift, modifiers);
-    if tool.contains(&"tool.pen") {
-        // A stroke lands beside the interface, later on a busy computer.
-        let given_up = Instant::now() + Duration::from_secs(20);
-        while paint.steps() == steps && Instant::now() < given_up {
-            std::thread::sleep(Duration::from_millis(2));
-            paint.settle(1);
-        }
-    }
     for command in after {
         paint.command(command);
     }
