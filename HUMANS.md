@@ -1035,6 +1035,14 @@ Once a canvas is open:
   line up (start, middle or end), also for words being typed. Click inside
   a balloon and the words sit in its middle. Click the words again to type
   into them where you clicked.
+- **One word larger, bolder or in another font:** while typing, drag over
+  some letters to pick them, or click twice for a word and three times for
+  its line (Shift and the arrows, or `Ctrl+A`, work too). The font, size,
+  style and drawing color you choose then are theirs alone; with nothing
+  picked they are the whole layer's, and the layer's size takes the picked
+  words along. `Ctrl+B`, `Ctrl+I` and `Ctrl+U` make them bold, italic and
+  underlined. A line makes room for its largest letters. Text of several
+  fonts and sizes in a Clip Studio Paint file looks as it did there.
 - **Tone Curve, Levels, Color Balance, Gradient Map** (Edit, Tonal
   Correction): shape the curve by dragging its points, with a live preview.
   With other layers picked too (Ctrl+click in the Layer palette, or Layer,

@@ -16,6 +16,7 @@ use sue_type::raster::Justify;
 
 pub mod native;
 mod spans;
+mod words;
 
 /// The class of a text layer.
 pub use crate::doc::TEXT;
@@ -460,7 +461,7 @@ impl SuePaint {
         if let Some(typing) = self.typing.as_mut()
             && typing.holds(p)
         {
-            typing.place = Some(typing.index_at(p));
+            typing.pick(p, false);
             return;
         }
         self.finish_typing(cx);
@@ -613,12 +614,19 @@ pub(crate) struct Typing {
     drawn: Option<(egui::TextureHandle, Lettering, [f32; 4])>,
     /// The caret's blink.
     blink: sue_type::caret::CaretBlink,
-    /// Where the caret goes next frame (a click on the words).
-    place: Option<usize>,
+    /// Where the caret goes next frame, and the other end of what it picks
+    /// (a click on the words, or a drag over them).
+    place: Option<(usize, usize)>,
+    /// The other end of what is picked: where a drag or Shift and a click
+    /// pick from.
+    anchor: usize,
     /// The Text tool's settings and the ink the words last took.
     settings: Look,
-    /// The characters selected in the words, for a reading.
+    /// The characters selected in the words, for a reading and a look of
+    /// their own.
     pub selected: std::ops::Range<usize>,
+    /// The ones whose look the Text tool's settings show.
+    shown: std::ops::Range<usize>,
     /// The reading typed in Tool Property, and whether its field has the
     /// keys (the words give them up while it does).
     pub reading: String,
@@ -752,11 +760,14 @@ impl Typing {
     }
 
     /// Whether `p` (picture pixels) is on the words.
-    fn holds(&self, p: Pos2) -> bool {
+    pub(crate) fn holds(&self, p: Pos2) -> bool {
         self.area()
             .is_some_and(|[x0, y0, x1, y1]| (x0..=x1).contains(&p.x) && (y0..=y1).contains(&p.y))
     }
 }
+
+/// The color laid over the letters picked, see-through.
+const PICKED: egui::Color32 = egui::Color32::from_rgba_unmultiplied_const(64, 128, 255, 90);
 
 /// The hidden text box that takes the typed keys.
 fn typing_id() -> egui::Id {
@@ -813,14 +824,17 @@ impl SuePaint {
             drawn: None,
             blink: sue_type::caret::CaretBlink::default(),
             place: None,
+            anchor: 0,
             selected: 0..0,
+            shown: 0..0,
             reading: String::new(),
             reading_focus: false,
         };
-        typing.place = Some(match place {
+        let caret = match place {
             Some(p) => typing.index_at(p),
             None => typing.lettering.content.chars().count(),
-        });
+        };
+        (typing.place, typing.anchor) = (Some((caret, caret)), caret);
         self.typing = Some(typing);
     }
 
@@ -905,13 +919,19 @@ impl SuePaint {
         let Some(typing) = self.typing.as_ref() else {
             return;
         };
+        // A field of Tool Property being typed in (a size, a reading, the
+        // search of the font list) has the keys until it is done.
+        let id = typing_id();
+        let elsewhere = typing.reading_focus
+            || (ui.ctx().text_edit_focused() && !ui.memory(|memory| memory.has_focus(id)));
         let done = self.toolbox.tool() != crate::tools::Tool::Text
             || self.picture() != Some(typing.picture)
             || self.dialog.is_some()
-            || ui.input_mut(|input| {
-                input.consume_key(egui::Modifiers::NONE, egui::Key::Escape)
-                    || input.consume_key(egui::Modifiers::COMMAND, egui::Key::Enter)
-            });
+            || (!elsewhere
+                && ui.input_mut(|input| {
+                    input.consume_key(egui::Modifiers::NONE, egui::Key::Escape)
+                        || input.consume_key(egui::Modifiers::COMMAND, egui::Key::Enter)
+                }));
         if done {
             self.finish_typing(cx);
             return;
@@ -920,25 +940,31 @@ impl SuePaint {
             return;
         };
         let motion = sue_type::caret::CaretMotion::new(&ui.visuals().text_cursor);
+        if !elsewhere {
+            for (key, bit) in words::STYLE_KEYS {
+                if ui.input_mut(|input| input.consume_key(egui::Modifiers::COMMAND, key)) {
+                    self.toolbox.current_mut().text_style ^= bit;
+                }
+            }
+        }
         let look = self.text_look();
         let Some(typing) = self.typing.as_mut() else {
             return;
         };
         // A setting changed in Tool Property or a new color changes the
-        // words being typed.
+        // words being typed, those picked or all of them.
         if look != typing.settings {
-            look.put(&mut typing.lettering);
-            typing.settings = look;
+            typing.restyle(look);
         }
         let screen = |[x, y]: [f32; 2]| view.to_screen(viewport, size, pos2(x, y));
         let ctx = ui.ctx().clone();
-        let id = typing_id();
-        if let Some(index) = typing.place.take() {
+        if let Some((caret, anchor)) = typing.place.take() {
             let mut state = egui::text_edit::TextEditState::load(&ctx, id).unwrap_or_default();
             state
                 .cursor
-                .set_char_range(Some(egui::text::CCursorRange::one(
-                    egui::text::CCursor::new(index),
+                .set_char_range(Some(egui::text::CCursorRange::two(
+                    egui::text::CCursor::new(anchor),
+                    egui::text::CCursor::new(caret),
                 )));
             state.store(&ctx, id);
         }
@@ -947,11 +973,26 @@ impl SuePaint {
         let range = egui::text_edit::TextEditState::load(&ctx, id)
             .and_then(|state| state.cursor.char_range());
         let caret = range.map_or(last, |range| usize::from(range.primary.index).min(last));
-        if !typing.reading_focus {
-            typing.selected = range.map_or(caret..caret, |range| {
-                let [a, b] = [range.primary.index, range.secondary.index].map(usize::from);
-                a.min(b).min(last)..a.max(b).min(last)
-            });
+        if !elsewhere {
+            let anchor = range.map_or(caret, |range| usize::from(range.secondary.index).min(last));
+            typing.selected = caret.min(anchor)..caret.max(anchor);
+            typing.anchor = anchor;
+            typing.show_look(self.toolbox.current_mut());
+        }
+        // Two clicks pick a word, three its line.
+        let clicks = ctx.input(|input| {
+            let pointer = &input.pointer;
+            let twice = pointer.button_double_clicked(egui::PointerButton::Primary);
+            let thrice = pointer.button_triple_clicked(egui::PointerButton::Primary);
+            (twice || thrice).then_some((pointer.interact_pos()?, thrice))
+        });
+        if let Some((pos, line)) = clicks
+            && viewport.contains(pos)
+        {
+            let p = view.to_picture(viewport, size, pos);
+            if typing.holds(p) {
+                typing.pick_around(typing.index_at(p), line);
+            }
         }
         let before = typing.lettering.content.clone();
         let (top, bottom) = slots
@@ -990,8 +1031,8 @@ impl SuePaint {
                         .desired_width(1.0),
                 );
                 // The keys stay with the words until the typing ends (or
-                // while a reading is typed in Tool Property).
-                if !typing.reading_focus {
+                // while a field of Tool Property is typed in).
+                if !elsewhere {
                     response.request_focus();
                 }
                 response.changed()
@@ -1042,6 +1083,19 @@ impl SuePaint {
                 });
             }
             mesh.indices.extend([0, 1, 2, 0, 2, 3]);
+            painter.add(egui::Shape::mesh(mesh));
+        }
+        // The letters picked, in the color of the frame around the words.
+        let mut mesh = egui::Mesh::default();
+        for corners in typing.picked(&slots) {
+            let first = mesh.vertices.len() as u32;
+            for corner in corners {
+                mesh.colored_vertex(screen(corner), PICKED);
+            }
+            mesh.add_triangle(first, first + 1, first + 2);
+            mesh.add_triangle(first, first + 2, first + 3);
+        }
+        if !mesh.is_empty() {
             painter.add(egui::Shape::mesh(mesh));
         }
         // Clip Studio Paint's frame around the words being typed.

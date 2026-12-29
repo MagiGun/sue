@@ -275,11 +275,12 @@ struct LaidLine {
 
 /// Track only between visible positions. A variation selector has a
 /// caret index, but takes no room on either a line or a curve.
+/// `tracking` is what a letter of the layer's own size gets.
 fn spaced(line: &[Letter], tracking: f32) -> impl Iterator<Item = (Letter, f32)> {
     let last = line.iter().rposition(|ch| !ch.invisible).unwrap_or(0);
     line.iter().enumerate().map(move |(i, &ch)| {
         let extra = if !ch.invisible && i < last {
-            tracking
+            tracking * ch.scale
         } else {
             0.0
         };
@@ -308,7 +309,7 @@ fn along(path: &[[f32; 2]], lengths: &[f32], s: f32) -> ([f32; 2], [f32; 2]) {
 /// lines further down), each glyph turned with it.
 fn lay_out_on_path(
     spec: &TextSpec<'_>,
-    metrics: &Metrics<'_>,
+    faces: &faces::Faces<'_>,
     lines: &[Vec<Letter>],
 ) -> Vec<LaidLine> {
     let path = spec.path;
@@ -317,7 +318,6 @@ fn lay_out_on_path(
     } else {
         1.0
     };
-    let line_height = metrics.line_height * leading;
     let tracking = spec.tracking * spec.size;
     // Which way is down from the curve at each of its points.
     let normals: Vec<[f32; 2]> = (0..path.len())
@@ -331,13 +331,17 @@ fn lay_out_on_path(
             [-dy / length, dx / length]
         })
         .collect();
+    let mut below = 0.0;
+    let mut above: Option<faces::Heights> = None;
     lines
         .iter()
-        .enumerate()
-        .map(|(number, line)| {
+        .map(|line| {
             // Each line follows its own curve, the first one moved down,
             // so lines inside a bend do not crowd.
-            let below = number as f32 * line_height;
+            let heights = faces.heights(line);
+            if let Some(above) = above.replace(heights) {
+                below += above.line * leading - above.up + heights.up;
+            }
             let curve: Vec<[f32; 2]> = path
                 .iter()
                 .zip(&normals)
@@ -360,12 +364,12 @@ fn lay_out_on_path(
                 let normal = [-tangent[1], tangent[0]];
                 [
                     [
-                        base[0] - normal[0] * metrics.ascender,
-                        base[1] - normal[1] * metrics.ascender,
+                        base[0] - normal[0] * heights.up,
+                        base[1] - normal[1] * heights.up,
                     ],
                     [
-                        base[0] - normal[0] * metrics.descender,
-                        base[1] - normal[1] * metrics.descender,
+                        base[0] - normal[0] * heights.down,
+                        base[1] - normal[1] * heights.down,
                     ],
                 ]
             };
@@ -404,9 +408,9 @@ struct Metrics<'a> {
 }
 
 /// Lays `spec` out as [`draw_text`] draws it.
-fn lay_out(spec: &TextSpec<'_>, metrics: &Metrics<'_>, lines: &[Vec<Letter>]) -> Vec<LaidLine> {
+fn lay_out(spec: &TextSpec<'_>, faces: &faces::Faces<'_>, lines: &[Vec<Letter>]) -> Vec<LaidLine> {
     if spec.path.len() >= 2 && !spec.vertical {
-        return lay_out_on_path(spec, metrics, lines);
+        return lay_out_on_path(spec, faces, lines);
     }
     let leading = if spec.leading > 0.0 {
         spec.leading
@@ -416,21 +420,34 @@ fn lay_out(spec: &TextSpec<'_>, metrics: &Metrics<'_>, lines: &[Vec<Letter>]) ->
     let tracking = spec.tracking * spec.size;
     let mut out = Vec::with_capacity(lines.len());
     if spec.vertical {
-        // Columns right to left, each character in an em square.
-        let column = spec.size * 1.2 * leading;
-        let step = spec.size * 1.05 + tracking;
-        let tall = |line: &[Letter]| line.iter().filter(|ch| !ch.invisible).count() as f32 * step;
+        // Columns right to left, each character in an em square, a column
+        // as wide as its largest letter needs.
+        let em = |ch: &Letter| spec.size * ch.scale;
+        let step = |ch: &Letter| em(ch) * 1.05 + tracking * ch.scale;
+        let tall = |line: &[Letter]| {
+            let steps = line.iter().filter(|ch| !ch.invisible).map(step);
+            steps.sum::<f32>()
+        };
         let longest = lines.iter().map(|line| tall(line)).fold(0.0, f32::max);
+        let columns: Vec<f32> = lines
+            .iter()
+            .map(|line| {
+                let largest = line.iter().filter(|ch| !ch.invisible).map(em);
+                largest.reduce(f32::max).unwrap_or(spec.size) * 1.2 * leading
+            })
+            .collect();
         let (right, top) = if spec.center {
             (
-                spec.at[0] + column * lines.len() as f32 / 2.0,
+                spec.at[0] + columns.iter().sum::<f32>() / 2.0,
                 spec.at[1] - longest / 2.0,
             )
         } else {
             (spec.at[0], spec.at[1])
         };
-        for (index, line) in lines.iter().enumerate() {
-            let middle = right - (index as f32 + 0.5) * column;
+        let mut edge = right;
+        for (line, column) in lines.iter().zip(columns) {
+            let middle = edge - column / 2.0;
+            edge -= column;
             let start = top
                 + match spec.justify {
                     Justify::Start => 0.0,
@@ -441,40 +458,43 @@ fn lay_out(spec: &TextSpec<'_>, metrics: &Metrics<'_>, lines: &[Vec<Letter>]) ->
                 glyphs: Vec::new(),
                 slots: Vec::new(),
             };
-            let mut row = 0_usize;
+            let mut y = start;
             for &ch in line {
-                let y = start + row as f32 * step;
-                row += usize::from(!ch.invisible);
                 laid.slots
                     .push([[middle + column * 0.45, y], [middle - column * 0.45, y]]);
-                let baseline = y + (spec.size * 1.05 + metrics.ascender + metrics.descender) / 2.0;
+                let font = faces.get(ch.family);
+                let baseline =
+                    y + (em(&ch) * 1.05 + (font.ascender + font.descender) * ch.scale) / 2.0;
                 laid.glyphs
                     .push((ch, [middle - ch.advance / 2.0, baseline], [1.0, 0.0]));
+                if !ch.invisible {
+                    y += step(&ch);
+                }
             }
-            let y = start + row as f32 * step;
             laid.slots
                 .push([[middle + column * 0.45, y], [middle - column * 0.45, y]]);
             out.push(laid);
         }
     } else {
-        let line_height = metrics.line_height * leading;
+        let heights: Vec<_> = lines.iter().map(|line| faces.heights(line)).collect();
         let wide = |line: &[Letter]| spaced(line, tracking).map(|(_, step)| step).sum::<f32>();
         let widest = lines.iter().map(|line| wide(line)).fold(0.0, f32::max);
-        let total = line_height * lines.len() as f32;
+        let total = heights.iter().map(|line| line.line).sum::<f32>() * leading;
         let (left, top) = if spec.center {
             (spec.at[0] - widest / 2.0, spec.at[1] - total / 2.0)
         } else {
             (spec.at[0], spec.at[1])
         };
-        for (index, line) in lines.iter().enumerate() {
+        let mut y = top;
+        for (line, heights) in lines.iter().zip(heights) {
+            let line_height = heights.line * leading;
             let mut x = left
                 + match spec.justify {
                     Justify::Start => 0.0,
                     Justify::Middle => (widest - wide(line)) / 2.0,
                     Justify::End => widest - wide(line),
                 };
-            let y = top + index as f32 * line_height;
-            let baseline = y + metrics.ascender;
+            let baseline = y + heights.up;
             let mut laid = LaidLine {
                 glyphs: Vec::new(),
                 slots: Vec::new(),
@@ -485,6 +505,7 @@ fn lay_out(spec: &TextSpec<'_>, metrics: &Metrics<'_>, lines: &[Vec<Letter>]) ->
                 x += step;
             }
             laid.slots.push([[x, y], [x, y + line_height]]);
+            y += line_height;
             out.push(laid);
         }
     }
@@ -494,25 +515,30 @@ fn lay_out(spec: &TextSpec<'_>, metrics: &Metrics<'_>, lines: &[Vec<Letter>]) ->
 /// The underline (`under`) or the strike through of a laid line: a band
 /// along each glyph, a twentieth of an em thick, as quadrilaterals. In
 /// columns an underline runs down the right of the column and a strike
-/// down its middle.
-fn rule(spec: &TextSpec<'_>, line: &LaidLine, under: bool) -> Vec<[[f32; 2]; 4]> {
+/// down its middle. Only the letters that carry it get one, in their own
+/// color.
+fn rule(spec: &TextSpec<'_>, line: &LaidLine, under: bool) -> Vec<Band> {
     joined(glyph_rules(spec, line, under))
 }
+
+/// Four corners and the color to fill them with.
+type Band = ([[f32; 2]; 4], [u8; 3]);
 
 /// `bands` with each one that carries straight on from the one before
 /// (its start edge is the last one's end edge, the same way along) made
 /// one with it: a rule drawn in pieces shows faint seams where the
 /// pieces' soft edges meet.
-fn joined(bands: Vec<[[f32; 2]; 4]>) -> Vec<[[f32; 2]; 4]> {
+fn joined(bands: Vec<Band>) -> Vec<Band> {
     let same = |a: [f32; 2], b: [f32; 2]| (a[0] - b[0]).abs() < 0.01 && (a[1] - b[1]).abs() < 0.01;
     let along = |band: &[[f32; 2]; 4]| {
         let d = [band[1][0] - band[0][0], band[1][1] - band[0][1]];
         let length = d[0].hypot(d[1]);
         (length > 0.0).then(|| [d[0] / length, d[1] / length])
     };
-    let mut out: Vec<[[f32; 2]; 4]> = Vec::with_capacity(bands.len());
-    for band in bands {
-        if let Some(last) = out.last_mut()
+    let mut out: Vec<Band> = Vec::with_capacity(bands.len());
+    for (band, rgb) in bands {
+        if let Some((last, color)) = out.last_mut()
+            && *color == rgb
             && same(last[1], band[0])
             && same(last[2], band[3])
             && let (Some(a), Some(b)) = (along(last), along(&band))
@@ -523,67 +549,87 @@ fn joined(bands: Vec<[[f32; 2]; 4]>) -> Vec<[[f32; 2]; 4]> {
             last[2] = band[2];
             continue;
         }
-        out.push(band);
+        out.push((band, rgb));
     }
     out
 }
 
 /// The rule of [`rule`] as a band along each glyph.
-fn glyph_rules(spec: &TextSpec<'_>, line: &LaidLine, under: bool) -> Vec<[[f32; 2]; 4]> {
-    let thick = (spec.size / 20.0).max(1.0);
-    let half = thick / 2.0;
+fn glyph_rules(spec: &TextSpec<'_>, line: &LaidLine, under: bool) -> Vec<Band> {
+    let glyphs = &line.glyphs;
+    let ruled = |ch: &Letter| if under { ch.underline } else { ch.strike };
+    // An underline runs level under words of several sizes, at the depth
+    // the largest needs; a strike goes through the middle of each size.
+    let mut sizes = vec![0.0_f32; glyphs.len()];
+    let mut at = 0;
+    while at < glyphs.len() {
+        let first = glyphs[at].0.scale;
+        let together = glyphs[at..]
+            .iter()
+            .take_while(|(ch, ..)| ruled(ch) && (under || ch.scale == first))
+            .count();
+        let scale = glyphs[at..at + together].iter().map(|(ch, ..)| ch.scale);
+        let size = scale.fold(0.0, f32::max) * spec.size;
+        sizes[at..at + together].fill(size);
+        at += together.max(1);
+    }
+    let half = |size: f32| (size / 20.0).max(1.0) / 2.0;
     if spec.vertical {
         // Slots run [right, left] at each character's top.
         return line
             .slots
             .windows(2)
-            .map(|pair| {
+            .zip(glyphs.iter().zip(&sizes))
+            .filter(|(_, ((ch, ..), _))| ruled(ch))
+            .map(|(pair, ((ch, ..), size))| {
                 let [[right, top], [left, _]] = pair[0];
                 let bottom = pair[1][0][1];
+                let half = half(*size);
                 let x = if under { right } else { (right + left) / 2.0 };
                 // From the top edge (first and last corners) to the
                 // bottom one (second and third), as the bands across go.
-                [
+                let band = [
                     [x - half, top],
                     [x - half, bottom],
                     [x + half, bottom],
                     [x + half, top],
-                ]
+                ];
+                (band, ch.rgb)
             })
             .collect();
     }
-    // Below the baseline by a tenth of an em, or through the middle of
-    // the small letters (about a quarter em up).
-    let drop = if under {
-        spec.size * 0.1
-    } else {
-        -spec.size * 0.27
-    };
-    let glyphs = &line.glyphs;
     glyphs
         .iter()
         .enumerate()
+        .filter(|(_, (ch, ..))| ruled(ch))
         .map(|(index, &(ch, origin, turn))| {
+            let size = sizes[index];
+            let half = half(size);
+            // Below the baseline by a tenth of an em, or through the
+            // middle of the small letters (about a quarter em up).
+            let drop = if under { size * 0.1 } else { -size * 0.27 };
             let advance = ch.advance;
             // To the next glyph when it follows on, so tracking leaves no
             // gap in the line.
             let end = glyphs
                 .get(index + 1)
+                .filter(|(next, ..)| ruled(next))
                 .map(|next| next.1)
                 .filter(|next| {
                     let along = (next[0] - origin[0]) * turn[0] + (next[1] - origin[1]) * turn[1];
-                    along > 0.0 && along < advance * 2.0 + spec.size
+                    along > 0.0 && along < advance * 2.0 + size
                 })
                 .unwrap_or([origin[0] + turn[0] * advance, origin[1] + turn[1] * advance]);
             // Down from the baseline is the turn's normal.
             let normal = [-turn[1], turn[0]];
             let at = |p: [f32; 2], off: f32| [p[0] + normal[0] * off, p[1] + normal[1] * off];
-            [
+            let band = [
                 at(origin, drop - half),
                 at(end, drop - half),
                 at(end, drop + half),
                 at(origin, drop + half),
-            ]
+            ];
+            (band, ch.rgb)
         })
         .collect()
 }
@@ -660,9 +706,11 @@ pub fn draw_text(
     draw_runs(pixels, width, height, spec, &[])
 }
 
-/// Like [`draw_text`], with bold, italic and color per run. The runs
-/// are ordered, disjoint UTF-8 byte ranges of `spec.text`. The runs
-/// share one em and baseline. Each face supplies its own advances.
+/// Like [`draw_text`], with the style, color, font and size of each run
+/// its own. The runs are ordered, disjoint UTF-8 byte ranges of
+/// `spec.text`. A size is a multiple of `spec.size` ([`CharFormat`]'s
+/// `scale`; its `size`, in points, means nothing on a picture). They share
+/// one baseline, and a line makes room for its largest letters.
 pub fn draw_runs(
     pixels: &mut [u8],
     width: u32,
@@ -682,12 +730,10 @@ fn paint(
     runs: &[(Range<usize>, CharFormat)],
     missing: &mut usize,
 ) -> Option<[f32; 4]> {
-    let style = spec.style;
     let files = Files::load(spec, runs)?;
     let faces = files.parse(spec.size)?;
-    let metrics = faces.primary();
     let mut covered: Option<[f32; 4]> = None;
-    let laid = lay_out(spec, metrics, &faces.lines(spec, runs));
+    let laid = lay_out(spec, &faces, &faces.lines(spec, runs));
 
     let mut grow = |[a, b, c, d]: [f32; 4]| {
         covered = Some(covered.map_or([a, b, c, d], |[x0, y0, x1, y1]| {
@@ -697,7 +743,6 @@ fn paint(
     // A made bold is the glyph drawn again a little along the line and
     // a little up, so upright and level strokes both grow (stems and
     // bars alike), centred on where the glyph sits.
-    let heavier = spec.size * EMBOLDEN;
     for line in &laid {
         for &(letter, origin, turn) in &line.glyphs {
             *missing += usize::from(letter.missing);
@@ -705,6 +750,7 @@ fn paint(
                 continue;
             };
             let font = faces.get(letter.face);
+            let heavier = spec.size * letter.scale * EMBOLDEN;
             let slant = if letter.italic { SLANT } else { 0.0 };
             let passes: &[[f32; 2]] = if letter.bold {
                 &[[-0.5, -0.5], [0.5, -0.5], [-0.5, 0.5], [0.5, 0.5]]
@@ -721,7 +767,7 @@ fn paint(
                     &font.face,
                     id,
                     (at, turn),
-                    font.scale,
+                    font.scale * letter.scale,
                     slant,
                     pixels,
                     width,
@@ -732,12 +778,10 @@ fn paint(
                 }
             }
         }
-        for (wanted, under) in [(style.underline, true), (style.strike, false)] {
-            if wanted {
-                for band in rule(spec, line, under) {
-                    if let Some(drawn) = fill_band(band, pixels, width, height, spec.rgb) {
-                        grow(drawn);
-                    }
+        for under in [true, false] {
+            for (band, rgb) in rule(spec, line, under) {
+                if let Some(drawn) = fill_band(band, pixels, width, height, rgb) {
+                    grow(drawn);
                 }
             }
         }
@@ -862,7 +906,7 @@ pub fn caret_slots_runs(
     let Some(faces) = files.parse(spec.size) else {
         return Vec::new();
     };
-    lay_out(spec, faces.primary(), &faces.lines(spec, runs))
+    lay_out(spec, &faces, &faces.lines(spec, runs))
         .into_iter()
         .flat_map(|line| line.slots)
         .enumerate()
@@ -928,6 +972,79 @@ mod tests {
                 .filter(|p| p[3] > 0)
                 .all(|p| p[0] == 255)
         );
+    }
+
+    #[test]
+    fn each_run_has_its_own_font_and_size_on_one_baseline() {
+        let mut plain = spec("ab\ncd", false);
+        plain.size = 40.0;
+        let of = |scale: Option<f32>, font: Option<&str>| CharFormat {
+            scale,
+            font: font.map(str::to_owned),
+            ..CharFormat::default()
+        };
+        let even = caret_slots(&plain);
+        let line = even[3].top[1] - even[0].top[1];
+        // Twice as large, "b" is twice as wide, and its line twice as tall.
+        let big = [(1..2, of(Some(2.0), None))];
+        let slots = caret_slots_runs(&plain, &big);
+        let wide = |slots: &[CaretSlot], i: usize| slots[i + 1].top[0] - slots[i].top[0];
+        assert!((wide(&slots, 0) - wide(&even, 0)).abs() < 0.01);
+        assert!((wide(&slots, 1) - 2.0 * wide(&even, 1)).abs() < 0.01);
+        assert!((slots[3].top[1] - slots[0].top[1] - 2.0 * line).abs() < 0.01);
+        assert_eq!(slots[0].top[1], slots[1].top[1], "one line, one top");
+        // Its letters stand on the baseline of the small ones: an "x" and
+        // an "x" of double size end at the same height.
+        plain.text = "xx";
+        let bottom =
+            |runs: &[(Range<usize>, CharFormat)]| measure_runs(&plain, runs).bounds.unwrap()[3];
+        let small = [(0..1, of(None, None)), (1..2, of(Some(0.5), None))];
+        assert!((bottom(&small) - bottom(&[])).abs() < 1.0);
+        // Another family has its own widths; one that is not installed is
+        // lettered as the rest.
+        plain.text = "ii";
+        let own = caret_slots(&plain);
+        let hack = caret_slots_runs(&plain, &[(1..2, of(None, Some("Hack")))]);
+        assert_eq!(wide(&hack, 0), wide(&own, 0));
+        assert!(wide(&hack, 1) > wide(&own, 1) * 1.5);
+        let gone = caret_slots_runs(&plain, &[(1..2, of(None, Some("No Such Family 1")))]);
+        assert_eq!(wide(&gone, 1), wide(&own, 1));
+        // In columns the larger one takes the longer step and the wider
+        // column.
+        plain.text = "ab\nc";
+        plain.vertical = true;
+        let even = caret_slots(&plain);
+        let slots = caret_slots_runs(&plain, &big);
+        let down = |slots: &[CaretSlot], i: usize| slots[i + 1].top[1] - slots[i].top[1];
+        assert!((down(&slots, 1) - 2.0 * down(&even, 1)).abs() < 0.01);
+        assert!(slots[3].top[0] < even[3].top[0] - 20.0);
+    }
+
+    #[test]
+    fn a_rule_runs_only_under_the_words_that_have_it() {
+        let plain = spec("ab cd", false);
+        let slots = caret_slots(&plain);
+        let runs = [(
+            3..5,
+            CharFormat {
+                underline: true,
+                color: Some([200, 0, 0]),
+                ..CharFormat::default()
+            },
+        )];
+        let mut pixels = vec![0; 160 * 60 * 4];
+        draw_runs(&mut pixels, 160, 60, &plain, &runs);
+        let mut without = vec![0; 160 * 60 * 4];
+        draw_text(&mut without, 160, 60, &plain);
+        let row = |pixels: &[u8], x: f32| {
+            let x = x as usize;
+            let deep = slots[0].bottom[1] as usize;
+            (30..deep).any(|y| pixels[(y * 160 + x) * 4 + 3] > 200)
+        };
+        // Under the middle of "c" there is a red rule, under "a" none.
+        let middle = |i: usize| (slots[i].top[0] + slots[i + 1].top[0]) / 2.0;
+        assert!(row(&pixels, slots[3].top[0] + 1.0) && !row(&without, slots[3].top[0] + 1.0));
+        assert_eq!(row(&pixels, middle(2)), row(&without, middle(2)));
     }
 
     #[test]

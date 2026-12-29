@@ -1,6 +1,7 @@
 //! The Text tool on the canvas: a click types (or goes on typing), and
 //! Text on Curve draws its curve first.
 
+use egui::{Pos2, Rect};
 use sue_wm::AppletContext;
 
 use super::Press;
@@ -18,8 +19,21 @@ impl SuePaint {
                 sub: Box::new(sub),
                 points: vec![[p.x, p.y]],
             });
-        } else {
-            self.text_at(p, cx);
+            return;
+        }
+        match self.typing.as_mut() {
+            Some(typing) if press.modifiers.shift && typing.holds(p) => typing.pick(p, true),
+            _ => self.text_at(p, cx),
+        }
+        if self.typing.is_some() {
+            self.gesture = Some(Gesture::Letters);
+        }
+    }
+
+    /// A drag over the words being typed picks their letters.
+    pub(super) fn letters_drag(&mut self, pos: Pos2, viewport: Rect, size: [u32; 2]) {
+        if let (Some(doc), Some(typing)) = (self.docs.get(self.active), self.typing.as_mut()) {
+            typing.pick(doc.view.to_picture(viewport, size, pos), true);
         }
     }
 }

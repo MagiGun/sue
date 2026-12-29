@@ -3581,8 +3581,9 @@ fn word_end(text: &str, offset: usize) -> usize {
     at
 }
 
-/// The word around `offset`.
-fn word_around(text: &str, offset: usize) -> (usize, usize) {
+/// The word around the byte `offset` of `text`: where it starts and ends.
+#[must_use]
+pub fn word_around(text: &str, offset: usize) -> (usize, usize) {
     let mut start = offset;
     while start > 0 {
         let previous = prev_boundary(text, start);

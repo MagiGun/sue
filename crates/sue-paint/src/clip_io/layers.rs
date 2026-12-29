@@ -325,7 +325,7 @@ fn text_out(lettering: &Lettering, at: [f32; 2], dpi: f64) -> (ClipContent, bool
                 ClipTextRun {
                     text: lettering.content[range].to_owned(),
                     font: style.font.unwrap_or_else(|| lettering.font.clone()),
-                    size: style.size.unwrap_or_else(|| points(lettering.size, dpi)),
+                    size: points(lettering.size * style.scale.unwrap_or(1.0), dpi),
                     color: [r, g, b, 255],
                     bold: style.bold,
                     italic: style.italic,
@@ -732,11 +732,8 @@ fn text_in(
                 marks.push(Mark::new(range.clone(), mark_kind::FONT, item.font.clone()));
             }
             if !near(item.size, run.size) {
-                marks.push(Mark::new(
-                    range.clone(),
-                    mark_kind::SIZE,
-                    f64::from(item.size),
-                ));
+                let scale = f64::from(item.size) / f64::from(run.size.max(0.01));
+                marks.push(Mark::new(range.clone(), mark_kind::SCALE, scale));
             }
             if item.color != run.color {
                 marks.push(Mark::new(range, mark_kind::COLOR, color8(item.color)));
@@ -755,12 +752,8 @@ fn text_in(
     } else {
         text.line_spacing
     };
-    // Runs share layout metrics. Keep differences in size and family
-    // in the model and flag the approximation in the rendered text.
-    let lost = text.runs.iter().any(|run| {
-        first.is_some_and(|first| run.font != first.font || !near(run.size, first.size))
-            || run.color[3] != 255
-    }) || text.frame.is_some()
+    let lost = text.runs.iter().any(|run| run.color[3] != 255)
+        || text.frame.is_some()
         || text.align == ClipAlign::Justify;
     // The words' properties as Sue writes them (the area they cover
     // included); the pixels stay the file's.

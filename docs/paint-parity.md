@@ -329,7 +329,7 @@ The order of work is the plan at the end.
 | Divide Frame Border Equally | Layer > Ruler/Frame | done | On the panel the Object tool picked: panels across and down, the gutters between |
 | Combine Frames | Layer > Ruler/Frame | done | The panels picked (Shift adds) become one |
 | Frames snap to the default border | Frame Border tool | done | A Rectangle frame's corners snap onto a story page's default border |
-| Balloon line and fill color, no edge | Balloon tool | partial | The line takes the drawing color and the inside the other color. Drawing handles a line width of 0 (no edge), but Tool Property's Line width starts at 1, and it has no color, toning or tail rows yet |
+| Balloon line and fill color, no edge | Balloon tool | done | Line color and Fill color from the drawing color, the other color or one of their own; Edge line off draws none |
 
 ## Story: multi-page works (EX)
 
@@ -476,7 +476,7 @@ decorations. Light and heavy pressure and a flick need a tablet.
 | Vertical text | Text tool | done | In columns |
 | Edit the words again | Text tool | done | Click the words |
 | Words sit in a balloon's middle | Text tool | done | Click inside the balloon |
-| Mixed fonts and sizes in one text layer | Text tool | partial | To verify |
+| Mixed fonts and sizes in one text layer | Text tool | done | Letters picked by dragging, two clicks or the keys take a font, size, color and style of their own |
 | Letter spacing, line spacing, justification | Text tool | done | Tool Property, also for words being typed; kept on the text layer |
 | Font list with previews and recent fonts | Tool Property | done | Each name in its own font, a search, and the last five picked first |
 | Text along a curve or inside a shape | Text tool | partial | Text on Curve done; text that wraps inside a shape to come |

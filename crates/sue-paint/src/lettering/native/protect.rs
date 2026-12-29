@@ -82,6 +82,10 @@ pub(super) fn safe_ranges(words: &Lettering) -> bool {
                     mark.value.as_bool().is_some()
                 }
                 mark_kind::COLOR => matches!(&mark.value, Value::Color(_)),
+                mark_kind::FONT => mark.value.as_str().is_some(),
+                mark_kind::SCALE => {
+                    (mark.value.as_f64()).is_some_and(|scale| scale.is_finite() && scale > 0.0)
+                }
                 _ => false,
             };
             supported && !mark.range.is_empty() && words.content.get(mark.range.clone()).is_some()

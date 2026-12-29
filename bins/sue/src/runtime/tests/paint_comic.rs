@@ -530,6 +530,108 @@ fn sue_paint_batch_imports_a_folder_one_picture_a_page() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// Words picked while typing, by the keys, a drag or two clicks, take a
+/// style, a size and a color of their own; the rest of the layer keeps its.
+#[test]
+fn words_picked_on_the_canvas_are_lettered_apart() {
+    use sue_model::{TextMarks, mark_kind};
+    let (mut runtime, root) = runtime("paint-picked-words");
+    let ctx = egui::Context::default();
+    let start = Instant::now();
+    let mut now = start;
+    let paint = AppletId::new(sue_paint::ID).unwrap();
+    runtime.request(ShellRequest::Open(paint.clone()), &mut NoTextures, now);
+    frames(&mut runtime, &ctx, vec2(1440.0, 900.0), now, |_| Vec::new());
+    let mut step = |runtime: &mut Runtime, events: Vec<egui::Event>| {
+        frame_with(runtime, &ctx, now, events);
+        now += Duration::from_millis(8);
+    };
+    let plain = egui::Modifiers::NONE;
+    step(
+        &mut runtime,
+        vec![key(egui::Key::N, egui::Modifiers::COMMAND)],
+    );
+    step(&mut runtime, vec![key(egui::Key::Enter, plain)]);
+    step(&mut runtime, Vec::new());
+    let picture = runtime.applets.get(&paint).unwrap().focus().unwrap();
+    // How the words are marked: the kind, and the words it is over.
+    let marked = |runtime: &Runtime| -> Vec<(String, String)> {
+        let arena = &runtime.engine.world.arena;
+        sue_paint::doc::layers(arena, picture)
+            .iter()
+            .filter_map(|info| arena.get_by_id(info.id).ok())
+            .filter_map(|entity| {
+                Some((entity.property("text.content")?, entity.ext::<TextMarks>()?))
+            })
+            .flat_map(|(text, marks)| {
+                let text = text.as_str().unwrap_or_default();
+                let over = |mark: &sue_model::Mark| text[mark.range.clone()].to_owned();
+                marks
+                    .marks()
+                    .iter()
+                    .map(|mark| (mark.kind.clone(), over(mark)))
+                    .collect::<Vec<_>>()
+            })
+            .collect()
+    };
+    let middle = runtime.shell.page_rect().center();
+    let button = |pos, pressed| egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: plain,
+    };
+    step(&mut runtime, vec![key(egui::Key::T, plain)]);
+    step(&mut runtime, vec![egui::Event::PointerMoved(middle)]);
+    step(&mut runtime, vec![button(middle, true)]);
+    step(&mut runtime, vec![button(middle, false)]);
+    step(&mut runtime, Vec::new());
+    step(&mut runtime, vec![egui::Event::Text("one two".to_owned())]);
+    // Shift and the arrows pick "two"; Ctrl+B makes it bold.
+    let shift = egui::Modifiers::SHIFT;
+    step(&mut runtime, vec![key(egui::Key::ArrowLeft, shift); 3]);
+    step(&mut runtime, Vec::new());
+    step(
+        &mut runtime,
+        vec![key(egui::Key::B, egui::Modifiers::COMMAND)],
+    );
+    step(&mut runtime, Vec::new());
+    // A drag from the first letter to the left of the words picks none; one
+    // over the words from their start picks letters, which Ctrl+U rules.
+    let left = middle + vec2(1.0, 6.0);
+    step(
+        &mut runtime,
+        vec![egui::Event::PointerMoved(left), button(left, true)],
+    );
+    for part in 1..=8 {
+        let at = left + vec2(part as f32 * 0.6, 0.0);
+        step(&mut runtime, vec![egui::Event::PointerMoved(at)]);
+    }
+    let far = left + vec2(400.0, 0.0);
+    step(&mut runtime, vec![egui::Event::PointerMoved(far)]);
+    step(&mut runtime, vec![button(far, false)]);
+    step(&mut runtime, Vec::new());
+    step(
+        &mut runtime,
+        vec![key(egui::Key::U, egui::Modifiers::COMMAND)],
+    );
+    step(&mut runtime, Vec::new());
+    step(&mut runtime, vec![key(egui::Key::Escape, plain)]);
+    step(&mut runtime, Vec::new());
+    // Every letter was picked, so the line under them is the layer's.
+    assert_eq!(
+        marked(&runtime),
+        vec![(mark_kind::BOLD.to_owned(), "two".to_owned())]
+    );
+    let arena = &runtime.engine.world.arena;
+    let ruled = sue_paint::doc::layers(arena, picture)
+        .iter()
+        .filter_map(|info| arena.get_by_id(info.id).ok())
+        .find_map(|entity| entity.property("text.underline")?.as_bool());
+    assert_eq!(ruled, Some(true));
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 #[test]
 fn sue_paint_types_text_on_the_canvas_as_one_step() {
     let (mut runtime, root) = runtime("paint-typing");

@@ -57,6 +57,8 @@ impl Lettering {
         let whole = 0..self.content.len();
         let bold = Mark::new(whole.clone(), mark_kind::BOLD, self.style.bold);
         let italic = Mark::new(whole.clone(), mark_kind::ITALIC, self.style.italic);
+        let under = Mark::new(whole.clone(), mark_kind::UNDERLINE, self.style.underline);
+        let strike = Mark::new(whole.clone(), mark_kind::STRIKE, self.style.strike);
         let mut cuts = vec![0, whole.end];
         for mark in marks {
             for at in [mark.range.start, mark.range.end] {
@@ -71,7 +73,7 @@ impl Lettering {
         let active = marks_by_paragraph(marks, &pieces);
         let mut out: Vec<(Range<usize>, CharFormat)> = Vec::new();
         for (piece, mut group) in pieces.into_iter().zip(active) {
-            group.splice(0..0, [&bold, &italic]);
+            group.splice(0..0, [&bold, &italic, &under, &strike]);
             let style = char_format(&group, &piece);
             if let Some((last, known)) = out.last_mut()
                 && *known == style

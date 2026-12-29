@@ -487,6 +487,8 @@ pub(crate) enum Gesture {
     },
     /// The Object tool moving a panel or effect lines.
     Comic(Box<crate::comic::ComicEdit>),
+    /// Letters picked by dragging over the words being typed.
+    Letters,
     /// A balloon drawn by hand (the Balloon pen).
     Outline {
         sub: Box<crate::tools::SubTool>,

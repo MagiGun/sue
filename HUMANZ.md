@@ -3073,6 +3073,11 @@ placement, centering and vertical setting and draws them again after every
 edit with `sue_type::raster::draw_text`, which lays lines across or columns
 down and right to left and fills glyph outlines (read with ttf-parser from
 the shared font library) with an accumulation rasterizer after font-rs.
+Words lettered apart (`lettering::words`) are `TextMarks` on the layer that
+hold only what differs from it: `draw_runs` gives each run its own font,
+style, color and size, and a line the room of its largest letters. Their
+size is a multiple of the layer's (`mark_kind::SCALE`), so scaling the
+layer or fitting it to a balloon keeps the proportions.
 Clicked inside a balloon, the Text tool centers the words in it.
 
 **Figure kinds and pose materials.** A drawing figure model's
@@ -3431,7 +3436,8 @@ typed on the canvas (`lettering::Typing`): a hidden egui text box takes the
 keys (so the studio's shortcuts and the global undo stay away), the words
 are drawn into a texture over the canvas as they change, and
 `sue_type::raster::caret_slots` places the caret, which blinks with the
-shared `sue_type::caret`. An edited layer shows empty in place
+shared `sue_type::caret`. While letters are picked, Tool Property shows
+and changes their look. An edited layer shows empty in place
 while typed over, and gets its pixels back before the change is kept as
 one transaction when typing ends.
 

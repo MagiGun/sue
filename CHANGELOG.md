@@ -22,6 +22,11 @@ follow [Semantic Versioning](https://semver.org/).
 - Search the font menu by name, with the fonts you picked last at the
   top.
 
+- Give single words of a text layer their own font, size, color and
+  style. Drag over them while typing, or click twice, then use Tool
+  Property or Ctrl+B, Ctrl+I and Ctrl+U. Text of mixed sizes from a
+  Clip Studio Paint file now looks right.
+
 - Keep the filled areas of an SVG drawing when importing it as vector
   lines. They go on a layer of their own under the lines.
 

@@ -187,6 +187,7 @@ impl SuePaint {
             ) => {
                 self.trace_drag(pos, viewport, size);
             }
+            Some(Gesture::Letters) => self.letters_drag(pos, viewport, size),
             Some(Gesture::Move { .. }) => self.move_drag(pos, viewport, size, cx),
             Some(Gesture::Bucket { .. }) => self.bucket_drag(pos, viewport, size),
             Some(Gesture::Scrub { .. }) => self.scrub_drag(pos, viewport, size, cx),
@@ -281,6 +282,7 @@ impl SuePaint {
             Gesture::Camera { .. } => self.camera_release(cx),
             Gesture::Surface { stroke, .. } => self.finish_surface(cx, *stroke),
             Gesture::SelectPaint { .. } => self.select_paint_release(),
+            Gesture::Letters => {}
             Gesture::Pose { ref before, .. } if before.is_empty() && self.actor_draft.is_none() => {
             }
             Gesture::Orbit {

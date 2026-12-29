@@ -41,6 +41,9 @@ pub mod kind {
     pub const FONT: &str = "font";
     /// Font size (a length quantity, usually points).
     pub const SIZE: &str = "size";
+    /// Font size against the text around it, as a multiple (`Float`): text
+    /// on a picture, which scales with its layer.
+    pub const SCALE: &str = "scale";
     /// Text color.
     pub const COLOR: &str = "color";
     /// Inline math: the LaTeX source as text.
@@ -635,6 +638,8 @@ pub struct CharFormat {
     pub font: Option<String>,
     /// Another size, in points.
     pub size: Option<f32>,
+    /// Another size, as a multiple of the text around it.
+    pub scale: Option<f32>,
     /// A text color.
     pub color: Option<[u8; 3]>,
     /// A highlight.
@@ -706,6 +711,13 @@ pub fn char_format(marks: &[&Mark], range: &Range<usize>) -> CharFormat {
             kind::CAPS => look.caps = on,
             kind::FONT => look.font = mark.value.as_str().map(str::to_owned),
             kind::SIZE => look.size = points_of(&mark.value),
+            kind::SCALE => {
+                look.scale = mark
+                    .value
+                    .as_f64()
+                    .map(|scale| scale as f32)
+                    .filter(|scale| scale.is_finite() && *scale > 0.0);
+            }
             kind::COLOR => look.color = rgb_of(&mark.value),
             kind::HIGHLIGHT => look.highlight = rgb_of(&mark.value),
             kind::SCRIPT => {
