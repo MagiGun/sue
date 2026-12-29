@@ -2526,6 +2526,13 @@ Bend, Twist or Swing and edit the angles in degrees. Fixed axes are read
 only. A handle can curve the path beyond a joint's limits between keys.
 The graph previews a drag locally and updates the drawing on release.
 
+To edit several keys at once, hold Shift or Ctrl and drag a box around
+them, or click them one by one. With a pen or finger turn on Select Keys
+beside the channel list and do the same. Drag any chosen key to move
+them all. Drag the left or right side of their frame to change their
+timing, or the top or bottom to stretch their values. A drag stops at
+the keys that stay. Interpolation and Delete act on every chosen key.
+
 Change Frame Rate keeps motion keys on their frame numbers. Shortening
 the timeline removes later animation keys. Undo restores those keys and
 the old rate together.

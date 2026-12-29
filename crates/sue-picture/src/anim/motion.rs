@@ -16,6 +16,7 @@ use sue_model::{Animation, Curve, Interpolation, Key};
 
 use super::Edit;
 
+pub mod batch;
 mod camera3d;
 pub use camera3d::{camera_at, key_camera};
 pub(super) mod cel;
@@ -543,7 +544,7 @@ pub fn delete_key(
     time: Time,
     channel: Option<&str>,
 ) -> Option<Edit> {
-    delete_where(arena, layer, time, tr!("delete-keyframe"), |name| {
+    delete_where(arena, layer, &[time], tr!("delete-keyframe"), |name| {
         channel.is_none_or(|only| only == name)
     })
 }
@@ -551,14 +552,17 @@ pub fn delete_key(
 pub(crate) fn delete_where(
     arena: &Arena,
     layer: EntityId,
-    time: Time,
+    times: &[Time],
     label: String,
     matches: impl Fn(&str) -> bool,
 ) -> Option<Edit> {
     let mut tracks = graph::Tracks::new(arena, layer);
     let mut any = false;
     for name in tracks.names().into_iter().filter(|name| matches(name)) {
-        any |= tracks.update(&name, |data| data.curve.remove(time).is_some());
+        any |= tracks.update(&name, |data| {
+            let removed = |&&time: &&Time| data.curve.remove(time).is_some();
+            times.iter().filter(removed).count() > 0
+        });
     }
     any.then(|| tracks.finish(arena, layer, label))
 }

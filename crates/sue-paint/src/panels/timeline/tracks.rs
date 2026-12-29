@@ -285,6 +285,10 @@ impl SuePaint {
         ctx: &egui::Context,
         cx: &mut AppletContext<'_>,
     ) -> bool {
+        let focused = ctx.memory(|memory| memory.focused());
+        if self.anim_ui.graph.take_delete(focused) {
+            return true;
+        }
         let Some((picture, sequence, _)) = self.current_timeline(&cx.world.arena) else {
             return false;
         };
@@ -293,7 +297,7 @@ impl SuePaint {
         if self.anim_ui.press.is_some() {
             return true;
         }
-        let Some(focus) = ctx.memory(|memory| memory.focused()) else {
+        let Some(focus) = focused else {
             return false;
         };
         let Some(track) = (0..sequence.tracks.len())

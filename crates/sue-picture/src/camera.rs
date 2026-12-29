@@ -427,18 +427,26 @@ pub fn delete_value_key(
     channel: &str,
     time: Time,
 ) -> Option<Edit> {
-    motion::delete_where(arena, folder, time, tr!("delete-camera-keyframe"), |name| {
-        name == channel
-    })
+    motion::delete_where(
+        arena,
+        folder,
+        &[time],
+        tr!("delete-camera-keyframe"),
+        |name| name == channel,
+    )
 }
 
 /// The edit that takes `folder`'s camera keyframe at `time` away, if it has
 /// one.
 #[must_use]
 pub fn delete_key(arena: &Arena, folder: EntityId, time: Time) -> Option<Edit> {
-    motion::delete_where(arena, folder, time, tr!("delete-camera-keyframe"), |name| {
-        VALUES.contains(&name)
-    })
+    motion::delete_where(
+        arena,
+        folder,
+        &[time],
+        tr!("delete-camera-keyframe"),
+        |name| VALUES.contains(&name),
+    )
 }
 
 #[cfg(test)]

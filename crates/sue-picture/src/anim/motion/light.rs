@@ -257,7 +257,7 @@ pub fn remove(arena: &Arena, layer: EntityId, time: Time) -> Result<Edit, String
     if !has_key(checked(arena, layer, time)?, time) {
         return Err(tr!("light-key-missing"));
     }
-    super::delete_where(arena, layer, time, tr!("light-key-remove"), |name| {
+    super::delete_where(arena, layer, &[time], tr!("light-key-remove"), |name| {
         CHANNELS.contains(&name)
     })
     .ok_or_else(|| tr!("light-key-missing"))

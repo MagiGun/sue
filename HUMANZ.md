@@ -3516,7 +3516,10 @@ Focus lines, speed lines and screentone are filters; the lines are inked with
 the brush engine itself as pressure-tapered pen strokes.
 
 **Animation tools.** Graph handles, repeated ranges and reusable motion
-use the layer and camera tracks. Pin bindings live on the affected layer.
+use the layer and camera tracks. `anim::motion::batch` edits several keys
+of one curve: `Selection::fit` shortens a gesture at the keys, frames and
+values it may not pass, and `edit` makes it one undo step. The Graph
+Editor and `sue_motion` share it. Pin bindings live on the affected layer.
 Storyboard cards reference source timelines and keep separate durations.
 See [animation data](docs/animation-data.md) for storage and preview
 limits. Movie exports stream interleaved audio and video into a seekable

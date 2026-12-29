@@ -1,6 +1,7 @@
 //! Channel, interpolation, point selection and exact numeric entry.
 
 use super::*;
+use crate::anim::motion::batch::Op;
 use crate::panels::timeline::icon;
 use sue_wm::ui::Tip;
 
@@ -44,6 +45,28 @@ fn display(source: Source<'_>, pick: Pick, drag: Option<Drag>) -> Option<[f64; 2
 }
 
 impl Graph {
+    /// How many keys are chosen, or how far a drag has taken them.
+    fn group_text(&self, source: Source<'_>) -> String {
+        let shown = |value: f64| {
+            let value = (value * 100.0).round() / 100.0;
+            // No minus sign on a value that rounds to nothing.
+            format!("{:+}", if value == 0.0 { 0.0 } else { value })
+        };
+        match self.group.op() {
+            Some(Op::Move { frames, value }) => format!(
+                "{frames:+} {}  {} {}",
+                tr!("graph-frame-unit"),
+                shown(value * source.multiplier()),
+                source.suffix(),
+            ),
+            Some(Op::Retime { first, last }) => {
+                tr!("graph-span", first = first + 1, last = last + 1)
+            }
+            Some(Op::Scale { factor, .. }) => format!("{:.0}%", factor * 100.0),
+            None => tr!("graph-keys", count = self.group.times.len()),
+        }
+    }
+
     pub(super) fn controls(
         &mut self,
         ui: &mut Ui,
@@ -130,7 +153,7 @@ impl Graph {
                 }
             })
             .collect();
-        let channel_width = (row.rect.width() - 3.0 * (side + gap)).clamp(1.0, 6.0 * side);
+        let channel_width = (row.rect.width() - 4.0 * (side + gap)).clamp(1.0, 6.0 * side);
         let mut index = source.channel;
         let response = wm_ui::dropdown(
             (
@@ -148,6 +171,13 @@ impl Graph {
             source.channel = index;
             self.choose(*source);
         }
+        if wm_ui::icon_button("graph-select", icon("tool-select"), &tr!("graph-select"))
+            .selected(self.group.picking)
+            .show_at(ui, row.square(), theme)
+            .clicked()
+        {
+            self.group.picking = !self.group.picking;
+        }
         if wm_ui::icon_button("graph-fit", icon("zoom-fit"), &tr!("graph-fit"))
             .show_at(ui, row.square(), theme)
             .clicked()
@@ -160,6 +190,7 @@ impl Graph {
             .show_at(ui, row.square(), theme)
             .clicked()
         {
+            self.group.times.clear();
             self.selected = source.add(
                 [
                     f64::from(source.frame),
@@ -168,18 +199,24 @@ impl Graph {
                 action,
             );
         }
-        let remove = if source.joint.is_some() && source.keys().len() == 1 {
+        let count = self
+            .group
+            .times
+            .len()
+            .max(usize::from(self.selected.is_some()));
+        let remove = if source.joint.is_some() && source.keys().len() <= count {
             tr!("graph-last-joint-key")
+        } else if count > 1 {
+            tr!("graph-delete-keys")
         } else {
             tr!("delete-keyframe")
         };
         if wm_ui::icon_button("graph-delete", icon("minus"), &remove)
-            .enabled(source.can_delete() && self.selected.is_some())
+            .enabled(source.can_delete(count))
             .show_at(ui, row.square(), theme)
             .clicked()
-            && let Some(pick) = self.selected.take()
         {
-            action.edit = source.delete(pick);
+            self.delete(*source, action);
         }
         if let Some(pick) = self.selected {
             let rows = if source.joint.is_some() { 4.0 } else { 5.0 };
@@ -215,6 +252,8 @@ impl Graph {
                 tr!("graph-locked")
             } else if !keyed && !source.keys().is_empty() {
                 tr!("graph-disabled")
+            } else if !self.group.times.is_empty() {
+                self.group_text(*source)
             } else {
                 source.entity.name().to_owned()
             };
@@ -254,6 +293,11 @@ impl Graph {
             return;
         };
         let key = keys[segment];
+        let times = if self.group.times.is_empty() {
+            vec![key.time]
+        } else {
+            self.group.times.clone()
+        };
         let side = row.rect.height();
         if row.rect.width() < 2.5 * side {
             return;
@@ -263,16 +307,24 @@ impl Graph {
             tr!("keyframe-linear"),
             tr!("keyframe-hold"),
         ];
-        let mut ease = if graph::manual(source.entity, source.name(), key.time) {
-            names.push(tr!("graph-manual"));
-            3
-        } else {
-            match Ease::of(key.interpolation) {
+        let mode = |time: Time| {
+            if graph::manual(source.entity, source.name(), time) {
+                return Some(3);
+            }
+            let key = keys[Pick::key(time).index(keys)?];
+            Some(match Ease::of(key.interpolation) {
                 Ease::Smooth => 0,
                 Ease::Linear => 1,
                 Ease::Hold => 2,
-            }
+            })
         };
+        let mut ease = mode(key.time).unwrap_or(0);
+        if times.iter().any(|&time| mode(time) != Some(ease)) {
+            names.push(tr!("graph-mixed"));
+            ease = 3;
+        } else if ease == 3 {
+            names.push(tr!("graph-manual"));
+        }
         let before = ease;
         let compact = source.joint.is_some() && row.rect.width() < side * 11.5;
         let ease_width = if compact {
@@ -293,14 +345,14 @@ impl Graph {
             && !source.read_only()
             && let Some(ease) = Ease::ALL.get(ease)
         {
-            action.edit = graph::set_ease(
-                source.arena,
-                source.entity.id(),
-                source.name(),
-                key.time,
-                *ease,
-            );
+            action.edit = source
+                .picks(&times)
+                .ease(source.arena, source.entity.id(), *ease);
             self.selected = Some(Pick::key(pick.time));
+            return;
+        }
+        // Handles and exact values belong to one key.
+        if !self.group.times.is_empty() {
             return;
         }
         if row.rect.width() < 2.2 * side {

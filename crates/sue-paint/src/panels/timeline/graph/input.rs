@@ -1,5 +1,6 @@
 //! Plot navigation, frame scrubbing and non-destructive drag preview.
 
+use super::group::{Grip, Hold, Marquee};
 use super::*;
 use egui::{CursorIcon, Key as Hotkey, PointerButton, Sense, Vec2};
 
@@ -25,6 +26,21 @@ fn navigate(ui: &Ui, view: &mut View, plot: Rect, at: Pos2) {
 }
 
 impl Graph {
+    /// The studio's Delete shortcut goes to the chosen keys while the
+    /// plot has the keyboard, and never to the drawing.
+    pub(crate) fn take_delete(&mut self, focus: Option<egui::Id>) -> bool {
+        self.erase = self.open && focus.is_some() && focus == self.plot;
+        self.erase
+    }
+
+    pub(super) fn delete(&mut self, source: Source<'_>, action: &mut Action) {
+        if let Some(edit) = source.delete(&self.chosen()) {
+            action.edit = Some(edit);
+            self.selected = None;
+            self.group.times.clear();
+        }
+    }
+
     fn pick(&mut self, source: Source<'_>, pick: Pick, action: &mut Action) {
         self.selected = Some(pick);
         action.frame = Some(source.snap(crate::anim::frame_index(pick.time, source.rate) as f64));
@@ -33,7 +49,7 @@ impl Graph {
     fn scrub(&mut self, source: Source<'_>, frame: f64, action: &mut Action) {
         let frame = source.snap(frame);
         let pick = Pick::key(source.time(frame));
-        if pick.index(source.keys()).is_some() {
+        if self.group.times.is_empty() && pick.index(source.keys()).is_some() {
             self.selected = Some(pick);
         }
         action.frame = Some(frame);
@@ -54,6 +70,8 @@ impl Graph {
         response.widget_info(|| {
             egui::WidgetInfo::labeled(egui::Role::Canvas, true, tr!("graph-editor"))
         });
+        self.plot = Some(response.id);
+        let erase = std::mem::take(&mut self.erase);
         if response.has_focus() && ui.is_enabled() {
             ui.memory_mut(|memory| {
                 memory.set_focus_lock_filter(
@@ -74,7 +92,10 @@ impl Graph {
                     theme,
                 );
             }
-            if self.pending.is_none() && !self.scrubbing && !self.cancelled {
+            if self.idle() && !self.cancelled {
+                if erase {
+                    self.delete(source, action);
+                }
                 self.keyboard(ui, source, view, action);
             }
         }
@@ -87,15 +108,23 @@ impl Graph {
             ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
             return;
         }
+        let reach = group::reach(ui);
+        // Shift and Ctrl choose keys, as they do on the tracks. Without
+        // them a drag on empty space scrubs, unless choosing is held on.
+        let extend = ui.input(|i| i.modifiers.shift || i.modifiers.command || i.modifiers.ctrl);
+        let choosing = extend || self.group.picking;
         if response.hovered()
-            && self.pending.is_none()
+            && self.idle()
             && let Some(pos) = ui.ctx().pointer_hover_pos()
         {
             navigate(ui, view, plot, pos);
-            let point = view.hit(plot, pos, source, self.selected);
+            let point = view.hit(plot, pos, source, self.handled(), reach);
+            let side = self.group.side_at((plot, *view), source, pos, reach);
             ui.ctx()
                 .set_cursor_icon(if point.is_some() && !source.read_only() {
                     CursorIcon::Grab
+                } else if let Some(side) = side.filter(|_| point.is_none()) {
+                    side.cursor()
                 } else if pos.y < plot.top() {
                     CursorIcon::ResizeHorizontal
                 } else {
@@ -110,11 +139,19 @@ impl Graph {
         {
             response.request_focus();
             let point = view.point(plot, at);
-            if let Some(pick) = view.hit(plot, at, source, self.selected) {
+            let hit = view.hit(plot, at, source, self.handled(), reach);
+            if let Some(pick) = hit.filter(|pick| choosing && pick.side.is_none()) {
+                self.toggle(pick.time);
+            } else if let Some(pick) = hit {
+                self.group.times.clear();
                 self.pick(source, pick, action);
             } else if response.double_clicked() && plot.contains(at) && !source.read_only() {
+                self.group.times.clear();
                 self.selected = source.add(point, action);
             } else {
+                if !extend {
+                    self.group.times.clear();
+                }
                 self.scrub(source, point[0], action);
             }
         }
@@ -122,16 +159,48 @@ impl Graph {
             && let Some(origin) = ui.input(|i| i.pointer.press_origin()).or(pos)
         {
             response.request_focus();
-            if let Some(pick) = view.hit(plot, origin, source, self.selected) {
+            let revision = source.entity.revision();
+            let hold = |grip| Hold {
+                grip,
+                revision,
+                origin,
+                op: None,
+            };
+            if let Some(pick) = view.hit(plot, origin, source, self.handled(), reach) {
+                if pick.side.is_some() || !self.group.holds(pick.time) {
+                    if extend && pick.side.is_none() && !self.chosen().contains(&pick.time) {
+                        self.toggle(pick.time);
+                    } else {
+                        self.group.times.clear();
+                    }
+                }
                 self.pick(source, pick, action);
-                if !source.read_only() {
+                let several = !self.group.times.is_empty();
+                if !source.read_only() && several {
+                    self.group.hold = Some(hold(Grip::Key(pick.time)));
+                } else if !source.read_only() {
                     self.pending = Some(Pending {
                         pick,
-                        revision: source.entity.revision(),
+                        revision,
                         origin: Some(origin),
                         drag: None,
                     });
                 }
+            } else if let Some(side) = self.group.side_at((plot, *view), source, origin, reach) {
+                self.group.hold = Some(hold(side));
+            } else if choosing && plot.expand(3.0).contains(origin) {
+                // Shift adds to a group chosen before, not to the one key
+                // that is only marked because the playhead stands on it.
+                let kept = if ui.input(|i| i.modifiers.shift) {
+                    self.group.times.clone()
+                } else {
+                    Vec::new()
+                };
+                self.group.marquee = Some(Marquee {
+                    from: origin,
+                    to: origin,
+                    kept,
+                });
             } else {
                 self.scrubbing = true;
             }
@@ -139,23 +208,32 @@ impl Graph {
         if (response.dragged_by(button) || response.drag_stopped_by(button))
             && let Some(pos) = pos
         {
+            // Shift makes fine value adjustments possible without a very
+            // tall palette.
+            let fine = if ui.input(|i| i.modifiers.shift) {
+                0.1
+            } else {
+                1.0
+            };
             if self.scrubbing {
                 self.scrub(source, view.point(plot, pos)[0], action);
+            } else if let Some(marquee) = &mut self.group.marquee {
+                marquee.to = pos;
+            } else if let Some(hold) = &mut self.group.hold {
+                ui.ctx().set_cursor_icon(hold.grip.cursor());
+                let a = view.point(plot, hold.origin);
+                let b = view.point(plot, pos);
+                let delta = [b[0] - a[0], (b[1] - a[1]) * fine];
+                hold.op = source.group_op(&self.group.times, hold.grip, delta);
             } else if let Some(pending) = &mut self.pending
                 && let Some(origin) = pending.origin
                 && let Some(start) = source.point(source.keys(), pending.pick)
             {
                 ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
-                // Keep the initial grab offset. Shift makes fine value
-                // adjustments possible without a very tall palette.
-                let factor = if ui.input(|i| i.modifiers.shift) {
-                    0.1
-                } else {
-                    1.0
-                };
+                // Keep the initial grab offset.
                 let a = view.point(plot, origin);
                 let b = view.point(plot, pos);
-                let point = [start[0] + (b[0] - a[0]), start[1] + (b[1] - a[1]) * factor];
+                let point = [start[0] + (b[0] - a[0]), start[1] + (b[1] - a[1]) * fine];
                 pending.drag = if pos == origin {
                     None
                 } else {
@@ -168,7 +246,26 @@ impl Graph {
             if let Some(drag) = self.pending.take().and_then(|pending| pending.drag) {
                 self.commit(source, drag, action);
             }
+            if self.group.marquee.is_some() {
+                let times = self.group.shown(plot, *view, source);
+                self.group.marquee = None;
+                self.choose_keys(times);
+            }
+            if let Some(hold) = self.group.hold.take()
+                && let Some(op) = hold.op
+            {
+                self.commit_group(source, hold.grip, op, action);
+            }
         }
+    }
+
+    fn idle(&self) -> bool {
+        self.pending.is_none() && !self.group.busy() && !self.scrubbing
+    }
+
+    /// The key whose handles are drawn: a group has none.
+    fn handled(&self) -> Option<Pick> {
+        self.selected.filter(|_| self.group.times.is_empty())
     }
 
     fn keyboard(&mut self, ui: &Ui, source: Source<'_>, view: &mut View, action: &mut Action) {
@@ -195,10 +292,12 @@ impl Graph {
             None
         };
         if let Some(key) = jump {
+            self.group.times.clear();
             self.pick(source, Pick::key(key.time), action);
             return;
         }
         if pressed(Hotkey::Enter) && !source.read_only() {
+            self.group.times.clear();
             self.selected = source.add(
                 [
                     f64::from(source.frame),
@@ -211,12 +310,7 @@ impl Graph {
         let dx = i32::from(pressed(Hotkey::ArrowRight)) - i32::from(pressed(Hotkey::ArrowLeft));
         let dy = i32::from(pressed(Hotkey::ArrowUp)) - i32::from(pressed(Hotkey::ArrowDown));
         if pressed(Hotkey::Delete) || pressed(Hotkey::Backspace) {
-            if let Some(pick) = self.selected
-                && let Some(edit) = source.delete(pick)
-            {
-                action.edit = Some(edit);
-                self.selected = None;
-            }
+            self.delete(source, action);
             return;
         }
         if source.read_only() || self.selected.is_none() {
@@ -226,6 +320,17 @@ impl Graph {
             return;
         }
         let Some(pick) = self.selected else { return };
+        if !self.group.times.is_empty() {
+            let step = if modifiers.shift { 0.1 } else { 1.0 };
+            let delta = [f64::from(dx), f64::from(dy) * step * source.step()];
+            let grip = Grip::Key(pick.time);
+            if (dx != 0 || dy != 0)
+                && let Some(op) = source.group_op(&self.group.times, grip, delta)
+            {
+                self.commit_group(source, grip, op, action);
+            }
+            return;
+        }
         if (dx != 0 || dy != 0)
             && let Some(mut point) = source.point(keys, pick)
         {

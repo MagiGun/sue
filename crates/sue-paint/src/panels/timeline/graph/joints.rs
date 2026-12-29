@@ -140,15 +140,15 @@ impl Joint<'_> {
         min >= max
     }
 
-    pub(super) fn bound(self, axis: usize, value: f64) -> f64 {
+    pub(super) fn limits(self, axis: usize, value: f64) -> [f64; 2] {
         let [min, max] = self.limits[axis].map(f64::from);
         if min <= -180. && max >= 180. {
-            return value;
+            return [f64::NEG_INFINITY, f64::INFINITY];
         }
         // Curves unwrap across a half-turn. Apply an anatomical stop
         // on the nearest revolution without introducing a 360 degree jump.
         let offset = 360. * ((value - (min + max) * 0.5) / 360.).round();
-        value.clamp(min + offset, max + offset)
+        [min + offset, max + offset]
     }
 }
 

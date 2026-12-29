@@ -3,6 +3,7 @@
 
 use super::{
     Animation, Arena, Curve, Ease, Edit, Entity, KEYFRAMES, Key, Pose, SetProperty, Time, VALUES,
+    batch::{Op, Selection},
     graph, keyframes_on, sampled_pose,
 };
 use std::{collections::BTreeMap, ops::Range};
@@ -103,6 +104,20 @@ impl<'a> Draft<'a> {
         if !reset && data.curve.keys() == self.curve(name).map_or(&[][..], Curve::keys) {
             return false;
         }
+        self.changed.insert(name, data);
+        true
+    }
+
+    /// Move, retime or scale existing keys, as a drag in the graph does.
+    pub fn stage_group(&mut self, keys: &Selection<'_>, op: Op) -> bool {
+        let Some(name) = VALUES.into_iter().find(|&name| name == keys.channel) else {
+            return false;
+        };
+        let mut data = graph::Channel::read(self.source, name);
+        if self.changed.contains_key(name) || self.dormant() || !keys.apply(&mut data, op) {
+            return false;
+        }
+        data.smooth();
         self.changed.insert(name, data);
         true
     }

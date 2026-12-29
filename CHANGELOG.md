@@ -31,6 +31,8 @@ follow [Semantic Versioning](https://semver.org/).
   lines. They go on a layer of their own under the lines.
 - Fit Text to Balloon wraps, centers and sizes text for the balloon or the
   closed inked area it sits on.
+- Choose several keys in the Graph Editor and move, retime, stretch,
+  ease or delete them together.
 
 - Share a World Space light across models, cast shadows onto drawings
   and key the light as the camera moves. Skip empty regions in large
