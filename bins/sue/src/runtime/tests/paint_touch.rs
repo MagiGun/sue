@@ -8,6 +8,7 @@ use super::*;
 use egui::pos2;
 
 mod actions;
+mod launcher;
 mod mobile;
 mod navigation;
 mod sheets;
@@ -31,7 +32,7 @@ struct TouchDriver {
 }
 
 impl TouchDriver {
-    fn new(tag: &str, interface: &str, mode: &str, size: egui::Vec2) -> Self {
+    fn launcher(tag: &str, interface: &str, mode: &str, size: egui::Vec2) -> Self {
         let (mut runtime, root) = runtime(tag);
         for (key, value) in [
             ("display.interface", interface),
@@ -48,15 +49,6 @@ impl TouchDriver {
         ctx.enable_accesskit();
         let now = Instant::now();
         frames(&mut runtime, &ctx, size, now, |_| Vec::new());
-        runtime.request(
-            ShellRequest::Open(AppletId::new(sue_paint::ID).unwrap()),
-            &mut NoTextures,
-            now,
-        );
-        frames(&mut runtime, &ctx, size, now, |_| Vec::new());
-        runtime.with_context(&mut NoTextures, now, |cx| {
-            sue_paint::sample_picture(cx, 320, 240)
-        });
         let mut driver = Self {
             runtime,
             ctx,
@@ -65,6 +57,25 @@ impl TouchDriver {
             size,
             told: Vec::new(),
         };
+        driver.settle(6);
+        driver
+    }
+
+    fn new(tag: &str, interface: &str, mode: &str, size: egui::Vec2) -> Self {
+        let mut driver = Self::launcher(tag, interface, mode, size);
+        driver.runtime.request(
+            ShellRequest::Open(AppletId::new(sue_paint::ID).unwrap()),
+            &mut NoTextures,
+            driver.now,
+        );
+        frames(&mut driver.runtime, &driver.ctx, size, driver.now, |_| {
+            Vec::new()
+        });
+        driver
+            .runtime
+            .with_context(&mut NoTextures, driver.now, |cx| {
+                sue_paint::sample_picture(cx, 320, 240)
+            });
         driver.settle(30);
         driver
     }
@@ -119,10 +130,29 @@ impl TouchDriver {
             .filter(|(label, rect, _)| label == name && rect.area() > 0.0)
             .max_by(|a, b| {
                 let target = |r: egui::Rect| r.width() >= 43.5 && r.height() >= 43.5;
-                target(a.1)
-                    .cmp(&target(b.1))
+                let window = egui::Rect::from_min_size(Pos2::ZERO, self.size);
+                window
+                    .contains(a.1.center())
+                    .cmp(&window.contains(b.1.center()))
+                    .then_with(|| target(a.1).cmp(&target(b.1)))
                     .then_with(|| a.1.top().total_cmp(&b.1.top()))
             })
+    }
+
+    /// Live labels include the selected brush and diameter. These are
+    /// the same controls a screen reader can find in the active band.
+    fn paint_key(&self, slot: usize) -> String {
+        let anchor = self.rect(&sue_lang::text("paint", "layers-3"));
+        let mut keys: Vec<_> = self
+            .told
+            .iter()
+            .filter(|(_, r, on)| {
+                on.is_some() && (r.center().y - anchor.center().y).abs() < 1. && r.width() >= 43.5
+            })
+            .collect();
+        keys.sort_by(|a, b| a.1.left().total_cmp(&b.1.left()));
+        assert_eq!(keys.len(), 6, "touch paint row {keys:?}");
+        keys[slot].0.clone()
     }
 
     /// Where `name` is.
@@ -714,12 +744,25 @@ fn on_a_phone_simple_mode_keeps_its_bar_and_the_more_sheet_switches_fingers() {
         let rect = phone.rect(&sue_lang::text("paint", name));
         assert!(rect.width() >= 40.0, "{name} is thumb sized: {rect:?}");
     }
-    for name in ["simple-swap", "simple-pens", "simple-brushes", "layers-3"] {
+    for name in ["eraser", "color-2", "layers-3"] {
         assert!(
             phone.find(&sue_lang::text("paint", name)).is_some(),
             "{name}"
         );
     }
+    for i in 0..6 {
+        let name = phone.paint_key(i);
+        let rect = phone.rect(&name);
+        assert!(
+            rect.width() >= 50. && rect.height() >= 56.,
+            "{name}: {rect:?}"
+        );
+    }
+    let tool = phone.paint_key(0);
+    phone.tap(&sue_lang::text("paint", "eraser"));
+    assert_eq!(phone.on(&sue_lang::text("paint", "eraser")), Some(true));
+    phone.tap(&phone.paint_key(0));
+    assert_eq!(phone.paint_key(0), tool);
     phone.tap(&sue_lang::text("paint", "simple-more"));
     let studio = sue_lang::text("paint", "simple-to-studio");
     assert!(phone.find(&studio).is_some(), "the More sheet is open");

@@ -545,3 +545,5 @@ start-label-help = Select existing labels or add one. Labels stay on this device
 start-label-new = New label
 start-star-empty = Star a project to see it here
 start-show-more = Show more ({ $count })
+
+start-custom-size = Custom

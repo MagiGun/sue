@@ -430,8 +430,18 @@ impl SuePaint {
             .enabled(state.enabled)
             .min_icon_size(GLYPH)
             .shortcut(&keys);
+        let finger_action;
         if let Some(on) = state.checked {
             button = button.selected(on);
+            if command == "touch.finger_draws" {
+                // This is a finger preference independent of the pen tool.
+                finger_action = if on {
+                    tr!("start-draw")
+                } else {
+                    tr!("drag-pan")
+                };
+                button = button.caption(&finger_action);
+            }
         }
         button.show_at(ui, rect, theme).clicked()
     }
@@ -444,8 +454,25 @@ impl SuePaint {
             ui.scope_id().with("sue-paint-touch-color"),
             Sense::click(),
         );
+        self.paint_swatch(ui.painter(), rect, theme, response.hovered());
+        ui::focus_ring(ui, &response, rect.width().min(rect.height()) / 2.0, theme);
+        let name = tr!("color-2");
+        response
+            .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), &name));
+        if ui::tooltip(response, &Tip::new(&name), theme).clicked() {
+            self.toggle_sheet(Sheet::Color);
+        }
+    }
+
+    /// Both touch layouts show the same colors, including transparent paint.
+    pub(crate) fn paint_swatch(
+        &self,
+        painter: &egui::Painter,
+        rect: Rect,
+        theme: &Theme,
+        hovered: bool,
+    ) {
         let side = rect.width().min(rect.height());
-        let painter = ui.painter();
         let active = rect.center() - Vec2::splat(side) * 0.075;
         let other = rect.center() + Vec2::splat(side) * 0.17;
         let radius = side * 0.32;
@@ -471,19 +498,12 @@ impl SuePaint {
         painter.circle_stroke(
             active,
             radius,
-            if response.hovered() {
+            if hovered {
                 theme.focus_stroke()
             } else {
                 theme.hairline_active()
             },
         );
-        ui::focus_ring(ui, &response, side / 2.0, theme);
-        let name = tr!("color-2");
-        response
-            .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), &name));
-        if ui::tooltip(response, &Tip::new(&name), theme).clicked() {
-            self.toggle_sheet(Sheet::Color);
-        }
     }
 
     pub(crate) fn studio_bar(
@@ -1166,9 +1186,11 @@ impl SuePaint {
     ) {
         let strip = self.touch.strip;
         let facts = Facts::of(cx);
-        let actions = strip
-            .actions()
-            .skip(strip.row)
+        let actions = bars::extra_commands(ui, true)
+            .iter()
+            .copied()
+            .map(Action::Command)
+            .chain(strip.actions().skip(strip.row))
             .chain((self.docs.len() > 1).then_some(Action::Command("window.next_tab")))
             .chain(
                 (ui.ctx().content_rect().width() < 8.0 * TARGET + ROW)

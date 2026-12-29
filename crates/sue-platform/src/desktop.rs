@@ -329,7 +329,7 @@ fn create_window(
 
 /// Winit already divided the window and touch positions by the UI zoom.
 /// The system bars and keyboard still use the device's logical pixels.
-#[cfg(any(target_os = "android", target_os = "ios", test))]
+#[cfg(any(target_os = "android", target_os = "ios", target_arch = "wasm32", test))]
 fn mobile_rect(screen: egui::Rect, bars: SafeAreaInsets, keyboard: f32, zoom: f32) -> egui::Rect {
     let min = (screen.min + egui::vec2(bars.left, bars.top) / zoom).min(screen.max);
     // The keyboard also covers the home indicator.
@@ -1229,10 +1229,11 @@ impl DesktopHost {
         {
             // Pointer positions already use the page density. The observer's
             // initial (or CSS-only) buffer must not shrink egui's hit area.
-            raw.screen_rect = Some(egui::Rect::from_min_size(
-                egui::Pos2::ZERO,
-                egui::vec2(self.info.width, self.info.height) / self.ctx.zoom_factor(),
-            ));
+            let size = [self.info.width, self.info.height];
+            let zoom = self.ctx.zoom_factor();
+            let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::Vec2::from(size) / zoom);
+            self.info.safe_area = crate::web::page::insets::bars(size);
+            raw.screen_rect = Some(mobile_rect(screen, self.info.safe_area, 0., zoom));
             raw.viewports
                 .entry(egui::ViewportId::ROOT)
                 .or_default()

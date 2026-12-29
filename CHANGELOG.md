@@ -527,6 +527,10 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- Give phones and tablets a bottom bar on Sue START, with larger canvas
+  presets and separate Projects and More pages. Enlarge Simple Mode's
+  painting controls and keep them out of the artwork.
+
 - Keep Pencil grain aligned as the tip changes size. Wet wash picks
   up pigment, follows the paper and leaves a soft pooled edge. Local
   agents can adjust these settings for individual strokes.

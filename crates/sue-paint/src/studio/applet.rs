@@ -707,18 +707,31 @@ impl SueApplet for SuePaint {
     }
 
     fn templates(&self) -> Vec<sue_wm::FileTemplate> {
+        use sue_wm::icons::Icon;
         let mut templates: Vec<sue_wm::FileTemplate> = crate::dialogs::new_presets()
             .for_target(crate::dialogs::NEW_PRESET_TARGET)
             .map(|preset| {
                 // Short labels fit the wheel's wedges.
-                let label = match preset.name.as_str() {
-                    "Print (A4, 350 dpi)" => tr!("print-a4"),
-                    "Screen (Full HD)" => tr!("full-hd"),
-                    "Transparent Sprite" => tr!("sprite"),
-                    _ if preset.name == tr!("webtoon-800-x-12800") => tr!("webtoon"),
-                    name => name.to_owned(),
+                let (label, icon) = match preset.name.as_str() {
+                    name if name == tr!("print-a4-350-dpi") => (tr!("print-a4"), Some(Icon::Print)),
+                    name if name == tr!("screen-full-hd") => (tr!("full-hd"), Some(Icon::Picture)),
+                    name if name == tr!("transparent-sprite") => {
+                        (tr!("sprite"), Some(Icon::ViewGridSmall))
+                    }
+                    name if name == tr!("webtoon-800-x-12800") => {
+                        (tr!("webtoon"), Some(Icon::DocWebtoon))
+                    }
+                    name if name == tr!("square-post") => {
+                        (name.to_owned(), Some(Icon::MaterialImage))
+                    }
+                    name if name == tr!("illustration") => {
+                        (name.to_owned(), Some(Icon::DocIllustration))
+                    }
+                    name => (name.to_owned(), None),
                 };
                 let mut template = sue_wm::FileTemplate::new(tr!("picture"), label, &preset.name);
+                template.icon = icon;
+                template.touch_default = preset.name == tr!("illustration");
                 let dimension = |key: &str| preset.values.get(key)?.as_i64()?.try_into().ok();
                 template.canvas = dimension("width")
                     .zip(dimension("height"))
@@ -731,9 +744,11 @@ impl SueApplet for SuePaint {
         let mut animation =
             sue_wm::FileTemplate::new(tr!("picture"), tr!("animation"), "animation");
         animation.canvas = Some([1920, 1080]);
+        animation.icon = Some(Icon::DocAnimation);
         templates.insert(3.min(templates.len()), animation);
         let mut world = sue_wm::FileTemplate::new(tr!("picture"), tr!("world-model-name"), "world");
         world.canvas = Some(WORLD_SIZE);
+        world.icon = Some(Icon::Cube);
         templates.insert(1.min(templates.len()), world);
         templates.push(sue_wm::FileTemplate::new(
             tr!("picture"),

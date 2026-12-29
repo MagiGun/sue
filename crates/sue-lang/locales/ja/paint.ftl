@@ -2083,3 +2083,9 @@ movie-web-no-h264 = このブラウザーでは H.264 を書き出せません�
 movie-device-no-h264 = この端末では H.264 を書き出せません。AVI を選んでください。
 world-strip-frame = フレーム { $frame }
 world-camera-auto-key = カメラキー (自動)
+
+simple-all-tools = すべてのツール
+simple-presets = ブラシプリセット
+simple-choose-tool = { $tool }。描画ツールを選択
+simple-return-tool = { $tool } に戻る
+simple-size-pixels = ブラシサイズ { $size } px

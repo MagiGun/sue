@@ -92,6 +92,11 @@ pub struct FileTemplate {
     pub key: String,
     /// Optional canvas size in pixels, for the new canvas choices on Sue START.
     pub canvas: Option<[u32; 2]>,
+    /// Optional pictogram for touch launchers. Unknown presets keep their aspect preview.
+    pub icon: Option<crate::icons::Icon>,
+    /// Open this template for a first tap on Draw if there is no work
+    /// to resume. Desktop launch and explicit New are unaffected.
+    pub touch_default: bool,
 }
 
 impl FileTemplate {
@@ -106,6 +111,8 @@ impl FileTemplate {
             label: label.into(),
             key: key.into(),
             canvas: None,
+            icon: None,
+            touch_default: false,
         }
     }
 }

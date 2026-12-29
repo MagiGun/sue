@@ -1,5 +1,5 @@
 //! The top bar: the Sue button and the menus of the page (on Sue START,
-//! the Sue button only).
+//! the Sue button and, on touch screens, the current section).
 
 use egui::{Align, Align2, Id, Layout, Rect, Sense, Ui, UiBuilder, Vec2, pos2};
 use sue_platform::time::Instant;
@@ -10,7 +10,7 @@ use crate::{AppletId, ItemState, LayoutSolution, Theme};
 
 impl Shell {
     /// The top bar: the Sue button and its menu, then the page's menus (or
-    /// nothing more on Sue START).
+    /// the launcher's section name on touch screens).
     #[allow(clippy::too_many_arguments, reason = "the bar and what is in it")]
     pub(super) fn bar_ui(
         &mut self,
@@ -45,7 +45,12 @@ impl Shell {
         if open || response.hovered() {
             painter.rect_filled(face, 0.0, if open { theme.active } else { theme.hover });
         }
-        let side = Density::of(root).icon().min(face.height());
+        let side = if page.is_none() && self.form_factor() != sue_platform::FormFactor::Desktop {
+            30.
+        } else {
+            Density::of(root).icon()
+        }
+        .min(face.height());
         let mark = snap_rect(Rect::from_center_size(face.center(), Vec2::splat(side)));
         if !crate::brand::AppIcon::from_rice(&io.world.rice).paint(
             &painter,
@@ -94,8 +99,7 @@ impl Shell {
             self.run_sue_item(&command, io, now);
         }
 
-        // The page's own menus; Sue START keeps its bar quiet (the Sue
-        // button only).
+        // Phones and tablets use the space beside the app menu for the section title.
         if let Some(id) = page {
             let view = self.view(now, dt);
             let mut bar = root.new_child(
@@ -111,6 +115,8 @@ impl Shell {
             if let Some(applet) = applets.get_mut(id) {
                 applet.bar_ui(&mut bar, &mut cx);
             }
+        } else {
+            self.start_touch_header(root, layout.menus, io, theme, now);
         }
     }
 }

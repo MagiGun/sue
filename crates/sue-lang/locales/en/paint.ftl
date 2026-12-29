@@ -7083,3 +7083,9 @@ between-raster-mcp-regions =
 between-raster-mcp-note = The canvas clips moving pixels. Uncovered areas can stay transparent. No background is inferred.
 raster-guide-turn = Turn around pair
 raster-guide-turn-help = Drag a midpoint, or use the selected pair as a pivot. Turning replaces the other bends in this part. Undo restores them.
+
+simple-all-tools = All tools
+simple-presets = Brush presets
+simple-choose-tool = { $tool }. Choose a painting tool
+simple-return-tool = Return to { $tool }
+simple-size-pixels = Brush size { $size } px

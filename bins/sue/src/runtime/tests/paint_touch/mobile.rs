@@ -58,17 +58,32 @@ fn phone_bars_keep_the_canvas_clear_and_image_edits_reachable_after_rotation() {
                 "redo",
                 "save",
                 "draw-with-fingers",
-                "simple-swap",
-                "simple-pens",
                 "color-2",
                 "layers-3",
-                "place-image-ellipsis",
-                "scale-rotate-ellipsis",
             ];
             if mode == "simple" {
-                keys.extend(["simple-more", "simple-brushes"]);
+                keys.extend(["simple-more", "eraser"]);
+                if size.x >= 420. {
+                    keys.extend(["place-image-ellipsis", "scale-rotate-ellipsis"]);
+                }
+                let viewport = canvas(&phone);
+                for i in 0..6 {
+                    let target = phone.rect(&phone.paint_key(i));
+                    assert!(
+                        target.width() >= 50. && target.height() >= 56.,
+                        "slot {i} is easy to touch at {size:?}"
+                    );
+                    assert!(
+                        target.top() >= viewport.bottom() - 0.5,
+                        "{target:?} vs {viewport:?}"
+                    );
+                }
             } else {
                 keys.extend([
+                    "simple-swap",
+                    "simple-pens",
+                    "place-image-ellipsis",
+                    "scale-rotate-ellipsis",
                     "studio-fullscreen",
                     "menus-2",
                     "tool-settings",
@@ -90,10 +105,14 @@ fn phone_bars_keep_the_canvas_clear_and_image_edits_reachable_after_rotation() {
                 );
             }
             let short = size.y < 500.0;
-            let limit = if short || mode == "studio" {
-                106.0
+            // The phone header reserves 52 points. Simple uses a 60
+            // point landscape band or 72 plus 56 for the two sliders.
+            let limit = if mode == "studio" {
+                106.
+            } else if short {
+                112.5
             } else {
-                158.0
+                180.5
             };
             assert!(
                 viewport.height() >= size.y - limit,
@@ -203,7 +222,7 @@ fn custom_dimensions_and_transparent_paper_survive_rotation_and_a_category_chang
         "template-screen-size",
     ];
     targets(&phone, &controls, 44.0);
-    assert!(phone.find(&text("simple-pens")).is_none());
+    assert!(phone.find(&text("eraser")).is_none());
     phone.tap(&text("swap-width-and-height"));
     phone.tap(&text("mobile-transparent"));
     phone.tap(&text("comic"));
@@ -227,7 +246,7 @@ fn custom_dimensions_and_transparent_paper_survive_rotation_and_a_category_chang
         1,
         "no paper layer"
     );
-    assert!(phone.find(&text("simple-pens")).is_some());
+    assert!(phone.find(&text("eraser")).is_some());
 }
 
 #[test]

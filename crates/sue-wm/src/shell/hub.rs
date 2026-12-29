@@ -4,6 +4,7 @@
 //! The keyboard starts at the first recent project or at Draw.
 
 mod library;
+mod touch;
 mod welcome;
 
 use std::path::PathBuf;
@@ -112,6 +113,7 @@ pub(super) struct HubState {
     makers: bool,
     /// Where the last frame drew each button of the side bar.
     buttons: Vec<(StartButton, Rect)>,
+    tab: touch::Tab,
     /// Paint only supplies a preview once. Layers are made on demand.
     cover: Option<crate::files::Thumb>,
     quick: Vec<(String, Rect)>,
@@ -137,6 +139,7 @@ impl Default for HubState {
             thumbs: Thumbs::new(None),
             makers: false,
             buttons: Vec::new(),
+            tab: touch::Tab::default(),
             cover: None,
             quick: Vec::new(),
             library: library::Library::default(),
@@ -151,6 +154,7 @@ impl Default for HubState {
 
 impl HubState {
     pub(super) fn leave(&mut self) {
+        self.tab = touch::Tab::default();
         self.search.clear();
         self.library = library::Library::default();
         self.availability.clear();
@@ -184,12 +188,16 @@ struct Recent {
 impl Recent {
     /// What a click on the card does, and what its Remove (or Discard)
     /// does.
-    fn acts(&self) -> (HubRow, HubRow) {
+    fn acts(&self, only_stars: bool) -> (HubRow, HubRow) {
         match &self.kept {
             Some(id) => (HubRow::Recover(id.clone()), HubRow::Discard(id.clone())),
             None => (
                 HubRow::Open(self.path.clone()),
-                HubRow::Remove(self.path.clone()),
+                if only_stars {
+                    HubRow::Star(self.path.clone())
+                } else {
+                    HubRow::Remove(self.path.clone())
+                },
             ),
         }
     }
@@ -212,8 +220,21 @@ struct Plan {
 }
 
 impl Shell {
+    /// Search, tags and stars belong to Projects. Home always presents
+    /// the most recent project even when a saved search has no results.
+    fn start_projects(&self) -> bool {
+        self.form_factor() == FormFactor::Desktop || self.hub.tab == touch::Tab::Projects
+    }
+
+    fn start_favorites(&self) -> bool {
+        self.start_projects() && self.hub.library.favorites
+    }
+
     /// Order and filter before paging. Only check availability on displayed cards.
     fn start_recents(&mut self, io: &ShellIo<'_>, now: sue_platform::time::Instant) -> Vec<Recent> {
+        if !self.start_projects() && self.hub.tab == touch::Tab::More {
+            return Vec::new();
+        }
         let mut recent: Vec<Recent> = io
             .work
             .recent()
@@ -245,9 +266,14 @@ impl Shell {
                     kept: Some(kept.id.clone()),
                 }),
         );
-        self.hub
-            .library
-            .filter(io.work, &mut recent, &self.hub.search);
+        if self.start_projects() {
+            self.hub
+                .library
+                .filter(io.work, &mut recent, &self.hub.search);
+        } else {
+            recent.sort_by_key(|item| std::cmp::Reverse(item.when));
+            recent.truncate(1);
+        }
         let cache = &mut self.hub.availability;
         cache.retain(|path, _| recent.iter().any(|item| &item.path == path));
         for file in recent.iter_mut().filter(|item| item.kept.is_none()) {
@@ -421,21 +447,64 @@ impl Shell {
         } else {
             Density::Regular
         };
-        let recents = self.start_recents(io, now);
+        if touch
+            && live
+            && self.window().is_none()
+            && !self.palette_open()
+            && !self.sue_menu_open()
+            && self.recovery.is_none()
+        {
+            if ui.input(|i| i.modifiers.command && i.key_pressed(Key::F)) {
+                self.hub.tab = touch::Tab::Projects;
+            } else if self.hub.tab != touch::Tab::Home
+                && !ui.ctx().text_edit_focused()
+                && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape))
+            {
+                self.hub.tab = touch::Tab::Home;
+            }
+        }
         let (make, about) = self.start_side(io);
-        let icons_only = form == FormFactor::Mobile || area.width() < ICONS_ONLY;
-        let plan = Self::start_plan(area, density, icons_only, self.hub.list);
+        let plan = if touch {
+            Self::touch_plan(area, self.hub.list)
+        } else {
+            self.hub.tab = touch::Tab::Home;
+            Self::start_plan(area, density, area.width() < ICONS_ONLY, self.hub.list)
+        };
         let mut acts = Vec::new();
         let mut walk = Vec::new();
         let mut side = Vec::new();
+        let mut nav = Vec::new();
         density.scope(&mut ui, |ui| {
-            Self::start_sidebar(ui, &plan, (&make, &about), theme, io, &mut acts, &mut side);
+            if touch {
+                nav = self.start_navigation(ui, plan.bar, &make, theme, &mut acts, &mut side);
+            } else {
+                Self::start_sidebar(ui, &plan, (&make, &about), theme, io, &mut acts, &mut side);
+            }
         });
+        let recents = self.start_recents(io, now);
         let mut scrolled = ui.new_child(UiBuilder::new().max_rect(plan.scroll));
         scrolled.set_clip_rect(plan.scroll.intersect(area));
         density.scope(&mut scrolled, |ui| {
-            ScrollView::vertical("sue-hub-start").show(ui, theme, |ui| {
-                self.start_page(ui, &plan, &recents, io, theme, &mut acts, &mut walk);
+            let scroll = if touch {
+                ScrollView::vertical(("start-tab", self.hub.tab))
+            } else {
+                ScrollView::vertical("sue-hub-start")
+            };
+            scroll.show(ui, theme, |ui| match (touch, self.hub.tab) {
+                (true, touch::Tab::Home) => self.touch_home(
+                    ui, &plan, &recents, &make, io, theme, &mut acts, &mut side, &mut walk,
+                ),
+                (true, touch::Tab::More) => self.touch_more(
+                    ui,
+                    &plan,
+                    (&make, &about),
+                    io,
+                    theme,
+                    &mut acts,
+                    &mut side,
+                    &mut walk,
+                ),
+                _ => self.start_page(ui, &plan, &recents, io, theme, &mut acts, &mut walk),
             });
         });
         self.hub.buttons = side
@@ -443,9 +512,17 @@ impl Shell {
             .map(|(what, response): &(StartButton, egui::Response)| (*what, response.rect))
             .collect();
         if live {
-            let side: Vec<egui::Response> =
-                side.into_iter().map(|(_, response)| response).collect();
-            Self::start_keyboard(&ui, &walk, &side, &recents, plan.columns, &mut acts);
+            let focus = if touch {
+                nav
+            } else {
+                side.into_iter().map(|(_, response)| response).collect()
+            };
+            let columns = if self.start_projects() {
+                plan.columns
+            } else {
+                1
+            };
+            self.start_keyboard(&ui, &walk, &focus, &recents, columns, &mut acts);
         }
         if self.hub.thumbs.poll() {
             root.ctx()
@@ -706,7 +783,7 @@ impl Shell {
             ago
         };
         let favorite = io.work.is_favorite(&item.path);
-        let only_stars = self.hub.library.favorites;
+        let only_stars = self.start_favorites();
         let label = if only_stars {
             tr!("start-star-off")
         } else if item.kept.is_some() {
@@ -714,7 +791,9 @@ impl Shell {
         } else {
             tr!("start-remove")
         };
-        if ui.max_rect().height() <= LIST_HEIGHT + 0.5 {
+        if ui.max_rect().height() <= LIST_HEIGHT + 0.5
+            || (Density::of(ui) == Density::Touch && ui.max_rect().height() <= 112.)
+        {
             let row = welcome::project_row(ui, item, thumbnail, &detail, &label, theme);
             let action = row
                 .action
@@ -722,8 +801,7 @@ impl Shell {
             if let Some(act) = Self::start_card_menu(ui, &row.menu, item, only_stars, theme) {
                 acts.push(act);
             }
-            let (open, remove) = item.acts();
-            let remove = self.hub.library.trailing(item, remove);
+            let (open, remove) = item.acts(only_stars);
             self.hub_rows.push((open.clone(), row.main.rect));
             self.hub_rows.push((remove.clone(), row.remove.rect));
             if let Some(change) = action {
@@ -765,8 +843,7 @@ impl Shell {
             ),
             Vec2::splat(side),
         );
-        let (open, remove) = item.acts();
-        let remove = self.hub.library.trailing(item, remove);
+        let (open, remove) = item.acts(only_stars);
         self.hub_rows.push((open.clone(), card));
         self.hub_rows.push((remove.clone(), remove_at));
         walk.push(response.clone());
@@ -811,6 +888,7 @@ impl Shell {
     /// list; the Menu key and Shift+F10 open its menu. In the side bar
     /// Up and Down walk the buttons and Right goes back to the cards.
     fn start_keyboard(
+        &self,
         ui: &Ui,
         walk: &[egui::Response],
         side: &[egui::Response],
@@ -818,10 +896,15 @@ impl Shell {
         columns: usize,
         acts: &mut Vec<HubRow>,
     ) {
+        let touch = self.form_factor() != FormFactor::Desktop;
         let ctx = ui.ctx();
         // The side bar first: the cards' scope, finished after it, takes
         // the first focus when there are cards.
-        let mut bar = FocusScope::new("sue-hub-side").roving(Roving::Vertical);
+        let mut bar = FocusScope::new("sue-hub-side").roving(if touch {
+            Roving::Horizontal
+        } else {
+            Roving::Vertical
+        });
         for response in side {
             bar.add(response);
         }
@@ -851,9 +934,11 @@ impl Shell {
         };
         if let Some(button) = side.iter().find(|response| response.has_focus()) {
             lock(button.id);
-            let right = ctx.input_mut(|input| input.consume_key(Modifiers::NONE, Key::ArrowRight));
-            if right && let Some(first) = walk.first() {
+            let key = if touch { Key::ArrowUp } else { Key::ArrowRight };
+            let enter = ctx.input_mut(|input| input.consume_key(Modifiers::NONE, key));
+            if enter && let Some(first) = walk.first() {
                 first.request_focus();
+                first.scroll_to_me(None);
             }
             return;
         }
@@ -874,11 +959,20 @@ impl Shell {
                 input.consume_key(Modifiers::SHIFT, Key::F10) || input.consume_key(none, Key::Menu),
             )
         });
-        if left
-            && focused % columns == 0
-            && let Some(first) = side.first()
-        {
-            first.request_focus();
+        let back = if touch {
+            down && focused + columns > last
+        } else {
+            left && focused % columns == 0
+        };
+        if back {
+            let target = match (touch, self.hub.tab) {
+                (true, touch::Tab::More) => side.last(),
+                (true, touch::Tab::Projects) if self.page_rect().width() >= 200. => side.get(1),
+                _ => side.first(),
+            };
+            if let Some(target) = target {
+                target.request_focus();
+            }
             return;
         }
         let target = if left {
@@ -897,9 +991,9 @@ impl Shell {
             walk[target].scroll_to_me(None);
         }
         if delete && let Some(item) = recents.get(focused) {
-            acts.push(item.acts().1);
+            acts.push(item.acts(self.start_favorites()).1);
         }
-        if menu {
+        if menu && focused < recents.len() {
             let card = walk[focused].rect;
             let widget = if recents.get(focused).is_some_and(|item| item.gone) {
                 walk[focused].id.with("gone-menu")
@@ -981,13 +1075,6 @@ impl Shell {
             }
             // Off the list at once: no question, and no file is touched.
             // The notice's Undo puts it back where it stood.
-            HubRow::Remove(path) if self.hub.library.favorites => {
-                io.requests
-                    .push(ShellRequest::Labels(crate::LabelEdit::Favorite {
-                        path,
-                        on: false,
-                    }));
-            }
             HubRow::Remove(path) => {
                 let name = path.file_name().map_or_else(
                     || path.display().to_string(),
@@ -1028,6 +1115,9 @@ impl Shell {
     ) {
         let request = match button {
             StartButton::Draw => {
+                if self.form_factor() != FormFactor::Desktop && Self::first_drawing(io) {
+                    return;
+                }
                 let studio = io
                     .applets
                     .with_role(crate::AppletRole::Studio)

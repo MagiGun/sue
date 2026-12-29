@@ -5842,3 +5842,13 @@ Preserve the public SUT image references, including unknown entries,
 while editing unrelated settings. A changed tip or texture must replace
 its own selection. Retained catalog identity is charged to the material
 budget. See [Brush files](docs/brush-files.md) for the opaque cases.
+
+### Touch launcher and Simple Mode controls
+
+The touch launcher uses shell form factor and the safe page for
+placement. It shares command dispatch, presets and the projects library
+with desktop. Each tab keeps its own scroll position. Templates carry
+an optional icon, supplied by the owning applet. The location of the
+navigation row is also excluded from the notice area. See the hub
+and paint_touch::launcher runtime tests. The Simple Mode strip uses
+the same tools and sheets as before and adapts to available width.

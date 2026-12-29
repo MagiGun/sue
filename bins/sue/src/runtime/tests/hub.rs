@@ -696,10 +696,10 @@ fn a_narrow_start_folds_the_side_bar_to_its_icons() {
     assert!(runtime.answer_pick(&photo, &mut NoTextures, start));
     let _ = std::fs::remove_dir_all(&root);
 
-    // A phone: icons only, as large as a finger needs.
+    // The same commands move into the launcher's bottom navigation and pages on a phone.
     let size = vec2(390.0, 844.0);
     let ctx = egui::Context::default();
-    let (mut runtime, root, _) = on_start("start-side-phone", size, true);
+    let (mut runtime, root, phone_photo) = on_start("start-side-phone", size, true);
     runtime
         .engine
         .history
@@ -717,11 +717,14 @@ fn a_narrow_start_folds_the_side_bar_to_its_icons() {
         runtime.shell.form_factor(),
         sue_platform::FormFactor::Mobile
     );
-    assert_eq!(side_buttons(&runtime).len(), 7);
-    for (what, rect) in runtime.shell.start_buttons() {
-        assert!(rect.height() >= 44.0, "{what:?} takes a finger: {rect:?}");
-        assert!(rect.right() < 70.0, "{what:?} keeps to the edge: {rect:?}");
-    }
+    let draw = side(&runtime, StartButton::Draw);
+    let open = side(&runtime, StartButton::Open);
+    assert!(draw.width() >= 52. && draw.height() >= 52.);
+    assert!(draw.center().y > size.y - 50.);
+    assert!((draw.center().x - size.x / 2.).abs() < 1.);
+    assert!(open.left() > draw.right() && (open.top() - draw.top()).abs() < 1.);
+    frames(&mut runtime, &ctx, size, start, click_at(open.center()));
+    assert!(runtime.answer_pick(&phone_photo, &mut NoTextures, start));
     let _ = std::fs::remove_dir_all(&root);
 }
 
@@ -903,6 +906,55 @@ fn draw_resumes_the_exact_current_canvas_and_sample_opens_editable_layers() {
 }
 
 #[test]
+fn touch_draw_starts_one_blank_illustration_and_resumes_it_across_visits() {
+    for (form, size) in [("phone", vec2(390., 844.)), ("tablet", vec2(768., 1024.))] {
+        let ctx = egui::Context::default();
+        let start = Instant::now();
+        let (mut runtime, root, _) = on_start(&format!("quick-draw-{form}"), size, false);
+        runtime
+            .engine
+            .history
+            .apply(
+                &mut runtime.engine.world,
+                sue_wm::RiceEdit(sue_rice::SetRiceValue::new(
+                    sue_wm::INTERFACE_KEY,
+                    sue_rice::RiceValue::Text(form.to_owned()),
+                )),
+            )
+            .unwrap();
+        frames(&mut runtime, &ctx, size, start, |_| Vec::new());
+        let paint = AppletId::new(sue_paint::ID).unwrap();
+        let mut first = None;
+        for _ in 0..2 {
+            let at = side(&runtime, StartButton::Draw).center();
+            frames(&mut runtime, &ctx, size, start, click_at(at));
+            assert_eq!(runtime.shell.page(), Some(&paint));
+            let picture = runtime.applets.get(&paint).unwrap().focus().unwrap();
+            assert_eq!(
+                *first.get_or_insert(picture),
+                picture,
+                "Draw must preserve the open canvas"
+            );
+            let arena = &runtime.engine.world.arena;
+            assert_eq!(
+                sue_model::picture::size(arena.get_by_id(picture).unwrap()),
+                Some([1600, 1200])
+            );
+            assert_eq!(
+                arena
+                    .iter()
+                    .filter(|(_, entity)| sue_model::picture::size(entity).is_some())
+                    .count(),
+                1
+            );
+            runtime.request(ShellRequest::Hub, &mut NoTextures, start);
+            frames(&mut runtime, &ctx, size, start, |_| Vec::new());
+        }
+        let _ = std::fs::remove_dir_all(root);
+    }
+}
+
+#[test]
 fn world_space_start_opens_a_camera_plane_and_tracks_in_one_click() {
     use sue_paint::{anim, three::world};
 
@@ -1078,7 +1130,19 @@ fn start_buttons_do_not_overlap_the_templates_at_phone_or_tablet_width() {
                     .iter()
                     .all(|(_, other)| !other.intersects(*rect))
             );
-            assert!(buttons.iter().all(|(_, other)| !other.intersects(*rect)));
+            // Offscreen content can share coordinates with the fixed bar.
+            // Only the scrolling page portion accepts a gesture.
+            let mut visible = runtime.shell.page_rect();
+            visible.max.y = draw.top() - 1.;
+            let shown = visible.intersect(*rect);
+            if shown.is_positive() {
+                assert!(
+                    buttons
+                        .iter()
+                        .filter(|(id, _)| *id != StartButton::Settings)
+                        .all(|(_, other)| !other.intersects(shown))
+                );
+            }
         }
     }
     let _ = std::fs::remove_dir_all(root);

@@ -3081,3 +3081,21 @@ tip images separately. Try both on a new layer, save the palette and
 reopen it. If a SUT brush reports that an image could not be read, keep
 a copy of the original download. A proprietary layer may have only a
 thumbnail available for painting.
+
+### Getting around on a phone or tablet
+
+Home on Sue START lets you resume a canvas, open the sample artwork,
+or begin with a preset. Custom opens the full new canvas dialog. Use
+Projects for your recent work, favorites, labels, search and list or
+grid view. Draw resumes your canvas or starts a blank Illustration.
+Open uses your file picker. At very large interface sizes, look in
+More for Open and in the top bar for Home. More also includes recovery, the command palette, settings
+and the startup preference.
+
+In Simple Mode, use the bottom row to choose a tool, switch to the
+eraser, adjust brush size, pick a color or open Layers. More includes
+the full tool list, brush presets, image import and transform. You can
+hide the sliders to free up space for your art. Drag a slider to adjust
+the current value, tap the line to jump, or tap the number to type.
+Sizes opens the preset diameters. The finger button says Draw or Pan
+to show what one finger does. Studio Mode keeps the desktop toolset.

@@ -38,14 +38,14 @@ fn mobile_sheet_small_pens_grid_and_brush_settings_are_tappable() {
     let _english = sue_lang::scope(sue_lang::ENGLISH);
     let mut driver = TouchDriver::new("sheets-pens", "phone", "simple", vec2(320.0, 568.0));
     let layers = layer_count(&driver.runtime);
-    driver.tap(&sue_lang::text("paint", "simple-pens"));
+    driver.tap(&driver.paint_key(0));
     let pen = hit(&driver, "pen");
     let brush = hit(&driver, "brush");
     assert_eq!(pen.top(), brush.top(), "three tools fit the first row");
     assert!(pen.right() < brush.left());
     hit(&driver, "eraser");
     tap(&mut driver, "pen");
-    driver.tap(&sue_lang::text("paint", "simple-brushes"));
+    driver.tap(&driver.paint_key(2));
     for key in [
         "phone-presets",
         "phone-settings",
@@ -54,6 +54,7 @@ fn mobile_sheet_small_pens_grid_and_brush_settings_are_tappable() {
     ] {
         hit(&driver, key);
     }
+    tap(&mut driver, "phone-settings");
     tap(&mut driver, "open-sub-tool-detail");
     hit(&driver, "phone-category");
     tap(&mut driver, "lock-sub-tool-settings");

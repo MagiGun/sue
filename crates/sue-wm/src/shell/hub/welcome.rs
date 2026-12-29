@@ -1,6 +1,8 @@
 //! The content beside the launcher rail. The cover is also a project
 //! that opens through the studio's normal template mechanism.
 
+mod home;
+
 use super::*;
 use crate::ui::{Radius, button, focus_ring, search_field};
 use crate::{AppletId, AppletRole, FileTemplate, StartSample};
@@ -43,7 +45,7 @@ impl Studio {
     }
 }
 
-fn line(ui: &Ui, rect: Rect, text: &str, role: TextRole, ink: Color32, theme: &Theme) {
+pub(super) fn line(ui: &Ui, rect: Rect, text: &str, role: TextRole, ink: Color32, theme: &Theme) {
     let mut job =
         egui::text::LayoutJob::simple_singleline(text.to_owned(), theme.text_font(role), ink);
     job.wrap = egui::text::TextWrapping::truncate_at_width(rect.width().max(0.));
@@ -70,7 +72,13 @@ fn backdrop(
     painter.rect_filled(area, corners, ground);
     let Some((id, [w, h])) = texture else { return };
     let aspect = w as f32 / (h as f32).max(1.);
-    let width = area.width().min(area.height() * aspect * 1.41);
+    // The desktop title sits on a solid margin. The touch caption is
+    // on the image itself, so let the scene reach both edges in landscape.
+    let width = if Density::of(ui) == Density::Touch {
+        area.width()
+    } else {
+        area.width().min(area.height() * aspect * 1.41)
+    };
     let image = Rect::from_min_max(pos2(area.right() - width, area.top()), area.max);
     let ratio = width / (area.height() * aspect).max(1.);
     let span = vec2(ratio.min(1.), (1. / ratio).min(1.));
@@ -99,6 +107,18 @@ fn backdrop(
 }
 
 impl Shell {
+    /// Never start a second drawing on a round trip through START.
+    pub(super) fn first_drawing(io: &mut ShellIo<'_>) -> bool {
+        if let Some(studio) = Studio::main(io)
+            && studio.current.is_none()
+            && let Some(choice) = studio.templates.iter().find(|item| item.touch_default)
+        {
+            studio.open(io, &choice.key);
+            return true;
+        }
+        false
+    }
+
     /// Template keys and hit rectangles on the last visible launch page.
     #[must_use]
     pub fn start_templates(&self) -> &[(String, Rect)] {
@@ -141,6 +161,11 @@ impl Shell {
                 )
                 .map(|id| (id, cover.size))
         });
+        if Density::of(ui) == Density::Touch {
+            backdrop(ui, area, texture, None, theme);
+            self.touch_sample(ui, area, studio, io, theme);
+            return;
+        }
         let narrow = area.width() < 440.;
         let mut image = area;
         if narrow {
@@ -236,6 +261,7 @@ impl Shell {
         acts: &mut Vec<HubRow>,
         walk: &mut Vec<egui::Response>,
     ) {
+        let projects = Density::of(ui) == Density::Touch;
         let studio = Studio::main(io);
         let top = ui.cursor().top();
         let w = plan.width;
@@ -253,13 +279,27 @@ impl Shell {
         let space = if narrow || short { 14. } else { 26. };
         let pad = if narrow || short { 12. } else { 28. };
         let mut y = top + pad;
-        let hit = Density::Touch.control_height();
+        let hit = if projects {
+            52.
+        } else {
+            Density::Touch.control_height()
+        };
         let row = |at, h| Rect::from_min_size(pos2(plan.left, at), vec2(w, h));
         if plan.icons_only {
             Self::wordmark(ui, row(y, 34.), theme, io);
             y += 46.;
         }
-        if let Some(studio) = &studio {
+        if projects {
+            if let Some(name) = studio.as_ref().and_then(|studio| studio.current.as_deref())
+                && !self.hub.library.favorites
+                && self.hub.search.is_empty()
+                && !self.hub.library.tags
+            {
+                let resume = row(y, 76.);
+                home::resume(ui, resume, name, theme, acts);
+                y = resume.bottom() + 12.;
+            }
+        } else if let Some(studio) = &studio {
             if let Some(name) = &studio.current {
                 let strip = row(y, hit);
                 let label = tr!("start-return");
@@ -300,7 +340,11 @@ impl Shell {
                 y = self.start_canvases(ui, row(y, 0.), studio, io, theme) + space;
             }
         }
-        let head_h = Density::of(ui).control_height().max(36.);
+        let head_h = if projects {
+            50.
+        } else {
+            Density::of(ui).control_height().max(36.)
+        };
         let mut head = row(y, head_h);
         if recent {
             let stacked = w < 620.;
@@ -404,7 +448,7 @@ impl Shell {
                 && ui.input(|i| i.key_pressed(Key::Enter))
                 && let Some(item) = recents.iter().find(|item| !item.gone)
             {
-                acts.push(item.acts().0);
+                acts.push(item.acts(false).0);
             }
             if find.lost_focus() && ui.input(|i| i.key_pressed(Key::Escape)) {
                 self.hub.search.clear();
@@ -446,6 +490,31 @@ impl Shell {
                     theme,
                 );
                 y += 62.;
+            } else if projects {
+                let icon = Rect::from_center_size(
+                    pos2(plan.left + w / 2., y + 52.),
+                    Vec2::splat(Density::Touch.control_height() + Density::Touch.icon()),
+                );
+                crate::icons::paint(ui.painter(), icon, Icon::Projects, theme.text_muted());
+                let hint = tr!("start-first-hint");
+                let text = ui.painter().layout(
+                    hint,
+                    theme.text_font(TextRole::Title),
+                    theme.text_muted(),
+                    w,
+                );
+                let at = pos2(plan.left + (w - text.size().x) / 2., icon.bottom() + 16.);
+                let top = at.y + text.size().y + 26.;
+                ui.painter().galley(at, text, theme.text_muted());
+                let width = w.min(218.);
+                let file = Rect::from_min_size(
+                    pos2(plan.left + (w - width) / 2., top),
+                    vec2(width, hit + theme.space(Space::P4)),
+                );
+                if home::open_file(ui, file, theme).clicked() {
+                    acts.push(HubRow::Button(StartButton::Open));
+                }
+                y = file.bottom() + 16.;
             } else {
                 let room = !narrow && w >= 510.;
                 let inset = theme.space(if room { Space::P16 } else { Space::P8 });
@@ -527,6 +596,10 @@ impl Shell {
             self.hub.library.more_rect = Some(rect);
             y = rect.bottom();
         }
+        if projects {
+            ui.set_min_height(y - top + pad.max(self.toasts.covered()));
+            return;
+        }
         if recent && let Some(studio) = &studio {
             y = self.start_canvases(ui, row(y + space, 0.), studio, io, theme);
             if studio.sample.is_some() {
@@ -540,11 +613,17 @@ impl Shell {
             }
         }
         let pref = row(y + space, hit);
-        self.start_preference(ui, pref, io, theme);
+        let _ = self.start_preference(ui, pref, io, theme);
         ui.set_min_height(pref.bottom() - top + pad.max(self.toasts.covered()));
     }
 
-    fn start_preference(&mut self, ui: &Ui, rect: Rect, io: &mut ShellIo<'_>, theme: &Theme) {
+    fn start_preference(
+        &mut self,
+        ui: &Ui,
+        rect: Rect,
+        io: &mut ShellIo<'_>,
+        theme: &Theme,
+    ) -> egui::Response {
         let checked = !crate::opens_in_workspace(&io.world.rice);
         let label = tr!("start-startup");
         let target = Rect::from_min_size(rect.min, vec2(rect.width().min(242.), rect.height()));
@@ -563,6 +642,7 @@ impl Shell {
             }
             self.touch();
         }
+        check
     }
 
     fn start_canvases(
@@ -582,8 +662,19 @@ impl Shell {
         // narrow card can otherwise hide half the height on a phone.
         let pad = theme.card_padding();
         let inset = theme.space(Space::P8);
-        let caption = theme.text_font(TextRole::Caption);
-        let title_font = theme.text_font(TextRole::BodyStrong);
+        let mobile = Density::of(ui) == Density::Touch;
+        let caption_role = if mobile {
+            TextRole::Body
+        } else {
+            TextRole::Caption
+        };
+        let name_role = if mobile {
+            TextRole::Title
+        } else {
+            TextRole::BodyStrong
+        };
+        let caption = theme.text_font(caption_role);
+        let title_font = theme.text_font(name_role);
         let mut text_width = 0_f32;
         let sizes: Vec<_> = choices
             .iter()
@@ -607,21 +698,44 @@ impl Shell {
             })
             .collect();
         let min_card = text_width.ceil() + pad + inset;
-        let (columns, rows, cell) = preset_grid(width, min_card, choices.len());
-        let icon = cell >= 157. && cell >= min_card + pad + Density::Touch.icon();
-        let height = if width < 440. { 56. } else { 68. };
-        let title =
-            Rect::from_min_size(head.min, vec2(width, theme.line_height(TextRole::Heading)));
-        line(
-            ui,
-            title,
-            &tr!("start-quick-canvas"),
-            TextRole::Heading,
-            theme.text,
-            theme,
-        );
-        let top = title.bottom() + theme.space(Space::P12);
-        let radius = theme.radius(Radius::Lg);
+        // Leave room for an identifiable glyph. Two comfortable columns
+        // read better on phones than three text-only presets.
+        let card_width = if mobile {
+            min_card.max(169.0_f32.min((width - 12.) * 0.5))
+        } else {
+            min_card
+        };
+        let (columns, rows, cell) = preset_grid(width, card_width, choices.len());
+        let glyph_size = if mobile {
+            (cell - min_card - pad).clamp(24., 32.)
+        } else {
+            Density::Touch.icon()
+        };
+        let icon = (mobile || cell >= 157.) && cell >= min_card + pad + glyph_size;
+        let height = if mobile {
+            if cell < 164. { 76. } else { 86. }
+        } else if width < 440. {
+            56.
+        } else {
+            68.
+        };
+        let mut top = head.top();
+        let mut radius = theme.radius(Radius::Lg);
+        if mobile {
+            radius *= 2.;
+        } else {
+            let title =
+                Rect::from_min_size(head.min, vec2(width, theme.line_height(TextRole::Heading)));
+            line(
+                ui,
+                title,
+                &tr!("start-quick-canvas"),
+                TextRole::Heading,
+                theme.text,
+                theme,
+            );
+            top = title.bottom() + theme.space(Space::P12);
+        }
         for (i, (choice, size)) in choices.iter().zip(sizes).enumerate() {
             let Some((w, h, detail)) = size else {
                 continue;
@@ -660,7 +774,17 @@ impl Shell {
                     painter.rect_stroke(area, radius, theme.hairline(), StrokeKind::Inside);
                 }
                 let key = theme.text_muted_on(panel);
-                let col = if icon {
+                let col = if mobile
+                    && icon
+                    && let Some(symbol) = choice.icon
+                {
+                    let glyph = Rect::from_center_size(
+                        area.left_center() + Vec2::X * (pad + glyph_size / 2.),
+                        Vec2::splat(glyph_size),
+                    );
+                    crate::icons::paint(painter, glyph, symbol, theme.text);
+                    glyph.right() + pad
+                } else if icon {
                     let ratio = w.max(1) as f32 / h.max(1) as f32;
                     let side = Density::Touch.icon();
                     let glyph = vec2(
@@ -683,7 +807,7 @@ impl Shell {
                 } else {
                     area.left() + pad
                 };
-                let line_height = theme.line_height(TextRole::BodyStrong) + theme.space(Space::P2);
+                let line_height = theme.line_height(name_role) + theme.space(Space::P2);
                 let text = |top| {
                     Rect::from_min_size(
                         pos2(col, top),
@@ -694,18 +818,11 @@ impl Shell {
                     ui,
                     text(area.center().y - line_height),
                     name,
-                    TextRole::BodyStrong,
+                    name_role,
                     theme.text,
                     theme,
                 );
-                line(
-                    ui,
-                    text(area.center().y),
-                    &detail,
-                    TextRole::Caption,
-                    key,
-                    theme,
-                );
+                line(ui, text(area.center().y), &detail, caption_role, key, theme);
                 focus_ring(ui, &response, radius, theme);
             }
             if response.clicked() {
@@ -762,13 +879,25 @@ pub(super) fn project_row(
     theme: &Theme,
 ) -> ProjectRow {
     let rect = ui.max_rect();
-    let side = Density::Touch.icon_button();
+    let touch = Density::of(ui) == Density::Touch;
+    let stacked = touch && rect.width() < 312.;
+    let side = if touch {
+        50.
+    } else {
+        Density::Touch.icon_button()
+    };
     let button = Rect::from_center_size(
-        rect.right_center() - Vec2::X * (side / 2. + theme.space(Space::P4)),
+        rect.right_center() - Vec2::X * (side / 2. + theme.space(Space::P4))
+            + Vec2::Y * if stacked { 27. } else { 0. },
         Vec2::splat(side),
     );
-    let action =
-        (item.kept.is_none() && rect.width() >= 205.).then(|| button.translate(-Vec2::X * side));
+    let action = (item.kept.is_none() && (touch || rect.width() >= 205.)).then(|| {
+        if stacked {
+            button.translate(-Vec2::Y * 54.)
+        } else {
+            button.translate(-Vec2::X * side)
+        }
+    });
     let body = Rect::from_min_max(
         rect.min,
         pos2(action.unwrap_or(button).left(), rect.bottom()),
@@ -800,26 +929,41 @@ pub(super) fn project_row(
     let muted = theme.text_muted_on(fill);
     let key = if item.gone { muted } else { theme.text };
     let content = rect.shrink(theme.space(Space::P8));
-    let preview = Rect::from_min_size(content.min, Vec2::splat(content.height()));
-    ui.painter()
-        .rect_filled(preview, theme.corner(Radius::Md), theme.surface(0));
-    if let Thumbnail::Picture(id, [w, h]) = thumb
-        && w > 0
-        && h > 0
-    {
-        let size = vec2(w as f32, h as f32);
-        let fitted = size * (preview.width() / size.x.max(size.y)).min(1.);
-        egui::Image::new((id, fitted))
-            .paint_at(ui, Rect::from_center_size(preview.center(), fitted));
+    let show = !touch || rect.width() >= 254.;
+    let preview_side = if touch {
+        content.height().min(64.)
     } else {
-        crate::icons::paint(
-            ui.painter(),
-            preview.shrink(theme.card_padding()),
-            item.icon,
-            muted,
-        );
+        content.height()
+    };
+    let preview = Rect::from_center_size(
+        content.left_center() + Vec2::X * preview_side / 2.,
+        Vec2::splat(preview_side),
+    );
+    if show {
+        ui.painter()
+            .rect_filled(preview, theme.corner(Radius::Md), theme.surface(0));
+        if let Thumbnail::Picture(id, [w, h]) = thumb
+            && w > 0
+            && h > 0
+        {
+            let size = vec2(w as f32, h as f32);
+            let fitted = size * (preview.width() / size.x.max(size.y)).min(1.);
+            egui::Image::new((id, fitted))
+                .paint_at(ui, Rect::from_center_size(preview.center(), fitted));
+        } else {
+            crate::icons::paint(
+                ui.painter(),
+                preview.shrink(theme.card_padding()),
+                item.icon,
+                muted,
+            );
+        }
     }
-    let left = preview.right() + theme.card_padding();
+    let left = if show {
+        preview.right() + theme.card_padding()
+    } else {
+        content.left() + 4.
+    };
     let width = (body.right() - left - theme.space(Space::P4)).max(0.);
     let height = theme.line_height(TextRole::Title);
     let title = Rect::from_min_size(pos2(left, rect.center().y - height), vec2(width, height));
@@ -842,7 +986,18 @@ pub(super) fn project_row(
             theme,
         );
     } else {
-        line(ui, info, detail, TextRole::Caption, muted, theme);
+        line(
+            ui,
+            info,
+            detail,
+            if touch {
+                TextRole::Body
+            } else {
+                TextRole::Caption
+            },
+            muted,
+            theme,
+        );
     }
     focus_ring(ui, &main, radius, theme);
     let remove = crate::ui::icon_button(("forget", &item.path), Icon::Close, remove_label)

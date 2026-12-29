@@ -12,6 +12,23 @@ use crate::studio::SuePaint;
 pub(crate) const TARGET: f32 = Density::Touch.icon_button();
 pub(crate) const ROW: f32 = TARGET + 8.0;
 pub(crate) const GLYPH: f32 = 23.0;
+pub(crate) const MAIN: [&str; 4] = ["edit.undo", "edit.redo", "file.save", "touch.finger_draws"];
+
+fn header_slot() -> egui::Id {
+    egui::Id::unique("touch-visible-actions")
+}
+
+/// If zoom has reduced the safe header to two or three buttons,
+/// keep hidden commands in the menu. Simple already has its own
+/// Draw with Fingers row in More.
+pub(crate) fn extra_commands(ui: &Ui, studio: bool) -> &'static [&'static str] {
+    let shown = ui
+        .data(|data| data.get_temp::<usize>(header_slot()))
+        .unwrap_or(MAIN.len());
+    let end = if studio { MAIN.len() } else { MAIN.len() - 1 };
+    &MAIN[shown.min(end)..end]
+}
+
 pub(crate) const EDIT: [&str; 2] = ["file.place_image", "edit.transform.scale"];
 
 /// Split a bar into equal targets. Keep adjacent controls together on a
@@ -42,7 +59,8 @@ pub(crate) fn divider(ui: &Ui, slot: Rect, theme: &Theme) {
 
 impl SuePaint {
     /// Back, document name where it fits, undo/redo, save and input
-    /// mode. The final slot is always the mode's own control.
+    /// mode. Simple puts More in the header when its lower row is too
+    /// short for that button. Larger screens get image editing controls.
     pub(crate) fn touch_header(
         &mut self,
         ui: &Ui,
@@ -52,16 +70,42 @@ impl SuePaint {
         studio: bool,
     ) -> Option<String> {
         let creating = self.new_canvas.category.is_some();
-        // A portrait phone has space for one extra control. Keep Fit
-        // beside drawing input. Simple also offers Reference under More.
-        let fit = bar.width() >= 7. * TARGET;
-        let reference = !studio && bar.width() >= 8. * TARGET;
-        let count = 6 + usize::from(reference) + usize::from(fit);
+        // The Sue button occupies the first square of the safe header.
+        // That square plus the menu width is the exact painting width.
+        let overflow = !studio && !crate::simple::shows_bottom_more(bar.width() + bar.height());
+        let fit = if studio {
+            bar.width() >= 7. * TARGET
+        } else {
+            bar.width() >= 6. * 50.
+        };
+        let edit = !studio && bar.width() >= 8. * 46.;
+        let reference = !studio && bar.width() >= 9. * 52.;
+        let visible = if studio || overflow {
+            ((bar.width() / TARGET).floor() as usize)
+                .saturating_sub(2)
+                .min(MAIN.len())
+        } else {
+            MAIN.len()
+        };
+        ui.data_mut(|data| data.insert_temp(header_slot(), visible));
+        let count = 1
+            + visible
+            + usize::from(studio || overflow)
+            + usize::from(reference)
+            + usize::from(fit)
+            + if edit { EDIT.len() } else { 0 };
         let cell = (bar.width() / count as f32).clamp(0.0, ROW);
         let at = |left| {
             Rect::from_center_size(
                 pos2(left + cell / 2.0, bar.center().y),
-                vec2(cell, bar.height().min(TARGET)),
+                vec2(
+                    cell,
+                    if studio {
+                        bar.height().min(TARGET)
+                    } else {
+                        bar.height()
+                    },
+                ),
             )
         };
         let back = at(bar.left());
@@ -115,9 +159,11 @@ impl SuePaint {
             rect
         };
         let facts = Facts::of(cx);
-        for command in ["edit.undo", "edit.redo", "file.save", "touch.finger_draws"]
+        for command in MAIN
             .into_iter()
+            .take(visible)
             .chain(fit.then_some("view.fit"))
+            .chain(EDIT.into_iter().filter(|_| edit))
         {
             let rect = next();
             if command == "touch.finger_draws" {
@@ -140,6 +186,9 @@ impl SuePaint {
             .clicked()
         {
             self.toggle_sheet(Sheet::Reference);
+        }
+        if !studio && !overflow {
+            return None;
         }
         let end = next();
         if studio {

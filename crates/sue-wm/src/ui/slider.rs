@@ -543,7 +543,7 @@ impl<'a> Slider<'a> {
     /// Shows it at `rect`, where the caller lays things out by hand.
     pub fn show_at(self, ui: &mut Ui, rect: Rect, theme: &Theme) -> Response {
         if self.field {
-            self.show_bar(ui, rect, theme)
+            self.show_bar(ui, rect, theme, false)
         } else {
             self.show_track(ui, rect, theme)
         }
@@ -568,21 +568,41 @@ impl<'a> Slider<'a> {
         dial.response
     }
 
-    /// The value bar: one inset body, lit up to the value, the number
-    /// inside at its right end.
-    fn show_bar(mut self, ui: &mut Ui, rect: Rect, theme: &Theme) -> Response {
+    /// A large touch slider with the name and the exact value above the
+    /// rail. Drag anywhere for a relative adjustment, tap the rail to jump,
+    /// or tap the number to type. Angles and gradients retain their own UI.
+    pub fn show_touch_at(mut self, ui: &mut Ui, rect: Rect, theme: &Theme) -> Response {
+        if self.angle.is_some()
+            || !self.gradient.is_empty()
+            || rect.height() < 44.
+            || rect.width() < 90.
+        {
+            return self.show_at(ui, rect, theme);
+        }
+        self.show_label = false;
+        self.show_bar(ui, rect, theme, true)
+    }
+
+    fn show_bar(mut self, ui: &mut Ui, rect: Rect, theme: &Theme, stacked: bool) -> Response {
         let density = Density::of(ui);
         let id = control_id(ui, self.salt);
         let field_id = control_id(ui, IdSalt::new((self.salt, "sue-field")));
         let enabled = self.enabled && ui.is_enabled();
         let scale = Scale::new(&self.range, self.log);
-        let geometry = BarGeometry::new(
+        let mut geometry = BarGeometry::new(
             rect,
             self.label_room(theme),
             self.angle.is_some(),
             density,
             theme,
         );
+        if stacked {
+            geometry.stacked = true;
+            geometry.area = Rect::from_center_size(
+                pos2(rect.center().x, rect.bottom() - 13.),
+                vec2(rect.width() - 20., 5.),
+            );
+        }
         if geometry.label.width() > 0.0 {
             let ink = if enabled {
                 theme.text_muted()
@@ -632,7 +652,11 @@ impl<'a> Slider<'a> {
                 value: (*self.value, self.decimals),
                 suffix: self.suffix,
             };
-            paint_bar(ui.painter(), &geometry, &face, density, theme, look);
+            if stacked {
+                paint_touch_value(ui.painter(), &geometry, &face, self.label, theme, look);
+            } else {
+                paint_bar(ui.painter(), &geometry, &face, density, theme, look);
+            }
             // The dial over the start of the bar, painted after it. A turn
             // of the dial shows on the bar in the next frame, asked for
             // at once.
@@ -734,7 +758,19 @@ impl<'a> Slider<'a> {
         } else if response.clicked() && !ctrl {
             let held_for = ui
                 .input(|input| input.time - input.pointer.press_start_time().unwrap_or(input.time));
-            if held_for <= TYPE_CLICK {
+            if geometry.stacked
+                && let Some(at) = response.interact_pointer_pos()
+                && at.y >= geometry.bar.center().y
+            {
+                let fraction = (at.x - geometry.area.left()) / geometry.area.width();
+                *self.value = settle(
+                    scale,
+                    f64::from(fraction.clamp(0., 1.)),
+                    self.decimals,
+                    self.step,
+                    ui,
+                );
+            } else if held_for <= TYPE_CLICK {
                 begin_typing(ui, field_id, None, *self.value);
             }
         }
@@ -934,6 +970,8 @@ struct BarHeld {
 /// Where the parts of a value bar lie.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct BarGeometry {
+    /// The touch layout puts text above a separate rail.
+    stacked: bool,
     /// The label before it (no width without one).
     label: Rect,
     /// The bar: its body, its hit and where typing shows.
@@ -974,6 +1012,7 @@ impl BarGeometry {
             None => bar,
         };
         Self {
+            stacked: false,
             label,
             bar,
             dial,
@@ -994,6 +1033,52 @@ struct BarFace<'a> {
     value: (f64, usize),
     /// Its unit.
     suffix: &'a str,
+}
+
+/// Paint the horizontal controls in the touch drawing strip. Keep the
+/// thumb below the text so a finger cannot obscure the value on a drag.
+fn paint_touch_value(
+    painter: &Painter,
+    geometry: &BarGeometry,
+    face: &BarFace<'_>,
+    label: &str,
+    theme: &Theme,
+    look: Look,
+) {
+    let bar = geometry.bar;
+    let rail = geometry.area;
+    let (rest, ink) = track_colors(theme, look);
+    let t = face.t.clamp(0., 1.);
+    let center = pos2(rail.left() + rail.width() * t, rail.center().y);
+    let corner = rail.height() / 2.;
+    painter.rect_filled(rail, corner, mix(rest, ink, 0.22));
+    painter.rect_filled(
+        Rect::from_min_max(rail.min, pos2(center.x, rail.bottom())),
+        corner,
+        ink,
+    );
+    if look.focus > 0. || look.pressed {
+        painter.circle_filled(center, 12., mix(ink, theme.panel, 0.55));
+    }
+    painter.circle_filled(center, if look.pressed { 9. } else { 7. }, ink);
+    let mut top = bar.shrink2(vec2(4., 0.));
+    top.max.y = bar.center().y + 2.;
+    let shown = number_face(painter, theme, face.value, face.suffix, top.width() * 0.58);
+    let mut number = shown.number;
+    if shown.unit && !face.suffix.is_empty() {
+        if face.suffix != "%" {
+            number.push(' ');
+        }
+        number.push_str(face.suffix);
+    }
+    let text = painter.layout_no_wrap(number, theme.text_font(TextRole::BodyStrong), ink);
+    let x = top.right() - text.size().x;
+    let y = super::cap_centered_top(top.center().y, theme.text_size(TextRole::BodyStrong));
+    painter.galley(pos2(x.round(), y), text, ink);
+    top.max.x = x - 4.;
+    if top.width() > 0. {
+        paint_label(painter, top, label, theme, look);
+    }
 }
 
 /// Paints a value bar: the inset body over the bar, lit in the chosen

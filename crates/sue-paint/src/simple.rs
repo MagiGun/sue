@@ -2,15 +2,22 @@
 //! brush controls on wide displays. On a phone held upright the sliders
 //! have a second row above the tools, outside the drawing area.
 
+mod strip;
+
+pub(crate) fn shows_bottom_more(width: f32) -> bool {
+    strip::shows_more(width)
+}
+#[cfg(test)]
+mod tests;
+
 use egui::{Rect, Ui, pos2, vec2};
-use sue_wm::icons::{self, Icon};
+use sue_wm::icons::Icon;
 use sue_wm::ui;
 use sue_wm::{AppletContext, Facts, Theme};
 
-use crate::mobile::bars::{self, EDIT, GLYPH, ROW, TARGET};
+use crate::mobile::bars::{self, EDIT};
 use crate::phone::Sheet;
 use crate::studio::SuePaint;
-use crate::studio_mode::tool_glyph;
 use crate::tools::Tool;
 
 /// The rice key of the touch layout: `simple` or `studio`.
@@ -50,51 +57,6 @@ pub(crate) fn set_mode(cx: &mut AppletContext<'_>, studio: bool) {
 /// does (a command, or one of the rows' own words below).
 type MoreRow = (Icon, String, &'static str);
 
-struct SimpleBar {
-    canvas: Rect,
-    band: Rect,
-    slots: [Rect; 7],
-    sliders: Option<Rect>,
-}
-
-impl SimpleBar {
-    fn new(full: Rect, sliders: bool) -> Self {
-        let inline = sliders && full.width() >= TARGET * 7.0 + 244.0;
-        let two_rows = sliders && !inline && full.height() >= ROW * 5.0;
-        let mut band = full;
-        band.min.y = (full.bottom() - if two_rows { 2.0 * ROW } else { ROW }).max(full.top());
-        let mut canvas = full;
-        canvas.max.y = band.top();
-        let mut buttons = band;
-        buttons.min.y = (full.bottom() - ROW).max(band.top());
-        let mut controls = buttons;
-        let slots = if inline {
-            let button = ((band.width() - 244.0) / 7.0).clamp(TARGET, 64.0);
-            let slider_width = (band.width() - 7.0 * button).min(560.0);
-            let x = buttons.center().x - (slider_width + 7.0 * button) / 2.0;
-            controls.min.x = x + 3.0 * button;
-            controls.max.x = controls.left() + slider_width;
-            std::array::from_fn(|i| {
-                let start = x + i as f32 * button + if i >= 3 { slider_width } else { 0.0 };
-                Rect::from_center_size(
-                    pos2(start + button / 2.0, buttons.center().y),
-                    vec2(button, TARGET),
-                )
-            })
-        } else {
-            controls.min.y = band.top();
-            controls.max.y = buttons.top();
-            std::array::from_fn(|i| bars::slot(buttons, 7, i))
-        };
-        Self {
-            canvas,
-            band,
-            slots,
-            sliders: (inline || two_rows).then_some(controls),
-        }
-    }
-}
-
 impl SuePaint {
     pub(crate) fn simple_bar(
         &mut self,
@@ -117,50 +79,23 @@ impl SuePaint {
             return;
         }
         let mut run = None;
-        let controls = SimpleBar::new(full, !self.touch.hide_sliders);
+        let mut controls = strip::Layout::new(full, self.has_brush_size());
+        ui.data_mut(|d| {
+            d.insert_temp(
+                egui::Id::unique("simple-sliders-fit"),
+                controls.sliders.is_some(),
+            )
+        });
+        if self.touch.hide_sliders && controls.sliders.is_some() {
+            controls = strip::Layout::new(full, false);
+        }
         let page_room = self.beside_palette(ui, controls.canvas);
         self.canvas_area(ui, page_room, cx, theme);
         bars::band(ui, controls.band, theme);
         if let Some(sliders) = controls.sliders {
             self.simple_sliders(ui, sliders, theme);
         }
-        let at = |index| controls.slots[index];
-        let tool = self.toolbox.tool();
-        if ui::icon_button("sue-paint-simple-swap", Icon::Swap, &tr!("simple-swap"))
-            .min_icon_size(GLYPH)
-            .selected(tool == Tool::Eraser)
-            .show_at(ui, at(0), theme)
-            .clicked()
-        {
-            self.swap_eraser();
-        }
-        for (index, sheet, icon, label) in [
-            (1, Sheet::Pens, tool_glyph(tool), tr!("simple-pens")),
-            (
-                2,
-                Sheet::ToolSettings,
-                Icon::PaletteSubTools,
-                tr!("simple-brushes"),
-            ),
-            (6, Sheet::Layers, Icon::Layers, tr!("layers-3")),
-        ] {
-            if ui::icon_button(("sue-paint-simple", sheet), icon, &label)
-                .min_icon_size(GLYPH)
-                .selected(self.sheet == Some(sheet))
-                .show_at(ui, at(index), theme)
-                .clicked()
-            {
-                self.toggle_sheet(sheet);
-            }
-        }
-        self.color_swatch(ui, at(3), theme);
-        bars::divider(ui, at(4), theme);
-        let facts = Facts::of(cx);
-        for (i, cmd) in EDIT.into_iter().enumerate() {
-            if self.touch_command_button(ui, at(i + 4), cmd, &facts, theme) {
-                run = Some(cmd.to_owned());
-            }
-        }
+        self.paint_strip(ui, &controls, theme);
         if let Some(sheet) = self.sheet {
             self.phone_sheet(ui, controls.canvas, sheet, cx, theme, &mut run);
         }
@@ -170,49 +105,34 @@ impl SuePaint {
     }
 
     fn simple_sliders(&mut self, ui: &mut Ui, row: Rect, theme: &Theme) {
+        let locked = self.toolbox.current().locked;
         let tip = &mut self.toolbox.current_mut().tip;
         let mut size = f64::from(tip.size);
         let mut opacity = f64::from(tip.opacity) * 100.0;
         let (size_name, opacity_name) = (tr!("size-2"), tr!("opacity"));
         let px = tr!("px");
         let sliders = [
-            (
-                ui::slider("sue-paint-simple-size", &mut size, 0.5..=1000.0)
-                    .logarithmic()
-                    .decimals(1)
-                    .suffix(&px),
-                &size_name,
-                Icon::PaletteBrushSize,
-            ),
-            (
-                ui::slider("sue-paint-simple-opacity", &mut opacity, 0.0..=100.0).suffix("%"),
-                &opacity_name,
-                Icon::LayerOpacityTarget,
-            ),
+            ui::slider("sue-paint-simple-size", &mut size, 0.5..=1000.0)
+                .logarithmic()
+                .decimals(1)
+                .name(&size_name)
+                .suffix(&px),
+            ui::slider("sue-paint-simple-opacity", &mut opacity, 0.0..=100.0)
+                .name(&opacity_name)
+                .suffix("%"),
         ];
-        let width = (row.width() / 2.0 - 8.0).max(0.0);
-        for (i, (slider, label, icon)) in sliders.into_iter().enumerate() {
-            let x = row.left() + i as f32 * row.width() / 2.0 + 4.0;
-            let mut slot =
-                Rect::from_min_size(pos2(x, row.center().y - TARGET / 2.0), vec2(width, TARGET));
-            let slider = if width >= 165.0 {
-                slider
-                    .label(label)
-                    .label_width(if i == 0 { 30.0 } else { 50.0 })
-            } else {
-                let side = theme.space(ui::Space::P16) + theme.space(ui::Space::P4);
-                let glyph = Rect::from_center_size(
-                    slot.left_center() + egui::Vec2::X * (side / 2.0 + theme.border_width),
-                    egui::Vec2::splat(side),
-                );
-                icons::paint(ui.painter(), glyph, icon, theme.text_muted());
-                slot.min.x += side + theme.space(ui::Space::P4) + theme.space(ui::Space::P2);
-                slider.name(label)
-            };
-            slider.field(true).show_at(ui, slot, theme);
+        let width = row.width() / 2.0 - 14.0;
+        for (i, slider) in sliders.into_iter().enumerate() {
+            let x = row.left() + (i as f32 + 0.5) * row.width() / 2.0;
+            let height =
+                ui::Density::Touch.row() + theme.space(ui::Space::P4) + theme.space(ui::Space::P2);
+            let slot = Rect::from_center_size(pos2(x, row.center().y), vec2(width, height));
+            slider.enabled(!locked).show_touch_at(ui, slot, theme);
         }
-        tip.size = size as f32;
-        tip.opacity = (opacity / 100.0) as f32;
+        if !locked {
+            tip.size = size as f32;
+            tip.opacity = (opacity / 100.0) as f32;
+        }
     }
 
     /// The "..." menu of Simple Mode, as rows. Returns the command a row
@@ -280,6 +200,28 @@ impl SuePaint {
             ),
             (Icon::Help, tr!("start-help"), "help.guide"),
         ];
+        let registry = crate::commands::registry();
+        let command = |cmd: &'static str| {
+            let icon = registry
+                .find(cmd)
+                .and_then(|(found, _)| Icon::from_name(found.icon))
+                .unwrap_or(Icon::More);
+            (icon, registry.label(cmd).unwrap_or_default(), cmd)
+        };
+        let edits = EDIT.map(command);
+        rows.splice(
+            4..4,
+            [
+                (Icon::ToolPen, tr!("simple-all-tools"), "sheet.tools"),
+                (
+                    Icon::PaletteSubTools,
+                    tr!("simple-presets"),
+                    "sheet.presets",
+                ),
+            ]
+            .into_iter()
+            .chain(edits),
+        );
         if self
             .picture()
             .and_then(|pic| crate::anim::timeline(&cx.world.arena, pic))
@@ -296,6 +238,14 @@ impl SuePaint {
                 (Icon::ChevronRight, tr!("next-canvas"), "window.next_tab"),
             );
         }
+        let extra = bars::extra_commands(ui, false);
+        rows.splice(1..1, extra.iter().copied().map(command));
+        if !ui
+            .data(|d| d.get_temp::<bool>(egui::Id::unique("simple-sliders-fit")))
+            .unwrap_or(false)
+        {
+            rows.retain(|(_, _, what)| *what != "sliders");
+        }
         let mut chosen = None;
         for (icon, title, what) in &rows {
             let checked = match *what {
@@ -311,12 +261,25 @@ impl SuePaint {
             };
             let row = ui::list_row(("sue-paint-simple-more", *what), title)
                 .icon(*icon)
+                .enabled(
+                    !(EDIT.contains(what) || extra.contains(what))
+                        || self.state(what, &facts).enabled,
+                )
                 .note(&note);
             if row.show(ui, theme).response.clicked() {
                 chosen = Some(*what);
             }
         }
         match chosen? {
+            "sheet.tools" => {
+                self.sheet = Some(Sheet::Tools);
+                None
+            }
+            "sheet.presets" => {
+                self.tool_tab = 0;
+                self.sheet = Some(Sheet::ToolSettings);
+                None
+            }
             "sliders" => {
                 self.touch.hide_sliders = !self.touch.hide_sliders;
                 self.sheet = None;

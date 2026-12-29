@@ -354,6 +354,30 @@ fn bar(ui: &mut Ui, theme: &Theme, value: &mut f64) -> Response {
 }
 
 #[test]
+fn touch_rail_jumps_and_value_label_accepts_precise_numbers() {
+    let mut harness = Harness::new();
+    let mut value = 80.;
+    let area = Rect::from_min_size(place().min, vec2(176., 50.));
+    let draw = |ui: &mut Ui, theme: &Theme, value: &mut f64| {
+        slider("touch-value", value, 0.0..=100.0)
+            .name("Opacity")
+            .suffix("%")
+            .show_touch_at(ui, area, theme)
+    };
+    let middle = pos2(area.center().x, area.bottom() - 13.);
+    let response = harness.click(middle, |ui, theme| draw(ui, theme, &mut value));
+    assert!(response.changed());
+    assert_eq!(value, 50.);
+    let label = pos2(area.right() - 28., area.top() + 13.);
+    harness.click(label, |ui, theme| draw(ui, theme, &mut value));
+    assert_eq!(value, 50.);
+    harness.frame(vec![], |ui, theme| draw(ui, theme, &mut value));
+    harness.frame(vec![typed("37")], |ui, theme| draw(ui, theme, &mut value));
+    harness.key(Key::Enter, |ui, theme| draw(ui, theme, &mut value));
+    assert_eq!(value, 37.);
+}
+
+#[test]
 fn a_short_click_on_a_bar_starts_typing_and_changes_nothing() {
     let mut harness = Harness::new();
     let mut value = 80.0;

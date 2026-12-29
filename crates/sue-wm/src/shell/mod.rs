@@ -1034,7 +1034,7 @@ impl Shell {
             );
         });
         self.views_ui(&ctx, layout.page, io, &theme, now, dt);
-        let mut room = layout.page;
+        let mut room = self.start_notice_room(layout.page);
 
         // A studio may keep the notices off its work (Sue Paint: on the
         // canvas's view, never on a timeline or a palette docked under

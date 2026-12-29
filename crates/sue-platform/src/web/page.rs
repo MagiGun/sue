@@ -8,6 +8,8 @@
 //! (the File System Access API, where the browser has it) or else as a
 //! download.
 
+pub(crate) mod insets;
+
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::path::{Path, PathBuf};
@@ -607,6 +609,7 @@ pub(crate) fn connect(waker: impl Fn() + 'static, let_through: impl Fn(bool) + '
     let Some(window) = web_sys::window() else {
         return;
     };
+    insets::connect(&window);
     // A pen's pressure, lean and twist: winit hands a pen to Sue as a
     // mouse, without them. Each of the page's pen events is one reading
     // of the pen's stream, at the event's own time; the stream places it

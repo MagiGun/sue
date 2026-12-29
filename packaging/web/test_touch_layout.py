@@ -9,16 +9,16 @@ import io
 from http.server import SimpleHTTPRequestHandler
 from pathlib import Path
 
-from PIL import Image, ImageStat
+from PIL import Image, ImageChops, ImageStat
 from playwright.sync_api import sync_playwright
 from test_image_drop import serve
 
 
-def header_height(tab):
+def header_height(tab, top=0):
     # The separator is the dark line across the entire default START
     # header. Measure in CSS pixels to compare different pixel densities.
     image = Image.open(io.BytesIO(tab.screenshot(scale="css"))).convert("L")
-    strip = image.crop((0, 0, image.width, 65))
+    strip = image.crop((0, top, image.width, top + 65))
     def brightness(y):
         return ImageStat.Stat(strip.crop((0, y, strip.width, y + 1))).median[0]
     line = min(range(25, 60), key=brightness)
@@ -35,6 +35,67 @@ def surface(tab, width, height):
             && Math.abs(c.width - width * devicePixelRatio) <= 1
             && Math.abs(c.height - height * devicePixelRatio) <= 1;
     }""", arg=[width, height], timeout=20000)
+
+
+def visit_tabs(tab, width, height):
+    """Use the actual canvas hit areas. The centered tablet row has a maximum width."""
+    def body():
+        pixels = Image.open(io.BytesIO(tab.screenshot(scale="css"))).convert("RGB")
+        return pixels.crop((0, 60, width, height - 78))
+
+    def tap(index):
+        span = min(width - 7, 720)
+        tab.touchscreen.tap(round(width / 2 + (index - 2) * span / 5), height - 34)
+        tab.wait_for_timeout(620)
+
+    def delta(left, right):
+        return sum(ImageStat.Stat(ImageChops.difference(left, right)).mean)
+
+    home = body()
+    tap(1)  # Projects
+    projects = body()
+    assert delta(home, projects) > 8, "Projects did not replace the canvas presets"
+    tap(4)  # More
+    assert delta(body(), projects) > 3, "More did not replace Projects"
+    tap(0)  # Home
+    assert delta(home, body()) < 1, "Returning Home changed the launcher"
+
+
+def visit_safe_edges(tab, width, height, target):
+    """Simulate a cutout and home indicator without moving the canvas origin."""
+    def inset(top, right, bottom, left):
+        tab.evaluate("""values => {
+            const root = document.documentElement;
+            for (const [key, n] of Object.entries(values))
+                root.style.setProperty("--sue-" + key, n + "px");
+            window.dispatchEvent(new Event("orientationchange"));
+        }""", {"top": top, "right": right, "bottom": bottom, "left": left})
+        tab.wait_for_timeout(680)
+
+    def pixels():
+        return Image.open(io.BytesIO(tab.screenshot(scale="css"))).convert("L")
+
+    inset(35, 8, 34, 24)
+    surface(tab, width, height)
+    frame = pixels()
+    assert abs(header_height(tab, 35) - target) <= 1
+    # Draw is the only light button in this scan line above the label.
+    y = height - 34 - 54
+    draw = [x for x in range(width) if frame.getpixel((x, y)) >= 175]
+    assert draw and abs((draw[0] + draw[-1] + 1) / 2 - (width + 24 - 8) / 2) < 2
+    assert max(frame.crop((0, height - 32, width, height)).getextrema()) < 140
+    # Projects hit testing is in the original page coordinates.
+    def tap(index):
+        span = width - 24 - 8 - 7
+        tab.touchscreen.tap(round(24 + (width - 32) / 2 + (index - 2) * span / 5),
+                            height - 34 - 48)
+        tab.wait_for_timeout(660)
+    tap(1)
+    assert ImageStat.Stat(ImageChops.difference(frame, pixels())).mean[0] > 4
+    tap(0)
+    assert ImageStat.Stat(ImageChops.difference(frame, pixels())).mean[0] < 1
+    inset(0, 0, 0, 0)
+    assert abs(header_height(tab) - target) <= 1
 
 
 def check(browser, base, width, height, density, late, target):
@@ -78,8 +139,12 @@ def check(browser, base, width, height, density, late, target):
             surface(tab, width, height)
             tab.wait_for_timeout(650)
             assert abs(header_height(tab) - target) <= 1
-            # Tap Illustration at its visible position after the round trip.
-            x, y = {390: (125, 359), 768: (302, 305), 1024: (309, 345)}[width]
+            if density == 1.5:
+                visit_tabs(tab, width, height)
+                if width == 390:
+                    visit_safe_edges(tab, width, height, target)
+            # Tap the first Illustration card after rotation and tab changes.
+            x, y = {390: (102, 371), 768: (108, 433), 1024: (145, 433)}[width]
             tab.touchscreen.tap(x, y)
             tab.wait_for_timeout(1650)
             raw = tab.screenshot(scale="css")

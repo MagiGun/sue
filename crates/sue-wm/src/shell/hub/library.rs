@@ -155,14 +155,6 @@ impl Library {
         recent.truncate(end);
     }
 
-    pub(super) fn trailing(&self, item: &Recent, remove: HubRow) -> HubRow {
-        if self.favorites {
-            HubRow::Star(item.path.clone())
-        } else {
-            remove
-        }
-    }
-
     pub(super) fn label_strip(&mut self, ui: &mut Ui, rect: Rect, work: &WorkList, theme: &Theme) {
         let mut chosen = self
             .label
@@ -228,7 +220,7 @@ impl Shell {
         at: Rect,
         overlay: bool,
     ) -> Option<HubRow> {
-        let tags = self.hub.library.tags || self.hub.library.favorites;
+        let tags = self.start_projects() && (self.hub.library.tags || self.hub.library.favorites);
         let (icon, label, act) = if tags {
             (
                 Icon::Tag,
