@@ -122,7 +122,7 @@ The order of work is the plan at the end.
 | Show in folder | none (Sue's own) | done | File > Show in Folder shows the file the canvas was opened from or last written to; grayed while it has none |
 | Revert | File > Revert | done | Reloads the last saved file, and says so when nothing was saved yet |
 | Manage fonts | File > Manage fonts | partial | File > Manage Fonts lists the fonts every font menu of Sue offers (`sue_wm::fonts`), with a search, each family's faces and a sample line; fonts are not added or removed there |
-| Connect to smartphone | File > Connect to smartphone | missing | Companion Mode, a phone as a second screen |
+| Connect to smartphone | File > Connect to smartphone | done | Window > Companion pairs a phone on the same network by a code; the phone runs the tools, undo, brush size and colors |
 | Quit | File > Quit | done | Back to the Hub first |
 
 ## File: export
@@ -154,11 +154,11 @@ The order of work is the plan at the end.
 | Feature | Clip Studio | Sue | Notes |
 | --- | --- | --- | --- |
 | Import image | File > Import > Image | done | |
-| Import image as separate layers | File > Import | partial | Command exists; verify one layer per image |
-| Pattern from Image | File > Import > Pattern from Image | partial | Command exists; verify it lands as a tileable material |
-| Import vector | File > Import > Vector | partial | Command exists; verify what it reads |
+| Import image as separate layers | File > Import | partial | One picture at a time as its own layer, a .psd or .clip with its layers; several pictures at once by dropping them on the canvas |
+| Pattern from Image | File > Import > Pattern from Image | partial | The picture repeats over the canvas on a raster layer; it does not stay a pattern whose size and angle change later, and does not go into Materials by itself |
+| Import vector | File > Import > Vector | done | SVG: strokes as vector lines, fills on a layer under them with their holes; text, gradients and clips are left out |
 | Import audio | File > Import > Audio | done | A sound on the timeline from the frame you are on |
-| Import movie | File > Import > Movie | partial | The command takes an animated GIF, APNG, animated WebP or Motion JPEG AVI; MP4 is not read; verify how the frames land on the timeline |
+| Import movie | File > Import > Movie | partial | Animated GIF, APNG, animated WebP and Motion JPEG AVI land as an animation folder with a cel for each frame; MP4 is not read |
 | Import 3D data (glTF, GLB, OBJ) | File > Import > 3D Data, or drop the file on the canvas | done | The file is kept inside the picture and among the 3D object materials; a skinned glTF is posed by its bones |
 | FBX import (5.1) | File > Import | missing | |
 | 3D pose from Posemaniacs | File > Import > 3D pose | missing | |
@@ -167,7 +167,7 @@ The order of work is the plan at the end.
 | Batch import (EX) | File > Import > Batch import | done | Every picture in a folder, by name, one a page |
 | Scan, Continuous Scan, Select Scan Device | File > Import > Scan | missing | A scanner talks through `sue-platform` |
 | Exposure sheet import | File > Import > Exposure sheet | done | CSV, cels found by layer name |
-| Batch process (EX) | File > Batch process | missing | Run commands on many pages or files at once |
+| Batch process (EX) | File > Batch process | partial | Batch Convert Pictures changes the format, size and quality of many files at once; it runs no other commands on them |
 | Batch convert pictures | none (Sue's own) | done | File > Batch Convert Pictures: picture files to another type in the background, next to each file or into one folder, with a name pattern, and turn, mirror, brightness, contrast and saturation for every picture |
 
 ## Edit: undo, clipboard and fills
@@ -183,10 +183,10 @@ The order of work is the plan at the end.
 | Fill with the main color | Edit > Fill | done | Alt+Delete |
 | Advanced Fill dialog (EX) | Edit > Fill (Advanced) | partial | Every option but Fill up to vector path and Exclude |
 | Smart Smoothing (5.0) | Edit > Smart Smoothing | done | Smooths jagged lines, keeps their thickness and darkness |
-| Convert to Drawing Color | Edit > Convert to drawing color | partial | Command exists; verify |
-| Outline Selection | Edit > Outline Selection | partial | Command exists; verify |
-| Convert Brightness to Opacity | Edit > Convert brightness to opacity | partial | Command exists; verify |
-| Clear Work History | Edit > Clear Work History | partial | Command exists; verify |
+| Convert to Drawing Color | Edit > Convert to drawing color | done | Every color of the layer becomes the drawing color, transparency kept |
+| Outline Selection | Edit > Outline Selection | done | Asks for the width; draws in the drawing color |
+| Convert Brightness to Opacity | Edit > Convert brightness to opacity | done | Dark stays, light turns clear |
+| Clear Work History | Edit > Clear Work History | done | Undo and History start empty |
 | Register Material: Image and Brush Tip | Edit > Register Material | done | |
 
 ## Edit: transform and canvas size
@@ -205,7 +205,7 @@ The order of work is the plan at the end.
 | Change Canvas Size | Edit > Change Canvas Size | done | Around a reference point, or by the handles of its box on the canvas |
 | Change Canvas Height (webtoons) | Edit > Change Canvas Height | partial | It opens Change Canvas Size to do it |
 | Crop | Edit > Crop | done | To the selection |
-| Canvas Properties | Edit > Canvas Properties | partial | Command exists; verify |
+| Canvas Properties | Edit > Canvas Properties | done | Name, resolution and paper with its color |
 | Align/Distribute a layer's drawing | Edit > Align/Distribute | done | To the canvas edges and middle |
 
 ## Tonal correction and color
@@ -223,7 +223,7 @@ The order of work is the plan at the end.
 | Gradient Map | Edit > Tonal Correction | done | |
 | Correction layers for all of the above | Layer > New Correction Layer | done | Hide or fade one to weaken it; double-click to change it |
 | Tonal correction across several layers at once (5.0) | Edit > Tonal Correction | done | Every layer picked with the current one, one undo step; Layer, Select All Layers |
-| Color profile preview | View > Color Profile | partial | Commands exist; verify the preview settings |
+| Color profile preview | View > Color Profile | done | Coated, uncoated, newsprint and gray paper, or a CMYK profile from a file |
 
 ## Filters
 
@@ -263,11 +263,11 @@ The order of work is the plan at the end.
 | New Layer Folder, Create folder and insert layer | Layer | done | Ctrl+G |
 | Ungroup Layer Folder | Layer | done | |
 | Duplicate Layer, Delete Layer | Layer | done | |
-| Delete Layers: Empty, Hidden | Layer > Delete Layers | partial | Commands exist; verify |
-| Hide All Visible Draft Layers | Layer | partial | Command exists; verify |
+| Delete Layers: Empty, Hidden | Layer > Delete Layers | done | A layer with ink stays |
+| Hide All Visible Draft Layers | Layer | done | |
 | Layer Mask: from selection, outside selection, apply, delete, enable, edit | Layer > Layer Mask | done | Paint the mask with pen and eraser |
 | Ruler/Frame: delete, show, perspective, symmetrical | Layer > Ruler/Frame | done | |
-| Concentric Circle Ruler | Layer > Ruler/Frame | partial | Command exists; verify |
+| Concentric Circle Ruler | Layer > Ruler/Frame | done | Layer > Ruler/Frame lays one in the middle; its middle then drags with the Special Ruler tool |
 | Layer Settings: show, rename, clip to layer below, reference, draft, lock, lock transparent pixels | Layer > Layer Settings | done | |
 | Layer Property: border effect, tone, layer color, expression color | Layer > Layer Property | done | The drawing itself never changes, so effects come off again. Ctrl+B (Switch using layer color) turns the layer color on and off |
 | Change Selected Layer, Layer Order | Layer | done | |
@@ -280,7 +280,7 @@ The order of work is the plan at the end.
 | Search Layer, Split Layer List | Window > Search Layer; Layer palette | done | In the Layer palette itself (its search button) with Clip Studio's filter list, not a palette of its own |
 | Right-click menu of a layer | Layer palette | done | Its own short list, in Clip Studio's order |
 | Layer Property: anti-aliased border, tone options, monochrome inks | Layer Property | done | Density source, posterization, dot shape, Reflect layer opacity, dot position; black and white for Monochrome; Apply Expression Color of Preview |
-| Simple tone settings | Layer > New Layer > Tone | partial | Frequency with presets, density, dot shape, angle; the noise size and factor and combining tones of the same settings are missing |
+| Simple tone settings | Layer > New Layer > Tone | partial | Frequency with presets, density, dot shape, angle, and the noise size and factor; combining tones of the same settings is missing |
 
 ## Selection
 
@@ -307,7 +307,7 @@ The order of work is the plan at the end.
 | Special Rulers: parallel, focus, radial | Ruler tool | done | Lines parallel, toward a middle, or round it |
 | Perspective Ruler, 1, 2 and 3 points | Ruler tool, Layer > Ruler/Frame | done | Or from two edges of the drawing that meet in the distance |
 | Symmetrical Ruler | Ruler tool, Layer > Ruler/Frame | done | Mirrors, or turns about its middle as many times as you set |
-| Concentric Circle Ruler | Ruler tool, Layer > Ruler/Frame | partial | Command exists; verify |
+| Concentric Circle Ruler | Ruler tool, Layer > Ruler/Frame | done | Layer > Ruler/Frame lays one in the middle; its middle then drags with the Special Ruler tool |
 | Rulers saved with the picture | File | done | |
 | Snap to Ruler, Special Ruler and Grid | View > Snap | done | |
 
@@ -339,9 +339,9 @@ The order of work is the plan at the end.
 | Add, Insert (advanced), Duplicate and Delete pages | Story | done | |
 | First, Previous, Next and Last page | Story | done | |
 | Page Reordering | Story > Page Reordering | partial | Command exists; the Page Manager also reorders |
-| Combine and Split Pages | Story | partial | Commands exist; verify |
+| Combine and Split Pages | Story | done | Two facing pages make a spread and come apart again; gray while the page faces none |
 | Change Project Settings, Page Settings, Story Information | Story | partial | Commands exist; verify |
-| Story Editor (text of the whole work) | Story > Story Editor | partial | Command exists; verify |
+| Story Editor (text of the whole work) | Story > Story Editor | done | Every text of every page as a list, edited and replaced there; says so when no page has text |
 | Batch Import Text | Story > Batch import text | partial | Command exists; verify |
 | Open, Duplicate, Export Page, Export All Pages | Story > Page Management | done | |
 | Change binding point and start page | Page Manager | done | The first page alone or facing page 2, also in Change Story Information |
@@ -421,21 +421,21 @@ The order of work is the plan at the end.
 | A tap with the pen leaves a dot the size of the brush | Drawing | done | Pens no longer start thin with a mouse either |
 | Tool Property: size, opacity, hardness, smoothing, pressure | Palette | done | Changes stick to the sub tool |
 | Dynamics by pen pressure, speed and chance, along curves | Tool Property | done | Each with a minimum you choose |
-| Tilt dynamics: the pen's lean changes size and opacity | Tool Property | partial | On beside pressure and speed, with a minimum and a curve; a pen without tilt (and a mouse) counts as upright, at the minimum. Tilt arrives under Linux (Wayland and X11); Windows Ink and WinTab bring none yet. Verify on a tablet |
+| Tilt dynamics: the pen's lean changes size and opacity | Tool Property | partial | On beside pressure and speed, with a minimum and a curve; a pen without tilt (and a mouse) counts as upright, at the minimum. Tilt arrives from Windows Ink, WinTab drivers, Linux, Android and the browser. Not tried on a real tablet yet |
 | Starting and Ending: pixels, share of the line, fade | Tool Property | done | Thin the line, fade it, or both, longer when you draw fast |
 | Color jitter, per dab or per stroke | Tool Property | done | |
 | Stabilizer with Adjust by speed | Tool Property | done | The line never falls far behind, and finishes along the pen's way |
 | Correction, Taper and the trailing flick | Tool Property | done | Corners stay sharp, ends thin to a point |
 | Brush Size: Specify by size on screen, At least 1 pixel | Tool Sliders | done | |
-| Create Brush Tip from Image | Edit > Create Brush Tip from Image | partial | Command exists; verify the dialog |
-| Brush tip settings: spray, ribbon, direction from line | Advanced Tool Settings | partial | To verify |
-| Watercolor edge, with the 5.1 Vivid style | Tool Property, Layer Property | partial | Layer Property's Watercolor edge with width and darkness; the Vivid style is missing |
+| Create Brush Tip from Image | Edit > Create Brush Tip from Image | done | The layer or the selection becomes a brush in the sub tools at once, without a dialog; its settings are in Sub Tool Detail |
+| Brush tip settings: spray, ribbon, direction from line | Advanced Tool Settings | done | Spraying effect, Lay as a ribbon and Turn along the line in Advanced Tool Settings |
+| Watercolor edge, with the 5.1 Vivid style | Tool Property, Layer Property | done | Layer Property: width, darkness, and Vivid with its vividness |
 | Extract line effect | Layer Property | done | Edge threshold and line width; the drawing never changes |
 | Double-sided brush tips | Advanced Tool Settings | missing | |
 | Pen Pressure Settings | File > Pen Pressure Settings | done | Draw to fit your hand, Stronger and Lighter |
 | Windows Ink and WinTab tablets | Peripherals | done | Huion, XP-Pen and Wacom work either way |
 | Linux pen tablets: Wayland (tablet-v2) and X11 (XInput2) | Peripherals | partial | Position, pressure, tilt, barrel buttons and the eraser end; XWayland when a compositor has no tablet protocol. Verify on niri, KDE, GNOME and X11 |
-| Eraser end of the pen picks the Eraser | Peripherals | partial | Turning the pen back picks the tool before; between strokes only, and a tool picked by hand stays. Under Linux; Windows does not report the eraser end yet. Verify on a tablet |
+| Eraser end of the pen picks the Eraser | Peripherals | partial | Turning the pen back picks the tool before; between strokes only, and a tool picked by hand stays. Windows Ink, WinTab drivers, Linux, Android and the browser report it. Not tried on a real tablet yet |
 
 ### Brush parity by hand (P5-3)
 
@@ -478,7 +478,7 @@ decorations. Light and heavy pressure and a flick need a tablet.
 | Words sit in a balloon's middle | Text tool | done | Click inside the balloon |
 | Mixed fonts and sizes in one text layer | Text tool | partial | To verify |
 | Letter spacing, line spacing, justification | Text tool | done | Tool Property, also for words being typed; kept on the text layer |
-| Font list with previews and recent fonts | Tool Property | partial | To verify |
+| Font list with previews and recent fonts | Tool Property | done | Each name in its own font, a search, and the last five picked first |
 | Text along a curve or inside a shape | Text tool | partial | Text on Curve done; text that wraps inside a shape to come |
 | Character palette (special glyphs) | Palette | missing | |
 
@@ -492,8 +492,8 @@ decorations. Light and heavy pressure and a flick need a tablet.
 | Control Point: add, delete, corner, widen, fade, split | Tool | done | |
 | Pinch, Smooth, Join, Redraw and give pen pressure | Tool | done | |
 | Thicken or thin lines | Tool | done | |
-| Simplify lines | Tool | partial | To verify |
-| Batch edit lines by width or pressure | Tool | partial | To verify |
+| Simplify lines | Tool | done | Simplify vector line in the Correct Line tools |
+| Batch edit lines by width or pressure | Tool | done | Lines picked with the Object tool take a new size together; Adjust line width and Redraw vector line width change those under the brush |
 | Object tool: loop pick, box with eight handles, Scale and Free transform | Tool | done | Adjust line thickness when scaling; Shift keeps a corner in proportion |
 | Recolor, resize and reshape picked lines | Object tool, Tool Property | done | Color wheel or a typed hex code; brush size; a sub tool's brush shape |
 | Figures on vector layers, Vector magnet | Figure, pen, pencil, brush | done | Lines, rectangles, ellipses, polylines and curves become vector lines with the sub tool's brush; Vector magnet joins drawn ends to nearby ends |
@@ -520,7 +520,7 @@ decorations. Light and heavy pressure and a flick need a tablet.
 | 3D hand models and Hand Scanner posing (5.0) | 3D, Materials | done | A detailed hand of sixteen joints, left or right, with knuckles, tendons, veins and nails (Veins, Vein pattern and Tendon and knuckle prominence sliders), sixteen poses, and the Hand Scanner |
 | Hand Scanner from the live camera (5.0) | 3D | partial | Hand scanner (camera) in Tool Property: the camera's picture with the hand boxed, a camera chooser, Pause Capture, OK and Cancel; the hand follows live, also one hand of a drawing figure; Windows only so far; its models are the optional package Hand tracking |
 | Painting directly on 3D (5.0, 5.1) | 3D | missing | |
-| VRM import and photorealistic rendering | File > Import | missing | |
+| VRM import and photorealistic rendering | File > Import | partial | VRM 0 and 1 characters open and pose; no photorealistic rendering |
 | Height-based fog, Follow camera light (5.0, 5.1) | 3D settings | done | In the 3D layer's Tool Property |
 | Object position, angle and scale with resets, preset angles, Put on the ground | Object tool, Tool Property | done | Kept on the model; buttons in Tool Property move, turn and slide the object along the ground while dragged |
 | Camera buttons: turn, move, zoom | Above the model | partial | As drag buttons in Tool Property (arrow keys too); not drawn on the canvas above the model yet |
@@ -547,7 +547,7 @@ decorations. Light and heavy pressure and a flick need a tablet.
 | Main and sub color, transparent color, swap | Palette, keys | done | X switches between the main and the sub color, the arrow button swaps them, C takes the transparent color |
 | Pick from the picture (Alt, right click) | Canvas | done | |
 | Sub View reference pictures pick colors | Sub View palette | done | |
-| Lab color space (5.1) | Color Slider | missing | |
+| Lab color space (5.1) | Color Slider | done | L, a and b in Color Slider |
 
 ## View and navigation
 
@@ -559,10 +559,10 @@ decorations. Light and heavy pressure and a flick need a tablet.
 | Scroll bars, with zoom and turn controls | View > Scroll Bar | done | |
 | Ruler bar and grid, Pixel Grid | View | done | |
 | Grid Settings (gap, divisions, origin) | View > Grid Settings | done | Saved with the picture; Snap to Grid follows the finest lines |
-| Crop marks, inner border and bleed | View | partial | Commands exist; verify they draw on the canvas |
+| Crop marks, inner border and bleed | View | done | On a page with print settings, each with its own switch |
 | Show Tone Area, Paper, Page Image | View | partial | Commands exist; verify |
 | Selection, Transform, Text and Object launchers | View | done | Small bars of buttons under what you work on |
-| Color profile preview | View > Color Profile | partial | Commands exist; verify |
+| Color profile preview | View > Color Profile | done | Coated, uncoated, newsprint and gray paper, or a CMYK profile from a file |
 | Safety Margin, Show Vector Paths, Show Playback FPS, Toggle Special Ruler Snapping | View | done | The margin runs 5 mm inside a page's trim; the rate is what the canvas really shows; the snapping switch is kept with the picture and undoes |
 | Tabs show a dot when a picture changed | Canvas tabs | done | |
 | Next and previous canvas | Window > Canvas | done | Ctrl+Tab |
@@ -600,7 +600,7 @@ decorations. Light and heavy pressure and a flick need a tablet.
 | Information palette | Window > Information | done | The canvas, the memory its pixels take, the pointer's place and color, a drag's length, in the unit chosen; its menu shows or hides each, so it can be emptied into a spacer |
 | Cascade, Tile, New Window | Window > Canvas | done | New Window adds a tab and leaves tiling alone; a canvas can also go into a window of its own (tear its tab off, or Canvas in Its Own Window), on any screen |
 | Interface: Automatic, Desktop, Tablet, Phone | Window > Interface | done | In Settings, Display, so Window has one layout menu, Layout Style; the command palette finds the choices too |
-| Companion Mode | Window | missing | A phone as a second screen |
+| Companion Mode | Window | done | Window > Companion |
 | Dialogs as movable, resizable windows | Dialogs | done | Their own windows, outside Sue's too |
 
 ## Materials and assets
@@ -610,11 +610,11 @@ decorations. Light and heavy pressure and a flick need a tablet.
 | Material palette with tones and patterns | Palette | done | |
 | Own pictures and brush tips as materials | Palette | done | |
 | Favorite and Recently used | Palette | done | |
-| Labels for materials | Palette | partial | Projects have labels; material labels to verify |
+| Labels for materials | Palette | done | Tags on each material, searched with the names |
 | Double-click to put on a canvas | Palette | done | Tones and patterns in your drawing color |
 | Register Material: Image and Brush Tip | Edit > Register Material | done | |
 | Materials kept in a folder of your choice | Settings | done | |
-| Recently used folder and frequency sorting (5.0) | Palette | partial | To verify |
+| Recently used folder and frequency sorting (5.0) | Palette | partial | Recently used is a folder of its own, the last one first; no sorting by how often |
 | User tags and batch tag management (5.1) | Palette | missing | |
 | Pose, 3D and texture material kinds | Palette | partial | Poses (every preset among them), 3D backgrounds and small 3D objects of Sue Paint's own, effect lines, balloons and templates; downloaded 3D characters and textures are not built (material downloads are left out on purpose) |
 
@@ -623,9 +623,9 @@ decorations. Light and heavy pressure and a flick need a tablet.
 | Feature | Clip Studio | Sue | Notes |
 | --- | --- | --- | --- |
 | Print | File > Print | partial | Command exists; nothing written about the dialog yet |
-| Print Settings | File > Print Settings | partial | Command exists; verify |
+| Print Settings | File > Print Settings | done | Paper, orientation, size, margin, a picture of the sheet, and a check before printing |
 | Print multiple pages (EX) | File > Print Settings | missing | |
-| PDF with embedded ICC profiles and CMYK (5.0, EX) | File > Export multiple pages > .pdf | missing | |
+| PDF with embedded ICC profiles and CMYK (5.0, EX) | File > Export multiple pages > .pdf | done | Pages convert to CMYK with the printer's own ICC profile, which the PDF carries |
 
 ## Preferences and settings
 
@@ -634,7 +634,7 @@ decorations. Light and heavy pressure and a flick need a tablet.
 | Preferences dialog | File > Preferences | done | Opens Settings on the Sue Paint page, in named groups; only options that work are shown, and Clip Studio's option names find them in the filter |
 | Shortcut Settings | File > Shortcut Settings | done | Settings, Keyboard Shortcuts: grouped by menu and Tools, any command can get a key, a key held twice is marked on both rows with an offer to take it from the other; the menus show what you chose |
 | Modifier Key Settings | File > Modifier Key Settings | done | General or per tool rows for keys on the canvas, the wheel, right and middle click; a file people share (docs/paint-modifier-keys.md); no touch rows |
-| Command Bar Settings | File > Command Bar Settings | partial | Command exists; verify |
+| Command Bar Settings | File > Command Bar Settings | done | Every menu command, tool and option to add; groups, separators, icons, order, and layouts as files |
 | Pen Pressure Settings | File > Pen Pressure Settings | done | |
 | Privacy Settings | File > Privacy Settings | missing | |
 | Shortcut list | Help, F1 | done | Alt+I lists them all as set |

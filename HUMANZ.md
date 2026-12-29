@@ -1026,7 +1026,7 @@ driver's packets (`wintab_pen`), drained every frame.
 down once before it moves touching and up once after, only a touching
 sample has a pressure, and time never runs backwards. A WinTab packet
 (`pkTime`, x and y on the tablet, tip pressure, orientation as tilt and
-twist), an XInput2 raw event and a browser's pen event do not say where
+twist, its status for the eraser end), an XInput2 raw event and a browser's pen event do not say where
 the pen is in Sue's window, so each is queued as a `Reading` and the
 host's `stylus::Router` joins a frame's readings with the path the
 pointer took in that frame (`CursorMoved` and `MouseInput` of the main
@@ -2084,7 +2084,9 @@ item. The menus (`menus.rs`) are a tree of names with labels from the
 registry and keys from the settings; the shortcut table is a row for
 every command but the five the shell's keys run (`edit.undo`,
 `edit.redo`, `file.open`, `file.save`, `app.quit`) and the hidden ones;
-the command palette lists those flagged `PALETTE`. The studio's state
+the command palette lists every command but the families and the hidden
+ones, each with its place in the menus (`menus::places`) and gray while
+`SueApplet::command_ready` says it cannot run. The studio's state
 and its applet live in `crates/sue-paint/src/studio/` (`mod.rs` with
 the types, `applet.rs`, `frame.rs`, `files.rs`, `clipboard.rs`,
 `layers.rs`, `edit.rs`, `rulers.rs`, `three.rs`, `media.rs`,
@@ -3579,7 +3581,8 @@ the picture's own `.sue` bytes, which `clip_io::embedded` spawns back with
 the same entity ids. Sue Paint saves `.sue` (`sue_paint.save_format`
 picks the type Save As offers first) and converts `.clip` through
 `ClipDocument` (below). Sue Paint maps them onto layers (`psd_io`), vector lines
-(`vector::from_svg`) and animation cels (`anim::import_frames`). Convert Layer
+(`vector::from_svg`, with what is filled on a raster layer under them,
+`vector::fills`) and animation cels (`anim::import_frames`). Convert Layer
 traces raster pixels to vector center lines (`vector::trace`: Zhang and Suen
 thinning, chains walked between ends and joins, widths from a chamfer distance,
 Ramer, Douglas and Peucker simplification). Brush tips can be pictures
@@ -3940,8 +3943,9 @@ bold or italic must be faked. `fonts::face_bytes` hands exporters the file.
 The two bundled fonts are always there under their own names: `Inter`
 (the interface font, in Regular, Medium and SemiBold; bold text uses
 SemiBold, never a faked bold) and `Hack`.
-Every font menu is `fonts::list_ui`: each family's name drawn in that
-family. It lays out only the rows on screen, loads just their regular
+Every font menu is `fonts::menu_ui`: a search, the last five families
+picked while Sue runs, then every family, its name drawn in itself. It
+lays out only the rows on screen, loads just their regular
 faces (`fonts::preview`) and keeps the newest few dozen.
 
 **Styles (`sue-type::style`).** A `StyleSheet` holds named paragraph styles

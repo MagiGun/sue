@@ -13,6 +13,18 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Find every menu command by typing its name (Ctrl+Enter). Each result
+  says which menu it is in, and one that cannot run right now is gray.
+
+- Turn the pen over to erase with Wacom, Huion, XP-Pen and other tablets
+  that use their maker's Windows driver.
+
+- Search the font menu by name, with the fonts you picked last at the
+  top.
+
+- Keep the filled areas of an SVG drawing when importing it as vector
+  lines. They go on a layer of their own under the lines.
+
 - Share a World Space light across models, cast shadows onto drawings
   and key the light as the camera moves. Skip empty regions in large
   model exports.

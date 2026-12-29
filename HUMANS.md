@@ -252,8 +252,10 @@ out.
 ### The command palette
 
 Press **Ctrl+Enter** for the **command palette**, anywhere in Sue: start
-typing and it finds any action by a few letters, such as "new square" for a
-new square picture. On Sue START `Tab` and `/` open it too; in the workspace
+typing and it finds everything the menus can do, by the words of its name in
+any order ("delete layer", "new square") or by a few letters. Each result
+says which menu it lives in and shows its key; one that cannot run right
+now is gray. On Sue START `Tab` and `/` open it too; in the workspace
 Tab hides the palettes and `/` is the Zoom tool, as in Clip Studio Paint.
 
 Nothing in the interface animates: pages, menus and windows appear and go at
@@ -705,7 +707,9 @@ Once a canvas is open:
   the tool you were drawing with. It switches between strokes, never in
   the middle of one, and if you pick another tool by hand meanwhile, Sue
   keeps your choice. This works where the tablet reports the eraser end:
-  under Linux, both Wayland and X11.
+  on Windows, with Windows Ink and with the tablet maker's own driver
+  (Wacom, Huion, XP-Pen and others), on Linux (Wayland and X11), on
+  Android and in the browser.
 - **Clean lines without lag:** pens smooth out the shake of your hand, and
   smooth less the faster you move ("Adjust by speed"). However fast you
   draw, the line never falls more than a short way behind the pen, and when
