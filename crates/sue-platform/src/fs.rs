@@ -183,10 +183,12 @@ pub(crate) fn write_new_then(
     if let Some(dir) = path.parent().filter(|dir| !dir.as_os_str().is_empty()) {
         fs::create_dir_all(dir)?;
     }
-    // Only a successful exclusive create can ever reach the cleanup.
-    let mut file = fs::File::create_new(path)?;
-    let result = fill(&mut file).and_then(|()| file.sync_all());
-    drop(file);
+    // Only a successful exclusive create can ever reach the cleanup. The
+    // file closes with this block, before it is delivered.
+    let result = {
+        let mut file = fs::File::create_new(path)?;
+        fill(&mut file).and_then(|()| file.sync_all())
+    };
     let result = result.and_then(|()| deliver(path));
     if result.is_err() {
         let _ = fs::remove_file(path);
@@ -323,9 +325,10 @@ fn stage_seekable(
     let result = (|| {
         let mut out = io::BufWriter::new(file);
         fill(&mut out)?;
-        let file = out.into_inner().map_err(io::IntoInnerError::into_error)?;
-        file.sync_all()?;
-        drop(file);
+        // The file closes with this statement, before it is delivered.
+        out.into_inner()
+            .map_err(io::IntoInnerError::into_error)?
+            .sync_all()?;
         deliver(&temporary)?;
         if only_new {
             publish_new(&temporary, path)?;

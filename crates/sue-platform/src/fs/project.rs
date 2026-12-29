@@ -183,20 +183,18 @@ fn guarded(
     if expected.is_some() && !path.is_file() {
         return Err(changed());
     }
-    let mut lock = None;
+    let mut _lock = None;
     super::stage_seekable(
         path,
         |out| fill(out),
         |_| {
             if let Some(stamp) = expected {
-                lock = Some(stamp.verify(path, &check)?);
+                _lock = Some(stamp.verify(path, &check)?);
             }
             check()
         },
         expected.is_none(),
-    )?;
-    drop(lock);
-    Ok(())
+    )
 }
 
 /// Conditionally replace application data such as an installed brush
