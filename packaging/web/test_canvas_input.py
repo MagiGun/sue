@@ -11,7 +11,7 @@ from pathlib import Path
 
 from PIL import Image
 from playwright.sync_api import sync_playwright
-from test_image_drop import serve
+from test_image_drop import open_illustration, serve
 
 
 def check(tab, base):
@@ -21,7 +21,7 @@ def check(tab, base):
     tab.goto(base, wait_until="domcontentloaded")
     tab.locator("#loading").wait_for(state="detached", timeout=120000)
     tab.wait_for_timeout(2000)
-    tab.mouse.click(335, 406, delay=120)
+    open_illustration(tab)
     tab.wait_for_timeout(1800)
     canvas = tab.locator("#sue")
     guard = "!window.dispatchEvent(new Event('beforeunload', {cancelable:true}))"

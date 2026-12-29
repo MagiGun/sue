@@ -60,6 +60,11 @@ def site_handler(root, image_url):
     return functools.partial(Site, directory=str(root.resolve()))
 
 
+def open_illustration(page):
+    """First preset on an empty 1280 by 800 desktop, including the iframe case."""
+    page.mouse.click(335, 116, delay=120)
+
+
 def check(page, site, image_url, out, recovery, sample):
     page.on("pageerror", lambda e: print("Page error:", str(e)[:500]))
     page.on("console", lambda m: print(m.type, m.text[:350]) if m.type == "error" else None)
@@ -98,8 +103,9 @@ def check(page, site, image_url, out, recovery, sample):
         return Image.open(io.BytesIO(data)).convert("RGB").crop((420, 265, 920, 535))
 
     page.wait_for_timeout(2200)
-    page.mouse.click(335, 406, delay=120)
+    open_illustration(page)
     before = grab("before", 2000)
+    assert min(before.getpixel((250, 135))) > 240, "Illustration did not open"
     img.hover()
     page.mouse.down()
     page.mouse.move(1310, 50, steps=6)
