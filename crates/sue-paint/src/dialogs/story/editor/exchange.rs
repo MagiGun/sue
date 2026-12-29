@@ -166,6 +166,10 @@ impl Entry {
         self.language.staged_readings = self.draft.ruby.len();
         self.language.selected = tag.to_owned();
         self.draft.content = text.to_owned();
+        if tag != self.language.active {
+            // The fit is of the words shown now, not of a translation.
+            self.draft.fit = None;
+        }
         self.draft.follow_edit(&before);
         self.updated();
     }

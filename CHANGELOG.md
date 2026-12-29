@@ -13,6 +13,9 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Fit Text to Balloon wraps, centers and sizes text for the balloon or the
+  closed inked area it sits on.
+
 - Share a World Space light across models, cast shadows onto drawings
   and key the light as the camera moves. Skip empty regions in large
   model exports.

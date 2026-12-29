@@ -33,6 +33,7 @@ struct Entry {
     original: String,
     readings: Vec<Ruby>,
     marks: TextMarks,
+    fit: Option<lettering::Fitted>,
     draft: Lettering,
     staged: Option<styles::Staged>,
     language: exchange::Language,
@@ -63,6 +64,7 @@ impl Entry {
         if !self.words_changed() {
             self.draft.ruby.clone_from(&self.readings);
             self.draft.marks.clone_from(&self.marks);
+            self.draft.fit.clone_from(&self.fit);
         }
         self.measured = Some(measure_runs(&self.draft.spec(), &self.draft.runs()));
     }
@@ -142,7 +144,7 @@ pub(crate) struct StoryEditor {
     find: String,
     replacement: String,
     /// Undo the most recent replacement without discarding earlier typing.
-    previous: Vec<(usize, String, Vec<Ruby>, TextMarks)>,
+    previous: Vec<(usize, Lettering)>,
     exchange: Option<Box<exchange::Exchange>>,
     styles: Option<Box<styles::Workshop>>,
 }
@@ -195,6 +197,7 @@ impl StoryEditor {
                     staged: None,
                     readings: draft.ruby.clone(),
                     marks: draft.marks.clone(),
+                    fit: draft.fit.clone(),
                     language: exchange::Language::of(entity),
                     original_box: lettering::area_of(entity),
                     draft,
@@ -260,12 +263,7 @@ impl StoryEditor {
             {
                 continue;
             }
-            previous.push((
-                index,
-                entry.draft.content.clone(),
-                entry.draft.ruby.clone(),
-                entry.draft.marks.clone(),
-            ));
+            previous.push((index, entry.draft.clone()));
             entry.draft.replace_words(&self.find, &self.replacement);
             entry.updated();
         }
@@ -278,11 +276,12 @@ impl StoryEditor {
     }
 
     fn undo_replacement(&mut self) {
-        for (at, words, readings, marks) in self.previous.drain(..) {
+        for (at, words) in self.previous.drain(..) {
             let row = &mut self.entries[at];
-            row.draft.content = words;
-            row.draft.ruby = readings;
-            row.draft.marks = marks;
+            row.draft.content = words.content;
+            row.draft.ruby = words.ruby;
+            row.draft.marks = words.marks;
+            row.draft.fit = words.fit;
             row.updated();
         }
     }

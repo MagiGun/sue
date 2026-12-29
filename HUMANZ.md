@@ -3073,6 +3073,19 @@ down and right to left and fills glyph outlines (read with ttf-parser from
 the shared font library) with an accumulation rasterizer after font-rs.
 Clicked inside a balloon, the Text tool centers the words in it.
 
+**Fit Text to Balloon.** `lettering::fit` turns what the words sit on into
+one grid of inside cells: the `manga::Shape` of a Sue balloon under them,
+else the smallest area `fill::flood_closed` finds in one layer's ink or in
+the whole picture. It measures the words once as one long line, then for
+each size from the one asked for down to the smallest picks the breaks
+that fill every line about as well for its place in the shape. The breaks
+are ordinary line breaks in the words, so typing, the Story Editor and
+exports need to know nothing of it. `text.fit` (`Fitted`) records which
+breaks were put in, the spaces they replaced and the size asked for; the
+next fit takes them out and starts again. An edit moves them with the
+words as it moves readings. Spaces, hyphens and dashes break, Japanese
+breaks by its line rules, and a word or a reading never does.
+
 **Figure kinds and pose materials.** A drawing figure model's
 `figure.kind` makes it a body, a hand (`figure::HAND`) or a head
 (`figure::HEAD_JOINTS`); `Body` carries the kind and answers its joints,

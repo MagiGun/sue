@@ -1031,6 +1031,12 @@ Once a canvas is open:
   line up (start, middle or end), also for words being typed. Click inside
   a balloon and the words sit in its middle. Click the words again to type
   into them where you clicked.
+- **Fit Text to Balloon** (Story menu, and the Text tool's Tool Property):
+  wraps the words to the shape of the balloon they sit on, centers them and
+  makes them smaller when they do not fit. It works on Sue's balloons and
+  on any area that inked lines close off. **Fit margin** and **Smallest
+  size** in Tool Property set the limits. After changing the words or the
+  balloon, run it again: line breaks you typed yourself stay.
 - **Tone Curve, Levels, Color Balance, Gradient Map** (Edit, Tonal
   Correction): shape the curve by dragging its points, with a live preview.
   With other layers picked too (Ctrl+click in the Layer palette, or Layer,

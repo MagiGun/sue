@@ -10,14 +10,14 @@ use crate::tools::SubTool;
 
 /// Clip Studio Paint's Text tool property: the font, its size,
 /// the direction and the justification, also for the words
-/// being typed.
+/// being typed. Returns the command a button asks for.
 pub(super) fn text_properties(
     ui: &mut Ui,
     rows: &mut Rows<'_>,
     sub: &mut SubTool,
     typing: Option<&mut Typing>,
     theme: &Theme,
-) {
+) -> Option<&'static str> {
     rows.row(ui, "font", Category::Text, |ui, theme, enabled| {
         ui.add_enabled_ui(enabled, |ui| font_row(ui, sub, theme));
     });
@@ -93,6 +93,29 @@ pub(super) fn text_properties(
             ruby_rows(ui, typing, theme)
         });
     }
+    // Fit Text to Balloon and its two settings.
+    let fit = rows.button(ui, "fit-text", Category::Text, &tr!("fit-text-to-balloon"));
+    rows.slider(
+        ui,
+        "fit-margin",
+        Category::Text,
+        &tr!("fit-text-margin"),
+        &mut sub.text_fit[0],
+        0.0..=2.0,
+        &tr!("em"),
+        false,
+    );
+    rows.slider(
+        ui,
+        "fit-smallest",
+        Category::Text,
+        &tr!("fit-text-smallest"),
+        &mut sub.text_fit[1],
+        6.0..=200.0,
+        &tr!("px"),
+        true,
+    );
+    fit.then_some("story.fit_text")
 }
 
 /// The Style row: four switches, lit while on.

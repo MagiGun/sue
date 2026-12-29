@@ -9,7 +9,7 @@ use super::Lettering;
 
 impl Lettering {
     pub(crate) fn has_ranges(&self) -> bool {
-        !self.ruby.is_empty() || !self.marks.marks().is_empty()
+        !self.ruby.is_empty() || !self.marks.marks().is_empty() || self.fit.is_some()
     }
 
     /// Move all mark boundaries in one pass, even for Replace All.
