@@ -16,6 +16,9 @@ follow [Semantic Versioning](https://semver.org/).
 - Choose several keys in the Graph Editor and move, retime, stretch,
   ease or delete them together.
 
+- Cut a recording on its Timeline track: move, trim, split, fade and
+  overlap its clips, and export exactly what you hear.
+
 - Share a World Space light across models, cast shadows onto drawings
   and key the light as the camera moves. Skip empty regions in large
   model exports.

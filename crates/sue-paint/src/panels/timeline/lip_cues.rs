@@ -49,16 +49,9 @@ impl Peaks {
     fn read(clip: &Clip, pcm: &PCMFloat1D, key: (u64, Rate, u32)) -> Result<Self, String> {
         let (_, rate, length) = key;
         let sound = Window::new(clip, pcm);
-        // As in Mixer, anchor the clip and each absolute frame boundary
-        // in mix samples. Convert back to source samples without accumulating
-        // rounding error at fractional frame rates.
-        let start = clip.start.sample(anim::MIX_RATE).max(0) as u64;
-        let at = |frame| {
-            let offset = anim::audio::sample_at(frame, rate).saturating_sub(start);
-            let sample = (u128::from(offset) * u128::from(pcm.sample_rate()))
-                .div_ceil(u128::from(anim::MIX_RATE));
-            sample.min(sound.frames() as u128) as usize
-        };
+        // Ask the clip itself which of its samples play before an absolute
+        // frame boundary. That adds up no rounding error at any rate.
+        let at = |frame| sound.before(anim::audio::sample_at(frame, rate));
         if at(length).saturating_mul(usize::from(pcm.channels())) > SAMPLE_LIMIT {
             return Err(tr!("lip-limit"));
         }
@@ -161,7 +154,7 @@ impl AudioClipForm {
             .tracks
             .get(self.track)
             .filter(|track| track.kind == anim::AUDIO && !track.locked && !track.muted)
-            .and_then(|track| track.clips().first())
+            .and_then(|track| track.clip(self.clip))
             .filter(|clip| clip.enabled)
             .ok_or_else(|| tr!("lip-muted"))?
             .clone();
@@ -172,7 +165,7 @@ impl AudioClipForm {
             return Err(tr!("audio-empty-cut"));
         }
         let key = (
-            audio::waveform_key(&clip, revision),
+            audio::window_key(&clip, revision),
             sequence.rate,
             anim::length(arena, self.picture),
         );
@@ -264,12 +257,12 @@ impl AudioClipForm {
             .tracks
             .get(self.track)
             .filter(|source| source.kind == anim::AUDIO && !source.muted && !source.locked)
-            .and_then(|source| source.clips().first())
+            .and_then(|source| source.clip(self.clip))
             .ok_or_else(|| tr!("lip-muted"))?;
         let (_, revision) =
             audio::clip_sound(arena, clip.source).ok_or_else(|| tr!("audio-clip-changed"))?;
         let key = (
-            audio::waveform_key(clip, revision),
+            audio::window_key(clip, revision),
             sequence.rate,
             anim::length(arena, self.picture),
         );
@@ -385,6 +378,7 @@ mod tests {
             picture,
             signature: audio::signature(&before.tracks[1].clips()[0], revision),
             track: 1,
+            clip: 0,
             volume_db: -6.0,
             cut_start: 0.0,
             cut_end: 0.0,

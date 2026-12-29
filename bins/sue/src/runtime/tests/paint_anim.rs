@@ -6,6 +6,7 @@ mod graph;
 mod motion_presets;
 mod pins;
 mod repeat;
+mod sound;
 mod storyboard;
 
 #[test]

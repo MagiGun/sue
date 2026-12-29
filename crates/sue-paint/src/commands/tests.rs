@@ -518,6 +518,7 @@ fn the_palette_offers_what_it_offered() {
             "anim.key.delete_all",
             "anim.keyframes",
             "anim.audio.settings",
+            "anim.audio.clip_delete",
             "anim.audio.mute",
             "anim.audio.delete",
             "anim.export.audio",

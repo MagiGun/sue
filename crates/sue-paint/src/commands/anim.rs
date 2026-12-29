@@ -13,6 +13,7 @@ use sue_wm::{AppletContext, Call, Command, Facts, FilePick, Flags, ItemState, Sh
 
 use super::{doc_open, flag};
 use crate::anim;
+use crate::anim::audio::clips::Op;
 use crate::panels::cels::Table;
 use crate::panels::timeline::Edit;
 use crate::panels::tool_property::world::CelAction;
@@ -1237,6 +1238,11 @@ fn clip_state(paint: &SuePaint, facts: &Facts<'_>, call: Call<'_>) -> ItemState 
     };
     let length = anim::length(arena, doc.picture);
     let frame = doc.frame;
+    if let Some((place, clip)) = paint.chosen_sound(seq) {
+        let at = Time::from_frames(i64::from(frame), seq.rate);
+        let inside = clip.start < at && at < clip.end();
+        return super::when(what == "split" && inside && !seq.tracks[place.0].locked);
+    }
     if frame >= length || !paint.clip_editable(arena, what) {
         return ItemState::off();
     }
@@ -1304,6 +1310,17 @@ fn clip(paint: &mut SuePaint, cx: &mut AppletContext<'_>, call: Call<'_>) {
         return;
     }
     let what = call.name.trim_start_matches("anim.clip.");
+    if let Some((_, sequence, _)) = paint.timeline_here(&cx.world.arena)
+        && let Some((place, _)) = paint.chosen_sound(&sequence)
+    {
+        if what == "split" {
+            let frame = paint.doc().map_or(0, |doc| i64::from(doc.frame));
+            let at = Time::from_frames(frame, sequence.rate);
+            let action = crate::panels::timeline::Action::Sound(place, Op::Split(at));
+            paint.timeline_action(cx, action);
+        }
+        return;
+    }
     paint.timeline_clip(cx, what);
 }
 
@@ -1487,6 +1504,30 @@ fn keyframes_state(paint: &SuePaint, facts: &Facts<'_>, _: Call<'_>) -> ItemStat
 /// Audio Clip Settings of the audio clip picked.
 fn audio_settings(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
     paint.ask_audio_clip_here(cx);
+}
+
+/// Takes the chosen audio clip off its track.
+fn audio_clip_delete(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
+    let Some((_, sequence, _)) = paint.timeline_here(&cx.world.arena) else {
+        return;
+    };
+    let Some((place, _)) = paint.chosen_sound(&sequence) else {
+        return;
+    };
+    let action = crate::panels::timeline::Action::Sound(place, Op::Delete);
+    paint.timeline_action(cx, action);
+}
+
+/// An audio clip is chosen on a track that is not locked.
+fn has_audio_clip(paint: &SuePaint, facts: &Facts<'_>, _: Call<'_>) -> ItemState {
+    let chosen = paint
+        .timeline_here(facts.arena)
+        .is_some_and(|(_, sequence, _)| {
+            paint
+                .chosen_sound(&sequence)
+                .is_some_and(|(place, _)| !sequence.tracks[place.0].locked)
+        });
+    super::when(chosen)
 }
 
 /// Mutes, unmutes or takes away the audio track picked.
@@ -2210,6 +2251,14 @@ pub(super) const COMMANDS: &[Command<SuePaint>] = &[
         audio_settings,
     )
     .state(has_sound)
+    .with(Flags::PALETTE),
+    c(
+        "anim.audio.clip_delete",
+        "delete-audio-clip",
+        "delete",
+        audio_clip_delete,
+    )
+    .state(has_audio_clip)
     .with(Flags::PALETTE),
     c(
         "anim.audio.mute",

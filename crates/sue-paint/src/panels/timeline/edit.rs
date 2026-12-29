@@ -6,7 +6,7 @@
 
 use sue_core::txn::SetProperty;
 use sue_core::{EntityId, Time};
-use sue_model::Sequence;
+use sue_model::{Sequence, SequenceEdit};
 use sue_wm::AppletContext;
 
 use super::Edit;
@@ -14,6 +14,7 @@ use super::forms::{
     AssignManyForm, InsertForm, LabelForm, RepeatForm, TimelineForm, TrackNoteForm,
 };
 use crate::anim;
+use crate::anim::audio::clips::{self, Op, Place};
 use crate::anim::editing::range::{self, Operation};
 use crate::anim::editing::{self, Selection, TrackLabel};
 use crate::anim::motion::Ease;
@@ -55,8 +56,8 @@ pub(crate) enum Action {
     },
     /// Show or hide a track's layer or folder.
     Eye(usize, bool),
-    /// Move an audio track's clip to start at a frame.
-    AudioTo(usize, i64),
+    /// Change one clip of a sound.
+    Sound(Place, Op),
     /// Mute or unmute an audio track.
     AudioMute(usize),
     /// Take an audio track away.
@@ -114,6 +115,7 @@ impl SuePaint {
         };
         match action {
             Action::Go { track, frame } | Action::GoKey { track, frame } => {
+                self.anim_ui.clips.choose(picture, None);
                 self.pick_timing(
                     &cx.world.arena,
                     track,
@@ -143,6 +145,7 @@ impl SuePaint {
                 self.pick_timing(&cx.world.arena, track, frame, false);
             }
             Action::Select(selection) => {
+                self.anim_ui.clips.choose(picture, None);
                 self.anim_ui.selection_picture = Some(picture);
                 if let Some(track) = selection.tracks.first().copied()
                     && let Some(doc) = self.doc_mut()
@@ -242,15 +245,27 @@ impl SuePaint {
                     }
                 }
             }
-            Action::AudioTo(track, frame) => {
-                Self::apply(
-                    cx,
-                    anim::set(
-                        picture,
-                        anim::audio_moved(&sequence, track, frame),
-                        &tr!("move-audio"),
-                    ),
-                );
+            Action::Sound(place, op) => {
+                let Some((after, chosen)) = clips::change(&cx.world.arena, &sequence, place, op)
+                else {
+                    if let Some(track) = sequence.tracks.get(place.0).filter(|row| row.locked) {
+                        cx.fail(tr!("is-locked", name = &track.name));
+                    }
+                    return;
+                };
+                let label = match op {
+                    Op::Move { .. } => tr!("move-audio"),
+                    Op::Start(_) | Op::End(_) => tr!("trim-audio"),
+                    Op::Fades(_) => tr!("fade-audio"),
+                    Op::Split(_) => tr!("split-clip"),
+                    Op::Delete => tr!("delete-audio-clip"),
+                };
+                if let Some(edit) = SequenceEdit::between(picture, label, &sequence, &after)
+                    && Self::apply(cx, edit)
+                {
+                    self.anim_ui.clips.choose(picture, chosen);
+                    self.anim_ui.audio_track = Some(chosen.map_or(place.0, |place| place.0));
+                }
             }
             Action::AudioMute(track) => {
                 let mut toggled = sequence.clone();
@@ -264,6 +279,7 @@ impl SuePaint {
                 Self::apply(cx, anim::set(picture, toggled, &label));
             }
             Action::AudioDelete(track) => {
+                self.anim_ui.clips.choose(picture, None);
                 Self::apply(
                     cx,
                     anim::set(
@@ -284,6 +300,7 @@ impl SuePaint {
                 if let Some(edit) = anim::setup::switch_timeline(&cx.world.arena, picture, aside) {
                     Self::apply(cx, edit);
                     self.anim_ui.selection = None;
+                    self.anim_ui.clips.choose(picture, None);
                     self.go_to_frame(&cx.world.arena, 0);
                 }
             }
@@ -904,6 +921,7 @@ impl SuePaint {
                 self.panels.timeline = true;
                 self.timeline_on = true;
                 self.anim_ui.selection = None;
+                self.anim_ui.clips.choose(picture, None);
                 if let Some(doc) = self.doc_mut() {
                     doc.track = 0;
                     doc.frame = 0;

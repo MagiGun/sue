@@ -1254,25 +1254,6 @@ pub fn add_audio(
     (edit, id)
 }
 
-/// `sequence` with the sound of audio track `track` starting at `frame`.
-#[must_use]
-pub fn audio_moved(sequence: &Sequence, track: usize, frame: i64) -> Sequence {
-    let mut out = sequence.clone();
-    if let Some(old) = sequence.tracks.get(track) {
-        let mut moved = Track::new(old.name.clone(), old.kind.clone());
-        moved.properties = old.properties.clone();
-        moved.muted = old.muted;
-        moved.locked = old.locked;
-        for clip in old.clips() {
-            let mut clip = clip.clone();
-            clip.start = Time::from_frames(frame.max(0), sequence.rate);
-            moved.insert(clip);
-        }
-        out.tracks[track] = moved;
-    }
-    out
-}
-
 /// `sequence` without track `track`.
 #[must_use]
 pub fn without_track(sequence: &Sequence, track: usize) -> Sequence {
@@ -2441,7 +2422,12 @@ mod tests {
         );
         // Moved to frame 0 it starts at once; muted or gone, silence.
         let track = audio_tracks(&sequence)[0];
-        let moved = audio_moved(&sequence, track, 0);
+        let place = (track, sequence.tracks[track].clips()[0].id);
+        let start = audio::clips::Op::Move {
+            track,
+            start: Time::ZERO,
+        };
+        let (moved, _) = audio::clips::change(&arena, &sequence, place, start).unwrap();
         assert!((at(&mix(&arena, &moved).unwrap(), 0.25) - 0.25).abs() < 1e-3);
         let gone = without_track(&sequence, track);
         assert!(mix(&arena, &gone).is_none());

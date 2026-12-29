@@ -52,6 +52,7 @@ fn shot() -> (Arena, Sequence, AudioClipForm, [EntityId; 3]) {
         picture,
         signature,
         track: 1,
+        clip: 0,
         volume_db: 0.,
         cut_start: 0.,
         cut_end: 0.,
@@ -345,4 +346,30 @@ fn the_visible_replace_checkbox_gates_accept_and_resets_for_a_different_range() 
     form.lips.mouth.lead = 1;
     assert!(!frame(&mut form, vec![]).0);
     assert_eq!(anim::timeline(&arena, form.picture), Some(&before));
+}
+
+#[test]
+fn the_second_piece_of_a_cut_recording_gets_its_own_drawings() {
+    use crate::anim::audio::clips::{Op, change};
+    let (arena, before, mut form, _) = shot();
+    form.preview_lips(&arena, &before).unwrap();
+    let whole = form.lips.mouth.reviewed().unwrap();
+    let (keys, end) = (whole.keys.clone(), whole.end);
+    let cut = keys[2].0;
+    let at = Op::Split(Time::from_frames(i64::from(cut), before.rate));
+    let (pieces, right) = change(&arena, &before, (1, 0), at).unwrap();
+    let (track, id) = right.unwrap();
+    let clip = pieces.tracks[track].clip(id).unwrap();
+    let (pcm, revision) = audio::clip_sound(&arena, clip.source).unwrap();
+    // The settings open on what the chosen piece plays.
+    [form.cut_start, form.cut_end] = anim::audio::Window::new(clip, pcm).cuts();
+    form.clip = id;
+    form.signature = audio::signature(clip, revision);
+    form.preview_lips(&arena, &pieces).unwrap();
+    let plan = form.lips.mouth.reviewed().unwrap();
+    assert_eq!(plan.keys, keys[2..]);
+    assert_eq!(plan.end, end);
+    // The first piece is another clip, with another sound to it.
+    form.clip = pieces.tracks[1].clips()[0].id;
+    assert!(form.preview_lips(&arena, &pieces).is_err());
 }

@@ -17,14 +17,15 @@ use crate::anim::audio::Window;
 use crate::dialogs::{AnimDialog, Dialog};
 use crate::studio::SuePaint;
 
-/// Moving a clip or changing its volume reuses the same source peaks.
-pub(super) fn waveform_key(clip: &Clip, revision: u64) -> u64 {
+/// What a clip plays of its recording, and how. Its place and its
+/// volume are not part of it.
+pub(super) fn window_key(clip: &Clip, revision: u64) -> u64 {
     let mut hash = DefaultHasher::new();
     clip.source.hash(&mut hash);
     revision.hash(&mut hash);
     clip.source_in.hash(&mut hash);
     clip.duration.hash(&mut hash);
-    anim::audio::fades(clip).map(f64::to_bits).hash(&mut hash);
+    anim::audio::fade_key(clip).hash(&mut hash);
     hash.finish()
 }
 
@@ -32,7 +33,7 @@ pub(super) fn waveform_key(clip: &Clip, revision: u64) -> u64 {
 /// neither the clip length nor the recording's revision.
 pub(super) fn signature(clip: &Clip, revision: u64) -> u64 {
     let mut hash = DefaultHasher::new();
-    waveform_key(clip, revision).hash(&mut hash);
+    window_key(clip, revision).hash(&mut hash);
     clip.id.hash(&mut hash);
     clip.enabled.hash(&mut hash);
     clip.start.hash(&mut hash);
@@ -69,11 +70,13 @@ pub(super) fn mix_signature(arena: &Arena, sequence: &sue_model::Sequence) -> Op
     any.then(|| hash.finish())
 }
 
-// Cache one peak per 64 sample frames. At any zoom, take the maximum
-// over whole blocks and read only the partial blocks at either end.
+// Cache one peak per 64 sample frames of the recording, once for all its
+// clips, so a trim or a fade never reads it again. At any zoom, take the
+// maximum over whole blocks and read only the partial ones at either end.
 const BLOCK: usize = 64;
 
-pub(super) fn peak_blocks(sound: Window<'_>) -> Vec<f32> {
+pub(super) fn peak_blocks(pcm: &PCMFloat1D) -> Vec<f32> {
+    let sound = Window::whole(pcm);
     (0..sound.frames())
         .step_by(BLOCK)
         .map(|first| sound.peak(first..first + BLOCK))
@@ -81,13 +84,14 @@ pub(super) fn peak_blocks(sound: Window<'_>) -> Vec<f32> {
 }
 
 fn peak(sound: Window<'_>, blocks: &[f32], range: Range<usize>) -> f32 {
-    let first = range.start.div_ceil(BLOCK);
-    let end = range.end / BLOCK;
-    if first >= end {
+    let from = sound.first();
+    let first = (from + range.start).div_ceil(BLOCK);
+    let end = (from + range.end) / BLOCK;
+    if first >= end || !sound.steady(range.clone()) {
         return sound.peak(range);
     }
-    let head = sound.peak(range.start..first * BLOCK);
-    let tail = sound.peak(end * BLOCK..range.end);
+    let head = sound.peak(range.start..first * BLOCK - from);
+    let tail = sound.peak(end * BLOCK - from..range.end);
     blocks[first..end]
         .iter()
         .copied()
@@ -116,16 +120,20 @@ pub(super) fn visible_peaks<'a>(
 }
 
 impl SuePaint {
-    /// Opens Audio Clip Settings for audio track `track` of the timeline.
+    /// Opens Audio Clip Settings for the clip chosen on audio track
+    /// `track` of the timeline, or its first.
     pub(crate) fn ask_audio_clip(&mut self, cx: &mut AppletContext<'_>, track: usize) {
         let Some((picture, sequence, _)) = self.timeline_here(&cx.world.arena) else {
             return;
         };
-        let Some(clip) = sequence
-            .tracks
-            .get(track)
-            .filter(|track| track.kind == anim::AUDIO)
-            .and_then(|track| track.clips().first())
+        let chosen = self.chosen_sound(&sequence);
+        let Some(clip) = chosen
+            .filter(|(place, _)| place.0 == track)
+            .map(|(_, clip)| clip)
+            .or_else(|| {
+                let track = sequence.tracks.get(track)?;
+                track.clips().first().filter(|_| track.kind == anim::AUDIO)
+            })
         else {
             cx.fail(tr!("pick-an-audio-clip-first"));
             return;
@@ -146,6 +154,7 @@ impl SuePaint {
                 picture,
                 signature: signature(clip, revision),
                 track,
+                clip: clip.id,
                 volume_db: AudioClipForm::decibels(anim::volume_of(clip)),
                 cut_start,
                 cut_end,
@@ -189,7 +198,7 @@ impl SuePaint {
             .tracks
             .get_mut(form.track)
             .filter(|track| track.kind == anim::AUDIO && !track.locked)
-            .and_then(|track| track.clips_mut().first_mut())
+            .and_then(|track| track.clip_mut(form.clip))
         else {
             cx.fail(tr!("audio-clip-changed"));
             return;
@@ -331,7 +340,7 @@ mod tests {
     fn peaks_take_the_loudest_sample_of_each_stretch() {
         let pcm = PCMFloat1D::new(8, 2, vec![0.1, -0.5, 0.2, 0.0, -0.9, 0.3, 0.0, 0.0]).unwrap();
         let window = Window::new(&full(&pcm), &pcm);
-        let blocks = peak_blocks(window);
+        let blocks = peak_blocks(&pcm);
         assert_eq!(
             visible_peaks(window, &blocks, 2.0, 0.0..2.0).collect::<Vec<_>>(),
             [(0, 0.5), (1, 0.9)]
@@ -347,7 +356,7 @@ mod tests {
         }
         let pcm = PCMFloat1D::new(8_192, 1, samples).unwrap();
         let sound = Window::new(&full(&pcm), &pcm);
-        let blocks = peak_blocks(sound);
+        let blocks = peak_blocks(&pcm);
         let peaks = |width, range| visible_peaks(sound, &blocks, width, range).collect::<Vec<_>>();
         assert_eq!(peaks(8.0, 2.0..4.0), [(2, 1.0), (3, 0.0)]);
         assert_eq!(peaks(8.0, 2.2..3.9), peaks(8.0, 0.0..8.0)[2..4]);
@@ -371,7 +380,7 @@ mod tests {
             [0.25, 0.45]
         ));
         let sound = Window::new(&clip, &pcm);
-        let blocks = peak_blocks(sound);
+        let blocks = peak_blocks(&pcm);
         let rendered = sound.rendered().unwrap();
         for width in [1, 3, 9, 64, 97, 1000] {
             for (column, shown) in visible_peaks(sound, &blocks, width as f32, 0.0..width as f32) {
@@ -421,7 +430,7 @@ mod tests {
         let mut moved = clip.clone();
         moved.start = Time::SECOND;
         anim::audio::set_volume(&mut moved, 0.5);
-        assert_eq!(waveform_key(clip, revision), waveform_key(&moved, revision));
+        assert_eq!(window_key(clip, revision), window_key(&moved, revision));
         assert_ne!(signature(clip, revision), signature(&moved, revision));
         sequence.tracks[0].muted = true;
         assert_eq!(mix_signature(&arena, &sequence), None);

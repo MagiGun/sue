@@ -7,6 +7,7 @@
 
 mod exposure;
 mod names;
+pub(super) mod sound;
 
 use std::collections::{HashMap, HashSet};
 
@@ -133,7 +134,7 @@ fn rows(
         let height = band
             + match kind {
                 Kind::Cels => row * (1.0 + thumbs.rows()),
-                Kind::Audio => row * 1.5,
+                Kind::Audio => row * 2.0,
                 Kind::Camera | Kind::Layer => row,
             };
         out.push(Row {
@@ -292,6 +293,17 @@ impl SuePaint {
         let Some((picture, sequence, _)) = self.current_timeline(&cx.world.arena) else {
             return false;
         };
+        if let Some(focus) = focused
+            && anim::audio_tracks(sequence)
+                .into_iter()
+                .any(|track| focus == egui::Id::unique(("timeline-sounds", picture, track)))
+        {
+            // On a sound, Delete takes the chosen clip and nothing else.
+            if !self.anim_ui.clips.dragging() {
+                self.run("anim.audio.clip_delete", cx);
+            }
+            return true;
+        }
         // A drag is still a preview. Never clear ink or edit its source
         // while the pointer is down.
         if self.anim_ui.press.is_some() {
@@ -503,11 +515,11 @@ impl SuePaint {
         &mut self,
         painter: &egui::Painter,
         rect: Rect,
-        (track, clip): (usize, &sue_model::Clip),
+        clip: &sue_model::Clip,
         cx: &AppletContext<'_>,
         ink: egui::Color32,
     ) {
-        use super::audio::{clip_sound, peak_blocks, visible_peaks, waveform_key};
+        use super::audio::{clip_sound, peak_blocks, visible_peaks};
         let visible = rect.intersect(painter.clip_rect());
         if !visible.is_positive() {
             return;
@@ -516,14 +528,13 @@ impl SuePaint {
             return;
         };
         let sound = anim::audio::Window::new(clip, pcm);
-        let key = waveform_key(clip, revision);
         let cache = self
             .anim_ui
             .peaks
-            .entry(track)
-            .or_insert_with(|| (key, peak_blocks(sound)));
-        if cache.0 != key {
-            *cache = (key, peak_blocks(sound));
+            .entry(clip.source)
+            .or_insert_with(|| (revision, peak_blocks(pcm)));
+        if cache.0 != revision {
+            *cache = (revision, peak_blocks(pcm));
         }
         let columns = visible.left() - rect.left()..visible.right() - rect.left();
         let middle = rect.center().y;
@@ -576,8 +587,10 @@ impl SuePaint {
             Kind::Audio => {
                 return vec![
                     item("anim.audio.settings"),
-                    item("anim.audio.mute"),
+                    item("anim.clip.split"),
+                    item("anim.audio.clip_delete"),
                     MenuItem::Separator,
+                    item("anim.audio.mute"),
                     item("anim.audio.delete"),
                 ];
             }
@@ -717,7 +730,6 @@ impl SuePaint {
         let row_size = density.row();
         let pad = theme.space(Space::P8);
         let half_pad = theme.space(Space::P2);
-        let quarter_row = density.row() / 4.0;
         let line_width = theme.hairline().width;
         let thick = line_width * 2.0;
         let touch = density == Density::Touch || sue_wm::widgets::is_touch(ui.ctx());
@@ -1177,14 +1189,32 @@ impl SuePaint {
         let hovered_row = hover.and_then(|pos| row_at(pos.y));
         let mut menu_picked: Option<String> = None;
         self.anim_ui.cel_rows.clear();
-        self.anim_ui.peaks.retain(|index, _| {
-            sequence
-                .tracks
-                .get(*index)
-                .is_some_and(|track| track.kind == anim::AUDIO)
-        });
+        if !self.anim_ui.peaks.is_empty() {
+            let sounds = anim::audio_tracks(&sequence).into_iter();
+            let used: HashSet<_> = sounds
+                .flat_map(|track| sequence.tracks[track].clips())
+                .map(|clip| clip.source)
+                .collect();
+            self.anim_ui.peaks.retain(|source, _| used.contains(source));
+        }
+        let sounds = sound::Grid {
+            picture,
+            sequence: &sequence,
+            rows: &layout,
+            top: rows_top - down,
+            below,
+            origin,
+            step,
+            inert: panning || previewing,
+        };
+        self.settle_sound_drag(
+            ui,
+            &sounds,
+            arena
+                .get_by_id(picture)
+                .map_or(0, sue_core::Entity::revision),
+        );
         self.anim_ui.frames_at = Some((frames_area.left(), origin, step, length));
-        let mut audio_drop: Option<(usize, i64)> = None;
         let header_menu = [self.thumbnail_menu(cx)];
         for (index, row) in layout.iter().copied().enumerate() {
             let top = rows_top + row.top - down;
@@ -1648,129 +1678,8 @@ impl SuePaint {
                 }
             }
             if row.kind == Kind::Audio {
-                // The sound's clip: its name, its waveform, dragged to move.
-                let Some(clip) = track.clips().first() else {
-                    continue;
-                };
-                let begin = crate::anim::frame_index(clip.start, sequence.rate);
-                let span = (clip.duration.seconds() * anim::fps(&sequence)) as f32;
-                let moved = match self.audio_drag {
-                    Some((dragging, from, _)) if dragging == row.track => {
-                        ui.ctx().pointer_latest_pos().map_or(0, |pos| {
-                            (origin + (pos.x - frames_area.left()) / step).floor() as i64 - from
-                        })
-                    }
-                    _ => 0,
-                };
-                let shown_at = (begin + moved).max(0);
-                // A rate change can leave a sound between frame lines.
-                // Only a move on the ruler snaps it to a new whole frame.
-                let start = if moved == 0 {
-                    (clip.start.seconds().max(0.0) * anim::fps(&sequence)) as f32
-                } else {
-                    shown_at as f32
-                };
-                let x0 = frames_area.left() + (start - origin) * step;
-                let bar = Rect::from_min_max(
-                    pos2(x0, top + pad / 2.0),
-                    pos2(x0 + (span * step).max(1.0), top + row.height - pad / 2.0),
-                );
-                let ink = if track.muted || !clip.enabled {
-                    theme.text_disabled(theme.panel)
-                } else {
-                    theme.text
-                };
-                cells_painter.rect_filled(
-                    bar,
-                    CornerRadius::same(theme.radius(wm_ui::Radius::Sm) as u8),
-                    theme.surface(2),
-                );
-                let wave =
-                    Rect::from_min_max(pos2(bar.left(), bar.top() + row_size / 2.0), bar.max)
-                        .shrink2(egui::Vec2::Y * half_pad);
-                self.waveform(&cells_painter, wave, (row.track, clip), cx, ink);
-                let shown_bar = bar.intersect(below);
-                cells_painter.with_clip_rect(bar).text(
-                    pos2(shown_bar.left() + pad, bar.top() + quarter_row),
-                    Align2::LEFT_CENTER,
-                    format!(
-                        "{}  {}",
-                        track.name,
-                        tr!(
-                            "volume-db",
-                            value = format!(
-                                "{:+.1}",
-                                super::forms::AudioClipForm::decibels(anim::volume_of(clip))
-                            )
-                        )
-                    ),
-                    micro.clone(),
-                    ink,
-                );
-                let response = ui.interact(
-                    cells.intersect(below),
-                    ui.scope_id().with(("timeline-audio", row.track)),
-                    Sense::click_and_drag(),
-                );
-                if response.hovered() {
-                    ui.ctx().set_cursor_icon(if response.dragged() {
-                        CursorIcon::Grabbing
-                    } else {
-                        CursorIcon::Grab
-                    });
-                }
-                // Measured from where the press began, not from where the
-                // pointer was once it had moved far enough to drag.
-                if response.drag_started()
-                    && !panning
-                    && let Some(pos) = ui
-                        .input(|input| input.pointer.press_origin())
-                        .or_else(|| response.interact_pointer_pos())
-                {
-                    self.audio_drag = Some((
-                        row.track,
-                        (origin + (pos.x - frames_area.left()) / step).floor() as i64,
-                        begin,
-                    ));
-                    self.anim_ui.audio_track = Some(row.track);
-                }
-                if response.dragged() {
-                    // The frame it would start on.
-                    cells_painter.text(
-                        bar.right_center() + Vec2::X * pad,
-                        Align2::LEFT_CENTER,
-                        self.anim_ui.unit.show(shown_at.max(0) as u32, fps),
-                        font.clone(),
-                        theme.text,
-                    );
-                }
-                if response.drag_stopped()
-                    && let Some((dragging, from, was)) = self.audio_drag.take()
-                    && dragging == row.track
-                {
-                    let to = response.interact_pointer_pos().map_or(was, |pos| {
-                        was + (origin + (pos.x - frames_area.left()) / step).floor() as i64 - from
-                    });
-                    if to != was {
-                        audio_drop = Some((row.track, to.max(0)));
-                    }
-                }
-                if response.secondary_clicked() || response.clicked() {
-                    self.anim_ui.audio_track = Some(row.track);
-                }
-                if response.double_clicked() {
-                    actions.push(Action::AudioSettings(row.track));
-                }
-                let items = self.cell_menu(cx, picture, &sequence, row);
-                let registry = crate::commands::registry();
-                let facts = sue_wm::Facts::of(cx);
-                if let Some(picked) = wm_ui::context_menu(
-                    ui,
-                    &response,
-                    &items,
-                    &|name| registry.state(self, &facts, name),
-                    theme,
-                ) {
+                let place = (row, cells);
+                if let Some(picked) = self.sound_row(ui, &sounds, place, &mut actions, cx, theme) {
                     menu_picked = Some(picked);
                 }
                 continue;
@@ -2262,9 +2171,6 @@ impl SuePaint {
             (content - ruler, area.height() - ruler),
             theme,
         );
-        if let Some((track, to)) = audio_drop {
-            actions.push(Action::AudioTo(track, to));
-        }
         if let Some((start, to)) = drag_marker {
             self.drag_play_marker(cx, start, to);
         }

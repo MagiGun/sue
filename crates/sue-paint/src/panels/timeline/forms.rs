@@ -506,8 +506,9 @@ pub(crate) struct AudioClipForm {
     /// The picture and clip settings the dialog opened on.
     pub picture: EntityId,
     pub signature: u64,
-    /// The audio track.
+    /// The audio track, and the clip on it by its id.
     pub track: usize,
+    pub clip: u64,
     /// How loud it plays, in decibels (the clip's volume).
     pub volume_db: f64,
     /// Seconds cut from the start.
