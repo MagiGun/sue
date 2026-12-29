@@ -345,10 +345,17 @@ fn guide_vertex(
     @location(0) start: vec4<f32>,
     @location(1) end: vec4<f32>,
 ) -> Line {
-    let ca = camera(start.xyz);
-    let cb = camera(end.xyz);
-    if ca.z <= 0.05 || cb.z <= 0.05 {
+    var ca = camera(start.xyz);
+    var cb = camera(end.xyz);
+    let near = params[1].w;
+    if ca.z < near && cb.z < near {
         return Line(vec4<f32>(2.0, 2.0, 0.0, 1.0), vec3<f32>(0.0), vec3<f32>(0.0));
+    }
+    // The guide quad expands in screen space, after clipping its axis.
+    if ca.z < near {
+        ca = vec3<f32>(mix(cb.xy, ca.xy, (cb.z - near) / (cb.z - ca.z)), near);
+    } else if cb.z < near {
+        cb = vec3<f32>(mix(ca.xy, cb.xy, (ca.z - near) / (ca.z - cb.z)), near);
     }
     let a = screen(ca);
     let b = screen(cb);

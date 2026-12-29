@@ -5,7 +5,7 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 
-use super::{EntityId, Pass, RasterTile2D, Source, plane};
+use super::{EntityId, Pass, RasterTile2D, Source, Window, plane};
 
 type Rect = [u32; 4];
 
@@ -45,7 +45,20 @@ thread_local! {
     static KNOWN: RefCell<HashMap<EntityId, Known>> = RefCell::new(HashMap::new());
 }
 
+// One render borrows an immutable arena. Remember only contributing
+// planes' bounds (including an empty result) across sibling windows.
+// Large rasters can be too big for KNOWN and must still be scanned once.
+#[derive(Default)]
+pub(super) struct PlaneBounds(HashMap<EntityId, Option<Rect>>);
+
+#[cfg(test)]
+thread_local! {
+    pub(super) static SOURCE_LOOKUPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 fn source(id: EntityId, tile: &RasterTile2D) -> Option<Rect> {
+    #[cfg(test)]
+    SOURCE_LOOKUPS.with(|n| n.set(n.get() + 1));
     let revisions = tile.tile_revisions();
     let size = [tile.width(), tile.height()];
     KNOWN.with_borrow_mut(|known| {
@@ -83,7 +96,13 @@ enum Region {
 }
 
 impl Region {
-    fn of(pass: &Pass<'_>, size: [u32; 2], shrink: u32) -> Option<Self> {
+    fn of(
+        pass: &Pass<'_>,
+        size: [u32; 2],
+        shrink: u32,
+        area: Rect,
+        planes: Option<&mut PlaneBounds>,
+    ) -> Option<Self> {
         let layer = &pass.layer;
         let [ox, oy] = layer.offset;
         match &pass.source {
@@ -109,10 +128,14 @@ impl Region {
                     ];
                     Self::plane(projection, rect, size, layer.affine)
                 };
-                if !bent && !test([0, 0, w, h]).overlaps([0, 0, size[0], size[1]]) {
+                if !bent && !test([0, 0, w, h]).overlaps(area) {
                     return None;
                 }
-                let mut rect = source(pass.id, tile);
+                let scan = || source(pass.id, tile);
+                let mut rect = match planes {
+                    Some(planes) => *planes.0.entry(pass.id).or_insert_with(scan),
+                    None => scan(),
+                };
                 if let Some(live) = &layer.live {
                     let [l, t, r, b] = live.bounds.map(|n| n.clamp(0, i64::from(u32::MAX)) as u32);
                     if l < w && t < h && r > l && b > t {
@@ -188,25 +211,46 @@ impl Region {
 pub(super) struct Grid {
     shift: u32,
     columns: usize,
+    origin: usize,
     cells: Vec<Vec<usize>>,
 }
 
 impl Grid {
     pub(super) fn new(passes: &[Pass<'_>], size: [u32; 2], shrink: u32, cull: bool) -> Self {
+        Self::for_window(passes, size, shrink, cull, Window::full(size), None)
+    }
+
+    pub(super) fn for_window(
+        passes: &[Pass<'_>],
+        size: [u32; 2],
+        shrink: u32,
+        cull: bool,
+        area: Window,
+        mut planes: Option<&mut PlaneBounds>,
+    ) -> Self {
         let [w, h] = size;
         let mut shift = if cull { 4 } else { 30 };
         // Bound the index even for very large images or dense worlds.
-        let (columns, rows) = loop {
+        loop {
             let [cols, rows] = size.map(|n| n.div_ceil(1 << shift) as usize);
             if cols * rows <= (1_000_000 / passes.len().max(16)).max(1) {
-                break (cols, rows);
+                break;
             }
             shift += 1;
-        };
+        }
+        // Keep the same block boundaries as the full camera. A window
+        // needs only the cells it can read, even with hundreds of tiles.
+        // Editing guides reproject points and always request a full grid.
+        let window = [area.x, area.y, area.right, area.bottom].map(|v| v as u32);
+        let [left, top, right, bottom] = window;
+        let (first_x, first_y) = (left >> shift, top >> shift);
+        let columns = (right.div_ceil(1 << shift) - first_x) as usize;
+        let rows = (bottom.div_ceil(1 << shift) - first_y) as usize;
+        let origin = first_y as usize * columns + first_x as usize;
         let mut cells = vec![Vec::new(); columns * rows];
         for (index, pass) in passes.iter().enumerate() {
             let region = if cull {
-                Region::of(pass, size, shrink)
+                Region::of(pass, size, shrink, window, planes.as_deref_mut())
             } else {
                 Some(Region::All)
             };
@@ -214,13 +258,13 @@ impl Grid {
                 continue;
             };
             for (y, row) in cells.chunks_exact_mut(columns).enumerate() {
-                let y = y as u32;
+                let y = first_y + y as u32;
                 let (top, bottom) = (y << shift, ((y + 1) << shift).min(h));
-                if !region.overlaps([0, top, w, bottom]) {
+                if !region.overlaps([left, top, right, bottom]) {
                     continue;
                 }
                 for (x, cell) in row.iter_mut().enumerate() {
-                    let x = x as u32;
+                    let x = first_x + x as u32;
                     if region.overlaps([x << shift, top, ((x + 1) << shift).min(w), bottom]) {
                         cell.push(index);
                     }
@@ -230,6 +274,7 @@ impl Grid {
         Self {
             shift,
             columns,
+            origin,
             cells,
         }
     }
@@ -239,6 +284,7 @@ impl Grid {
     }
 
     pub(super) fn at(&self, [x, y]: [f32; 2]) -> &[usize] {
-        &self.cells[(y as usize >> self.shift) * self.columns + (x as usize >> self.shift)]
+        &self.cells
+            [(y as usize >> self.shift) * self.columns + (x as usize >> self.shift) - self.origin]
     }
 }

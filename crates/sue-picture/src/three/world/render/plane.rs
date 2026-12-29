@@ -113,7 +113,7 @@ impl Projection {
         let (w, h) = (tile.width(), tile.height());
         let bytes = tile.bytes()?;
         let sample = |pos| {
-            let ([u, v], opacity) = layer.locate(pos);
+            let ([u, v], cover) = layer.texel(pos);
             if !(u > -0.5 && v > -0.5 && u < w as f32 + 0.5 && v < h as f32 + 0.5) {
                 return None;
             }
@@ -126,9 +126,7 @@ impl Projection {
             } else {
                 warp::sample(bytes, w, h, u, v)
             };
-            layer
-                .style(Hit::new(depth, color, 1.)?, [u, v])?
-                .cover(opacity)
+            layer.style(Hit::new(depth, color, cover)?, [u, v], pos)
         };
         if fast {
             return sample(uv);

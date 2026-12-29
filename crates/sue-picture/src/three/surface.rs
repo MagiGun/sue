@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 #[cfg(test)]
 mod normals;
 
-use super::{Buffers, Camera, ShadowMap, View3D, cross, dot, normalized, sub};
+use super::{Buffers, Camera, ShadowMap, View3D, cross, dot, near, normalized, sub};
 
 /// Fine relief over part of a surface: heights over a rectangle of its
 /// own two axes, in the surface's units.
@@ -342,13 +342,17 @@ fn box_blur(mut values: Vec<f32>, width: usize) -> Vec<f32> {
     values
 }
 
-/// A triangle as it lies on the finer picture: its corners there (and
-/// their depths), its twice signed area, and the rows and columns it
-/// may cover.
+// Keep one entry per original triangle, even when the near plane cuts
+// it into a quadrilateral. A visible triangle keeps its projected data.
+#[derive(Clone, Copy)]
+enum Face {
+    Whole { corners: [[f32; 3]; 3], area: f32 },
+    Cut(near::Cut),
+}
+
 #[derive(Clone, Copy)]
 struct Placed {
-    corners: [[f32; 3]; 3],
-    area: f32,
+    face: Face,
     rows: [usize; 2],
     columns: [usize; 2],
 }
@@ -391,7 +395,6 @@ pub fn render_surface(
     render_coated(surface, view, size, frame, None)
 }
 
-#[allow(clippy::needless_range_loop)]
 pub(super) fn render_coated(
     surface: &Surface,
     view: &View3D,
@@ -399,9 +402,26 @@ pub(super) fn render_coated(
     frame: ([f32; 3], f32),
     coats: Option<&super::paint::Coats<'_>>,
 ) -> Buffers {
-    // The canvas's pixels, or fewer when it is drawn smaller; the camera
-    // still sees the canvas whole.
-    let grid = view.grid(size);
+    coated_window(
+        surface,
+        view,
+        size,
+        frame,
+        coats,
+        super::Window::full(view.grid(size)),
+    )
+}
+
+#[allow(clippy::needless_range_loop)]
+pub(super) fn coated_window(
+    surface: &Surface,
+    view: &View3D,
+    size: [u32; 2],
+    frame: ([f32; 3], f32),
+    coats: Option<&super::paint::Coats<'_>>,
+    window: super::Window,
+) -> Buffers {
+    let grid = window.grid();
     let (w, h) = (grid[0] as usize, grid[1] as usize);
     let mut buffers = Buffers {
         size: grid,
@@ -424,7 +444,7 @@ pub(super) fn render_coated(
     let screen: Vec<[f32; 3]> = seen
         .iter()
         .map(|(_, c)| {
-            if c[2] > 0.05 {
+            if c[2] >= near::NEAR {
                 lens.screen(*c)
             } else {
                 [f32::NAN; 3]
@@ -432,20 +452,52 @@ pub(super) fn render_coated(
         })
         .collect();
     // The part of the canvas the surface can show on.
-    let (mut x0, mut y0, mut x1, mut y1) = (w as f32, h as f32, 0.0_f32, 0.0_f32);
+    let [cols, rows] = view.grid(size).map(|n| n as usize);
+    let (mut x0, mut y0, mut x1, mut y1) = (cols as f32, rows as f32, 0.0_f32, 0.0_f32);
+    let triangles = surface.indices.as_chunks::<3>().0;
+    let crossing = |t: &[u32; 3]| near::Cut::new(t.map(|i| seen[i as usize].1));
+    let mut hidden = false;
     for s in &screen {
         if s[0].is_finite() {
             x0 = x0.min(s[0]);
             y0 = y0.min(s[1]);
             x1 = x1.max(s[0]);
             y1 = y1.max(s[1]);
+        } else {
+            hidden = true;
         }
     }
-    let x0 = (x0.floor().max(0.0) as usize).min(w);
-    let y0 = (y0.floor().max(0.0) as usize).min(h);
-    let x1 = ((x1.ceil() + 1.0).max(0.0) as usize).min(w);
-    let y1 = ((y1.ceil() + 1.0).max(0.0) as usize).min(h);
+    // The near-plane intersections may reach a window that contains
+    // none of the original visible vertices. Keep these bounds global.
+    if hidden {
+        for cut in triangles.iter().filter_map(crossing) {
+            let [l, t, r, b] = cut.bounds(&lens);
+            x0 = x0.min(l);
+            y0 = y0.min(t);
+            x1 = x1.max(r);
+            y1 = y1.max(b);
+        }
+    }
+    let left = (x0.floor().max(0.0) as usize).min(cols);
+    let top = (y0.floor().max(0.0) as usize).min(rows);
+    let right = ((x1.ceil() + 1.0).max(0.0) as usize).min(cols);
+    let bottom = ((y1.ceil() + 1.0).max(0.0) as usize).min(rows);
+    if right <= left || bottom <= top {
+        return buffers;
+    }
+    let x0 = left.saturating_sub(window.x);
+    let y0 = top.saturating_sub(window.y);
+    let x1 = right.saturating_sub(window.x).min(w);
+    let y1 = bottom.saturating_sub(window.y).min(h);
     if x1 <= x0 || y1 <= y0 {
+        // A floor shadow can enter a tile even when the model does not.
+        if view.floor {
+            let worlds: Vec<_> = seen.iter().map(|(p, _)| *p).collect();
+            let low = worlds.iter().map(|p| p[1]).fold(f32::INFINITY, f32::min);
+            let shadow = ShadowMap::from_points(&worlds, &surface.indices, light);
+            buffers.floor = floor_shadow(&lens, &shadow, low, window, &buffers);
+            buffers.region = [0, 0, grid[0], grid[1]];
+        }
         return buffers;
     }
     let finished = !surface.finishes.is_empty();
@@ -482,49 +534,78 @@ pub(super) fn render_coated(
     let shadow = (view.shadows || view.floor)
         .then(|| ShadowMap::from_points(&worlds, &surface.indices, light));
     let f = fine as f32;
-    let to_tile = |s: [f32; 3]| [(s[0] - x0 as f32) * f, (s[1] - y0 as f32) * f, s[2]];
+    // Keep barycentric and guide math relative to the original model
+    // bounds. Subtracting a different tile origin in f32 changes edges.
+    let dx0 = (window.x + x0 - left) * fine;
+    let dy0 = (window.y + y0 - top) * fine;
+    let to_tile = |s: [f32; 3]| [(s[0] - left as f32) * f, (s[1] - top as f32) * f, s[2]];
     let relief = surface
         .relief
         .as_deref()
         .filter(|_| !surface.detail.is_empty());
     // Where each triangle lies on the finer picture.
-    let triangles = surface.indices.as_chunks::<3>().0;
     let placed: Vec<Option<Placed>> = triangles
         .iter()
         .map(|t| {
-            let [ia, ib, ic] = t.map(|i| i as usize);
-            if !(screen[ia][0].is_finite()
-                && screen[ib][0].is_finite()
-                && screen[ic][0].is_finite())
-            {
-                return None;
-            }
-            let [pa, pb, pc] = [ia, ib, ic].map(|i| to_tile(screen[i]));
-            let area = (pb[0] - pa[0]) * (pc[1] - pa[1]) - (pb[1] - pa[1]) * (pc[0] - pa[0]);
-            if area.abs() < 1e-6 {
-                return None;
-            }
-            let bx0 = pa[0].min(pb[0]).min(pc[0]).floor().max(0.0) as usize;
-            let bx1 = (pa[0].max(pb[0]).max(pc[0]).ceil().max(0.0) as usize).min(tw);
-            let by0 = pa[1].min(pb[1]).min(pc[1]).floor().max(0.0) as usize;
-            let by1 = (pa[1].max(pb[1]).max(pc[1]).ceil().max(0.0) as usize).min(th);
+            let points = t.map(|i| screen[i as usize]);
+            let (face, [l, t, r, b]) = if points.iter().all(|s| s[0].is_finite()) {
+                let [pa, pb, pc] = points.map(to_tile);
+                let area = (pb[0] - pa[0]) * (pc[1] - pa[1]) - (pb[1] - pa[1]) * (pc[0] - pa[0]);
+                if !area.is_finite() || area.abs() < 1e-6 {
+                    return None;
+                }
+                let bounds = [
+                    pa[0].min(pb[0]).min(pc[0]),
+                    pa[1].min(pb[1]).min(pc[1]),
+                    pa[0].max(pb[0]).max(pc[0]),
+                    pa[1].max(pb[1]).max(pc[1]),
+                ];
+                (
+                    Face::Whole {
+                        corners: [pa, pb, pc],
+                        area,
+                    },
+                    bounds,
+                )
+            } else {
+                let cut = crossing(t)?;
+                let [l, t, r, b] = cut.bounds(&lens);
+                let [l, t, _] = to_tile([l, t, 0.]);
+                let [r, b, _] = to_tile([r, b, 0.]);
+                (Face::Cut(cut), [l, t, r, b])
+            };
+            let bx0 = (l.floor() as usize).saturating_sub(dx0);
+            let bx1 = (r.ceil() as usize).saturating_sub(dx0).min(tw);
+            let by0 = (t.floor() as usize).saturating_sub(dy0);
+            let by1 = (b.ceil() as usize).saturating_sub(dy0).min(th);
             (bx0 < bx1 && by0 < by1).then_some(Placed {
-                corners: [pa, pb, pc],
-                area,
+                face,
                 rows: [by0, by1],
                 columns: [bx0, bx1],
             })
         })
         .collect();
-    // Where sample `(x, y)` lies in triangle `on`: its three screen
-    // weights, or `None` outside it.
-    let weights = |on: &Placed, x: usize, y: usize| {
-        let [pa, pb, pc] = on.corners;
-        let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);
-        let wa = ((pb[0] - px) * (pc[1] - py) - (pb[1] - py) * (pc[0] - px)) / on.area;
-        let wb = ((pc[0] - px) * (pa[1] - py) - (pc[1] - py) * (pa[0] - px)) / on.area;
-        let wc = 1.0 - wa - wb;
-        (wa >= 0.0 && wb >= 0.0 && wc >= 0.0).then_some([wa, wb, wc])
+    // Return depth and perspective-correct weights of the original
+    // corners. Only cut faces need to reconstruct the full camera ray.
+    let sample = |on: &Placed, x: usize, y: usize| {
+        let (px, py) = ((x + dx0) as f32 + 0.5, (y + dy0) as f32 + 0.5);
+        match on.face {
+            Face::Cut(cut) => cut.at(&lens, [left as f32 + px / f, top as f32 + py / f]),
+            Face::Whole {
+                corners: [pa, pb, pc],
+                area,
+            } => {
+                let wa = ((pb[0] - px) * (pc[1] - py) - (pb[1] - py) * (pc[0] - px)) / area;
+                let wb = ((pc[0] - px) * (pa[1] - py) - (pc[1] - py) * (pa[0] - px)) / area;
+                let wc = 1.0 - wa - wb;
+                if !(wa >= 0.0 && wb >= 0.0 && wc >= 0.0) {
+                    return None;
+                }
+                let (ka, kb, kc) = (wa / pa[2], wb / pb[2], wc / pc[2]);
+                let depth = 1.0 / (ka + kb + kc);
+                Some((depth, [ka * depth, kb * depth, kc * depth]))
+            }
+        }
     };
     // Guide lines on the finer picture, each from end to end with its
     // depth at both.
@@ -533,9 +614,8 @@ pub(super) fn render_coated(
         .guides
         .iter()
         .filter_map(|[a, b]| {
-            let (ca, cb) = (lens.see(*a).1, lens.see(*b).1);
-            (ca[2] > 0.05 && cb[2] > 0.05)
-                .then(|| (to_tile(lens.screen(ca)), to_tile(lens.screen(cb))))
+            let [ca, cb] = near::segment(lens.see(*a).1, lens.see(*b).1)?;
+            Some((to_tile(lens.screen(ca)), to_tile(lens.screen(cb))))
         })
         .collect();
     let guided = !surface.guides.is_empty();
@@ -598,14 +678,11 @@ pub(super) fn render_coated(
             if on.rows[1] <= top || on.rows[0] >= last {
                 continue;
             }
-            let [pa, pb, pc] = on.corners;
             for y in on.rows[0].max(top)..on.rows[1].min(last) {
                 for x in on.columns[0]..on.columns[1] {
-                    let Some([wa, wb, wc]) = weights(on, x, y) else {
+                    let Some((depth, _)) = sample(on, x, y) else {
                         continue;
                     };
-                    let (ka, kb, kc) = (wa / pa[2], wb / pb[2], wc / pc[2]);
-                    let depth = 1.0 / (ka + kb + kc);
                     let at = (y - top) * tw + x;
                     if depth >= samples[at].depth {
                         continue;
@@ -621,14 +698,10 @@ pub(super) fn render_coated(
                 continue;
             };
             let (x, y) = (at % tw, top + at / tw);
-            let Some([wa, wb, wc]) = weights(on, x, y) else {
+            let Some((depth, [ka, kb, kc])) = sample(on, x, y) else {
                 continue;
             };
-            let [pa, pb, pc] = on.corners;
             let [ia, ib, ic] = triangles[face].map(|i| i as usize);
-            let (ka, kb, kc) = (wa / pa[2], wb / pb[2], wc / pc[2]);
-            let depth = 1.0 / (ka + kb + kc);
-            let (ka, kb, kc) = (ka * depth, kb * depth, kc * depth);
             let mix = |a: [f32; 3], b: [f32; 3], c: [f32; 3]| {
                 [0, 1, 2].map(|axis| ka * a[axis] + kb * b[axis] + kc * c[axis])
             };
@@ -727,10 +800,16 @@ pub(super) fn render_coated(
         let mut guide = vec![0.0_f32; if guided { samples.len() } else { 0 }];
         for (sa, sb) in &segments {
             let (sa, sb) = (*sa, *sb);
-            let gx0 = (sa[0].min(sb[0]) - half - 1.0).floor().max(0.0) as usize;
-            let gx1 = ((sa[0].max(sb[0]) + half + 2.0).max(0.0) as usize).min(tw);
-            let gy0 = (sa[1].min(sb[1]) - half - 1.0).floor().max(0.0) as usize;
-            let gy1 = ((sa[1].max(sb[1]) + half + 2.0).max(0.0) as usize).min(th);
+            let gx0 =
+                ((sa[0].min(sb[0]) - half - 1.0).floor().max(0.0) as usize).saturating_sub(dx0);
+            let gx1 = ((sa[0].max(sb[0]) + half + 2.0).max(0.0) as usize)
+                .saturating_sub(dx0)
+                .min(tw);
+            let gy0 =
+                ((sa[1].min(sb[1]) - half - 1.0).floor().max(0.0) as usize).saturating_sub(dy0);
+            let gy1 = ((sa[1].max(sb[1]) + half + 2.0).max(0.0) as usize)
+                .saturating_sub(dy0)
+                .min(th);
             let (gy0, gy1) = (gy0.max(top), gy1.min(last));
             if gy0 >= gy1 {
                 continue;
@@ -739,7 +818,7 @@ pub(super) fn render_coated(
             let length = (dx * dx + dy * dy).max(1e-6);
             for y in gy0..gy1 {
                 for x in gx0..gx1 {
-                    let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);
+                    let (px, py) = ((x + dx0) as f32 + 0.5, (y + dy0) as f32 + 0.5);
                     let along = (((px - sa[0]) * dx + (py - sa[1]) * dy) / length).clamp(0.0, 1.0);
                     let (qx, qy) = (sa[0] + dx * along, sa[1] + dy * along);
                     let distance = ((px - qx).powi(2) + (py - qy).powi(2)).sqrt();
@@ -805,13 +884,13 @@ pub(super) fn render_coated(
     });
     drop(rows);
     if !view.fast {
-        occlude(&mut buffers, &lens, [x0, y0, x1, y1]);
+        occlude(&mut buffers, &lens, [x0, y0, x1, y1], window);
     }
     buffers.region = [x0, y0, x1, y1].map(|value| value as u32);
     if view.floor
         && let Some(shadow) = &shadow
     {
-        buffers.floor = floor_shadow(&lens, shadow, low, [w, h], &buffers);
+        buffers.floor = floor_shadow(&lens, shadow, low, window, &buffers);
         buffers.region = [0, 0, grid[0], grid[1]];
     }
     buffers
@@ -820,7 +899,12 @@ pub(super) fn render_coated(
 /// Darkens what sits in a hollow: where the surface round a pixel comes
 /// nearer the camera than the pixel itself (between the fingers, under
 /// the chin, where an arm lies against the body).
-fn occlude(buffers: &mut Buffers, lens: &Camera, [x0, y0, x1, y1]: [usize; 4]) {
+fn occlude(
+    buffers: &mut Buffers,
+    lens: &Camera,
+    [x0, y0, x1, y1]: [usize; 4],
+    window: super::Window,
+) {
     let w = buffers.size[0] as usize;
     let h = buffers.size[1] as usize;
     // The 24 samples round each pixel: eight directions, three rings
@@ -851,12 +935,13 @@ fn occlude(buffers: &mut Buffers, lens: &Camera, [x0, y0, x1, y1]: [usize; 4]) {
             let radius = (reach * lens.focal / depth).clamp(2.0, 48.0);
             let mut hidden = 0.0;
             // The pixel's own turn, added to each sample's.
-            let (sin, cos) = ((x + y * 3) as f32 * 0.61 * 0.785).sin_cos();
+            let (gx, gy) = (window.x + x, window.y + y);
+            let (sin, cos) = ((gx + gy * 3) as f32 * 0.61 * 0.785).sin_cos();
             for &([c, s], step) in &turns {
                 {
                     let (tc, ts) = (c * cos - s * sin, s * cos + c * sin);
-                    let sx = (x as f32 + tc * radius * step).round();
-                    let sy = (y as f32 + ts * radius * step).round();
+                    let sx = (gx as f32 + tc * radius * step).round() - window.x as f32;
+                    let sy = (gy as f32 + ts * radius * step).round() - window.y as f32;
                     if sx < 0.0 || sy < 0.0 || sx >= w as f32 || sy >= h as f32 {
                         continue;
                     }
@@ -889,17 +974,18 @@ pub(super) fn floor_shadow(
     lens: &Camera,
     shadow: &ShadowMap,
     floor: f32,
-    [w, h]: [usize; 2],
+    window: super::Window,
     buffers: &Buffers,
 ) -> Vec<f32> {
+    let [w, h] = window.grid().map(|n| n as usize);
     let mut dark = vec![0.0_f32; w * h];
     in_bands(&mut dark, w, |first, band| {
         for (at, value) in band.iter_mut().enumerate() {
             let (x, y) = (at % w, first + at / w);
             // The ray through the pixel, to the floor.
             let (cx, cy) = (
-                (x as f32 + 0.5 - lens.size[0] / 2.0) / lens.focal,
-                -(y as f32 + 0.5 - lens.size[1] / 2.0) / lens.focal,
+                ((x + window.x) as f32 + 0.5 - lens.size[0] / 2.0) / lens.focal,
+                -((y + window.y) as f32 + 0.5 - lens.size[1] / 2.0) / lens.focal,
             );
             let ray = [0, 1, 2]
                 .map(|axis| lens.forward[axis] + lens.right[axis] * cx + lens.up[axis] * cy);

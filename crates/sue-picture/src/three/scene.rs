@@ -164,8 +164,8 @@ impl Grab {
     }
 }
 
-/// The ray parameter is the camera-space depth. Test both windings,
-/// excluding exactly the faces that cross the renderer's near plane.
+/// The ray parameter is the camera-space depth. Test both windings and
+/// clip the contact itself, so the visible portion can still be grabbed.
 fn contact(
     camera: &Camera,
     positions: &[[f32; 3]],
@@ -200,7 +200,7 @@ fn contact(
             continue;
         }
         let depth = dot(ac, q) / det;
-        if depth > 0.05 && depth < best && [a, b, c].iter().all(|p| camera.see(*p).1[2] > 0.05) {
+        if depth >= super::near::NEAR && depth < best {
             best = depth;
         }
     }

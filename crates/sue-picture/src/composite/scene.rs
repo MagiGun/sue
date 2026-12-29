@@ -119,6 +119,7 @@ fn shot_frame(view: &FrameView, ids: &HashSet<EntityId>) -> FrameView {
             .copied()
             .collect(),
         world_place: view.world_place.filter(|(id, _)| include(id)),
+        blend_preview: view.blend_preview.filter(|(id, _)| include(id)),
         world_edit,
         world_guide: world_edit.is_some() && view.world_guide,
         ..FrameView::default()
@@ -252,14 +253,17 @@ impl CameraRasters {
                         }
                         continue;
                     }
-                    for related in std::iter::once(member)
-                        .chain(crate::doc::mask_of(arena, member))
-                        .chain(crate::doc::folders_around(arena, member))
+                    for related in
+                        std::iter::once(member).chain(crate::doc::folders_around(arena, member))
                     {
                         if view.is_some() {
                             affected.insert(related);
                         }
                         super::preview::source_revision(arena, related).hash(&mut stamp);
+                        if let Some(mask) = crate::doc::mask_of(arena, related) {
+                            mask.hash(&mut stamp);
+                            super::preview::source_revision(arena, mask).hash(&mut stamp);
+                        }
                     }
                     if let Some(art) = crate::doc::raster(arena, member) {
                         art.tile_revisions().hash(&mut stamp);

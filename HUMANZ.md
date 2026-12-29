@@ -5661,3 +5661,28 @@ forms split compound rows, keeping the same project choices, validation,
 preset data and scroll host. The optional `Dropdown::enter_accepts_form`
 allows a closed rate selector to yield Enter to the containing form.
 Other dropdowns retain their ordinary keyboard controls.
+
+### World Space render windows
+
+The full-quality projection splits work when model buffers exceed the
+2.5 million pixel working grid or 12 million retained color and depth
+pairs. Source windows include sampling overlap for outlines, occlusion
+and filtering. If the model has no floor shadow and stays in front of
+the near plane, the renderer trims its working area to the projected
+geometry with room for ink and interpolation. Ray positions, ties and
+sample coordinates stay in the full frame. The limits apply to the
+intermediate grids. Final images, materials, lighting and other caches
+require additional memory.
+
+Normal rays can stop at opaque samples. A blend mode that depends on
+its backdrop still sees farther hits. The painter applies masks and
+projected opacity first, then resolves modes back to front with
+`BlendMode::composite`. Folder masks and mode previews participate in
+the camera cache key. A change in the Layer palette invalidates the
+affected view even during a hold.
+
+The CPU clips partially visible faces before bounding them and uses
+weights on the original triangle for depth, material and brush hits.
+The GPU preview includes clipped endpoints when bounding its target.
+The distance transform for outlines uses midpoint intersections to
+keep a one-pixel distinction at large coordinates.

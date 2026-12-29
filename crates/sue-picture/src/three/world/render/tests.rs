@@ -2,7 +2,9 @@ use super::*;
 use crate::three::world;
 use sue_core::{Entity, ReversibleTransaction};
 
+mod blends;
 mod coverage;
+mod detail;
 
 const RED: [u8; 4] = [255, 0, 0, 255];
 const BLUE: [u8; 4] = [0, 0, 255, 255];

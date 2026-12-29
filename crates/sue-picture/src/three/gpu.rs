@@ -10,7 +10,7 @@ use atlas::Atlas;
 use sue_core::{Entity, EntityId};
 
 use super::{
-    Camera, Placement, ShadowMap, Shape, Surface, View3D, cross, dot, light_of, normalized,
+    Camera, Placement, ShadowMap, Shape, Surface, View3D, cross, light_of, near, normalized,
     shape_of, sub,
 };
 use crate::composite::gpu::LayerMesh;
@@ -178,11 +178,16 @@ fn of_surface(
         })
         .collect();
     let shadowed = view.shadows || view.floor;
-    let (map, [near, far]) = ShadowMap::frame(&worlds, light);
+    let (map, [near_light, far]) = ShadowMap::frame(&worlds, light);
     let mut params = vec![[0.0_f32; 4]; AXES];
     let with = |v: [f32; 3], w: f32| [v[0], v[1], v[2], w];
     let on = |flag: bool| if flag { 1.0 } else { 0.0 };
-    params[1] = [lens.size[0] / 2.0, lens.size[1] / 2.0, lens.focal, 0.05];
+    params[1] = [
+        lens.size[0] / 2.0,
+        lens.size[1] / 2.0,
+        lens.focal,
+        near::NEAR,
+    ];
     params[2] = with(lens.eye, 1.0);
     params[3] = with(lens.right, view.ambient);
     params[4] = with(lens.up, view.intensity);
@@ -202,7 +207,7 @@ fn of_surface(
     params[10] = with(map.across, map.min[0]);
     params[11] = with(map.up, map.min[1]);
     params[12] = with(map.toward, map.cell);
-    params[13] = [map.bias, ShadowMap::SIZE as f32, far, near - far];
+    params[13] = [map.bias, ShadowMap::SIZE as f32, far, near_light - far];
     // Shading in hollows and shadows looked for at four points a pixel,
     // as the fine drawing has them (not the quick).
     params[15] = [1.0, 0.05, 1.0, 0.0];
@@ -240,36 +245,39 @@ fn of_surface(
         shadow: shadowed.then_some(ShadowMap::SIZE as u32),
         relief: relief_table,
     };
-    out.rect = bounds(&out, view, size, view.floor);
+    out.rect = bounds(surface, &lens, view, size);
     out
 }
 
-/// The canvas pixels `mesh` may draw on: where its points fall and the
-/// lines' reach round them, or the whole canvas with a floor shadow.
-fn bounds(mesh: &LayerMesh, view: &View3D, size: [u32; 2], floor: bool) -> [u32; 4] {
-    if floor {
+/// The GPU clips homogeneous positions itself. Include the intersections
+/// in the footprint of its render target, just as for a software window.
+fn bounds(surface: &Surface, lens: &Camera, view: &View3D, size: [u32; 2]) -> [u32; 4] {
+    if view.floor {
         return [0, 0, size[0], size[1]];
     }
-    let p = &mesh.params;
-    let (eye, right, up, forward) = (
-        [p[2][0], p[2][1], p[2][2]],
-        [p[3][0], p[3][1], p[3][2]],
-        [p[4][0], p[4][1], p[4][2]],
-        [p[5][0], p[5][1], p[5][2]],
-    );
-    let (half, focal) = ([p[1][0], p[1][1]], p[1][2]);
     let (mut x0, mut y0, mut x1, mut y1) = (f32::INFINITY, f32::INFINITY, 0.0_f32, 0.0_f32);
-    for vertex in mesh.vertices.chunks(STRIDE as usize) {
-        let rel = sub([vertex[0], vertex[1], vertex[2]], eye);
-        let c = [dot(rel, right), dot(rel, up), dot(rel, forward)];
-        if c[2] <= 0.05 {
+    let mut hidden = false;
+    for &p in &surface.positions {
+        let Some([sx, sy]) = lens.project(p) else {
+            hidden = true;
             continue;
-        }
-        let (sx, sy) = (half[0] + c[0] / c[2] * focal, half[1] - c[1] / c[2] * focal);
+        };
         x0 = x0.min(sx);
         y0 = y0.min(sy);
         x1 = x1.max(sx);
         y1 = y1.max(sy);
+    }
+    if hidden {
+        for t in surface.indices.as_chunks::<3>().0 {
+            let points = t.map(|i| lens.see(surface.positions[i as usize]).1);
+            if let Some(cut) = near::Cut::new(points) {
+                let [l, t, r, b] = cut.bounds(lens);
+                x0 = x0.min(l);
+                y0 = y0.min(t);
+                x1 = x1.max(r);
+                y1 = y1.max(b);
+            }
+        }
     }
     if !x0.is_finite() {
         return [0; 4];
@@ -286,4 +294,34 @@ fn bounds(mesh: &LayerMesh, view: &View3D, size: [u32; 2], floor: bool) -> [u32;
         clamp((x1 + reach).ceil() + 1.0, size[0]),
         clamp((y1 + reach).ceil() + 1.0, size[1]),
     ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn preview_target_includes_the_intersections_even_without_a_floor() {
+        let view = View3D {
+            yaw: 0.,
+            pitch: 0.,
+            distance: 2.,
+            fov: 90.,
+            style: 0,
+            ..View3D::default()
+        };
+        let size = [193, 177];
+        let lens = Camera::new(&view, size, ([0.; 3], 2.));
+        let mut surface = Surface::smooth(
+            vec![[-0.25, -0.25, 1.], [0.25, -0.25, 1.], [0., 0.03125, 2.]],
+            vec![0, 1, 2],
+        );
+        let [left, top, right, bottom] = bounds(&surface, &lens, &view, size);
+        assert!(left <= 74 && right > 118 && top <= 58 && bottom > 110);
+        assert!(left > 0 && top > 0 && right < size[0] && bottom < size[1]);
+        for point in &mut surface.positions {
+            point[2] = 2.5;
+        }
+        assert_eq!(bounds(&surface, &lens, &view, size), [0; 4]);
+    }
 }

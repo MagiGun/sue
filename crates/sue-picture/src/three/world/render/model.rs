@@ -4,7 +4,10 @@
 use sue_core::{Arena, Entity, RasterTile2D};
 
 use super::{Camera, FRAME, Hit, Placement, View3D, three, warp};
-use crate::three::{Shape, Surface, dot, paint, scene, surface};
+use crate::three::{Shape, Surface, Window, dot, paint, scene, surface};
+
+pub(super) const WORKING: usize = 2_500_000;
+pub(super) const RETAINED: usize = 12_000_000;
 
 // Limit working channels to one 2.5 megapixel grid at a time. Across
 // completed models keep at most 12 million RGBA + depth pairs (96 MB).
@@ -13,7 +16,7 @@ pub(super) fn shrink(size: [u32; 2], requested: u32, models: usize) -> u32 {
     if models == 0 {
         return requested;
     }
-    let limit = (12_000_000 / models).clamp(1, 2_500_000);
+    let limit = (RETAINED / models).clamp(1, WORKING);
     let mut step = requested;
     while size[0].div_ceil(step) as usize * size[1].div_ceil(step) as usize > limit {
         step += 1;
@@ -25,6 +28,7 @@ pub(super) struct Model {
     color: RasterTile2D,
     depth: Vec<f32>,
     step: f32,
+    origin: [f32; 2],
 }
 
 impl Model {
@@ -40,6 +44,7 @@ impl Model {
         camera: &View3D,
         size: [u32; 2],
         shrink: u32,
+        keep: Window,
         probe: Option<[f32; 2]>,
         cull: bool,
     ) -> Option<Self> {
@@ -73,45 +78,73 @@ impl Model {
         } else {
             three::shape_at(model, &local, figure)?
         };
-        let visible =
-            |positions: &[[f32; 3]]| !cull || view.floor || overlaps(positions, &view, size, probe);
-        let buffers = match shape {
+        let windows = |positions: &[[f32; 3]]| {
+            let part = if cull {
+                object_window(positions, &view, size, keep, probe)?
+            } else {
+                keep
+            };
+            Some((part, part.padded(view.grid(size))))
+        };
+        let (keep, window, buffers) = match shape {
             Shape::Flat(mesh, _) => {
                 let mesh = if at.is_identity() {
                     mesh
                 } else {
                     at.mesh(&mesh)
                 };
-                if !visible(mesh.positions()) {
-                    return None;
-                }
-                three::render_framed(&mesh, &view, size, Some(FRAME))
+                let (keep, window) = windows(mesh.positions())?;
+                let buffers = three::framed_window(&mesh, &view, size, Some(FRAME), window);
+                (keep, window, buffers)
             }
             Shape::Surface(mut surface, _) => {
                 place_surface(&mut surface, at);
-                if !visible(&surface.positions) {
-                    return None;
-                }
-                surface::render_coated(&surface, &view, size, FRAME, coats.as_ref())
+                let (keep, window) = windows(&surface.positions)?;
+                let buffers =
+                    surface::coated_window(&surface, &view, size, FRAME, coats.as_ref(), window);
+                (keep, window, buffers)
             }
         };
         let color = three::draw(&buffers, &view)?;
         let depth = scene::depth::outline_depth(buffers, &color, &view);
+        // Release the overlap before rendering the next model. The color
+        // and depth handed to the compositor cover the same source window.
+        let (color, depth) = if keep == window {
+            (color, depth)
+        } else {
+            let [w, h] = keep.grid();
+            let mut rgba = RasterTile2D::new(w, h, color.format()).ok()?;
+            let stride = color.width() as usize;
+            let pixels = color.bytes()?;
+            let mut z = Vec::with_capacity(keep.pixels());
+            for (row, bytes) in rgba
+                .bytes_mut()?
+                .chunks_exact_mut(w as usize * 4)
+                .enumerate()
+            {
+                let src = (row + keep.y - window.y) * stride + (keep.x - window.x);
+                bytes.copy_from_slice(&pixels[src * 4..(src + w as usize) * 4]);
+                z.extend_from_slice(&depth[src..src + w as usize]);
+            }
+            (rgba, z)
+        };
         Some(Self {
             color,
             depth,
             step: shrink as f32,
+            origin: [keep.x as f32, keep.y as f32],
         })
     }
 
     pub(super) fn coverage(&self) -> Option<[f32; 4]> {
         let [x, y, r, b] = super::coverage::bounds(&self.color)?.map(|n| n as f32);
-        Some([x - 1., y - 1., r + 1., b + 1.].map(|n| n * self.step))
+        let [ox, oy] = self.origin;
+        Some([x + ox - 1., y + oy - 1., r + ox + 1., b + oy + 1.].map(|n| n * self.step))
     }
 
     pub(super) fn at(&self, point: [f32; 2], opacity: f32) -> Option<Hit> {
         let (w, h) = (self.color.width(), self.color.height());
-        let [x, y] = point.map(|v| v / self.step);
+        let [x, y] = [0, 1].map(|i| point[i] / self.step - self.origin[i]);
         if !(x >= 0. && x < w as f32 && y >= 0. && y < h as f32) {
             return None;
         }
@@ -139,41 +172,57 @@ impl Model {
     }
 }
 
-// Reject a model only when every vertex is outside the same edge.
-// Include filtering and the entire stroke width. Floor shadows can
-// reach across the canvas, so those models bypass this test.
-fn overlaps(
+// A small prop may occupy just a corner of a 4K image. Bound it by
+// its projected vertices before allocating the working channels. Mesh
+// triangles stay inside this box when all points are in front of the
+// near plane. Keep the whole requested window for clipped faces and
+// floor shadows, which can extend past the visible geometry.
+fn object_window(
     positions: &[[f32; 3]],
     view: &View3D,
     size: [u32; 2],
+    keep: Window,
     probe: Option<[f32; 2]>,
-) -> bool {
+) -> Option<Window> {
+    if view.floor {
+        return Some(keep);
+    }
     let camera = Camera::new(view, size, FRAME);
-    let [w, h] = view.grid(size).map(|n| n as f32);
-    let [l, t, r, b] = if let Some(p) = probe {
-        let [x, y] = p.map(|n| n / view.shrink as f32);
-        if !(0.0..w).contains(&x) || !(0.0..h).contains(&y) {
-            return false;
-        }
-        [x, y, x, y]
-    } else {
-        [0., 0., w, h]
-    };
-    let pad = view.line_width.ceil().max(0.) + 5.;
-    let mut outside = [true; 4];
+    let (mut left, mut top) = (f32::INFINITY, f32::INFINITY);
+    let (mut right, mut bottom) = (f32::NEG_INFINITY, f32::NEG_INFINITY);
     for &position in positions {
         let Some([x, y]) = camera.project(position) else {
-            return true;
+            return Some(keep);
         };
-        outside[0] &= x < l - pad;
-        outside[1] &= y < t - pad;
-        outside[2] &= x > r + pad;
-        outside[3] &= y > b + pad;
-        if !outside.contains(&true) {
-            return true;
+        if !x.is_finite() || !y.is_finite() {
+            return Some(keep);
+        }
+        left = left.min(x);
+        top = top.min(y);
+        right = right.max(x);
+        bottom = bottom.max(y);
+    }
+    // Stroke ends and bilinear neighbors count toward saving and picking.
+    // Expand again for the renderer's filters after this intersection.
+    let pad = view.line_width.ceil().max(0.) + 5.;
+    let crop = Window {
+        x: keep.x.max((left - pad).floor() as usize),
+        y: keep.y.max((top - pad).floor() as usize),
+        right: keep.right.min((right + pad).ceil() as usize),
+        bottom: keep.bottom.min((bottom + pad).ceil() as usize),
+    };
+    if crop.x >= crop.right || crop.y >= crop.bottom {
+        return None;
+    }
+    if let Some(point) = probe {
+        let [x, y] = point.map(|n| n / view.shrink as f32);
+        if !(crop.x as f32..crop.right as f32).contains(&x)
+            || !(crop.y as f32..crop.bottom as f32).contains(&y)
+        {
+            return None;
         }
     }
-    false
+    Some(crop)
 }
 
 // World placement follows the object's own pose, scale and local placement.
@@ -198,5 +247,66 @@ fn place_surface(surface: &mut Surface, at: &Placement) {
         .chain(surface.axes.iter_mut().flatten())
     {
         *n = rotate(*n);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_small_prop_keeps_its_outline_and_only_its_part_of_the_frame() {
+        let size = [3840, 2160];
+        let full = Window::full(size);
+        let mut view = View3D {
+            line_width: 20.,
+            floor: false,
+            ..crate::three::world::home()
+        };
+        let points = [[0., 0., 0.], [0.04, 0.05, 0.], [-0.02, 0.03, 0.]];
+        let crop = object_window(&points, &view, size, full, None).unwrap();
+        assert!(crop.padded(size).pixels() < full.pixels() / 40);
+        let camera = Camera::new(&view, size, FRAME);
+        for point in points {
+            let [x, y] = camera.project(point).unwrap();
+            assert!(
+                crop.x as f32 <= x - view.line_width && crop.right as f32 >= x + view.line_width
+            );
+            assert!(
+                crop.y as f32 <= y - view.line_width && crop.bottom as f32 >= y + view.line_width
+            );
+            assert!(object_window(&points, &view, size, full, Some([x, y])).is_some());
+        }
+        assert!(object_window(&points, &view, size, full, Some([1., 9.])).is_none());
+        assert!(
+            object_window(
+                &points,
+                &view,
+                size,
+                Window {
+                    x: 0,
+                    y: 0,
+                    right: 30,
+                    bottom: 600
+                },
+                None
+            )
+            .is_none()
+        );
+        view.floor = true;
+        assert_eq!(
+            object_window(&points, &view, size, full, None)
+                .unwrap()
+                .pixels(),
+            full.pixels()
+        );
+        view.floor = false;
+        view.travel = 2. * view.distance;
+        assert_eq!(
+            object_window(&points, &view, size, full, None)
+                .unwrap()
+                .pixels(),
+            full.pixels()
+        );
     }
 }

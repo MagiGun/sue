@@ -700,8 +700,9 @@ fn distance_1d(f: &mut [f32], v: &mut [usize], z: &mut [f32]) {
         loop {
             let p = v[k];
             let s = if input[p].is_finite() {
-                ((input[q] + (q * q) as f32) - (input[p] + (p * p) as f32))
-                    / (2.0 * (q as f32 - p as f32))
+                // Subtract the costs before adding the midpoint. Squaring
+                // large site indices in f32 loses single-pixel differences.
+                0.5 * ((p + q) as f32 + (input[q] - input[p]) / (q - p) as f32)
             } else {
                 f32::NEG_INFINITY
             };
@@ -817,6 +818,28 @@ impl Edge {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_wide_outline_keeps_the_same_ink_in_a_small_window() {
+        // The distant dot sets the full transform's origin. At (4096, 1)
+        // the neighboring site is diagonally adjacent, never the closest.
+        let dots = |x, y| {
+            if matches!((x, y), (0, 1) | (4095, 2) | (4096, 1)) {
+                1.
+            } else {
+                0.
+            }
+        };
+        let full = Edge::build(dots, [0, 0, 8200, 5], 0.5);
+        let window = Edge::build(dots, [4040, 0, 4154, 5], 0.5);
+        assert_eq!(full.at(4096, 1), 1.);
+        assert_eq!(window.at(4096, 1), 1.);
+        for y in 0..5 {
+            for x in 4040..4154 {
+                assert_eq!(full.at(x, y), window.at(x, y), "({x}, {y})");
+            }
+        }
+    }
 
     #[test]
     fn watercolor_edges_darken_inside_and_lines_trace_shapes() {

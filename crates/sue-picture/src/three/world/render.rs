@@ -3,10 +3,11 @@
 //! color and depth images. Each worker reuses one list of hits per band.
 
 use sue_core::{Arena, EntityId, PixelFormat, RasterTile2D};
+use sue_model::BlendMode;
 use sue_model::picture::{self, LayerStyle};
 
 use crate::composite::{FrameView, LiveStroke, SampleMap};
-use crate::three::{self, Camera, Placement, View3D, surface::in_bands};
+use crate::three::{self, Camera, Placement, View3D, Window, surface::in_bands};
 use crate::{doc, warp};
 
 #[cfg(test)]
@@ -18,6 +19,7 @@ mod plane;
 #[cfg(test)]
 mod tests;
 mod upscale;
+mod window;
 
 pub use mapping::{Drawing, Pick, drawing, pick};
 
@@ -61,6 +63,9 @@ pub fn render_live(
 }
 
 struct Shot<'a> {
+    // Allow a single full-size reference image in the isolated regression.
+    #[cfg(test)]
+    reference: bool,
     arena: &'a Arena,
     picture: EntityId,
     world: EntityId,
@@ -108,6 +113,8 @@ impl<'a> Shot<'a> {
             ..*view
         };
         Some(Self {
+            #[cfg(test)]
+            reference: false,
             arena,
             picture,
             world,
@@ -146,8 +153,23 @@ impl<'a> Shot<'a> {
         live: Option<&'a dyn LiveStroke>,
         probe: Option<[f32; 2]>,
         cull: bool,
-        mut visit: impl FnMut(Pass<'a>),
+        visit: impl FnMut(Pass<'a>),
     ) -> Option<()> {
+        let full = Window::full(self.view.grid(self.size));
+        self.window_passes(live, probe, full, cull, visit)?
+            .then_some(())
+    }
+
+    // False requests a smaller output window. Preflight every source
+    // before invoking the visitor so an interrupted plan owns no rasters.
+    fn window_passes(
+        &self,
+        live: Option<&'a dyn LiveStroke>,
+        probe: Option<[f32; 2]>,
+        area: Window,
+        cull: bool,
+        mut visit: impl FnMut(Pass<'a>),
+    ) -> Option<bool> {
         let arena = self.arena;
         let outside = doc::folders_around(arena, self.world);
         let local = self.local_frame(&outside);
@@ -168,9 +190,50 @@ impl<'a> Shot<'a> {
             })
             .collect();
         let models = layers.iter().filter(|(_, _, model)| *model).count();
-        let step = model::shrink(self.size, self.view.shrink, models);
+        // Keep the fast path for gestures, guides and reduced playback.
+        // A final image has one sample per pixel regardless of scene size.
+        let exact = self.view.shrink == 1 && !self.view.fast && self.editing.is_none();
+        let step = if exact {
+            1
+        } else {
+            model::shrink(self.size, self.view.shrink, models)
+        };
+        let full = Window::full(self.size.map(|n| n.div_ceil(step)));
+        let tiled = exact && (probe.is_some() || area != full);
+        if exact && probe.is_none() && models > 0 {
+            let limit = (model::RETAINED / models).min(model::WORKING);
+            #[cfg(test)]
+            let limit = if self.reference { usize::MAX } else { limit };
+            if area.pixels() > limit {
+                return Some(false);
+            }
+        }
+        let mut windows = Vec::new();
+        if tiled {
+            let mut remaining = model::RETAINED;
+            for (_, layer, _) in layers.iter().filter(|(_, _, is_model)| *is_model) {
+                let keep = area.source(layer, self.size, probe);
+                if let Some(keep) = keep {
+                    if keep.padded(self.size).pixels() > model::WORKING || keep.pixels() > remaining
+                    {
+                        return Some(false);
+                    }
+                    remaining -= keep.pixels();
+                }
+                windows.push(keep);
+            }
+        }
+        let mut windows = windows.into_iter();
         for (id, mut layer, model) in layers {
             let source = if model {
+                let keep = if tiled {
+                    let Some(window) = windows.next()? else {
+                        continue;
+                    };
+                    window
+                } else {
+                    full
+                };
                 let target = if let Some(at) = probe {
                     let (p, opacity) = layer.locate(at.map(|n| n * self.view.shrink as f32));
                     if opacity <= 0. {
@@ -188,6 +251,7 @@ impl<'a> Shot<'a> {
                     &self.view,
                     self.size,
                     step,
+                    keep,
                     target,
                     cull,
                 ) else {
@@ -213,7 +277,7 @@ impl<'a> Shot<'a> {
             };
             visit(Pass { id, layer, source });
         }
-        Some(())
+        Some(true)
     }
 }
 
@@ -223,6 +287,28 @@ fn paint<'a>(
     cull: bool,
 ) -> Option<RasterTile2D> {
     let size = shot.size;
+    let area = Window::full(shot.view.grid(size));
+    let mut result = None;
+    let mut planes = coverage::PlaneBounds::default();
+    paint_window(shot, live, cull, area, &mut result, &mut planes)?;
+    let Some(output) = result else {
+        return RasterTile2D::blank(size[0], size[1], PixelFormat::Rgba8).ok();
+    };
+    if shot.view.shrink == 1 {
+        return Some(output);
+    }
+    upscale::enlarge(&output, size, shot.view.shrink)
+}
+
+fn paint_window<'a>(
+    shot: &Shot<'a>,
+    live: Option<&'a dyn LiveStroke>,
+    cull: bool,
+    area: Window,
+    output: &mut Option<RasterTile2D>,
+    planes: &mut coverage::PlaneBounds,
+) -> Option<()> {
+    let size = shot.size;
     let view = &shot.view;
     let guide = if let Some(id) = shot.editing {
         Some(shot.plane(id)?)
@@ -230,22 +316,37 @@ fn paint<'a>(
         None
     };
     let mut passes = Vec::new();
-    shot.passes(live, None, cull, |pass| passes.push(pass))?;
-    let [w, h] = view.grid(size);
-    let grid = coverage::Grid::new(&passes, [w, h], view.shrink, cull);
-    if grid.empty() {
-        return RasterTile2D::blank(size[0], size[1], PixelFormat::Rgba8).ok();
+    if !shot.window_passes(live, None, area, cull, |pass| passes.push(pass))? {
+        for half in area.halves()? {
+            paint_window(shot, live, cull, half, output, planes)?;
+        }
+        return Some(());
     }
-    let mut output = RasterTile2D::new(w, h, PixelFormat::Rgba8).ok()?;
+    let [w, h] = view.grid(size);
+    let grid = if area == Window::full([w, h]) {
+        coverage::Grid::new(&passes, [w, h], view.shrink, cull)
+    } else {
+        coverage::Grid::for_window(&passes, [w, h], view.shrink, cull, area, Some(planes))
+    };
+    if grid.empty() {
+        return Some(());
+    }
+    if output.is_none() {
+        *output = Some(RasterTile2D::new(w, h, PixelFormat::Rgba8).ok()?);
+    }
+    let output = output.as_mut()?.bytes_mut()?;
     let stride = w as usize * 4;
     // A partial preview pixel at the right or bottom edge still samples
     // the picture. Its nominal center can fall outside the drawing.
     let last = size.map(|n| (n as f32 - 0.5) / view.shrink as f32);
-    in_bands(output.bytes_mut()?, stride, |first, band| {
+    let rows = &mut output[area.y * stride..area.bottom * stride];
+    in_bands(rows, stride, |first, band| {
         let mut hits = Vec::with_capacity(passes.len());
         for (row, line) in band.chunks_exact_mut(stride).enumerate() {
-            let y = ((first + row) as f32 + 0.5).min(last[1]);
-            for (x, pixel) in line.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+            let y = ((area.y + first + row) as f32 + 0.5).min(last[1]);
+            let row = &mut line.as_chunks_mut::<4>().0[area.x..area.right];
+            for (col, pixel) in row.iter_mut().enumerate() {
+                let x = area.x + col;
                 let mut point = [(x as f32 + 0.5).min(last[0]), y];
                 if let Some(plane) = &guide {
                     let Some(at) = plane.screen(point.map(|n| n * view.shrink as f32)) else {
@@ -261,16 +362,21 @@ fn paint<'a>(
                     continue;
                 }
                 hits.clear();
-                // Only a fully covered hit after filtering, style, mask
-                // and opacity can hide another plane. Picture order is
-                // stable for ties, but a later plane can cross in front.
+                // Even an opaque Multiply or Screen needs its backdrop.
+                // A later candidate can still cross in front of a solid.
                 let mut opaque = f32::INFINITY;
                 for &index in candidates {
-                    if let Some(hit) = passes[index].before(point, view, opaque) {
-                        if cull && hit.alpha == 1. && hit.depth < opaque {
-                            opaque = hit.depth;
+                    let pass = &passes[index];
+                    if let Some(hit) = pass.before(point, view, opaque) {
+                        let sample = Sample {
+                            hit,
+                            blend: pass.layer.blend,
+                            order: index,
+                        };
+                        if cull && sample.solid() {
+                            opaque = opaque.min(sample.hit.depth);
                         }
-                        hits.push(hit);
+                        hits.push(sample);
                     }
                 }
                 *pixel = resolve(&mut hits);
@@ -280,18 +386,45 @@ fn paint<'a>(
             }
         }
     });
-    drop(passes);
-    if view.shrink == 1 {
-        return Some(output);
+    Some(())
+}
+
+struct Mask<'a> {
+    tile: &'a RasterTile2D,
+    offset: [f32; 2],
+}
+
+impl<'a> Mask<'a> {
+    fn of(arena: &'a Arena, target: EntityId) -> Option<Self> {
+        let id = doc::mask_of(arena, target).filter(|_| doc::mask_on(arena, target))?;
+        Some(Self {
+            tile: doc::raster(arena, id)?,
+            offset: doc::mask_offset(arena, target)?.map(|n| n as f32),
+        })
     }
-    upscale::enlarge(&output, size, view.shrink)
+
+    fn cover(&self, [x, y]: [f32; 2]) -> f32 {
+        let [mx, my] = self.offset;
+        doc::cover(self.tile, (x - mx).floor() as i64, (y - my).floor() as i64)
+    }
+}
+
+// An isolated animation track has exactly one visible child. Its mode
+// and opacity apply to that child before the track's own mask and style.
+struct Cel<'a> {
+    blend: BlendMode,
+    opacity: f32,
+    track_mask: Option<Mask<'a>>,
 }
 
 struct Layer<'a> {
     live: Option<plane::Live<'a>>,
+    blend: BlendMode,
     opacity: f32,
     offset: [f32; 2],
-    mask: Option<(&'a RasterTile2D, [f32; 2])>,
+    mask: Option<Mask<'a>>,
+    outer: Vec<Mask<'a>>,
+    cel: Option<Cel<'a>>,
     motion: Option<SampleMap>,
     affine: Option<[f32; 6]>,
     effects: Option<crate::effects::Effects>,
@@ -306,11 +439,17 @@ impl<'a> Layer<'a> {
         drafts: bool,
         dpi: f64,
     ) -> Option<Self> {
+        let entity = arena.get_by_id(id).ok()?;
+        let mut effects = crate::effects::Effects::of(entity, dpi);
+        let own = LayerStyle::of(entity);
+        let preview = |id| {
+            let (target, mode) = frame?.blend_preview?;
+            (target == id).then_some(mode)
+        };
+        let mut blend = preview(id).unwrap_or(own.blend);
         let mut opacity = 1.;
-        let mut effects = crate::effects::Effects::of(arena.get_by_id(id).ok()?, dpi);
-        let offset = LayerStyle::of(arena.get_by_id(id).ok()?)
-            .offset
-            .map(|n| n as f32);
+        let mut outer = Vec::new();
+        let mut cel = None;
         for target in std::iter::once(id).chain(doc::folders_around(arena, id)) {
             let style = LayerStyle::of(arena.get_by_id(target).ok()?);
             if !style.visible
@@ -319,44 +458,52 @@ impl<'a> Layer<'a> {
             {
                 return None;
             }
-            if !outside.contains(&target) {
-                if target != id && effects.color.is_none() {
-                    let parent = crate::effects::Effects::of(arena.get_by_id(target).ok()?, dpi);
-                    effects.color = parent.color;
-                    effects.sub_color = parent.sub_color;
-                }
-                let amount = frame
-                    .and_then(|f| f.opacity_of(target))
-                    .unwrap_or(style.opacity)
-                    .clamp(0., 1.);
-                opacity *= if target == id {
-                    effects.laid_opacity(amount)
-                } else {
-                    amount
-                };
+            if outside.contains(&target) {
+                continue;
             }
+            let amount = frame
+                .and_then(|f| f.opacity_of(target))
+                .unwrap_or(style.opacity)
+                .clamp(0., 1.);
+            if target == id {
+                opacity = effects.laid_opacity(amount);
+                continue;
+            }
+            if effects.color.is_none() {
+                let parent = crate::effects::Effects::of(arena.get_by_id(target).ok()?, dpi);
+                effects.color = parent.color;
+                effects.sub_color = parent.sub_color;
+            }
+            let mask = Mask::of(arena, target);
+            if crate::anim::is_animation_folder(arena, target)
+                && super::direct_owner(arena, target).is_some()
+            {
+                let mode = preview(target).unwrap_or_else(|| doc::folder_blend(arena, target));
+                if mode != BlendMode::Through {
+                    cel = Some(Cel {
+                        blend,
+                        opacity,
+                        track_mask: mask,
+                    });
+                    blend = mode;
+                    opacity = amount;
+                    continue;
+                }
+            }
+            outer.extend(mask);
+            opacity *= amount;
         }
-        if opacity <= 0. {
+        if opacity <= 0. || cel.as_ref().is_some_and(|c| c.opacity <= 0.) {
             return None;
         }
-        let mask = doc::mask_of(arena, id)
-            .filter(|_| doc::mask_on(arena, id))
-            .and_then(|mask| {
-                let own = LayerStyle::of(arena.get_by_id(mask).ok()?)
-                    .offset
-                    .map(|n| n as f32);
-                let at = if doc::mask_linked(arena, id) {
-                    [own[0] + offset[0], own[1] + offset[1]]
-                } else {
-                    own
-                };
-                Some((doc::raster(arena, mask)?, at))
-            });
         Some(Self {
             live: None,
+            blend,
             opacity,
-            offset,
-            mask,
+            offset: own.offset.map(|n| n as f32),
+            mask: Mask::of(arena, id),
+            outer,
+            cel,
             motion: frame.and_then(|f| f.sample_map(arena, id)),
             affine: frame
                 .filter(|f| !f.pins.iter().any(|(target, _)| *target == id))
@@ -368,26 +515,48 @@ impl<'a> Layer<'a> {
     // Evaluate local color and tones in source coordinates, before
     // filtering a tilted plane. Effects which need a neighborhood can
     // instead be applied to the whole camera in the ordinary stack.
-    fn style(&self, mut hit: Hit, [u, v]: [f32; 2]) -> Option<Hit> {
+    fn style(&self, mut hit: Hit, [u, v]: [f32; 2], point: [f32; 2]) -> Option<Hit> {
+        let outer = self.outer_cover(point);
+        if self.cel.is_none() {
+            hit.alpha *= outer;
+        }
         if let Some(effect) = &self.effects {
             let [r, g, b] = hit.rgb.map(|n| n / 255.);
             let [r, g, b, a] = effect.apply([r, g, b, hit.alpha], u as u32, v as u32);
             hit.rgb = [r, g, b].map(|n| n * 255.);
             hit.alpha = a;
         }
-        (hit.alpha > 0.).then_some(hit)
+        if let Some(cel) = &self.cel {
+            let [r, g, b] = hit.rgb.map(|n| n / 255.);
+            let [r, g, b, a] = cel
+                .blend
+                .composite([0.; 4], [r, g, b, hit.alpha * cel.opacity]);
+            hit.rgb = [r, g, b].map(|n| n * 255.);
+            hit.alpha = a * cel.track_mask.as_ref().map_or(1., |m| m.cover(point)) * outer;
+        }
+        hit.cover(self.opacity)
     }
 
-    // Both masks and motion are defined on the unprojected picture.
-    fn locate(&self, point: [f32; 2]) -> ([f32; 2], f32) {
+    // The layer mask follows the same motion as its source. Through masks
+    // stay in picture coordinates and follow the layer mask in the stack.
+    fn texel(&self, point: [f32; 2]) -> ([f32; 2], f32) {
         let [x, y] = self.motion.as_ref().map_or(point, |m| m.at(point));
-        let cover = self.mask.map_or(1., |(mask, [mx, my])| {
-            doc::cover(mask, (x - mx).floor() as i64, (y - my).floor() as i64)
-        });
-        (
-            [x - self.offset[0], y - self.offset[1]],
-            self.opacity * cover,
-        )
+        let cover = self.mask.as_ref().map_or(1., |mask| mask.cover([x, y]));
+        ([x - self.offset[0], y - self.offset[1]], cover)
+    }
+
+    fn outer_cover(&self, point: [f32; 2]) -> f32 {
+        self.outer.iter().fold(1., |a, mask| a * mask.cover(point))
+    }
+
+    // Picking and window planning need the combined coverage before they
+    // know whether the source contains a drawing or a model at this point.
+    fn locate(&self, point: [f32; 2]) -> ([f32; 2], f32) {
+        let (p, mut cover) = self.texel(point);
+        if let Some(cel) = &self.cel {
+            cover *= cel.opacity * cel.track_mask.as_ref().map_or(1., |m| m.cover(point));
+        }
+        (p, cover * self.outer_cover(point) * self.opacity)
     }
 }
 
@@ -414,9 +583,9 @@ impl Pass<'_> {
                 projection.at(point, tile, &self.layer, view.fast, opaque)
             }
             Source::Model(model) => {
-                let (p, opacity) = self.layer.locate(point.map(|a| a * view.shrink as f32));
-                let hit = self.layer.style(model.at(p, 1.)?, p)?;
-                hit.cover(opacity)
+                let point = point.map(|a| a * view.shrink as f32);
+                let (p, cover) = self.layer.texel(point);
+                self.layer.style(model.at(p, cover)?, p, point)
             }
         }
     }
@@ -444,19 +613,46 @@ impl Hit {
     }
 }
 
-// Front to back. Stable sorting retains the upper layer at equal depth.
-// A transparent texel contributes neither color nor occlusion.
-fn resolve(hits: &mut [Hit]) -> [u8; 4] {
-    hits.sort_by(|a, b| a.depth.total_cmp(&b.depth));
+struct Sample {
+    hit: Hit,
+    blend: BlendMode,
+    order: usize,
+}
+
+impl Sample {
+    fn normal(&self) -> bool {
+        matches!(self.blend, BlendMode::Normal | BlendMode::Through)
+    }
+
+    fn solid(&self) -> bool {
+        self.normal() && self.hit.alpha == 1.
+    }
+}
+
+// The pass index counts from the top of the layer stack. Break ties
+// explicitly so even a long list sorts in place without a scratch image.
+fn resolve(hits: &mut [Sample]) -> [u8; 4] {
+    hits.sort_unstable_by(|a, b| {
+        a.hit
+            .depth
+            .total_cmp(&b.hit.depth)
+            .then(a.order.cmp(&b.order))
+    });
+    // Preserve the front-to-back path on Normal rays. A hidden blend
+    // pass must never change the rounding of a visible Normal stack.
     let mut rgb = [0.; 3];
     let mut alpha = 0.;
-    for hit in hits {
+    for sample in hits.iter() {
+        if !sample.normal() {
+            return blended(hits);
+        }
+        let hit = &sample.hit;
         let weight = (1. - alpha) * hit.alpha;
         for (sum, channel) in rgb.iter_mut().zip(hit.rgb) {
             *sum += weight * channel;
         }
         alpha += weight;
-        if alpha >= 1. {
+        if hit.alpha == 1. {
             break;
         }
     }
@@ -465,4 +661,19 @@ fn resolve(hits: &mut [Hit]) -> [u8; 4] {
     }
     let [r, g, b] = rgb.map(|value| (value / alpha).round() as u8);
     [r, g, b, (alpha * 255.).round() as u8]
+}
+
+// Resolve the visible stack from far to near, including the first solid
+// Normal sample. Round only the finished camera pixel to straight RGBA8.
+fn blended(hits: &[Sample]) -> [u8; 4] {
+    let end = hits
+        .iter()
+        .position(Sample::solid)
+        .map_or(hits.len(), |i| i + 1);
+    let mut color = [0.; 4];
+    for sample in hits[..end].iter().rev() {
+        let [r, g, b] = sample.hit.rgb.map(|v| v / 255.);
+        color = sample.blend.composite(color, [r, g, b, sample.hit.alpha]);
+    }
+    color.map(|v| (v.clamp(0., 1.) * 255.).round() as u8)
 }

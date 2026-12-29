@@ -14,7 +14,7 @@ use sue_model::BrushPreset;
 use sue_model::brush::{AntiAlias, Binding, input, param};
 
 use super::{Materials, SIDE, Stroke, Surface};
-use crate::three::Camera;
+use crate::three::{Camera, near};
 
 // A visibility tile holds 4096 samples. Cap brush coverage and depth
 // independently of canvas size. Badly overlapping geometry and extreme
@@ -154,22 +154,80 @@ fn charge(budget: &mut usize, width: i32, height: i32) -> Result<(), String> {
     Ok(())
 }
 
+#[derive(Clone, Copy)]
+enum Projected {
+    Whole(Triangle, [[f32; 3]; 3]),
+    Cut(near::Cut),
+}
+
+impl Projected {
+    fn new(
+        tri: &[u32; 3],
+        screen: &[[f32; 3]],
+        surface: &Surface,
+        camera: &Camera,
+    ) -> Option<Self> {
+        let corners = tri.map(|i| screen[i as usize]);
+        if corners.iter().all(|p| p[2] >= near::NEAR) {
+            let on = Triangle::new(corners.map(|[x, y, _]| [x, y]))?;
+            Some(Self::Whole(on, corners))
+        } else {
+            let camera_points = tri.map(|i| camera.see(surface.positions[i as usize]).1);
+            near::Cut::new(camera_points).map(Self::Cut)
+        }
+    }
+
+    fn bounds(&self, camera: &Camera) -> ([i32; 2], [i32; 2]) {
+        match self {
+            Self::Whole(on, _) => (on.min, on.max),
+            Self::Cut(cut) => {
+                let [x, y, r, b] = cut.bounds(camera);
+                (
+                    [x.floor() as i32, y.floor() as i32],
+                    [r.ceil() as i32, b.ceil() as i32],
+                )
+            }
+        }
+    }
+
+    fn depth(&self, camera: &Camera, x: i32, y: i32) -> Option<f32> {
+        match self {
+            Self::Whole(on, corners) => {
+                let w = on.weights(x, y)?;
+                Some(1. / (w[0] / corners[0][2] + w[1] / corners[1][2] + w[2] / corners[2][2]))
+            }
+            Self::Cut(cut) => cut
+                .at(camera, [x as f32 + 0.5, y as f32 + 0.5])
+                .map(|hit| hit.0),
+        }
+    }
+
+    fn texel(&self, camera: &Camera, weights: [f32; 3]) -> Option<[f32; 2]> {
+        match self {
+            Self::Whole(_, corners) => Some(screen_at(*corners, weights)),
+            Self::Cut(cut) => cut.texel(camera, weights),
+        }
+    }
+}
+
 /// All projected faces participate in the depth test. Looking up the
 /// selected material before this pass would paint through other objects.
 fn visibility(
     tiles: &mut Tiles,
-    faces: &[[u32; 3]],
+    surface: &Surface,
+    camera: &Camera,
     screen: &[[f32; 3]],
     size: [u32; 2],
 ) -> Result<Vec<bool>, String> {
     let mut budget = MAX_SAMPLES;
+    let faces = surface.indices.as_chunks::<3>().0;
     for (face, tri) in faces.iter().enumerate() {
-        let corners = tri.map(|i| screen[i as usize]);
-        let Some(on) = Triangle::new(corners.map(|[x, y, _]| [x, y])) else {
+        let Some(on) = Projected::new(tri, screen, surface, camera) else {
             continue;
         };
-        let [x0, y0] = on.min.map(|v| v.max(0));
-        let [x1, y1] = [0, 1].map(|i| on.max[i].min(size[i] as i32));
+        let (min, max) = on.bounds(camera);
+        let [x0, y0] = min.map(|v| v.max(0));
+        let [x1, y1] = [0, 1].map(|i| max[i].min(size[i] as i32));
         if x1 <= x0 || y1 <= y0 {
             continue;
         }
@@ -189,9 +247,9 @@ fn visibility(
                     if tile.alpha[i] <= 0. {
                         continue;
                     }
-                    let Some(w) = on.weights(x, y) else { continue };
-                    let depth =
-                        1. / (w[0] / corners[0][2] + w[1] / corners[1][2] + w[2] / corners[2][2]);
+                    let Some(depth) = on.depth(camera, x, y) else {
+                        continue;
+                    };
                     if depth < tile.front[i].depth {
                         tile.front[i] = Hit {
                             face: face as u32,
@@ -248,6 +306,21 @@ fn screen_at(corners: [[f32; 3]; 3], bary: [f32; 3]) -> [f32; 2] {
     [0, 1].map(|k| (u * a[k] + v * b[k] + w * c[k]) / (u + v + w))
 }
 
+fn projected_points(surface: &Surface, camera: &Camera) -> Vec<[f32; 3]> {
+    surface
+        .positions
+        .iter()
+        .map(|&p| {
+            let c = camera.see(p).1;
+            if c[2] >= near::NEAR {
+                camera.screen(c)
+            } else {
+                [f32::NAN; 3]
+            }
+        })
+        .collect()
+}
+
 pub(super) fn mask(
     stroke: &Stroke,
     materials: &Materials,
@@ -259,20 +332,9 @@ pub(super) fn mask(
     if tiles.is_empty() {
         return Ok(None);
     }
-    let screen: Vec<_> = surface
-        .positions
-        .iter()
-        .map(|&p| {
-            let c = camera.see(p).1;
-            if c[2] > 0.05 {
-                camera.screen(c)
-            } else {
-                [f32::NAN; 3]
-            }
-        })
-        .collect();
+    let screen = projected_points(surface, camera);
     let faces = surface.indices.as_chunks::<3>().0;
-    let visible = visibility(&mut tiles, faces, &screen, size)?;
+    let visible = visibility(&mut tiles, surface, camera, &screen, size)?;
     let side = SIDE as i32;
     let mut field = Field::empty(PixelRect {
         x0: 0,
@@ -298,11 +360,16 @@ pub(super) fn mask(
         let [x0, y0] = on.min;
         let [x1, y1] = on.max;
         charge(&mut budget, x1.saturating_sub(x0), y1.saturating_sub(y0))?;
-        let corners = faces[face].map(|i| screen[i as usize]);
+        let Some(projected) = Projected::new(&faces[face], &screen, surface, camera) else {
+            continue;
+        };
         for y in y0..y1 {
             for x in x0..x1 {
                 let Some(w) = on.weights(x, y) else { continue };
-                let alpha = ink_at(&tiles, face, screen_at(corners, w));
+                let Some(at) = projected.texel(camera, w) else {
+                    continue;
+                };
+                let alpha = ink_at(&tiles, face, at);
                 let i = (y.rem_euclid(side) * side + x.rem_euclid(side)) as usize;
                 field.alpha[i] = field.alpha[i].max(alpha);
             }
@@ -314,6 +381,55 @@ pub(super) fn mask(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_cut_face_blocks_the_back_material_and_rejects_hidden_texels() {
+        let size = [65, 65];
+        let view = crate::three::View3D {
+            yaw: 0.,
+            pitch: 0.,
+            distance: 2.,
+            fov: 90.,
+            ..Default::default()
+        };
+        let camera = Camera::new(&view, size, ([0.; 3], 2.));
+        let surface = Surface::smooth(
+            vec![
+                [-0.25, -0.25, 0.],
+                [0.25, -0.25, 0.],
+                [0., 0.25, 0.],
+                [-0.25, -0.25, 1.],
+                [0.25, -0.25, 1.],
+                [0., 0.03125, 2.],
+            ],
+            vec![0, 1, 2, 3, 4, 5],
+        );
+        let screen = projected_points(&surface, &camera);
+        let key = TileKey::of_pixel(32, 32);
+        let mut alpha = vec![0.; AREA];
+        let middle = 32 * TILE as usize + 32;
+        alpha[middle] = 1.;
+        let mut tiles = Tiles::from([(
+            key,
+            Tile {
+                alpha,
+                front: vec![
+                    Hit {
+                        face: u32::MAX,
+                        depth: f32::INFINITY
+                    };
+                    AREA
+                ],
+            },
+        )]);
+        let visible = visibility(&mut tiles, &surface, &camera, &screen, size).unwrap();
+        assert_eq!(visible, [false, true]);
+        assert!((tiles[&key].front[middle].depth - 1. / 9.).abs() < 1e-6);
+        let p = Projected::new(&[3, 4, 5], &screen, &surface, &camera).unwrap();
+        let hit = p.texel(&camera, [1. / 18., 1. / 18., 8. / 9.]).unwrap();
+        assert!((ink_at(&tiles, 1, hit) - 1.).abs() < 1e-5);
+        assert!(p.texel(&camera, [0.01, 0.01, 0.98]).is_none());
+    }
 
     #[test]
     fn inverse_projection_and_render_interpolation_agree_on_a_tilted_triangle() {

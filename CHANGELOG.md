@@ -13,6 +13,10 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Keep full model detail in large World Space exports. Blend layers
+  in depth order and keep visible parts of triangles when moving
+  the camera through close geometry.
+
 - New fits narrow Studio screens with wrapped project tabs, a wider
   preset picker and stacked animation and comic settings.
 

@@ -201,6 +201,68 @@ fn gpu_fade_recomposites_and_only_a_source_mask_edit_resends_the_glow() {
 }
 
 #[test]
+fn world_blend_preview_and_folder_masks_refresh_only_the_affected_camera() {
+    let (mut arena, page, _) = gpu_tests::picture(SMALL[0], SMALL[1], None);
+    let (mut create, camera) = three::world::create(&arena, page, None).unwrap();
+    create.apply(&mut arena).unwrap();
+    let plane = |arena: &mut Arena, camera, color| {
+        let (mut add, id) = three::world::add_plane(arena, page, camera).unwrap();
+        add.apply(arena).unwrap();
+        doc::raster_mut(arena, id)
+            .unwrap()
+            .bytes_mut()
+            .unwrap()
+            .as_chunks_mut::<4>()
+            .0
+            .fill(color);
+        id
+    };
+    plane(&mut arena, camera, [93, 86, 181, 255]);
+    let art = plane(&mut arena, camera, [132, 76, 31, 162]);
+    let (mut insert, folder) = doc::new_folder(&arena, page, Some(art), true);
+    insert.apply(&mut arena).unwrap();
+    let (mut attach, mask) = doc::new_mask(&arena, folder, |_, _| 0.75).unwrap();
+    attach.apply(&mut arena).unwrap();
+    let (mut create, other) = three::world::create(&arena, page, None).unwrap();
+    create.apply(&mut arena).unwrap();
+    plane(&mut arena, other, [12, 38, 7, 64]);
+
+    let mut cache = CameraRasters::default();
+    let mut frame = FrameView::default();
+    let gather = |cache: &mut CameraRasters, arena: &Arena, frame: &FrameView| {
+        let options = RenderOptions::default();
+        let layers = cache.gather(arena, page, options, Some(frame), None);
+        let pixels = composite::view::render_layers(layers, RECT);
+        let fresh = composite::render_view(arena, page, RECT, options, Some(frame));
+        assert!(pixels == fresh, "a retained shot has stale pixels");
+        pixels
+    };
+    let original = gather(&mut cache, &arena, &frame);
+    let retained = cache.0[&other].clone();
+    let revision = arena.revision();
+    frame.blend_preview = Some((art, BlendMode::Multiply));
+    let preview = gather(&mut cache, &arena, &frame);
+    assert!(original != preview);
+    assert!(Arc::ptr_eq(&retained, &cache.0[&other]));
+    frame.blend_preview = None;
+    assert!(original == gather(&mut cache, &arena, &frame));
+    assert_eq!(arena.revision(), revision);
+
+    let mut commit = doc::set(art, picture::BLEND, BlendMode::Multiply.name());
+    commit.apply(&mut arena).unwrap();
+    assert!(preview == gather(&mut cache, &arena, &frame));
+    commit.revert(&mut arena).unwrap();
+    assert!(original == gather(&mut cache, &arena, &frame));
+    doc::raster_mut(&mut arena, mask)
+        .unwrap()
+        .bytes_mut()
+        .unwrap()
+        .fill(0);
+    assert!(original != gather(&mut cache, &arena, &frame));
+    assert!(Arc::ptr_eq(&retained, &cache.0[&other]));
+}
+
+#[test]
 fn a_world_tone_follows_picture_dpi_and_undo_but_ignores_unrelated_metadata() {
     let (mut arena, page, _) =
         gpu_tests::picture(SMALL[0], SMALL[1], Some(Color::srgb8(255, 255, 255)));

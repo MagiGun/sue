@@ -22,6 +22,7 @@ pub mod gpu;
 #[cfg(test)]
 mod gpu_tests;
 mod ink;
+mod near;
 pub mod paint;
 mod quick;
 mod ruler;
@@ -789,7 +790,7 @@ impl Camera {
     /// screen takes it.
     #[must_use]
     pub fn unproject(&self, pixel: [f32; 2], like: [f32; 3]) -> [f32; 3] {
-        let depth = self.see(like).1[2].max(0.05);
+        let depth = self.see(like).1[2].max(near::NEAR);
         let across = (pixel[0] - self.size[0] / 2.0) / self.focal * depth;
         let up = -(pixel[1] - self.size[1] / 2.0) / self.focal * depth;
         [0, 1, 2].map(|axis| {
@@ -806,7 +807,7 @@ impl Camera {
     #[must_use]
     pub fn project(&self, p: [f32; 3]) -> Option<[f32; 2]> {
         let (_, c) = self.see(p);
-        (c[2] > 0.05).then(|| {
+        (c[2] >= near::NEAR).then(|| {
             let s = self.screen(c);
             [s[0], s[1]]
         })
@@ -852,7 +853,42 @@ pub fn render_framed(
     size: [u32; 2],
     frame: Option<([f32; 3], f32)>,
 ) -> Buffers {
-    let grid = view.grid(size);
+    framed_window(mesh, view, size, frame, Window::full(view.grid(size)))
+}
+
+// A half-open rectangle in the original projected pixel grid. All lens
+// and lighting calculations keep the same full canvas coordinates.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Window {
+    x: usize,
+    y: usize,
+    right: usize,
+    bottom: usize,
+}
+
+impl Window {
+    fn full([w, h]: [u32; 2]) -> Self {
+        Self {
+            x: 0,
+            y: 0,
+            right: w as usize,
+            bottom: h as usize,
+        }
+    }
+
+    fn grid(self) -> [u32; 2] {
+        [(self.right - self.x) as u32, (self.bottom - self.y) as u32]
+    }
+}
+
+fn framed_window(
+    mesh: &MeshBuffer3D,
+    view: &View3D,
+    size: [u32; 2],
+    frame: Option<([f32; 3], f32)>,
+    window: Window,
+) -> Buffers {
+    let grid = window.grid();
     let (w, h) = (grid[0] as usize, grid[1] as usize);
     let mut buffers = Buffers {
         size: grid,
@@ -899,9 +935,14 @@ pub fn render_framed(
     for triangle in mesh.indices().as_chunks::<3>().0 {
         let [(a_world, a), (b_world, b), (c_world, c)] =
             [0, 1, 2].map(|k| camera(positions[triangle[k] as usize]));
-        if a[2] < 0.05 || b[2] < 0.05 || c[2] < 0.05 {
-            continue;
-        }
+        let cut = if a[2] >= near::NEAR && b[2] >= near::NEAR && c[2] >= near::NEAR {
+            None
+        } else {
+            let Some(cut) = near::Cut::new([a, b, c]) else {
+                continue;
+            };
+            Some(cut)
+        };
         let mut normal = normalized(cross(sub(b_world, a_world), sub(c_world, a_world)));
         // Facing the camera either way (models are not always closed).
         let toward = sub(eye, a_world);
@@ -909,17 +950,50 @@ pub fn render_framed(
             normal = [-normal[0], -normal[1], -normal[2]];
         }
         let facing = dot(normal, light).max(0.0);
+        let mut shade = |at: usize, depth: f32, [ka, kb, kc]: [f32; 3], scale: f32| {
+            if depth < buffers.depth[at] {
+                let world = [0, 1, 2].map(|axis| {
+                    (ka * a_world[axis] + kb * b_world[axis] + kc * c_world[axis]) * scale
+                });
+                let sunlit = self_shadow.map_or(1.0, |shadow| shadow.lit(world));
+                buffers.fog[at] = fog_at(world[1]);
+                buffers.depth[at] = depth;
+                buffers.normal[at] = normal;
+                buffers.light[at] = (view.ambient
+                    + (1.0 - view.ambient) * view.intensity * facing * sunlit)
+                    .clamp(0.0, 1.0);
+            }
+        };
+        if let Some(cut) = cut {
+            let [left, top, right, bottom] = cut.bounds(&lens);
+            let x0 = (left.floor() as usize).max(window.x);
+            let x1 = (right.ceil() as usize).min(window.right);
+            let y0 = (top.floor() as usize).max(window.y);
+            let y1 = (bottom.ceil() as usize).min(window.bottom);
+            if x0 < x1 {
+                for y in y0..y1 {
+                    for x in x0..x1 {
+                        let point = [x as f32 + 0.5, y as f32 + 0.5];
+                        if let Some((depth, weights)) = cut.at(&lens, point) {
+                            let at = (y - window.y) * w + x - window.x;
+                            shade(at, depth, weights, 1.);
+                        }
+                    }
+                }
+            }
+            continue;
+        }
         let [pa, pb, pc] = [project(a), project(b), project(c)];
         let area = (pb[0] - pa[0]) * (pc[1] - pa[1]) - (pb[1] - pa[1]) * (pc[0] - pa[0]);
         if area.abs() < 1e-6 {
             continue;
         }
         let x0 = pa[0].min(pb[0]).min(pc[0]).floor().max(0.0) as usize;
-        let x1 = (pa[0].max(pb[0]).max(pc[0]).ceil().max(0.0) as usize).min(w);
+        let x1 = (pa[0].max(pb[0]).max(pc[0]).ceil().max(0.0) as usize).min(window.right);
         let y0 = pa[1].min(pb[1]).min(pc[1]).floor().max(0.0) as usize;
-        let y1 = (pa[1].max(pb[1]).max(pc[1]).ceil().max(0.0) as usize).min(h);
-        for y in y0..y1 {
-            for x in x0..x1 {
+        let y1 = (pa[1].max(pb[1]).max(pc[1]).ceil().max(0.0) as usize).min(window.bottom);
+        for y in y0.max(window.y)..y1 {
+            for x in x0.max(window.x)..x1 {
                 let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);
                 let wa = ((pb[0] - px) * (pc[1] - py) - (pb[1] - py) * (pc[0] - px)) / area;
                 let wb = ((pc[0] - px) * (pa[1] - py) - (pc[1] - py) * (pa[0] - px)) / area;
@@ -929,31 +1003,17 @@ pub fn render_framed(
                 }
                 // Depth interpolated as one over the distance, as perspective
                 // asks.
-                let inverse = wa / pa[2] + wb / pb[2] + wc / pc[2];
-                let depth = 1.0 / inverse;
-                let at = y * w + x;
-                if depth < buffers.depth[at] {
-                    let world = [0, 1, 2].map(|axis| {
-                        (wa / pa[2] * a_world[axis]
-                            + wb / pb[2] * b_world[axis]
-                            + wc / pc[2] * c_world[axis])
-                            * depth
-                    });
-                    let sunlit = self_shadow.map_or(1.0, |shadow| shadow.lit(world));
-                    buffers.fog[at] = fog_at(world[1]);
-                    buffers.depth[at] = depth;
-                    buffers.normal[at] = normal;
-                    buffers.light[at] = (view.ambient
-                        + (1.0 - view.ambient) * view.intensity * facing * sunlit)
-                        .clamp(0.0, 1.0);
-                }
+                let weights = [wa / pa[2], wb / pb[2], wc / pc[2]];
+                let depth = 1.0 / (weights[0] + weights[1] + weights[2]);
+                let at = (y - window.y) * w + x - window.x;
+                shade(at, depth, weights, depth);
             }
         }
     }
     if view.floor
         && let Some(shadow) = &shadow
     {
-        buffers.floor = surface::floor_shadow(&lens, shadow, low, [w, h], &buffers);
+        buffers.floor = surface::floor_shadow(&lens, shadow, low, window, &buffers);
     }
     buffers
 }

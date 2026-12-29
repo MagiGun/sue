@@ -2907,3 +2907,17 @@ name here. Check the four blank space values for the margins. **OK**,
 When a frame rate preset has focus, use the arrow keys to step through
 rates. Space or Alt+Down opens the list. Enter selects a row while
 the list is open. With the list closed, Enter confirms the form.
+
+### Fine detail, shadows and light in World Space
+
+Set a drawing or model's blending mode in the Layer palette. Try
+**Multiply** on a painted shadow or **Screen** on a light. As the camera
+moves, each pass mixes with what is farther away at that pixel. A fold
+or crossing can change which drawing is in front. Use the camera
+layer's own opacity and mode for the completed shot.
+
+Inspect the image while paused or export a full-size frame for sharp
+outlines. Sue can use fewer samples while you move the camera or use
+a reduced playback preview. A large frame can take longer at full
+detail. You can move through a model and still see the parts of a
+triangle in front of the camera's near clipping plane.
