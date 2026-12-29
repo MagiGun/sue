@@ -30,6 +30,10 @@ follow [Semantic Versioning](https://semver.org/).
 - With the Text tool, Tool Property shows the font, size and style of the
   text layer you pick, and changes them without typing into the words.
 
+- Shade and dress a page with eleven new brushes in the Decoration tool:
+  Cross hatching, Gauze, Rope hatching, Grass, Foliage, Vine, Clouds,
+  Rain, Splatter, Braid and Zipper.
+
 - Pick several pictures at once in Import, Image as Separate Layers.
 
 - Keep the filled areas of an SVG drawing when importing it as vector
@@ -742,6 +746,11 @@ follow [Semantic Versioning](https://semver.org/).
   name and its control across the whole row, so it wraps less.
 
 ### Fixed
+
+- Large bold text has clean corners. Sue's own font uses its real
+  heavier letters.
+
+- Black lines stay visible under Show Tone Area.
 
 - Back to canvas on Sue START names the saved file, as Projects does,
   with the canvas beside it when its name differs.

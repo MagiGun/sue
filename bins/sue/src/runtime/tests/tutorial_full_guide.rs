@@ -1669,7 +1669,10 @@ fn step_00_27_26_drawing_tools_and_their_sub_tool_groups() {
             &["Watercolor", "Thick paint", "India ink"],
         ),
         ("tool.pick.airbrush", &["Soft", "Spray", "Droplet"]),
-        ("tool.pick.decoration", &["Decoration", "Ribbon"]),
+        (
+            "tool.pick.decoration",
+            &["Decoration", "Hatching", "Nature", "Ribbon"],
+        ),
         ("tool.eraser", &["Hard", "Soft", "Vector", "Kneaded eraser"]),
         ("tool.blend", &["Blur", "Finger Tip", "Copy stamp"]),
     ];

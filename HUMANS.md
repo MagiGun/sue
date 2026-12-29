@@ -1294,7 +1294,11 @@ Once a canvas is open:
 - **Decorations:** the Decoration tool lays shapes instead of a line.
   Stars, Hearts, Sparkles, Snow, Flowers and Bubbles scatter about the
   stroke at random sizes and turns; Leaves, Chain, Lace, Stitches, Dotted
-  line and Dashed line run along it and turn with its curve. Tool Property
+  line and Dashed line run along it and turn with its curve. The
+  **Hatching** group shades a comic page by hand: Cross hatching, Gauze
+  and Rope hatching. **Nature** has Grass, Foliage, Vine, Clouds and Rain
+  for backgrounds, and **Ribbon** a Braid for hair and a Zipper. Splatter
+  throws ink. Tool Property
   sets how each shape turns, how far it scatters and how much its size
   and turn vary, for any brush with a shape. **Turn with pen tilt** turns
   each shape the way your pen leans, so a flat or chisel tip follows your

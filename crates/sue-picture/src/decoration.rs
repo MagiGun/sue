@@ -11,6 +11,7 @@
 mod dry;
 mod fibers;
 mod graphite;
+mod scenery;
 
 use std::f32::consts::{PI, TAU};
 
@@ -44,16 +45,16 @@ const SHAPES: [(&str, Inside); 16] = [
 ];
 
 /// A shape's coverage of each sample: the share of 4 by 4 points inside.
-fn coverage(inside: Inside) -> Vec<f32> {
-    let side = SIDE as usize;
+fn coverage(inside: Inside, samples: u32) -> Vec<f32> {
+    let side = samples as usize;
     let mut cover = vec![0.0; side * side];
     for y in 0..side {
         for x in 0..side {
             let mut hits = 0;
             for sy in 0..4 {
                 for sx in 0..4 {
-                    let u = ((x as f32 + (sx as f32 + 0.5) / 4.0) / SIDE as f32) * 2.0 - 1.0;
-                    let v = ((y as f32 + (sy as f32 + 0.5) / 4.0) / SIDE as f32) * 2.0 - 1.0;
+                    let u = ((x as f32 + (sx as f32 + 0.5) / 4.0) / samples as f32) * 2.0 - 1.0;
+                    let v = ((y as f32 + (sy as f32 + 0.5) / 4.0) / samples as f32) * 2.0 - 1.0;
                     if inside(u, v) {
                         hits += 1;
                     }
@@ -97,12 +98,13 @@ pub fn shape(name: &str) -> u32 {
                 let id = register_shape(TipShape {
                     name: (*name).to_owned(),
                     side: SIDE,
-                    cover: coverage(*inside),
+                    cover: coverage(*inside, SIDE),
                     colors: None,
                     opaque_rgba: None,
                 });
                 (*name, id)
             })
+            .chain(scenery::tips().map(|(name, tip)| (name, register_shape(tip))))
             .collect()
     });
     ids.iter()
@@ -407,7 +409,7 @@ mod tests {
     #[test]
     fn every_shape_is_drawn_and_registered_once() {
         for (name, inside) in SHAPES {
-            let cover = coverage(inside);
+            let cover = coverage(inside, SIDE);
             let filled = cover.iter().filter(|value| **value > 0.5).count();
             assert!(
                 filled > 60 && filled < (SIDE * SIDE) as usize * 9 / 10,
@@ -426,7 +428,8 @@ mod tests {
     /// Every Decoration sub tool painting a wave on a sheet, in rows.
     fn sampler() -> (Vec<u8>, u32, u32) {
         use crate::brush::{Finish, Stroke};
-        let (width, height) = (720_u32, 70 * 18);
+        let rows = crate::tools::Tool::Decoration.sub_tools().len() as u32;
+        let (width, height) = (720_u32, 70 * rows);
         let mut raster =
             sue_core::RasterTile2D::new(width, height, sue_core::PixelFormat::Rgba8).unwrap();
         for (row, sub) in crate::tools::Tool::Decoration
@@ -508,8 +511,8 @@ mod tests {
 
     #[test]
     fn each_decoration_paints_along_its_stroke() {
-        let (bytes, width, _) = sampler();
-        for row in 0..18_u32 {
+        let (bytes, width, height) = sampler();
+        for row in 0..height / 70 {
             let inked = (row * 70..row * 70 + 70)
                 .flat_map(|y| (0..width).map(move |x| (y * width + x) as usize * 4 + 3))
                 .filter(|at| bytes[*at] > 0)

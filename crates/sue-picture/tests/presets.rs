@@ -23,7 +23,7 @@ fn sub_tools_take_their_preset_settings() {
     assert_eq!(eraser[0].kind, 0);
     let decoration = Tool::Decoration.sub_tools();
     let modes: Vec<u8> = decoration.iter().map(|sub| sub.mode).collect();
-    assert_eq!(modes, (0..18).collect::<Vec<u8>>());
+    assert_eq!(modes, (0..29).collect::<Vec<u8>>());
 }
 
 /// Draws every built-in brush, then a G-pen that went out as a `.sut`

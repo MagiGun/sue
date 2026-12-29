@@ -85,17 +85,30 @@ group	Decoration
 sub	decoration	Stars
 sub	decoration	Hearts
 sub	decoration	Sparkles
-sub	decoration	Snow
-sub	decoration	Flowers
-sub	decoration	Leaves
 sub	decoration	Bubbles
+sub	decoration	Splatter
 sub	decoration	Chain
 sub	decoration	Lace
 sub	decoration	Stitches
 sub	decoration	Dotted line
 sub	decoration	Dashed line
+group	Hatching
+sub	decoration	Cross hatching
+sub	decoration	Gauze
+sub	decoration	Rope hatching
+group	Nature
+sub	decoration	Grass
+sub	decoration	Foliage
+sub	decoration	Leaves
+sub	decoration	Vine
+sub	decoration	Flowers
+sub	decoration	Clouds
+sub	decoration	Rain
+sub	decoration	Snow
 group	Ribbon
 sub	decoration	Rope
+sub	decoration	Braid
+sub	decoration	Zipper
 sub	decoration	Rickrack
 sub	decoration	Film strip
 sub	decoration	Checkered band

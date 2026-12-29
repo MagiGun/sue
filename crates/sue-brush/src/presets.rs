@@ -626,6 +626,12 @@ fn make_builtin() -> Vec<BrushPreset> {
     let flower = |id: &str, name: &str, shape: &'static str, size: f32, spacing: f32| {
         Make::deco(id, name, "Flower", shape, size, spacing)
     };
+    let hatching = |id: &str, name: &str, shape: &'static str, size: f32, spacing: f32| {
+        Make::deco(id, name, "Hatching", shape, size, spacing)
+    };
+    let nature = |id: &str, name: &str, shape: &'static str, size: f32, spacing: f32| {
+        Make::deco(id, name, "Nature", shape, size, spacing)
+    };
     let clothing = |id: &str, name: &str, shape: &'static str, size: f32, spacing: f32| {
         Make::deco(id, name, "Clothing", shape, size, spacing)
     };
@@ -1010,6 +1016,55 @@ fn make_builtin() -> Vec<BrushPreset> {
         effect("sue.decoration.bubbles", "Bubbles", "Bubble", 36.0, 1.3)
             .scatter(1.4)
             .size_jitter(0.75),
+        // Ink thrown at the page.
+        effect("sue.decoration.splatter", "Splatter", "Splatter", 70.0, 1.0)
+            .scatter(0.9)
+            .size_jitter(0.7)
+            .turn_jitter(1.0),
+        // Hatching by hand: patches of pen lines, each turned its own way,
+        // darker where the pen goes over them again.
+        hatching(
+            "sue.decoration.cross_hatching",
+            "Cross hatching",
+            "Hatching",
+            70.0,
+            0.38,
+        )
+        .scatter(0.3)
+        .size_jitter(0.15)
+        .turn_jitter(1.0),
+        hatching("sue.decoration.gauze", "Gauze", "Gauze", 70.0, 0.5)
+            .scatter(0.25)
+            .size_jitter(0.15)
+            .turn_jitter(1.0),
+        hatching(
+            "sue.decoration.rope_hatching",
+            "Rope hatching",
+            "Rope hatching",
+            44.0,
+            1.0,
+        )
+        .ribbon(),
+        // Plants and weather for backgrounds.
+        nature("sue.decoration.grass", "Grass", "Grass", 70.0, 0.32)
+            .scatter(0.12)
+            .size_jitter(0.5)
+            .turn_jitter(0.05),
+        nature("sue.decoration.foliage", "Foliage", "Foliage", 90.0, 0.32)
+            .scatter(0.6)
+            .size_jitter(0.5)
+            .turn_jitter(1.0),
+        nature("sue.decoration.vine", "Vine", "Vine", 46.0, 1.0).ribbon(),
+        nature("sue.decoration.clouds", "Clouds", "Cloud", 180.0, 0.14)
+            .scatter(0.4)
+            .size_jitter(0.6)
+            .turn_jitter(1.0)
+            .build_up()
+            .flow(0.3)
+            .opacity_pressure(),
+        nature("sue.decoration.rain", "Rain", "Rain", 120.0, 0.3)
+            .scatter(1.5)
+            .size_jitter(0.6),
         clothing("sue.decoration.chain", "Chain", "Chain link", 26.0, 0.72).follow(),
         clothing("sue.decoration.lace", "Lace", "Scallop", 30.0, 0.9).follow(),
         clothing("sue.decoration.stitches", "Stitches", "Stitch", 16.0, 1.5).follow(),
@@ -1024,6 +1079,8 @@ fn make_builtin() -> Vec<BrushPreset> {
         .follow(),
         // Ribbons: one band bent along the whole stroke.
         clothing("sue.decoration.rope", "Rope", "Rope", 24.0, 1.0).ribbon(),
+        clothing("sue.decoration.braid", "Braid", "Braid", 40.0, 1.0).ribbon(),
+        clothing("sue.decoration.zipper", "Zipper", "Zipper", 24.0, 1.0).ribbon(),
         clothing("sue.decoration.rickrack", "Rickrack", "Rickrack", 24.0, 1.0).ribbon(),
         lines(
             "sue.decoration.film_strip",
@@ -1505,7 +1562,7 @@ mod tests {
     fn ids_are_unique_stable_and_name_their_tool() {
         let presets = builtin();
         let mut ids: Vec<&str> = presets.iter().map(|preset| preset.id.as_str()).collect();
-        assert_eq!(ids.len(), 61);
+        assert_eq!(ids.len(), 72);
         ids.sort_unstable();
         ids.dedup();
         assert_eq!(ids.len(), presets.len(), "no id twice");
