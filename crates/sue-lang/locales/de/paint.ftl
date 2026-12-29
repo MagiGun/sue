@@ -1793,7 +1793,6 @@ auto-action-palette = Auto-Aktion
 cell-size = Zellengröße
 center-text = Text zentrieren
 change-canvas-height-ellipsis = Arbeitsflächehöhe ändern...
-change-project-settings-ellipsis = Projekteinstellungen ändern...
 comic-settings = Comic-Einstellungen
 convert-to-drawing-color = In Zeichenfarbe umwandeln
 create-new-from-clipboard = Neu aus Zwischenablage erstellen

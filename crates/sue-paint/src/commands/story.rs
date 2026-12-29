@@ -504,12 +504,6 @@ pub(super) const COMMANDS: &[Command<SuePaint>] = &[
     c("story.combine", "combine-pages", "book", combine).state(combine_state),
     c("story.separate", "split-pages", "cut", separate).state(separate_state),
     c(
-        "story.work_settings",
-        "change-project-settings-ellipsis",
-        "settings",
-        manager,
-    ),
-    c(
         "story.page_settings",
         "change-page-settings-ellipsis",
         "doc-comic-settings",

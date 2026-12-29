@@ -27,6 +27,8 @@ follow [Semantic Versioning](https://semver.org/).
   Property or Ctrl+B, Ctrl+I and Ctrl+U. Text of mixed sizes from a
   Clip Studio Paint file now looks right.
 
+- Pick several pictures at once in Import, Image as Separate Layers.
+
 - Keep the filled areas of an SVG drawing when importing it as vector
   lines. They go on a layer of their own under the lines.
 - Fit Text to Balloon wraps, centers and sizes text for the balloon or the

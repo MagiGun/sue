@@ -1795,7 +1795,6 @@ auto-action-palette = Action automatique
 cell-size = Taille de cellule
 center-text = Centrer le texte
 change-canvas-height-ellipsis = Modifier la hauteur du canevas...
-change-project-settings-ellipsis = Modifier les paramètres du projet...
 comic-settings = Paramètres de bande dessinée
 convert-to-drawing-color = Convertir en couleur de dessin
 create-new-from-clipboard = Créer à partir du presse-papiers

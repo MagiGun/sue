@@ -154,7 +154,7 @@ The order of work is the plan at the end.
 | Feature | Clip Studio | Sue | Notes |
 | --- | --- | --- | --- |
 | Import image | File > Import > Image | done | |
-| Import image as separate layers | File > Import | partial | One picture at a time as its own layer, a .psd or .clip with its layers; several pictures at once by dropping them on the canvas |
+| Import image as separate layers | File > Import | done | Any number of pictures picked together, a layer each in the order of their names; a .psd or .clip with its layers |
 | Pattern from Image | File > Import > Pattern from Image | partial | The picture repeats over the canvas on a raster layer; it does not stay a pattern whose size and angle change later, and does not go into Materials by itself |
 | Import vector | File > Import > Vector | done | SVG: strokes as vector lines, fills on a layer under them with their holes; text, gradients and clips are left out |
 | Import audio | File > Import > Audio | done | A sound on the timeline from the frame you are on |

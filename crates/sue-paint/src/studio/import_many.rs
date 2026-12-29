@@ -191,7 +191,31 @@ impl SuePaint {
         paths: Vec<PathBuf>,
         at: Option<egui::Pos2>,
     ) {
-        let mut many = ImportMany {
+        let mut many = self.several(cx, paths, at);
+        if self.picture().is_none() {
+            many.how = ImportAs::Canvases;
+            self.import_many_ok(cx, &many);
+        } else {
+            self.dialog = Some(Dialog::ImportMany(many));
+        }
+    }
+
+    /// Import image as separate layers: the pictures chosen, a layer each,
+    /// in the order of their names, as one step.
+    pub(crate) fn import_layers(&mut self, cx: &mut AppletContext<'_>, paths: Vec<PathBuf>) {
+        let many = self.several(cx, paths, None);
+        self.import_many_ok(cx, &many);
+    }
+
+    fn several(
+        &self,
+        cx: &AppletContext<'_>,
+        mut paths: Vec<PathBuf>,
+        at: Option<egui::Pos2>,
+    ) -> ImportMany {
+        paths.sort_by(|a, b| natural_order(a, b));
+        paths.dedup();
+        ImportMany {
             paths,
             how: ImportAs::Layers,
             at,
@@ -205,14 +229,6 @@ impl SuePaint {
             new_timeline: self
                 .picture()
                 .is_some_and(|picture| anim::timeline(&cx.world.arena, picture).is_none()),
-        };
-        many.paths.sort_by(|a, b| natural_order(a, b));
-        many.paths.dedup();
-        if self.picture().is_none() {
-            many.how = ImportAs::Canvases;
-            self.import_many_ok(cx, &many);
-        } else {
-            self.dialog = Some(Dialog::ImportMany(many));
         }
     }
 
@@ -632,6 +648,40 @@ impl SuePaint {
 mod tests {
     use super::natural_order;
     use std::path::PathBuf;
+
+    /// Import image as separate layers: the pictures picked together are a
+    /// layer each, the last by name on top, and one undo takes them away.
+    #[test]
+    fn pictures_picked_together_are_a_layer_each_in_one_step() {
+        use sue_core::{PixelFormat, RasterTile2D};
+        crate::canvas::with_test_layers(vec![], |paint, cx, _| {
+            let picture = paint.picture().unwrap();
+            let names = |cx: &sue_wm::AppletContext<'_>| -> Vec<String> {
+                let layers = crate::doc::layers(&cx.world.arena, picture);
+                layers.into_iter().map(|layer| layer.name).collect()
+            };
+            let before = names(cx);
+            let png =
+                sue_io::encode_png(&RasterTile2D::new(2, 2, PixelFormat::Rgba8).unwrap()).unwrap();
+            let dir = std::env::temp_dir().join(format!("sue-import-layers-{picture}"));
+            std::fs::create_dir_all(&dir).unwrap();
+            let paths: Vec<PathBuf> = ["part10.png", "part9.png", "part1.png"]
+                .iter()
+                .map(|name| dir.join(name))
+                .collect();
+            for path in &paths {
+                std::fs::write(path, &png).unwrap();
+            }
+            paint.import_layers(cx, paths);
+            assert!(paint.dialog.is_none(), "it asks nothing");
+            let mut after = before.clone();
+            after.extend(["part1", "part9", "part10"].map(str::to_owned));
+            assert_eq!(names(cx), after);
+            assert!(cx.undo(false).unwrap());
+            assert_eq!(names(cx), before);
+            std::fs::remove_dir_all(&dir).unwrap();
+        });
+    }
 
     #[test]
     fn file_exchange_focuses_the_exposed_cel_after_import() {

@@ -1219,7 +1219,8 @@ impl SuePaint {
                 let at = self.placement_point(cx, None, self.viewport);
                 self.open_picked_at(cx, path, true, at);
             }
-            "import-layers" => self.open_picked(cx, path, true),
+            "import-layers" if pick.also.is_empty() => self.open_picked(cx, path, true),
+            "import-layers" => self.import_layers(cx, pick.chosen(path)),
             "file-object" => self.make_file_object(cx, path),
             "batch-import" => self.batch_import(cx, path),
             "workspace-import" | "workspace-export" => {

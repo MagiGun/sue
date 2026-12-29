@@ -258,6 +258,7 @@ fn import_layers(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) 
         .extensions(&[
             "clip", "psd", "psb", "png", "jpg", "jpeg", "jxl", "webp", "tif", "tiff", "bmp",
         ])
+        .many()
         .starting_in(start),
     ));
 }

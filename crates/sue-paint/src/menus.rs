@@ -663,7 +663,6 @@ pub fn menus() -> Vec<Menu> {
                 item("story.combine"),
                 item("story.separate"),
                 SEP,
-                item("story.work_settings"),
                 item("story.page_settings"),
                 item("story.info"),
                 sub(
