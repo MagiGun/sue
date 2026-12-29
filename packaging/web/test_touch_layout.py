@@ -143,9 +143,14 @@ def check(browser, base, width, height, density, late, target):
                 visit_tabs(tab, width, height)
                 if width == 390:
                     visit_safe_edges(tab, width, height, target)
-            # Tap the first Illustration card after rotation and tab changes.
-            x, y = {390: (102, 371), 768: (108, 433), 1024: (145, 433)}[width]
-            tab.touchscreen.tap(x, y)
+            # A fresh Home has only canvas choices. Exclude the app icon
+            # and navigation from this check for a sample illustration.
+            frame = Image.open(io.BytesIO(tab.screenshot(scale="css"))).convert("RGB")
+            body = frame.crop((0, 60, width, height - 78)).convert("HSV")
+            vivid = sum(body.getchannel("S").histogram()[96:])
+            assert vivid < body.width * body.height * 0.01, "unexpected artwork on Home"
+            # Illustration belongs in the first row, just below Custom.
+            tab.touchscreen.tap({390: 102, 768: 108, 1024: 145}[width], observed + 108)
             tab.wait_for_timeout(1650)
             raw = tab.screenshot(scale="css")
             cx, cy = width // 2, height // 2

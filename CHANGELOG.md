@@ -13,6 +13,10 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Keep Sue START focused on personal work and new canvas sizes. Remove
+  the example artwork from Home on all layouts. Add two editable
+  studies to the local MCP catalog.
+
 - Support touch keyboard entry in the browser and route Android Back
   through the active field, menu, painting workspace or launch page.
 
@@ -704,6 +708,10 @@ follow [Semantic Versioning](https://semver.org/).
   name and its control across the whole row, so it wraps less.
 
 ### Fixed
+
+- Respect locked brush settings in touch Studio, return from Eraser
+  to the selected preset and apply the final keystroke to Projects
+  search before opening a match.
 
 - Avoid an extra save warning after undoing ordinary brush strokes
   back to a clean drawing. Redo protects the restored stroke.

@@ -80,6 +80,42 @@ fn draw_on_phone_undo_and_redo_track_the_blank_canvas_and_leave_warning() {
 }
 
 #[test]
+fn touch_start_offers_only_canvas_presets_even_after_visiting_projects() {
+    for (form, mode, size) in [
+        ("phone", "simple", vec2(320., 568.)),
+        ("phone", "studio", vec2(740., 360.)),
+        ("tablet", "studio", vec2(768., 1024.)),
+    ] {
+        let mut d = TouchDriver::launcher(&format!("blank-home-{form}-{mode}"), form, mode, size);
+        home(&mut d);
+        let expected = d.runtime.shell.start_templates().to_vec();
+        assert_eq!(expected.len(), 8);
+        assert!(expected.iter().all(|(key, _)| !key.starts_with("sample.")));
+        let first = expected
+            .iter()
+            .find(|(key, _)| key == "Illustration")
+            .unwrap()
+            .1;
+        assert!(first.height() >= 52. && first.bottom() < d.rect("Draw").top());
+        for label in ["starter-evening", "starter-crossing"] {
+            let sample = sue_lang::text("paint", label);
+            assert!(!d.told.iter().any(|(name, _, _)| name.contains(&sample)));
+        }
+        press(&mut d, 1, "Projects");
+        assert!(d.runtime.shell.start_templates().is_empty());
+        press(&mut d, 2, "Home");
+        assert_eq!(d.runtime.shell.start_templates(), expected.as_slice());
+        d.finger(3, first.center(), first.center());
+        let paint = AppletId::new(sue_paint::ID).unwrap();
+        assert_eq!(d.runtime.shell.page(), Some(&paint));
+        let id = d.runtime.applets.get(&paint).unwrap().focus().unwrap();
+        let layers = sue_paint::doc::layers(&d.runtime.engine.world.arena, id);
+        assert!(!layers.is_empty() && layers.len() <= 2);
+        assert!(d.runtime.project().is_none());
+    }
+}
+
+#[test]
 fn touch_start_routes_fingers_without_drawing_through_the_navigation_bar() {
     for (form, mode, size) in [
         ("phone", "simple", vec2(390., 844.)),
@@ -116,7 +152,7 @@ fn touch_start_routes_fingers_without_drawing_through_the_navigation_bar() {
         assert!(d.find("Settings").is_some());
         assert!(d.find("Show Sue START at launch").is_some());
         press(&mut d, 3, "Home");
-        assert_eq!(d.runtime.shell.start_templates().len(), 9);
+        assert_eq!(d.runtime.shell.start_templates().len(), 8);
         d.size = vec2(700., 320.);
         d.settle(10);
         let before = d.rect("Draw");
@@ -156,7 +192,7 @@ fn high_scale_still_has_a_route_to_home_open_and_settings() {
     home(&mut d);
     press(&mut d, 1, "Projects");
     press(&mut d, 2, "Home");
-    assert_eq!(d.runtime.shell.start_templates().len(), 9);
+    assert_eq!(d.runtime.shell.start_templates().len(), 8);
     press(&mut d, 3, "More");
     assert!(d.find("Open").is_some());
     press(&mut d, 4, "Home");
@@ -194,6 +230,73 @@ fn studio_keeps_back_and_fullscreen_large_when_other_commands_move_to_menus() {
     press(&mut d, 3, "Menus");
     assert!(d.find("Save").is_some());
     assert!(d.find("Draw with Fingers").is_some());
+}
+
+#[test]
+fn projects_uses_the_text_committed_in_the_same_frame_as_enter() {
+    use sue_wm::HubRow;
+    for (form, size, hit) in [
+        ("phone", vec2(390., 844.), true),
+        ("tablet", vec2(768., 1024.), false),
+    ] {
+        let mut d = TouchDriver::launcher(&format!("submit-{form}"), form, "simple", size);
+        std::fs::create_dir_all(&d.root).unwrap();
+        for name in ["Orchid.png", "River.png"] {
+            let path = d.root.join(name);
+            std::fs::write(&path, sue_io::encode_png_rgba(4, 4, &[210; 64]).unwrap()).unwrap();
+            d.runtime.request(
+                ShellRequest::Remember { path, saved: true },
+                &mut NoTextures,
+                d.now,
+            );
+        }
+        home(&mut d);
+        press(&mut d, 1, "Projects");
+        // Query the second entry regardless of how equal timestamps sort.
+        let second = d
+            .runtime
+            .shell
+            .hub_rows()
+            .iter()
+            .filter_map(|(row, _)| match row {
+                HubRow::Open(path) => Some(path),
+                _ => None,
+            })
+            .nth(1)
+            .unwrap()
+            .file_stem()
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
+        let search = d.runtime.shell.start_search().unwrap().center();
+        d.finger(2, search, search);
+        assert!(d.ctx.text_edit_focused());
+        d.step(vec![
+            egui::Event::Text(if hit {
+                second.clone()
+            } else {
+                "no-such-picture".into()
+            }),
+            key(egui::Key::Enter, egui::Modifiers::NONE),
+        ]);
+        d.settle(12);
+        if hit {
+            let id = AppletId::new(sue_paint::ID).unwrap();
+            assert_eq!(d.runtime.shell.page(), Some(&id));
+            let picture = d.runtime.applets.get(&id).unwrap().focus().unwrap();
+            let arena = &d.runtime.engine.world.arena;
+            assert_eq!(arena.get_by_id(picture).unwrap().name(), second);
+        } else {
+            assert!(d.runtime.shell.hub_open());
+            assert!(
+                !d.runtime
+                    .shell
+                    .hub_rows()
+                    .iter()
+                    .any(|(row, _)| matches!(row, HubRow::Open(_)))
+            );
+        }
+    }
 }
 
 #[test]

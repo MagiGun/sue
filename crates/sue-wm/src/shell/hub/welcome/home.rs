@@ -178,18 +178,10 @@ impl Shell {
         let row = |y, h| Rect::from_min_size(pos2(plan.left, y), vec2(width, h));
         let top = ui.cursor().top();
         let mut y = top + 16.;
-        let short = plan.scroll.height() < 425.;
-        let cover_h = if short {
-            (width * 0.30).clamp(120., 188.)
-        } else {
-            (width * 0.56).clamp(150., 302.)
-        };
-        let mut first = true;
         if let Some(name) = &studio.current {
             let rect = row(y, 76.);
             resume(ui, rect, name, theme, acts);
             y = rect.bottom() + 12.;
-            first = false;
         } else if let Some(item) = recents.first() {
             let head = row(y, 34.);
             line(
@@ -204,12 +196,6 @@ impl Shell {
             let mut cell = ui.new_child(UiBuilder::new().max_rect(rect));
             self.start_card(&mut cell, item, io, theme, acts, walk);
             y = rect.bottom() + 16.;
-            first = false;
-        }
-        let cover_first = first && !short;
-        if cover_first && studio.sample.is_some() {
-            self.start_cover(ui, row(y, cover_h), &studio, io, theme);
-            y += cover_h + 14.;
         }
         let head = row(y, 52.);
         let mut title = head;
@@ -261,10 +247,6 @@ impl Shell {
             io,
             theme,
         );
-        if !cover_first && studio.sample.is_some() {
-            self.start_cover(ui, row(y + 22., cover_h), &studio, io, theme);
-            y += cover_h + 22.;
-        }
         ui.set_min_height(y - top + self.toasts.covered().max(22.));
     }
 
@@ -307,71 +289,5 @@ impl Shell {
         let pref = row(y, 56.);
         walk.push(self.start_preference(ui, pref, io, theme));
         ui.set_min_height(pref.bottom() - top + 16_f32.max(self.toasts.covered()));
-    }
-
-    pub(super) fn touch_sample(
-        &mut self,
-        ui: &mut Ui,
-        area: Rect,
-        studio: &Studio,
-        io: &mut ShellIo<'_>,
-        theme: &Theme,
-    ) {
-        let Some(sample) = &studio.sample else {
-            return;
-        };
-        let label = tr!("start-open-example");
-        let response = ui.interact(
-            area,
-            ui.make_persistent_id(("touch-sample", sample.key)),
-            Sense::click(),
-        );
-        response.widget_info(|| {
-            WidgetInfo::labeled(
-                egui::Role::Button,
-                ui.is_enabled(),
-                format!("{label}, {}", sample.title),
-            )
-        });
-        let width = ui
-            .painter()
-            .layout_no_wrap(label.clone(), theme.text_font(TextRole::Title), theme.text)
-            .size()
-            .x;
-        let inset = if area.width() < 292. { 10. } else { 14. };
-        let caption = Rect::from_min_size(
-            pos2(area.left() + inset, area.bottom() - inset - 42.),
-            vec2(
-                (area.width() - 2. * inset).min(width + 60.),
-                Density::Touch.row() - theme.space(Space::P2),
-            ),
-        );
-        let paper = if response.is_pointer_button_down_on() {
-            theme.active
-        } else if response.hovered() {
-            theme.hover
-        } else {
-            theme.surface(0)
-        };
-        let radius = caption.height() * 0.5;
-        ui.painter().rect_filled(caption, radius, paper);
-        let icon = Rect::from_center_size(
-            caption.left_center() + Vec2::X * 24.,
-            Vec2::splat(Density::Touch.icon()),
-        );
-        crate::icons::paint(ui.painter(), icon, Icon::Picture, theme.text);
-        let mut text = caption;
-        text.min.x = icon.right() + 8.;
-        text.max.x -= 6.;
-        line(ui, text, &label, TextRole::Title, theme.text, theme);
-        focus_ring(ui, &response, theme.radius(Radius::Lg), theme);
-        self.hub.quick.push((sample.key.into(), area));
-        if response.clicked() {
-            studio.open(io, sample.key);
-        }
-        if response.gained_focus() {
-            response.scroll_to_me(None);
-        }
-        response.on_hover_text(&sample.title);
     }
 }

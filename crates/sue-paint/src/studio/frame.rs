@@ -103,13 +103,19 @@ impl SuePaint {
         }
     }
 
+    /// A new canvas or built-in example is safe to recreate until edited.
+    /// An imported file without a saved baseline must keep its own policy.
+    pub(crate) fn activate_new_drawing(&mut self, arena: &Arena, picture: EntityId) {
+        self.activate(arena, picture);
+        self.stroke_marks.saved_now(picture, arena);
+    }
+
     /// Creates a picture from the New dialog and makes it current.
     pub(crate) fn make_picture(&mut self, cx: &mut AppletContext<'_>, spec: &NewPicture) {
         match doc::create(spec) {
             Ok((edit, picture)) => {
                 if Self::apply(cx, edit) {
-                    self.activate(&cx.world.arena, picture);
-                    self.stroke_marks.saved_now(picture, cx.arena());
+                    self.activate_new_drawing(&cx.world.arena, picture);
                 }
             }
             Err(error) => cx.fail(error),

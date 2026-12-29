@@ -58,7 +58,7 @@ tool errors without a separate library.
 | Tool | What it does |
 | --- | --- |
 | `sue_state` | Read the focused picture, canvas size, layers, timeline, revision and pending file choice. |
-| `sue_catalog` | Search the installed commands, templates or applets. Use `offset` for another page. |
+| `sue_catalog` | Search the installed commands, templates, editable examples or applets. Use `offset` for another page. |
 | `sue_action` | Dispatch an exact command ID, open an applet, start a template, undo or redo. |
 | `sue_ui` | Find controls by label, click, drag, scroll, type or send keys in the private window. |
 | `sue_canvas` | Start a picture of a specific size, add a raster layer or add a timeline. Inspect folders and holds or move a cel boundary. |
@@ -1800,3 +1800,23 @@ The defaults are full size and source sound when available. Full size uses the a
 ```
 
 The export covers the entire saved board at its own rate and camera setting. The reply includes `frames`, `panels`, `rate`, `full`, `camera`, `sound`, `file` and `bytes`. Here `sound` reports an actual audio stream. MCP allows 1 to 4096 board frames per export. The native AVI size, output dimensions and frame-rate limits also apply. Existing files stay untouched. Finish any open storyboard dialog before publishing.
+
+### Create an editable study from the catalog
+
+Call `sue_catalog` with `{"kind":"templates","query":"sample."}`.
+Entries with `sample: true` are editable studies. Home only lists
+canvas presets and personal work. Use the returned
+`applet` and `id` with `sue_action` and `kind: "template"`. Each
+opening creates a fresh picture. Read `sue_layer` with
+`{"action":"list"}` to find the named parts. Toggling a layer,
+painting a detail and saving a copy all use the ordinary drawing
+actions. No window capture is needed.
+
+For a local copy using Python's standard library, run
+`python tools/mcp_samples.py C:/Sue/bin/sue-cli.exe NewStudy`.
+Use an empty folder each time. Inspect `Samples.json` and
+`Layers.json`. You can use `--list` to get only the catalog.
+For example, pass `--sample sample.evening --hide "Eyes and expression"`
+in an English session to save a copy with that layer hidden.
+Use `--no-preview` to skip the PNG. Layer names follow the active
+language. Layer IDs belong to the opened drawing.

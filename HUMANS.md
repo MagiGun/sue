@@ -8,7 +8,7 @@ needs explaining, it is explained the first time it appears.
 
 > **Where things stand:** This guide describes the experience Sue is built for.
 > Sue opens on Sue START. Choose Draw to enter the workspace, or open
-> a recent project, a sample painting or a new canvas directly. You can
+> a recent project or a new canvas directly. You can
 > paint in Sue Paint, where any picture file opens as a canvas; writing
 > and video editing are disabled for now, to be folded into Sue. Everything you change can be undone, and
 > `Ctrl+S` saves everything you made as one project file. The big studios
@@ -77,9 +77,7 @@ the page leaves room at its end, so you can always scroll past them.
 Sue Paint. If you already have work open, Draw brings you back to the
 same canvas. The Sue menu and File menu both return to Sue START.
 
-**Open sample** creates a new copy of *Evening crossing* with five
-separate layers. Move the boat or repaint the sky. Saving your work
-leaves the example unchanged. The **New canvas** choices make common
+The **New canvas** choices make common
 sizes immediately. For a custom page, choose **New** or press `Ctrl+N`.
 
 **Recent projects** starts with twelve pictures and projects, newest
@@ -3084,8 +3082,8 @@ thumbnail available for painting.
 
 ### Getting around on a phone or tablet
 
-Home on Sue START lets you resume a canvas, open the sample artwork,
-or begin with a preset. Custom opens the full new canvas dialog. Use
+Home on Sue START lets you resume a canvas or begin with a preset.
+Custom opens the full new canvas dialog. Use
 Projects for your recent work, favorites, labels, search and list or
 grid view. Draw resumes your canvas or starts a blank Illustration.
 Open uses your file picker. At very large interface sizes, look in
@@ -3133,3 +3131,14 @@ the project history unchanged.
 On a plain drawing, Undo can return you to a clean blank or a saved
 canvas. Redo brings back the stroke and the warning about unsaved work.
 The warning stays in place when Sue cannot confirm an exact return.
+
+### Keep your brush when switching tools on mobile
+
+Select a drawing brush, open All Tools and choose Eraser. Tap Eraser
+on the drawing strip to return to the same brush. The size and opacity
+controls in Studio respect locked presets. Unlock a preset in its tool
+settings before changing it.
+
+In Projects, type a name or label and press Enter. Sue uses the whole
+search, including the characters committed by the keyboard as you
+press Enter. If there are no matches, the search stays open.

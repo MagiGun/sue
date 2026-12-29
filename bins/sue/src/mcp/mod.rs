@@ -72,7 +72,7 @@ fn registry() -> Vec<Tool> {
         ),
         tool(
             "sue_catalog",
-            "Find live actions, applets or START templates. Search by id or localized label. Use sue_action with the returned applet and id.",
+            "Find live actions, applets or START templates, including editable samples marked sample=true. Search by id or localized label. Use sue_action with the returned applet and id.",
             json!({
                 "kind":{"enum":["commands","templates","applets"]},"query":{"type":"string"},"applet":{"type":"string"},"offset":{"type":"integer","minimum":0}
             }),

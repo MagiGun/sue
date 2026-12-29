@@ -217,11 +217,47 @@ fn eraser_returns_to_a_promoted_preset_and_rechecks_the_slot_name() {
         assert_eq!(paint.toolbox.current_slot(), slot);
         assert_eq!(paint.toolbox.current().tip.size, 37.5);
 
+        // Switch to Studio while erasing. Its swap button shares the return slot.
+        tap(paint, Key::Eraser);
+        paint.swap_eraser();
+        assert_eq!(paint.toolbox.current_slot(), slot);
+
         tap(paint, Key::Eraser);
         assert!(paint.toolbox.rename_slot(slot, "Replacement"));
         tap(paint, Key::Eraser);
         assert_eq!(paint.toolbox.current_slot(), home);
         assert_eq!(paint.toolbox.tool(), Tool::Pen);
+    });
+}
+
+#[test]
+fn eraser_from_all_tools_returns_to_the_previous_drawing_tool() {
+    let _english = sue_lang::scope(sue_lang::ENGLISH);
+    with_test_layers(vec![(vec![0; 80 * 40 * 4], false)], |paint, cx, _| {
+        let theme = cx.theme;
+        paint.toolbox.pick(Tool::Pencil);
+        paint.sheet = Some(Sheet::Tools);
+        let mut screen = Screen::new(theme, 398., 863.);
+        let body = screen.body;
+        let mut draw = |ui: &mut Ui| {
+            paint.phone_sheet(ui, body, Sheet::Tools, cx, theme, &mut None);
+        };
+        for _ in 0..6 {
+            screen.step(vec![], &mut draw);
+        }
+        let nodes = screen.step(vec![], &mut draw);
+        let point = nodes
+            .iter()
+            .find(|(role, name, _)| *role == Role::Button && name == &Tool::Eraser.label())
+            .unwrap()
+            .2
+            .center();
+        assert!(body.contains(point));
+        screen.pointer(point, point, draw);
+        assert_eq!(paint.sheet, None);
+        assert_eq!(paint.toolbox.tool(), Tool::Eraser);
+        paint.swap_eraser();
+        assert_eq!(paint.toolbox.tool(), Tool::Pencil);
     });
 }
 
@@ -255,6 +291,39 @@ fn more_reaches_tools_presets_and_the_existing_edit_commands() {
             assert_eq!(paint.sheet, Some(sheet));
         }
         assert_eq!(paint.tool_tab, 0);
+    });
+}
+
+#[test]
+fn compact_studio_sliders_respect_a_locked_tip_after_switching_modes() {
+    let _english = sue_lang::scope(sue_lang::ENGLISH);
+    with_test_layers(vec![(vec![0; 80 * 40 * 4], false)], |paint, cx, _| {
+        let theme = cx.theme;
+        paint.touch.handheld = true;
+        for locked in [true, false] {
+            let sub = paint.toolbox.current_mut();
+            sub.locked = locked;
+            sub.tip.size = 10.;
+            sub.tip.opacity = 1.;
+            let mut screen = Screen::new(theme, 398., 863.);
+            let body = screen.body;
+            let mut draw = |ui: &mut Ui| paint.studio_frame(ui, body, cx, theme);
+            screen.step(vec![], &mut draw);
+            let nodes = screen.step(vec![], &mut draw);
+            for label in [tr!("size-2"), tr!("opacity")] {
+                let lane = nodes
+                    .iter()
+                    .find(|(role, name, _)| *role == Role::Slider && name == &label)
+                    .unwrap()
+                    .2;
+                let start = lane.center();
+                screen.pointer(start, start + vec2(0., lane.height() * 0.3), &mut draw);
+            }
+            let sub = paint.toolbox.current();
+            assert_eq!(sub.locked, locked);
+            assert_eq!(sub.tip.size == 10., locked);
+            assert_eq!(sub.tip.opacity == 1., locked);
+        }
     });
 }
 

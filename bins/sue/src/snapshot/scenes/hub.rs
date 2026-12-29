@@ -182,17 +182,17 @@ pub(super) fn only(tour: &mut Tour<'_>) -> Result<(), String> {
         .input
         .push(vec![egui::Event::Text("photo".into())]);
     tour.shoot("start-search")?;
-    let (_, sample) = tour
+    let (_, illustration) = tour
         .runtime
         .shell
         .start_templates()
         .iter()
-        .find(|(key, _)| key == "sample.sailing")
-        .ok_or("Starter not available")?;
-    tour.camera.click(sample.center());
+        .find(|(key, _)| key == "Illustration")
+        .ok_or("Illustration canvas unavailable")?;
+    tour.camera.click(illustration.center());
     tour.settle();
     if tour.runtime.shell.hub_open() {
-        return Err("Click did not open the starter".into());
+        return Err("Click did not open the canvas".into());
     }
     tour.paint_command("view.fit");
     tour.shoot("start-draw")?;

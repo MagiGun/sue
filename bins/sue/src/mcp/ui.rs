@@ -310,7 +310,19 @@ impl Session {
                     continue;
                 }
                 if kind == "templates" {
+                    let mut registered = std::collections::HashSet::new();
+                    for sample in app.start_samples() {
+                        if registered.insert(sample.key.to_owned()) {
+                            rows.push(json!({
+                                "applet":id,"id":sample.key,"label":sample.title,
+                                "category":"sample","sample":true
+                            }));
+                        }
+                    }
                     for t in app.templates() {
+                        if registered.contains(t.key.as_str()) {
+                            continue;
+                        }
                         rows.push(
                             json!({"applet":id,"id":t.key,"label":t.label,"category":t.category}),
                         );
@@ -334,10 +346,15 @@ impl Session {
         let kind = a["kind"].as_str().unwrap_or("command");
         let request = match kind {
             "open" => ShellRequest::Open(applet),
-            "template" if app.templates().iter().any(|t| t.key == id) => ShellRequest::Create {
-                applet,
-                key: id.into(),
-            },
+            "template"
+                if app.templates().iter().any(|t| t.key == id)
+                    || app.start_samples().iter().any(|t| t.key == id) =>
+            {
+                ShellRequest::Create {
+                    applet,
+                    key: id.into(),
+                }
+            }
             "command" => {
                 let found = if applet == self.paint {
                     sue_paint::registry().find(id).is_some_and(|(c, _)| {
@@ -548,6 +565,38 @@ impl Session {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn start_samples_are_discovered_and_open_as_editable_drawings() {
+        let workspace = super::super::files::Private::new().unwrap();
+        let mut session = Session::boot(&workspace.0, true).unwrap();
+        let mut seen = Vec::new();
+        for (key, count) in [
+            ("sample.evening", 8),
+            ("sample.sailing", 5),
+            ("sample.evening", 8),
+        ] {
+            let request = json!({"kind":"templates", "query":key, "applet":sue_paint::ID});
+            let page = session.execute("sue_catalog", &request).unwrap();
+            let choices = page["items"].as_array().unwrap();
+            assert_eq!(choices.len(), 1);
+            let sample = &choices[0];
+            assert_eq!(sample["sample"], true);
+            assert_eq!(sample["id"], key);
+            assert!(sample["label"].as_str().is_some_and(|s| !s.is_empty()));
+            let open = json!({"kind":"template","applet":sample["applet"],"id":sample["id"]});
+            let result = session.execute("sue_action", &open).unwrap();
+            let picture = result["picture"].as_str().unwrap().to_owned();
+            assert!(!seen.contains(&picture));
+            seen.push(picture);
+            let list = session
+                .execute("sue_layer", &json!({"action":"list"}))
+                .unwrap();
+            assert_eq!(list["layers"].as_array().unwrap().len(), count);
+        }
+        let invalid = json!({"kind":"template","id":"sample.unknown"});
+        assert!(session.execute("sue_action", &invalid).is_err());
+    }
 
     #[test]
     fn static_labels_are_readable_without_exposing_input_values() {

@@ -118,52 +118,17 @@ enum Mark {
 }
 
 impl SuePaint {
-    /// A preset dragged onto the tool palette has its own unkeyed slot.
-    /// The ordinary tool shortcut would instead return to the keyed family.
-    /// Remember the slot and its identity without copying brush data.
-    fn strip_tool(&mut self, ui: &Ui, key: Key) {
-        type Prior = (usize, String, String, Option<sue_core::EntityId>);
-        let id = ui.scope_id().with("simple-prior-brush");
-        let prior = ui.data_mut(|data| data.remove_temp::<Prior>(id));
+    fn strip_tool(&mut self, key: Key) {
         let tool = self.toolbox.tool();
-        if tool == Tool::Eraser {
-            if let Some((at, name, preset, shared)) = prior
-                && let Some(slot) = self.toolbox.slots().get(at)
-                && slot.key.is_none()
-                && slot.name == name
-                && let Some(sub) = slot.subs().get(slot.picked())
-                && sub.tool == self.drawing_tool
-                && sub.name == preset
-                && sub.shared_brush.as_ref().map(|source| source.id) == shared
-            {
-                self.toolbox.pick_slot(at);
-                return;
-            }
+        if key == Key::Brush && tool != Tool::Eraser {
+            self.toggle_sheet(if super::PENS.contains(&tool) {
+                Sheet::Pens
+            } else {
+                Sheet::Tools
+            });
         } else {
-            let slot = self.toolbox.current_entry();
-            if tool.paints() {
-                self.drawing_tool = tool;
-                if slot.key.is_none() {
-                    let sub = self.toolbox.current();
-                    let prior = (
-                        self.toolbox.current_slot(),
-                        slot.name.clone(),
-                        sub.name.clone(),
-                        sub.shared_brush.as_ref().map(|source| source.id),
-                    );
-                    ui.data_mut(|data| data.insert_temp(id, prior));
-                }
-            }
-            if key == Key::Brush {
-                self.toggle_sheet(if super::PENS.contains(&tool) {
-                    Sheet::Pens
-                } else {
-                    Sheet::Tools
-                });
-                return;
-            }
+            self.swap_eraser();
         }
-        self.swap_eraser();
     }
 
     pub(super) fn paint_strip(&mut self, ui: &Ui, layout: &Layout, theme: &Theme) {
@@ -306,7 +271,7 @@ impl SuePaint {
             ui::focus_ring(ui, &response, radius, theme);
             if ui::tooltip(response, &Tip::new(&name), theme).clicked() {
                 match key {
-                    Key::Brush | Key::Eraser => self.strip_tool(ui, key),
+                    Key::Brush | Key::Eraser => self.strip_tool(key),
                     Key::Size => {
                         self.tool_tab = if self.has_brush_size() { 2 } else { 1 };
                         self.toggle_sheet(Sheet::ToolSettings);

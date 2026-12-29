@@ -160,7 +160,6 @@ start-return = キャンバスに戻る
 start-recent-short = 最近
 start-recents = 最近のプロジェクト
 start-quick-canvas = 新規キャンバス
-start-open-example = 作例を開く
 start-first-hint = 最近開いたファイルがここに表示されます。
 start-browse = ファイルを開く
 start-custom-size = カスタム

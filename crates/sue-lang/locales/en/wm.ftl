@@ -508,12 +508,10 @@ dock-stack-count = { $count } palettes
 sheet-reduce = Show more canvas
 sheet-enlarge = Expand panel
 
-## Sue START and the editable example
+## Sue START
 start-draw = Draw
 start-draw-hint = Open Sue Paint or return to your canvas
 start-recovery-hint = Open a copy of an earlier save
-start-open-example = Open sample
-start-sample-caption = Editable sample
 start-return = Back to canvas
 start-active = Open in Sue Paint
 start-quick-canvas = New canvas

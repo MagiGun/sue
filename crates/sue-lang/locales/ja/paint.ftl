@@ -2095,3 +2095,21 @@ phone-layer-folder = フォルダー
 phone-layer-lock = ロック
 phone-layer-unlock = 解除
 phone-layer-find = 検索
+
+# Editable studies on the Home screen
+starter-evening = 帰りの終電
+starter-evening-sky = 夕焼け雲
+starter-evening-harbor = 港
+starter-evening-platform = 駅のホーム
+starter-evening-hair = 風になびく髪
+starter-evening-skin = 顔と首
+starter-evening-eyes = 目と表情
+starter-evening-coat = コートとマフラー
+starter-evening-fringe = 前髪とイヤリング
+starter-crossing = 夕暮れの航路
+starter-sunset = 夕焼け
+starter-mountains = 遠くの山々
+starter-water = 水面の反射
+starter-shore = 松林の岸辺
+starter-sailboat = ヨット
+starter-memory = 作例のキャンバスに必要なメモリを確保できませんでした。

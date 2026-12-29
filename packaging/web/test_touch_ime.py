@@ -41,7 +41,7 @@ def touch_name(tab):
 
 
 def phone(tab):
-    tab.touchscreen.tap(331, 304)  # + Custom in a fresh English START page
+    tab.touchscreen.tap(331, 85)  # + Custom in a fresh English START page
     tab.wait_for_timeout(1800)
     # Changing from one numeric field to another must commit to the
     # right field without leaking text or losing keyboard focus.

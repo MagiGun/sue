@@ -7095,3 +7095,13 @@ phone-layer-folder = Folder
 phone-layer-lock = Lock
 phone-layer-unlock = Unlock
 phone-layer-find = Find
+
+starter-evening = Last train home
+starter-evening-sky = Evening clouds
+starter-evening-harbor = Harbor
+starter-evening-platform = Station platform
+starter-evening-hair = Windswept hair
+starter-evening-skin = Face and neck
+starter-evening-eyes = Eyes and expression
+starter-evening-coat = Coat and scarf
+starter-evening-fringe = Bangs and earrings

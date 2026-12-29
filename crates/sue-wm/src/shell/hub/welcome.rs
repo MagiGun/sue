@@ -1,17 +1,15 @@
-//! The content beside the launcher rail. The cover is also a project
-//! that opens through the studio's normal template mechanism.
+//! Start a canvas or continue your own work.
 
 mod home;
 
 use super::*;
 use crate::ui::{Radius, button, focus_ring, search_field};
-use crate::{AppletId, AppletRole, FileTemplate, StartSample};
+use crate::{AppletId, AppletRole, FileTemplate};
 use egui::{Color32, Sense, StrokeKind, WidgetInfo};
 
 struct Studio {
     applet: AppletId,
     current: Option<String>,
-    sample: Option<StartSample>,
     templates: Vec<FileTemplate>,
 }
 
@@ -32,7 +30,6 @@ impl Studio {
         Some(Self {
             applet,
             current,
-            sample: paint.start_sample(),
             templates,
         })
     }
@@ -55,55 +52,6 @@ pub(super) fn line(ui: &Ui, rect: Rect, text: &str, role: TextRole, ink: Color32
         cap_centered_top(rect.center().y, theme.text_size(role)),
     );
     ui.painter().galley(at, label, ink);
-}
-
-/// The illustration is full height and anchored on the right. Crop the
-/// sky and foreground by equal amounts, keeping the boat in the frame.
-fn backdrop(
-    ui: &Ui,
-    area: Rect,
-    texture: Option<(egui::TextureId, [u32; 2])>,
-    fade_from: Option<f32>,
-    theme: &Theme,
-) {
-    let ground = theme.surface(1);
-    let corners = theme.corner(Radius::Lg);
-    let painter = ui.painter();
-    painter.rect_filled(area, corners, ground);
-    let Some((id, [w, h])) = texture else { return };
-    let aspect = w as f32 / (h as f32).max(1.);
-    // The desktop title sits on a solid margin. The touch caption is
-    // on the image itself, so let the scene reach both edges in landscape.
-    let width = if Density::of(ui) == Density::Touch {
-        area.width()
-    } else {
-        area.width().min(area.height() * aspect * 1.41)
-    };
-    let image = Rect::from_min_max(pos2(area.right() - width, area.top()), area.max);
-    let ratio = width / (area.height() * aspect).max(1.);
-    let span = vec2(ratio.min(1.), (1. / ratio).min(1.));
-    let origin = pos2(0.68 * (1. - span.x), 0.52 * (1. - span.y));
-    egui::Image::new((id, image.size()))
-        .uv(Rect::from_min_size(origin, span))
-        .corner_radius(corners)
-        .paint_at(ui, image);
-    if let Some(edge) = fade_from {
-        let mut fade = egui::Mesh::default();
-        // Keep the theme's solid ground under the title, then fade it
-        // out before the light on the sail.
-        let left = edge.max(image.left());
-        let right = left + (image.right() - left) * 0.32;
-        for (x, paint) in [
-            (image.left(), ground),
-            (left, ground),
-            (right, Color32::TRANSPARENT),
-        ] {
-            fade.colored_vertex(pos2(x, image.top()), paint);
-            fade.colored_vertex(pos2(x, image.bottom()), paint);
-        }
-        fade.indices.extend([0, 1, 2, 1, 2, 3, 2, 3, 4, 3, 4, 5]);
-        painter.add(fade);
-    }
 }
 
 impl Shell {
@@ -137,119 +85,9 @@ impl Shell {
         self.hub.search_rect
     }
 
-    fn start_cover(
-        &mut self,
-        ui: &mut Ui,
-        area: Rect,
-        studio: &Studio,
-        io: &mut ShellIo<'_>,
-        theme: &Theme,
-    ) {
-        let Some(sample) = &studio.sample else { return };
-        if self.hub.cover.is_none() {
-            self.hub.cover = (sample.preview)();
-        }
-        let texture = self.hub.cover.as_ref().and_then(|cover| {
-            io.textures
-                .texture(
-                    texture_key(sample.key),
-                    1,
-                    cover.size,
-                    4,
-                    &cover.pixels,
-                    false,
-                )
-                .map(|id| (id, cover.size))
-        });
-        if Density::of(ui) == Density::Touch {
-            backdrop(ui, area, texture, None, theme);
-            self.touch_sample(ui, area, studio, io, theme);
-            return;
-        }
-        let narrow = area.width() < 440.;
-        let mut image = area;
-        if narrow {
-            image.max.y -= 54.;
-        }
-        let action = tr!("start-open-example");
-        let density = Density::of(ui);
-        let button = button("open-start-sample", &action);
-        let button = if narrow || density == Density::Touch {
-            button
-        } else {
-            button.icon(Icon::Picture)
-        };
-        let mut size = button.size(ui.painter(), theme, density);
-        size.y = Density::Touch.control_height();
-        size.x = size.x.max(size.y * 3.);
-        let open = if narrow {
-            backdrop(ui, image, texture, None, theme);
-            let row = Rect::from_min_max(pos2(area.left(), image.bottom() + 7.), area.max);
-            let width = size.x.min(area.width());
-            let x = if row.width() > width * 2. {
-                let label = Rect::from_min_max(
-                    row.min,
-                    pos2(row.right() - width - theme.space(Space::P8), row.bottom()),
-                );
-                line(ui, label, &sample.title, TextRole::Title, theme.text, theme);
-                row.right() - width
-            } else {
-                row.left()
-            };
-            Rect::from_min_max(pos2(x, row.top()), row.max)
-        } else {
-            let x = area.left()
-                + theme.space(if area.width() > 660. {
-                    Space::P32
-                } else {
-                    Space::P16
-                });
-            let mid = area.center().y;
-            let (role, ems) = if area.width() > 620. {
-                (TextRole::Display, 10.)
-            } else {
-                (TextRole::Heading, 9.)
-            };
-            let width = theme.text_size(role) * ems;
-            size.x = size.x.min(width);
-            backdrop(ui, image, texture, Some(x + width), theme);
-            let label = |offset, role| {
-                let height = theme.line_height(role);
-                Rect::from_min_size(pos2(x, mid + offset - height / 2.), vec2(width, height))
-            };
-            if area.height() >= 155. {
-                line(
-                    ui,
-                    label(-46., TextRole::BodyStrong),
-                    &tr!("start-sample-caption"),
-                    TextRole::BodyStrong,
-                    theme.text_muted_on(theme.surface(1)),
-                    theme,
-                );
-            }
-            line(
-                ui,
-                label(if area.height() >= 155. { -14. } else { -22. }, role),
-                &sample.title,
-                role,
-                theme.text,
-                theme,
-            );
-            Rect::from_min_size(
-                pos2(x, mid + if area.height() >= 155. { 21. } else { 2. }),
-                size,
-            )
-        };
-        let response = button.show_at(ui, open, theme);
-        self.hub.quick.push((sample.key.into(), open));
-        if response.clicked() {
-            studio.open(io, sample.key);
-        }
-    }
-
     /// Recent work and the quick canvas choices share the same column.
     /// With work to resume, it comes first. With an empty history, the
-    /// canvas choices follow the example immediately.
+    /// canvas choices come first.
     #[allow(clippy::too_many_arguments, reason = "a page and its actions")]
     pub(super) fn start_page(
         &mut self,
@@ -260,6 +98,7 @@ impl Shell {
         theme: &Theme,
         acts: &mut Vec<HubRow>,
         walk: &mut Vec<egui::Response>,
+        now: sue_platform::time::Instant,
     ) {
         let projects = Density::of(ui) == Density::Touch;
         let studio = Studio::main(io);
@@ -324,17 +163,6 @@ impl Shell {
                     line(ui, title, name, TextRole::Title, theme.text, theme);
                 }
                 y = strip.bottom() + theme.space(Space::P12);
-            }
-            if studio.sample.is_some() && !recent {
-                let height = if narrow {
-                    (w * 0.45).clamp(96., 180.) + 54.
-                } else if short {
-                    124.
-                } else {
-                    (w * 0.25).clamp(170., 285.)
-                };
-                self.start_cover(ui, row(y, height), studio, io, theme);
-                y += height + space;
             }
             if !recent {
                 y = self.start_canvases(ui, row(y, 0.), studio, io, theme) + space;
@@ -444,11 +272,14 @@ impl Shell {
                 find.request_focus();
                 find.scroll_to_me(None);
             }
-            if find.lost_focus()
-                && ui.input(|i| i.key_pressed(Key::Enter))
-                && let Some(item) = recents.iter().find(|item| !item.gone)
-            {
-                acts.push(item.acts(false).0);
+            if find.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
+                // The keyboard can commit the final text and Enter in one frame.
+                // In that case the list drawn this frame used the previous query.
+                let updated = find.changed().then(|| self.start_recents(io, now));
+                let matches = updated.as_deref().unwrap_or(recents);
+                if let Some(item) = matches.iter().find(|item| !item.gone) {
+                    acts.push(item.acts(false).0);
+                }
             }
             if find.lost_focus() && ui.input(|i| i.key_pressed(Key::Escape)) {
                 self.hub.search.clear();
@@ -602,15 +433,6 @@ impl Shell {
         }
         if recent && let Some(studio) = &studio {
             y = self.start_canvases(ui, row(y + space, 0.), studio, io, theme);
-            if studio.sample.is_some() {
-                let height = if narrow {
-                    (w * 0.45).clamp(96., 180.) + 54.
-                } else {
-                    (w * 0.18).clamp(132., 192.)
-                };
-                self.start_cover(ui, row(y + space, height), studio, io, theme);
-                y += height + space;
-            }
         }
         let pref = row(y + space, hit);
         let _ = self.start_preference(ui, pref, io, theme);

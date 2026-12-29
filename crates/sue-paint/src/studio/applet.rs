@@ -712,7 +712,14 @@ impl SueApplet for SuePaint {
     }
 
     fn start_sample(&self) -> Option<sue_wm::StartSample> {
-        Some(crate::starter::sample())
+        Some(crate::starter::EXAMPLES[0].sample())
+    }
+
+    fn start_samples(&self) -> Vec<sue_wm::StartSample> {
+        crate::starter::EXAMPLES
+            .iter()
+            .map(crate::starter::Example::sample)
+            .collect()
     }
 
     fn templates(&self) -> Vec<sue_wm::FileTemplate> {
@@ -769,8 +776,8 @@ impl SueApplet for SuePaint {
 
     fn create(&mut self, key: &str, cx: &mut AppletContext<'_>) {
         self.engine_before_edit(cx);
-        if key == crate::starter::KEY {
-            if !crate::starter::open(self, cx) {
+        if let Some(example) = crate::starter::example(key) {
+            if !example.open(self, cx) {
                 return;
             }
         } else if key == "world" {

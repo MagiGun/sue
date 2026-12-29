@@ -403,6 +403,7 @@ impl SuePaint {
             self.sheet = Some(Sheet::ToolSettings);
         }
         if let Some(picks) = picked {
+            self.remember_touch_brush();
             match picks {
                 Ok(slot) => self.toolbox.pick_slot(slot),
                 Err(tool) => self.toolbox.pick(tool),

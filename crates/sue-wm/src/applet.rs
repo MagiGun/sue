@@ -844,14 +844,14 @@ impl AppletContext<'_> {
     }
 }
 
-/// An optional editable example for Sue START. The studio provides its own
+/// An optional editable example in the studio catalog. The studio provides its own
 /// thumbnail and opens a fresh project through [`SueApplet::create`].
 pub struct StartSample {
     /// The key to pass to the studio when the example is chosen.
     pub key: &'static str,
     /// Display name of the example.
     pub title: String,
-    /// Runs once, when the launcher first needs the picture.
+    /// Optional preview for clients that explicitly request it.
     pub preview: fn() -> Option<crate::files::Thumb>,
 }
 
@@ -940,6 +940,12 @@ pub trait SueApplet: Send {
     /// An editable example, if the studio has one.
     fn start_sample(&self) -> Option<StartSample> {
         None
+    }
+
+    /// Editable examples in presentation order, default first. Each key
+    /// should be unique and stable. This query should not render previews.
+    fn start_samples(&self) -> Vec<StartSample> {
+        self.start_sample().into_iter().collect()
     }
 
     /// The kinds of new files it makes.
@@ -1229,5 +1235,27 @@ mod tests {
         assert!(bare.settings_page().is_none());
         assert!(bare.setting_choices().is_empty());
         assert!(bare.thumbnail().is_none());
+        assert!(bare.start_samples().is_empty());
+    }
+
+    #[test]
+    fn a_single_start_sample_is_offered_without_loading_the_preview() {
+        struct Single;
+        impl SueApplet for Single {
+            fn manifest(&self) -> AppletManifest {
+                Bare.manifest()
+            }
+
+            fn start_sample(&self) -> Option<StartSample> {
+                Some(StartSample {
+                    key: "example",
+                    title: "One".into(),
+                    preview: || panic!("querying the launcher should be cheap"),
+                })
+            }
+        }
+        let examples = Single.start_samples();
+        assert_eq!(examples.len(), 1);
+        assert_eq!(examples[0].key, "example");
     }
 }

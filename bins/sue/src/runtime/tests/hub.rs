@@ -857,11 +857,11 @@ fn every_side_bar_button_shows_a_focus_ring_and_a_tooltip() {
 }
 
 #[test]
-fn draw_resumes_the_exact_current_canvas_and_sample_opens_editable_layers() {
+fn draw_resumes_the_exact_current_canvas_and_presets_open_blank_layers() {
     let ctx = egui::Context::default();
     let size = vec2(1366., 768.);
     let start = Instant::now();
-    let (mut runtime, root, _) = on_start("start-sample", size, false);
+    let (mut runtime, root, _) = on_start("start-blank", size, false);
     let paint = AppletId::new(sue_paint::ID).unwrap();
     let focus = |rt: &Runtime| rt.applets.get(&paint).and_then(|a| a.focus()).unwrap();
     frames(&mut runtime, &ctx, size, start, |_| Vec::new());
@@ -876,16 +876,24 @@ fn draw_resumes_the_exact_current_canvas_and_sample_opens_editable_layers() {
         frames(rt, &ctx, size, start, click_at(rect.center()));
         assert_eq!(rt.shell.page(), Some(&paint));
     };
-    choose(&mut runtime, "sample.sailing");
+    let blank_presets = |rt: &Runtime| {
+        let choices = rt.shell.start_templates();
+        assert_eq!(choices.len(), 8);
+        assert!(choices.iter().all(|(key, _)| !key.starts_with("sample.")));
+    };
+    blank_presets(&runtime);
+    choose(&mut runtime, "Illustration");
     let first = focus(&runtime);
     let before = sue_paint::doc::layers(&runtime.engine.world.arena, first)
         .iter()
         .map(|l| l.id)
         .collect::<Vec<_>>();
-    assert_eq!(before.len(), 5);
+    assert!(!before.is_empty());
+    assert!(runtime.project().is_none());
     let to_start = |rt: &mut Runtime| {
         rt.request(ShellRequest::Hub, &mut NoTextures, start);
         frames(rt, &ctx, size, start, |_| Vec::new());
+        blank_presets(rt);
     };
     to_start(&mut runtime);
     let draw = side(&runtime, StartButton::Draw);
@@ -1129,7 +1137,7 @@ fn start_buttons_do_not_overlap_the_templates_at_phone_or_tablet_width() {
             );
         }
         let choices = runtime.shell.start_templates();
-        assert_eq!(choices.len(), 9);
+        assert_eq!(choices.len(), 8);
         assert!(choices.iter().any(|(id, _)| id == "animation"));
         assert!(choices.iter().any(|(id, _)| id == "world"));
         for (i, (_, rect)) in choices.iter().enumerate() {

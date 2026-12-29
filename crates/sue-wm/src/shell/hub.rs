@@ -1,6 +1,6 @@
 //! Sue START is a launcher and a way back to the active workspace.
 //! Draw uses the first studio, New and Open use its existing commands.
-//! Studios supply real templates and may offer one editable example.
+//! Studios supply the canvas presets.
 //! The keyboard starts at the first recent project or at Draw.
 
 mod back;
@@ -115,8 +115,6 @@ pub(super) struct HubState {
     /// Where the last frame drew each button of the side bar.
     buttons: Vec<(StartButton, Rect)>,
     tab: touch::Tab,
-    /// Paint only supplies a preview once. Layers are made on demand.
-    cover: Option<crate::files::Thumb>,
     quick: Vec<(String, Rect)>,
     library: library::Library,
     search: String,
@@ -141,7 +139,6 @@ impl Default for HubState {
             makers: false,
             buttons: Vec::new(),
             tab: touch::Tab::default(),
-            cover: None,
             quick: Vec::new(),
             library: library::Library::default(),
             search: String::new(),
@@ -506,7 +503,7 @@ impl Shell {
                     &mut side,
                     &mut walk,
                 ),
-                _ => self.start_page(ui, &plan, &recents, io, theme, &mut acts, &mut walk),
+                _ => self.start_page(ui, &plan, &recents, io, theme, &mut acts, &mut walk, now),
             });
         });
         self.hub.buttons = side

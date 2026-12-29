@@ -1627,11 +1627,10 @@ file request takes precedence. Draw opens the first studio without
 creating a canvas, and New and Open run the existing file commands.
 The rail includes Recovery Points and scrolls in short windows.
 
-In `shell/hub/welcome.rs` studios can supply `FileTemplate::canvas` and
-`SueApplet::start_sample`. The latter pairs a reusable thumbnail with a
-template key. Sue Paint draws its example with the same five plates at
-both sizes. It creates the real layers only when asked, in one edit
-through `doc::create_with_layers`. `Shell::start_templates`,
+In `shell/hub/welcome.rs` studios supply `FileTemplate::canvas` for
+the preset grid. Keep the catalog of studies separate. Opening START
+should never evaluate a study or request its thumbnail.
+`Shell::start_templates`,
 `Shell::start_buttons` and `Shell::start_search` provide hit rectangles
 for headless tests.
 
@@ -5898,3 +5897,26 @@ both the visible stroke and its unsaved state. New Window follows the
 original view's saved generation even when tabs move. Keep the hidden
 original in step without drawing it. A save completed after another
 edit can never adopt the old display as clean by reordering views.
+
+### Catalog studies
+
+Studio applets supply stable keys and localized names through
+`SueApplet::start_samples`. A single example still works through
+`start_sample`. Discover these through MCP with the template catalog.
+Examples use the regular template action to create editable layers.
+
+The eight plates of Last train home are drawn from the same source
+at preview and canvas size. The named layers are fresh RGBA rasters.
+The initial undo marker identifies the unopened version of the study.
+A plain stroke and undo can return it to clean state.
+
+### Touch tool and launcher state
+
+The touch layouts share one return slot for Eraser. Match a promoted
+preset by slot, tool, name and source identity. Recheck the slot on
+return in case the artist changed the palette. The compact Studio
+sliders use the same lock test as the Simple controls.
+
+The Projects list was built before the current text input. Recompute
+it when the same event batch changes the filter and submits it. Keep
+the same reference time as the visible list and skip missing entries.

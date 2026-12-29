@@ -294,6 +294,8 @@ pub(crate) struct Touch {
     pub(crate) actions: Option<crate::launchers::touch::Band>,
     /// Simple Mode can leave both sliders to the brush sheet.
     pub(crate) hide_sliders: bool,
+    /// The promoted preset to return to after erasing, across either touch layout.
+    prior_brush: Option<(usize, egui::Id)>,
     /// What fit on this frame. The rest of the actions go into Menu.
     strip: StripFit,
     pub(crate) timeline_open: bool,
@@ -706,6 +708,7 @@ impl SuePaint {
             }
             Action::Panel(sheet, ..) => self.toggle_sheet(sheet),
             Action::Pick(tool, ..) => {
+                self.remember_touch_brush();
                 self.toolbox.pick(tool);
                 self.sheet = None;
             }
@@ -824,7 +827,8 @@ impl SuePaint {
             }
             return;
         }
-        let tip = &mut self.toolbox.current_mut().tip;
+        let sub = self.toolbox.current();
+        let tip = &sub.tip;
         let mut size = f64::from(tip.size);
         let mut opacity = f64::from(tip.opacity) * 100.0;
         for (index, value) in [&mut size, &mut opacity].into_iter().enumerate() {
@@ -848,22 +852,55 @@ impl SuePaint {
             } else {
                 ui::tall_slider(("sue-paint-studio-slider", index), value, 0.0..=100.0).fading()
             };
-            let response = slider.label(&name).show_at(ui, next(lane), theme);
+            let response = slider
+                .label(&name)
+                .enabled(!sub.locked)
+                .show_at(ui, next(lane), theme);
             let _ = ui::tooltip(response, &Tip::new(&name), theme);
         }
-        tip.size = size as f32;
-        tip.opacity = (opacity / 100.0) as f32;
+        if let Some(sub) = self.toolbox.settings_mut() {
+            sub.tip.size = size as f32;
+            sub.tip.opacity = (opacity / 100.0) as f32;
+        }
+    }
+
+    /// The palette may have been rearranged while erasing. Check the slot
+    /// and preset before returning to a brush promoted out of its family.
+    fn promoted_brush(slot: &crate::tools::ToolSlot) -> Option<egui::Id> {
+        if slot.key.is_some() {
+            return None;
+        }
+        let sub = slot.subs().get(slot.picked())?;
+        Some(egui::Id::unique((
+            "paint-touch-brush",
+            &slot.name,
+            sub.tool,
+            &sub.name,
+            sub.shared_brush.as_ref().map(|source| source.id),
+        )))
+    }
+
+    pub(crate) fn remember_touch_brush(&mut self) {
+        let tool = self.toolbox.tool();
+        if tool != Tool::Eraser && tool.paints() {
+            self.drawing_tool = tool;
+            self.touch.prior_brush = Self::promoted_brush(self.toolbox.current_entry())
+                .map(|id| (self.toolbox.current_slot(), id));
+        }
     }
 
     /// Swaps the drawing tool for the eraser, and back.
     pub(crate) fn swap_eraser(&mut self) {
-        let tool = self.toolbox.tool();
-        if tool == Tool::Eraser {
-            self.toolbox.pick(self.drawing_tool);
-        } else {
-            if tool.paints() {
-                self.drawing_tool = tool;
+        if self.toolbox.tool() == Tool::Eraser {
+            if let Some((at, id)) = self.touch.prior_brush.take()
+                && self.toolbox.slots().get(at).and_then(Self::promoted_brush) == Some(id)
+            {
+                self.toolbox.pick_slot(at);
+            } else {
+                self.toolbox.pick(self.drawing_tool);
             }
+        } else {
+            self.remember_touch_brush();
             self.toolbox.pick(Tool::Eraser);
         }
     }
