@@ -924,6 +924,9 @@ pub struct SubTool {
     pub leading: f32,
     /// The Text tool's justification: 0 start, 1 middle, 2 end.
     pub justify: u8,
+    /// Fit Text to Balloon: the space kept to the balloon's edge, in
+    /// ems, and the smallest size it may set, in pixels.
+    pub text_fit: [f32; 2],
     /// Holding the pen still at a stroke's end makes it a clean shape
     /// (Smart Shape).
     pub smart_shape: bool,
@@ -1155,6 +1158,7 @@ impl SubTool {
             tracking: 0.0,
             leading: 0.0,
             justify: 0,
+            text_fit: [0.5, 16.0],
             smart_shape: true,
             corners: 5,
             roundness: 0.0,

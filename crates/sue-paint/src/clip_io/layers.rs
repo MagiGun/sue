@@ -317,6 +317,7 @@ fn text_out(lettering: &Lettering, at: [f32; 2], dpi: f64) -> (ClipContent, bool
             },
         ));
     }
+    let [x, y] = lettering.corner();
     let text = ClipText {
         runs: runs
             .into_iter()
@@ -332,7 +333,7 @@ fn text_out(lettering: &Lettering, at: [f32; 2], dpi: f64) -> (ClipContent, bool
                 }
             })
             .collect(),
-        at: [lettering.at[0] + at[0], lettering.at[1] + at[1]],
+        at: [x + at[0], y + at[1]],
         frame: None,
         vertical: lettering.vertical,
         align: match lettering.justify {

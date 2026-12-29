@@ -427,15 +427,41 @@ pub fn flood(reference: &[u8], size: [u32; 2], seed: [u32; 2], tolerance: f32) -
     grow(&mask, width, height)
 }
 
+/// [`flood`] for an area that lines close off, such as the inside of a
+/// drawn balloon: `None` when it reaches the edge of the picture, told as
+/// soon as it does. The area is not grown under its lines.
+#[must_use]
+pub fn flood_closed(
+    reference: &[u8],
+    size: [u32; 2],
+    seed: [u32; 2],
+    tolerance: f32,
+) -> Option<Vec<u8>> {
+    joined(reference, size, seed, tolerance, true)
+}
+
 /// The pixels joined to `seed` that are like it, one byte a pixel, not
 /// yet grown under the edge.
 fn flood_joined(reference: &[u8], size: [u32; 2], seed: [u32; 2], tolerance: f32) -> Vec<u8> {
+    joined(reference, size, seed, tolerance, false)
+        .unwrap_or_else(|| vec![0; size[0] as usize * size[1] as usize])
+}
+
+/// `None` when `closed` and the pixels reach the edge, or when there is
+/// nothing to look at.
+fn joined(
+    reference: &[u8],
+    size: [u32; 2],
+    seed: [u32; 2],
+    tolerance: f32,
+    closed: bool,
+) -> Option<Vec<u8>> {
     let [width, height] = size;
     let count = width as usize * height as usize;
-    let mut mask = vec![0_u8; count];
     if seed[0] >= width || seed[1] >= height || reference.len() < count * 4 {
-        return mask;
+        return None;
     }
+    let mut mask = vec![0_u8; count];
     let premultiplied = |index: usize| {
         let p = &reference[index * 4..index * 4 + 4];
         let alpha = u32::from(p[3]);
@@ -471,6 +497,9 @@ fn flood_joined(reference: &[u8], size: [u32; 2], seed: [u32; 2], tolerance: f32
         {
             right += 1;
         }
+        if closed && (left == 0 || right + 1 == width || y == 0 || y + 1 == height) {
+            return None;
+        }
         for fill in left..=right {
             mask[row + fill as usize] = 255;
             for ny in [y.wrapping_sub(1), y + 1] {
@@ -483,7 +512,7 @@ fn flood_joined(reference: &[u8], size: [u32; 2], seed: [u32; 2], tolerance: f32
             }
         }
     }
-    mask
+    Some(mask)
 }
 
 /// How far a Close gap level (0 none, then weak to strongest) reaches,

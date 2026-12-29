@@ -411,6 +411,114 @@ fn script_exchange_reviews_a_table_then_restores_original_after_reopening() {
     let _ = std::fs::remove_dir_all(&driver.root);
 }
 
+/// The words of the only text layer, its fitting breaks shown.
+fn only_words(driver: &PaintDriver) -> (String, f64) {
+    let arena = &driver.runtime.engine.world.arena;
+    let found: Vec<_> = sue_paint::doc::layers(arena, current(driver))
+        .into_iter()
+        .filter_map(|info| arena.get_by_id(info.id).ok())
+        .filter(|entity| entity.class() == "sue.paint.text")
+        .map(|entity| {
+            let words = entity.property("text.content").and_then(|v| v.as_str());
+            let size = entity.property("text.size").and_then(|v| v.as_f64());
+            (words.unwrap_or_default().to_owned(), size.unwrap_or(0.0))
+        })
+        .collect();
+    assert_eq!(found.len(), 1, "one text layer");
+    found.into_iter().next().unwrap()
+}
+
+#[test]
+fn text_typed_on_a_balloon_fits_it_and_fits_again_after_an_edit() {
+    let mut driver = PaintDriver::new("paint-fit-text");
+    let plain = egui::Modifiers::NONE;
+    let click = |driver: &mut PaintDriver, at: egui::Pos2| {
+        let press = |pressed| egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: plain,
+        };
+        driver.step(vec![egui::Event::PointerMoved(at), press(true)]);
+        driver.step(vec![press(false)]);
+        driver.settle(2);
+    };
+    // Words on no balloon: nothing changes and a line says why.
+    let middle = paint_middle(&driver.runtime);
+    driver.command("tool.text");
+    driver.settle(2);
+    click(&mut driver, middle);
+    driver.step(vec![egui::Event::Text("Alone".to_owned())]);
+    driver.step(vec![key(egui::Key::Escape, plain)]);
+    driver.settle(2);
+    let before = state(&driver);
+    driver.command("story.fit_text");
+    driver.settle(2);
+    let undone = state(&driver);
+    assert!(
+        before == undone,
+        "{}",
+        differences(&driver, &before, &undone)
+    );
+    let message = driver
+        .runtime
+        .shell
+        .message()
+        .map(|(text, _)| text.to_owned());
+    assert!(
+        message
+            .as_deref()
+            .is_some_and(|text| text.contains("on a balloon")),
+        "{message:?}"
+    );
+    undo(&mut driver);
+    // A balloon in the middle, then words typed in it. The command goes
+    // from the Text tool to the Balloon tool and back, as T does.
+    driver.command("tool.text");
+    driver.settle(2);
+    driver.drag(
+        middle - vec2(130.0, 80.0),
+        middle + vec2(130.0, 80.0),
+        egui::PointerButton::Primary,
+    );
+    driver.command("tool.text");
+    driver.settle(2);
+    click(&mut driver, middle + vec2(20.0, 10.0));
+    let words = "Nobody told me the harbor closes at night, so we wait until dawn.";
+    driver.step(vec![egui::Event::Text(words.to_owned())]);
+    driver.settle(2);
+    // Fit Text to Balloon while the words are typed.
+    driver.command("story.fit_text");
+    driver.settle(2);
+    let (fitted, size) = only_words(&driver);
+    assert!(fitted.lines().count() > 1, "{fitted:?}");
+    assert_eq!(fitted.replace('\n', " "), words);
+    // One step for the fit, one for the typing.
+    undo(&mut driver);
+    assert_eq!(only_words(&driver).0, words);
+    redo(&mut driver);
+    assert_eq!(only_words(&driver), (fitted.clone(), size));
+    // A second fit has nothing to do.
+    let depth = driver.runtime.engine.history.depth();
+    driver.command("story.fit_text");
+    driver.settle(2);
+    assert_eq!(driver.runtime.engine.history.depth(), depth);
+    // More words, then fitted again: smaller, and still one text.
+    click(&mut driver, middle);
+    for _ in 0..fitted.lines().count() {
+        driver.step(vec![key(egui::Key::ArrowDown, plain)]);
+    }
+    driver.step(vec![key(egui::Key::End, plain)]);
+    let more = " And bring the lantern, it will be dark on the stairs down there.";
+    driver.step(vec![egui::Event::Text(more.to_owned())]);
+    driver.settle(2);
+    driver.command("story.fit_text");
+    driver.settle(2);
+    let (again, smaller) = only_words(&driver);
+    assert_eq!(again.replace('\n', " "), format!("{words}{more}"));
+    assert!(smaller < size, "{smaller} {size}");
+}
+
 fn undo(driver: &mut PaintDriver) {
     driver.step(vec![key(egui::Key::Z, egui::Modifiers::COMMAND)]);
     driver.settle(2);
@@ -460,7 +568,7 @@ fn story_commands() -> Vec<&'static sue_wm::Command<sue_paint::SuePaint>> {
 fn every_story_command_runs_through_the_registry() {
     let mut driver = PaintDriver::new("paint-cmd-story-all");
     let commands = story_commands();
-    assert_eq!(commands.len(), 24, "the Story group");
+    assert_eq!(commands.len(), 25, "the Story group");
     // Once on a lone picture, once on the middle page of a story of
     // three: nothing says it is missing, and whatever opened closes.
     for round in 0..2 {

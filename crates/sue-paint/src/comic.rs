@@ -516,13 +516,24 @@ impl SuePaint {
         pixels: Vec<u8>,
         properties: Vec<(&str, Value)>,
     ) -> Option<EntityId> {
-        let (picture, [width, height], _) = self.page(&cx.world.arena)?;
+        let (_, [width, height], _) = self.page(&cx.world.arena)?;
         let raster = RasterTile2D::from_bytes(width, height, PixelFormat::Rgba8, pixels).ok()?;
         let mut layer = Entity::new(name, raster).with_class(class);
         for (key, value) in properties {
             layer = layer.with_property(key, value);
         }
+        self.land_layer(cx, layer)
+    }
+
+    /// Adds `layer` to the picture, picked, as one step.
+    pub(crate) fn land_layer(
+        &mut self,
+        cx: &mut AppletContext<'_>,
+        layer: Entity,
+    ) -> Option<EntityId> {
+        let (picture, ..) = self.page(&cx.world.arena)?;
         let id = layer.id();
+        let name = layer.name().to_owned();
         // Where every new layer goes: in the picked folder, or right
         // above the picked layer in its folder.
         let edit = Edit::new(tr!("new", name = name)).then(doc::landed(

@@ -676,6 +676,7 @@ pub fn menus() -> Vec<Menu> {
                 SEP,
                 item("story.editor"),
                 item("story.lettering"),
+                item("story.fit_text"),
                 item("story.import_text"),
                 sub(
                     &tr!("page-management"),

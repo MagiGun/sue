@@ -10,19 +10,16 @@ use crate::tools::SubTool;
 
 /// Clip Studio Paint's Text tool property: the font, its size,
 /// the direction and the justification, also for the words
-/// being typed.
+/// being typed. Returns the command a button asks for.
 pub(super) fn text_properties(
     ui: &mut Ui,
     rows: &mut Rows<'_>,
     sub: &mut SubTool,
-    mut typing: Option<&mut Typing>,
+    typing: Option<&mut Typing>,
     theme: &Theme,
-) {
+) -> Option<&'static str> {
     rows.row(ui, "font", Category::Text, |ui, theme, enabled| {
-        let keys = typing
-            .as_deref_mut()
-            .map(|typing| &mut typing.reading_focus);
-        ui.add_enabled_ui(enabled, |ui| font_row(ui, sub, keys, theme));
+        ui.add_enabled_ui(enabled, |ui| font_row(ui, sub, theme));
     });
     rows.slider(
         ui,
@@ -96,6 +93,29 @@ pub(super) fn text_properties(
             ruby_rows(ui, typing, theme)
         });
     }
+    // Fit Text to Balloon and its two settings.
+    let fit = rows.button(ui, "fit-text", Category::Text, &tr!("fit-text-to-balloon"));
+    rows.slider(
+        ui,
+        "fit-margin",
+        Category::Text,
+        &tr!("fit-text-margin"),
+        &mut sub.text_fit[0],
+        0.0..=2.0,
+        &tr!("em"),
+        false,
+    );
+    rows.slider(
+        ui,
+        "fit-smallest",
+        Category::Text,
+        &tr!("fit-text-smallest"),
+        &mut sub.text_fit[1],
+        6.0..=200.0,
+        &tr!("px"),
+        true,
+    );
+    fit.then_some("story.fit_text")
 }
 
 /// The Style row: four switches, lit while on.
@@ -126,9 +146,8 @@ fn style_row(ui: &mut Ui, bits: &mut u8, theme: &Theme, enabled: bool) {
 }
 
 /// The font: Sue's own, or any installed family from Sue's font list,
-/// in a popover under the box. While it is open its search has the keys
-/// instead of the words being typed (`elsewhere`).
-fn font_row(ui: &mut Ui, sub: &mut SubTool, elsewhere: Option<&mut bool>, theme: &Theme) {
+/// in a popover under the box.
+fn font_row(ui: &mut Ui, sub: &mut SubTool, theme: &Theme) {
     // Row labels carry no colon.
     let label = crate::dialogs::bare(tr!("font"));
     let row = super::grid_row(ui, theme, &label);
@@ -138,8 +157,8 @@ fn font_row(ui: &mut Ui, sub: &mut SubTool, elsewhere: Option<&mut bool>, theme:
         sub.font.clone()
     };
     let open_id = egui::Id::unique("sue-paint-text-tool-font-open");
-    let was = ui.data(|data| data.get_temp::<bool>(open_id).unwrap_or(false));
-    let (mut open, mut picked) = (was, false);
+    let mut open = ui.data(|data| data.get_temp::<bool>(open_id).unwrap_or(false));
+    let mut picked = false;
     let field = row.field();
     let response = ui
         .scope_builder(egui::UiBuilder::new().max_rect(field), |ui| {
@@ -173,13 +192,7 @@ fn font_row(ui: &mut Ui, sub: &mut SubTool, elsewhere: Option<&mut bool>, theme:
             }
         },
     );
-    open &= !picked;
-    if let Some(elsewhere) = elsewhere
-        && was != open
-    {
-        *elsewhere = open;
-    }
-    ui.data_mut(|data| data.insert_temp(open_id, open));
+    ui.data_mut(|data| data.insert_temp(open_id, open && !picked));
 }
 
 /// The reading of the words picked, and the buttons that set and remove
@@ -190,14 +203,11 @@ fn ruby_rows(ui: &mut Ui, typing: &mut Typing, theme: &Theme) {
         .label(&label)
         .hint(&tr!("ruby-hint"))
         .show(ui, theme);
-    if field.gained_focus() || field.clicked() {
-        typing.reading_focus = true;
-    }
-    if field.lost_focus() {
-        if ui.input(|input| input.key_pressed(egui::Key::Enter)) && !typing.selected.is_empty() {
-            typing.add_ruby();
-        }
-        typing.reading_focus = false;
+    if field.lost_focus()
+        && ui.input(|input| input.key_pressed(egui::Key::Enter))
+        && !typing.selected.is_empty()
+    {
+        typing.add_ruby();
     }
     ui.horizontal(|ui| {
         let chosen = !typing.selected.is_empty();

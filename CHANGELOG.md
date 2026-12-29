@@ -29,6 +29,8 @@ follow [Semantic Versioning](https://semver.org/).
 
 - Keep the filled areas of an SVG drawing when importing it as vector
   lines. They go on a layer of their own under the lines.
+- Fit Text to Balloon wraps, centers and sizes text for the balloon or the
+  closed inked area it sits on.
 
 - Share a World Space light across models, cast shadows onto drawings
   and key the light as the camera moves. Skip empty regions in large

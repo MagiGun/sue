@@ -376,6 +376,12 @@ impl Shape {
         }
     }
 
+    /// Whether `p` is inside the shape.
+    #[must_use]
+    pub fn contains(&self, p: [f32; 2]) -> bool {
+        self.distance(p) < 0.0
+    }
+
     /// The box a balloon's words go in, `[x0, y0, x1, y1]`; `None` for a
     /// tail.
     #[must_use]

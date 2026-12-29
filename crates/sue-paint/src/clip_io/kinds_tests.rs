@@ -1305,6 +1305,33 @@ fn a_layer_changed_in_sue_goes_back_in_clip_studios_storage_again() {
     assert_eq!(lines.len(), 2);
 }
 
+#[test]
+fn words_centered_on_a_point_go_out_where_they_are() {
+    for vertical in [false, true] {
+        let mut arena = Arena::new();
+        let picture = a_native_picture(&mut arena, 160, 120);
+        let mut lettering = Lettering::new([80.0, 60.0], [0, 0, 0]);
+        lettering.content = "No\nother way".to_owned();
+        lettering.size = 14.0;
+        lettering.center = true;
+        lettering.vertical = vertical;
+        lettering.justify = sue_type::raster::Justify::Middle;
+        let layer = crate::lettering::text_layer(&lettering, 160, 120).unwrap();
+        let spawn = doc::landed(&arena, picture, None, layer);
+        apply(&mut arena, spawn);
+        let (back, again, _) = opened(&encode(&arena, picture).unwrap());
+        let found = Lettering::of(back.get_by_id(named(&back, again, "No")).unwrap()).unwrap();
+        let bounds = |words: &Lettering| {
+            sue_type::raster::measure_runs(&words.spec(), &words.runs())
+                .bounds
+                .unwrap()
+        };
+        for (was, is) in bounds(&lettering).into_iter().zip(bounds(&found)) {
+            assert!((was - is).abs() < 0.5, "{was} {is}, vertical {vertical}");
+        }
+    }
+}
+
 /// Writes the files of the hands-on check of Clip Studio's own storage
 /// into the folder `SUE_CLIP_INBOX` names, with `index.txt` saying what
 /// each should show in Clip Studio, and, with `SUE_CLIP_INBOX_LOOK`, how

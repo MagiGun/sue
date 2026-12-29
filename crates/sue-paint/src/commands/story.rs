@@ -364,6 +364,16 @@ fn open_editor(paint: &mut SuePaint, cx: &mut AppletContext<'_>, styles: bool) {
     paint.dialog = Some(Dialog::StoryEditor(Box::new(editor)));
 }
 
+/// Fit Text to Balloon: the words being typed or the picked text layers.
+fn fit_text(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
+    paint.fit_text(cx);
+}
+
+/// It works on words being typed and on unlocked text layers.
+fn fit_state(paint: &SuePaint, facts: &Facts<'_>, _: Call<'_>) -> ItemState {
+    when(paint.can_fit_text(facts))
+}
+
 /// Batch Import Text: asks for the text file.
 fn import_text(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
     if paint.picture().is_none() {
@@ -514,6 +524,13 @@ pub(super) const COMMANDS: &[Command<SuePaint>] = &[
     ),
     unrecorded("story.editor", "story-editor", "edit", editor),
     unrecorded("story.lettering", "lettering-styles", "edit", lettering),
+    c(
+        "story.fit_text",
+        "fit-text-to-balloon",
+        "tool-balloon",
+        fit_text,
+    )
+    .state(fit_state),
     unrecorded(
         "story.import_text",
         "batch-import-text-ellipsis",
@@ -722,6 +739,7 @@ mod tests {
                 "story.separate",
                 "story.page_settings",
                 "story.export_pages",
+                "story.fit_text",
             ] {
                 assert!(!enabled(paint, cx, command), "{command}");
             }

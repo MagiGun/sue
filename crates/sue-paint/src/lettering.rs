@@ -12,11 +12,14 @@ use sue_wm::AppletContext;
 use crate::manga;
 use crate::studio::SuePaint;
 use crate::tools::{STYLE_BOLD, STYLE_ITALIC, STYLE_STRIKE, STYLE_UNDERLINE};
-use sue_type::raster::Justify;
+use sue_type::raster::{Justify, TextSpec, caret_slots_runs};
 
+mod fit;
 pub mod native;
 mod spans;
 mod words;
+
+pub(crate) use fit::Fitted;
 
 /// The class of a text layer.
 pub use crate::doc::TEXT;
@@ -48,6 +51,8 @@ const ITALIC: &str = "text.italic";
 const UNDERLINE: &str = "text.underline";
 /// The style: a line through the words (`Bool`).
 const STRIKE: &str = "text.strike";
+/// What Fit Text to Balloon last did ([`Fitted`]; missing: never).
+const FIT: &str = "text.fit";
 
 type Edit = sue_core::txn::Batch<sue_core::Arena>;
 
@@ -100,6 +105,8 @@ pub(crate) struct Lettering {
     pub style: sue_type::raster::TextStyle,
     /// Inline overrides, in byte offsets of `content`.
     pub marks: TextMarks,
+    /// What Fit Text to Balloon last did to them.
+    pub fit: Option<Fitted>,
 }
 
 impl Lettering {
@@ -120,6 +127,37 @@ impl Lettering {
             ruby: Vec::new(),
             style: sue_type::raster::TextStyle::default(),
             marks: TextMarks::new(),
+            fit: None,
+        }
+    }
+
+    /// The words moved by `by`, then all of it drawn `scale` times as
+    /// large.
+    fn moved(&self, by: [f32; 2], scale: f32) -> Self {
+        let place = |[x, y]: [f32; 2]| [(x + by[0]) * scale, (y + by[1]) * scale];
+        let mut out = self.clone();
+        out.at = place(out.at);
+        out.size *= scale;
+        for point in &mut out.path {
+            *point = place(*point);
+        }
+        out
+    }
+
+    /// Where the words begin: the place `at` names when they do not center
+    /// on it.
+    pub(crate) fn corner(&self) -> [f32; 2] {
+        let runs = self.runs();
+        let first = |center| {
+            let spec = TextSpec {
+                center,
+                ..self.spec()
+            };
+            caret_slots_runs(&spec, &runs).first().map(|slot| slot.top)
+        };
+        match (self.center, first(true), first(false)) {
+            (true, Some(a), Some(b)) => [self.at[0] + a[0] - b[0], self.at[1] + a[1] - b[1]],
+            _ => self.at,
         }
     }
 
@@ -181,6 +219,16 @@ impl Lettering {
                 false
             }
         });
+        if let Some(fit) = self.fit.as_mut() {
+            fit.wraps.retain_mut(|(at, _)| {
+                if *at >= old_end {
+                    *at = shift(*at);
+                    true
+                } else {
+                    *at < head
+                }
+            });
+        }
     }
 
     /// Apply all literal matches, preserving the readings on the words
@@ -197,7 +245,7 @@ impl Lettering {
                 .collect::<Vec<_>>();
             self.move_marks(&starts, find.len(), replacement.len());
         }
-        if !self.ruby.is_empty() {
+        if !self.ruby.is_empty() || self.fit.is_some() {
             let old = find.chars().count();
             let new = replacement.chars().count();
             let (mut byte, mut index) = (0, 0);
@@ -295,6 +343,7 @@ impl Lettering {
                 underline: flag(UNDERLINE),
                 strike: flag(STRIKE),
             },
+            fit: Fitted::decode(&text(FIT)),
         })
     }
 
@@ -312,7 +361,7 @@ impl Lettering {
         let area = covered.map_or_else(String::new, |[x0, y0, x1, y1]| {
             format!("{x0},{y0},{x1},{y1}")
         });
-        vec![
+        let mut out = vec![
             (CONTENT, Value::from(self.content.clone())),
             (FONT, Value::from(self.font.clone())),
             (SIZE, Value::from(f64::from(self.size))),
@@ -347,7 +396,11 @@ impl Lettering {
             (ITALIC, Value::from(self.style.italic)),
             (UNDERLINE, Value::from(self.style.underline)),
             (STRIKE, Value::from(self.style.strike)),
-        ]
+        ];
+        if let Some(fit) = &self.fit {
+            out.push((FIT, Value::from(fit.encode())));
+        }
+        out
     }
 }
 
@@ -420,6 +473,9 @@ pub(crate) fn retext(
         if entity.property(key) != Some(&value) {
             edit = edit.then(SetProperty::new(layer, key, value));
         }
+    }
+    if lettering.fit.is_none() && entity.property(FIT).is_some() {
+        edit = edit.then(SetProperty::remove(layer, FIT));
     }
     if let Some(before) = crate::doc::raster(arena, layer)
         && before.format() == PixelFormat::Rgba8
@@ -581,17 +637,9 @@ impl SuePaint {
                 }
             }
             None => {
-                let (pixels, covered) = lettering.draw(width, height);
-                let properties = lettering.properties(covered);
-                let name: String = lettering
-                    .content
-                    .lines()
-                    .next()
-                    .unwrap_or(&tr!("text"))
-                    .chars()
-                    .take(24)
-                    .collect();
-                self.spawn_drawn_layer(cx, &name, TEXT, pixels, properties);
+                if let Some(made) = text_layer(lettering, width, height) {
+                    self.land_layer(cx, made);
+                }
             }
         }
     }
@@ -627,10 +675,8 @@ pub(crate) struct Typing {
     pub selected: std::ops::Range<usize>,
     /// The ones whose look the Text tool's settings show.
     shown: std::ops::Range<usize>,
-    /// The reading typed in Tool Property, and whether its field has the
-    /// keys (the words give them up while it does).
+    /// The reading typed in Tool Property.
     pub reading: String,
-    pub reading_focus: bool,
 }
 
 impl Typing {
@@ -638,7 +684,6 @@ impl Typing {
     pub(crate) fn add_ruby(&mut self) {
         let reading = std::mem::take(&mut self.reading);
         self.lettering.set_ruby(self.selected.clone(), &reading);
-        self.reading_focus = false;
     }
 
     /// Takes away the readings over the selected characters.
@@ -828,7 +873,6 @@ impl SuePaint {
             selected: 0..0,
             shown: 0..0,
             reading: String::new(),
-            reading_focus: false,
         };
         let caret = match place {
             Some(p) => typing.index_at(p),
@@ -922,8 +966,7 @@ impl SuePaint {
         // A field of Tool Property being typed in (a size, a reading, the
         // search of the font list) has the keys until it is done.
         let id = typing_id();
-        let elsewhere = typing.reading_focus
-            || (ui.ctx().text_edit_focused() && !ui.memory(|memory| memory.has_focus(id)));
+        let elsewhere = ui.ctx().text_edit_focused() && !ui.memory(|memory| memory.has_focus(id));
         let done = self.toolbox.tool() != crate::tools::Tool::Text
             || self.picture() != Some(typing.picture)
             || self.dialog.is_some()
@@ -1031,8 +1074,9 @@ impl SuePaint {
                         .desired_width(1.0),
                 );
                 // The keys stay with the words until the typing ends (or
-                // while a field of Tool Property is typed in).
-                if !elsewhere {
+                // while a field of Tool Property is typed in). Asked for
+                // again, the focus would let go of the arrow keys.
+                if !elsewhere && !response.has_focus() {
                     response.request_focus();
                 }
                 response.changed()
@@ -1050,19 +1094,19 @@ impl SuePaint {
             && let Some([x0, y0, x1, y1]) = typing.area()
         {
             let (x0, y0) = (x0.floor(), y0.floor());
-            let (w, h) = (
-                (x1 - x0).ceil().max(1.0) as u32,
-                (y1 - y0).ceil().max(1.0) as u32,
-            );
-            let mut shifted = typing.lettering.clone();
-            shifted.at = [shifted.at[0] - x0, shifted.at[1] - y0];
-            let (pixels, _) = shifted.draw(w, h);
+            // A long line can be wider than a texture may be: it is drawn
+            // smaller then, and shown at its size.
+            let most = ctx.input(|input| input.max_texture_side) as f32;
+            let scale = (most / (x1 - x0).max(y1 - y0).ceil()).min(1.0);
+            let [w, h] = [x1 - x0, y1 - y0]
+                .map(|side| ((side * scale).ceil().max(1.0) as u32).min(most as u32));
+            let (pixels, _) = typing.lettering.moved([-x0, -y0], scale).draw(w, h);
             let image = egui::ColorImage::from_rgba_unmultiplied([w as usize, h as usize], &pixels);
             let texture = ctx.load_texture("sue-paint-typing", image, egui::TextureOptions::LINEAR);
             typing.drawn = Some((
                 texture,
                 typing.lettering.clone(),
-                [x0, y0, x0 + w as f32, y0 + h as f32],
+                [x0, y0, x0 + w as f32 / scale, y0 + h as f32 / scale],
             ));
         }
         let painter = ui.painter().with_clip_rect(viewport);
@@ -1176,6 +1220,11 @@ mod tests {
                 underline: true,
                 ..sue_type::raster::TextStyle::default()
             },
+            fit: Some(Fitted {
+                asked: 48.0,
+                set: 30.0,
+                wraps: vec![(5, " \u{3000}".to_owned())],
+            }),
         };
         let (pixels, covered) = lettering.draw(200, 200);
         assert!(covered.is_some());

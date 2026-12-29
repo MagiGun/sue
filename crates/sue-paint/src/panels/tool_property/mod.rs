@@ -938,7 +938,9 @@ impl SuePaint {
             Tool::Blend => paint::blend_properties(ui, rows, sub),
             Tool::Frame => comic::frame_properties(ui, rows, sub),
             Tool::Balloon => comic::balloon_properties(ui, rows, sub),
-            Tool::Text => text::text_properties(ui, rows, sub, self.typing.as_mut(), theme),
+            Tool::Text => {
+                command = text::text_properties(ui, rows, sub, self.typing.as_mut(), theme);
+            }
             // The Operation tool's four sub tools.
             Tool::Operation => operation::operation_properties(ui, rows, sub),
             _ => rows.hint(ui, &tr!("tool-arrives-later-sue-paint")),
