@@ -123,6 +123,12 @@ follows was learnt from files made on this machine: Clip Studio Paint's
 own tool database and sub tools it exported. Nothing of Clip Studio's is
 kept in Sue: tests build their `.sut` files in code.
 
+The Clip Studio Paint manual describes the [order of tip images](https://help.clip-studio.com/en-us/manual_en/810_subtools/S.htm),
+[texture settings](https://help.clip-studio.com/en-us/manual_en/810_subtools/T.htm)
+and [secondary brush controls](https://help.clip-studio.com/en-us/manual_en/810_subtools/Number.htm).
+These are references for the controls an artist sees. Sue's mappings of
+database values come from the file observations below.
+
 | Table | What it holds |
 | --- | --- |
 | `Manager` | one row: the file's version, the root node |
@@ -163,6 +169,7 @@ A preset read from a `.sut` keeps these fields for export.
 | `sut.node` | its `Node` row |
 | `sut.manager` | the file's `Manager` row |
 | `sut.materials` | the material archives its pictures came from, with their paths |
+| `sut.material_rows` | other MaterialFile fields for those paths, including catalog paths, material IDs and unrecognized values |
 
 Writing a `.sut` starts from those rows and rewrites the settings changed
 in Sue. The `SueBrush` table embeds the preset. If another editor changes
@@ -176,17 +183,27 @@ the longest catalog prefix before checking the image. The member after
 `:data:` selects the file inside that archive. For example, two tips can
 use `material_3.png` and `material_17.layer` from one catalog. They keep
 their order and repetitions. Sue retains the shared archive once per
-sub tool. Material referenced only by the reset variant stays available
-for export without appearing among the active tips. Clearing a stamp's
-image array and turning off its picture tip in another editor switches
-the active brush back to a round tip. Changing only the second tip's
-size in Sue preserves the original image references, including any that
-Sue cannot decode.
+sub tool. Disabled arrays and the reset variant keep their source archives
+without adding tips or thumbnail warnings to the active brush.
+
+Changing the order setting, a flip, texture density or second tip size
+keeps the original image records, even if two layers share a preview or
+some members cannot be read. Replacing the image selection writes the
+new pictures. An external edit that clears the active picture tip, paper
+or second tip image takes precedence over the embedded picture reference.
+Sue checks each array against its 256-picture limit on import and export.
+A truncated active array reports a missing picture.
+
+Paint stores downloaded primary tips under names derived from the brush
+name and a digest of the ordered image sizes and pixels. Two imported
+brushes with the same name can therefore keep different tips. When one
+image is both a rectangular paper and a second tip, the paper tiles
+edge to edge and the tip is centered in a square.
 
 Sue borrows archive and PNG data during lookup and validates each
 distinct PNG once per file. Each imported brush needs its own retained
 material for independent export. The combined cost of all retained
-original paths, archives and encoded PNG copies is limited to 128 MiB
+original paths, material row metadata, archives and encoded PNG copies is limited to 128 MiB
 per file, including copies used by several sub tools. Sue rejects an
 import above that limit before installing any sub tools. Decoded tip
 pixels have their own 128 MiB limit.
@@ -212,6 +229,9 @@ What a `.sut` cannot say the same way:
 - Some numbers have no meaning Sue knows yet (other blend, paper and
   second tip modes, the speed effector's word 10, the start and end
   targets). They are kept, not mapped.
+- Sue combines the coverage of a second tip with the primary stroke.
+  Secondary tip color, independent secondary texture and proprietary
+  layer compositing are outside the current importer.
 - Sue's own papers are made by rule and have no file, so a brush on one
   of them goes out without a paper.
 - The Decoration tool's own shapes (stars, chain, lace and the rest) are

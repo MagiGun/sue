@@ -242,6 +242,8 @@ Use these `sue_layer` actions to keep the project editable.
    Use its returned `member` UUID as the target. The `list` action reports
    each member's placement and the cel visible at the requested frame.
 3. Find a brush with `sue_ink` and `{"action":"list","query":"pencil"}`.
+   Each result lists the supported [brush media](#brush-media-in-sue_ink)
+   settings and their defaults.
    Replace `LAYER` below with the actual raster UUID. This paints in source
    pixels. Pressure is optional and ranges from zero to one.
 
@@ -1634,6 +1636,45 @@ whole request before editing. This is a temporary override.
 
 Use the returned seed and identical points, colors, stroke order and
 settings for repeatable contacts. A smaller tip softens the fine gaps.
+
+### Brush media in sue_ink
+
+Use `{"action":"list","query":"wet wash"}` to see a preset's `medium`
+defaults. Only the listed fields work for that preset. An empty object in
+the result means there are no medium overrides. Leave `medium` out to
+keep the defaults. Settings are temporary and each stroke inherits
+individual fields from the batch.
+
+`paper` sets the strength of the preset's paper from 0 through 1. Zero
+removes the paper while keeping the brush tip. Choose either `paper` or a
+`controls.texture_strength` driver. These pencil lines share pressure and
+speed, with the second drawn without paper.
+
+```json
+{"layer":"LAYER","preset":"sue.pencil.pencil","seed":418,"speed":500,"size":14,"medium":{"paper":0.85},"strokes":[
+  {"points":[[15,25,0.4],[120,46,0.72],[220,30,1]]},
+  {"medium":{"paper":0},"points":[[15,75,0.4],[120,96,0.72],[220,80,1]]}
+]}
+```
+
+`edge` keeps or disables the preset's watercolor rim. A stroke with
+`edge:false` drops inherited pooling. Explicit `pooling` requires an enabled
+rim and ranges from 0 (standard rim) to 1. Round and Flat watercolor
+glaze the layer. Wet wash can also pick up earlier color on the same
+layer, including strokes in this batch. Use `mixing` to choose `rgb` or
+`pigment`, an approximation using a red, yellow and blue color wheel.
+
+```json
+{"layer":"LAYER","seed":871,"strokes":[
+  {"preset":"sue.pen.g_pen","color":"#ffdd00","size":65,"points":[[110,10],[110,118]]},
+  {"preset":"sue.brush.wet_wash","color":"#1746df","size":44,"medium":{"paper":0.28,"edge":true,"pooling":0.82,"mixing":"pigment"},"points":[[24,64],[224,64]]}
+]}
+```
+
+For a controlled comparison, repeat the batch on a fresh identical layer
+with the same seed and stroke order, changing only one setting. If an
+inherited setting is incompatible with a stroke, the entire batch fails.
+For mixed presets, put each setting on the strokes that support it.
 
 ### Checking a protected outline
 

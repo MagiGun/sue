@@ -13,6 +13,7 @@ use sue_model::{BrushPreset, class, picture};
 use sue_paint::{brush::engine, color, doc, three, tools::Tool, vector};
 use sue_wm::{AppletContext, ArenaEdit};
 
+mod medium;
 mod pen;
 
 const STROKES: usize = 64;
@@ -29,6 +30,7 @@ pub(super) fn schema() -> Value {
         "color": {"type":"string", "pattern":"^#[0-9a-fA-F]{6}$", "description":"sRGB #RRGGBB, default black."},
         "speed": {"type":"number", "minimum":100, "maximum":12000, "default":1500, "description":"Approximate travel in source pixels per second before tablet sampling."},
         "controls": pen::controls(),
+        "medium": medium::schema(),
         "points": {
             "type":"array", "minItems":1, "maxItems":POINTS,
             "description":"One stroke. Use [x,y], [x,y,pressure], [x,y,pressure,tiltX,tiltY] or [x,y,pressure,tiltX,tiltY,twist]. Source pixels start at top left, right and down. Pressure is 0 to 1 (default 1). Tilt is -1 to 1 per axis. Twist is 0 to 360 degrees. Omitted tilt and twist carry forward from upright, 0 degrees. One point makes a dot.",
@@ -44,7 +46,7 @@ pub(super) fn schema() -> Value {
     properties["seed"] = json!({"type":"integer", "minimum":0, "maximum":u32::MAX, "description":"Optional batch seed for reproducible texture and dynamics. Use the returned seed on another layer to repeat the same stroke or batch."});
     properties["strokes"] = json!({
         "type":"array", "minItems":1, "maxItems":STROKES,
-        "description":"Instead of points, paint several strokes in order. Each can override preset, size, color, speed or individual brush controls.",
+        "description":"Instead of points, paint several strokes in order. Each can override preset, size, color, speed, bristles or individual controls and medium fields.",
         "items":{"type":"object", "properties":style, "additionalProperties":false, "required":["points"]}
     });
     json!({
@@ -79,6 +81,7 @@ fn list(args: &Value) -> Result<Value, String> {
         query.split_whitespace().all(|word| text.contains(word))
     }).map(|p| json!({
         "bristles":supports_bristles(&p).then(|| p.value(sue_brush::paint::key::BRISTLES).unwrap_or(0.)),
+        "medium":medium::defaults(&p),
         "id":p.id, "name":p.name, "group":p.group, "size":p.value(param::SIZE), "erase":p.erase,
         "dynamics": p.dynamics.iter().filter(|b| b.on).map(|b| json!({"parameter":b.param,"input":b.input})).collect::<Vec<_>>()
     })).collect();
@@ -118,6 +121,7 @@ fn supports_bristles(preset: &BrushPreset) -> bool {
 
 struct Style {
     bristles: Option<f32>,
+    medium: medium::Overrides,
     preset: BrushPreset,
     size: Option<f32>,
     rgb: [f32; 3],
@@ -169,8 +173,10 @@ impl Style {
             None => parent.map_or([0.; 3], |p| p.rgb),
         };
         let pen = pen::Pen::read(args, parent.map(|s| &s.pen))?;
+        let medium = medium::Overrides::read(args, parent.map(|s| s.medium))?;
         Ok(Self {
             preset,
+            medium,
             bristles,
             size,
             rgb,
@@ -200,6 +206,7 @@ impl Style {
             brush.preset.set(sue_brush::paint::key::BRISTLES, amount);
         }
         self.pen.apply(&mut brush.preset);
+        self.medium.apply(&mut brush.preset)?;
         Ok(brush)
     }
 }
@@ -322,6 +329,7 @@ fn strokes(args: &Value, size: [u32; 2]) -> Result<Vec<Stroke>, String> {
                         s,
                         &[
                             "points", "color", "size", "preset", "controls", "speed", "bristles",
+                            "medium",
                         ],
                     )?;
                     Stroke::read(
@@ -449,7 +457,7 @@ pub(super) fn run(
         args,
         &[
             "action", "layer", "points", "strokes", "color", "size", "preset", "seed", "controls",
-            "bristles", "speed",
+            "bristles", "speed", "medium",
         ],
     )?;
     let layer = args["layer"]
@@ -474,6 +482,8 @@ pub(super) fn run(
 mod tests {
     use super::*;
     use sue_core::{ReversibleTransaction, UndoStack};
+
+    mod media;
 
     fn canvas() -> (Arena, EntityId, EntityId) {
         let mut arena = Arena::new();

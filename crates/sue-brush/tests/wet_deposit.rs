@@ -60,6 +60,7 @@ fn the_same_paint_varies_on_the_next_press_and_replays_from_bytes() {
     for (id, diameter) in [
         ("round_watercolor", 24.),
         ("flat_watercolor", 52.),
+        ("wet_wash", 40.),
         ("oil_paint", 24.),
         ("thick_oil_paint", 52.),
     ] {

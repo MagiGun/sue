@@ -2,6 +2,8 @@
 //! alone must not be able to stand in for the actual mark.
 use super::*;
 
+mod natural;
+
 const CONTACTS: [(Tool, &str); 20] = [
     (Tool::Pen, "Grainy G-pen"),
     (Tool::Pen, "Textured pen"),

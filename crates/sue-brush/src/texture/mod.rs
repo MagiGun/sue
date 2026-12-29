@@ -113,6 +113,9 @@ pub struct TextureSettings {
     /// Deposit varying pigment over a stationary sheet. Older saved strokes
     /// moved the sheet itself and must still replay that way.
     pub wet_deposit: bool,
+    /// Keep the underlying drawing paper registered when changing lead
+    /// widths. Only the loose particles follow the size of the tool.
+    pub stationary_tooth: bool,
 }
 
 impl Default for TextureSettings {
@@ -130,6 +133,7 @@ impl Default for TextureSettings {
             follow_size: false,
             vary_stroke: false,
             wet_deposit: false,
+            stationary_tooth: false,
         }
     }
 }
@@ -370,9 +374,12 @@ impl<'a> Texture<'a> {
             // both on the real paper mean, with weights whose squares
             // sum to one, so mixing doesn't wash out or fill the grain.
             // Limit magnification of single, unfiltered noise texels.
-            let tooth = self
-                .paper
-                .sample(-v * fine, u * fine, self.inverse_scale * fine);
+            let tooth = if self.settings.stationary_tooth && deposit.is_some() {
+                tooth::sheet(self.paper, across, down)
+            } else {
+                self.paper
+                    .sample(-v * fine, u * fine, self.inverse_scale * fine)
+            };
             if let Some(deposit) = deposit {
                 deposit.sample(self, u, v, tooth, mean)
             } else {

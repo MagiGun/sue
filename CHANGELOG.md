@@ -527,6 +527,12 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- Keep Pencil grain aligned as the tip changes size. Wet wash picks
+  up pigment, follows the paper and leaves a soft pooled edge. Local
+  agents can adjust these settings for individual strokes.
+- Keep image tips from identically named imports separate. Preserve
+  unreadable material references during SUT setting edits.
+
 - Prepared animation previews share held drawings and compress changing frames. Pause and resume an unchanged shot without waiting for it to render again.
 - Sue checks for a changed palette layout before formatting it for saving.
 

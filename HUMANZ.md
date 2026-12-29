@@ -5823,3 +5823,22 @@ without promoting a single spike. Replaying a preset without the
 field must retain the original pressure response. Keep the existing
 stroke checksums. Compare a fast burst with a paced sequence that
 uses the same positions and device timestamps after release.
+
+### Matching grain and mixing across input paths
+
+Factory Pencil stores a stationary paper sampling flag. Old strokes
+keep their original spatial frequency. A new stroke varies the lead
+deposit separately from the underlying paper. Wet wash carries RGB or
+an approximate pigment mixture on the active layer. Cold press paper
+modulates the mark before the separate final edge pass.
+
+The local ink tool lists supported medium controls for each preset.
+Individual strokes inherit their parent batch values. Inspect the whole
+batch before applying it. A disabled edge cannot have explicit pooling
+in that same stroke. The medium paper setting gives an exact strength
+and cannot be combined with a driven texture strength.
+
+Preserve the public SUT image references, including unknown entries,
+while editing unrelated settings. A changed tip or texture must replace
+its own selection. Retained catalog identity is charged to the material
+budget. See [Brush files](docs/brush-files.md) for the opaque cases.

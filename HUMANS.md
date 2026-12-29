@@ -3057,3 +3057,27 @@ unchanged layers, with identical static masks. Moved layers, linked
 fills, nested folders, mixed layer types and effects can block this
 operation. Save the new cels to keep them. The editor's point pairs
 and masks are temporary.
+
+### Pencil pressure and Wet wash
+
+Use the factory Pencil to switch between fine construction lines
+and broad side shading. The pencil still deposits a different pattern
+on each stroke. Grain stays aligned with the paper as you switch sizes.
+Turn down the paper texture to reduce the tooth.
+
+Use Wet wash on a layer that already has color. Drag from the paint
+into an empty area for a streak that picks up its color. Change the
+paper strength and the watercolor edge separately. The edge becomes
+wider with the brush. The pooling and pigment approximation are stroke
+effects. The paint does not keep spreading after you lift your pen.
+
+Saved brushes retain their own settings. Use the current factory
+defaults to try both changes.
+
+### Keep separate imported tips
+
+You can import two brushes with the same display name. Sue stores their
+tip images separately. Try both on a new layer, save the palette and
+reopen it. If a SUT brush reports that an image could not be read, keep
+a copy of the original download. A proprietary layer may have only a
+thumbnail available for painting.

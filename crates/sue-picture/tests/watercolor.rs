@@ -392,6 +392,7 @@ fn variable_wet_paper_and_edge_round_trip_in_vectors_and_sue_sut() {
     for id in [
         "sue.brush.round_watercolor",
         "sue.brush.flat_watercolor",
+        "sue.brush.wet_wash",
         "sue.brush.oil_paint",
         "sue.brush.thick_oil_paint",
     ] {
@@ -405,6 +406,10 @@ fn variable_wet_paper_and_edge_round_trip_in_vectors_and_sue_sut() {
             .preset
             .unwrap();
         assert_eq!(Behaviours::from_preset(&back), expected, "{id}");
+        assert_eq!(
+            MixingSpace::of_preset(&back),
+            MixingSpace::of_preset(&brush)
+        );
         let mut line = wash(&[[20., 39.], [122., 42.], [197., 55.]], "Study", 0., false);
         let engine = line.engine.as_mut().unwrap();
         let stored = Arc::make_mut(engine.brush.as_mut().unwrap());

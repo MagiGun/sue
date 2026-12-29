@@ -111,6 +111,8 @@ pub mod field {
     pub const TEXTURE_VARY: &str = "paint.texture_vary";
     /// Wet pigment on a stationary sheet, absent for the original texture sampling.
     pub const WET_DEPOSIT: &str = "paint.wet_deposit";
+    /// Keep drawing paper registered independently of the size of the point.
+    pub const STATIONARY_TOOTH: &str = "paint.stationary_tooth";
     /// The material carried by a varying grain, absent on older strokes.
     pub const DRY_MEDIUM: &str = "paint.dry_medium";
     /// The dual brush is on: a flag.
@@ -636,6 +638,7 @@ impl Behaviours {
                     follow_size: on(field::TEXTURE_FOLLOW_SIZE),
                     vary_stroke: on(field::TEXTURE_VARY),
                     wet_deposit: matches!(preset.extra(field::WET_DEPOSIT), Some([1])),
+                    stationary_tooth: matches!(preset.extra(field::STATIONARY_TOOTH), Some([1])),
                 },
             });
         }
@@ -716,6 +719,15 @@ impl Behaviours {
                 .extra
                 .retain(|(k, v)| k != field::WET_DEPOSIT || !matches!(v.as_slice(), [0] | [1]));
         }
+        let stationary = self
+            .texture
+            .as_ref()
+            .is_some_and(|t| t.settings.stationary_tooth);
+        if !stationary {
+            preset.extra.retain(|(k, v)| {
+                k != field::STATIONARY_TOOTH || !matches!(v.as_slice(), [0] | [1])
+            });
+        }
         let follow = self.watercolor.is_some() && self.edge_follows_size;
         if !follow {
             preset.extra.retain(|(k, v)| {
@@ -787,6 +799,9 @@ impl Behaviours {
             put(field::TEXTURE_VARY, flag(s.vary_stroke));
             if wet {
                 put(field::WET_DEPOSIT, flag(true));
+            }
+            if stationary {
+                put(field::STATIONARY_TOOTH, flag(true));
             }
             if let PaperChoice::Builtin(name) = &texture.paper {
                 put(field::TEXTURE_PAPER, name.as_bytes().to_vec());
@@ -882,6 +897,7 @@ mod tests {
                     follow_size: true,
                     vary_stroke: true,
                     wet_deposit: true,
+                    stationary_tooth: true,
                 },
             }),
             dual: Some(DualBrush {

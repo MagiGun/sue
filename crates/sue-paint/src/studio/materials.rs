@@ -447,6 +447,9 @@ fn file_safe(name: &str) -> String {
 mod pencil;
 
 #[cfg(test)]
+mod sut_contacts;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 

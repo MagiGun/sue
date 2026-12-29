@@ -9,6 +9,11 @@ use sue_io::sqlite::{self, NewTable, Value};
 use sue_model::BrushPreset;
 use sue_model::brush::{AntiAlias, Binding, PictureRef, TipSource, input, param};
 
+#[path = "brushes/material_identity.rs"]
+mod material_identity;
+#[path = "brushes/retained.rs"]
+mod retained;
+
 /// `true` if both arenas hold the same entities under the same ids, and
 /// the same relations.
 fn same(a: &Arena, b: &Arena) -> bool {
@@ -1131,6 +1136,7 @@ fn every_text_of_the_brush_files_is_in_the_language_database() {
         sut::NOT_A_SUB_TOOL,
         sut::NO_SUB_TOOL,
         sut::PICTURE_MISSING,
+        sut::PICTURE_LIMIT,
         sut::MATERIAL_LIMIT,
         library::NOT_BRUSHES,
         library::EDIT_BRUSHES,

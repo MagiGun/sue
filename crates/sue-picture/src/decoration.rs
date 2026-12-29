@@ -132,49 +132,80 @@ pub struct ImportedTip {
     pub saved: bool,
 }
 
+// A sub tool keeps its display name. Its tip names are also file names
+// and keys in the loaded shape registry. Identify the whole sequence so
+// replacing a single frame cannot change another brush of the same name.
+fn imported_stem(brush: &sue_io::brushes::ImportedBrush) -> String {
+    use sha2::{Digest, Sha256};
+
+    let mut hash = Sha256::new();
+    for (width, height, pixels) in &brush.tips {
+        hash.update(width.to_le_bytes());
+        hash.update(height.to_le_bytes());
+        hash.update(pixels);
+    }
+    let suffix: String = hash.finalize()[..8]
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    let name: String = brush
+        .name
+        .trim()
+        .chars()
+        .take(48)
+        .map(|c| {
+            if r#"\/:*?"<>|;="#.contains(c) || c.is_control() {
+                '_'
+            } else {
+                c
+            }
+        })
+        .collect();
+    format!("{name} [{suffix}]")
+}
+
+fn store_tip(path: &std::path::Path, png: &[u8]) -> bool {
+    use sue_platform::fs;
+
+    match fs::write_new(path, png) {
+        Ok(()) => true,
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+            fs::metadata(path).is_ok_and(|m| m.is_file() && m.len() == png.len() as u64)
+                && fs::read(path).is_ok_and(|stored| stored == png)
+        }
+        Err(_) => false,
+    }
+}
+
 /// As [`imported_tip`], with the actual numbers of the registered shapes.
-/// A replaced shape keeps its old number, so a set need not be contiguous.
 #[must_use]
 pub fn imported_shapes(
     brush: &sue_io::brushes::ImportedBrush,
     folder: Option<&std::path::Path>,
 ) -> Option<ImportedTip> {
-    let count = brush.tips.len();
-    let mut ids = Vec::new();
+    use std::sync::Arc;
+
+    let stem = imported_stem(brush);
+    let mut incoming = Vec::with_capacity(brush.tips.len());
     let mut largest = 0;
-    let mut saved = true;
     for (index, (width, height, pixels)) in brush.tips.iter().enumerate() {
-        let name = if count > 1 {
-            format!("{} #{}", brush.name, index + 1)
+        let name = if brush.tips.len() > 1 {
+            format!("{stem} #{}", index + 1)
         } else {
-            brush.name.clone()
+            stem.clone()
         };
-        let name: String = name
-            .chars()
-            .map(|c| {
-                if r#"\/:*?"<>|;="#.contains(c) || c.is_control() {
-                    '_'
-                } else {
-                    c
-                }
-            })
-            .collect();
-        let Some(shape) = TipShape::from_imported_rgba(&name, pixels, *width, *height) else {
-            continue;
-        };
-        if let Some(folder) = folder
-            && let Ok(png) = sue_io::encode_png_rgba(*width, *height, pixels)
-        {
-            saved &= sue_platform::fs::create_dir_all(folder)
-                .and_then(|()| {
-                    sue_platform::write_atomic(&folder.join(format!("{name}.png")), &png)
-                })
-                .is_ok();
-        } else {
-            saved = false;
-        }
-        ids.push(register_shape(shape));
+        let shape = TipShape::from_imported_rgba(&name, pixels, *width, *height)?;
+        incoming.push(Arc::new(shape));
         largest = largest.max(*width.max(height));
+    }
+    let ids = crate::brush::legacy::install_shapes_after(&incoming, |_| (), || Ok(())).ok()?;
+    let mut saved = folder.is_some();
+    if let Some(folder) = folder {
+        for (shape, (width, height, pixels)) in incoming.iter().zip(&brush.tips) {
+            let path = folder.join(format!("{}.png", shape.name));
+            saved &= sue_io::encode_png_rgba(*width, *height, pixels)
+                .is_ok_and(|png| store_tip(&path, &png));
+        }
     }
     let first = *ids.first()?;
     let base = brush

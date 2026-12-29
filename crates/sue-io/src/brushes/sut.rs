@@ -35,7 +35,7 @@ use sue_brush::paint::{
     Behaviours, DualBrush, Flip, PaperChoice, ParticleDirection, Spray, TextureChoice, TipBlend,
     TipOrder, WatercolorEdge, key,
 };
-use sue_brush::texture::{TextureMode as PaperMode, TextureSettings};
+use sue_brush::texture::TextureSettings;
 use sue_core::codec::{Reader, Writer};
 use sue_model::brush::{
     AntiAlias, Binding, Combine, ContentHash, EngineKind, Mixing, Pick, PictureRef, Spacing,
@@ -44,6 +44,8 @@ use sue_model::brush::{
 use sue_model::{BlendMode, BrushPreset, Response};
 
 use crate::sqlite::{self, NewTable, Table, Value};
+
+mod catalog;
 
 /// The [`BrushPreset::extra`] keys a `.sut` import keeps.
 pub mod kept {
@@ -57,6 +59,8 @@ pub mod kept {
     pub const MANAGER: &str = "sut.manager";
     /// The original paths and archives of the brush's materials.
     pub const MATERIALS: &str = "sut.materials";
+    /// Other columns of the matching MaterialFile rows, keyed by original path.
+    pub const MATERIAL_ROWS: &str = "sut.material_rows";
 }
 
 /// Sizes in millimeters, points and the like become pixels at this
@@ -183,33 +187,40 @@ impl Row {
         let mut out = Writer::new();
         out.varint(self.columns.len() as u64);
         for (name, kind, value) in &self.columns {
-            out.str(name);
-            out.str(kind);
-            match value {
-                Value::Null => out.u8(0),
-                Value::Integer(value) => {
-                    out.u8(1);
-                    out.varint_signed(*value);
-                }
-                Value::Real(value) => {
-                    out.u8(2);
-                    out.f64(*value);
-                }
-                Value::Text(text) => {
-                    out.u8(3);
-                    out.str(text);
-                }
-                Value::Blob(bytes) => {
-                    out.u8(4);
-                    out.bytes(bytes);
-                }
-            }
+            Self::write_cell(&mut out, name, kind, value);
         }
         out.into_bytes()
     }
 
+    fn write_cell(out: &mut Writer, name: &str, kind: &str, value: &Value) {
+        out.str(name);
+        out.str(kind);
+        match value {
+            Value::Null => out.u8(0),
+            Value::Integer(value) => {
+                out.u8(1);
+                out.varint_signed(*value);
+            }
+            Value::Real(value) => {
+                out.u8(2);
+                out.f64(*value);
+            }
+            Value::Text(text) => {
+                out.u8(3);
+                out.str(text);
+            }
+            Value::Blob(bytes) => {
+                out.u8(4);
+                out.bytes(bytes);
+            }
+        }
+    }
+
     fn from_bytes(bytes: &[u8]) -> Option<Self> {
-        let mut input = Reader::new(bytes);
+        Self::read(&mut Reader::new(bytes))
+    }
+
+    fn read(input: &mut Reader<'_>) -> Option<Self> {
         let count = input.varint().ok()?;
         let mut columns = Vec::new();
         for _ in 0..count {
@@ -418,22 +429,25 @@ fn effector_blob(bindings: &[Binding], kept: Option<&[u8]>, all_inputs: bool) ->
 
 // ----- Materials --------------------------------------------------------------
 
+const MAX_PICTURES: usize = 256;
+
+fn picture_header(blob: &[u8]) -> Option<(usize, &[u8])> {
+    let header = u32::from_be_bytes(blob.get(..4)?.try_into().ok()?) as usize;
+    if header < 8 {
+        return None;
+    }
+    let count = u32::from_be_bytes(blob.get(4..8)?.try_into().ok()?) as usize;
+    Some((count, blob.get(header..)?))
+}
+
 /// The paths a picture array (`BrushPatternImageArray`, `TextureImage`)
 /// names, in order.
 fn picture_paths(blob: &[u8]) -> Vec<String> {
-    let word = |at: usize| {
-        blob.get(at..)?
-            .get(..4)
-            .map(|b| u32::from_be_bytes([b[0], b[1], b[2], b[3]]) as usize)
-    };
     let mut out = Vec::new();
-    let (Some(header), Some(count)) = (word(0), word(4)) else {
+    let Some((count, mut records)) = picture_header(blob) else {
         return out;
     };
-    let Some(mut records) = blob.get(header..) else {
-        return out;
-    };
-    for _ in 0..count.min(256) {
+    for _ in 0..count.min(MAX_PICTURES) {
         let Some(record) = records.get(..8) else {
             break;
         };
@@ -453,7 +467,9 @@ fn picture_paths(blob: &[u8]) -> Vec<String> {
             .iter()
             .map(|pair| u16::from_le_bytes(*pair))
             .collect();
-        out.push(String::from_utf16_lossy(&units));
+        if let Ok(path) = String::from_utf16(&units) {
+            out.push(path);
+        }
         records = &records[size..];
     }
     out
@@ -524,28 +540,30 @@ impl<'a> Material<'a> {
 // Validate each distinct PNG once, without retaining decoded pixels.
 type Checked<'a> = BTreeMap<&'a [u8], Option<ContentHash>>;
 
-fn referenced(row: &Row) -> BTreeSet<String> {
+fn referenced(row: &Row, reset: Option<&Row>) -> Result<BTreeSet<String>, String> {
     let mut paths = BTreeSet::new();
-    for key in [
-        "BrushPatternImageArray",
-        "TextureImage",
-        "DualPatternImageArray",
-    ] {
-        if let Some(blob) = row.blob(key) {
-            paths.extend(picture_paths(blob));
+    for variant in std::iter::once(row).chain(reset) {
+        for key in [
+            "BrushPatternImageArray",
+            "TextureImage",
+            "DualPatternImageArray",
+        ] {
+            if let Some(blob) = variant.blob(key) {
+                if picture_header(blob).is_some_and(|(count, _)| count > MAX_PICTURES) {
+                    return Err(PICTURE_LIMIT.to_owned());
+                }
+                paths.extend(picture_paths(blob));
+            }
         }
     }
-    paths
+    Ok(paths)
 }
 
 fn resolve<'a>(
     archives: &[Archive<'a>],
-    row: &Row,
-    reset: &BTreeSet<String>,
+    paths: BTreeSet<String>,
     checked: &mut Checked<'a>,
 ) -> Vec<Material<'a>> {
-    let mut paths = referenced(row);
-    paths.extend(reset.iter().cloned());
     paths
         .into_iter()
         .filter_map(|path| {
@@ -805,7 +823,10 @@ impl<'a> Pictures<'a> {
             return Vec::new();
         };
         let mut out = Vec::new();
-        for path in picture_paths(blob) {
+        let paths = picture_paths(blob);
+        self.status.missing |=
+            !blob.is_empty() && picture_header(blob).is_none_or(|(count, _)| count != paths.len());
+        for path in paths {
             if let Some(material) = self.materials.iter().find(|m| m.path == path) {
                 if !self.used.iter().any(|prior| prior.path == path) {
                     self.used.push(material);
@@ -1331,11 +1352,13 @@ fn aspects() -> Vec<Aspect> {
                         .collect(),
                     TipSource::Round => Vec::new(),
                 };
-                row.set_int("BrushUsePatternImage", i64::from(!pictures.is_empty()));
-                if !pictures.is_empty() {
-                    let entries = material_entries(&pictures, materials);
-                    row.set_blob("BrushPatternImageArray", picture_array(&entries));
-                }
+                write_tip_array(
+                    row,
+                    "BrushUsePatternImage",
+                    "BrushPatternImageArray",
+                    &pictures,
+                    materials,
+                );
                 let b = behaviours(preset);
                 row.set_int(
                     "BrushPatternOrderType",
@@ -1430,12 +1453,31 @@ fn aspects() -> Vec<Aspect> {
             },
             write: |preset, row, materials| {
                 let Some(texture) = behaviours(preset).texture else {
-                    row.set("TextureImage", "", Value::Null);
+                    // A driver edit cannot clear a native layer Sue
+                    // could not decode in the first place.
+                    if row.blob("TextureImage").is_none()
+                        || !Pictures::new(materials)
+                            .of(row.blob("TextureImage"))
+                            .is_empty()
+                    {
+                        row.set("TextureImage", "", Value::Null);
+                    }
                     return;
                 };
-                if let PaperChoice::Picture(hash) = texture.paper {
-                    let entries = material_entries(&[hash], materials);
-                    row.set_blob("TextureImage", picture_array(&entries));
+                match texture.paper {
+                    PaperChoice::Picture(hash) => {
+                        // A density or rotation edit leaves the source path,
+                        // record metadata and any unreadable members intact.
+                        let old = Pictures::new(materials).of(row.blob("TextureImage"));
+                        if old.first() != Some(&hash) {
+                            let entries = material_entries(&[hash], materials);
+                            row.set_blob("TextureImage", picture_array(&entries));
+                        }
+                    }
+                    PaperChoice::Builtin(_) if row.blob("TextureImage").is_some() => {
+                        row.set("TextureImage", "", Value::Null);
+                    }
+                    PaperChoice::Builtin(_) => {}
                 }
                 let s = texture.settings;
                 let percent = f64::from(s.scale) * 100.0;
@@ -1450,11 +1492,8 @@ fn aspects() -> Vec<Aspect> {
                 row.set_int("TextureContrast", int_of(s.contrast));
                 row.set_int("TextureReverseDensity", i64::from(s.invert));
                 row.set_int("TextureDensity", int_of(s.strength));
-                if s.mode == PaperMode::Multiply {
-                    if row.int("TextureCompositeMode").is_none() {
-                        row.set_int("TextureCompositeMode", 0);
-                    }
-                } else {
+                // An unknown native mode has no safe numeric translation.
+                if row.get("TextureCompositeMode").is_none() {
                     row.set_int("TextureCompositeMode", 0);
                 }
                 row.set_int("TextureStressDensity", i64::from(s.emphasize));
@@ -1750,19 +1789,14 @@ fn aspects() -> Vec<Aspect> {
                     }
                     row.set_real("DualInterval", f64::from(dual.spacing) * 100.0);
                     row.set_int("DualHardness", int_of(dual.hardness));
-                    // Keep the native array when only other settings
-                    // changed. An unreadable member has no Sue hash.
-                    if !row.on("DualUsePatternImage")
-                        || Pictures::new(materials).of(row.blob("DualPatternImageArray"))
-                            != dual.pictures
-                    {
-                        row.set_int("DualUsePatternImage", i64::from(!dual.pictures.is_empty()));
-                        if !dual.pictures.is_empty() {
-                            let entries = material_entries(&dual.pictures, materials);
-                            row.set_blob("DualPatternImageArray", picture_array(&entries));
-                        }
-                    }
-                    if row.int("DualBrushCompositeMode").is_none() {
+                    write_tip_array(
+                        row,
+                        "DualUsePatternImage",
+                        "DualPatternImageArray",
+                        &dual.pictures,
+                        materials,
+                    );
+                    if row.get("DualBrushCompositeMode").is_none() {
                         row.set_int("DualBrushCompositeMode", 1);
                     }
                 }
@@ -1826,6 +1860,29 @@ fn aspects() -> Vec<Aspect> {
             },
         },
     ]
+}
+
+/// A display hash cannot identify a native layer. Several layers may
+/// share one preview, or have no decodable picture at all. Only rebuild
+/// the array when the sequence of usable images actually changed.
+fn write_tip_array(
+    row: &mut Row,
+    enabled: &str,
+    column: &str,
+    pictures: &[ContentHash],
+    materials: &[Material<'_>],
+) {
+    if row.on(enabled) && Pictures::new(materials).of(row.blob(column)) == pictures {
+        return;
+    }
+    if pictures.is_empty() && row.on(enabled) {
+        row.set(column, "", Value::Null);
+    }
+    row.set_int(enabled, i64::from(!pictures.is_empty()));
+    if !pictures.is_empty() {
+        let entries = material_entries(pictures, materials);
+        row.set_blob(column, picture_array(&entries));
+    }
 }
 
 /// The paths and names of `pictures` for a picture array, each from a
@@ -1941,6 +1998,8 @@ fn import_limited(bytes: &[u8], fallback: &str, limit: usize) -> Result<Vec<SutB
             .map(|(_, row)| Row::of(manager, row, &types_of("Manager")))
     });
     let archives = materials_of(&tables);
+    let material_table = table(&tables, "MaterialFile");
+    let material_types = types_of("MaterialFile");
     let mut budget = Budget {
         remaining: limit,
         opaque: 16 << 20,
@@ -1971,8 +2030,8 @@ fn import_limited(bytes: &[u8], fallback: &str, limit: usize) -> Result<Vec<SutB
             .unwrap_or(fallback)
             .to_owned();
         let initial = node.int("NodeInitVariantID").and_then(variant);
-        let reset = initial.as_ref().map(referenced).unwrap_or_default();
-        let materials = resolve(&archives, &row, &reset, &mut checked);
+        let paths = referenced(&row, initial.as_ref())?;
+        let materials = resolve(&archives, paths, &mut checked);
         let mut pictures = Pictures::new(&materials);
         let embedded = sue.and_then(|sue| {
             let (at, data) = (sue.column("VariantID")?, sue.column("Preset")?);
@@ -1994,12 +2053,33 @@ fn import_limited(bytes: &[u8], fallback: &str, limit: usize) -> Result<Vec<SutB
                 let mut none = Pictures::new(&materials);
                 let mut wrote = blank(&name);
                 read_row(&expected, &mut wrote, &mut none);
-                // Clearing the array can also remove the last reference
-                // to the original PNG. Compare against the stored tip
-                // even if the generated row can no longer resolve it.
-                if expected.on("BrushUsePatternImage") && row.int("BrushUsePatternImage") == Some(0)
+                // An external edit may remove the last reference to a PNG.
+                // The synthetic public row then resolves only a subset of
+                // the original pictures. Compare the saved identities, or
+                // a cleared tip or paper would revive a dangling hash.
+                if let TipSource::Images { pictures, .. } = &preset.tip
+                    && !pictures.is_empty()
+                    && pictures.iter().all(|p| matches!(p, PictureRef::Hash(_)))
                 {
-                    wrote.tip.clone_from(&preset.tip);
+                    match &mut wrote.tip {
+                        TipSource::Images { pictures: old, .. } => old.clone_from(pictures),
+                        old @ TipSource::Round => old.clone_from(&preset.tip),
+                    }
+                }
+                if wrote.texture.is_none()
+                    && preset
+                        .texture
+                        .as_ref()
+                        .is_some_and(|t| matches!(t.source, TextureSource::Picture(_)))
+                {
+                    wrote.texture.clone_from(&preset.texture);
+                }
+                let dual = sue_brush::paint::field::DUAL_PICTURES;
+                if expected.on("DualUsePatternImage")
+                    && let Some(original) = preset.extra(dual)
+                    && wrote.extra(dual) != Some(original)
+                {
+                    put_extra(&mut wrote, dual, original.to_vec());
                 }
                 let mut found = blank(&name);
                 read_row(&row, &mut found, &mut pictures);
@@ -2010,15 +2090,18 @@ fn import_limited(bytes: &[u8], fallback: &str, limit: usize) -> Result<Vec<SutB
                 }
                 // Every picture it names, found by hash.
                 for hash in named_pictures(&preset) {
+                    // A disabled or reset-only preview may have the same
+                    // pixels as the original used by the current row.
+                    if pictures.used.iter().any(|p| p.names(&hash)) {
+                        continue;
+                    }
                     let Some(material) = materials.iter().find(|m| m.names(&hash)) else {
                         pictures.status.missing = true;
                         continue;
                     };
                     pictures.status.thumbnail |=
                         material.image.as_ref().is_some_and(|i| i.thumbnail);
-                    if !pictures.used.iter().any(|p| p.names(&hash)) {
-                        pictures.used.push(material);
-                    }
+                    pictures.used.push(material);
                 }
                 preset.name.clone_from(&name);
                 preset
@@ -2037,16 +2120,18 @@ fn import_limited(bytes: &[u8], fallback: &str, limit: usize) -> Result<Vec<SutB
         if let Some(manager) = &manager {
             put_extra(&mut preset, kept::MANAGER, manager.to_bytes());
         }
-        // Reset-only pictures travel with their original Variant but
-        // must not appear among the current tip images or its warnings.
-        let mut retained = pictures.used.clone();
-        retained.extend(materials.iter().filter(|m| reset.contains(&m.path)));
+        // Disabled arrays and reset-only pictures travel with their rows.
+        // Only active pictures supply the live brush or its warnings.
+        let retained: Vec<_> = materials.iter().collect();
         if !retained.is_empty() {
             put_extra(
                 &mut preset,
                 kept::MATERIALS,
                 materials_bytes(&retained, &mut budget)?,
             );
+            if let Some(files) = material_table {
+                catalog::keep(&mut preset, files, &material_types, &mut budget)?;
+            }
         }
         let mut seen = BTreeSet::new();
         let mut tips = Vec::new();
@@ -2098,6 +2183,8 @@ pub const NOT_A_SUB_TOOL: &str = "not a Clip Studio Paint sub tool";
 pub const NO_SUB_TOOL: &str = "the file holds no sub tool";
 /// A picture the brush names is not at hand.
 pub const PICTURE_MISSING: &str = "a picture the brush uses is missing";
+/// A material array exceeds Sue's supported length.
+pub const PICTURE_LIMIT: &str = "a brush material array exceeds the limit of 256 pictures";
 /// Retaining every sub tool's archive and encoded pictures would exceed the file budget.
 pub const MATERIAL_LIMIT: &str = "the brush file exceeds the 128 MiB material limit";
 
@@ -2187,11 +2274,18 @@ fn uuid_of(preset: &BrushPreset) -> Vec<u8> {
 /// brush library).
 ///
 /// # Errors
-/// When a picture the preset names is not at hand.
+/// When a picture the preset names is unavailable or an image array is too long.
 pub fn export(
     preset: &BrushPreset,
     picture: &dyn Fn(&ContentHash) -> Option<Vec<u8>>,
 ) -> Result<Vec<u8>, String> {
+    if matches!(&preset.tip, TipSource::Images { pictures, .. } if pictures.len() > MAX_PICTURES)
+        || behaviours(preset)
+            .dual
+            .is_some_and(|dual| dual.pictures.len() > MAX_PICTURES)
+    {
+        return Err(PICTURE_LIMIT.to_owned());
+    }
     // Resolve the imported members exactly as on initial read. Borrow
     // their archives from the preset throughout the export.
     let kept_row = Row::kept(preset, kept::VARIANT);
@@ -2199,8 +2293,8 @@ pub fn export(
     let mut added = BTreeMap::new();
     let mut checked = BTreeMap::new();
     let first = Row::kept(preset, kept::INITIAL).filter(|_| kept_row.is_some());
-    let reset = first.as_ref().map(referenced).unwrap_or_default();
-    let mut materials = resolve(&kept_materials(preset), &row, &reset, &mut checked);
+    let paths = referenced(&row, first.as_ref())?;
+    let mut materials = resolve(&kept_materials(preset), paths, &mut checked);
     for hash in named_pictures(preset) {
         if materials.iter().any(|material| material.names(&hash)) || added.contains_key(&hash) {
             continue;
@@ -2305,47 +2399,18 @@ pub fn export(
             ],
         },
     ];
-    let named = named_pictures(preset);
+    // Follow the actual outgoing references, including inactive arrays.
+    // Distinct archives can have identical decoded pictures.
+    let paths = referenced(&row, Some(&first))?;
     let mut seen = BTreeSet::new();
     let used: Vec<_> = materials
         .iter()
-        .filter(|m| {
-            reset.contains(&m.path)
-                || m.image
-                    .as_ref()
-                    .is_none_or(|image| named.contains(&image.hash))
-        })
+        .filter(|m| paths.contains(&m.path))
         .map(|m| m.archive)
         .filter(|archive| seen.insert(archive.path))
         .collect();
     if !used.is_empty() {
-        tables.push(NewTable {
-            name: "MaterialFile".to_owned(),
-            sql: "CREATE TABLE MaterialFile(_PW_ID INTEGER PRIMARY KEY AUTOINCREMENT, InstallFolder INTEGER DEFAULT NULL, OriginalPath TEXT DEFAULT NULL, OldMaterial INTEGER DEFAULT NULL, FileData BLOB DEFAULT NULL, CatalogPath TEXT DEFAULT NULL, MaterialUuid TEXT DEFAULT NULL)".to_owned(),
-            rows: used
-                .iter()
-                .zip(1_i64..)
-                .map(|(material, rowid)| {
-                    let catalog = material
-                        .path
-                        .strip_suffix(":data:material_0.layer")
-                        .unwrap_or(material.path)
-                        .to_owned();
-                    (
-                        rowid,
-                        vec![
-                            Value::Null,
-                            Value::Integer(0),
-                            Value::Text(material.path.to_owned()),
-                            Value::Integer(0),
-                            Value::Blob(material.data.to_vec()),
-                            Value::Text(catalog),
-                            Value::Text(String::new()),
-                        ],
-                    )
-                })
-                .collect(),
-        });
+        tables.push(catalog::table(preset, &used));
     }
     tables.push(NewTable {
         name: "SueBrush".to_owned(),

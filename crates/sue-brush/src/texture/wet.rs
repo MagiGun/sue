@@ -38,7 +38,7 @@ impl Band {
 /// The lattice never contributes brightness, only where fibres bend.
 /// Use unwrapped positions so two copies of a tile never bend alike.
 #[inline]
-fn bend(x: f32, y: f32) -> [f32; 2] {
+pub(super) fn bend(x: f32, y: f32) -> [f32; 2] {
     let u = (x + 0.37 * y) / 80.0;
     let v = (y - 0.37 * x) / 80.0;
     let (ix, iy) = (u.floor(), v.floor());

@@ -437,6 +437,11 @@ impl Make {
         self.variable_paper().flag(paint_field::WET_DEPOSIT)
     }
 
+    fn pigment(mut self) -> Self {
+        crate::paint::wet::MixingSpace::Pigment.write(&mut self.preset);
+        self
+    }
+
     fn variable_paper(self) -> Self {
         self.flag(paint_field::TEXTURE_FOLLOW_SIZE)
             .flag(paint_field::TEXTURE_VARY)
@@ -711,6 +716,7 @@ fn make_builtin() -> Vec<BrushPreset> {
         // 15% of plain coverage keeps a fine, filtered tip legible.
         pencil("sue.pencil.pencil", "Pencil", 10.0)
             .medium(DryMedium::Graphite)
+            .flag(paint_field::STATIONARY_TOOTH)
             .shape(GRAPHITE)
             .worn_edge()
             .spacing(0.057)
@@ -879,6 +885,8 @@ fn make_builtin() -> Vec<BrushPreset> {
             .pressure_min(0.36)
             .stabilization(2),
         watercolor("sue.brush.wet_wash", "Wet wash", 40.0)
+            // Carry color through the soft mop. Settle a translucent
+            // stain on cold press once, after pickup, including at turns.
             .shape("Sue wash mop")
             .spacing(0.075)
             .follow()
@@ -887,6 +895,13 @@ fn make_builtin() -> Vec<BrushPreset> {
             .flow(0.5)
             .mix(0.7)
             .wet(0.45, 0.4, 0.6)
+            .pigment()
+            .grain(0.28)
+            .paper("cold-press", Subtract, 1.5)
+            .wet_paper()
+            .flag(paint_field::WATERCOLOR_FOLLOW_SIZE)
+            .watercolor(10.5, 0.49, 0.4, 1.35)
+            .set(paint_key::WATERCOLOR_POOLING, 0.82)
             .density_pressure(0.2)
             .aa(Hard)
             .stabilization(10),

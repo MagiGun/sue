@@ -6,6 +6,18 @@
 use super::{Texture, TextureMode, cos_sin, smoothstep, unit};
 use crate::math::chance;
 
+/// In the paper's frame, before scaling or shifting the loose lead.
+/// Keep the pitch the broad lead already had, even under a sharp point.
+/// A gentle displacement keeps the 256 texel sheet from repeating in
+/// the same place every 91 pixels. It never changes with the stroke.
+#[inline]
+pub(super) fn sheet(paper: &super::Paper, across: f32, down: f32) -> f32 {
+    const PITCH: f32 = 2.8;
+    let (u, v) = (-down * PITCH, across * PITCH);
+    let [dx, dy] = super::wet::bend(u, v);
+    paper.sample(u + 0.55 * dx, v + 0.55 * dy, PITCH)
+}
+
 /// What a dry brush leaves on the paper. Store the material on the
 /// brush itself so a renamed copy or a saved line keeps its character.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -215,6 +227,107 @@ mod tests {
     fn graphite() -> TextureChoice {
         let preset = crate::presets::find("sue.pencil.pencil").unwrap();
         Behaviours::from_preset(&preset).texture.unwrap()
+    }
+
+    fn correlation(a: &[f32], b: &[f32]) -> f32 {
+        let mean = |v: &[f32]| v.iter().sum::<f32>() / v.len() as f32;
+        let (ma, mb) = (mean(a), mean(b));
+        let (mut aa, mut bb, mut ab) = (0., 0., 0.);
+        for (&x, &y) in a.iter().zip(b) {
+            let (u, v) = (x - ma, y - mb);
+            aa += u * u;
+            bb += v * v;
+            ab += u * v;
+        }
+        ab / (aa * bb).sqrt()
+    }
+
+    #[test]
+    fn fine_and_broad_graphite_find_the_same_paper_under_fresh_deposits() {
+        let paper = Arc::new(Paper::builtin("grain").unwrap());
+        let mut choice = graphite();
+        assert!(choice.settings.stationary_tooth);
+        choice.settings.rotation = 0.;
+        // Read actual alpha at scattered locations either side of the
+        // origin. Averaging independent presses reveals the shared tooth.
+        let probe = |size: f32, seed: u64, count: u64, shift: f32| {
+            let mut values = vec![0.; 2048];
+            for i in 0..count {
+                let grain = StrokeTexture::for_medium(
+                    Arc::clone(&paper),
+                    &choice,
+                    size,
+                    seed + i,
+                    Some(DryMedium::Graphite),
+                );
+                let t = grain.texture();
+                for (j, value) in values.iter_mut().enumerate() {
+                    let p = [
+                        (j * 137 % 1973) as f32 - 992.5 + shift,
+                        (j * 613 % 1481) as f32 - 321.5,
+                    ];
+                    *value += t.apply(0.78, p) / count as f32;
+                }
+            }
+            values
+        };
+        let broad = probe(96., 100, 24, 0.);
+        for size in [3., 6., 10., 22.5, 48.] {
+            let fine = probe(size, 700, 24, 0.);
+            let common = correlation(&broad, &fine);
+            let repeat = correlation(&fine, &probe(size, 800, 24, 256. / 2.8));
+            let first = probe(size, 17, 1, 0.);
+            assert_eq!(first, probe(size, 17, 1, 0.));
+            let fresh = correlation(&first, &probe(size, 18, 1, 0.));
+            eprintln!("{size}px, shared {common:.3}, tile lag {repeat:.3}, next press {fresh:.3}");
+            assert!(common > 0.20, "the tooth moved at {size}px");
+            assert!(repeat.abs() < 0.70, "visible paper tile at {size}px");
+            assert!(fresh < 0.85, "the loose mark repeated at {size}px");
+        }
+    }
+
+    #[test]
+    fn saved_pencils_without_stationary_tooth_keep_their_original_grain() {
+        use crate::paint::field;
+        let mut factory = crate::presets::find("sue.pencil.pencil").unwrap();
+        let mut old = factory.clone();
+        old.extra.retain(|(key, _)| key != field::STATIONARY_TOOTH);
+        let b = Behaviours::from_preset(&old);
+        b.write_to(&mut factory);
+        assert!(factory.extra(field::STATIONARY_TOOTH).is_none());
+        let paper = Arc::new(Paper::builtin("grain").unwrap());
+        let choice = Behaviours::from_preset(&factory).texture.unwrap();
+        let mut plain = choice.clone();
+        plain.settings.rotation = 0.;
+        plain.settings.brightness = 0.;
+        plain.settings.contrast = 0.;
+        let size = 6.;
+        let scale = plain.settings.scale_at(size);
+        let grain = StrokeTexture::for_medium(
+            Arc::clone(&paper),
+            &plain,
+            size,
+            7,
+            Some(DryMedium::Graphite),
+        );
+        let t = grain.texture();
+        let lead = Deposit::new(DryMedium::Graphite, 7, scale);
+        let fine = (scale * 2.8).max(1.38);
+        let inverse = 1.0 / scale;
+        for x in -96..96 {
+            let p = [x as f32 + 0.5, 17.5];
+            let (u, v) = (p[0] * inverse, p[1] * inverse);
+            let tooth = paper.sample(-v * fine, u * fine, inverse * fine);
+            let old = lead.sample(&t, u, v, tooth, paper.mean());
+            assert_eq!(t.height(p), unit((old - 0.5) + 0.5));
+        }
+        factory
+            .extra
+            .push((field::STATIONARY_TOOTH.into(), vec![9]));
+        let future = Behaviours::from_preset(&factory);
+        assert!(!future.texture.as_ref().unwrap().settings.stationary_tooth);
+        future.write_to(&mut factory);
+        assert_eq!(factory.extra(field::STATIONARY_TOOTH), Some([9].as_slice()));
     }
 
     #[test]

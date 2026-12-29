@@ -88,6 +88,7 @@ movie-sound-ahead = the sound runs too far ahead of the video. Send the movie in
 movie-encoder-failed = the system encoder failed
 brush-group-blend = Blend
 
+brush-material-picture-limit = a brush material array exceeds the limit of 256 pictures
 sound-file-too-large = The sound is too long for this file format or available memory. Try a lower sample rate or fewer channels.
 
 the-brush-file-exceeds-the-128-mib-material-limit = the brush file exceeds the 128 MiB material limit
