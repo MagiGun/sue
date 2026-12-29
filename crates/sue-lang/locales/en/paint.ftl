@@ -6941,3 +6941,11 @@ sheet-cue-move-left = Move left
 sheet-cue-move-right = Move right
 sheet-cue-remove-empty = Remove empty column
 sheet-cue-protected = Only empty columns without stored cues or extra XDTS data can be removed.
+
+world-live-attach-help = Add a raster, vector, text layer, ordinary folder, raster animation folder or 3D model to this world. Select the animation folder to keep its existing exposures together.
+world-link-source = Choose visible, unlocked artwork, a raster animation folder or a 3D model in this picture that does not already belong to a camera.
+world-live-empty = No visible, unlocked artwork is available to add to this camera.
+world-live-edit-help = Edit the original text, vectors or folder layers on the flat canvas. Use Back to World Space to see the result.
+
+world-track-source = Choose the visible, unlocked animation folder itself. Each timeline needs one exposure row for it. Use direct RGBA8 raster cels with valid assignments and at least one drawing on the active timeline.
+world-track-mcp-attach = Member ID from list. Attach accepts a raster, model, vector, text layer, ordinary folder or raster animation folder. For existing exposures, pass the animation folder ID to keep its timeline row. Use list with frame to read held_cel. For an ordinary live folder, place, key_placement, facing and detach also accept a child ID and act on its root.

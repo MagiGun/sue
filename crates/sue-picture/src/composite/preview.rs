@@ -46,6 +46,12 @@ pub(super) fn with_sources(
     for id in picture::layers(arena, picture) {
         let entity = arena.get_by_id(id).ok();
         seen.push((id, entity.map_or(u64::MAX, sue_core::Entity::revision)));
+        // A move can change only the membership relation. Include each
+        // edge once, including folders around a camera or a projected
+        // drawing. A shared folder applies its mask after projection.
+        if let Some(folder) = crate::doc::folder_of(arena, id) {
+            seen.push((folder, revision(folder)));
+        }
         if let Some(world) = crate::three::world::owner(arena, id) {
             // Relating a drawing changes the stack even without pixel edits.
             seen.push((world, revision(world)));

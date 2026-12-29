@@ -148,6 +148,8 @@ pub(crate) struct WorldTools {
     pub(crate) projected: Option<EntityId>,
     pub(crate) ink_map: Option<(EntityId, world::render::Drawing)>,
     pub(crate) selected: Option<EntityId>,
+    /// Last native source selection, used only if it still belongs to this root.
+    pub(crate) last_live: Option<EntityId>,
     pub(crate) hide_guide: bool,
     pub(crate) pending: Option<Action>,
     draft: Option<(EntityId, Placement)>,
@@ -225,6 +227,7 @@ impl SuePaint {
                     return;
                 };
                 let model = three::is_3d(arena, id);
+                let live = world::is_live_plane(arena, id);
                 let cel = CelInfo::of(arena, picture, id, frame);
                 let has_source = cel.as_ref().is_none_or(|info| info.drawing);
                 if let Some(info) = &cel {
@@ -238,7 +241,8 @@ impl SuePaint {
                 if !model {
                     if let Some(info) = &cel {
                         tools.cel_controls(ui, theme, id, info);
-                    } else if world::cels::can_convert(arena, picture, world, id)
+                    } else if !live
+                        && world::cels::can_convert(arena, picture, world, id)
                         && buttons(
                             ui,
                             theme,
@@ -253,31 +257,37 @@ impl SuePaint {
                     {
                         tools.pending = Some(Action::Cel(id, CelAction::Animate));
                     }
-                    let [draw, fit] = buttons_enabled(
-                        ui,
-                        theme,
-                        [
-                            (
-                                "proj",
-                                Icon::Draw,
-                                tr!("world-draw-here"),
-                                tr!("world-draw-here-help"),
-                            ),
-                            (
-                                "fit",
-                                Icon::Reset,
-                                tr!("world-fit-plane"),
-                                tr!("world-fit-plane-help"),
-                            ),
-                        ],
-                        [
-                            has_source,
-                            !world::has_parent(arena, id) && world::children(arena, id).is_empty(),
-                        ],
+                    let fit = (
+                        "fit",
+                        Icon::Reset,
+                        tr!("world-fit-plane"),
+                        tr!("world-fit-plane-help"),
                     );
-                    if draw.clicked() {
-                        tools.pending = Some(Action::Draw(id));
-                    }
+                    let can_fit =
+                        !world::has_parent(arena, id) && world::children(arena, id).is_empty();
+                    let fit = if live {
+                        let [fit] = buttons_enabled(ui, theme, [fit], [can_fit]);
+                        fit
+                    } else {
+                        let [draw, fit] = buttons_enabled(
+                            ui,
+                            theme,
+                            [
+                                (
+                                    "proj",
+                                    Icon::Draw,
+                                    tr!("world-draw-here"),
+                                    tr!("world-draw-here-help"),
+                                ),
+                                fit,
+                            ],
+                            [has_source, can_fit],
+                        );
+                        if draw.clicked() {
+                            tools.pending = Some(Action::Draw(id));
+                        }
+                        fit
+                    };
                     if fit.clicked() {
                         tools.pending = Some(Action::Frame(id));
                     }
@@ -391,7 +401,9 @@ impl SuePaint {
                         tools.pending = Some(Action::Align(id));
                     }
                 }
-                let help = if model {
+                let help = if live {
+                    tr!("world-live-edit-help")
+                } else if model {
                     tr!("world-panel-edit-model")
                 } else {
                     tr!("world-panel-edit-plane")
@@ -402,7 +414,7 @@ impl SuePaint {
                     [
                         (
                             "edit",
-                            if model { Icon::Cube } else { Icon::Draw },
+                            browser::Kind::of(arena, id).icon(),
                             tr!("world-panel-edit"),
                             help,
                         ),
@@ -536,7 +548,7 @@ impl WorldTools {
                     "layer",
                     Icon::Layers,
                     tr!("world-panel-attach"),
-                    tr!("world-panel-attach-help"),
+                    tr!("world-live-attach-help"),
                 ),
             ],
         );
@@ -573,11 +585,7 @@ impl WorldTools {
                     continue;
                 };
                 empty = false;
-                let icon = if three::is_3d(arena, id) {
-                    Icon::Cube
-                } else {
-                    Icon::Draw
-                };
+                let icon = browser::Kind::of(arena, id).icon();
                 if ui::list_row(id, entity.name())
                     .icon(icon)
                     .show(ui, theme)
@@ -588,7 +596,7 @@ impl WorldTools {
                 }
             }
             if empty {
-                ui.label(tr!("world-panel-empty"));
+                ui.label(tr!("world-live-empty"));
             }
             ui.label(super::small_text(theme)(&tr!(
                 "file-import-3d-data-brings-models"

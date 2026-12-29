@@ -39,7 +39,25 @@ pub(super) fn writable(arena: &Arena, page: EntityId, chain: &[EntityId]) -> Res
     {
         return Err("The layer, picture, folder or its track is locked.".into());
     }
-    for &id in chain {
+    // Appending to an existing live vector modifies the native source.
+    // Conversion, animated planes and projected raster ink remain separate.
+    // The camera and its own parents and timeline rows also protect edits.
+    let camera = world::owner(arena, chain[0]);
+    let camera_path = if let Some(owner) = camera {
+        if !world::is_live_plane(arena, chain[0])
+            || !vector::is_vector(arena, chain[0])
+            || !range::layer_editable(arena, owner)
+        {
+            return Err(
+                "Choose an editable live vector layer or a layer outside World Space.".into(),
+            );
+        }
+        path(arena, page, owner)?
+    } else {
+        Vec::new()
+    };
+    let protected: Vec<_> = chain.iter().copied().chain(camera_path).collect();
+    for &id in &protected {
         let entity = arena.get_by_id(id).map_err(err)?;
         let style = picture::LayerStyle::of(entity);
         if !style.visible
@@ -49,8 +67,10 @@ pub(super) fn writable(arena: &Arena, page: EntityId, chain: &[EntityId]) -> Res
         {
             return Err("Choose visible, unlocked artwork without an alpha lock.".into());
         }
-        if world::is_world(arena, id) || world::owner(arena, id).is_some() {
-            return Err("Use an ordinary drawing outside World Space.".into());
+        if (world::is_world(arena, id) && Some(id) != camera)
+            || world::owner(arena, id).is_some_and(|other| Some(other) != camera)
+        {
+            return Err("Choose a drawing with a single editable source path.".into());
         }
         if entity.property("sue_paint.file_object").is_some()
             || entity.property(doc::linked::SOURCE).is_some()
@@ -63,10 +83,13 @@ pub(super) fn writable(arena: &Arena, page: EntityId, chain: &[EntityId]) -> Res
         let seq = anim::timeline(arena, entry.aside.unwrap_or(page))
             .ok_or("Missing project timeline.")?;
         for row in seq.tracks.iter().filter(|row| row.locked) {
-            if setup::track_layer(row).is_some_and(|id| chain.contains(&id))
-                || anim::track_folder(row).is_some_and(|id| chain.contains(&id))
+            if setup::track_layer(row).is_some_and(|id| protected.contains(&id))
+                || anim::track_folder(row).is_some_and(|id| protected.contains(&id))
                 || (setup::is_cel_track(row)
-                    && row.clips().iter().any(|clip| chain.contains(&clip.source)))
+                    && row
+                        .clips()
+                        .iter()
+                        .any(|clip| protected.contains(&clip.source)))
             {
                 return Err("A locked timeline row uses this drawing.".into());
             }

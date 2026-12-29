@@ -11,8 +11,12 @@ use super::{CLASS, Camera, Placement, Quick, SHAPES, View3D};
 use crate::doc::{self, Edit};
 
 pub mod cels;
+mod exposure;
 mod geometry;
 pub mod import;
+mod live;
+pub use live::is_live_plane;
+pub(crate) use live::live_layers;
 mod parent;
 pub mod render;
 pub mod shots;
@@ -49,22 +53,24 @@ pub fn is_camera(layer: &Entity) -> bool {
 /// in another picture.
 #[must_use]
 pub fn owner(arena: &Arena, id: EntityId) -> Option<EntityId> {
-    direct_owner(arena, id).or_else(|| {
-        let folder = crate::anim::cel_folder(arena, id)?;
-        direct_owner(arena, folder)
-            .filter(|_| picture::picture_of(arena, id) == picture::picture_of(arena, folder))
-    })
+    live::link(arena, id).map(|(_, world)| world)
 }
 
-/// Placement curves and camera-facing mode belong to the whole exposure
-/// track. A loose drawing or model is its own direct member.
+/// Placement curves and facing belong to the linked source. A child of a
+/// layered plane or a cel of an exposure track shares its folder's placement.
 #[must_use]
 pub fn member(arena: &Arena, id: EntityId) -> EntityId {
-    crate::anim::cel_folder(arena, id)
-        .filter(|&folder| {
-            direct_owner(arena, folder).is_some() && direct_owner(arena, id).is_none()
-        })
-        .unwrap_or(id)
+    live::link(arena, id).map_or(id, |(root, _)| root)
+}
+
+// Face-on editing shows a whole artwork stack, but a cel track still
+// selects its one exposed drawing.
+pub(crate) fn edit_source(arena: &Arena, id: EntityId) -> EntityId {
+    if is_live_plane(arena, id) {
+        member(arena, id)
+    } else {
+        id
+    }
 }
 
 pub(crate) fn direct_owner(arena: &Arena, member: EntityId) -> Option<EntityId> {
@@ -121,7 +127,7 @@ pub(crate) fn exposed(
             .filter(|cel| !frame.hidden.contains(cel));
         let first = shown.next()?;
         if shown.next().is_none() {
-            return Some(first);
+            return cels::drawing(arena, picture, id, first).then_some(first);
         }
     }
     cels::held(arena, picture, id, 0)
@@ -138,6 +144,7 @@ pub fn facing(arena: &Arena, world: EntityId) -> bool {
 
 fn is_plane(arena: &Arena, layer: &Entity) -> bool {
     matches!(layer.class(), class::LAYER | class::IMAGE)
+        || live::native(arena, layer)
         || crate::anim::is_animation_folder(arena, layer.id())
 }
 
@@ -235,7 +242,8 @@ fn layer_name(arena: &Arena, picture: EntityId, base: String) -> String {
     }
 }
 
-/// Create a camera above the selection, or inside a selected folder.
+/// Create a camera above the selection, or inside an ordinary folder.
+/// Selection inside an exposure track places it above that track.
 /// Its transparent raster backs the live view supplied by the compositor.
 ///
 /// # Errors
@@ -269,16 +277,18 @@ pub fn create(
         camera = camera.with_property(key, value);
     }
     let world = camera.id();
-    let edit = Edit::new(tr!("new", name = name)).then(doc::landed(arena, picture, below, camera));
+    let edit = Edit::new(tr!("new", name = name))
+        .then(exposure::land_camera(arena, picture, below, camera));
     Ok((edit, world))
 }
 
-/// Whether an existing, visible raster or model layer can join this camera.
+/// Whether a drawing, artwork stack, raster exposure track or model can join this camera.
 #[must_use]
 pub fn can_attach(arena: &Arena, picture: EntityId, world: EntityId, member: EntityId) -> bool {
     if !is_world(arena, world)
         || picture::picture_of(arena, world) != Some(picture)
         || picture::picture_of(arena, member) != Some(picture)
+        || crate::anim::outside_animation(arena, Some(member)) != Some(member)
         || !arena.relations().targets(member, CAMERA).is_empty()
         || owner(arena, member).is_some()
         || !editable(arena, world, true)
@@ -286,13 +296,16 @@ pub fn can_attach(arena: &Arena, picture: EntityId, world: EntityId, member: Ent
     {
         return false;
     }
+    if crate::anim::is_animation_folder(arena, member) {
+        return exposure::candidate(arena, picture, member);
+    }
     arena
         .get_by_id(member)
         .is_ok_and(|layer| match layer.class() {
             class::LAYER | class::IMAGE => doc::raster(arena, member)
                 .is_some_and(|raster| raster.format() == PixelFormat::Rgba8),
             CLASS => !is_world(arena, member) && super::model_of(arena, member).is_some(),
-            _ => false,
+            _ => live::candidate(arena, picture, layer),
         })
 }
 
@@ -309,12 +322,22 @@ pub fn attach(
 ) -> Result<Edit, String> {
     check_world(arena, picture, world)?;
     if !can_attach(arena, picture, world, member) {
-        return Err(tr!("world-model-source"));
+        if crate::anim::is_animation_folder(arena, member)
+            || crate::anim::outside_animation(arena, Some(member)) != Some(member)
+        {
+            return Err(tr!("world-track-source"));
+        }
+        return Err(tr!("world-link-source"));
     }
-    Ok(
-        Edit::new(tr!("world-model-attach"))
-            .then(Relate::new(Relation::new(member, CAMERA, world))),
-    )
+    let mut edit = Edit::new(tr!("world-model-attach"));
+    if crate::anim::is_animation_folder(arena, member) {
+        edit = edit.then(exposure::Check {
+            picture,
+            world,
+            folder: member,
+        });
+    }
+    Ok(edit.then(Relate::new(Relation::new(member, CAMERA, world))))
 }
 
 fn check_member(
@@ -328,6 +351,11 @@ fn check_member(
     }
     if !editable(arena, world, require_visible) || !editable(arena, member, require_visible) {
         return Err(tr!("world-model-protected"));
+    }
+    if crate::anim::is_animation_folder(arena, member)
+        && !crate::anim::editing::range::layer_editable(arena, member)
+    {
+        return Err(tr!("timeline-locked-rows"));
     }
     Ok(())
 }

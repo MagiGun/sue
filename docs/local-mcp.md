@@ -73,6 +73,7 @@ tool errors without a separate library.
 | `sue_timing` | Inspect actor timing and set independent drawing and movement rates for a range. |
 | `sue_motion` | Inspect, preview, add and clear 2D layer and folder keys. |
 | `sue_vector` | Create or inspect the editable strokes in a cel. |
+| `sue_text` | Inspect, preview and edit native text layers. |
 | `sue_between` | Check matches, preview and generate vector inbetweens. |
 | `sue_color_pins` | Place color marks and exclusions, review an Auto Paint Frames pass and paint linked masks. |
 | `sue_camera2d` | Frame a shot and key a 2D camera. |
@@ -303,6 +304,33 @@ Use these `sue_layer` actions to keep the project editable.
 7. **Save before disconnecting.** Use `sue_file` with
    `{"action":"save","name":"Flight.sue"}`. To verify the result, start
    a second session and open it with `{"action":"open","name":"Flight.sue"}`.
+
+### Live artwork in World Space
+
+In the active picture, use `sue_layer` to find an unlocked vector layer, text layer or ordinary layer folder. Keep the camera outside the folder. Call `sue_world` once per line, replacing the placeholders with the returned IDs.
+
+```json
+{"action":"attach","camera":"CAMERA","member":"FOLDER"}
+{"action":"list","camera":"CAMERA","frame":0}
+{"action":"place","camera":"CAMERA","member":"FOLDER","x":0.25,"z":-1.5}
+{"action":"facing","camera":"CAMERA","member":"FOLDER","facing":"fixed"}
+```
+
+The original layers stay in the picture. The camera sees one plane for the entire folder. `list` still reports `kind` as `plane` and identifies a live source with `live_source` and `source_kind`. For these sources, `source_kind` is `text`, `vector` or `folder`. On an attached child, `sue_layer` shows the owning camera as `world` and the root plane as `world_member`.
+
+Use a live folder's root ID for placement. The four actions `place`, `key_placement`, `facing` and `detach` also accept an editable child's ID. The reply identifies the root in `member` and the submitted child in `requested_layer`. Changes affect the whole folder. Exposure cels still require the animated member's ID.
+
+For a picture with a timeline, set `key_placement` on the plane and `key_camera` on the camera at zero-based frames. Use `sue_preview` to inspect the shot. `animate_plane` is reserved for raster drawings. Append strokes to a native vector source in its own layer coordinates with `sue_vector`. In Sue Paint, **Edit source** opens the flat artwork, and **Back to World Space** shows the result through the camera.
+
+To return a source to ordinary compositing, first release any World Space parent links with `release`. Then call `sue_world` with `{"action":"detach","camera":"CAMERA","member":"FOLDER"}`. Detach keeps the original layer hierarchy and the stored placement curves. The curves take effect again on reattachment.
+
+To attach an existing animation, pass the raster animation folder ID to
+`attach`. Each timeline needs a matching exposure row. A frame-specific
+`list` reply identifies that member as `animated_plane` and its source
+as `animation`. Look up `held_cel` for the drawing on that frame or
+null in a gap. Use that cel ID for ink and the folder ID for transform
+keys, facing and detach. Use `animate_plane` only when converting a
+single drawing into a new animation.
 
 ## Reuse a view and make a cut
 
@@ -848,6 +876,64 @@ clockwise. Check `item.output_quad` for the four corners of the view
 before export. Inspection does not seek. Existing keys require
 `replace:true`. Use `remove_camera_key` to remove all camera channels
 at one exact frame. For 3D drawing planes use `sue_world`.
+
+## Edit native lettering
+
+Call `sue_text` in the active Paint picture. Use a text layer ID from
+`sue_layer` for an update. To create a layer on top of the stack, omit
+`layer` and supply `text`, `x` and `y`. For a station sign, preview the
+lettering in a picture large enough for the specified coordinates.
+
+```json
+{"action":"preview","text":"MIRA","x":580,"y":344,"size":30,"color":"#fff7eb","bold":true,"center":true}
+```
+
+Read `bounds` as left, top, right and bottom in source picture pixels.
+The outline bounds include the supported inline settings and readings,
+before canvas clipping and World Space projection. `clipped` flags ink
+extending beyond the canvas. `missing` counts missing characters.
+A successful proposal has `blocked` set to null. Preview changes no
+layer or history. A new preview returns a null `layer`.
+
+Resend the fields to apply. Replace 17 with the preview's `revision`.
+Use the returned `layer` UUID in subsequent requests.
+
+```json
+{"action":"apply","if_revision":17,"text":"MIRA","x":580,"y":344,"size":30,"color":"#fff7eb","bold":true,"center":true}
+```
+
+Inspect the layer or change just the supplied fields. Each request is
+separate. Replace the sample ID and revision with your current values.
+
+```json
+{"action":"inspect","layer":"7d051b39-9b57-401e-ab4d-cc198daa5042"}
+```
+
+```json
+{"action":"preview","layer":"7d051b39-9b57-401e-ab4d-cc198daa5042","text":"MIRA 2","tracking":0.08}
+```
+
+```json
+{"action":"apply","if_revision":18,"layer":"7d051b39-9b57-401e-ab4d-cc198daa5042","text":"MIRA 2","tracking":0.08}
+```
+
+Each changed apply is one undo step. An update retains the layer ID,
+layer name, membership and camera placement. For live artwork the reply
+includes `camera` and `world_member`. When the source belongs to a
+projected folder, use the text child's ID to edit its lettering.
+
+Choose a family with `font`, including bundled Inter or Hack. An empty
+font selects the default. Use `size` 6 to 400 in pixels, `color` in
+opaque `#RRGGBB`, and any of `bold`, `italic`, `underline` or `strike`.
+Use `vertical` for columns. `center` positions the block around its
+anchor. `justify` aligns the lines within it using `start`, `middle` or
+`end`. Tracking ranges from -0.3 to 1.5 em and leading from 0.5 to 3
+times the font spacing. Set leading to 0 for the default.
+
+Use up to 4,096 printable characters including line breaks. The editing
+limit is 33,554,432 source pixels. Locked groups, curve text and unsupported
+metadata are protected. Unchanged words can move with their inline styles
+and readings. Use the Text tool to change the annotated words themselves.
 
 ## Draw and animate vector ink
 

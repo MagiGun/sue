@@ -5706,3 +5706,22 @@ writer counts omitted cue columns before it opens the destination.
 Use `sue_sheet` for local inspection and edits and `sue_file` for
 previewing or exchanging a sheet. Imports can guard the source stamp
 along with the session revision.
+
+### Live sources for a camera
+
+The camera relation lives on one existing layer or folder. A visible
+child resolves to its owner for placement and facing. Rendering uses
+the ordinary compositing stack for live art, including child masks
+and effects. The edit view isolates the source at picture coordinates.
+It removes that same stack from the guide. Cache invalidation follows
+the edited child as well as the camera.
+
+An existing exposure folder retains its sequence rows and drawing
+identities. Each timeline needs a unique matching row with supported
+raster children. A drawing at the playhead may be absent. Placement
+edits target the root. Ink edits target a held drawing. Detaching a
+member preserves its dormant placement curves.
+
+The Paint lettering facade shares native rendering, history and lock
+checks with the editor. The MCP bounds are in source space. A guarded
+edit keeps the layer identity, including attachment to its camera.

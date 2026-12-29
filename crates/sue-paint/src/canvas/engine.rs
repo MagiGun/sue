@@ -1036,6 +1036,7 @@ impl SuePaint {
                 return false;
             };
             if *layer != member
+                || crate::three::world::is_live_plane(&cx.world.arena, member)
                 || !crate::three::world::owner(&cx.world.arena, member)
                     .is_some_and(|world| crate::three::scene::editable(&cx.world.arena, world))
             {

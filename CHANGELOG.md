@@ -13,6 +13,14 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Attach editable text, vector art, layered folders and existing
+  raster animation folders to a World Space camera. Edit the source
+  in place or use the local MCP to update native lettering.
+- Find World Space and Exposure Sheet through command search. Phone
+  controls stay visible when you return to a selected World Space
+  layer. The Text dialog puts the custom color on its own row in
+  narrow windows.
+
 - Edit dialogue and camera notes alongside exposure timing. Choose a
   table from an XDTS book and check what a CSV copy will leave out.
 

@@ -18,6 +18,14 @@ fn ink_of(rgb: [u8; 3], main: [u8; 3], sub: [u8; 3]) -> usize {
     }
 }
 
+fn custom_ink(ui: &mut Ui, rgb: &mut [u8; 3], theme: &Theme) {
+    let [r, g, b] = *rgb;
+    let mut rgba = [r, g, b, 255];
+    if sue_wm::color_button(ui, "sue-paint-text-color", &mut rgba, false, theme).changed {
+        *rgb = [rgba[0], rgba[1], rgba[2]];
+    }
+}
+
 /// The Text tool's words, font, size, ink and placement. `main` and
 /// `sub` are the drawing colors the words can take.
 pub(super) fn text_ui(
@@ -50,6 +58,7 @@ pub(super) fn text_ui(
         edit.request_focus();
     }
     let default_font = tr!("default-font-inter");
+    let compact = ui.available_width() < theme.space(Space::P48) * 9.;
     form_grid(ui, "sue-paint-text", theme, |form| {
         let name = bare(tr!("font"));
         form.row(&name, |ui| {
@@ -125,38 +134,62 @@ pub(super) fn text_ui(
         form.row(&name, |ui| {
             let inks = [tr!("main-color"), tr!("sub-color"), tr!("text-own-color")];
             let chosen = ink_of(lettering.rgb, main, sub);
-            let picked = segmented("sue-paint-text-ink", &inks, Some(chosen)).show(ui, theme);
+            let picked = if compact {
+                // The custom ink has a labelled swatch on its own line.
+                segmented(
+                    "sue-paint-text-ink",
+                    &inks[..2],
+                    (chosen < 2).then_some(chosen),
+                )
+                .full_width()
+                .show(ui, theme)
+            } else {
+                segmented("sue-paint-text-ink", &inks, Some(chosen)).show(ui, theme)
+            };
             match picked.picked {
                 Some(0) => lettering.rgb = main,
                 Some(1) => lettering.rgb = sub,
                 _ => {}
             }
-            let [r, g, b] = lettering.rgb;
-            let mut rgba = [r, g, b, 255];
-            if sue_wm::color_button(ui, "sue-paint-text-color", &mut rgba, false, theme).changed {
-                lettering.rgb = [rgba[0], rgba[1], rgba[2]];
+            if !compact {
+                custom_ink(ui, &mut lettering.rgb, theme);
             }
         });
+        if compact {
+            form.row(&bare(tr!("text-own-color")), |ui| {
+                custom_ink(ui, &mut lettering.rgb, theme)
+            });
+        }
+        let center = tr!("centered");
+        let vertical = tr!("vertical-columns-right-to-left");
+        let toggle = |ui: &mut Ui, salt: &'static str, name: &str, on: &mut bool| {
+            let response = checkbox(salt, name, *on).show(ui, theme);
+            if response.clicked() {
+                *on = !*on;
+            }
+            tip(response, name, "", theme);
+        };
         form.wide(|ui| {
-            for (salt, name, on) in [
-                (
-                    "sue-paint-text-center",
-                    tr!("centered"),
-                    &mut lettering.center,
-                ),
-                (
+            toggle(ui, "sue-paint-text-center", &center, &mut lettering.center);
+            if !compact {
+                toggle(
+                    ui,
                     "sue-paint-text-vertical",
-                    tr!("vertical-columns-right-to-left"),
+                    &vertical,
                     &mut lettering.vertical,
-                ),
-            ] {
-                let response = checkbox(salt, &name, *on).show(ui, theme);
-                if response.clicked() {
-                    *on = !*on;
-                }
-                tip(response, &name, "", theme);
+                );
             }
         });
+        if compact {
+            form.wide(|ui| {
+                toggle(
+                    ui,
+                    "sue-paint-text-vertical",
+                    &tr!("vertical-text"),
+                    &mut lettering.vertical,
+                );
+            });
+        }
     });
     note(ui, &tr!("enter-starts-new-line-ctrl-enter"), theme);
     let commit = ui.input(|input| {

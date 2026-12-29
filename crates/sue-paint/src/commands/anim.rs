@@ -1580,7 +1580,8 @@ pub(super) const COMMANDS: &[Command<SuePaint>] = &[
         "exposure-sheet-ellipsis",
         "table",
         exposure_sheet,
-    ),
+    )
+    .with(Flags::PALETTE),
     c("anim.graph", "graph-editor", "graph", graph)
         .state(graph_state)
         .with(Flags::PALETTE),

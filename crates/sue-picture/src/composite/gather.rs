@@ -15,7 +15,9 @@ mod bilinear_tests;
 mod export;
 mod fx;
 pub(super) use fx::Cache as FxCache;
+mod artwork;
 mod shade;
+pub(crate) use artwork::{Artwork, ArtworkSampler};
 
 /// A correction layer's change, ready for every pixel: a table a channel
 /// for corrections that treat channels apart, else the filter itself.
@@ -501,6 +503,10 @@ pub(super) fn gather(arena: &Arena, picture: EntityId, options: RenderOptions) -
 
 /// What every layer of a gather needs to know.
 struct Gathering<'v> {
+    // The live plane ends at its own folder. Source ancestors and the
+    // camera's outer folders are applied later by their respective passes.
+    plane: Option<EntityId>,
+    outside: &'v [EntityId],
     options: RenderOptions,
     view: Option<&'v FrameView>,
     dpi: f64,
@@ -537,8 +543,32 @@ pub(super) fn passed_through<'a>(
     style: &mut LayerStyle,
     outer: &mut Vec<(&'a RasterTile2D, [i64; 2])>,
 ) {
+    inherit(arena, id, view, style, outer, None);
+}
+
+fn around(arena: &Arena, id: EntityId, root: Option<EntityId>) -> Vec<EntityId> {
+    if Some(id) == root {
+        return Vec::new();
+    }
+    let mut chain = crate::doc::folders_around(arena, id);
+    if let Some(root) = root
+        && let Some(end) = chain.iter().position(|&folder| folder == root)
+    {
+        chain.truncate(end + 1);
+    }
+    chain
+}
+
+fn inherit<'a>(
+    arena: &'a Arena,
+    id: EntityId,
+    view: Option<&FrameView>,
+    style: &mut LayerStyle,
+    outer: &mut Vec<(&'a RasterTile2D, [i64; 2])>,
+    plane: Option<(EntityId, bool)>,
+) {
     let mut through = true;
-    for folder in crate::doc::folders_around(arena, id) {
+    for folder in around(arena, id, plane.map(|(root, _)| root)) {
         let Ok(entity) = arena.get_by_id(folder) else {
             continue;
         };
@@ -547,6 +577,10 @@ pub(super) fn passed_through<'a>(
             around.opacity = opacity;
         }
         style.visible &= around.visible;
+        if let Some((_, drafts)) = plane {
+            style.visible &= (drafts || !around.draft)
+                && !view.is_some_and(|frame| frame.hidden.contains(&folder));
+        }
         if !through {
             continue;
         }
@@ -574,13 +608,43 @@ fn mask_raster(arena: &Arena, layer: EntityId) -> Option<(&RasterTile2D, [i64; 2
 
 /// The layer color the folders around `id` give it when it has none of
 /// its own: the nearest folder's with one on.
-fn inherited_color(arena: &Arena, id: EntityId, dpi: f64) -> crate::effects::Effects {
+fn inherited_color(arena: &Arena, id: EntityId, how: &Gathering<'_>) -> crate::effects::Effects {
+    let dpi = how.dpi;
     crate::doc::folders_around(arena, id)
         .into_iter()
+        .filter(|folder| !how.outside.contains(folder))
         .filter_map(|folder| arena.get_by_id(folder).ok())
         .map(|folder| crate::effects::Effects::of(folder, dpi))
         .find(|effects| effects.color.is_some())
         .unwrap_or_default()
+}
+
+// Only the editing canvas can show camera members in the ordinary stack.
+// Editing one child shows all the live plane's layers in their original order.
+fn flat(arena: &Arena, id: EntityId, view: Option<&FrameView>) -> bool {
+    use crate::three::world;
+    let editing = view.and_then(|v| v.world_edit);
+    if let Some(selected) = editing
+        && !view.is_some_and(|v| v.world_guide)
+        && world::is_world(arena, id)
+        && world::owner(arena, selected) == Some(id)
+    {
+        return false;
+    }
+    if editing == Some(id) || world::owner(arena, id).is_none() {
+        return true;
+    }
+    let Some(selected) = editing else {
+        return false;
+    };
+    let root = world::member(arena, selected);
+    if world::is_live_plane(arena, root) && world::member(arena, id) == root {
+        return true;
+    }
+    // Adjacent exposures of the same drawing plane can appear as onion skins.
+    view.is_some_and(|v| v.onion.iter().any(|s| s.cel == id))
+        && crate::anim::cel_folder(arena, selected)
+            .is_some_and(|folder| crate::anim::cel_folder(arena, id) == Some(folder))
 }
 
 /// One layer of the stack (not a folder), ready to composite.
@@ -590,26 +654,7 @@ fn gather_layer<'a>(
     how: &Gathering<'_>,
     below: Option<&Layer<'a>>,
 ) -> Option<Layer<'a>> {
-    // A member is sampled by its world camera, never also as a flat
-    // layer. Only the editing canvas swaps a scene for its source art.
-    let editing = how.view.and_then(|v| v.world_edit);
-    // In flat drawing mode adjacent exposures of this same plane can
-    // also appear as ordinary onion skins. Never stack other world art.
-    let onion = editing.is_some_and(|cel| {
-        how.view
-            .is_some_and(|v| v.onion.iter().any(|s| s.cel == entity.id()))
-            && crate::anim::cel_folder(arena, cel)
-                .is_some_and(|folder| crate::anim::cel_folder(arena, entity.id()) == Some(folder))
-    });
-    if !onion
-        && editing != Some(entity.id())
-        && crate::three::world::owner(arena, entity.id()).is_some()
-        || editing.is_some_and(|member| {
-            !how.view.is_some_and(|v| v.world_guide)
-                && crate::three::world::is_world(arena, entity.id())
-                && crate::three::world::owner(arena, member) == Some(entity.id())
-        })
-    {
+    if how.plane.is_none() && !flat(arena, entity.id(), how.view) {
         return None;
     }
     let mut style = LayerStyle::of(entity);
@@ -624,14 +669,25 @@ fn gather_layer<'a>(
     // The base already carries the common Through folders' masks,
     // opacity and visibility. The light has its own mask and opacity.
     if !shade {
-        passed_through(arena, entity.id(), how.view, &mut style, &mut outer);
+        inherit(
+            arena,
+            entity.id(),
+            how.view,
+            &mut style,
+            &mut outer,
+            how.plane.map(|root| (root, how.options.drafts)),
+        );
     }
     let mut tint = None;
     let mut placed = None;
     if let Some(view) = how.view
         && view.hidden.contains(&entity.id())
     {
-        match view.onion.iter().find(|skin| skin.cel == entity.id()) {
+        match view
+            .onion
+            .iter()
+            .find(|skin| how.plane.is_none() && skin.cel == entity.id())
+        {
             Some(skin) => {
                 style.opacity *= skin.opacity;
                 tint = Some((skin.color, skin.tint));
@@ -697,7 +753,7 @@ fn gather_layer<'a>(
     let effects = if LayerKind::of(entity) == LayerKind::Raster {
         let mut effects = crate::effects::Effects::of(entity, how.dpi);
         if effects.color.is_none() {
-            let around = inherited_color(arena, entity.id(), how.dpi);
+            let around = inherited_color(arena, entity.id(), how);
             effects.color = around.color;
             effects.sub_color = around.sub_color;
         }
@@ -742,7 +798,14 @@ fn gather_group<'a>(
         style.opacity = opacity;
     }
     let mut outer = Vec::new();
-    passed_through(arena, folder, how.view, &mut style, &mut outer);
+    inherit(
+        arena,
+        folder,
+        how.view,
+        &mut style,
+        &mut outer,
+        how.plane.map(|root| (root, how.options.drafts)),
+    );
     if let Some(view) = how.view
         && view.hidden.contains(&folder)
     {
@@ -775,6 +838,8 @@ impl FrameView {
     ) -> Option<Cow<'a, [u8]>> {
         let [w, h] = picture::size(page)?;
         let how = Gathering {
+            plane: None,
+            outside: &[],
             options: RenderOptions {
                 paper: false,
                 drafts: false,
@@ -827,6 +892,8 @@ impl FrameView {
         let page = arena.get_by_id(picture).ok()?;
         let [w, h] = picture::size(page)?;
         let how = Gathering {
+            plane: None,
+            outside: &[],
             options: RenderOptions {
                 paper: false,
                 drafts: false,
@@ -915,6 +982,8 @@ pub(super) fn gather_stack<'a>(
     view: Option<&FrameView>,
 ) -> Vec<Layer<'a>> {
     let how = Gathering {
+        plane: None,
+        outside: &[],
         options,
         view,
         dpi: arena
@@ -924,6 +993,17 @@ pub(super) fn gather_stack<'a>(
             .and_then(sue_core::Value::as_f64)
             .unwrap_or(72.0),
     };
+    stack(arena, picture::layers(arena, picture), how)
+}
+
+// A live source uses the very same isolation, clipping, mask and shading
+// rules. Its eligible ids are already in picture order, excluding cameras.
+fn stack<'a>(
+    arena: &'a Arena,
+    ids: impl IntoIterator<Item = EntityId>,
+    how: Gathering<'_>,
+) -> Vec<Layer<'a>> {
+    let view = how.view;
     // The folders composited on their own that are open, outermost first,
     // each with the members gathered so far; the picture's own stack is
     // the first.
@@ -936,12 +1016,12 @@ pub(super) fn gather_stack<'a>(
             stack.push(group);
         }
     };
-    for id in picture::layers(arena, picture) {
+    for id in ids {
         let Ok(entity) = arena.get_by_id(id) else {
             continue;
         };
         // The folders composited on their own around it, outermost first.
-        let mut chain: Vec<EntityId> = crate::doc::folders_around(arena, id)
+        let mut chain: Vec<EntityId> = around(arena, id, how.plane)
             .into_iter()
             .filter(|folder| folder_mode(arena, *folder, view) != sue_model::BlendMode::Through)
             .collect();
@@ -959,12 +1039,24 @@ pub(super) fn gather_stack<'a>(
         if crate::doc::is_folder(arena, id) {
             continue;
         }
+        // Do not insert an empty isolated group for a projected stack.
+        // It could otherwise become the clipping base of unrelated layers.
+        let Some(layer) = gather_layer(
+            arena,
+            entity,
+            &how,
+            if chain.len() == shared {
+                open.last().and_then(|(_, stack)| stack.last())
+            } else {
+                None
+            },
+        ) else {
+            continue;
+        };
         for folder in &chain[shared..] {
             open.push((Some(*folder), Vec::new()));
         }
-        if let Some((_, stack)) = open.last_mut()
-            && let Some(layer) = gather_layer(arena, entity, &how, stack.last())
-        {
+        if let Some((_, stack)) = open.last_mut() {
             shade::push(stack, layer);
         }
     }

@@ -1,12 +1,16 @@
 //! A World Space layer viewed through a single perspective camera.
-//! Drawings stay in their source rasters. Only models need intermediate
-//! color and depth images. Each worker reuses one list of hits per band.
+//! Artwork stays in its native layers. Models need intermediate color
+//! and depth images. Each worker reuses one list of hits per band.
+
+use std::cell::OnceCell;
+use std::collections::HashMap;
+use std::sync::Arc;
 
 use sue_core::{Arena, EntityId, PixelFormat, RasterTile2D};
 use sue_model::BlendMode;
 use sue_model::picture::{self, LayerStyle};
 
-use crate::composite::{FrameView, LiveStroke, SampleMap};
+use crate::composite::{Artwork, ArtworkSampler, FrameView, LiveStroke, SampleMap};
 use crate::three::{self, Camera, Placement, View3D, Window, surface::in_bands};
 use crate::{doc, warp};
 
@@ -75,6 +79,7 @@ struct Shot<'a> {
     view: View3D,
     camera: Camera,
     editing: Option<EntityId>,
+    artwork: OnceCell<HashMap<EntityId, Arc<Artwork<'a>>>>,
     placements: std::cell::RefCell<super::parent::Resolver<'a>>,
 }
 
@@ -100,7 +105,8 @@ impl<'a> Shot<'a> {
         let editing = frame
             .filter(|f| f.world_guide)
             .and_then(|f| f.world_edit)
-            .filter(|id| super::owner(arena, *id) == Some(world) && !three::is_3d(arena, *id));
+            .filter(|id| super::owner(arena, *id) == Some(world) && !three::is_3d(arena, *id))
+            .map(|id| super::edit_source(arena, id));
         let preview = if editing.is_some() {
             longest.div_ceil(960)
         } else if view.fast {
@@ -123,6 +129,7 @@ impl<'a> Shot<'a> {
             drafts,
             view,
             editing,
+            artwork: OnceCell::new(),
             camera: Camera::new(&view, size, FRAME),
             placements: std::cell::RefCell::new(super::parent::Resolver::new(arena, world, frame)),
         })
@@ -258,6 +265,25 @@ impl<'a> Shot<'a> {
                     continue;
                 };
                 Source::Model(model)
+            } else if arena
+                .get_by_id(id)
+                .is_ok_and(|entity| super::live::native(arena, entity))
+                && super::direct_owner(arena, id) == Some(self.world)
+            {
+                let Some(projection) = self.plane(id) else {
+                    continue;
+                };
+                // All destination windows and the pick path read the same
+                // unprojected picture coordinates. Gather just once per shot.
+                let artwork = self.artwork.get_or_init(|| {
+                    Artwork::gather(arena, self.picture, self.world, frame, self.drafts)
+                });
+                let art = artwork.get(&id)?;
+                if let Some(tile) = art.raster() {
+                    Source::Plane(tile, projection)
+                } else {
+                    Source::Artwork(Arc::clone(art), projection)
+                }
             } else {
                 let Some(tile) =
                     doc::raster(arena, id).filter(|r| r.format() == PixelFormat::Rgba8)
@@ -342,6 +368,7 @@ fn paint_window<'a>(
     let rows = &mut output[area.y * stride..area.bottom * stride];
     in_bands(rows, stride, |first, band| {
         let mut hits = Vec::with_capacity(passes.len());
+        let mut sampler = ArtworkSampler::default();
         for (row, line) in band.chunks_exact_mut(stride).enumerate() {
             let y = ((area.y + first + row) as f32 + 0.5).min(last[1]);
             let row = &mut line.as_chunks_mut::<4>().0[area.x..area.right];
@@ -367,7 +394,7 @@ fn paint_window<'a>(
                 let mut opaque = f32::INFINITY;
                 for &index in candidates {
                     let pass = &passes[index];
-                    if let Some(hit) = pass.before(point, view, opaque) {
+                    if let Some(hit) = pass.before(point, view, opaque, &mut sampler) {
                         let sample = Sample {
                             hit,
                             blend: pass.layer.blend,
@@ -440,6 +467,8 @@ impl<'a> Layer<'a> {
         dpi: f64,
     ) -> Option<Self> {
         let entity = arena.get_by_id(id).ok()?;
+        let artwork =
+            super::live::native(arena, entity) && super::direct_owner(arena, id).is_some();
         let mut effects = crate::effects::Effects::of(entity, dpi);
         let own = LayerStyle::of(entity);
         let preview = |id| {
@@ -466,10 +495,14 @@ impl<'a> Layer<'a> {
                 .unwrap_or(style.opacity)
                 .clamp(0., 1.);
             if target == id {
-                opacity = effects.laid_opacity(amount);
+                // A live stack has already applied its own style. Only
+                // enclosing folders outside that stack still contribute.
+                if !artwork {
+                    opacity = effects.laid_opacity(amount);
+                }
                 continue;
             }
-            if effects.color.is_none() {
+            if !artwork && effects.color.is_none() {
                 let parent = crate::effects::Effects::of(arena.get_by_id(target).ok()?, dpi);
                 effects.color = parent.color;
                 effects.sub_color = parent.sub_color;
@@ -495,6 +528,20 @@ impl<'a> Layer<'a> {
         }
         if opacity <= 0. || cel.as_ref().is_some_and(|c| c.opacity <= 0.) {
             return None;
+        }
+        if artwork {
+            return Some(Self {
+                live: None,
+                blend,
+                opacity,
+                offset: [0.; 2],
+                mask: None,
+                outer,
+                cel,
+                motion: None,
+                affine: None,
+                effects: None,
+            });
         }
         Some(Self {
             live: None,
@@ -562,6 +609,7 @@ impl<'a> Layer<'a> {
 
 enum Source<'a> {
     Plane(&'a RasterTile2D, plane::Projection),
+    Artwork(Arc<Artwork<'a>>, plane::Projection),
     Model(model::Model),
 }
 
@@ -574,13 +622,22 @@ struct Pass<'a> {
 impl Pass<'_> {
     // Picking examines each candidate independently.
     fn at(&self, point: [f32; 2], view: &View3D) -> Option<Hit> {
-        self.before(point, view, f32::INFINITY)
+        self.before(point, view, f32::INFINITY, &mut ArtworkSampler::default())
     }
 
-    fn before(&self, point: [f32; 2], view: &View3D, opaque: f32) -> Option<Hit> {
+    fn before(
+        &self,
+        point: [f32; 2],
+        view: &View3D,
+        opaque: f32,
+        sampler: &mut ArtworkSampler,
+    ) -> Option<Hit> {
         match &self.source {
             Source::Plane(tile, projection) => {
                 projection.at(point, tile, &self.layer, view.fast, opaque)
+            }
+            Source::Artwork(artwork, projection) => {
+                projection.artwork(point, artwork, &self.layer, view.fast, opaque, sampler)
             }
             Source::Model(model) => {
                 let point = point.map(|a| a * view.shrink as f32);

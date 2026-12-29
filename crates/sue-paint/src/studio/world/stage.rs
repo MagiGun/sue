@@ -76,7 +76,8 @@ impl SuePaint {
         let Some(member) = self.extras.world.projected else {
             return;
         };
-        let Some(world) = world::owner(arena, member).filter(|_| self.layer() == Some(member))
+        let Some(world) = world::owner(arena, member)
+            .filter(|_| self.layer() == Some(member) && !world::is_live_plane(arena, member))
         else {
             self.extras.world.projected = None;
             self.extras.world.ink_map = None;
@@ -114,7 +115,8 @@ impl SuePaint {
         }
         let blender =
             tool == Tool::Blend && crate::canvas::engine::is_blender(self.toolbox.current());
-        if (!tool.paints() && !blender)
+        if world::is_live_plane(&cx.world.arena, id)
+            || (!tool.paints() && !blender)
             || tool == Tool::Figure
             || self
                 .doc()

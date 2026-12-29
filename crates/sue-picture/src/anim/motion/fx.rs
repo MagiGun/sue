@@ -193,6 +193,16 @@ impl Sample {
         }
     }
 
+    /// A projected tile can read each preceding stage through its own
+    /// source tiles. Splitting here bounds the active halo by the largest
+    /// single filter while preserving the native order and RGBA8 rounding.
+    pub(crate) fn split_last(mut self) -> (usize, Option<Self>, Self) {
+        let at = self.0.iter().rposition(Option::is_some).unwrap_or(0);
+        let mut stage = Self::default();
+        stage.0[0] = self.0[at].take();
+        (at, self.finish(), stage)
+    }
+
     pub(crate) fn padding(self) -> u32 {
         self.0.into_iter().flatten().map(Settings::padding).sum()
     }
@@ -222,14 +232,15 @@ fn routing(layer: &Entity) -> [(Kind, bool); 4] {
 }
 
 /// Layer or isolated folder suitable for a two-dimensional effect. A
-/// correction needs its backdrop and a World member needs its camera.
+/// correction needs its backdrop. Live planes composite the effect before projection.
 #[must_use]
 pub fn target(arena: &Arena, picture_id: EntityId, layer: EntityId) -> bool {
     let Ok(entity) = arena.get_by_id(layer) else {
         return false;
     };
     picture::picture_of(arena, layer) == Some(picture_id)
-        && crate::three::world::owner(arena, layer).is_none()
+        && (crate::three::world::owner(arena, layer).is_none()
+            || crate::three::world::is_live_plane(arena, layer))
         && (doc::is_folder(arena, layer)
             || picture::LayerKind::of(entity) == picture::LayerKind::Raster
             || matches!(

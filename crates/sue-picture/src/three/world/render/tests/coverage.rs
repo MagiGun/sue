@@ -57,7 +57,11 @@ fn opaque_depth_rejects_ties_but_a_later_plane_can_cross_in_front() {
         let front = passes[0].at(at, &view).unwrap();
         assert_eq!(front.alpha, 1.);
         assert_eq!(passes[1].at(at, &view).unwrap().depth, front.depth);
-        assert!(passes[1].before(at, &view, front.depth).is_none());
+        assert!(
+            passes[1]
+                .before(at, &view, front.depth, &mut ArtworkSampler::default())
+                .is_none()
+        );
     }
     compare(&s, &view, None);
     assert_eq!(pixel(&s.draw(view, None), 32, 32), RED);

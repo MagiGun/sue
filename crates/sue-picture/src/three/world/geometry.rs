@@ -179,7 +179,8 @@ pub fn fit_at_frame(
     let layer = arena
         .get_by_id(id)
         .map_err(|_| tr!("world-model-pick-plane"))?;
-    let extent = if crate::anim::is_animation_folder(arena, id) {
+    let live = super::is_live_plane(arena, id);
+    let extent = if live || crate::anim::is_animation_folder(arena, id) {
         size
     } else {
         let raster = doc::raster(arena, id).ok_or_else(|| tr!("world-model-pick-plane"))?;
@@ -218,7 +219,11 @@ pub fn fit_at_frame(
     // The renderer maps the picture center to the placement origin, even
     // if the source image is smaller than the picture or has been moved.
     let [w, h] = size.map(|side| side as f32);
-    let [x, y] = LayerStyle::of(layer).offset.map(|n| n as f32);
+    let [x, y] = if live {
+        [0.; 2]
+    } else {
+        LayerStyle::of(layer).offset.map(|n| n as f32)
+    };
     let [a, b] = extent.map(|side| side as f32);
     let source = if crate::anim::is_animation_folder(arena, id) {
         super::sources(arena, picture, world, frame)

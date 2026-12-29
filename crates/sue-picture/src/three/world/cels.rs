@@ -298,9 +298,10 @@ pub(crate) fn check_folder(
     Ok(())
 }
 
-fn drawing(arena: &Arena, picture: EntityId, folder: EntityId, id: EntityId) -> bool {
-    doc::folder_of(arena, id) == Some(folder)
-        && picture::picture_of(arena, id) == Some(picture)
+pub(super) fn drawing(arena: &Arena, picture: EntityId, folder: EntityId, id: EntityId) -> bool {
+    arena.relations().sources(id, doc::MEMBER) == [folder]
+        && arena.relations().sources(id, sue_core::CHILD) == [picture]
+        && arena.relations().targets(id, doc::MEMBER).is_empty()
         && arena.relations().targets(id, CAMERA).is_empty()
         && raster(arena, id)
 }
@@ -312,10 +313,7 @@ fn row(arena: &Arena, picture: EntityId, folder: EntityId) -> Option<(&Track, Ra
         return None;
     }
     let sequence = anim::timeline(arena, picture)?;
-    let track = sequence
-        .tracks
-        .iter()
-        .find(|track| track.kind == anim::CELS && anim::track_folder(track) == Some(folder))?;
+    let track = super::exposure::row(sequence, folder)?;
     Some((track, sequence.rate))
 }
 

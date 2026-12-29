@@ -90,7 +90,7 @@ fn validate(a: &Json) -> Result<&str, String> {
     Ok(action)
 }
 
-fn uuid(a: &Json, key: &str) -> Result<EntityId, String> {
+pub(super) fn uuid(a: &Json, key: &str) -> Result<EntityId, String> {
     a[key]
         .as_str()
         .and_then(|s| {
@@ -98,6 +98,17 @@ fn uuid(a: &Json, key: &str) -> Result<EntityId, String> {
             (!id.is_nil() && id.to_string().eq_ignore_ascii_case(s)).then_some(id)
         })
         .ok_or_else(|| format!("Supply a {key} UUID from the current picture."))
+}
+
+/// Share the same membership and lock checks with native source editors.
+pub(super) fn layer_locked(
+    arena: &Arena,
+    picture: EntityId,
+    layer: EntityId,
+) -> Result<bool, String> {
+    let stack = Stack::read(arena, picture);
+    stack.index(layer)?;
+    stack.locked(&stack.chain(layer)?)
 }
 
 /// Look up native relations afresh for each request. A layer is a child
@@ -348,6 +359,7 @@ impl Stack<'_> {
         }
         if let Some(owner) = three::world::owner(arena, id) {
             item["world"] = owner.to_string().into();
+            item["world_member"] = three::world::member(arena, id).to_string().into();
         }
         if let Some(tile) = doc::raster(arena, id) {
             item["size"] = json!([tile.width(), tile.height()]);

@@ -98,6 +98,7 @@ impl SuePaint {
                 let cel = self
                     .doc()
                     .and_then(|d| CelInfo::of(arena, d.picture, member, self.world_frame()));
+                let live = world::is_live_plane(arena, member);
                 let animated = cel.is_some();
                 let has_source = cel.as_ref().is_none_or(|info| info.drawing);
                 if let Some(info) = cel {
@@ -116,7 +117,15 @@ impl SuePaint {
                         .enabled(duplicate),
                     );
                 }
-                if editing && self.extras.world.projected == self.layer() {
+                if live {
+                    if !editing {
+                        out.push(Item::new(
+                            tr!("world-panel-edit"),
+                            tr!("world-live-edit-help"),
+                            Action::Edit(member),
+                        ));
+                    }
+                } else if editing && self.extras.world.projected == self.layer() {
                     out.push(
                         Item::new(
                             tr!("world-flat"),
@@ -152,6 +161,7 @@ impl SuePaint {
                     ));
                 }
                 if !animated
+                    && !live
                     && self.picture().is_some_and(|picture| {
                         world::cels::can_convert(arena, picture, world, member)
                     })
@@ -376,6 +386,7 @@ impl SuePaint {
             items.sort_by_key(|item| match item.action {
                 Action::Arrange(mode) if mode == current => 0,
                 Action::Draw(_) | Action::Poses(_) => 1,
+                Action::Edit(id) if world::is_live_plane(arena, id) => 1,
                 Action::KeyFigure(_) => 2,
                 Action::KeyMember(_) => 3,
                 _ => 4,
@@ -536,5 +547,52 @@ impl SuePaint {
         if let Some(action) = clicked.or_else(|| self.extras.world.pending.take()) {
             self.world_action(cx, action);
         }
+    }
+}
+
+#[cfg(test)]
+mod live_tests {
+    use super::*;
+
+    #[test]
+    fn live_sources_offer_native_edit_and_keep_raster_only_actions_off_the_strip() {
+        crate::canvas::with_test_layers(Vec::new(), |paint, cx, _| {
+            let page = paint.picture().unwrap();
+            paint.new_world(cx);
+            let camera = paint.layer().unwrap();
+            let (make, source) =
+                crate::doc::add_vector_layer(&cx.world.arena, page, None, "Ink".into()).unwrap();
+            assert!(SuePaint::apply(cx, make));
+            paint.world_action(cx, Action::Attach(source));
+            let items = paint.stage_items(&cx.world.arena, camera, Some(source));
+            assert!(items.iter().any(|item| item.action == Action::Edit(source)));
+            assert!(
+                items
+                    .iter()
+                    .any(|item| item.action == Action::Frame(source))
+            );
+            assert!(!items.iter().any(|item| matches!(
+                item.action,
+                Action::Draw(_) | Action::Cel(_, CelAction::Animate)
+            )));
+            paint.world_action(cx, Action::Edit(source));
+            // A stale press or undo cannot turn an editable source into a paint plane.
+            paint.extras.world.projected = Some(source);
+            paint.prepare_world_input(&cx.world.arena);
+            assert!(paint.extras.world.projected.is_none());
+            assert!(paint.extras.world.ink_map.is_none());
+            assert_eq!(paint.world_canvas_state(&cx.world.arena).0, Some(source));
+            paint.enter_world(cx);
+            paint.world_action(cx, Action::AddPlane);
+            let raster = paint.layer().unwrap();
+            paint.enter_world(cx);
+            let items = paint.stage_items(&cx.world.arena, camera, Some(raster));
+            assert!(items.iter().any(|item| item.action == Action::Draw(raster)));
+            assert!(
+                items
+                    .iter()
+                    .any(|item| item.action == Action::Cel(raster, CelAction::Animate))
+            );
+        });
     }
 }

@@ -18,6 +18,7 @@ mod protocol;
 mod rates;
 mod sheet;
 mod swatches;
+mod text;
 mod timeline_effects;
 mod timing;
 mod ui;
@@ -104,6 +105,7 @@ fn registry() -> Vec<Tool> {
         document::preview_tool(),
         document::inspect_tool(),
         layers::layer_tool(),
+        text::tool_spec(),
         paths::path_tool(),
         files::tool_spec(),
         ui::tool_spec(),
@@ -144,7 +146,9 @@ fn registry() -> Vec<Tool> {
                 }
             }
         }
-        let revision = if entry.schema["name"] == "sue_sheet" {
+        let revision = if entry.schema["name"] == "sue_text" {
+            "Required for apply. Use the revision returned by the text preview."
+        } else if entry.schema["name"] == "sue_sheet" {
             "Required for apply. Use the revision from the reviewed sheet."
         } else {
             "Optional. Reject stale changes after another edit."
@@ -342,6 +346,10 @@ impl Session {
             }
         }
         let before = self.runtime.revision();
+        if name == "sue_text" && args["action"] == "apply" && args["if_revision"].as_u64().is_none()
+        {
+            return Err("Apply requires if_revision from a current text preview.".into());
+        }
         if name == "sue_sheet"
             && args["action"] == "apply"
             && args["if_revision"].as_u64().is_none()
@@ -375,6 +383,7 @@ impl Session {
                 "sue_between"
                     | "sue_limb"
                     | "sue_sheet"
+                    | "sue_text"
                     | "sue_timing"
                     | "sue_motion"
                     | "sue_timeline_effects"

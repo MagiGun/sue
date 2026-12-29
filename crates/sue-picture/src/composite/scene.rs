@@ -17,6 +17,8 @@ use crate::three::{self, View3D};
 #[cfg(test)]
 mod cache_tests;
 #[cfg(test)]
+mod live_tests;
+#[cfg(test)]
 mod tests;
 
 /// A model and its painted textures can change independently of the
@@ -52,6 +54,40 @@ struct Frame<'a> {
     view: Option<&'a FrameView>,
     drafts: bool,
     ink: Option<(EntityId, u64, &'a dyn LiveStroke)>,
+}
+
+// Include both child order and the folder tree. Moving a row into a
+// neighbor can change its masks without changing the picture's row order.
+fn artwork_stamp(
+    arena: &Arena,
+    rows: &[EntityId],
+    stamp: &mut DefaultHasher,
+    affected: &mut HashSet<EntityId>,
+) {
+    let watch = |id: EntityId, stamp: &mut DefaultHasher| {
+        (id, super::preview::source_revision(arena, id)).hash(stamp);
+        if let Some(tile) = crate::doc::raster(arena, id) {
+            tile.tile_revisions().hash(stamp);
+        }
+    };
+    rows.len().hash(stamp);
+    for &row in rows {
+        affected.insert(row);
+        crate::doc::folder_of(arena, row).hash(stamp);
+        watch(row, stamp);
+        if let Some(mask) = crate::doc::mask_of(arena, row) {
+            watch(mask, stamp);
+        }
+        if let Ok(entity) = arena.get_by_id(row) {
+            if entity.class() == crate::doc::MATERIAL_LAYER {
+                if let Some(image) = crate::doc::linked::image_id(arena, row) {
+                    watch(image, stamp);
+                }
+            } else if let Some(color) = crate::doc::swatches::link(entity) {
+                watch(color, stamp);
+            }
+        }
+    }
 }
 
 /// A held camera must stay cheap while other characters and cameras move.
@@ -108,6 +144,12 @@ fn shot_frame(view: &FrameView, ids: &HashSet<EntityId>) -> FrameView {
             .collect(),
         fill_colors: view
             .fill_colors
+            .iter()
+            .filter(|(id, _)| include(id))
+            .copied()
+            .collect(),
+        fx: view
+            .fx
             .iter()
             .filter(|(id, _)| include(id))
             .copied()
@@ -211,6 +253,10 @@ impl CameraRasters {
             if world {
                 entity.revision().hash(&mut stamp);
                 drafts.hash(&mut stamp);
+                // The renderer excludes these folders from member masks
+                // and motion. Moving the camera or one of its folders
+                // changes that boundary without touching either entity.
+                crate::doc::folders_around(arena, id).hash(&mut stamp);
                 // World planes evaluate their tone grid in source space.
                 // A DPI-only edit changes it without touching any member.
                 let dpi = arena
@@ -219,7 +265,9 @@ impl CameraRasters {
                     .and_then(|page| page.properties().f64(sue_model::picture::DPI))
                     .unwrap_or(72.);
                 dpi.to_bits().hash(&mut stamp);
-                for parent in three::world::members(arena, picture, id) {
+                let members = three::world::members(arena, picture, id);
+                let artwork = three::world::live_layers(arena, picture, &members);
+                for parent in members {
                     // An empty exposure still drives any attached children.
                     // Watch its placement and links even with no raster.
                     if let Some((target, link)) = three::world::parent_stamp(arena, parent) {
@@ -244,14 +292,21 @@ impl CameraRasters {
                     }
                     // The guide omits the working plane. Painting new pixels
                     // on it must not force another 3D scene render.
-                    if view.is_some_and(|v| v.world_guide && v.world_edit == Some(member))
+                    if let Some(selected) =
+                        view.filter(|v| v.world_guide).and_then(|v| v.world_edit)
+                        && three::world::edit_source(arena, selected) == member
                         && let Ok(plane) = arena.get_by_id(member)
                     {
+                        affected.insert(selected);
                         three::world::faces_camera(arena, id, member).hash(&mut stamp);
                         for (_, n) in three::Placement::of(plane).values() {
                             n.to_bits().hash(&mut stamp);
                         }
                         continue;
+                    }
+                    if let Some(rows) = artwork.get(&member) {
+                        view.is_some_and(|v| v.palette_colors).hash(&mut stamp);
+                        artwork_stamp(arena, rows, &mut stamp, &mut affected);
                     }
                     for related in
                         std::iter::once(member).chain(crate::doc::folders_around(arena, member))
@@ -259,7 +314,7 @@ impl CameraRasters {
                         if view.is_some() {
                             affected.insert(related);
                         }
-                        super::preview::source_revision(arena, related).hash(&mut stamp);
+                        (related, super::preview::source_revision(arena, related)).hash(&mut stamp);
                         if let Some(mask) = crate::doc::mask_of(arena, related) {
                             mask.hash(&mut stamp);
                             super::preview::source_revision(arena, mask).hash(&mut stamp);

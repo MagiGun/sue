@@ -36,16 +36,28 @@ struct Row {
 }
 
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
-enum Kind {
+pub(super) enum Kind {
     Plane,
+    Text,
+    Vector,
+    Folder,
     Animation,
     Figure,
     Model,
 }
 impl Kind {
-    fn of(arena: &Arena, id: EntityId) -> Self {
+    pub(super) fn of(arena: &Arena, id: EntityId) -> Self {
         if anim::is_animation_folder(arena, id) {
             Self::Animation
+        } else if crate::doc::is_folder(arena, id) {
+            Self::Folder
+        } else if crate::vector::is_vector(arena, id) {
+            Self::Vector
+        } else if arena
+            .get_by_id(id)
+            .is_ok_and(|e| e.class() == crate::doc::TEXT)
+        {
+            Self::Text
         } else if figure::of_layer(arena, id).is_some() {
             Self::Figure
         } else if three::is_3d(arena, id) {
@@ -57,14 +69,20 @@ impl Kind {
     fn label(self) -> String {
         match self {
             Self::Plane => tr!("world-browser-plane"),
+            Self::Text => tr!("text"),
+            Self::Vector => tr!("vector-layer"),
+            Self::Folder => tr!("layer-folder"),
             Self::Animation => tr!("world-browser-cels"),
             Self::Figure => tr!("drawing-figure"),
             Self::Model => tr!("world-browser-model"),
         }
     }
-    fn icon(self) -> Icon {
+    pub(super) fn icon(self) -> Icon {
         match self {
             Self::Plane => Icon::Draw,
+            Self::Text => Icon::ToolText,
+            Self::Vector => Icon::ToolCorrectLine,
+            Self::Folder => Icon::Folder,
             Self::Animation => Icon::AnimationFolder,
             Self::Model | Self::Figure => Icon::Cube,
         }
@@ -74,7 +92,7 @@ impl Kind {
 impl Browser {
     fn matches(row: &Row, filter: usize, words: &[&str]) -> bool {
         let fits = match filter {
-            1 => matches!(row.kind, Kind::Plane | Kind::Animation),
+            1 => !matches!(row.kind, Kind::Model | Kind::Figure),
             2 => row.kind == Kind::Animation,
             3 => row.kind == Kind::Figure,
             4 => row.kind == Kind::Model,

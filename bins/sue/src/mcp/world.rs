@@ -29,6 +29,7 @@ const ACTIONS: &[(&str, &str)] = &[
     ("new_plane", "camera frame name"),
     ("add_model", "camera frame model name"),
     ("attach", "camera member"),
+    ("detach", "camera member"),
     ("rig", "camera member frame joint"),
     (
         "pose",
@@ -91,7 +92,7 @@ pub(super) fn schema() -> Value {
             "description":ACTIONS.iter().map(|(action,fields)| format!("{action} accepts {fields}")).collect::<Vec<_>>().join(". ")},
         "shot":{"type":"integer","minimum":0,"maximum":world::shots::MAX_SHOTS-1,"description":"Zero-based index in this camera's shots from list. Refresh after deleting shots."},
         "camera": {"type":"string", "format":"uuid", "description":"World camera ID. Defaults to the topmost camera."},
-        "member": {"type":"string", "format":"uuid", "description":"Member ID from list. For attach, an unattached raster or model layer in this picture."},
+        "member": {"type":"string", "format":"uuid", "description":sue_lang::tr!("paint","world-track-mcp-attach")},
         "frame": {"type":"integer", "minimum":0, "maximum":99999, "description":"Zero-based. Required for keys, animated poses, new_cel, duplicate_cel and mark_cel. Sampling defaults to frame 0."},
         "parent": {"type":"string","format":"uuid","description":"A different member in this camera."},
         "joint":{"type":"integer","minimum":0,"description":"Zero-based index from rig. On rig, include it for the joint socket in world coordinates. On pose or key_figure, specify at least one angle with it."},
@@ -114,13 +115,14 @@ pub(super) fn schema() -> Value {
         "description": concat!(
             "Inspect or edit the active picture's World Space. list returns cameras, evaluated member placements and held_cel IDs. ",
             "Use new_camera, then new_plane, add_model (model required), or attach. ",
+            "list reports source_kind and live_source. A live plane keeps its original native layers. detach returns the source to flat compositing and keeps its placement. ",
             "save_shot remembers the playhead lens under a name. list returns shots and camera_keys. use_shot keys a move, cut_shot changes instantly and holds. Both need frame on a timeline. ",
             "rig samples joints, limits, presets and intrinsic model_placement at frame. figure_keys lists pose frames only. figure_keyed indicates active animation. ",
             "pose and key_figure apply a preset, then left_hand and right_hand, then joint angles (bend, twist, swing) in degrees. Omit frame and ease for a static figure. Animated figures require frame. Disabled or incomplete figure keys must be restored before posing. ",
             "key_figure requires member and frame on a timeline. New keys default to smooth. Editing a key preserves its interpolation. ",
             "rig returns figure_ease (null between keys, mixed for different curves). ease_figure requires frame and ease. remove_figure_key deletes only the pose at frame, keeping the camera and placement. ",
             "bind follows a parent or joint. release unlinks at the displayed position. Specify frame for the desired pose. Placement offsets are local. world_placement and parent_socket are evaluated. ",
-            "animate_plane converts a member to a cel folder, preserving its drawing, and starts a 24-frame timeline if absent. ",
+            "animate_plane converts a raster plane to a cel folder, preserving its drawing, and starts a 24-frame timeline if absent. ",
             "Use the returned member for new_cel or duplicate_cel. Occupied assignments advance to the next free frame. ",
             "mark_cel sets a role on the exposed drawing across holds and repeats. list returns its drawing_role. ",
             "facing sets the member's facing mode. place edits x/y/z in world units, yaw/pitch/roll in degrees and scale. ",
@@ -243,6 +245,14 @@ fn inspect(
             } else {
                 "plane"
             };
+            let source_kind = match layer.class() {
+                sue_paint::vector::CLASS => "vector",
+                doc::TEXT => "text",
+                _ if animated => "animation",
+                _ if kind == "model" => "model",
+                _ if doc::is_folder(arena, member) => "folder",
+                _ => "raster",
+            };
             let held = world::cels::held(arena, pic, member, frame);
             let facing = match world::plane_facing(arena, member) {
                 None if kind == "model" => "fixed",
@@ -258,6 +268,7 @@ fn inspect(
                 .and_then(|p| world::socket(arena, camera, p, sampled.as_ref()));
             Some(json!({
                 "id":member.to_string(),"name":layer.name(),"kind":kind,
+                "source_kind":source_kind,"live_source":world::is_live_plane(arena, member),
                 "editable":writable && editable(arena, pic, member),
                 "placement":coordinates(position),"world_placement":coordinates(displayed),
                 "figure":figure::of_layer(arena,member).is_some(),
@@ -734,18 +745,44 @@ fn plan(arena: &Arena, pic: EntityId, args: &Value) -> Result<(Option<Edit>, Val
     }
     reply["member"] = json!(member.to_string());
     if action == "attach" {
-        if !setup::standalone_layer(arena, member) {
-            return Err("Attach a standalone layer".into());
-        }
-        return Ok((
-            Some(tracked(member, world::attach(arena, pic, camera, member)?)),
-            reply,
-        ));
+        let edit = world::attach(arena, pic, camera, member)?;
+        // Existing exposure folders already own their timeline rows.
+        let edit = if anim::is_animation_folder(arena, member) {
+            edit
+        } else {
+            tracked(member, edit)
+        };
+        return Ok((Some(edit), reply));
     }
-    if world::owner(arena, member) != Some(camera) || world::member(arena, member) != member {
-        return Err("Choose a direct member of this camera from list".into());
+    if world::owner(arena, member) != Some(camera) {
+        return Err("Choose a member of this camera from list".into());
+    }
+    // Never redirect a cel, an unrelated child, or an unsupported action.
+    // Retain the checks on the requested layer as well as the root.
+    let root = world::member(arena, member);
+    let live = world::is_live_plane(arena, root);
+    if root != member {
+        if !live
+            || !matches!(action, "place" | "key_placement" | "facing" | "detach")
+            || world::owner(arena, root) != Some(camera)
+            || !editable(arena, pic, root)
+        {
+            return Err("Choose a direct member of this camera from list".into());
+        }
+        reply["requested_layer"] = json!(member.to_string());
+        reply["member"] = json!(root.to_string());
+    }
+    let member = root;
+    if live
+        && matches!(
+            action,
+            "animate_plane" | "new_cel" | "duplicate_cel" | "mark_cel"
+        )
+    {
+        return Err("Keep this source editable. Use key_placement to animate it or choose a raster plane for cels.".into());
     }
     let edit = match action {
+        "detach" => world::detach(arena, camera, member)?,
         "bind" | "release" => {
             let sampled = setup::frame_view(arena, pic, frame, None, None);
             if action == "release" {
@@ -881,6 +918,8 @@ pub(super) fn run(
 
 #[cfg(test)]
 mod figure_tests;
+#[cfg(test)]
+mod live_tests;
 
 #[cfg(test)]
 mod tests {

@@ -37,7 +37,7 @@ mod tiles_tests;
 mod view;
 
 pub use bend::{PinWarp, SampleMap};
-pub(crate) use gather::has_clipped_layer;
+pub(crate) use gather::{Artwork, ArtworkSampler, has_clipped_layer};
 pub use painted::painted_in;
 pub use prepared::PreparedFrame;
 pub use preview::{
@@ -88,11 +88,31 @@ pub fn share_pool(pool: &sue_core::JobPool) {
     POOL_THREADS.store(pool.threads().max(1), std::sync::atomic::Ordering::Relaxed);
 }
 
+std::thread_local! {
+    static INSIDE_BAND: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+// A large filter on a source tile is already inside a render worker.
+// The guard only affects that worker and also restores it on unwinding.
+fn one_worker(job: impl FnOnce()) {
+    struct Restore(bool);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            INSIDE_BAND.set(self.0);
+        }
+    }
+    let _restore = Restore(INSIDE_BAND.replace(true));
+    job();
+}
+
 /// How many threads big jobs split into: the shared pool's threads once
 /// one is shared ([`share_pool`]), else `SUE_THREADS` when set (1 measures
 /// what the browser, which has no threads, goes through), else the cores.
 #[must_use]
 pub fn workers() -> usize {
+    if INSIDE_BAND.get() {
+        return 1;
+    }
     let shared = POOL_THREADS.load(std::sync::atomic::Ordering::Relaxed);
     if shared > 0 {
         return shared;

@@ -22,6 +22,16 @@ fn inside([x, y]: [f32; 2], [w, h]: [u32; 2]) -> bool {
     x >= 0. && y >= 0. && x < w as f32 && y < h as f32
 }
 
+impl Source<'_> {
+    fn sheet(&self) -> Option<(&plane::Projection, [u32; 2])> {
+        match self {
+            Self::Plane(tile, plane) => Some((plane, [tile.width(), tile.height()])),
+            Self::Artwork(art, plane) => Some((plane, art.size)),
+            Self::Model(_) => None,
+        }
+    }
+}
+
 /// The nearest contributing source at a full-size canvas point. A hole
 /// in a drawing reveals the model or drawing behind it. Ties follow the
 /// layer stack. A blank sheet is returned only when nothing shows.
@@ -60,12 +70,12 @@ pub fn pick(
                 });
             }
         } else if visible.is_none()
-            && let Source::Plane(tile, plane) = &pass.source
+            && let Some((plane, size)) = pass.source.sheet()
             && let Some((uv, depth)) = plane.project(at)
             && blank.is_none_or(|old| depth < old.depth)
         {
             let (p, opacity) = pass.layer.locate(uv);
-            if opacity > 0. && inside(p, [tile.width(), tile.height()]) {
+            if opacity > 0. && inside(p, size) {
                 blank = Some(Pick {
                     id,
                     depth,
@@ -167,7 +177,16 @@ pub fn drawing(
     if super::super::owner(arena, id) != Some(world) || three::is_3d(arena, id) {
         return None;
     }
+    let id = super::super::edit_source(arena, id);
     let picture = picture::picture_of(arena, world)?;
+    // An unfiltered still can expose several palette rows. Resolve the
+    // same single drawing as the shot before offering a paint target.
+    let member = super::super::member(arena, id);
+    if crate::anim::is_animation_folder(arena, member)
+        && super::super::exposed(arena, picture, member, frame) != Some(id)
+    {
+        return None;
+    }
     let canvas = picture::size(arena.get_by_id(picture).ok()?)?;
     let shot = Shot::new(arena, picture, world, view, canvas, frame, true)?;
     // Skip off-clip exposures and invisible groups just as the renderer
@@ -175,14 +194,32 @@ pub fn drawing(
     let outside = doc::folders_around(arena, world);
     Layer::new(arena, world, frame, &[], true, 72.)?;
     Layer::new(arena, id, frame, &outside, true, 72.)?;
-    let local = shot.local_frame(&outside);
-    let tile = doc::raster(arena, id).filter(|r| r.format() == PixelFormat::Rgba8)?;
+    let (source, size) = if super::super::is_live_plane(arena, id) {
+        // Local edits, offsets and keys are already visible in the artwork
+        // on this canvas. The guide maps that complete sheet to the shot.
+        (
+            LayerMap {
+                offset: [0.; 2],
+                motion: None,
+                affine: [1., 0., 0., 1., 0., 0.],
+                pins: false,
+            },
+            canvas,
+        )
+    } else {
+        let local = shot.local_frame(&outside);
+        let tile = doc::raster(arena, id).filter(|r| r.format() == PixelFormat::Rgba8)?;
+        (
+            LayerMap::new(arena, id, local.as_ref().or(frame))?,
+            [tile.width(), tile.height()],
+        )
+    };
     Some(Drawing {
         plane: shot.plane(id)?,
         world: LayerMap::new(arena, world, frame)?,
-        source: LayerMap::new(arena, id, local.as_ref().or(frame))?,
+        source,
         canvas,
-        size: [tile.width(), tile.height()],
+        size,
         shrink: shot.view.shrink as f32,
     })
 }

@@ -131,7 +131,7 @@ pub(crate) fn shade(color: &mut [f32; 4], light: [f32; 4], opacity: f32) {
 /// empty at `(x, y)`, laid over `state`; `group` composites a folder's
 /// members.
 #[inline]
-fn lay(
+pub(super) fn lay(
     layer: &Layer<'_>,
     x: u32,
     y: u32,

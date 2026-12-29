@@ -2939,3 +2939,30 @@ Choose one table when importing a book of XDTS sheets. Save a new XDTS
 file for the active timeline and keep the original book for other cuts.
 CSV carries drawing timing only. Sue asks before leaving out dialogue or
 camera columns. Clear or move late cues before shortening the timeline.
+
+### Place editable artwork in World Space
+
+Select the World Space camera and choose **Add layer**. Choose a visible, unlocked vector layer, text layer or ordinary layer folder. A folder keeps its children, masks and effects together as a single plane. Keep the camera and other World Space members outside that folder. Use separate planes when artwork needs different depths.
+
+Select the plane in the camera and choose **Edit source**. Text opens with the Text tool. For a folder, choose a child in the Layer palette to work on its original contents. **Back to World Space** returns to the camera with the plane selected. **Frame plane** shows that plane through the camera. **Previous view** restores the camera angle you used before framing.
+
+Move, rotate, scale and key the plane as a whole. A live source keeps its native tools on the flat canvas. Use a raster drawing plane for **Draw here** or **Animate plane**.
+
+To place an existing character in a shot, select the **animation folder**
+in Layers, then choose **Add Selected Layer to World Space**. The camera follows the
+assigned drawings, holds and gaps. Choose **Draw** to work on the
+drawing at the playhead. Move the folder to position the whole actor.
+Detach to return to the regular layer stack with all the timing intact.
+Each timeline must have a matching row for the folder. Use direct
+raster drawings with 8-bit color.
+
+On a phone, attaching a layer or returning to it leaves the World
+controls on screen. Choose **Edit source** and tap **Edit** for
+lettering. Tap the words in the Text dialog, make the change and tap
+**OK**. The color swatch and the two directions fit in a narrow dialog.
+To find the camera, attachment and exposure sheet commands with a
+keyboard, open command search with Ctrl+Enter.
+
+Agents can create and revise native lettering with `sue_text`. Inspect
+or preview the words and their bounds, then apply the revision to the
+same layer. You can continue adjusting the lettering with the Text tool.

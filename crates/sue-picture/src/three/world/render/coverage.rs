@@ -115,6 +115,12 @@ impl Region {
                     [x + ox, y + oy, r + ox, b + oy].map(|n| n / shrink as f32),
                 ))
             }
+            Source::Artwork(artwork, projection) => {
+                // A border, shadow or bend can put ink anywhere on the
+                // finished sheet. Only its full canvas is a safe bound.
+                let [w, h] = artwork.size.map(f64::from);
+                Some(Self::plane(projection, [0., 0., w, h], size, None))
+            }
             Source::Plane(tile, projection) => {
                 let [w, h] = [tile.width(), tile.height()];
                 let bent = layer.motion.is_some() && layer.affine.is_none();

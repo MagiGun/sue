@@ -14,6 +14,7 @@ use crate::studio::SuePaint;
 use crate::tools::{STYLE_BOLD, STYLE_ITALIC, STYLE_STRIKE, STYLE_UNDERLINE};
 use sue_type::raster::Justify;
 
+pub mod native;
 mod spans;
 
 /// The class of a text layer.

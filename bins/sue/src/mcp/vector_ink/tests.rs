@@ -543,3 +543,41 @@ fn vector_ink_protects_keys_holds_reuse_and_locked_takes() {
         false
     );
 }
+
+#[test]
+fn vector_ink_appends_to_a_live_world_source_and_respects_camera_protection() {
+    let root = Private::new().unwrap();
+    let mut s = Session::boot(&root.0, true).unwrap();
+    canvas(&mut s);
+    let created = call(&mut s, json!({"action":"new_layer","name":"Logo"}));
+    let layer = id(&created, "layer").unwrap();
+    let camera = s
+        .execute("sue_world", &json!({"action":"new_camera"}))
+        .unwrap();
+    let owner = id(&camera, "camera").unwrap();
+    let name = layer.to_string();
+    s.execute("sue_world", &json!({"action":"attach","member":name}))
+        .unwrap();
+    let members = s.execute("sue_world", &json!({"action":"list"})).unwrap();
+    assert_eq!(members["members"][0]["source_kind"], "vector");
+    assert_eq!(members["members"][0]["live_source"], true);
+    let append = json!({"action":"append","layer":name,"strokes":[
+        {"points":[[5,6],[42,19],[11,31]],"width":2}
+    ]});
+    assert_eq!(call(&mut s, append.clone())["added"], 1);
+    assert_replay(&s.runtime.engine.world.arena, layer);
+    history(&mut s, "undo");
+    assert!(vector::layer_lines(&s.runtime.engine.world.arena, layer).is_empty());
+    history(&mut s, "redo");
+    assert_replay(&s.runtime.engine.world.arena, layer);
+    s.context(|cx| cx.apply(ArenaEdit(doc::set(owner, picture::LOCKED, true))))
+        .unwrap();
+    reject(&mut s, append);
+    let info = call(&mut s, json!({"action":"inspect","layer":name}));
+    assert_eq!(info["editable"], false);
+    assert_eq!(info["stroke_count"], 1);
+    assert_eq!(
+        sue_paint::three::world::owner(&s.runtime.engine.world.arena, layer),
+        Some(owner)
+    );
+}

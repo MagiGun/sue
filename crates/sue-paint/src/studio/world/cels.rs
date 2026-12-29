@@ -23,6 +23,11 @@ impl SuePaint {
     /// A blank assignment has no source that can receive a brush stroke.
     pub(crate) fn world_source(&self, arena: &Arena, id: EntityId) -> Option<EntityId> {
         let member = world::member(arena, id);
+        // The folder is the placement target, but a native layer edit
+        // belongs to the actual selected child, including a nested folder.
+        if world::is_live_plane(arena, member) {
+            return Some(id);
+        }
         if !anim::is_animation_folder(arena, member) {
             return Some(member);
         }
@@ -71,6 +76,7 @@ impl SuePaint {
         let arena = &cx.world.arena;
         let member = world::member(arena, member);
         if world::owner(arena, member) != Some(camera)
+            || world::is_live_plane(arena, member)
             || sue_model::picture::picture_of(arena, member) != Some(picture)
         {
             return;
@@ -158,6 +164,17 @@ impl SuePaint {
             self.extras.world.ink_map = None;
             cx.notify(tr!("world-cel-empty-help"));
         }
-        self.show_palette(crate::dock::Palette::Timeline);
+        // Keep the docked timeline in sync. Opening its modal version
+        // would cover the drawing the artist just chose to work on.
+        if self.touch.handheld
+            && !self.touch.can_dock_timing()
+            && matches!(action, CelAction::Draw | CelAction::Flat)
+            && self.layer() != Some(folder)
+        {
+            self.touch.fullscreen = false;
+            self.sheet = None;
+        } else {
+            self.show_palette(crate::dock::Palette::Timeline);
+        }
     }
 }

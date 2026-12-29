@@ -97,6 +97,7 @@ pub use commands::registry;
 pub use dialogs::hand_scanner;
 pub use dock::palette_place;
 pub use launchers::shown_buttons;
+pub use lettering::native as text;
 pub use menus::menus;
 pub use panels::timeline::forms::{sequence_frame_indices, sequence_frame_indices_at_rate};
 pub use studio::{

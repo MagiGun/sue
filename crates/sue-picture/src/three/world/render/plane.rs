@@ -1,7 +1,7 @@
 //! Inverse perspective mapping from a canvas pixel to a drawing.
 //! The plane is two-sided. Rays hitting its back see the reverse of the art.
 
-use super::{Camera, Hit, Layer, Placement, RasterTile2D, warp};
+use super::{Artwork, ArtworkSampler, Camera, Hit, Layer, Placement, RasterTile2D, warp};
 use crate::three::{cross, dot};
 
 /// The three linear functions u/z, v/z and 1/z. Computing them once per
@@ -104,15 +104,9 @@ impl Projection {
         fast: bool,
         opaque: f32,
     ) -> Option<Hit> {
-        let (uv, depth) = self.project(point)?;
-        // Even for many antialiasing taps the hit sorts at this
-        // center depth. Skip the texel reads if none can contribute.
-        if depth >= opaque {
-            return None;
-        }
         let (w, h) = (tile.width(), tile.height());
         let bytes = tile.bytes()?;
-        let sample = |pos| {
+        self.filtered(point, [w, h], layer, fast, opaque, |pos, depth| {
             let ([u, v], cover) = layer.texel(pos);
             if !(u > -0.5 && v > -0.5 && u < w as f32 + 0.5 && v < h as f32 + 0.5) {
                 return None;
@@ -127,9 +121,46 @@ impl Projection {
                 warp::sample(bytes, w, h, u, v)
             };
             layer.style(Hit::new(depth, color, cover)?, [u, v], pos)
-        };
+        })
+    }
+
+    pub(super) fn artwork(
+        &self,
+        point: [f32; 2],
+        artwork: &Artwork<'_>,
+        layer: &Layer<'_>,
+        fast: bool,
+        opaque: f32,
+        local: &mut ArtworkSampler,
+    ) -> Option<Hit> {
+        let [w, h] = artwork.size;
+        self.filtered(point, artwork.size, layer, fast, opaque, |pos, depth| {
+            let [u, v] = pos;
+            if !(u > -0.5 && v > -0.5 && u < w as f32 + 0.5 && v < h as f32 + 0.5) {
+                return None;
+            }
+            let color = bilinear(pos, |x, y| artwork.texel(x, y, local));
+            layer.style(Hit::new(depth, color, 1.)?, pos, pos)
+        })
+    }
+
+    fn filtered(
+        &self,
+        point: [f32; 2],
+        [w, h]: [u32; 2],
+        layer: &Layer<'_>,
+        fast: bool,
+        opaque: f32,
+        mut sample: impl FnMut([f32; 2], f32) -> Option<Hit>,
+    ) -> Option<Hit> {
+        let (uv, depth) = self.project(point)?;
+        // Even for many antialiasing taps the hit sorts at this
+        // center depth. Skip the texel reads if none can contribute.
+        if depth >= opaque {
+            return None;
+        }
         if fast {
-            return sample(uv);
+            return sample(uv, depth);
         }
 
         // A receding drawing may cover several source texels per pixel.
@@ -151,7 +182,7 @@ impl Projection {
         };
         let (nx, ny) = (taps(self.x), taps(self.y));
         if nx == 1 && ny == 1 {
-            return sample(uv);
+            return sample(uv, depth);
         }
         // Reject an entire pixel outside the source before taking up to
         // sixteen samples. Each boundary is linear in homogeneous space.
@@ -175,7 +206,7 @@ impl Projection {
         for j in 0..ny {
             for i in 0..nx {
                 let p = [point[0] + offset(i, nx), point[1] + offset(j, ny)];
-                if let Some(hit) = self.project(p).and_then(|(uv, _)| sample(uv)) {
+                if let Some(hit) = self.project(p).and_then(|(uv, _)| sample(uv, depth)) {
                     alpha += hit.alpha;
                     for (v, c) in rgb.iter_mut().zip(hit.rgb) {
                         *v += c * hit.alpha;
@@ -218,16 +249,20 @@ impl Live<'_> {
                 .over(x, y, color.map(|n| f32::from(n) / 255.))
                 .map(|n| (n.clamp(0., 1.) * 255.).round() as u8)
         };
-        let [x, y] = [u, v].map(|p| (p - 0.5).floor() as i64);
-        if u.fract() == 0.5 && v.fract() == 0.5 {
-            return pixel(x, y);
-        }
-        let texels = [
-            pixel(x, y),
-            pixel(x + 1, y),
-            pixel(x, y + 1),
-            pixel(x + 1, y + 1),
-        ];
-        warp::sample(texels.as_flattened(), 2, 2, u - x as f32, v - y as f32)
+        bilinear([u, v], pixel)
     }
+}
+
+fn bilinear([u, v]: [f32; 2], mut pixel: impl FnMut(i64, i64) -> [u8; 4]) -> [u8; 4] {
+    let [x, y] = [u, v].map(|p| (p - 0.5).floor() as i64);
+    if u.fract() == 0.5 && v.fract() == 0.5 {
+        return pixel(x, y);
+    }
+    let texels = [
+        pixel(x, y),
+        pixel(x + 1, y),
+        pixel(x, y + 1),
+        pixel(x + 1, y + 1),
+    ];
+    warp::sample(texels.as_flattened(), 2, 2, u - x as f32, v - y as f32)
 }
