@@ -2529,6 +2529,7 @@ fn cc9_alt_picks_a_color_with_the_fill_tool() {
 fn cc12_the_file_menu_in_order() {
     let _english = sue_lang::scope(sue_lang::ENGLISH);
     let mut driver = open("file-menu");
+    let title = driver.rect_of("File").expect("the File menu");
     driver.click_text("File");
     driver.settle(4);
     let order = [
@@ -2538,21 +2539,28 @@ fn cc12_the_file_menu_in_order() {
         "Export (Single Layer)",
         "Import",
         "Preferences...",
+        "Command Bar Settings...",
         "Shortcut Settings...",
         "Modifier Key Settings...",
         "Manage Fonts...",
         "Pen Pressure Settings...",
+        "Quit Sue",
     ];
-    let tops: Vec<Option<f32>> = order
-        .iter()
-        .map(|name| driver.rect_of(name).map(|rect| rect.top()))
-        .collect();
-    assert!(
-        tops.iter().all(Option::is_some),
-        "{order:?}: {tops:?} in {:?}",
-        driver.texts
-    );
-    assert!(tops.windows(2).all(|pair| pair[0] < pair[1]), "{tops:?}");
+    // File can be taller than the window. After scrolling, measure
+    // both entries again in the same view so the order also holds
+    // across the point where the initial view was clipped.
+    for pair in order.windows(2) {
+        let later = driver.scroll_menu_to(title, pair[1]).expect(pair[1]);
+        let earlier = driver.rect_of(pair[0]).expect(pair[0]);
+        assert!(
+            earlier.bottom() <= later.top(),
+            "{pair:?} out of order in File: {earlier:?} and {later:?}"
+        );
+    }
+    // The settings row must also take a click after the menu scrolls.
+    driver.click_text("Pen Pressure Settings...");
+    driver.settle(6);
+    assert!(shows(&driver, "Adjust pen pressure"), "{:?}", driver.texts);
 }
 
 // ----- Things I like about Clip Studio Paint (vector layers) -----------------

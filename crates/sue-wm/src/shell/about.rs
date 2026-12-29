@@ -10,7 +10,9 @@
 use egui::{Label, RichText, Vec2};
 
 use super::{Shell, ShellIo};
-use crate::about::{ATTRIBUTION, COPYRIGHT, LICENSE, LONG_NAME, NAME, NOTICE, SOURCE};
+use crate::about::{
+    ATTRIBUTION, COPYRIGHT, FONT_LICENSES, LICENSE, LONG_NAME, NAME, NOTICE, SOURCE,
+};
 use crate::ui::{Answer, Dialog, ScrollView, Space, TextRole};
 use crate::{ShellRequest, Theme};
 
@@ -148,6 +150,8 @@ impl Shell {
                 line(ui, theme, NOTICE, TextRole::Mono, theme.text);
                 ui.add_space(theme.space(Space::P16));
                 line(ui, theme, LICENSE, TextRole::Mono, theme.text);
+                ui.add_space(theme.space(Space::P16));
+                line(ui, theme, FONT_LICENSES, TextRole::Mono, theme.text);
             });
         });
         match response.answer {

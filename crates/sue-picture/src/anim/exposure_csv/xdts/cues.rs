@@ -16,7 +16,7 @@ const MAX_TRACKS: usize = 4096;
 const MAX_RECORDS: usize = 100_000;
 type Extra = Map<String, Value>;
 
-/// Non-drawing fields in a CELSYS exposure sheet.
+/// Dialogue and camera fields in an XDTS exposure sheet.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CueKind {
     /// A speaker followed by optional dialogue text.

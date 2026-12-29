@@ -5747,3 +5747,39 @@ A cue column keeps its own index of explicit starts, independent of
 the drawing selection. Previous can resolve a continuation. Next skips
 to the following start. The editor protects dirty text and displays
 the source row separately from per-frame camera values.
+
+### Movie range review
+
+The movie dialog keeps one snapshot of the enabled audio clips.
+It checks the same half-open sample range as the writer. The source
+frame interval, retimed frame count and padded dimensions come from
+the functions used for export. The clock rounds the complete output
+duration to the nearest millisecond for display only. Encoder
+discovery runs when the dialog opens.
+
+A device with an H.264 encoder and no AAC encoder can still render
+silent video. If a cut includes enabled audio, start on AVI and
+require an explicit sound change to use MP4 without that recording.
+Use the playback and exact frame ranges to verify both boundaries.
+
+The interface falls back to the original M PLUS 1p Regular font after
+the existing faces in every weight and the monospace family. M PLUS
+is a fallback for the interface. It does not replace a missing typeface
+in a drawing. The font comes from google/fonts, ofl/mplus1p. Its
+SHA-256 is 2f294ad496432b1608f070d310e3aa2adcf1de4af429f4901df97ec4bd361ed1.
+The offline license viewer includes the text for M PLUS and Inter.
+
+### Interface and device coordinates
+
+The default display.ui_scale remains 100. The scale in sue-wm multiplies
+the saved percent by 90 / 10000 before applying native display density.
+A fixed profile keeps its percentage. The 110% step is 0.99 system
+points per interface point. Ctrl+Alt+0 still belongs to Paint.
+
+A host gives egui the available rectangle in layout points. Window
+previews, control lists and all MCP pointer positions use preview
+pixels. Cross that boundary once with the active pixels per point.
+A detached window inherits native density and applies the same UI
+factor. System bars and the software keyboard arrive in device logical
+pixels, so remove their overlap in the matching units. Defer changes
+until the last touch and the primary pointer both release.

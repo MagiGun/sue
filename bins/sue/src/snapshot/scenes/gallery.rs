@@ -8,7 +8,7 @@
 
 use std::time::Duration;
 
-use egui::{Pos2, Rect, vec2};
+use egui::Pos2;
 use sue_wm::Theme;
 use sue_wm::ui::Density;
 
@@ -102,10 +102,7 @@ fn frame(
     density: Density,
     demo: &mut Demo,
 ) -> egui::FullOutput {
-    let rect = Rect::from_min_size(
-        Pos2::ZERO,
-        vec2(camera.size[0] as f32, camera.size[1] as f32),
-    );
+    let rect = camera.layout_rect();
     let mut raw = egui::RawInput {
         screen_rect: Some(rect),
         time: Some(camera.now.duration_since(camera.start).as_secs_f64()),

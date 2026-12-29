@@ -165,7 +165,7 @@ impl SuePaint {
 
 use crate::panels::timeline::forms::{
     Animated, AnimatedForm, AssignManyForm, AudioClipForm, CelsForm, InsertForm, LabelForm,
-    MovieForm, Range, RepeatForm, SequenceForm, TimelineForm, TrackNoteForm,
+    MovieForm, MoviePlan, Range, RepeatForm, SequenceForm, TimelineForm, TrackNoteForm,
 };
 use sue_wm::ui::{self as wm_ui, TextRole};
 
@@ -181,7 +181,7 @@ pub(crate) enum AnimDialog {
     /// New Timeline, or Change Settings of the one shown.
     Timeline(TimelineForm),
     /// File, Export Animation, Movie.
-    Movie(MovieForm),
+    Movie(MovieForm, MoviePlan),
     /// File, Export Animation, Image Sequence.
     Sequence(SequenceForm),
     /// Animated GIF, Animated Sticker (APNG), Animated WebP.
@@ -220,7 +220,7 @@ impl AnimDialog {
             Self::Camera(_) => tr!("camera-folder-2d"),
             Self::Timeline(form) if form.new => tr!("new-timeline-2"),
             Self::Timeline(_) => tr!("change-settings"),
-            Self::Movie(_) => tr!("movie-export-settings"),
+            Self::Movie(..) => tr!("movie-export-settings"),
             Self::Sequence(_) => tr!("image-sequence-export-settings"),
             Self::Animated(form) => match form.kind {
                 Animated::Gif => tr!("animated-gif-export-settings"),
@@ -250,7 +250,7 @@ impl AnimDialog {
             Self::Sheet(_) => 5.0,
             Self::Camera(_) => 5.5,
             Self::Timeline(_) => 11.5,
-            Self::Movie(_) => 10.5,
+            Self::Movie(..) => 11.5,
             Self::Sequence(_) => 16.0,
             Self::Animated(_) => 9.0,
             Self::Cels(_) => return egui::Vec2::new(row * 19.0, row * 11.0),
@@ -272,7 +272,7 @@ impl AnimDialog {
             Self::Sheet(form) => form.ui(ui, theme),
             Self::Camera(form) => form.ui(ui, theme),
             Self::Timeline(form) => timeline_form_ui(ui, form, theme),
-            Self::Movie(form) => movie_ui(ui, form, theme),
+            Self::Movie(form, plan) => movie_ui(ui, form, plan, theme),
             Self::Sequence(form) => sequence_ui(ui, form, theme),
             Self::Animated(form) => animated_ui(ui, form, theme),
             Self::Cels(form) => cels_ui(ui, form, theme),
@@ -310,7 +310,7 @@ impl SuePaint {
             AnimDialog::Sheet(form) => form.apply(self, cx),
             AnimDialog::Camera(form) => form.apply(self, cx),
             AnimDialog::Timeline(form) => self.timeline_form_ok(cx, &form),
-            AnimDialog::Movie(form) => self.ask_movie_file(cx, form),
+            AnimDialog::Movie(form, _) => self.ask_movie_file(cx, form),
             AnimDialog::Sequence(form) => self.ask_sequence_file(cx, form),
             AnimDialog::Animated(form) => self.ask_animated_file(cx, form),
             AnimDialog::Cels(form) => self.ask_cels_file(cx, form),
@@ -541,7 +541,7 @@ fn export_rate(grid: &mut wm_ui::FormGrid<'_, '_>, source: Rate, target: &mut Ra
 /// The movie export settings of D22: the format (MP4 first where the
 /// system has an encoder), size, frame rate, quality, 2D camera, sound and
 /// range.
-fn movie_ui(ui: &mut Ui, form: &mut MovieForm, theme: &Theme) -> Outcome {
+fn movie_ui(ui: &mut Ui, form: &mut MovieForm, plan: &MoviePlan, theme: &Theme) -> Outcome {
     let mut outcome = Outcome::Open;
     let names: Vec<String> = form
         .formats
@@ -622,14 +622,41 @@ fn movie_ui(ui: &mut Ui, form: &mut MovieForm, theme: &Theme) -> Outcome {
     } else if settings.is_padded(format) {
         help(ui, &sue_lang::translate("io", sue_io::PADDED_NOTE), theme);
     }
-    if format == sue_io::MovieFormat::MjpegAvi && settings.sound.is_some() {
-        help(ui, &tr!("avi-pcm-sound"), theme);
+    let output = plan.review(form);
+    help(
+        ui,
+        &tr!(
+            "movie-cut-summary",
+            first = output.start,
+            last = output.end,
+            count = output.frames,
+            width = output.size[0],
+            height = output.size[1],
+            time = output.duration
+        ),
+        theme,
+    );
+    if output.needs_aac {
+        help(ui, &tr!("movie-needs-aac"), theme);
+    } else if output.sound {
+        if format == sue_io::MovieFormat::MjpegAvi {
+            help(ui, &tr!("avi-pcm-sound"), theme);
+        } else {
+            help(ui, &tr!("movie-aac-sound"), theme);
+        }
+    } else if form.has_sound && form.sound {
+        help(ui, &tr!("movie-range-silent"), theme);
     }
     if !form.formats.contains(&sue_io::MovieFormat::Mp4H264) {
-        help(ui, &tr!("mp4-needs-the-media-feature-pack"), theme);
+        let reason = match sue_platform::OsFamily::current() {
+            sue_platform::OsFamily::Windows => tr!("mp4-needs-the-media-feature-pack"),
+            sue_platform::OsFamily::Web => tr!("movie-web-no-h264"),
+            _ => tr!("movie-device-no-h264"),
+        };
+        help(ui, &reason, theme);
     }
     ok_cancel(ui, &mut outcome);
-    if settings.check(format).is_err() {
+    if settings.check(format).is_err() || output.needs_aac {
         outcome = Outcome::Invalid;
     }
     outcome

@@ -80,3 +80,5 @@ settings-reset-all = すべての設定をリセット
 settings-reset-all-confirm = もう一度クリックしてすべての設定をリセット
 settings-reset-hint = Sue の初期設定に戻す
 settings-reset-page = このページをリセット
+
+fixed-interface-scale = 100% が Sue の標準サイズです。Ctrl+Alt+= と Ctrl+Alt+- で表示を調整できます。キャンバスの倍率は変わりません。

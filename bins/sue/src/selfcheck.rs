@@ -563,11 +563,11 @@ fn check_ai(subject: &mut Subject) -> Result<String, String> {
 static ORIGIN: std::sync::LazyLock<Instant> = std::sync::LazyLock::new(Instant::now);
 
 /// One headless frame's input at `clock`.
-fn raw_input(clock: Instant, events: Vec<egui::Event>) -> egui::RawInput {
+fn raw_input(ctx: &egui::Context, clock: Instant, events: Vec<egui::Event>) -> egui::RawInput {
     egui::RawInput {
         screen_rect: Some(egui::Rect::from_min_size(
             egui::Pos2::ZERO,
-            egui::vec2(1440.0, 900.0),
+            egui::vec2(1440.0, 900.0) / ctx.zoom_factor(),
         )),
         events,
         time: Some(clock.saturating_duration_since(*ORIGIN).as_secs_f64()),
@@ -585,7 +585,7 @@ fn run_frames(
 ) -> usize {
     let mut events = Some(events);
     for count in 1..=1_500 {
-        let raw = raw_input(*clock, events.take().unwrap_or_default());
+        let raw = raw_input(ctx, *clock, events.take().unwrap_or_default());
         let now = *clock;
         ctx.run_ui(raw, |ui| runtime.ui(ui, &mut NoTextures, now))
             .drop_without_applying_deltas();
@@ -628,7 +628,7 @@ fn render_shell(runtime: &mut Runtime, clock: Instant) -> Result<Option<String>,
         let raw = egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(
                 egui::Pos2::ZERO,
-                egui::vec2(size[0] as f32, size[1] as f32),
+                egui::vec2(size[0] as f32, size[1] as f32) / ctx.zoom_factor(),
             )),
             time: Some(f64::from(frame) * 0.008),
             ..egui::RawInput::default()
@@ -664,7 +664,7 @@ fn render_shell(runtime: &mut Runtime, clock: Instant) -> Result<Option<String>,
     let raw = egui::RawInput {
         screen_rect: Some(egui::Rect::from_min_size(
             egui::Pos2::ZERO,
-            egui::vec2(size[0] as f32, size[1] as f32),
+            egui::vec2(size[0] as f32, size[1] as f32) / ctx.zoom_factor(),
         )),
         time: Some(0.024),
         ..Default::default()
@@ -724,7 +724,7 @@ fn click_at(
         vec![button(false)],
     ] {
         let now = *clock;
-        ctx.run_ui(raw_input(now, events), |ui| {
+        ctx.run_ui(raw_input(ctx, now, events), |ui| {
             runtime.ui(ui, &mut NoTextures, now);
         })
         .drop_without_applying_deltas();
@@ -1027,13 +1027,13 @@ fn check_window_manager(subject: &mut Subject) -> Result<String, String> {
     clock += Duration::from_secs(12);
     for _ in 0..40 {
         let now = clock;
-        ctx.run_ui(raw_input(now, Vec::new()), |ui| {
+        ctx.run_ui(raw_input(&ctx, now, Vec::new()), |ui| {
             runtime.ui(ui, &mut NoTextures, now);
         })
         .drop_without_applying_deltas();
         clock += Duration::from_millis(8);
     }
-    let raw = raw_input(clock, Vec::new());
+    let raw = raw_input(&ctx, clock, Vec::new());
     let now = clock;
     let output = ctx.run_ui(raw, |ui| runtime.ui(ui, &mut NoTextures, now));
     let delay = output

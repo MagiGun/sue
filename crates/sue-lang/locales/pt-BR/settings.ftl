@@ -78,3 +78,5 @@ press-keys-ellipsis = Pressione as teclas...
 click-then-press-shortcut-put-here = Clique e pressione o atalho desejado
 take-this-shortcut-away = Remover este atalho
 add-another-shortcut-as-many-as = Adicionar outro atalho para esta ação
+
+fixed-interface-scale = 100% é o tamanho padrão do Sue. Use Ctrl+Alt+= e Ctrl+Alt+- para ajustar a interface. O zoom da tela de desenho permanece igual.

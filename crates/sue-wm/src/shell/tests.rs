@@ -477,7 +477,13 @@ fn the_silver_of_start_reads_in_every_shipped_theme() {
 fn fixed_interface_scale_ignores_monitor_size_but_keeps_native_dpi() {
     let mut rig = Rig::new(&Launchpad::new());
     let ctx = rig.ctx.clone();
-    for (choice, zoom) in [(None, 1.0), (Some("75"), 0.75)] {
+    for (choice, zoom) in [
+        (None, 0.90),
+        (Some("75"), 0.675),
+        (Some("100"), 0.90),
+        (Some("110"), 0.99),
+        (Some("200"), 1.8),
+    ] {
         if let Some(choice) = choice {
             rig.world
                 .rice
@@ -505,6 +511,39 @@ fn fixed_interface_scale_ignores_monitor_size_but_keeps_native_dpi() {
 }
 
 #[test]
+fn interface_scale_waits_for_the_last_touch_in_a_gesture() {
+    let mut rig = Rig::new(&Launchpad::new());
+    let ctx = rig.ctx.clone();
+    let mut shell = start_shell(&rig);
+    rig.frames(&mut shell);
+    assert!((ctx.zoom_factor() - 0.9).abs() < f32::EPSILON);
+    let touch = |id, phase| egui::Event::Touch {
+        device_id: egui::TouchDeviceId(1),
+        id: egui::TouchId(id),
+        phase,
+        pos: egui::pos2(60.0 + 20.0 * id as f32, 200.0),
+        force: None,
+    };
+    let frame = |shell: &mut Shell, events| {
+        let raw = egui::RawInput {
+            events,
+            ..Default::default()
+        };
+        ctx.run_ui(raw, |ui| shell.apply_scale(ui.ctx()))
+            .drop_without_applying_deltas();
+    };
+    use egui::TouchPhase::{End, Start};
+    frame(&mut shell, vec![touch(1, Start), touch(2, Start)]);
+    shell.config.ui_scale = crate::scale::UiScale::parse("150");
+    frame(&mut shell, vec![touch(1, End)]);
+    frame(&mut shell, Vec::new());
+    assert!((ctx.zoom_factor() - 0.9).abs() < f32::EPSILON);
+    frame(&mut shell, vec![touch(2, End)]);
+    frame(&mut shell, Vec::new());
+    assert!((ctx.zoom_factor() - 1.35).abs() < f32::EPSILON);
+}
+
+#[test]
 fn the_interface_scale_applies_at_once_after_the_pointer_lets_go_and_on_start() {
     let seen = Arc::new(Mutex::new(Vec::new()));
     let mut launchpad = Launchpad::new();
@@ -522,7 +561,7 @@ fn the_interface_scale_applies_at_once_after_the_pointer_lets_go_and_on_start() 
         FormFactor::Desktop,
     );
     rig.frames(&mut shell);
-    assert!((rig.ctx.zoom_factor() - 1.0).abs() < f32::EPSILON);
+    assert!((rig.ctx.zoom_factor() - 0.9).abs() < f32::EPSILON);
     // Settings changes the scale: the theme stays the same, the scale
     // still follows (it used to wait for a change of theme).
     rig.world
@@ -548,13 +587,13 @@ fn the_interface_scale_applies_at_once_after_the_pointer_lets_go_and_on_start() 
         ctx.run_ui(held(true), |ui| shell.ui(ui, io, Instant::now()))
             .drop_without_applying_deltas();
     });
-    assert!((ctx.zoom_factor() - 1.0).abs() < f32::EPSILON, "held");
+    assert!((ctx.zoom_factor() - 0.9).abs() < f32::EPSILON, "held");
     rig.with(|io| {
         ctx.run_ui(held(false), |ui| shell.ui(ui, io, Instant::now()))
             .drop_without_applying_deltas();
     });
     rig.frames(&mut shell);
-    assert!((ctx.zoom_factor() - 1.5).abs() < f32::EPSILON, "applied");
+    assert!((ctx.zoom_factor() - 1.35).abs() < f32::EPSILON, "applied");
     // Egui's own Ctrl+Minus no longer changes it behind the rice's back.
     assert!(!ctx.options(|options| options.zoom_with_keyboard));
     // A new start reads it from the rice.
@@ -571,5 +610,5 @@ fn the_interface_scale_applies_at_once_after_the_pointer_lets_go_and_on_start() 
         FormFactor::Desktop,
     );
     next.frames(&mut shell);
-    assert!((next.ctx.zoom_factor() - 1.25).abs() < f32::EPSILON);
+    assert!((next.ctx.zoom_factor() - 1.125).abs() < f32::EPSILON);
 }

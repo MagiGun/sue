@@ -97,6 +97,13 @@ fn page(mut rows: Vec<Json>, args: &Json) -> Json {
 }
 
 impl Session {
+    /// MCP addresses the private window in output pixels, including on CPU.
+    /// Only egui's layout and input use zoom-dependent points.
+    pub(super) fn window_rect(&self) -> Rect {
+        let [w, h] = self.viewport;
+        Rect::from_min_size(Pos2::ZERO, vec2(w as f32, h as f32))
+    }
+
     pub(super) fn drop_on_canvas(&mut self, paths: Vec<PathBuf>, a: &Json) -> Result<bool, String> {
         #[derive(Debug)]
         struct DropFile(PathBuf);
@@ -109,21 +116,24 @@ impl Session {
             }
         }
         self.frames(3);
-        let rect = self
+        let response = self
             .ctx
             .read_response(egui::Id::unique("sue-paint-canvas"))
-            .ok_or("No active canvas.")?
-            .rect;
+            .ok_or("No active canvas.")?;
+        let scale = self.ctx.pixels_per_point();
+        let rect = self
+            .window_rect()
+            .intersect(response.rect.intersect(response.interact_rect) * scale);
         let point = pos2(
             a["x"].as_f64().map_or(rect.center().x, |n| n as f32),
             a["y"].as_f64().map_or(rect.center().y, |n| n as f32),
         );
-        if !rect.contains(point) {
+        if !rect.contains(point) || point.x >= rect.right() || point.y >= rect.bottom() {
             return Err("Drop point outside the canvas.".into());
         }
         let before = self.runtime.revision();
         let error = self.runtime.shell.last_error().0;
-        self.frame(vec![Event::PointerMoved(point)], false)?;
+        self.frame(vec![Event::PointerMoved(point / scale)], false)?;
         let files = paths
             .into_iter()
             .map(|path| Arc::new(DropFile(path)) as egui::DroppedFileHandle)
@@ -155,12 +165,9 @@ impl Session {
     ) -> Result<Option<Vec<u8>>, String> {
         self.now += Duration::from_millis(16);
         self.elapsed += 0.016;
-        let bounds = Rect::from_min_size(
-            Pos2::ZERO,
-            vec2(self.viewport[0] as f32, self.viewport[1] as f32),
-        );
+        let bounds = self.window_rect();
         let raw = egui::RawInput {
-            screen_rect: Some(bounds),
+            screen_rect: Some(bounds / self.ctx.pixels_per_point()),
             time: Some(self.elapsed),
             events,
             dropped_files,
@@ -176,7 +183,8 @@ impl Session {
             .iter()
             .flat_map(|u| modal::visible_nodes(&self.ctx, u))
             .filter_map(|(node, visible)| {
-                let rect = bounds.intersect(visible?);
+                // AccessKit's root scales the children after layer and scroll clipping.
+                let rect = bounds.intersect(visible? * output.pixels_per_point);
                 let label = readable_label(node)?;
                 if !rect.is_positive() {
                     return None;
@@ -450,6 +458,9 @@ impl Session {
                 } else {
                     start
                 };
+                let scale = self.ctx.pixels_per_point();
+                let start = start / scale;
+                let end = end / scale;
                 let button = |pos, pressed| Event::PointerButton {
                     pos,
                     button: PointerButton::Primary,
@@ -471,7 +482,7 @@ impl Session {
                             unit: egui::MouseWheelUnit::Point,
                             phase: egui::TouchPhase::Move,
                             source: egui::MouseWheelSource::Wheel,
-                            delta: vec2(0., delta as f32),
+                            delta: vec2(0., delta as f32 / scale),
                             modifiers: mods,
                         }],
                         false,
@@ -542,6 +553,36 @@ mod tests {
             json!({"width":1024}),
         ] {
             assert!(viewport(&size).is_err());
+        }
+    }
+
+    #[test]
+    fn the_last_window_pixel_is_reachable_after_resizing() {
+        let root = super::super::files::Private::new().unwrap();
+        let mut session = Session::boot(&root.0, true).unwrap();
+        for [w, h] in [[390, 844], [1440, 900]] {
+            session
+                .execute("sue_ui", &json!({"action":"viewport","width":w,"height":h}))
+                .unwrap();
+            let scale = session.ctx.pixels_per_point();
+            // Context::content_rect rounds to the layout grid. Check the
+            // unrounded input extent exactly and the laid-out last pixel
+            // by its center, as with a click on the edge of a preview.
+            let size = session.ctx.input(|input| input.content_rect().size()) * scale;
+            assert!(
+                (size - vec2(w as f32, h as f32)).length() < 0.001,
+                "{size:?}"
+            );
+            let at = pos2(w as f32 - 0.5, h as f32 - 0.5);
+            assert!(session.ctx.content_rect().contains(at / scale));
+            session
+                .execute("sue_ui", &json!({"action":"hover","x":at.x,"y":at.y}))
+                .unwrap();
+            let pointer = session
+                .ctx
+                .input(|input| input.pointer.latest_pos())
+                .unwrap();
+            assert!(at.distance(pointer * scale) < 0.001);
         }
     }
 

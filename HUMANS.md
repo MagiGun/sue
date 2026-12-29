@@ -1972,9 +1972,11 @@ Double-click the action to run the steps again.
 
 ### Drawing controls and workspace preferences
 
-In Settings > Appearance the starting interface scale is 100% of your
-system size. Smaller percentages fit more on screen. Touch buttons keep
-a larger target. In Shortcut Settings, search by command or key and open
+In Settings > Appearance, 100% now gives you the size previously
+called 90%. All sizes use the same new base. Choose 110% to get close
+to the previous default. Sue keeps a saved percentage when you upgrade.
+Ctrl+Alt+= and Ctrl+Alt+- step through these sizes. Canvas zoom stays
+separate. In Shortcut Settings, search by command or key and open
 a command to edit it. Resolve any conflicts, then choose Apply. Cancel
 backs out of all pending changes on this page.
 
@@ -2997,3 +2999,23 @@ Apply or cancel a draft before navigating, adding a column or changing the conti
 On a tall phone, a flat preview above the footer shows the column, frame and part of a cue. D means dialogue and C means camera. When the current frame is blank, the preview offers an upcoming cue, or the last previous one if there are no more. Use its arrows to browse and tap the text to read the complete instruction. This leaves the drawing selection and any unfinished cel name intact. Cues in the footer opens the selected drawing frame in the remembered column. Short windows keep the preview space for the grid. Their editor has the same navigation arrows.
 
 When an XDTS file contains several tables, the Import XDTS title shows their count. Choose one table by its number, name and duration. The other tables stay in the source file.
+
+### Check a movie before saving it
+
+Choose **File > Export Animation > Movie**. Check the source frames,
+the number of output frames, the running time and the encoded width
+and height. The two frame counts can differ when you change the
+frame rate. An encoder that needs even dimensions can add one row
+or column at the edge.
+
+Sue checks the sound for the chosen range. If an MP4 encoder cannot
+write AAC, use AVI to keep the recording. You can also clear the
+sound option to make a silent MP4. The available formats depend on
+the current device and browser.
+
+On a phone, the World Space toolbar shows the frame and names the
+track you will key. Check for **Key layer** or **Key Camera** before
+tapping. The automatic label means that further moves will record keys.
+
+You can read Japanese dialogue, shot titles and layer names in the
+interface even when your browser or device has no Japanese fonts.

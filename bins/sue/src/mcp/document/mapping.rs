@@ -1,6 +1,6 @@
 //! The same main canvas, clip and point scale that receive sue_ui input.
 use super::*;
-use egui::{Pos2, Rect, vec2};
+use egui::Rect;
 use sue_paint::view::CanvasInput;
 
 fn bounds(r: Rect) -> [f32; 4] {
@@ -48,10 +48,13 @@ impl Session {
                 "Use the active main canvas in its normal drawing view. ",
                 "After changes, call sue_ui wait then read sue_state again."
             ))?;
-        let [w, h] = self.viewport;
-        let screen = Rect::from_min_size(Pos2::ZERO, vec2(w as f32, h as f32));
-        let clip = input.clip.intersect(screen);
+        let scale = self.ctx.pixels_per_point();
+        let clip = self.window_rect().intersect(input.clip * scale);
+        // Forward produces window pixels. Inverse consumes them, so only its
+        // input axes change; its translation is already in picture pixels.
         let (forward, inverse) = input.transforms();
+        let forward = forward.map(|row| row.map(|n| n * f64::from(scale)));
+        let inverse = inverse.map(|[a, b, c]| [a / f64::from(scale), b / f64::from(scale), c]);
         if !clip.is_positive()
             || forward
                 .iter()
@@ -62,10 +65,11 @@ impl Session {
             return Err("Fit the picture to a visible canvas and read sue_state again.");
         }
         let view = input.view;
+        let pan = view.pan * scale;
         status["canvas_bounds"] = json!(bounds(clip));
         status["canvas_transform"] = json!({
             "picture_to_ui":forward,"ui_to_picture":inverse,
-            "viewport":bounds(input.viewport),"zoom":view.zoom,"pan":[view.pan.x,view.pan.y],
+            "viewport":bounds(input.viewport * scale),"zoom":view.zoom,"pan":[pan.x,pan.y],
             "rotation_degrees":view.rotation,"flip_h":view.flip_h,"flip_v":view.flip_v,
             "coordinates":"Each row [a,b,c] gives a*x + b*y + c. Map picture pixel centers at [column+0.5,row+0.5] to sue_ui points. Use only points inside canvas_bounds [left,top,right,bottom] clear of floating controls. Refresh after view changes."
         });
@@ -137,6 +141,18 @@ mod tests {
         assert_eq!(map["rotation_degrees"], 90.);
         assert_eq!(map["flip_h"], true);
         assert_ne!(map["pan"], before["canvas_transform"]["pan"]);
+        let [moved_x, moved_y] = apply(&map["picture_to_ui"], 32., 24.);
+        assert!((moved_x - x - 35.).abs() < 0.001 && (moved_y - y + 21.).abs() < 0.001);
+        let input =
+            CanvasInput::current(&s.ctx, &s.runtime.engine.world.arena, s.picture().unwrap())
+                .unwrap();
+        let scale = s.ctx.pixels_per_point();
+        assert_eq!(map["viewport"], json!(bounds(input.viewport * scale)));
+        let center = input
+            .view
+            .to_screen(input.viewport, [64, 48], egui::pos2(32., 24.))
+            * scale;
+        assert!(center.distance(egui::pos2(moved_x as f32, moved_y as f32)) < 0.001);
         let [x, y] = apply(&map["picture_to_ui"], 40.5, 30.5);
         let [u, v] = apply(&map["ui_to_picture"], x, y);
         assert!((u - 40.5).abs() < 1e-6 && (v - 30.5).abs() < 1e-6);
@@ -148,6 +164,37 @@ mod tests {
         let after = state(&mut s);
         assert_eq!(after["active_layer"], art);
         assert_eq!(after["undo_steps"], placed["undo_steps"]);
+    }
+
+    #[test]
+    fn listed_window_bounds_and_control_handles_hit_the_same_dialog_button() {
+        let root = Private::new().unwrap();
+        let mut s = Session::boot(&root.0, true).unwrap();
+        let picture = new_picture(&mut s)["picture"].clone();
+        let cancel = sue_lang::text("paint", "cancel");
+        for by_handle in [true, false] {
+            command(&mut s, "file.new");
+            let page = s
+                .execute("sue_ui", &json!({"action":"list","query":cancel}))
+                .unwrap();
+            let button = page["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|item| item["label"] == cancel && item["enabled"] == true)
+                .expect("New has an enabled Cancel button");
+            let click = if by_handle {
+                json!({"action":"click","control":button["control"]})
+            } else {
+                let [x0, y0, x1, y1]: [f64; 4] =
+                    serde_json::from_value(button["bounds"].clone()).unwrap();
+                json!({"action":"click","x":(x0+x1)/2.,"y":(y0+y1)/2.})
+            };
+            s.execute("sue_ui", &click).unwrap();
+            let after = state(&mut s);
+            assert!(after["canvas_bounds"].is_array());
+            assert_eq!(after["picture"], picture);
+        }
     }
 
     #[test]

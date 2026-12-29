@@ -2,7 +2,7 @@
 
 mod world;
 
-use super::{Frames, MovieForm, Range, Steps, encode_movie, scaled, write_movie};
+use super::{Frames, MovieForm, MoviePlan, Range, Steps, encode_movie, scaled, write_movie};
 use crate::{anim, doc};
 use sue_core::{Arena, Color, EntityId, PCMFloat1D, Rate, ReversibleTransaction, SueFile, Time};
 use sue_io::MovieSettings;
@@ -73,10 +73,14 @@ fn movie_and_animated_export_default_to_the_exact_timeline_clock() {
             let Some(Dialog::Anim(dialog)) = paint.dialog.take() else {
                 panic!("movie dialog")
             };
-            let AnimDialog::Movie(mut form) = *dialog else {
+            let AnimDialog::Movie(mut form, plan) = *dialog else {
                 panic!("movie form")
             };
             assert_eq!((form.source_rate, form.rate), (rate, rate));
+            let shown = plan.review(&form);
+            assert_eq!((shown.start, shown.end), (1, length));
+            assert_eq!(shown.frames, length as usize);
+            assert!(!shown.sound && !shown.needs_aac);
             form.has_sound = true;
             let settings = form.settings();
             assert_eq!(settings.rate, (rate.numerator(), rate.denominator()));
@@ -126,6 +130,29 @@ fn slow_movie_sources_keep_their_duration_with_a_bounded_output() {
 }
 
 #[test]
+fn movie_review_follows_the_exact_edges_of_the_mix() {
+    let (mut frames, _) = two_holds(64, 48);
+    let pcm = PCMFloat1D::new(48_000, 1, vec![0.25; 24_000]).unwrap();
+    let (mut edit, _) = anim::add_audio(frames.picture, &frames.sequence, "Line", pcm, 0);
+    edit.apply(&mut frames.arena).unwrap();
+    let sequence = anim::timeline(&frames.arena, frames.picture).unwrap();
+    let plan = MoviePlan::new(
+        36,
+        sequence.rate,
+        (12, 35),
+        anim::audio::Mixer::new(&frames.arena, sequence),
+        false,
+    );
+    assert!(plan.has_audio(Range::All));
+    assert!(plan.has_audio(Range::Frames(12, 12)));
+    assert!(!plan.has_audio(Range::Frames(13, 13)));
+    assert!(!plan.has_audio(Range::Played));
+    let formats = sue_io::MovieFormat::ALL;
+    assert_eq!(plan.initial_format(Range::All, &formats), 1);
+    assert_eq!(plan.initial_format(Range::Played, &formats), 0);
+}
+
+#[test]
 fn fractional_movie_cuts_align_holds_and_audio_at_both_edges() {
     let (mut frames, _) = two_holds(8, 8);
     let source = Rate::FPS_29_97;
@@ -171,6 +198,29 @@ fn fractional_movie_cuts_align_holds_and_audio_at_both_edges() {
             has_sound: true,
             range,
         };
+        let plan = MoviePlan::new(
+            36,
+            source,
+            (16, 20),
+            anim::audio::Mixer::new(&frames.arena, &frames.sequence),
+            false,
+        );
+        let summary = plan.review(&form);
+        assert_eq!(
+            (summary.start, summary.end, summary.frames),
+            (17, 21, expected)
+        );
+        assert!(summary.sound && !summary.needs_aac);
+        let mut video = form.clone();
+        video.range = Range::Played;
+        video.formats = sue_io::MovieFormat::ALL.to_vec();
+        video.size = [641, 479];
+        let with_voice = plan.review(&video);
+        assert_eq!(with_voice.frames, expected);
+        assert_eq!(with_voice.size, [642, 480]);
+        assert!(with_voice.needs_aac);
+        video.sound = false;
+        assert!(!plan.review(&video).needs_aac);
         let settings = form.settings();
         let mut avi = sue_io::MjpegAvi::sink(settings).unwrap();
         let mut audio = Vec::new();

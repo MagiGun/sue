@@ -78,20 +78,96 @@ fn does_nothing(paint: &mut PaintDriver, command: &str) {
 }
 
 /// Adds a 3D layer of `new`'s kind, which becomes the current layer.
-fn new_figure(paint: &mut PaintDriver, new: &str, kind: sue_paint::figure::Kind) {
-    let layers = sue_paint::doc::layers(&paint.runtime.engine.world.arena, picture(paint)).len();
+fn new_figure(
+    paint: &mut PaintDriver,
+    new: &str,
+    kind: sue_paint::figure::Kind,
+) -> sue_core::EntityId {
+    let layers = sue_paint::doc::layers(&paint.runtime.engine.world.arena, picture(paint));
     run(paint, new);
     let arena = &paint.runtime.engine.world.arena;
     let all = sue_paint::doc::layers(arena, picture(paint));
-    assert_eq!(all.len(), layers + 1, "{new}");
-    assert!(
-        all.iter().any(|info| {
-            sue_paint::figure::of_layer(arena, info.id)
-                .and_then(|model| arena.get_by_id(model).ok())
-                .is_some_and(|model| sue_paint::figure::Body::of(model).kind == kind)
-        }),
-        "{new} made a {kind:?}"
+    assert_eq!(all.len(), layers.len() + 1, "{new}");
+    all.iter()
+        .find(|info| {
+            !layers.iter().any(|old| old.id == info.id)
+                && sue_paint::figure::of_layer(arena, info.id)
+                    .and_then(|model| arena.get_by_id(model).ok())
+                    .is_some_and(|model| sue_paint::figure::Body::of(model).kind == kind)
+        })
+        .unwrap_or_else(|| panic!("{new} did not make a {kind:?}"))
+        .id
+}
+
+/// The six light commands operate on the selected 3D layer, independent
+/// of the figure's pose and the camera.
+fn light_commands(paint: &mut PaintDriver, layer: sue_core::EntityId) {
+    use sue_core::Time;
+    use sue_paint::{
+        anim::{
+            self,
+            motion::{self, Ease, light},
+        },
+        three::View3D,
+    };
+
+    paint.new_timeline();
+    let arena = &paint.runtime.engine.world.arena;
+    let rate = anim::timeline(arena, picture(paint)).unwrap().rate;
+    let next = Time::from_frames(1, rate);
+    let still = View3D::of(arena.get_by_id(layer).unwrap());
+    let pose = motion::figure::current(arena, layer, Time::ZERO).unwrap();
+    let ease = |paint: &PaintDriver, time| {
+        let entity = paint.runtime.engine.world.arena.get_by_id(layer).unwrap();
+        light::ease_at(entity, time)
+    };
+    does_nothing(paint, "figure.light.reset");
+    undo_pair(paint, "figure.light.key");
+    let first = motion::copy_keys(&paint.runtime.engine.world.arena, layer, rate, 0, 1);
+    assert_eq!(first.len(), light::CHANNELS.len());
+    for name in light::CHANNELS {
+        assert!(first.iter().any(|key| key.channel == name), "{name}");
+    }
+    assert_eq!(ease(paint, Time::ZERO), Some(Ease::Smooth));
+
+    // Set different fog on the next frame so Reset must restore the
+    // stored light, keeping this frame's key and its outgoing mode.
+    let hazy = View3D { fog: 0.5, ..still };
+    assert_ne!(still, hazy);
+    let engine = &mut paint.runtime.engine;
+    let edit = light::key(&engine.world.arena, layer, next, &hazy, Ease::Smooth).unwrap();
+    engine
+        .history
+        .apply(&mut engine.world, sue_wm::ArenaEdit(edit))
+        .unwrap();
+    run(paint, "anim.next");
+    assert_eq!(
+        light::view_at(&paint.runtime.engine.world.arena, layer, next),
+        Some(hazy)
     );
+    for (command, mode) in [
+        ("figure.light.linear", Ease::Linear),
+        ("figure.light.smooth", Ease::Smooth),
+        ("figure.light.hold", Ease::Hold),
+    ] {
+        undo_pair(paint, command);
+        assert_eq!(ease(paint, next), Some(mode));
+        assert_eq!(ease(paint, Time::ZERO), Some(Ease::Smooth));
+    }
+    undo_pair(paint, "figure.light.reset");
+    assert_eq!(
+        light::view_at(&paint.runtime.engine.world.arena, layer, next),
+        Some(still)
+    );
+    assert_eq!(ease(paint, next), Some(Ease::Hold));
+    undo_pair(paint, "figure.light.remove");
+    does_nothing(paint, "figure.light.remove");
+    let arena = &paint.runtime.engine.world.arena;
+    assert_eq!(motion::key_times(arena, layer), [Time::ZERO]);
+    assert_eq!(ease(paint, Time::ZERO), Some(Ease::Smooth));
+    assert_eq!(motion::camera_at(arena, layer, next), None);
+    assert_eq!(motion::figure::current(arena, layer, next), Some(pose));
+    assert_eq!(View3D::of(arena.get_by_id(layer).unwrap()), still);
 }
 
 /// The file picker the last command asked for: what it is for.
@@ -118,6 +194,12 @@ fn sue_paint_runs_every_figure_command() {
             "figure.key.linear",
             "figure.key.hold",
             "figure.key.remove",
+            "figure.light.key",
+            "figure.light.reset",
+            "figure.light.remove",
+            "figure.light.smooth",
+            "figure.light.linear",
+            "figure.light.hold",
             "figure.register_pose",
             "figure.pose_scanner",
             "figure.hand_scanner",
@@ -157,6 +239,12 @@ fn sue_paint_runs_every_figure_command() {
         "figure.key.linear",
         "figure.key.hold",
         "figure.key.remove",
+        "figure.light.key",
+        "figure.light.reset",
+        "figure.light.remove",
+        "figure.light.smooth",
+        "figure.light.linear",
+        "figure.light.hold",
         "figure.register_pose",
         "figure.pose_scanner",
         "figure.hand_scanner",
@@ -184,7 +272,7 @@ fn sue_paint_runs_every_figure_command() {
     }
 
     // A drawing figure: each pose is one step, undone and redone exactly.
-    new_figure(
+    let layer = new_figure(
         &mut paint,
         "layer.new.figure",
         sue_paint::figure::Kind::Body,
@@ -225,15 +313,6 @@ fn sue_paint_runs_every_figure_command() {
         undo_pair(&mut paint, &format!("figure.object.angle.{index}"));
     }
     does_nothing(&mut paint, "figure.object.angle.99");
-    let layer = {
-        let arena = &paint.runtime.engine.world.arena;
-        sue_paint::doc::layers(arena, picture(&paint))
-            .into_iter()
-            .rev()
-            .find(|info| sue_paint::figure::of_layer(arena, info.id).is_some())
-            .map(|info| info.id)
-            .unwrap()
-    };
     let model = |paint: &PaintDriver| {
         let arena = &paint.runtime.engine.world.arena;
         arena
@@ -281,7 +360,7 @@ fn sue_paint_runs_every_figure_command() {
     assert_eq!(take_pick(&mut paint).as_deref(), Some("hand-scanner"));
 
     // A 3D head: posed by its presets, and no scanner of its own.
-    new_figure(&mut paint, "layer.new.head", sue_paint::figure::Kind::Head);
+    let head = new_figure(&mut paint, "layer.new.head", sue_paint::figure::Kind::Head);
     for index in 1..sue_paint::figure::HEAD_PRESETS.len() {
         undo_pair(&mut paint, &format!("figure.preset.{index}"));
     }
@@ -290,6 +369,8 @@ fn sue_paint_runs_every_figure_command() {
     does_nothing(&mut paint, &format!("figure.preset.{past}"));
     does_nothing(&mut paint, "figure.pose_scanner");
     does_nothing(&mut paint, "figure.hand_scanner");
+
+    light_commands(&mut paint, head);
 
     let _ = std::fs::remove_dir_all(&paint.root);
 }

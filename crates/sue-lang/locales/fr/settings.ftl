@@ -79,3 +79,5 @@ unsigned-packages-are-accepted-marked-unverified = Les paquets non signés sont 
 unsigned-tampered-packages-are-refused = Les paquets non signés ou modifiés sont refusés
 
 none = Aucun
+
+fixed-interface-scale = 100 % correspond à la taille par défaut de Sue. Ctrl+Alt+= et Ctrl+Alt+- redimensionnent l’interface. Le zoom du canevas reste inchangé.

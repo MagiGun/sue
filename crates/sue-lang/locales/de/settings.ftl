@@ -79,3 +79,5 @@ unsigned-packages-are-accepted-marked-unverified = Nicht signierte Pakete werden
 unsigned-tampered-packages-are-refused = Nicht signierte oder veränderte Pakete werden abgelehnt
 
 none = Keine
+
+fixed-interface-scale = 100 % ist die Standardgröße von Sue. Mit Ctrl+Alt+= und Ctrl+Alt+- passt du die Oberfläche an. Der Zoom der Leinwand bleibt gleich.

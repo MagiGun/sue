@@ -134,7 +134,9 @@ pub(crate) fn install(ctx: &egui::Context, shared: &Shared) {
                     raw.viewports.insert(
                         id,
                         egui::ViewportInfo {
-                            native_pixels_per_point: Some(ctx.pixels_per_point()),
+                            // The child inherits the parent context's zoom.
+                            // Applying that here as well scales its first frame twice.
+                            native_pixels_per_point: ctx.native_pixels_per_point(),
                             ..Default::default()
                         },
                     );

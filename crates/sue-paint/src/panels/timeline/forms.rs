@@ -8,6 +8,9 @@ use sue_io::{MovieFormat, MovieQuality};
 
 use crate::anim;
 
+mod preflight;
+pub(crate) use preflight::MoviePlan;
+
 /// The frames an export covers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Range {

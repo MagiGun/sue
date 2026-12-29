@@ -78,3 +78,5 @@ press-keys-ellipsis = 请按快捷键...
 click-then-press-shortcut-put-here = 点击后按下您想设置的快捷键
 take-this-shortcut-away = 移除此快捷键
 add-another-shortcut-as-many-as = 为此操作添加另一个快捷键
+
+fixed-interface-scale = 100% 是 Sue 的默认大小。使用 Ctrl+Alt+= 和 Ctrl+Alt+- 调整界面大小。画布缩放比例保持不变。

@@ -8,7 +8,9 @@ use std::path::Path;
 use sue_core::{EntityId, PixelFormat, RasterTile2D, Rate};
 use sue_wm::{AppletContext, FilePick, FileType, ShellRequest};
 
-use super::forms::{Animated, AnimatedForm, CelsForm, MovieForm, Range, SequenceForm, retimed};
+use super::forms::{
+    Animated, AnimatedForm, CelsForm, MovieForm, MoviePlan, Range, SequenceForm, retimed,
+};
 use crate::anim;
 use crate::composite::{self, RenderOptions};
 use crate::dialogs::{AnimDialog, Dialog};
@@ -431,23 +433,31 @@ impl SuePaint {
             Range::Played
         };
         let dialog = if command == "file.export.movie" {
-            let has_sound = anim::audio::Mixer::new(arena, &sequence)
-                .intersects(0..anim::audio::sample_at(length, sequence.rate));
+            let mix = anim::audio::Mixer::new(arena, &sequence);
             let formats = sue_platform::movie::formats();
-            AnimDialog::Movie(MovieForm {
-                formats,
-                format: 0,
-                size,
-                source: size,
-                keep_shape: true,
-                source_rate: rate,
-                rate,
-                quality: sue_io::MovieQuality::Normal,
-                camera: true,
-                sound: true,
-                has_sound,
-                range,
-            })
+            let has_sound = mix.intersects(0..anim::audio::sample_at(length, rate));
+            let aac = has_sound
+                && formats.contains(&sue_io::MovieFormat::Mp4H264)
+                && sue_platform::movie::mp4_sound_available();
+            let plan = MoviePlan::new(length, rate, played, mix, aac);
+            let format = plan.initial_format(range, &formats);
+            AnimDialog::Movie(
+                MovieForm {
+                    formats,
+                    format,
+                    size,
+                    source: size,
+                    keep_shape: true,
+                    source_rate: rate,
+                    rate,
+                    quality: sue_io::MovieQuality::Normal,
+                    camera: true,
+                    sound: true,
+                    has_sound,
+                    range,
+                },
+                plan,
+            )
         } else if let Some(kind) = Animated::of_command(command) {
             AnimDialog::Animated(AnimatedForm {
                 kind,

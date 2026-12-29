@@ -2074,3 +2074,12 @@ head-to-body-ratio = 頭身
 reset-body-shape = 体型をリセット
 cm = {" "}cm
 layer-takes-no-strokes = { $name } holds pixels the brush cannot paint on
+
+movie-cut-summary = 元のフレーム { $first }～{ $last }、出力 { $count } コマ、{ $time }、{ $width } x { $height }
+movie-needs-aac = この環境では AAC を書き出せません。音声を残すには AVI を選ぶか、音声をオフにして無音の MP4 を書き出してください。
+movie-aac-sound = MP4 の音声は 48 kHz のステレオ AAC です。
+movie-range-silent = この範囲に再生できる音声がないため、無音の動画になります。
+movie-web-no-h264 = このブラウザーでは H.264 を書き出せません。AVI を選んでください。
+movie-device-no-h264 = この端末では H.264 を書き出せません。AVI を選んでください。
+world-strip-frame = フレーム { $frame }
+world-camera-auto-key = カメラキー (自動)

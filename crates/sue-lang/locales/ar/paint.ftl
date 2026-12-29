@@ -2074,3 +2074,12 @@ head-to-body-ratio = نسبة الرأس إلى الجسم
 reset-body-shape = إعادة تعيين شكل الجسم
 cm = {" "}سم
 layer-takes-no-strokes = { $name } holds pixels the brush cannot paint on
+
+movie-cut-summary = المصدر من { $first } إلى { $last }، عدد إطارات التصدير { $count }، { $time }، { $width } x { $height }
+movie-needs-aac = لا يدعم برنامج الترميز صوت AAC. اختر AVI للاحتفاظ بالصوت أو ألغِ خيار الصوت لتصدير ملف MP4 صامت.
+movie-aac-sound = يستخدم MP4 صوت AAC مجسمًا بمعدل 48 كيلوهرتز.
+movie-range-silent = لا يوجد صوت نشط في هذا النطاق. سيكون الفيديو صامتًا.
+movie-web-no-h264 = لا يتيح هذا المتصفح تصدير H.264. اختر AVI.
+movie-device-no-h264 = لا يتيح هذا الجهاز تصدير H.264. اختر AVI.
+world-strip-frame = الإطار { $frame }
+world-camera-auto-key = مفتاح الكاميرا (تلقائي)

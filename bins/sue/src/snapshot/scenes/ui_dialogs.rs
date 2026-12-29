@@ -175,10 +175,7 @@ pub(super) fn shoot_ui(
 ) -> Result<(), String> {
     let theme = tour.runtime.theme().clone();
     let camera = &mut tour.camera;
-    let screen = Rect::from_min_size(
-        Pos2::ZERO,
-        vec2(camera.size[0] as f32, camera.size[1] as f32),
-    );
+    let screen = camera.layout_rect();
     let mut output = None;
     for frame in 0..=FRAMES {
         let events = if frame + 4 == FRAMES {

@@ -30,6 +30,14 @@ pub const NOTICE: &str = include_str!("../../../NOTICE");
 /// The repository's `LICENSE`, built in so the dialog shows it offline.
 pub const LICENSE: &str = include_str!("../../../LICENSE");
 
+/// Licenses for the additional faces embedded in every application.
+pub const FONT_LICENSES: &str = concat!(
+    "Inter\n",
+    include_str!("../assets/fonts/Inter-OFL.txt"),
+    "\n\nM PLUS 1p\n",
+    include_str!("../assets/fonts/MPLUS1p-OFL.txt"),
+);
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -40,5 +48,7 @@ mod tests {
         assert_eq!(COPYRIGHT, "Copyright (C) 2026 Sayn");
         assert!(!NOTICE.trim().is_empty());
         assert!(!LICENSE.trim().is_empty());
+        assert!(FONT_LICENSES.contains("The M+ Project Authors"));
+        assert!(FONT_LICENSES.contains("The Inter Project Authors"));
     }
 }

@@ -78,3 +78,5 @@ press-keys-ellipsis = Premi tasti...
 click-then-press-shortcut-put-here = Fai clic e premi la scorciatoia da assegnare qui
 take-this-shortcut-away = Rimuovi questa scorciatoia
 add-another-shortcut-as-many-as = Aggiungi un'altra scorciatoia per questa azione
+
+fixed-interface-scale = 100% è la dimensione predefinita di Sue. Usa Ctrl+Alt+= e Ctrl+Alt+- per ridimensionare l’interfaccia. Lo zoom della tela resta invariato.

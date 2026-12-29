@@ -2042,3 +2042,12 @@ head-to-body-ratio = Proporzione testa-corpo
 reset-body-shape = Ripristina forma del corpo
 cm = {" "}cm
 layer-takes-no-strokes = { $name } holds pixels the brush cannot paint on
+
+movie-cut-summary = Origine da { $first } a { $last }, Uscita { $count } fotogrammi, { $time }, { $width } x { $height }
+movie-needs-aac = Il codificatore non supporta AAC. Scegli AVI per mantenere l’audio o disattiva l’audio per esportare un MP4 muto.
+movie-aac-sound = MP4 usa audio AAC stereo a 48 kHz.
+movie-range-silent = Nessun audio attivo in questo intervallo. Il filmato sarà muto.
+movie-web-no-h264 = Questo browser non consente l’esportazione H.264. Scegli AVI.
+movie-device-no-h264 = Questo dispositivo non consente l’esportazione H.264. Scegli AVI.
+world-strip-frame = Fotogramma { $frame }
+world-camera-auto-key = Chiave camera (auto)

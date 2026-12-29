@@ -1,4 +1,4 @@
-//! Original production-style fixtures based on the published CELSYS schema.
+//! Original production-style fixtures based on the published XDTS schema.
 
 use super::*;
 use CueKind::{Camera, Dialogue};

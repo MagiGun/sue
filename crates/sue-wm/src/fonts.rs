@@ -37,6 +37,10 @@ pub const MONO: &str = "Hack";
 /// Inter Regular (400), the interface font (SIL OFL 1.1, beside it in
 /// `assets/fonts`).
 const INTER_REGULAR: &[u8] = include_bytes!("../assets/fonts/Inter-Regular.ttf");
+/// Japanese text in shot titles and dialogue must remain readable without
+/// installed fonts. M PLUS 1p Regular, SIL OFL 1.1, beside Inter.
+const M_PLUS: &[u8] = include_bytes!("../assets/fonts/MPLUS1p-Regular.ttf");
+const M_PLUS_KEY: &str = "MPLUS1p-Regular";
 /// Inter Medium (500).
 const INTER_MEDIUM: &[u8] = include_bytes!("../assets/fonts/Inter-Medium.ttf");
 /// Inter SemiBold (600).
@@ -116,6 +120,14 @@ fn bundled() -> FontDefinitions {
             .position(|name| name == "Hack")
             .map_or(0, |at| at + 1);
         mono.insert(at, Weight::Regular.face().to_owned());
+    }
+    // Keep the existing treatment of Latin text, symbols and emoji.
+    fonts.font_data.insert(
+        M_PLUS_KEY.to_owned(),
+        Arc::new(FontData::from_static(M_PLUS)),
+    );
+    for chain in fonts.families.values_mut() {
+        chain.push(M_PLUS_KEY.to_owned());
     }
     fonts
 }
@@ -424,7 +436,7 @@ pub fn face_bytes(name: &str, bold: bool, italic: bool) -> Option<(Arc<Vec<u8>>,
 }
 
 /// The font definitions egui uses: the bundled fonts (Inter in its three
-/// weights, Hack) and every face a studio has used so far.
+/// weights, Hack and M PLUS 1p) and every face a studio has used so far.
 #[must_use]
 pub fn definitions() -> FontDefinitions {
     definitions_of(&library())
@@ -595,16 +607,13 @@ pub fn list_ui(ui: &mut egui::Ui, selected: &str, filter: &str) -> Option<String
 
 /// `true` if one of the bundled fonts draws `ch`.
 fn bundled_has(ch: char) -> bool {
-    static BUNDLED: OnceLock<Vec<Vec<u8>>> = OnceLock::new();
-    let fonts = BUNDLED.get_or_init(|| {
-        bundled()
-            .font_data
-            .values()
-            .map(|data| (*data.font).as_ref().to_vec())
-            .collect()
-    });
-    fonts.iter().any(|bytes| {
-        ttf_parser::Face::parse(bytes, 0).is_ok_and(|face| face.glyph_index(ch).is_some())
+    // Retain references to the embedded bytes. In particular, avoid a
+    // permanent second allocation for the Japanese face on small devices.
+    static BUNDLED: OnceLock<Vec<Arc<FontData>>> = OnceLock::new();
+    let fonts = BUNDLED.get_or_init(|| bundled().font_data.into_values().collect());
+    fonts.iter().any(|data| {
+        ttf_parser::Face::parse((*data.font).as_ref(), data.index)
+            .is_ok_and(|face| face.glyph_index(ch).is_some())
     })
 }
 
@@ -951,6 +960,25 @@ mod tests {
         });
         output.textures_delta.clear();
         assert!(widths.is_sorted() && widths[0] > 40.0, "{widths:?}");
+    }
+
+    #[test]
+    fn dialogue_and_shot_titles_draw_without_installed_fonts() {
+        let fonts = bundled();
+        let text = "待って！原動画背景";
+        for family in [
+            FontFamily::Proportional,
+            FontFamily::Monospace,
+            weight_family(Weight::Medium),
+            weight_family(Weight::SemiBold),
+        ] {
+            let names = &fonts.families[&family];
+            assert_eq!(names.last().map(String::as_str), Some(M_PLUS_KEY));
+            let face = &fonts.font_data[M_PLUS_KEY];
+            let face = ttf_parser::Face::parse((*face.font).as_ref(), face.index).unwrap();
+            assert!(text.chars().all(|c| face.glyph_index(c).is_some()));
+        }
+        assert!(text.chars().all(bundled_has));
     }
 
     #[test]

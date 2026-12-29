@@ -13,6 +13,16 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Use the previous 90% interface size at the new default of 100%.
+  The other sizes adjust proportionally. Choose 110% for a layout
+  close to the former default.
+
+- See the exact frame range, retimed length and output dimensions
+  before saving a movie. Check silent ranges and choose a format
+  that can carry sound on the current device.
+- See the frame and key target on narrow World Space toolbars. Read
+  Japanese cues in the browser without installing a font.
+
 - Set dissolves, wipes and separate sound cuts in Storyboard. Export a
   full-size AVI or keep the smaller review movie. Windows MP4 exports
   mark the soundtrack end at the submitted audio sample count.

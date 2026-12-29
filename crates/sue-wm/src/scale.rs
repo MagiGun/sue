@@ -8,12 +8,18 @@ pub const UI_SCALE_KEY: &str = "display.ui_scale";
 
 /// Rice falls back to the first choice for an unrecognized value, including
 /// a saved "auto". Settings and shortcuts present the choices in numeric order.
-pub const UI_SCALE_CHOICES: [&str; 9] = ["100", "75", "80", "85", "90", "125", "150", "175", "200"];
+pub const UI_SCALE_CHOICES: [&str; 10] = [
+    "100", "75", "80", "85", "90", "110", "125", "150", "175", "200",
+];
 
 /// The fixed percentages, smallest first.
-const PERCENTS: [u16; 9] = [75, 80, 85, 90, 100, 125, 150, 175, 200];
+const PERCENTS: [u16; UI_SCALE_CHOICES.len()] = [75, 80, 85, 90, 100, 110, 125, 150, 175, 200];
 
-/// The interface scale people chose, in percent of the system scale.
+/// 100% in Sue is nine tenths of a system point. Keep this independent
+/// of both native DPI and the zoom of any artwork or document.
+const BASE_PERCENT: u16 = 90;
+
+/// The interface scale people chose, in percent of Sue’s base size.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct UiScale(u16);
 
@@ -45,7 +51,8 @@ impl UiScale {
     /// egui applies this zoom on top of each monitor's native scale.
     #[must_use]
     pub fn factor(self) -> f32 {
-        f32::from(self.0) / 100.0
+        // Apply both percentages before the one conversion to floating point.
+        f32::from(self.0 * BASE_PERCENT) / 10_000.0
     }
 
     /// The next choice up or down, stopping at the ends.
@@ -101,6 +108,28 @@ mod tests {
     }
 
     #[test]
+    fn the_default_is_the_previous_ninety_and_every_step_is_proportional() {
+        assert_eq!(UiScale::default().as_rice(), "100");
+        assert_eq!(UiScale::default().factor(), 0.9);
+        for (value, zoom) in [
+            ("75", 0.675),
+            ("80", 0.72),
+            ("85", 0.765),
+            ("90", 0.81),
+            ("100", 0.90),
+            ("110", 0.99),
+            ("125", 1.125),
+            ("150", 1.35),
+            ("175", 1.575),
+            ("200", 1.80),
+            ("auto", 0.90),
+            ("bogus", 0.90),
+        ] {
+            assert_eq!(UiScale::parse(value).factor(), zoom, "{value}");
+        }
+    }
+
+    #[test]
     fn steps_go_through_the_choices_and_stop_at_the_ends() {
         let mut choices = UI_SCALE_CHOICES.map(UiScale::parse);
         choices.sort_by_key(|scale| scale.0);
@@ -141,7 +170,7 @@ mod tests {
         assert_eq!(
             seen,
             [
-                Some(UiScale(125)),
+                Some(UiScale(110)),
                 Some(UiScale(125)),
                 Some(UiScale(90)),
                 None,

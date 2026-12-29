@@ -1977,3 +1977,12 @@ head-to-body-ratio = Proportion tête-corps
 reset-body-shape = Réinitialiser la forme du corps
 cm = {" "}cm
 layer-takes-no-strokes = { $name } holds pixels the brush cannot paint on
+
+movie-cut-summary = Source { $first } à { $last }, Sortie { $count } images, { $time }, { $width } x { $height }
+movie-needs-aac = L’encodeur ne prend pas en charge l’AAC. Choisissez AVI pour garder le son ou désactivez le son pour un MP4 muet.
+movie-aac-sound = Le MP4 utilise le son AAC stéréo à 48 kHz.
+movie-range-silent = Aucun son actif dans cet intervalle. Le film sera muet.
+movie-web-no-h264 = Ce navigateur ne permet pas l’export H.264. Choisissez AVI.
+movie-device-no-h264 = Cet appareil ne permet pas l’export H.264. Choisissez AVI.
+world-strip-frame = Image { $frame }
+world-camera-auto-key = Clé caméra (auto)

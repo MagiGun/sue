@@ -165,10 +165,7 @@ fn shoot_ui(
     tour.settle();
     let theme = tour.runtime.theme().clone();
     let camera = &mut tour.camera;
-    let rect = Rect::from_min_size(
-        Pos2::ZERO,
-        vec2(camera.size[0] as f32, camera.size[1] as f32),
-    );
+    let rect = camera.layout_rect();
     let count = events.len();
     let mut output = None;
     for (index, events) in events.into_iter().enumerate() {

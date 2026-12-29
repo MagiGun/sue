@@ -6996,3 +6996,12 @@ sheet-cue-read-dialogue = D{ $column } / { $frame }   { $text }
 sheet-cue-read-camera = C{ $column } / { $frame }   { $text }
 
 board-tab-short-time = Timing
+
+movie-cut-summary = Source { $first } to { $last }, Output { $count } fr, { $time }, { $width } x { $height }
+movie-needs-aac = This encoder cannot write AAC. Choose AVI to keep sound or clear the sound option for a silent MP4.
+movie-aac-sound = MP4 uses stereo AAC at 48 kHz.
+movie-range-silent = This range contains no active sound. The movie will be silent.
+movie-web-no-h264 = This browser has no available H.264 export. Use AVI here.
+movie-device-no-h264 = H.264 export is unavailable on this device. Use AVI here.
+world-strip-frame = Frame { $frame }
+world-camera-auto-key = Key Camera (auto)

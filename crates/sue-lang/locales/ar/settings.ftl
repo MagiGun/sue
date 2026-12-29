@@ -78,3 +78,5 @@ press-keys-ellipsis = اضغط المفاتيح...
 click-then-press-shortcut-put-here = انقر ثم اضغط الاختصار الذي ترغب في وضعه هنا
 take-this-shortcut-away = إزالة هذا الاختصار
 add-another-shortcut-as-many-as = إضافة اختصار آخر لهذا الإجراء
+
+fixed-interface-scale = ‏100% هو الحجم الافتراضي في Sue. استخدم Ctrl+Alt+= وCtrl+Alt+- لتغيير حجم الواجهة. يبقى تكبير لوحة الرسم كما هو.

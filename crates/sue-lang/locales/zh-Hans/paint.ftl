@@ -2072,3 +2072,12 @@ head-to-body-ratio = 头身比
 reset-body-shape = 重置体型
 cm = {" "}cm
 layer-takes-no-strokes = { $name } holds pixels the brush cannot paint on
+
+movie-cut-summary = 源帧 { $first } 至 { $last }，输出 { $count } 帧，{ $time }，{ $width } x { $height }
+movie-needs-aac = 此编码器无法写入 AAC。要保留声音，请选择 AVI，或取消勾选声音以导出无声 MP4。
+movie-aac-sound = MP4 使用 48 kHz 立体声 AAC。
+movie-range-silent = 该范围内没有启用的声音，导出的视频将无声。
+movie-web-no-h264 = 当前浏览器无法导出 H.264。请选择 AVI。
+movie-device-no-h264 = 此设备无法导出 H.264。请选择 AVI。
+world-strip-frame = 第 { $frame } 帧
+world-camera-auto-key = 相机关键帧 (自动)

@@ -462,13 +462,14 @@ impl Shell {
     /// the whole context's, and its text and icons are drawn again at the
     /// new size, never stretched. While a pointer is held it waits, so
     /// the slider that changes it is not scaled out from under the
-    /// pointer; letting go applies it.
+    /// pointer. Wait for the last finger too, even if the primary
+    /// touch has already ended.
     fn apply_scale(&mut self, ctx: &egui::Context) {
         let scale = self.config.ui_scale.factor();
         if (ctx.zoom_factor() - scale).abs() < f32::EPSILON {
             return;
         }
-        if ctx.input(|input| input.pointer.any_down()) {
+        if ctx.input(|input| input.pointer.any_down() || input.any_touches()) {
             return;
         }
         ctx.set_zoom_factor(scale);

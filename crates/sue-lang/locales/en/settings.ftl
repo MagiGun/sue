@@ -228,4 +228,4 @@ keys-recording = Press a shortcut or press Esc to stop recording.
 keys-no-match = No shortcuts match. Try another action, key or category.
 keys-changed-externally = A shortcut changed outside the editor. Cancel to reload the current keys.
 
-fixed-interface-scale = Scales the interface relative to the system setting. Use Ctrl+Alt+= and Ctrl+Alt+- to step up or down.
+fixed-interface-scale = 100% is Sue’s default size. Use Ctrl+Alt+= and Ctrl+Alt+- to resize the interface. Canvas zoom stays separate.

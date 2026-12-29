@@ -304,6 +304,16 @@ fn create_window(
     })
 }
 
+/// Winit already divided the window and touch positions by the UI zoom.
+/// The system bars and keyboard still use the device's logical pixels.
+#[cfg(any(target_os = "android", target_os = "ios", test))]
+fn mobile_rect(screen: egui::Rect, bars: SafeAreaInsets, keyboard: f32, zoom: f32) -> egui::Rect {
+    let min = (screen.min + egui::vec2(bars.left, bars.top) / zoom).min(screen.max);
+    // The keyboard also covers the home indicator.
+    let max = screen.max - egui::vec2(bars.right, bars.bottom.max(keyboard)) / zoom;
+    egui::Rect::from_min_max(min, max.max(min))
+}
+
 /// The live window with its GPU surface and egui state.
 pub struct DesktopHost {
     #[cfg(target_os = "windows")]
@@ -322,6 +332,9 @@ pub struct DesktopHost {
     capabilities: HardwareCapabilities,
     paths: PlatformPaths,
     info: SurfaceInfo,
+    /// UIKit sends the safe area on window changes, independently of UI zoom.
+    #[cfg(target_os = "ios")]
+    ios_bars: SafeAreaInsets,
     clear: egui::Color32,
     repaint_at: Option<Instant>,
     exit_requested: bool,
@@ -398,7 +411,7 @@ impl std::fmt::Debug for DesktopHost {
 
 impl DesktopHost {
     /// What Android's system bars and on-screen keyboard cover of the
-    /// window, in points; `None` until Android has said.
+    /// window, in logical pixels. `None` until Android has said.
     #[cfg(target_os = "android")]
     fn android_insets(&self) -> Option<SafeAreaInsets> {
         let app = crate::android::app()?;
@@ -423,24 +436,6 @@ impl DesktopHost {
     fn android_content_moved(&self) -> bool {
         self.android_insets()
             .is_some_and(|insets| insets != self.info.safe_area)
-    }
-
-    /// The part of the window Android's system bars and on-screen keyboard
-    /// leave free, in points, and the insets it means; `None` until Android
-    /// has said.
-    #[cfg(target_os = "android")]
-    fn android_safe_rect(&mut self) -> Option<egui::Rect> {
-        let insets = self.android_insets()?;
-        let size = self.window.inner_size();
-        let scale = self.window.scale_factor() as f32;
-        self.info.safe_area = insets;
-        Some(egui::Rect::from_min_max(
-            egui::pos2(insets.left, insets.top),
-            egui::pos2(
-                size.width as f32 / scale - insets.right,
-                size.height as f32 / scale - insets.bottom,
-            ),
-        ))
     }
 
     /// `true` when iOS's on-screen keyboard moved since the last frame: it
@@ -697,6 +692,8 @@ impl DesktopHost {
             capabilities,
             paths,
             info,
+            #[cfg(target_os = "ios")]
+            ios_bars: SafeAreaInsets::ZERO,
             clear: egui::Color32::BLACK,
             repaint_at: None,
             exit_requested: false,
@@ -1167,17 +1164,28 @@ impl DesktopHost {
             false,
         );
         #[cfg(target_os = "android")]
-        if let Some(safe) = self.android_safe_rect() {
-            // Lay everything out between the status and navigation bars.
-            raw.screen_rect = Some(safe);
+        if let Some(bars) = self.android_insets() {
+            self.info.safe_area = bars;
+            raw.screen_rect = raw
+                .screen_rect
+                .map(|screen| mobile_rect(screen, bars, 0., self.ctx.zoom_factor()));
         }
         #[cfg(target_os = "ios")]
-        if let Some(screen) = raw.screen_rect.as_mut() {
-            // Lay everything out above the on-screen keyboard; the safe
-            // area's bottom is what it covers, as on Android.
+        {
+            // Apply UIKit's insets here once, together with the keyboard.
+            if let Some(egui::SafeAreaInsets(bars)) = raw.safe_area_insets.take() {
+                self.ios_bars = SafeAreaInsets {
+                    top: bars.top,
+                    right: bars.right,
+                    bottom: bars.bottom,
+                    left: bars.left,
+                };
+            }
             let keyboard = sue_ios::keyboard_inset();
             self.info.safe_area.bottom = keyboard;
-            screen.max.y = (screen.max.y - keyboard).max(screen.min.y);
+            raw.screen_rect = raw
+                .screen_rect
+                .map(|screen| mobile_rect(screen, self.ios_bars, keyboard, self.ctx.zoom_factor()));
         }
         // The page's clipboard events, and files dropped on it (staged).
         #[cfg(target_arch = "wasm32")]
@@ -2485,6 +2493,33 @@ fn file_point_in_window(point: [i32; 2], origin: [i32; 2], scale: f32) -> Option
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mobile_layout_matches_touch_coordinates_at_every_zoom() {
+        let bars = SafeAreaInsets {
+            top: 24.,
+            right: 6.,
+            bottom: 34.,
+            left: 12.,
+        };
+        for zoom in [0.675, 0.9, 1., 1.8] {
+            for size in [
+                egui::vec2(320., 568.),
+                egui::vec2(390., 844.),
+                egui::vec2(1024., 768.),
+            ] {
+                let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, size / zoom);
+                for (keyboard, bottom) in [(0., 34.), (300., 300.)] {
+                    let rect = mobile_rect(screen, bars, keyboard, zoom);
+                    assert!((rect.min.to_vec2() * zoom - egui::vec2(12., 24.)).length() < 0.001);
+                    let end = size - egui::vec2(6., bottom);
+                    assert!((rect.max.to_vec2() * zoom - end).length() < 0.001);
+                }
+                let covered = mobile_rect(screen, bars, size.y, zoom);
+                assert!(covered.height().abs() < f32::EPSILON);
+            }
+        }
+    }
 
     #[test]
     fn window_and_taskbar_icons_follow_the_monitor_scale() {

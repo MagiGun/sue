@@ -870,11 +870,15 @@ pub(super) fn press(paint: &mut PaintDriver, key_name: egui::Key) {
 /// The control on the row of the label `label`, right of it: what a
 /// dialog's form draws there, found by where the label was drawn.
 pub(super) fn right_of(paint: &PaintDriver, label: &str) -> egui::Rect {
-    let at = paint
-        .rect_of(label)
-        .unwrap_or_else(|| panic!("{label:?} is on screen: {:?}", paint.texts));
-    paint
+    // The text list also includes the timeline under the dialog. A form
+    // draws each label before its control, so ignore earlier layers.
+    let row = paint
         .texts
+        .iter()
+        .rposition(|(text, _)| text == label)
+        .unwrap_or_else(|| panic!("{label:?} is on screen: {:?}", paint.texts));
+    let at = paint.texts[row].1;
+    paint.texts[row + 1..]
         .iter()
         .filter(|(_, rect)| {
             (rect.center().y - at.center().y).abs() < 8.0 && rect.left() > at.right()
@@ -1184,12 +1188,34 @@ fn sue_paint_exports_sequences_cels_animated_pictures_and_sound_with_their_setti
     paint.click_text("These frames");
     fill(&mut paint, "From frame", "3");
     fill(&mut paint, "To frame", "5");
+    assert!(
+        paint
+            .texts
+            .iter()
+            .any(|(text, _)| text.starts_with("3 images,")),
+        "frames 3 through 5 at the timeline rate: {:?}",
+        paint.texts
+    );
     press(&mut paint, egui::Key::Enter);
     picked(&mut paint, "anim-sequence", &root.join("Walk.png"));
     for number in 10..13 {
         assert!(root.join(format!("take_{number}.png")).exists(), "{number}");
     }
     assert!(!root.join("take_13.png").exists(), "frames 3 to 5 only");
+    // Check the cut as well as the count. Walk changes cels on frame 4.
+    let image = |number| {
+        let bytes = std::fs::read(root.join(format!("take_{number}.png"))).unwrap();
+        sue_io::decode_png(&bytes).unwrap().tile
+    };
+    let second = image(11);
+    assert!(
+        image(10).bytes().unwrap() != second.bytes().unwrap(),
+        "frame 4 starts the second cel"
+    );
+    assert!(
+        image(12).bytes().unwrap() == second.bytes().unwrap(),
+        "frame 5 holds the second cel"
+    );
     // A25-10: the cels, a folder for each animation folder, so cel "1" of
     // two folders never overwrites the other.
     paint.command("anim.layer.folder");

@@ -48,7 +48,7 @@ pub fn rice_declarations() -> Vec<RiceDeclaration> {
         declare(
             crate::scale::UI_SCALE_KEY,
             choice("100", &crate::scale::UI_SCALE_CHOICES),
-            "Interface scale in percent on top of the system scale (Ctrl+Alt+= and Ctrl+Alt+- step it)",
+            "Interface size relative to Sue’s default (Ctrl+Alt+= and Ctrl+Alt+- change the size)",
         )
         .labeled("Interface Scale"),
         declare(
@@ -199,7 +199,7 @@ pub struct WmConfig {
     pub message_duration: Duration,
     /// Show routine informational and file-saved popups.
     pub show_notifications: bool,
-    /// `display.ui_scale`: a fixed percentage of the system scale.
+    /// `display.ui_scale`: a percentage of Sue’s base size on each monitor.
     pub ui_scale: crate::scale::UiScale,
     /// `display.interface`: `auto`, `desktop`, `tablet` or `phone`.
     pub interface: String,

@@ -143,6 +143,20 @@ const CASES: &[Case] = &[
     confirmed("layer.correction.gradient_map", 1),
     case("layer.folder_insert", &[], 1),
     case("layer.new.folder", &[], 1),
+    case(
+        "layer.collapse_all",
+        &["layer.folder_insert", "layer.new.folder"],
+        1,
+    ),
+    case(
+        "layer.reveal_active",
+        &[
+            "layer.folder_insert",
+            "layer.new.folder",
+            "layer.collapse_all",
+        ],
+        1,
+    ),
     case("layer.ungroup", &["layer.folder_insert"], 1),
     case("layer.from_selection", &[], 1),
     case("layer.duplicate", &[], 1),

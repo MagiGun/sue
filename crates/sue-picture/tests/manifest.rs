@@ -38,6 +38,8 @@ fn the_engine_depends_on_no_studio_and_no_interface_crate() {
     assert_eq!(
         names(manifest, "[dependencies]"),
         [
+            // Random bytes for the live avatar connection on loopback.
+            "getrandom",
             "sha2",
             "sue-brush",
             "sue-core",

@@ -133,6 +133,14 @@ struct Camera2 {
 }
 
 impl Camera2 {
+    /// The offscreen surface stays at its requested pixel size. Only
+    /// layout points change when the interface zoom changes.
+    fn layout_rect(&self) -> Rect {
+        let [w, h] = self.pixels();
+        let ppp = self.scale * self.ctx.zoom_factor();
+        Rect::from_min_size(Pos2::ZERO, vec2(w as f32, h as f32) / ppp)
+    }
+
     /// The size of the picture, in pixels.
     fn pixels(&self) -> [u32; 2] {
         pixel_size(self.size, self.scale)
@@ -140,10 +148,7 @@ impl Camera2 {
 
     fn frame(&mut self, runtime: &mut Runtime) -> egui::FullOutput {
         let mut raw = egui::RawInput {
-            screen_rect: Some(Rect::from_min_size(
-                Pos2::ZERO,
-                vec2(self.size[0] as f32, self.size[1] as f32),
-            )),
+            screen_rect: Some(self.layout_rect()),
             time: Some(self.now.duration_since(self.start).as_secs_f64()),
             max_texture_side: Some(self.painter.max_texture_side()),
             events: if self.input.is_empty() {
@@ -249,7 +254,7 @@ impl Camera2 {
         clear: egui::Color32,
         mut draw: impl FnMut(&egui::Painter, Rect),
     ) -> Result<(), String> {
-        let rect = Rect::from_min_size(Pos2::ZERO, vec2(self.size[0] as f32, self.size[1] as f32));
+        let rect = self.layout_rect();
         let mut raw = egui::RawInput {
             screen_rect: Some(rect),
             time: Some(self.now.duration_since(self.start).as_secs_f64()),

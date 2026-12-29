@@ -80,3 +80,5 @@ settings-reset-all = Restablecer todos los ajustes
 settings-reset-all-confirm = Haz clic de nuevo para restablecer todos los ajustes
 settings-reset-hint = Volver a los valores iniciales de Sue
 settings-reset-page = Restablecer esta página
+
+fixed-interface-scale = 100% es el tamaño predeterminado de Sue. Usa Ctrl+Alt+= y Ctrl+Alt+- para ajustar la interfaz. El zoom del lienzo se mantiene.

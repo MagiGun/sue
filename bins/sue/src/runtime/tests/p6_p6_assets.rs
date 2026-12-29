@@ -512,7 +512,11 @@ fn index_of(paint: &PaintDriver, layer: sue_core::EntityId) -> usize {
 #[test]
 fn step_00_20_56_fgv_16_dialog_switch_and_recorded_layer_drag_and_strokes() {
     let mut paint = PaintDriver::new("p6-auto-action");
-    let first = layers(&paint).last().unwrap().id;
+    // Recording and both successful replays each move down one sibling.
+    // Leave the original raster layer below the three used for the drag.
+    // Paper is not a destination for a relative move.
+    let base = layers(&paint).last().unwrap().id;
+    let first = new_layer(&mut paint);
     let second = new_layer(&mut paint);
     let third = new_layer(&mut paint);
     pen_stroke(&mut paint, 0.0);
@@ -610,6 +614,7 @@ fn step_00_20_56_fgv_16_dialog_switch_and_recorded_layer_drag_and_strokes() {
     paint.settle(6);
     assert_eq!(index_of(&paint, third), at);
     assert_eq!(ink(&paint, third), inked);
+    assert_eq!(paint.runtime.engine.history.depth(), depth + 3, "cancelled");
     // Without the box the action runs through, its dialog not shown.
     click_named(&mut paint, &switch);
     let before = arena_bytes(&paint);
@@ -618,18 +623,37 @@ fn step_00_20_56_fgv_16_dialog_switch_and_recorded_layer_drag_and_strokes() {
     paint.settle(6);
     assert!(!names(&mut paint).contains(&"OK".to_owned()), "no dialog");
     assert!(ink(&paint, third) > inked);
+    assert_eq!(index_of(&paint, third), at - 1, "the drag played again");
+    assert_eq!(index_of(&paint, third) + 1, index_of(&paint, base));
     // Each step is a step of History, undone one by one.
     let steps = paint.runtime.engine.history.depth() - depth;
     assert_eq!(steps, 3);
     let after = arena_bytes(&paint);
-    for _ in 0..steps {
-        undo(&mut paint);
-    }
+    let stroked = ink(&paint, third);
+    undo(&mut paint);
+    let blurred = ink(&paint, third);
+    assert!(blurred < stroked, "undo the stroke");
+    assert_eq!(index_of(&paint, third), at - 1);
+    undo(&mut paint);
+    assert_eq!(index_of(&paint, third), at, "undo the drag");
+    assert_eq!(ink(&paint, third), blurred);
+    assert!(arena_bytes(&paint) != before, "the filter is still applied");
+    undo(&mut paint);
     assert!(arena_bytes(&paint) == before, "undone");
     for _ in 0..steps {
         redo(&mut paint);
     }
     assert!(arena_bytes(&paint) == after, "redone");
+
+    // Repeating just the recorded move at the bottom cannot cross Paper
+    // or put a phantom edit in History.
+    assert_eq!(index_of(&paint, third), 1);
+    assert_eq!(layers(&paint)[0].kind, sue_model::picture::LayerKind::Paper);
+    let cursor = paint.runtime.engine.history.cursor();
+    paint.command("layer.move_by.-1");
+    paint.settle(4);
+    assert_eq!(paint.runtime.engine.history.cursor(), cursor);
+    assert!(arena_bytes(&paint) == after, "stopped above Paper");
 }
 
 /// 00:20:56, FGV-16: a step keeps the settings its dialog had when it
