@@ -398,6 +398,60 @@ fn all_effects(arena: &mut Arena, id: EntityId) {
     }
 }
 
+/// The mix as it was made before strips had effects, sample for sample.
+fn before_effects(mixer: &Mixer, out: &mut [f32]) {
+    const BLOCK: usize = 512;
+    for (index, out) in out.chunks_mut(BLOCK * 2).enumerate() {
+        let first = (index * BLOCK) as u64;
+        let (at, range) = (At::From(first), first..first + out.len() as u64 / 2);
+        for group in [None].into_iter().chain(Group::ALL.map(Some)) {
+            let mut sum = [0.0; BLOCK * 2];
+            let sum = &mut sum[..out.len()];
+            for lane in mixer.tracks.iter().filter(|lane| lane.group == group) {
+                let mut own = [0.0; BLOCK * 2];
+                let own = &mut own[..out.len()];
+                lane.add(at, range.clone(), own);
+                lane.bus.fader.apply(at, own);
+                for (sum, value) in sum.iter_mut().zip(own) {
+                    *sum += *value;
+                }
+            }
+            if let Some(group) = group {
+                mixer.groups[group as usize].fader.apply(at, sum);
+            }
+            for (sum, value) in out.iter_mut().zip(sum) {
+                *sum += *value;
+            }
+        }
+        mixer.master.fader.apply(at, out);
+    }
+}
+
+#[test]
+fn a_strip_without_effects_gives_the_samples_it_always_gave() {
+    let (mut arena, id) = voices(3);
+    let check = |arena: &Arena| {
+        let mixer = mixer(arena, id);
+        let mut found = vec![0.0; SECOND * 6];
+        mixer.raw(0, &mut found);
+        let mut wanted = vec![0.0; found.len()];
+        before_effects(&mixer, &mut wanted);
+        let bits = |sound: &[f32]| sound.iter().map(|v| v.to_bits()).collect::<Vec<_>>();
+        assert!(bits(&found) == bits(&wanted));
+        found
+    };
+    check(&arena);
+    turn(&mut arena, id, Strip::Track(0), LEVEL, -7.3);
+    turn(&mut arena, id, Strip::Track(1), PAN, 0.4);
+    turn(&mut arena, id, Strip::Group(Group::Effects), LEVEL, 2.1);
+    turn(&mut arena, id, Strip::Master, PAN, -0.2);
+    let moved = check(&arena);
+    // An effect that was on and is off again leaves nothing behind.
+    effect(&mut arena, id, Strip::Master, REVERB, 30.0);
+    effect(&mut arena, id, Strip::Master, REVERB, 0.0);
+    assert!(check(&arena) == moved);
+}
+
 #[test]
 fn a_start_anywhere_gives_the_samples_of_the_whole() {
     let (mut arena, id) = voices(9);
