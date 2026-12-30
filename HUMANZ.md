@@ -6140,6 +6140,12 @@ in the timeline's export) keeps the fine part, ProRes is encoded from
   `mix.rs` has the strips and their edits, `limit.rs` the safety limiter.
   Level and pan are channels on an entity of their own, so the timeline's
   keys, the graph editor and `motion::key` work on them as on a layer.
+- `anim/audio/effects.rs` has the effects of a strip (`Strip::effects`,
+  `Strip::set_effect`) and what they do to the sound, `rack.rs` runs them
+  so that `Mixer` stays a pure function of the place on the timeline: the
+  timeline is cut into parts, and each begins from silence long enough
+  before it. `Mixer::keep` takes over what the last mixer worked out for
+  the strips that did not change, so a dragged value is cheap.
 - `sue_wm::transport`: a clip that is playing can get a new source without
   a gap (a fader that is dragged is heard at once).
 - `sue_io::cut`: the plain model of an edit list with `read_otio`,

@@ -38,6 +38,11 @@ Writer and Sue VE are gone. Sue is now free software under the AGPL.
 
 ### Added
 
+- Audio Mixer: every strip has Effects. Low Cut takes the rumble away,
+  the Equalizer turns lows, mids and highs up or down, the Compressor
+  evens out loud and quiet words, and the Reverb puts the sound in a
+  room. You hear them while you drag, and exports sound the same.
+
 - File > Import > Scan brings in drawings from a scanner on Windows. Each
   page becomes a layer, or a canvas when none is open.
 - File > Manage Fonts > Add Font keeps a TTF or OTF file in Sue, so

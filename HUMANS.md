@@ -3382,6 +3382,21 @@ Open it with **Animation > Audio Mixer** or from an audio track's menu.
   for left and right. Ctrl+click puts either back (on a tablet: press long,
   Reset to Default).
 - **M** mutes, **S** plays only that strip. Muted always wins.
+- **Effects** opens the effects of a strip. The button is lit while one is
+  on. Drag a bar while the timeline plays and listen. A double click sets
+  it back.
+  - **Low Cut** takes away rumble, wind and hum below the voice. 80 Hz is
+    right for most voices.
+  - **Low**, **Mid** and **High** make the sound fuller or thinner, nearer
+    or further away, brighter or duller.
+  - **Compressor** brings quiet and loud words closer together. More is
+    stronger.
+  - **Reverb** puts the sound in a room. **Size** goes from a small room to
+    a hall.
+
+  For a voice, start with Low Cut at 80 Hz and the Compressor at 30 to
+  40 %. For a whole scene in one room, put the Reverb on Dialogue and not
+  on each voice.
 - The choice on a strip says where the track goes: Dialogue,
   Music, Effects, or straight to Master. Moving the fader of Music turns all
   your music down at once.

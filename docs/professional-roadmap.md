@@ -71,7 +71,7 @@ milestone history.
 | E1 | Build | Organize episodes, sequences, scenes, cuts, versions, retakes and production stages. Reorder cuts, switch takes, trace edits to the original scene and conform timing across a revision. |
 | E2 | Extend | Export full-size animatics beyond the current 640 by 360 and 48 MiB preview path, with transitions, overlapping shots and independent picture and sound cuts. Keep quick review exports. |
 | E3 | Extend | Select, move, split, trim, fade, overlap, scrub and sync individual audio clips on one track. Show correct waveforms and lip cues. Check a dialogue line starting before a cut and effects continuing after it. |
-| E4 | Extend | Audio Mixer with Dialogue, Music, Effects and Master, level and pan keys, meters, a limiter, and stems. Open: effects such as equalizer, compressor and reverb. |
+| E4 | Extend | Audio Mixer with Dialogue, Music, Effects and Master, level and pan keys, meters, a limiter, and stems. Low Cut, Equalizer, Compressor and Reverb on every strip. Open: plug-ins and keys on effects. |
 | E5 | Extend | Edit lists go out and come back as OpenTimelineIO and EDL, with the changes shown first. Open: AAF, and a check in Resolve, Premiere and Avid. Test media relinking, handles, fractional rates, transitions and a revised cut. |
 
 ## 7. Rendering, playback and delivery
