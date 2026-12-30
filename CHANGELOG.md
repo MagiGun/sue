@@ -13,6 +13,24 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Files for a printer in CMYK. Load the printer's profile under View,
+  Color Profile, Preview Settings and turn on Use CMYK for Print, PDF,
+  TIFF and Photoshop files: TIFF, PSD and PSB, flat and layered, are
+  then written in CMYK with the profile in them, in 8 or 16 bits like
+  the picture. Opening a CMYK TIFF or Photoshop file uses its profile
+  and keeps the inks of its flat colors.
+
+- Black stays black. Pure black and gray print with black ink only, not
+  with four inks on top of each other. A checkbox turns it off.
+
+- Exact inks. While a printer profile is loaded, the C, M, Y and K
+  sliders show the inks the color prints with, and a color set with them
+  prints as exactly those numbers, for example 0 100 0 0.
+
+- View, Color Profile shows the cyan, magenta, yellow or black plate
+  alone, or marks in red where there is more ink than your printer takes
+  (300 % unless you change it).
+
 - Paint with 16 bits a channel. Pick 16 bit under Color depth in New, or
   in Canvas Properties for a picture you have. Soft shades then show no
   bands, even after strong corrections. Sue files, PSD, PSB, PNG, TIFF,

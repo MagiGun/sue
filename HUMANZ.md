@@ -907,8 +907,9 @@ restoring the original entity. They are private to the Sue project.
 
 **Book production.** Display proofing keeps one presentation buffer and
 updates dirty areas. A bidirectional CMYK printer ICC is session data.
-Print and PDF have an independent output switch. The PDF writer streams
-page rasters and embeds a single shared profile for ICCBased CMYK. Book
+Print, PDF, TIFF and Photoshop files share an output switch of their own.
+The PDF writer streams page rasters and embeds a single shared profile for
+ICCBased CMYK, with a separation for each page. Book
 pages retain their DPI, trim and bleed. Print uses the sheet placement
 shared with Print Settings. PDF and EPUB jobs share a snapshot of arena
 data, flatten one page at a time, omit drafts and draw folios. A failed
@@ -6161,3 +6162,35 @@ in the timeline's export) keeps the fine part, ProRes is encoded from
 - An image sequence calls the same `encode` for each frame, with the
   dialog's Layers and World passes. A held drawing is written again,
   because a file names its frame and what moves next.
+
+### Files for a printer
+
+`sue_io::press::Separation` is the one place that decides which inks a color
+prints with. The proof, the plates, the ink limit, the C, M, Y and K
+sliders, the CMYK PDF, TIFF and Photoshop files all use it, so what is shown
+is what is written. It is built from a `PressProfile`, the black only
+setting and the exact colors of the picture, and looks at an RGB value in
+this order: an exact color gives its own inks; a pure gray gives black alone
+(when asked); a color on the straight line between two exact colors, white
+or black gives the inks between them; everything else goes through the
+profile. It works on values, not on pixels, so undo, merging, copying a
+layer inside the picture and saving need nothing.
+
+The picture's property `print.exact_inks` holds the exact colors
+(`sue_picture::inks`): 11 bytes a color, the RGB it is painted with and its
+four inks in 16 bits, at most 1024. A color set by its inks gets an RGB no
+other exact color of the picture has, near to what it looks like on paper.
+It is stored with the first edit made with it, as part of that undo step.
+
+The profile is run in floating point for 16 bits
+(`BarycentricWeightScale::High`), as the 16-bit integer path of moxcms keeps
+only 8.
+
+CMYK Photoshop files (color mode 4) hold the inks inverted, one alpha
+channel, and layers in the inks as well; the merged picture is laid over
+white in ink. `encode_psd_for` takes the separation, `Psd::inks` has the
+profile and the flat colors of a file that was read. CMYK TIFF is written
+and read with the `tiff` crate that `image` already uses.
+
+`press/test-press.icc` is a small profile made by `press/test-press.py` from
+a made-up ink model, only for tests and snapshot pictures.

@@ -51,11 +51,11 @@ rows are at the end.
 | View and navigation | 14 | 0 | 0 | 100 |
 | Window, palettes and workspaces | 29 | 1 | 0 | 98 |
 | Materials and assets | 8 | 2 | 0 | 90 |
-| Print | 4 | 0 | 0 | 100 |
+| Print | 8 | 0 | 0 | 100 |
 | Preferences and settings | 7 | 0 | 1 | 88 |
 | File formats | 8 | 6 | 0 | 79 |
 | Sue's own, beyond Clip Studio | 7 | 0 | 0 | 100 |
-| **All of Sue Paint** | 373 | 30 | 8 | 94 |
+| **All of Sue Paint** | 377 | 30 | 8 | 94 |
 
 A row counts 1 as `done`, half as `partial` and 0 as `missing`:
 percent = (done + partial / 2) / (done + partial + missing) x 100,
@@ -626,7 +626,11 @@ decorations. Light and heavy pressure and a flick need a tablet.
 | Print | File > Print | done | The same dialog as Print Settings, with the sheet previewed and a check before printing; Sue writes a PDF and opens it in the viewer to print |
 | Print Settings | File > Print Settings | done | Paper, orientation, size, margin, a picture of the sheet, and a check before printing |
 | Print multiple pages (EX) | File > Print Settings | done | Print all pages, with each sheet previewed, or as a booklet: two pages to a side in folding order, for books read either way |
-| PDF with embedded ICC profiles and CMYK (5.0, EX) | File > Export multiple pages > .pdf | done | Pages convert to CMYK with the printer's own ICC profile, which the PDF carries |
+| PDF with embedded ICC profiles and CMYK (5.0, EX) | File > Export multiple pages > .pdf | done | Pages convert to CMYK with the printer's own ICC profile, which the PDF carries. Black alone and exact inks as in TIFF |
+| CMYK TIFF and Photoshop files | File > Export, Save Duplicate | done | TIFF, PSD and PSB, flat and layered, with the printer's profile in them, 8 bit, or 16 bit when the picture is |
+| Black ink alone for black and gray | (Sue adds it) | done | On unless turned off in View > Color Profile > Preview Settings |
+| Exact inks | (Sue adds it) | done | A color set with the C, M, Y and K sliders prints as those numbers |
+| Ink plates and ink limit | (Sue adds it) | done | View > Color Profile: one plate alone, or marks over the limit |
 
 ## Preferences and settings
 
@@ -649,8 +653,8 @@ decorations. Light and heavy pressure and a flick need a tablet.
 | Clip Studio (.clip) export | File > Export Back to the Same .clip, Save Duplicate | partial | Layers, folders with blend mode and clipping, masks, paper, draft and reference marks, the layer color effect; a layer not changed in Sue goes back exactly as it was read. Fill layers, linear gradients, text, vector lines, palette colors and the layer color's sub color are written in Clip Studio's own storage, so Clip Studio can open them live (written from a survey of files Clip Studio made; opening these exports in Clip Studio is still to be checked). Circle and ellipse gradients and other effects reach Clip Studio as their pixels, correction layers as empty layers, and new rulers, comps and new animation tracks stay in Sue's extension tables. For existing native cel timing see the row below. Earlier 5.0.4 checks of layers, folders and paper are recorded in `docs/clip-sue-tables.md` |
 | Clip Studio (.clip) open | File > Open | partial | See File: open, for what arrives and what does not |
 | Cel timing in existing .clip files | Timeline, Export Back to the Same .clip | partial | Read supported native cel assignments, playback range, scene and shot names, output frame and onion skin settings. Move the starts of the same drawings in order. Check native frame arrays after writing, and require a separate copy for unsupported timing changes. New tracks and extra timing annotations use Sue tables. Playback of these edits in Clip Studio Paint still needs verification |
-| Photoshop (PSD, PSB) save | File > Save Duplicate | partial | Layered RGB8, masks, groups, DPI and the current frame as the merged preview. Other cels remain hidden. Check conversion warnings for effects, objects and text |
-| Photoshop open | File > Open | partial | RGB8 and RGB16 to RGBA8, layered groups, masks, opacity and supported blends. Convert supported embedded RGB profiles to sRGB. Distinguish merged transparency from a saved selection. CMYK, Lab, editable layer styles and original color profile round trips remain gaps |
+| Photoshop (PSD, PSB) save | File > Save Duplicate | partial | Layered RGB8 and RGB16, masks, groups, DPI and the current frame as the merged preview. In CMYK when a printer's profile is loaded and in use. Other cels remain hidden. Check conversion warnings for effects, objects and text |
+| Photoshop open | File > Open | partial | RGB8 and RGB16 to RGBA8, layered groups, masks, opacity and supported blends. Convert supported embedded RGB profiles to sRGB. Distinguish merged transparency from a saved selection. CMYK goes through the file's profile and keeps the inks of flat colors. Lab, editable layer styles and original color profile round trips remain gaps |
 | BMP, JPEG, PNG, TIFF, Targa, WebP | Save, Export | done | |
 | JPEG XL | (Sue adds it) | done | Sue's default for its own image caches |
 | QOI, GIF (flat) | Save, Export | done | |

@@ -511,11 +511,8 @@ language and review its rows. Applying them keeps the original in the
 Sue project. Undo takes back the edit. Make a copy before rasterizing
 lettering, which turns the words and their drafts into pixels.
 
-**Planning a print.** In View, Color Profile, Preview Settings, choose a
-CMYK printer profile supplied by your printer. The canvas preview leaves
-the drawing alone. Turn on Use CMYK for Print and Export PDF if the
-printer also wants CMYK output. The choice lasts for this session.
-In Print Settings, check the paper preview, printed size and effective
+**Planning a print.** Files for a printer, further below, tells how to
+load the printer's color profile and write CMYK. In Print Settings, check the paper preview, printed size and effective
 resolution. Orange edges warn of clipping. This thumbnail shows placement.
 Check color on the canvas. Export PDF keeps each page's own size.
 For a story, tick **Print all pages**, and **Booklet** to lay them two
@@ -3418,3 +3415,39 @@ alpha. Read it as "linear" or "scene linear", not as "raw".
 **A sequence.** File > Export Animation > Image Sequence with the format
 OpenEXR has the same two choices, and so has the Render Queue. Every
 frame has the same channels, also where a layer is empty.
+
+### Files for a printer
+
+Printers print with four inks: cyan, magenta, yellow and black (CMYK). You
+draw in RGB as always, and Sue makes the inks when it writes the file.
+
+1. Ask your printer for their color profile (an ICC file) and load it: View,
+   Color Profile, Preview Settings, **Load CMYK profile...**
+2. Turn on **Use CMYK for Print, PDF, TIFF and Photoshop files**. It applies
+   to all documents until you close Sue. PNG, JPEG and every other format
+   stay RGB.
+3. Export as TIFF, PSD, PSB or PDF. The profile goes into the file. A 16-bit
+   picture gives a 16-bit TIFF or PSD.
+
+**Black and gray.** Pure black and gray lines and tones print with black ink
+only, so thin lines stay sharp. Turn off **Print black and gray with black
+ink only** for photos and paintings whose shadows should have all four inks.
+
+**Exact inks.** With a profile loaded, the CMYK numbers in the Color Slider
+palette and in Color Settings are the inks the color prints with. Set a
+color there, draw with it, and it prints with exactly those numbers. Soft
+edges between two such colors, or on white, mix the two inks. The picture
+remembers these colors when you save, undo or merge layers. A filter or a
+correction makes new colors, and those are split by the profile again.
+
+**Look at the plates.** View, Color Profile, **Cyan Plate**, **Magenta
+Plate**, **Yellow Plate** and **Black Plate** show one ink alone, as gray.
+**Ink Over the Limit** marks in red where the four inks together are more
+than the **Ink limit** in Preview Settings; ask your printer for the number.
+Choose the same item again to see all inks.
+
+**Opening CMYK files.** Sue turns a CMYK TIFF or Photoshop file into RGB
+with the profile in it. Flat areas keep their inks, so they are written back
+with the same numbers. Photos and soft edges go through the profile and can
+change a little. Save never writes RGB over such a TIFF; use Save As or
+Export.
