@@ -30,6 +30,12 @@ follow [Semantic Versioning](https://semver.org/).
 - With the Text tool, Tool Property shows the font, size and style of the
   text layer you pick, and changes them without typing into the words.
 
+- Batch Convert Pictures can run one of your Auto Actions on every
+  picture on the way.
+
+- Advanced Fill can stop at the middle of vector lines, and leave out
+  draft, text, paper or locked layers.
+
 - Shade and dress a page with eleven new brushes in the Decoration tool:
   Cross hatching, Gauze, Rope hatching, Grass, Foliage, Vine, Clouds,
   Rain, Splatter, Braid and Zipper.

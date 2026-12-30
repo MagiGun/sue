@@ -2,7 +2,7 @@
 //! more, but the preview never calls the general command dispatcher.
 
 use crate::filters::Filter;
-use crate::panels::auto_action::AutoAction;
+use crate::panels::auto_action::{AutoAction, Step};
 use crate::panels::auto_settings;
 use crate::select::Selection;
 
@@ -282,6 +282,36 @@ impl Plan {
             scaled.apply(pixels, w, h, selection, offset);
         }
     }
+}
+
+/// The filters `steps` lay over a flat picture, in order, when that is all
+/// they do. A copy made first is passed over: the picture's own file stays
+/// as it was. `None` for an action that needs a canvas, or that would ask.
+pub(in crate::panels::auto_action) fn over_a_picture(steps: &[Step]) -> Option<Vec<Filter>> {
+    let steps = match steps {
+        [first, rest @ ..] if first.command == "layer.duplicate" => rest,
+        steps => steps,
+    };
+    let filters: Option<Vec<Filter>> = steps
+        .iter()
+        .map(|step| {
+            let spec = SCHEMAS.iter().find(|spec| spec.command == step.command);
+            match &step.settings {
+                _ if step.dialog => None,
+                // A step's own settings may be of any filter dialog.
+                Some(text) => auto_settings::filter_of(text.strip_prefix("filter:")?),
+                None => {
+                    let spec = spec?;
+                    let mut values = [0.0; 3];
+                    for (value, field) in values.iter_mut().zip(spec.fields) {
+                        *value = field.initial;
+                    }
+                    (spec.filter)(values)
+                }
+            }
+        })
+        .collect();
+    filters.filter(|filters| !filters.is_empty())
 }
 
 /// Save only the reviewed commands. Their native settings are understood

@@ -272,7 +272,7 @@ pub(super) fn filter_text(filter: &Filter) -> Option<String> {
 }
 
 /// A filter read back from [`filter_text`].
-fn filter_of(text: &str) -> Option<Filter> {
+pub(super) fn filter_of(text: &str) -> Option<Filter> {
     let Some((name, values)) = text.split_once('=') else {
         return Filter::from_text(text);
     };

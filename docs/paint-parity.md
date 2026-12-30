@@ -167,7 +167,7 @@ The order of work is the plan at the end.
 | Batch import (EX) | File > Import > Batch import | done | Every picture in a folder, by name, one a page |
 | Scan, Continuous Scan, Select Scan Device | File > Import > Scan | missing | A scanner talks through `sue-platform` |
 | Exposure sheet import | File > Import > Exposure sheet | done | CSV, cels found by layer name |
-| Batch process (EX) | File > Batch process | partial | Batch Convert Pictures changes the format, size and quality of many files at once; it runs no other commands on them |
+| Batch process (EX) | File > Batch process | partial | Batch Convert Pictures changes the format, size and quality of many files at once, turns, mirrors and adjusts them, and runs an Auto Action made of tonal corrections and filters on each; actions that need a canvas or layers are not offered |
 | Batch convert pictures | none (Sue's own) | done | File > Batch Convert Pictures: picture files to another type in the background, next to each file or into one folder, with a name pattern, and turn, mirror, brightness, contrast and saturation for every picture |
 
 ## Edit: undo, clipboard and fills
@@ -181,7 +181,7 @@ The order of work is the plan at the end.
 | Delete | Edit | done | While a mask is edited it hides on the mask and leaves the layer as it is |
 | Delete Outside Selection | Edit | done | Shift+Delete |
 | Fill with the main color | Edit > Fill | done | Alt+Delete |
-| Advanced Fill dialog (EX) | Edit > Fill (Advanced) | partial | Every option but Fill up to vector path and Exclude |
+| Advanced Fill dialog (EX) | Edit > Fill (Advanced) | done | With Exclude and Fill up to vector path, while it refers to every layer |
 | Smart Smoothing (5.0) | Edit > Smart Smoothing | done | Smooths jagged lines, keeps their thickness and darkness |
 | Convert to Drawing Color | Edit > Convert to drawing color | done | Every color of the layer becomes the drawing color, transparency kept |
 | Outline Selection | Edit > Outline Selection | done | Asks for the width; draws in the drawing color |

@@ -81,7 +81,7 @@ pub use commands::{Call, Command, CommandRegistry, Facts, Flags};
 pub use config::{Keymap, WmConfig, register_rice, rice_declarations};
 pub use error::WmError;
 pub use export::{ExportDialog, ExportPage, PictureSettings, SizeMode, SoundSettings};
-pub use job_list::{JobList, JobListRequest, JobOutput, RunSummary, Start};
+pub use job_list::{JobList, JobListRequest, JobOutput, RunSummary, Start, Treatment};
 pub use lang::{
     LANGUAGE_KEY, applet_language, applet_language_choices, language_declaration, language_key,
     rice_section, sue_language, sue_language_choices,

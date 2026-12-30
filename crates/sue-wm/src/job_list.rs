@@ -12,7 +12,8 @@
 //! or replace one of the same name, but never the file being converted.
 //! The group "Change every picture" turns, mirrors and adjusts each one
 //! on the way (scanned pages come in sideways, a stack of scans is made
-//! lighter in one go).
+//! lighter in one go), after whatever the host offers to do to it
+//! ([`Treatment`]).
 //!
 //! On a phone the system's picker hands Sue copies of files chosen one by
 //! one, in its cache, where nobody sees what is written beside them: the
@@ -21,9 +22,10 @@
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use egui::{Context, Ui};
-use sue_core::{JobError, JobHandle, JobPool};
+use sue_core::{JobError, JobHandle, JobPool, RasterTile2D};
 use sue_io::picture_ops::{read_picture, reads};
 use sue_rice::RiceSchema;
 
@@ -31,8 +33,8 @@ use crate::Theme;
 use crate::export::{PictureSettings, picture_page};
 use crate::icons::Icon;
 use crate::ui::{
-    Answer, Dialog, ProgressBar, RowAction, Space, button, checkbox, dropdown, empty_state,
-    form_grid, group, list_row, radio, section, segmented, slider, text_field,
+    Answer, Dialog, ProgressBar, RowAction, Space, Tip, button, checkbox, dropdown, empty_state,
+    form_grid, group, list_row, radio, section, segmented, slider, text_field, tooltip,
 };
 
 /// The most pictures one Add a Folder adds.
@@ -263,11 +265,40 @@ fn byte_size(bytes: u64) -> String {
     }
 }
 
-/// Converts the picture file `source` as `settings` say and writes it at
-/// `out`. Runs on a worker.
-fn convert(source: &Path, out: &Path, settings: &PictureSettings) -> Converted {
+/// Work the host can do on each picture on its way, offered by name (Sue
+/// Paint offers its Auto Actions).
+#[derive(Clone)]
+pub struct Treatment {
+    /// What people pick it by.
+    pub name: String,
+    /// Changes a picture's straight RGBA8 pixels, given its width and
+    /// height. Runs on a worker.
+    pub apply: Arc<dyn Fn(&mut [u8], u32, u32) + Send + Sync>,
+}
+
+impl std::fmt::Debug for Treatment {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("Treatment").field(&self.name).finish()
+    }
+}
+
+/// Converts the picture file `source` as `settings` say, with
+/// `treatment` done to it first, and writes it at `out`. Runs on a worker.
+fn convert(
+    source: &Path,
+    out: &Path,
+    settings: &PictureSettings,
+    treatment: Option<&Treatment>,
+) -> Converted {
     let bytes = sue_platform::fs::read(source).map_err(|error| error.to_string())?;
-    let picture = read_picture(source, &bytes)?;
+    let mut picture = read_picture(source, &bytes)?;
+    if let Some(treatment) = treatment {
+        let (width, height) = (picture.width(), picture.height());
+        let mut pixels = picture.bytes().unwrap_or_default().to_vec();
+        (treatment.apply)(&mut pixels, width, height);
+        picture = RasterTile2D::from_bytes(width, height, picture.format(), pixels)
+            .map_err(|error| error.to_string())?;
+    }
     let written = settings.export(&picture)?;
     let (width, height) = settings.output_size(picture.width(), picture.height());
     if let Some(folder) = out.parent() {
@@ -293,6 +324,10 @@ pub struct JobList {
     pub output: JobOutput,
     /// The picture page's settings and the group "Change every picture".
     pub picture: PictureSettings,
+    /// What the host can do to each picture, and the name of the one
+    /// picked.
+    treatments: Vec<Treatment>,
+    treatment: Option<String>,
     /// Show the first result in the file manager when a run ends.
     pub reveal_after: bool,
     /// Workers, started on first use.
@@ -310,6 +345,8 @@ impl Default for JobList {
             items: Vec::new(),
             output: JobOutput::default(),
             picture: PictureSettings::default(),
+            treatments: Vec::new(),
+            treatment: None,
             reveal_after: true,
             pool: None,
             running: false,
@@ -333,6 +370,26 @@ impl JobList {
             },
             ..Self::default()
         }
+    }
+
+    /// Offers `treatments` in place of the ones before; the one picked
+    /// stays picked while it is among them.
+    pub fn offer(&mut self, treatments: Vec<Treatment>) {
+        self.treatments = treatments;
+        if self.treated().is_none() {
+            self.treatment = None;
+        }
+    }
+
+    /// Picks the treatment called `name`, or none.
+    pub fn treat_with(&mut self, name: Option<&str>) {
+        self.treatment = name.map(str::to_owned);
+    }
+
+    /// The treatment picked.
+    fn treated(&self) -> Option<&Treatment> {
+        let name = self.treatment.as_deref()?;
+        self.treatments.iter().find(|one| one.name == name)
     }
 
     /// Converts on `pool` instead of workers of its own (one that runs
@@ -449,6 +506,7 @@ impl JobList {
             return Start::NeedsFolder;
         }
         let extension = self.picture.extension();
+        let treatment = self.treated().cloned();
         let pool = self.pool.get_or_insert_with(|| JobPool::new(2));
         // No result replaces a file of the list: a worker may not have
         // read it yet.
@@ -462,8 +520,9 @@ impl JobList {
             taken.insert(out.clone());
             let source = item.path.clone();
             let settings = self.picture.clone();
+            let treatment = treatment.clone();
             let job = pool.spawn(item.name.clone(), move |_| {
-                convert(&source, &out, &settings)
+                convert(&source, &out, &settings, treatment.as_ref())
             });
             item.status = JobStatus::Working(job);
             started += 1;
@@ -735,6 +794,29 @@ impl JobList {
         let options = &mut self.picture.options;
         section(ui, theme, &tr!("batch-change-every"), |ui| {
             form_grid(ui, "sue-batch-changes", theme, |form| {
+                if !self.treatments.is_empty() {
+                    let label = tr!("batch-action");
+                    form.row(&label, |ui| {
+                        let names: Vec<String> = std::iter::once(tr!("batch-action-none"))
+                            .chain(self.treatments.iter().map(|one| one.name.clone()))
+                            .collect();
+                        let mut chosen = self
+                            .treatment
+                            .as_ref()
+                            .and_then(|name| self.treatments.iter().position(|t| t.name == *name))
+                            .map_or(0, |at| at + 1);
+                        let response = dropdown("sue-batch-action", &mut chosen, &names)
+                            .label(&label)
+                            .show(ui, theme);
+                        let hint = tr!("batch-action-hint");
+                        let tip = Tip::new(&label).help(&hint);
+                        if tooltip(response, &tip, theme).changed() {
+                            self.treatment = chosen
+                                .checked_sub(1)
+                                .map(|at| self.treatments[at].name.clone());
+                        }
+                    });
+                }
                 form.row(&tr!("batch-turn"), |ui| {
                     let turns = [
                         tr!("batch-turn-none"),
@@ -1053,6 +1135,37 @@ mod tests {
         assert_eq!(list.items().len(), 3);
         list.clear();
         assert!(list.items().is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_treatment_is_done_to_every_picture_first() {
+        let dir = folder("treat");
+        std::fs::write(dir.join("a.png"), png(8, 4)).unwrap();
+        let mut list = JobList::default().with_pool(JobPool::new(1));
+        list.offer(vec![Treatment {
+            name: "Red".to_owned(),
+            apply: Arc::new(|pixels, width, height| {
+                assert_eq!(pixels.len(), (width * height * 4) as usize);
+                for pixel in pixels.chunks_exact_mut(4) {
+                    pixel.copy_from_slice(&[255, 0, 0, 255]);
+                }
+            }),
+        }]);
+        list.treat_with(Some("Red"));
+        list.output.pattern = "{name}-red".to_owned();
+        assert!(list.picture.choose_format("png"));
+        list.add_path(&dir.join("a.png"));
+        assert_eq!(list.start(), Start::Started(1));
+        while list.poll().is_none() {
+            std::thread::yield_now();
+        }
+        let out = dir.join("a-red.png");
+        let back = read_picture(&out, &std::fs::read(&out).unwrap()).unwrap();
+        assert_eq!(back.bytes().unwrap()[..4], [255, 0, 0, 255]);
+        // One no longer offered is not picked any more.
+        list.offer(Vec::new());
+        assert!(list.treatment.is_none());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

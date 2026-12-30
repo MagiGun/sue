@@ -2,7 +2,7 @@
 //! drawing. Save a Copy keeps a new, ordinary action in the current set.
 
 mod batch;
-mod plan;
+pub(super) mod plan;
 mod view;
 
 #[cfg(test)]

@@ -314,3 +314,51 @@ fn auto_preview_detail_uses_native_pixels_at_the_requested_edge() {
     assert_eq!(&sample.pixels[..8], &[64, 1, 2, 255, 65, 1, 2, 255]);
     assert_eq!(sample.pixels[sample.pixels.len() - 4], 255);
 }
+
+#[test]
+fn batch_convert_is_offered_the_actions_that_only_change_pixels() {
+    let _english = sue_lang::scope(sue_lang::ENGLISH);
+    let mut auto = AutoActions::default();
+    auto.load(None);
+    // Of the built-in ones, only the gray copy is all filters.
+    let names = |auto: &AutoActions| -> Vec<String> {
+        auto.picture_actions()
+            .into_iter()
+            .map(|one| one.name)
+            .collect()
+    };
+    assert_eq!(names(&auto).len(), 1, "{:?}", names(&auto));
+    let mut own = AutoAction::new("Scan", &["filter.brightness", "filter.invert"]);
+    own.set_settings(0, "filter:brightness:0.5,0");
+    auto.sets.push(own.clone());
+    let mut asks = own.clone();
+    asks.name = "Asks".into();
+    asks.set_dialog(0, true);
+    auto.sets.push(asks);
+    auto.sets.push(AutoAction::new(
+        "Canvas",
+        &["canvas.flip_h", "filter.invert"],
+    ));
+    own.name = "Off".into();
+    own.off = true;
+    auto.sets.push(own);
+    assert_eq!(names(&auto).last().map(String::as_str), Some("Scan"));
+    assert_eq!(names(&auto).len(), 2);
+    // It does to a picture what its steps do to a layer.
+    let mut pixels = vec![40_u8, 80, 120, 255];
+    let mut wanted = pixels.clone();
+    let brighter = crate::filters::Filter::BrightnessContrast {
+        brightness: 0.5,
+        contrast: 0.0,
+    };
+    for filter in [brighter, crate::filters::Filter::Invert] {
+        filter.apply(&mut wanted, 1, 1, None, [0, 0]);
+    }
+    (auto.picture_actions()[1].apply)(&mut pixels, 1, 1);
+    assert_eq!(pixels, wanted);
+    assert_ne!(
+        pixels,
+        [215, 175, 135, 255],
+        "brightened before it was turned over"
+    );
+}

@@ -822,7 +822,15 @@ Once a canvas is open:
   canvas, in one go: choose the color (main, sub, transparent or any),
   its opacity and blending mode, which colors it fills, and whether it
   fills only areas closed in by lines (with small gaps closed). Area
-  scaling tucks the fill under the lines. It remembers its settings.
+  scaling tucks the fill under the lines. With **Refer multiple** it
+  looks at every layer, less the kinds you exclude (drafts, text, paper,
+  locked), and **Fill up to vector path** stops at the middle of vector
+  lines. It remembers its settings.
+- **Work on many pictures at once:** File, Batch Convert Pictures takes a
+  folder or a pile of files and gives each a new format, size or turn. It
+  can also run one of your **Auto Actions** on every one, such as cleaning
+  up a stack of scans, as long as the action is made of tonal corrections
+  and filters.
 - **Align a layer:** Edit, Align/Distribute lines the layer's drawing up
   with the canvas's left, right, top or bottom edge, or its middle.
 - **Arrange the palettes your way:** drag a palette by its title bar (or
