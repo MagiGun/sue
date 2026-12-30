@@ -309,10 +309,7 @@ impl SuePaint {
         };
         let kind = Kind::of(node);
         let filter = (kind == Some(Kind::Color)).then(|| seen.filter(key, world.time));
-        let width = match filter {
-            Some(Filter::Gradient { .. } | Filter::GradientMap { .. }) => WIDE,
-            _ => WIDTH,
-        };
+        let width = filter.as_ref().map_or(WIDTH, width_of);
         let row = Density::of(scene).control_height();
         let name = match kind {
             Some(Kind::Picture) => seen.name(key),
@@ -358,11 +355,11 @@ impl SuePaint {
             && let Some(Hold::Node(held, by)) = own.hold
             && held == key
         {
-            let [x, y] = node.position;
             own.hold = None;
             if by != Vec2::ZERO {
                 let label = tr!("node-move", name = name.as_str());
-                let to = GraphOp::Move(key, [x + by.x, y + by.y]);
+                let to = own.kept(own.laid(node.position) + by);
+                let to = GraphOp::Move(key, to);
                 asks.push(Ask::Keep(world.truth.change(label, vec![to])));
             }
         }
@@ -470,7 +467,20 @@ impl SuePaint {
         );
         if let Some(at) = picked {
             let filter = kinds[at].upgraded();
-            let edit = world.truth.set_filter(key, &filter, world.time, world.ease);
+            let mut edit = world.truth.set_filter(key, &filter, world.time, world.ease);
+            // A wider form pushes what follows to the right.
+            let links = world.truth.graph().links();
+            let next: Vec<NodeKey> = (links.filter(|link| link.from == key))
+                .map(|link| link.to)
+                .collect();
+            let right = rows.own.place(world.truth, key).x + width_of(&filter);
+            let moves = match width_of(&filter) > width_of(&stored) {
+                true => rows.own.make_room(world.truth, right, &next),
+                false => Vec::new(),
+            };
+            if !moves.is_empty() {
+                edit = edit.then(world.truth.change(filter.label(), moves));
+            }
             rows.asks.push(Ask::Keep(edit));
             return;
         }
@@ -483,9 +493,17 @@ impl SuePaint {
         });
         rows.own.forms.insert(key, form);
         if !same_correction(&form, &stored) {
-            let change = Change::Filter(form);
+            let change = Change::Filter(Box::new(form));
             rows.own.held = Some(Held { key, change });
         }
+    }
+}
+
+/// How wide a Color node is. The gradients have their list beside them.
+fn width_of(filter: &Filter) -> f32 {
+    match filter {
+        Filter::Gradient { .. } | Filter::GradientMap { .. } => WIDE,
+        _ => WIDTH,
     }
 }
 

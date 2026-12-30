@@ -214,8 +214,10 @@ fn street(tour: &mut Tour<'_>) -> Result<EntityId, String> {
 /// A picture once the preview, drawn beside the interface, is there.
 fn seen(tour: &mut Tour<'_>, name: &str) -> Result<(), String> {
     for _ in 0..30 {
-        tour.settle();
         std::thread::sleep(std::time::Duration::from_millis(100));
+        // The clock of the pictures goes slower than the real one.
+        tour.camera.now = tour.camera.now.max(sue_platform::time::Instant::now());
+        tour.settle();
     }
     tour.shoot(name)
 }
@@ -250,12 +252,12 @@ pub(super) fn scenes(tour: &mut Tour<'_>) -> Result<(), String> {
     tour.paint_command("anim.nodes");
     seen(tour, "nodes-1-street")?;
     // What the picked node makes, and the graph larger there.
-    click(tour, "Glow")?;
     let at = texts(tour).into_iter().find(|(text, _)| text == "Glow");
     let at = at.ok_or("no Glow")?.1.center();
-    wheel(tour, at, 260.0);
+    click(tour, "Glow")?;
+    wheel(tour, at, 130.0);
     seen(tour, "nodes-2-glow")?;
-    wheel(tour, at, -260.0);
+    wheel(tour, at, -130.0);
     click(tour, "Add Node")?;
     tour.shoot("nodes-3-menu")?;
     click(tour, "Color")?;
@@ -274,10 +276,24 @@ pub(super) fn scenes(tour: &mut Tour<'_>) -> Result<(), String> {
     }
     tour.paint_command("edit.undo");
     tour.paint_command("edit.undo");
+    // Opened again, all of it shows.
+    let again = |tour: &mut Tour<'_>| {
+        tour.paint_command("window.nodes");
+        tour.settle();
+        tour.paint_command("window.nodes");
+        tour.settle();
+    };
+    again(tour);
     // Its layer is gone.
     change(tour, |_| Ok((doc::delete(fog), ())))?;
+    tour.settle();
+    let mut all = texts(tour).into_iter();
+    let at = all.rfind(|(text, _)| text.starts_with("Layer missing"));
+    let at = at.ok_or("nothing is missing")?.1.left_center();
+    wheel(tour, at, 130.0);
     seen(tour, "nodes-6-missing")?;
     tour.paint_command("edit.undo");
+    again(tour);
     tour.camera.size = [1024, 600];
     seen(tour, "nodes-7-small")?;
     let mode = |name: &str| RiceValue::Text(name.to_owned());

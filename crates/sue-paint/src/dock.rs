@@ -541,7 +541,7 @@ impl DockPanel for Palette {
             Self::Timeline => vec2(640.0, 220.0),
             Self::SubToolDetail => vec2(640.0, 660.0),
             Self::Mixer => vec2(560.0, 380.0),
-            Self::Nodes => vec2(960.0, 520.0),
+            Self::Nodes => vec2(1080.0, 600.0),
             _ => vec2(260.0, 320.0),
         }
     }

@@ -36,6 +36,9 @@ const WIDTH: f32 = 216.0;
 const APART: f32 = 44.0;
 /// How small and how large the graph is drawn.
 const ZOOM: std::ops::RangeInclusive<f32> = 0.2..=2.0;
+/// The words in the nodes are read down to this zoom, on a desk and on a
+/// tablet or phone. A large graph opens at it and shows a part.
+const READ: [f32; 2] = [0.5, 0.75];
 
 /// What Delete takes away and Add Node goes on from.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -71,7 +74,7 @@ struct Held {
 #[derive(Clone, Debug, PartialEq)]
 enum Change {
     Value(nodes::Knob, f64),
-    Filter(Filter),
+    Filter(Box<Filter>),
 }
 
 impl Held {
@@ -81,7 +84,7 @@ impl Held {
         match &self.change {
             Change::Value(knob, value) => (nodes.value(self.key, knob, time) != *value)
                 .then(|| nodes.set(self.key, &[(knob.name, *value)], time, ease)),
-            Change::Filter(filter) => (nodes.filter(self.key, time) != *filter)
+            Change::Filter(filter) => (nodes.filter(self.key, time) != **filter)
                 .then(|| nodes.set_filter(self.key, filter, time, ease)),
         }
     }
@@ -101,6 +104,10 @@ pub(crate) struct NodesUi {
     picture: Option<EntityId>,
     /// How the graph lies in its pane. `None` until it was fitted.
     view: Option<TSTransform>,
+    /// The size of the pane it was fitted to. `None` once it is moved.
+    fitted: Option<Vec2>,
+    /// The nodes are as tall as fingers need them.
+    touch: bool,
     picked: Option<Picked>,
     hold: Option<Hold>,
     held: Option<Held>,
@@ -124,9 +131,10 @@ impl NodesUi {
         self.erase
     }
 
-    /// The window closes.
+    /// The window closes. Opened again, it shows the graph from anew.
     pub(crate) fn close(&mut self) {
         self.preview.stop();
+        self.view = None;
         self.hold = None;
         self.held = None;
         self.pane = None;
@@ -142,11 +150,31 @@ impl NodesUi {
             .graph()
             .node(key)
             .map_or([0.0; 2], |node| node.position);
-        let at = pos2(at[0], at[1]);
+        let at = self.laid(at);
         match self.hold {
             Some(Hold::Node(held, by)) if held == key => at + by,
             _ => at,
         }
+    }
+
+    // Taller nodes lie farther apart, so a graph has the same order on a
+    // tablet as on a desk.
+    fn tall(&self) -> f32 {
+        let height = |density: Density| density.control_height() + card::GAP;
+        match self.touch {
+            true => height(Density::Touch) / height(Density::Compact),
+            false => 1.0,
+        }
+    }
+
+    /// Where a place the graph keeps is in the window.
+    fn laid(&self, [x, y]: [f32; 2]) -> Pos2 {
+        pos2(x, y * self.tall())
+    }
+
+    /// What the graph keeps for a place in the window.
+    fn kept(&self, at: Pos2) -> [f32; 2] {
+        [at.x, at.y / self.tall()]
     }
 
     fn rect(&self, nodes: &Nodes<'_>, key: NodeKey) -> Rect {
@@ -159,15 +187,33 @@ impl NodesUi {
         all.fold(Rect::NOTHING, Rect::union).expand(24.0)
     }
 
-    fn fit(&mut self, nodes: &Nodes<'_>, pane: Rect) {
+    /// Shows all of the graph, or at `least` zoom the part around the
+    /// picked node or the Output.
+    fn fit(&mut self, nodes: &Nodes<'_>, pane: Rect, least: f32) {
         let bounds = self.bounds(nodes);
         if !bounds.is_positive() || !pane.is_positive() {
             return;
         }
-        let zoom = (pane.size() / bounds.size()).min_elem();
-        let zoom = zoom.clamp(*ZOOM.start(), 1.0);
-        let middle = pane.size() / 2.0 - bounds.center().to_vec2() * zoom;
-        self.view = Some(TSTransform::new(middle, zoom));
+        let zoom = (pane.size() / bounds.size()).min_elem().clamp(least, 1.0);
+        let key = match self.picked {
+            Some(Picked::Node(key)) => Some(key),
+            _ => nodes.output(),
+        };
+        let look = key.map_or(bounds.center(), |key| self.rect(nodes, key).center());
+        let along = |room: f32, low: f32, long: f32, look: f32| {
+            let free = room - long * zoom;
+            let shift = match free >= 0.0 {
+                true => free / 2.0,
+                false => (room / 2.0 - (look - low) * zoom).clamp(free, 0.0),
+            };
+            shift - low * zoom
+        };
+        let shift = vec2(
+            along(pane.width(), bounds.left(), bounds.width(), look.x),
+            along(pane.height(), bounds.top(), bounds.height(), look.y),
+        );
+        self.view = Some(TSTransform::new(shift, zoom));
+        self.fitted = Some(pane.size());
     }
 }
 
@@ -206,6 +252,16 @@ fn distance(from: Pos2, to: Pos2, at: Pos2) -> f32 {
             at.distance(pair[0] + along * t.clamp(0.0, 1.0))
         })
         .fold(f32::INFINITY, f32::min)
+}
+
+/// How far `rect` has to move to lie in a pane of `size`, its start
+/// before its end.
+fn inwards(rect: Rect, size: Vec2) -> Vec2 {
+    let along = |low: f32, high: f32, size: f32| (size - high).min(0.0).max(-low);
+    vec2(
+        along(rect.left(), rect.right(), size.x),
+        along(rect.top(), rect.bottom(), size.y),
+    )
 }
 
 /// `view` with `by` more zoom about `at` in its pane.
@@ -313,7 +369,7 @@ impl SuePaint {
         let rest = Rect::from_min_max(pos2(inner.left(), bar.bottom() + gap), inner.max);
         // The preview is beside the graph where there is room, else above.
         let (look, pane) = if rest.width() > rest.height() * 1.25 {
-            let width = (rest.width() * 0.32).clamp(120.0, 520.0);
+            let width = (rest.width() * 0.28).clamp(120.0, 520.0);
             let split = rest.right() - width;
             (
                 Rect::from_min_max(pos2(split + gap, rest.top()), rest.max),
@@ -465,7 +521,7 @@ impl SuePaint {
                 .show(ui, theme)
                 .clicked()
             {
-                own.fit(world.seen, pane);
+                own.fit(world.seen, pane, *ZOOM.start());
             }
         });
     }
@@ -485,7 +541,8 @@ impl SuePaint {
     }
 
     /// Adds a node. One that changes a picture goes behind the picked
-    /// node, into the picked wire, or in front of the Output.
+    /// node, into the picked wire, or in front of the Output, and what
+    /// followed there follows it.
     fn add_node(
         &self,
         own: &mut NodesUi,
@@ -497,9 +554,23 @@ impl SuePaint {
         let kind = Kind::ALL.into_iter().find(|kind| kind.label() == word)?;
         let nodes = world.truth;
         let graph = nodes.graph();
+        // The one wire out of `key`. A mask is made beside the picture.
+        let onward = |key: NodeKey| {
+            let mut wires = graph.links().filter(|link| link.from == key);
+            let first = wires.next().filter(|_| kind != Kind::Mask);
+            let input = |link: &sue_model::Link| {
+                let kind = kind_of(nodes, link.to)?;
+                kind.inputs()
+                    .iter()
+                    .copied()
+                    .find(|name| *name == link.input)
+            };
+            let only = first.filter(|_| wires.next().is_none())?;
+            input(only).map(|input| (only.to, input))
+        };
         let into = match own.picked {
             Some(Picked::Wire(to, input)) => Some((to, input)),
-            Some(Picked::Node(key)) if Some(key) != nodes.output() => None,
+            Some(Picked::Node(key)) if Some(key) != nodes.output() => onward(key),
             _ => nodes.output().map(|output| (output, "image")),
         };
         let fed = into.and_then(|(to, input)| graph.input_link(to, input));
@@ -522,7 +593,7 @@ impl SuePaint {
         let middle = || shown.center() - new(Pos2::ZERO).size() / 2.0;
         let mut place = at.or(beside).unwrap_or_else(middle);
         let moves = match into {
-            Some((to, _)) => own.make_room(nodes, place, to),
+            Some((to, _)) => own.make_room(nodes, place.x + WIDTH, &[to]),
             None => Vec::new(),
         };
         if at.is_none() {
@@ -543,15 +614,15 @@ impl SuePaint {
             let sight = shown.expand(2.0);
             let was = sight.contains_rect(after) || !sight.contains_rect(new(place));
             for op in &moves {
-                if let GraphOp::Move(key, [x, y]) = op {
-                    after |= Rect::from_min_size(pos2(*x, *y), own.size(*key));
+                if let GraphOp::Move(key, to) = op {
+                    after |= Rect::from_min_size(own.laid(*to), own.size(*key));
                 }
             }
             if was && !sight.contains_rect(after | new(place)) {
                 own.view = None;
             }
         }
-        let position = [place.x, place.y];
+        let position = own.kept(place);
         let what = match kind {
             Kind::Picture => return Some(Ask::File(position)),
             Kind::Layer => self.layer().or_else(|| {
@@ -620,6 +691,7 @@ impl SuePaint {
         // one took.
         let fingers = ui.input(egui::InputState::multi_touch);
         let fingers = fingers.filter(|fingers| pane.contains(fingers.start_pos));
+        own.touch = Density::of(ui) == Density::Touch;
         let mut view = own.view.unwrap_or(TSTransform::IDENTITY);
         if let Some(fingers) = fingers {
             own.hold = None;
@@ -657,12 +729,25 @@ impl SuePaint {
             order.sort_by_key(|key| *key == top);
         }
         let known = own.sizes.len();
+        let before = match own.picked {
+            Some(Picked::Node(key)) => own.sizes.get(&key).map(|size| (key, *size)),
+            _ => None,
+        };
         for key in &order {
             let pan = self.node_card(&mut scene, *key, reach, own, world, cx, asks);
             view.translation += pan * view.scaling;
         }
         own.sizes.retain(|key, _| order.contains(key));
         own.forms.retain(|key, _| order.contains(key));
+        // Another correction can make the picked node larger. It stays in
+        // sight if it was.
+        if let Some((key, size)) = before.filter(|(key, size)| own.size(*key) != *size) {
+            let now = own.rect(seen, key);
+            let was = view * Rect::from_min_size(now.min, size);
+            if inwards(was, pane.size()) == Vec2::ZERO {
+                view.translation += inwards(view * now.expand(APART / 3.0), pane.size());
+            }
+        }
 
         let ends = |own: &NodesUi, link: &sue_model::Link| {
             let (from, to) = (kind_of(seen, link.from)?, kind_of(seen, link.to)?);
@@ -790,12 +875,15 @@ impl SuePaint {
                 ui.input_mut(|input| input.smooth_scroll_delta = Vec2::ZERO);
             }
         }
-        if own.view.is_none() {
+        let moved = own.view.is_some_and(|old| old != view);
+        let resized = own.fitted.is_some_and(|size| size != pane.size());
+        if own.view.is_none() || (resized && !moved) {
             // The nodes have been measured now.
-            own.fit(seen, pane);
+            own.fit(seen, pane, READ[usize::from(own.touch)]);
             ui.ctx().request_discard("the graph is fitted");
         } else {
             own.view = Some(view);
+            own.fitted = own.fitted.filter(|_| !moved);
         }
         if own.sizes.len() != known || Some(view) != own.view {
             ui.ctx().request_repaint();
@@ -925,14 +1013,16 @@ impl NodesUi {
         Some(Ask::Keep(edit))
     }
 
-    /// Moves what comes after a new node at `place` out of its way.
-    fn make_room(&self, nodes: &Nodes<'_>, place: Pos2, first: NodeKey) -> Vec<GraphOp> {
+    /// Moves the nodes `first` and what comes after them out of the way of
+    /// one that ends at `right`.
+    fn make_room(&self, nodes: &Nodes<'_>, right: f32, first: &[NodeKey]) -> Vec<GraphOp> {
         let graph = nodes.graph();
-        let by = place.x + WIDTH + APART - self.place(nodes, first).x;
+        let nearest = first.iter().map(|key| self.place(nodes, *key).x);
+        let by = right + APART - nearest.fold(f32::INFINITY, f32::min);
         if by <= 0.0 {
             return Vec::new();
         }
-        let mut after = vec![first];
+        let mut after = first.to_vec();
         let mut at = 0;
         while let Some(key) = after.get(at).copied() {
             for link in graph.links().filter(|link| link.from == key) {

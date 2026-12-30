@@ -98,6 +98,18 @@ fn sue_paint_node_compositor_adds_changes_and_deletes_nodes_with_undo() {
     assert_eq!(paint.runtime.engine.history.depth(), depth + 1);
     assert!(exported(&paint) != plain, "exports are blurred");
 
+    // The next one goes behind it, as it is picked.
+    let glow = add(&mut paint, Kind::Glow);
+    let longer = [
+        (CANVAS, blur, "image".to_owned()),
+        (blur, glow, "image".to_owned()),
+        (glow, OUTPUT, "image".to_owned()),
+    ];
+    assert_eq!(wires(&paint), longer);
+    paint.command("edit.undo");
+    paint.settle(3);
+    assert_eq!(wires(&paint), through);
+
     // Its slider is one undo step, however long the drag.
     let radius = &Kind::Blur.knobs()[0];
     let before_drag = graph(&paint).value(blur, radius, None);
@@ -361,11 +373,7 @@ fn sue_paint_node_compositor_shows_every_correction_and_rests() {
         let now = label(&paint);
         paint.click_text(&now);
         paint.settle(6);
-        let row = paint
-            .texts
-            .iter()
-            .filter(|(text, _)| text == name)
-            .next_back();
+        let row = paint.texts.iter().rfind(|(text, _)| text == name);
         let row = row.unwrap_or_else(|| panic!("{name}: {:?}", paint.texts)).1;
         click_at(&mut paint, row.center());
         assert_eq!(label(&paint), name);
