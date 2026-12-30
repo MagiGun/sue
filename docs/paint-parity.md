@@ -519,7 +519,7 @@ decorations. Light and heavy pressure and a flick need a tablet.
 | FBX import | File > Import > 3D Data | missing | No sound pure Rust reader to build on: `fbxcel` (MIT or Apache-2.0) reads the node tree of binary FBX only, and `fbxcel-dom` on top of it is at 0.0.10 and gives meshes and materials but not skins, bind poses or the axis and unit settings. The route is Sue's own reader over `fbxcel`'s tree (geometry layers, deformer clusters, pre and post rotations); until then convert to glTF |
 | 3D hand models and Hand Scanner posing (5.0) | 3D, Materials | done | A detailed hand of sixteen joints, left or right, with knuckles, tendons, veins and nails (Veins, Vein pattern and Tendon and knuckle prominence sliders), sixteen poses, and the Hand Scanner |
 | Hand Scanner from the live camera (5.0) | 3D | partial | Hand scanner (camera) in Tool Property: the camera's picture with the hand boxed, a camera chooser, Pause Capture, OK and Cancel; the hand follows live, also one hand of a drawing figure; Windows only so far; its models are the optional package Hand tracking |
-| Painting directly on 3D (5.0, 5.1) | 3D | missing | |
+| Painting directly on 3D (5.0, 5.1) | 3D | done | Brush strokes on the canvas go into the texture of an imported model, across its seams, with one undo step a stroke |
 | VRM import and photorealistic rendering | File > Import | partial | VRM 0 and 1 characters open and pose; no photorealistic rendering |
 | Height-based fog, Follow camera light (5.0, 5.1) | 3D settings | done | In the 3D layer's Tool Property |
 | Object position, angle and scale with resets, preset angles, Put on the ground | Object tool, Tool Property | done | Kept on the model; buttons in Tool Property move, turn and slide the object along the ground while dragged |
@@ -531,7 +531,7 @@ decorations. Light and heavy pressure and a flick need a tablet.
 | Display settings for editing | Tool Property | missing | Clip Studio's draw quality while a 3D object is edited; Sue Paint draws the model at full quality on every frame of a drag, so there is nothing to lower yet |
 | Hand pose on the figure itself, poses dragged onto the model, the 3D object launcher | 3D | partial | A pose dragged from the Material palette poses the figure of its kind under the pointer, whichever layer is current, and makes a new figure where none is; hands are their own 3D layer, so a hand pose does not pose a body figure's hands, and there is no object launcher |
 | Characters with physics, 3D backgrounds, motion materials | Materials | partial | 3D backgrounds (room, street, corridor, stairs, rooftop) and small 3D objects of Sue Paint's own, each a 3D layer; characters with physics and motion materials are downloaded materials in Clip Studio Paint and are left out (risk R6: Sue's own materials only) |
-| Batch texture export (EX) | File > Export | missing | |
+| Batch texture export (EX) | File > Export | done | File, Special Export, Batch Export Textures writes every texture of the picked model |
 | FBX import (5.1) | File > Import | missing | |
 
 ## Colors
@@ -622,9 +622,9 @@ decorations. Light and heavy pressure and a flick need a tablet.
 
 | Feature | Clip Studio | Sue | Notes |
 | --- | --- | --- | --- |
-| Print | File > Print | partial | Command exists; nothing written about the dialog yet |
+| Print | File > Print | done | The same dialog as Print Settings, with the sheet previewed and a check before printing; Sue writes a PDF and opens it in the viewer to print |
 | Print Settings | File > Print Settings | done | Paper, orientation, size, margin, a picture of the sheet, and a check before printing |
-| Print multiple pages (EX) | File > Print Settings | missing | |
+| Print multiple pages (EX) | File > Print Settings | done | Print all pages, with each sheet previewed, or as a booklet: two pages to a side in folding order, for books read either way |
 | PDF with embedded ICC profiles and CMYK (5.0, EX) | File > Export multiple pages > .pdf | done | Pages convert to CMYK with the printer's own ICC profile, which the PDF carries |
 
 ## Preferences and settings

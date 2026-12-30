@@ -73,6 +73,33 @@ fn mixed_dpi_and_folios_are_consistent_in_books_and_print_jobs() {
 }
 
 #[test]
+fn a_booklet_prints_two_pages_to_a_side() {
+    let mut job = book();
+    let settings = PrintSettings {
+        all_pages: true,
+        booklet: true,
+        ..PrintSettings::default()
+    };
+    // Two pages: the front has the first alone on the right.
+    let front = job.booklet_side(&settings, [None, Some(0)]).unwrap();
+    let [PdfItem::Image { image: 0, rect }] = front.items[..] else {
+        panic!("{:?}", front.items)
+    };
+    assert!(front.size[0] > front.size[1]);
+    assert!(rect[0] > front.size[0] / 2.0);
+    job.format = Format::Print(settings);
+    let mut printed = Vec::new();
+    job.write(&mut printed, Steps::NOW).unwrap();
+    let raw = String::from_utf8_lossy(&printed);
+    assert_eq!(
+        raw.matches("/Type /Page ").count(),
+        2,
+        "both sides of a sheet"
+    );
+    assert!(raw.contains("/MediaBox [0 0 841.89"), "A4 on its side");
+}
+
+#[test]
 fn a_missing_page_preserves_the_previous_destination_on_failure() {
     let dir = std::env::temp_dir().join(format!("sue-page-test-{}", EntityId::new()));
     std::fs::create_dir_all(&dir).unwrap();

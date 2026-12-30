@@ -9,6 +9,7 @@ use sue_wm::{AppletContext, Theme};
 use crate::dialogs::{Outcome, note, preflight};
 use crate::pages::publishing::PageSpec;
 use crate::print::{self, PrintSettings};
+use crate::story;
 use crate::studio::SuePaint;
 
 struct Placement {
@@ -31,7 +32,22 @@ impl Placement {
         }
     }
 
-    fn draw(&self, ui: &mut Ui, theme: &Theme, texture: Option<egui::TextureId>) {
+    /// The same page on the right half of a booklet's side.
+    fn over(mut self) -> Self {
+        self.rect = self.rect.translate(vec2(self.paper.x / 2.0, 0.0));
+        self
+    }
+
+    /// Draws the paper with this page on it, and `beside` on its other
+    /// half (a booklet's side has two).
+    fn draw(
+        &self,
+        ui: &mut Ui,
+        theme: &Theme,
+        texture: Option<egui::TextureId>,
+        beside: Option<(Self, Option<egui::TextureId>)>,
+        folded: bool,
+    ) {
         let row = Density::Regular.row();
         let height = (ui.ctx().content_rect().height() * 0.28).clamp(row * 4., row * 8.);
         let (area, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
@@ -42,18 +58,28 @@ impl Placement {
             .min(well.height() / self.paper.y)
             .max(0.);
         let paper = Rect::from_center_size(area.center(), self.paper * scale);
-        let ink = Rect::from_min_size(
-            paper.min + self.rect.min.to_vec2() * scale,
-            self.rect.size() * scale,
-        );
         let painter = ui.painter().with_clip_rect(paper.intersect(ui.clip_rect()));
-        crate::dialogs::paper_preview(&painter, paper, ink, texture);
-        painter.rect_stroke(
-            ink,
-            CornerRadius::ZERO,
-            theme.hairline(),
-            StrokeKind::Inside,
-        );
+        painter.rect_filled(paper, CornerRadius::ZERO, egui::Color32::WHITE);
+        let pages = beside
+            .iter()
+            .map(|(page, texture)| (page.rect, *texture))
+            .chain([(self.rect, texture)]);
+        for (rect, texture) in pages {
+            let ink =
+                Rect::from_min_size(paper.min + rect.min.to_vec2() * scale, rect.size() * scale);
+            if let Some(texture) = texture {
+                crate::dialogs::picture_preview(&painter, ink, texture);
+            }
+            painter.rect_stroke(
+                ink,
+                CornerRadius::ZERO,
+                theme.hairline(),
+                StrokeKind::Inside,
+            );
+        }
+        if folded {
+            painter.vline(paper.center().x, paper.y_range(), theme.hairline());
+        }
         if self.clipped {
             painter.rect_stroke(
                 paper,
@@ -84,6 +110,11 @@ fn sheet(
     };
     let mut page = active;
     let mut at = book.map_or(0, |(_, _, active)| *active);
+    // The page beside it on a booklet's side, and whether `page` itself
+    // lies on the right.
+    let mut beside = None;
+    let mut right = false;
+    let folded = settings.folded();
     if settings.all_pages
         && let Some((story, pages, current)) = book
         && pages.len() > 1
@@ -93,29 +124,64 @@ fn sheet(
             .data(|store| store.get_temp::<usize>(key))
             .unwrap_or(*current)
             .min(pages.len() - 1);
+        // A booklet turns from side to side, by the first page on each.
+        let sides = if folded {
+            print::booklet(pages.len(), story::bound_right(&cx.world.arena, *story))
+        } else {
+            Vec::new()
+        };
+        let first = |side: &[Option<usize>; 2]| side.iter().flatten().min().copied();
+        let side = sides.iter().position(|side| side.contains(&Some(at)));
+        let (label, before, after) = if let Some(side) = side {
+            let sheet = side / 2 + 1;
+            let label = if side % 2 == 0 {
+                tr!("print-booklet-front", sheet = sheet)
+            } else {
+                tr!("print-booklet-back", sheet = sheet)
+            };
+            let near = |side: Option<usize>| sides.get(side?).and_then(first);
+            (label, near(side.checked_sub(1)), near(Some(side + 1)))
+        } else {
+            (
+                tr!(
+                    "publishing-preview-index",
+                    page = at + 1,
+                    total = pages.len()
+                ),
+                at.checked_sub(1),
+                Some(at + 1).filter(|next| *next < pages.len()),
+            )
+        };
         ui.horizontal(|ui| {
-            if icon_button("print-previous", Icon::ChevronLeft, &tr!("publishing-prev"))
-                .enabled(at > 0)
-                .quiet()
-                .show(ui, theme)
-                .clicked()
-            {
-                at = at.saturating_sub(1);
-            }
-            ui.label(tr!(
-                "publishing-preview-index",
-                page = at + 1,
-                total = pages.len()
-            ));
-            if icon_button("print-next", Icon::ChevronRight, &tr!("publishing-next"))
-                .enabled(at + 1 < pages.len())
-                .quiet()
-                .show(ui, theme)
-                .clicked()
-            {
-                at = (at + 1).min(pages.len() - 1);
+            for (salt, icon, name, to) in [
+                (
+                    "print-previous",
+                    Icon::ChevronLeft,
+                    tr!("publishing-prev"),
+                    before,
+                ),
+                (
+                    "print-next",
+                    Icon::ChevronRight,
+                    tr!("publishing-next"),
+                    after,
+                ),
+            ] {
+                if salt == "print-next" {
+                    ui.label(&label);
+                }
+                let button = icon_button(salt, icon, &name).enabled(to.is_some()).quiet();
+                if button.show(ui, theme).clicked()
+                    && let Some(to) = to
+                {
+                    at = to;
+                }
             }
         });
+        if let Some(side) = sides.iter().find(|side| side.contains(&Some(at))) {
+            right = side[1] == Some(at);
+            beside = side[usize::from(!right)].map(|other| pages[other]);
+        }
         page = pages[at];
         ui.data_mut(|data| data.insert_temp(key, at));
     } else if let Some((_, pages, _)) = book.filter(|(_, pages, _)| pages.len() > 1) {
@@ -135,9 +201,18 @@ fn sheet(
         );
         return;
     };
-    let place = Placement::of(spec, settings);
+    let on = |spec: PageSpec, right: bool| {
+        let place = Placement::of(spec, settings);
+        if right { place.over() } else { place }
+    };
+    let place = on(spec, right);
+    let beside = beside.and_then(|other| {
+        let spec = PageSpec::read(&cx.world.arena, other)?;
+        let texture = paint.page_texture(other, cx).map(|(id, _)| id);
+        Some((on(spec, !right), texture))
+    });
     let texture = paint.page_texture(page, cx).map(|(id, _)| id);
-    place.draw(ui, theme, texture);
+    place.draw(ui, theme, texture, beside, folded);
     let mm = |v: f32| (v * 25.4 / 72.0).round() as u32;
     note(
         ui,
@@ -166,9 +241,14 @@ pub(in crate::dialogs) fn print_ui(
     let width = ui.available_width();
     let book = paint.story_here(&cx.world.arena);
     let count = book.as_ref().map_or(1, |(_, pages, _)| pages.len());
+    // What was ticked for a book does not reach a single picture.
+    let used = |settings: &PrintSettings| PrintSettings {
+        all_pages: settings.all_pages && count > 1,
+        ..*settings
+    };
     if width < 540. {
         super::print_controls(ui, settings, printing, &paint.proof_settings, count, theme);
-        sheet(paint, ui, settings, book.as_ref(), cx, theme);
+        sheet(paint, ui, &used(settings), book.as_ref(), cx, theme);
     } else {
         let gap = theme.space(Space::P16);
         let sheet_width = (width * 0.36).max(178.);
@@ -181,7 +261,7 @@ pub(in crate::dialogs) fn print_ui(
             });
             ui.allocate_ui_with_layout(Vec2::X * sheet_width, Layout::top_down(Align::Min), |ui| {
                 ui.set_width(sheet_width);
-                sheet(paint, ui, settings, book.as_ref(), cx, theme);
+                sheet(paint, ui, &used(settings), book.as_ref(), cx, theme);
             });
         });
     }
@@ -195,7 +275,7 @@ pub(in crate::dialogs) fn print_ui(
             theme,
             &cx.world.arena,
             active,
-            *settings,
+            used(settings),
             report,
             preview,
         );

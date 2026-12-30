@@ -33,6 +33,41 @@ pub struct PrintSettings {
     pub margin: f32,
     /// Every page of a story, not only the one shown.
     pub all_pages: bool,
+    /// Every page of a story as a booklet: two pages to a side of a sheet
+    /// on its side, in the order that reads right once the sheets are
+    /// printed on both sides, stacked and folded ([`booklet`]).
+    pub booklet: bool,
+}
+
+impl PrintSettings {
+    /// Whether pages go two to a side.
+    #[must_use]
+    pub fn folded(&self) -> bool {
+        self.all_pages && self.booklet
+    }
+}
+
+/// The pages (counted from 0) at the left and the right of each side of a
+/// booklet's sheets, front then back, for `count` pages; `None` stays
+/// blank, at the end of the book. `bound_right` for a book read from right
+/// to left.
+#[must_use]
+pub fn booklet(count: usize, bound_right: bool) -> Vec<[Option<usize>; 2]> {
+    let places = count.next_multiple_of(4);
+    (0..places / 2)
+        .map(|side| {
+            // The outermost sheet holds the first and the last pages; a
+            // front has the earlier one on the right, a back on the left.
+            let (early, late) = (side, places - 1 - side);
+            let early_left = (side % 2 == 1) != bound_right;
+            let pair = if early_left {
+                [early, late]
+            } else {
+                [late, early]
+            };
+            pair.map(|page| (page < count).then_some(page))
+        })
+        .collect()
 }
 
 impl Default for PrintSettings {
@@ -44,6 +79,7 @@ impl Default for PrintSettings {
             percent: 100.0,
             margin: 10.0,
             all_pages: false,
+            booklet: false,
         }
     }
 }
@@ -52,7 +88,8 @@ impl Default for PrintSettings {
 const POINTS_PER_MM: f32 = 72.0 / 25.4;
 
 /// The paper (in points) and where on it (`[x, y, width, height]` from
-/// the top left, in points) a picture of `pixels` at `dpi` prints.
+/// the top left, in points) a picture of `pixels` at `dpi` prints: for a
+/// booklet, on the left half of its side ([`on_the_right`] moves it over).
 #[must_use]
 pub fn place(settings: &PrintSettings, pixels: [u32; 2], dpi: f32) -> ([f32; 2], [f32; 4]) {
     let (_, w, h) = PAPERS[settings.paper.min(PAPERS.len() - 1)];
@@ -62,13 +99,18 @@ pub fn place(settings: &PrintSettings, pixels: [u32; 2], dpi: f32) -> ([f32; 2],
         2 => true,
         _ => picture_wide,
     };
-    let paper = if landscape {
+    let paper = if landscape || settings.folded() {
         [h * POINTS_PER_MM, w * POINTS_PER_MM]
     } else {
         [w * POINTS_PER_MM, h * POINTS_PER_MM]
     };
-    let margin = (settings.margin.max(0.0) * POINTS_PER_MM).min(paper[0].min(paper[1]) / 2.0 - 1.0);
-    let room = [paper[0] - 2.0 * margin, paper[1] - 2.0 * margin];
+    let part = if settings.folded() {
+        [paper[0] / 2.0, paper[1]]
+    } else {
+        paper
+    };
+    let margin = (settings.margin.max(0.0) * POINTS_PER_MM).min(part[0].min(part[1]) / 2.0 - 1.0);
+    let room = [part[0] - 2.0 * margin, part[1] - 2.0 * margin];
     let natural = [
         pixels[0] as f32 * 72.0 / dpi.max(1.0),
         pixels[1] as f32 * 72.0 / dpi.max(1.0),
@@ -80,12 +122,18 @@ pub fn place(settings: &PrintSettings, pixels: [u32; 2], dpi: f32) -> ([f32; 2],
     };
     let size = [natural[0] * scale, natural[1] * scale];
     let rect = [
-        (paper[0] - size[0]) / 2.0,
-        (paper[1] - size[1]) / 2.0,
+        (part[0] - size[0]) / 2.0,
+        (part[1] - size[1]) / 2.0,
         size[0],
         size[1],
     ];
     (paper, rect)
+}
+
+/// `rect` of [`place`] on the right half of a booklet's `paper`.
+#[must_use]
+pub fn on_the_right(paper: [f32; 2], [x, y, width, height]: [f32; 4]) -> [f32; 4] {
+    [x + paper[0] / 2.0, y, width, height]
 }
 
 /// `pages` (straight RGBA8, at `dpi`) as a PDF ready to print, one page
@@ -137,6 +185,38 @@ pub fn pdf_with_profile(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_booklet_reads_in_order_once_folded() {
+        // Two sheets of an eight page book: 8 1, 2 7, 6 3, 4 5.
+        let sides: Vec<[usize; 2]> = booklet(8, false)
+            .iter()
+            .map(|side| side.map(|page| page.unwrap() + 1))
+            .collect();
+        assert_eq!(sides, [[8, 1], [2, 7], [6, 3], [4, 5]]);
+        // Read from right to left, every side is the other way round.
+        let right: Vec<[usize; 2]> = booklet(8, true)
+            .iter()
+            .map(|side| side.map(|page| page.unwrap() + 1))
+            .collect();
+        assert_eq!(right, [[1, 8], [7, 2], [3, 6], [5, 4]]);
+        // Six pages leave the last two places blank.
+        assert_eq!(booklet(6, false)[0], [None, Some(0)]);
+        assert_eq!(booklet(6, false)[1], [Some(1), None]);
+        assert!(booklet(0, false).is_empty());
+        // Each half of A4 on its side holds an A5 page.
+        let settings = PrintSettings {
+            all_pages: true,
+            booklet: true,
+            margin: 0.0,
+            ..PrintSettings::default()
+        };
+        let (paper, rect) = place(&settings, [1480, 2100], 254.0);
+        assert!(paper[0] > paper[1]);
+        assert!(rect[0] >= -0.01 && rect[0] + rect[2] <= paper[0] / 2.0 + 0.01);
+        let right = on_the_right(paper, rect);
+        assert!(right[0] >= paper[0] / 2.0 - 0.01 && right[0] + right[2] <= paper[0] + 0.01);
+    }
 
     #[test]
     fn pictures_fit_print_at_size_and_turn_the_paper() {

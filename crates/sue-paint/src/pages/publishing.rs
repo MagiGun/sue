@@ -110,6 +110,13 @@ impl Publication {
             author: self.metadata.author.clone(),
             ..PdfDocument::default()
         };
+        if let Some(settings) = settings.filter(|settings| settings.folded()) {
+            for side in print::booklet(count, self.metadata.right_to_left) {
+                steps.go_on()?;
+                document.pages.push(self.booklet_side(settings, side)?);
+            }
+            return write_pdf_from(&document, count, &[], self.press.as_ref(), render, out);
+        }
         let mut trims = Vec::with_capacity(count);
         for (index, &id) in self.pages.iter().enumerate() {
             steps.go_on()?;
@@ -127,6 +134,33 @@ impl Publication {
             }
         }
         write_pdf_from(&document, count, &trims, self.press.as_ref(), render, out)
+    }
+
+    /// One side of a booklet's sheet: two pages beside each other, or one
+    /// and a blank.
+    fn booklet_side(
+        &self,
+        settings: &PrintSettings,
+        side: [Option<usize>; 2],
+    ) -> Result<PdfPage, String> {
+        // The paper is the same whatever is on it.
+        let mut out = PdfPage {
+            size: print::place(settings, [1, 1], 72.0).0,
+            items: Vec::new(),
+        };
+        for (right, index) in side.into_iter().enumerate() {
+            let Some(index) = index else {
+                continue;
+            };
+            let spec =
+                PageSpec::read(&self.arena, self.pages[index]).ok_or_else(|| missing(index))?;
+            let (paper, mut rect) = print::place(settings, spec.pixels, spec.dpi);
+            if right == 1 {
+                rect = print::on_the_right(paper, rect);
+            }
+            out.items.push(PdfItem::Image { image: index, rect });
+        }
+        Ok(out)
     }
 
     fn publish(self, path: &Path, steps: Steps<'_>) -> Result<Done, String> {
@@ -192,10 +226,16 @@ impl SuePaint {
     }
 
     pub(crate) fn print_now(&mut self, cx: &mut AppletContext<'_>) {
+        // What was ticked for a book does not reach a single picture.
+        let pages = self
+            .story_here(&cx.world.arena)
+            .map_or(1, |(_, pages, _)| pages.len());
+        let mut settings = self.print;
+        settings.all_pages &= pages > 1;
         let folder = crate::colorsets::folder(cx)
             .map_or_else(std::env::temp_dir, |folder| folder.join("print"));
         let path = folder.join(format!("Sue-{}.pdf", EntityId::new()));
-        self.start_publication(cx, &path, Format::Print(self.print));
+        self.start_publication(cx, &path, Format::Print(settings));
     }
 
     pub(crate) fn export_pages(&mut self, cx: &mut AppletContext<'_>, path: &Path) {

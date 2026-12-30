@@ -493,6 +493,10 @@ printer also wants CMYK output. The choice lasts for this session.
 In Print Settings, check the paper preview, printed size and effective
 resolution. Orange edges warn of clipping. This thumbnail shows placement.
 Check color on the canvas. Export PDF keeps each page's own size.
+For a story, tick **Print all pages**, and **Booklet** to lay them two
+to a side in the order that reads right once the sheets are printed on
+both sides, stacked and folded. The preview turns the sheets for you, and
+a book read from right to left folds the other way.
 Print prepares a PDF for your viewer. You can keep drawing while Sue
 prepares a book, or cancel it in the progress notice.
 

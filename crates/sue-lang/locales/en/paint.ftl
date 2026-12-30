@@ -4990,6 +4990,18 @@ publishing-cropped = The paper clips this page. Try Fit to page or a smaller sca
 publishing-prev = Preview previous page
 publishing-next = Preview next page
 publishing-all-pages = Print all { $total } pages
+print-booklet = Booklet: two pages a side
+print-booklet-hint = Puts the pages in the order that reads right once the sheets are printed on both sides, stacked and folded in the middle.
+print-booklet-sheets = { $sheets ->
+    [one] One sheet, printed on both sides and turned over on the short edge.
+   *[other] { $sheets } sheets, printed on both sides and turned over on the short edge.
+}
+print-booklet-blank = { $blank ->
+    [one] One page at the end stays blank.
+   *[other] { $blank } pages at the end stay blank.
+}
+print-booklet-front = Sheet { $sheet }, front
+print-booklet-back = Sheet { $sheet }, back
 
 
 ## Artwork shared across project canvases

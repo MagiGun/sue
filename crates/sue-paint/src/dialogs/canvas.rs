@@ -575,19 +575,23 @@ fn print_controls(
                 .show(ui, theme);
             tip(response, &name, "", theme);
         });
+        // A booklet's sheets always lie on their side.
+        let folded = count > 1 && settings.folded();
         form.row(&bare(tr!("orientation")), |ui| {
             let options = [
                 (0, tr!("auto")),
                 (1, tr!("portrait")),
                 (2, tr!("landscape")),
             ];
-            radios(
-                ui,
-                "sue-paint-print-orientation",
-                &mut settings.orientation,
-                &options,
-                theme,
-            );
+            ui.add_enabled_ui(!folded, |ui| {
+                radios(
+                    ui,
+                    "sue-paint-print-orientation",
+                    &mut settings.orientation,
+                    &options,
+                    theme,
+                );
+            });
         });
         form.row(&bare(tr!("size")), |ui| {
             let options = [
@@ -642,8 +646,23 @@ fn print_controls(
                     theme,
                 );
             });
+            form.wide(|ui| {
+                ui.add_enabled_ui(settings.all_pages, |ui| {
+                    let (name, help) = (tr!("print-booklet"), tr!("print-booklet-hint"));
+                    let salt = "sue-paint-print-booklet";
+                    check(ui, salt, &mut settings.booklet, &name, &help, theme);
+                });
+            });
         }
     });
+    if count > 1 && settings.folded() {
+        let sheets = tr!("print-booklet-sheets", sheets = count.div_ceil(4));
+        note(ui, &sheets, theme);
+        let blank = count.next_multiple_of(4) - count;
+        if blank > 0 {
+            note(ui, &tr!("print-booklet-blank", blank = blank), theme);
+        }
+    }
     if proof.output().is_some() {
         note(ui, &tr!("press-profile-print", name = proof.name()), theme);
     }

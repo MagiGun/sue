@@ -1208,9 +1208,14 @@ fn paper_preview(
 ) {
     painter.rect_filled(paper, egui::CornerRadius::ZERO, egui::Color32::WHITE);
     if let Some(id) = texture {
-        let uv = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::Vec2::ONE);
-        painter.image(id, ink, uv, crate::panels::run_button::UNTINTED);
+        picture_preview(painter, ink, id);
     }
+}
+
+/// The whole of `texture` at `ink`, in its own colors.
+fn picture_preview(painter: &egui::Painter, ink: egui::Rect, texture: egui::TextureId) {
+    let uv = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::Vec2::ONE);
+    painter.image(texture, ink, uv, crate::panels::run_button::UNTINTED);
 }
 
 /// A muted label before a control.

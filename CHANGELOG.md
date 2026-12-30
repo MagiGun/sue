@@ -30,6 +30,9 @@ follow [Semantic Versioning](https://semver.org/).
 - With the Text tool, Tool Property shows the font, size and style of the
   text layer you pick, and changes them without typing into the words.
 
+- Print a story as a booklet: two pages to a side, in the order that
+  reads right once the sheets are folded.
+
 - Batch Convert Pictures can run one of your Auto Actions on every
   picture on the way.
 
