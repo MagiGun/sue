@@ -87,7 +87,7 @@ pub(super) fn text_properties(
         ui,
         "justify",
         Category::Text,
-        &tr!("justify"),
+        &crate::dialogs::bare(tr!("justify")),
         &mut sub.justify,
         &[
             tr!("justify-start"),
@@ -209,16 +209,26 @@ fn font_row(ui: &mut Ui, sub: &mut SubTool, theme: &Theme) {
 /// Clip Studio Paint's Character palette in short: a click types a sign.
 fn signs_rows(ui: &mut Ui, typing: &mut Typing, theme: &Theme) {
     super::name_cell(ui, &tr!("text-signs"), theme);
-    ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing = egui::Vec2::splat(theme.space(Space::P2));
-        for sign in SIGNS {
-            let sign = sign.to_string();
-            let salt = ("sue-paint-text-sign", &sign);
-            if sue_wm::ui::button(salt, &sign).show(ui, theme).clicked() {
-                typing.insert(&sign);
-            }
+    let side = sue_wm::ui::Density::of(ui).icon_button();
+    let gap = theme.space(Space::P2);
+    let across = ((ui.available_width() + gap) / (side + gap))
+        .floor()
+        .max(1.0) as usize;
+    let down = SIGNS.len().div_ceil(across) as f32;
+    let size = egui::vec2(ui.available_width(), down * (side + gap) - gap);
+    let (area, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+    for (index, sign) in SIGNS.into_iter().enumerate() {
+        let at = egui::vec2((index % across) as f32, (index / across) as f32) * (side + gap);
+        let rect = egui::Rect::from_min_size(area.min + at, egui::Vec2::splat(side));
+        let sign = sign.to_string();
+        let salt = ("sue-paint-text-sign", &sign);
+        if sue_wm::ui::button(salt, &sign)
+            .show_at(ui, rect, theme)
+            .clicked()
+        {
+            typing.insert(&sign);
         }
-    });
+    }
 }
 
 /// The reading of the words picked, and the buttons that set and remove

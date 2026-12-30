@@ -336,9 +336,14 @@ impl SuePaint {
             .and_then(Value::as_f64)
             .unwrap_or(or);
         let mut shown = stored * scale;
-        let slider = sue_wm::ui::slider(("sue-paint-effect", key), &mut shown, range)
+        // How far something is turned shows on a small dial too.
+        let turn = sue_wm::ui::whole_turn(&range);
+        let mut slider = sue_wm::ui::slider(("sue-paint-effect", key), &mut shown, range)
             .decimals(if scale > 1.0 { 0 } else { 1 })
             .suffix(suffix);
+        if turn {
+            slider = slider.angle(sue_wm::ui::Zero::Up);
+        }
         let response = sue_wm::ui::property_grid().slider(ui, theme, label, slider);
         self.live_property(cx, &response, id, key, Value::Float(shown / scale));
     }

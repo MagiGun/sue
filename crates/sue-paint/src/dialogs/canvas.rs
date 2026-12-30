@@ -647,11 +647,14 @@ fn print_controls(
                 );
             });
             form.wide(|ui| {
-                ui.add_enabled_ui(settings.all_pages, |ui| {
-                    let (name, help) = (tr!("print-booklet"), tr!("print-booklet-hint"));
-                    let salt = "sue-paint-print-booklet";
-                    check(ui, salt, &mut settings.booklet, &name, &help, theme);
-                });
+                // A booklet is made of all the pages.
+                let (name, help) = (tr!("print-booklet"), tr!("print-booklet-hint"));
+                let mut on = settings.folded();
+                check(ui, "sue-paint-print-booklet", &mut on, &name, &help, theme);
+                if on != settings.folded() {
+                    settings.booklet = on;
+                    settings.all_pages |= on;
+                }
             });
         }
     });

@@ -667,12 +667,10 @@ impl<'a> Button<'a> {
         let radius = theme.radius(Radius::Md);
         paint_body(painter, rect, radius, &skin, visual);
         let lead_width = self.lead_width(theme, density);
-        // A key in a touch keyboard may have exactly one finger's
-        // width. Keep the hit area while giving the text its full room.
-        let padding = if density == Density::Touch
-            && self.lead().is_none()
-            && rect.width() < least_width(density)
-        {
+        // A key in a touch keyboard may have exactly one finger's width,
+        // and one letter's button is a square. Keep the hit area while
+        // giving the text its full room.
+        let padding = if self.lead().is_none() && rect.width() < least_width(density) {
             theme.space(Space::P2)
         } else {
             side_padding(theme, density)
