@@ -49,20 +49,20 @@ milestone history.
 
 | ID | Start | Outcome and acceptance check |
 | --- | --- | --- |
-| C1 | Build | A visual node compositor with independent branches, editable connections, reusable effect groups and multiple outputs. Compare intermediate or final results, bypass a group, detect cycles and reopen without losing connections. |
-| C2 | Build | Render separate color, ink, light, shadow, depth and object ID passes. Recompose the beauty image and isolate a single actor without repaints. |
-| C3 | Build | Export Cryptomatte and motion vector passes for moving and held art, models, camera animation and occlusions. Check selections and motion direction in an independent compositor. |
+| C1 | Extend | Node Compositor for cuts and pictures, shown in every export. Open: reusable effect groups and several outputs. Compare intermediate results, bypass a group, detect cycles and reopen without losing connections. |
+| C2 | Extend | OpenEXR has color, ink, light, shadow, depth and object ID passes of a World Space, and they add up to the picture. Open: the same passes for flat layers and for the Node Compositor. Isolate a single actor without repaints. |
+| C3 | Extend | Cryptomatte and motion passes come with the OpenEXR export. Open: check selections and motion direction in Nuke, After Effects or Blender, with held art, camera moves and occlusions. |
 | C4 | Extend | Use a neon street cut to control ink, skin, rim light, shadows, fog, reflections, glow, depth blur and grading independently. Reuse the setup on another shot while keeping the original editable. |
 
 ## 5. Color and high precision
 
 | ID | Start | Outcome and acceptance check |
 | --- | --- | --- |
-| P1 | Build | Paint, blend, filter, composite and save at 16 bits per channel and 32-bit float without silent 8-bit stages. Check gradients, repeated grades, negative and bright linear values, transparent edges and memory use. |
+| P1 | Extend | A picture can have 16 bits a channel for painting, blending, filters, saving and export. Open: 32-bit float, light above white on the canvas, and the parts that still work in 8 bits (text, 3D layers, dust removal, color match, Eyedropper). Check gradients, repeated grades, transparent edges and memory use. |
 | P2 | Build | Integrate OpenColorIO configurations, scene-linear and ACES workflows, input, working, view and display transforms, and HDR mastering. Verify against reference transforms on supported displays and flag unavailable modes. |
-| P3 | Build | Read and write production OpenEXR images and multilayer sequences including named channels, half and float depth, alpha and metadata. Validate round trips outside Sue. |
-| P4 | Extend | Keep ICC proofing and CMYK PDF output. Add native CMYK editing, separation checks and profile-aware conversion and exchange. Compare print and soft-proof behavior on known profiles. |
-| P5 | Extend | Round-trip layered RGB 16-bit and CMYK PSD and PSB without reducing precision. Preserve masks, blending, profiles and supported adjustment and editable layers. Warn before unsupported conversions. |
+| P3 | Extend | Opens and writes OpenEXR pictures and numbered sequences with named channels, half and float depth. Checked with the official library. Open: metadata of other programs and a check in the programs themselves. |
+| P4 | Extend | Keep ICC proofing and CMYK PDF output. Pure black prints with black ink alone, plates can be viewed one by one, colors picked by their inks keep them, and TIFF, PSD and PSB are read and written in CMYK. Open: a canvas that is CMYK itself, spot colors, and a print shop's own check. |
+| P5 | Extend | RGB files keep 16 bits and CMYK files are read and written. Preserve masks, blending, profiles and supported adjustment and editable layers. Open: more kinds of editable layers. Warn before unsupported conversions. |
 
 ## 6. Episodes, storyboards, editing and sound
 
@@ -71,16 +71,16 @@ milestone history.
 | E1 | Build | Organize episodes, sequences, scenes, cuts, versions, retakes and production stages. Reorder cuts, switch takes, trace edits to the original scene and conform timing across a revision. |
 | E2 | Extend | Export full-size animatics beyond the current 640 by 360 and 48 MiB preview path, with transitions, overlapping shots and independent picture and sound cuts. Keep quick review exports. |
 | E3 | Extend | Select, move, split, trim, fade, overlap, scrub and sync individual audio clips on one track. Show correct waveforms and lip cues. Check a dialogue line starting before a cut and effects continuing after it. |
-| E4 | Build | Add mixer routing, groups, stems, level and pan automation, metering and effects. Reopen and export separate dialogue, music and effects mixes with sample timing intact. |
-| E5 | Build | Exchange editorial timelines through OpenTimelineIO, EDL and AAF. Test media relinking, timecode, handles, fractional rates, transitions and a revised cut. Report unsupported edits before conversion. |
+| E4 | Extend | Audio Mixer with Dialogue, Music, Effects and Master, level and pan keys, meters, a limiter, and stems. Open: effects such as equalizer, compressor and reverb. |
+| E5 | Extend | Edit lists go out and come back as OpenTimelineIO and EDL, with the changes shown first. Open: AAF, and a check in Resolve, Premiere and Avid. Test media relinking, handles, fractional rates, transitions and a revised cut. |
 
 ## 7. Rendering, playback and delivery
 
 | ID | Start | Outcome and acceptance check |
 | --- | --- | --- |
 | R1 | Protect | Verify transparent PNG sequences, animated GIF, Motion JPEG AVI and available MP4 H.264 exports. Preserve source cadence, frame range, audio where supported and deterministic results after save. |
-| R2 | Extend | Provide MP4 H.264 and audio on supported desktop, web and mobile platforms with clear capability detection. Add ProRes, DNxHR and production HDR outputs via supported encoders. Validate color tags, alpha where supported, rate and audio sync independently. |
-| R3 | Build | Queue multiple cuts, outputs and passes with persistent jobs, dependency checks, bounded workers, progress, cancellation, retries, crash recovery and reliable resume. Do not overwrite changed destinations. |
+| R2 | Extend | MP4 with sound through Windows, an installed ffmpeg or the browser, and ProRes 422 HQ and 4444 everywhere. Open: DNxHR, HDR, and runs on real Linux and macOS computers. Validate color tags, alpha, rate and audio sync independently. |
+| R3 | Extend | The Render Queue makes exports one after another, goes on after a restart and leaves changed files alone. Open: jobs that wait for each other, several at once, and whole episodes. |
 | R4 | Build | Distribute rendering across authorized machines. Verify assets, fonts, configuration and versions, recover failed work, assemble ordered frames and compare results against a local render. |
 | R5 | Check | Benchmark preparation time, cache size, GPU upload, presentation, sound latency, dropped frames, responsiveness and RAM. Cover 4K, hundreds of layers, long cuts, many characters, moving backgrounds, complex lighting and sustained 60 fps. Separate unloaded and stressed runs, real time and every-frame review, proxies and full export. |
 | R6 | Check | Repeat on physical tablets and phones as well as Windows, web, Linux and macOS where available. Measure touch response, thermal slowdown, persistence and memory pressure. Label simulations and compile checks separately. |
@@ -98,9 +98,9 @@ milestone history.
 
 | ID | Start | Outcome and acceptance check |
 | --- | --- | --- |
-| T1 | Build | Collaborate on shared projects, handle offline changes, check shots in and out, detect conflicts and recover revisions without silent overwrites. Test two accounts editing related cuts. |
+| T1 | Extend | A comic or film can live in a shared folder: a file for each page, who has it open, both kept when two people save, and earlier versions. Open: a check with two real computers and with cloud folders, and the same on tablets, phones and the web. Test two accounts editing related cuts. |
 | T2 | Build | Assign artists and responsibilities. Track status, deadlines, approvals, changes and retakes for scenes and shots on a production dashboard. |
-| T3 | Build | Share frame-specific review notes, draw-overs and annotations with replies and resolution. Keep feedback tied to the reviewed version through retiming. |
+| T3 | Extend | Review notes with drawings, answers and a done mark sit on their page or frame, stay with their drawing when frames are retimed, and go to others as one small file. Open: a way for people without Sue to answer. |
 | T4 | Build | Version reusable assets across episodes. Track dependencies, show affected shots, pin approved assets, preview changes and roll back a shared model, background or color script. |
 
 ## 10. Illustration, CSP exchange and publishing
