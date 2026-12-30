@@ -8,37 +8,106 @@
 //!   Feature Pack) only the AVI is offered.
 //! - Everywhere: "AVI (Motion JPEG)" and the two kinds of ProRes in MOV,
 //!   Sue's own writers with PCM sound.
-//! - Android (P7-3 of the v0.0.8 plan) and the other systems (Phase 8)
-//!   have no MP4 route yet: they offer the AVI.
+//! - Linux, macOS and FreeBSD: "MP4 (H.264)" through an installed
+//!   `ffmpeg` program ([`ffmpeg`]); without one MP4 is not offered.
+//! - The browser: "MP4 (H.264)" with the browser's own encoders, which
+//!   answer between frames of the page. So [`Mp4`] is for a future that
+//!   [`run`] keeps going.
+//! - Android and iOS have no MP4 route yet.
 
-#[cfg(any(target_os = "windows", test))]
+#[cfg(not(target_arch = "wasm32"))]
 use sue_core::RasterTile2D;
 use sue_io::{MjpegAvi, MovieError, MovieFormat, MovieSettings, MovieSink, ProResMov};
+
+// Tests run it on Windows too.
+#[cfg(any(
+    test,
+    not(any(
+        target_os = "windows",
+        target_os = "android",
+        target_os = "ios",
+        target_arch = "wasm32"
+    ))
+))]
+mod ffmpeg;
+
+#[cfg(target_arch = "wasm32")]
+pub use crate::web::movie::{Mp4, run};
+
+/// Whether an MP4 is only made between frames of the page: through [`run`],
+/// not [`now`] or [`open`].
+pub const MP4_BETWEEN_FRAMES: bool = cfg!(target_arch = "wasm32");
+
+/// An MP4 being made by a future. The encoders of a desktop answer at
+/// once.
+#[cfg(not(target_arch = "wasm32"))]
+pub struct Mp4(Box<dyn MovieSink>);
+
+#[cfg(not(target_arch = "wasm32"))]
+#[expect(clippy::unused_async, reason = "a browser's has to wait")]
+impl Mp4 {
+    /// Begins a movie.
+    ///
+    /// # Errors
+    /// As [`open`].
+    pub async fn begin(settings: MovieSettings) -> Result<Self, MovieError> {
+        open(MovieFormat::Mp4H264, settings).map(Self)
+    }
+
+    /// Adds the next frame with the sound under it.
+    ///
+    /// # Errors
+    /// A frame of another size or kind, or a failing encoder.
+    pub async fn add(&mut self, frame: &RasterTile2D, sound: &[f32]) -> Result<(), MovieError> {
+        if !sound.is_empty() {
+            self.0.push_sound(sound)?;
+        }
+        self.0.push_frame(frame)
+    }
+
+    /// The whole file.
+    ///
+    /// # Errors
+    /// A failing encoder.
+    pub async fn finish(self) -> Result<Vec<u8>, MovieError> {
+        self.0.finish()
+    }
+}
+
+/// Runs `future`, which waits for nothing but an [`Mp4`].
+#[cfg(not(target_arch = "wasm32"))]
+pub fn run(future: impl Future<Output = ()> + 'static) {
+    now(future);
+}
+
+/// What `future` gives when it waits for nothing but an [`Mp4`]. None in a
+/// browser, whose encoders cannot answer at once.
+pub fn now<T>(future: impl Future<Output = T>) -> Option<T> {
+    let mut context = std::task::Context::from_waker(std::task::Waker::noop());
+    match std::pin::pin!(future).poll(&mut context) {
+        std::task::Poll::Ready(made) => Some(made),
+        std::task::Poll::Pending => None,
+    }
+}
+
+/// Whether MP4 comes with an installed `ffmpeg` program here.
+pub const MP4_NEEDS_FFMPEG: bool = cfg!(not(any(
+    target_os = "windows",
+    target_os = "android",
+    target_os = "ios",
+    target_arch = "wasm32"
+)));
 
 /// Whether this system can write "MP4 (H.264)" now.
 #[must_use]
 pub fn mp4_available() -> bool {
-    #[cfg(target_os = "windows")]
-    {
-        sue_windows::media::h264_encoder_present()
-    }
-    #[cfg(not(target_os = "windows"))]
-    {
-        false
-    }
+    system::video()
 }
 
 /// Whether an MP4 can carry sound here (an AAC encoder is present).
 #[must_use]
 pub fn mp4_sound_available() -> bool {
-    #[cfg(target_os = "windows")]
-    {
-        mp4_available() && sue_windows::media::aac_encoder_present()
-    }
-    #[cfg(not(target_os = "windows"))]
-    {
-        false
-    }
+    system::sound()
 }
 
 /// The movie formats this system writes, in the order a dialog offers
@@ -55,10 +124,88 @@ pub fn formats() -> Vec<MovieFormat> {
 /// as it is (`false`), so tests can try the fallback on a machine that has
 /// one.
 pub fn pretend_no_mp4_encoder(pretend: bool) {
-    #[cfg(target_os = "windows")]
-    sue_windows::media::pretend_no_encoder(pretend);
-    #[cfg(not(target_os = "windows"))]
-    let _ = pretend;
+    system::pretend_none(pretend);
+}
+
+/// The encoders of Windows.
+#[cfg(target_os = "windows")]
+mod system {
+    use super::{MovieError, MovieSettings, MovieSink, windows_mp4};
+    pub(super) use sue_windows::media::{
+        h264_encoder_present as video, pretend_no_encoder as pretend_none,
+    };
+
+    pub(super) fn sound() -> bool {
+        video() && sue_windows::media::aac_encoder_present()
+    }
+
+    pub(super) fn open(settings: MovieSettings) -> Result<Box<dyn MovieSink>, MovieError> {
+        Ok(Box::new(windows_mp4::Mp4Sink::begin(settings)?))
+    }
+}
+
+/// An installed ffmpeg.
+#[cfg(not(any(
+    target_os = "windows",
+    target_os = "android",
+    target_os = "ios",
+    target_arch = "wasm32"
+)))]
+mod system {
+    use super::{MovieError, MovieSettings, MovieSink, ffmpeg};
+
+    thread_local! {
+        static NONE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+
+    pub(super) fn pretend_none(pretend: bool) {
+        NONE.set(pretend);
+    }
+
+    fn encoder() -> Option<ffmpeg::Encoder> {
+        if NONE.get() {
+            None
+        } else {
+            ffmpeg::Encoder::find()
+        }
+    }
+
+    pub(super) fn video() -> bool {
+        encoder().is_some()
+    }
+
+    pub(super) fn sound() -> bool {
+        encoder().is_some_and(|encoder| encoder.sound)
+    }
+
+    pub(super) fn open(settings: MovieSettings) -> Result<Box<dyn MovieSink>, MovieError> {
+        let encoder = encoder().ok_or(MovieError::NoEncoder)?;
+        Ok(Box::new(ffmpeg::Sink::begin(encoder, settings)?))
+    }
+}
+
+/// Phones have none, and those of a browser are reached by [`Mp4`] only.
+#[cfg(any(target_os = "android", target_os = "ios", target_arch = "wasm32"))]
+mod system {
+    use super::{MovieError, MovieSettings, MovieSink};
+    #[cfg(target_arch = "wasm32")]
+    pub(super) use crate::web::movie::{sound, video};
+
+    pub(super) fn pretend_none(_pretend: bool) {}
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn video() -> bool {
+        false
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn sound() -> bool {
+        false
+    }
+
+    pub(super) fn open(_settings: MovieSettings) -> Result<Box<dyn MovieSink>, MovieError> {
+        Err(MovieError::NoEncoder)
+    }
 }
 
 /// Begins a movie in `format`. The sink stays on the thread that opened
@@ -75,23 +222,13 @@ pub fn open(
     settings.check(format)?;
     match format.prores() {
         Some(profile) => Ok(Box::new(ProResMov::sink(profile, settings)?)),
-        None if format == MovieFormat::Mp4H264 => open_mp4(settings),
+        None if format == MovieFormat::Mp4H264 => system::open(settings),
         None => Ok(Box::new(MjpegAvi::sink(settings)?)),
     }
 }
 
-#[cfg(not(target_os = "windows"))]
-fn open_mp4(_settings: MovieSettings) -> Result<Box<dyn MovieSink>, MovieError> {
-    Err(MovieError::NoEncoder)
-}
-
-#[cfg(target_os = "windows")]
-fn open_mp4(settings: MovieSettings) -> Result<Box<dyn MovieSink>, MovieError> {
-    Ok(Box::new(windows_mp4::Mp4Sink::begin(settings)?))
-}
-
 /// A float sample in -1 to 1 as a 16-bit one, clamped and rounded.
-#[cfg(any(target_os = "windows", test))]
+#[cfg(not(any(target_os = "android", target_os = "ios", target_arch = "wasm32")))]
 fn to_pcm16(sample: f32) -> i16 {
     (sample.clamp(-1.0, 1.0) * 32_767.0).round() as i16
 }

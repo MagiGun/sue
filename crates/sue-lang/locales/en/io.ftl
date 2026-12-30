@@ -90,6 +90,7 @@ movie-no-frames = the movie has no frames
 movie-avi-full = this AVI exceeds the 4 GiB RIFF limit or available storage. Export a shorter range
 movie-sound-ahead = the sound runs too far ahead of the video. Send the movie in shorter blocks
 movie-encoder-failed = the system encoder failed
+movie-ffmpeg-stopped = ffmpeg stopped before the movie was done.
 brush-group-blend = Blend
 
 brush-material-picture-limit = a brush material array exceeds the limit of 256 pictures

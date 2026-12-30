@@ -178,7 +178,7 @@ fn guarded(
     path: &Path,
     expected: Option<Stamp>,
     check: impl Fn() -> io::Result<()>,
-    fill: impl FnOnce(&mut dyn Write) -> io::Result<()>,
+    fill: impl FnOnce(&mut dyn super::SeekWriter) -> io::Result<()>,
 ) -> io::Result<()> {
     if expected.is_some() && !path.is_file() {
         return Err(changed());
@@ -186,7 +186,7 @@ fn guarded(
     let mut _lock = None;
     super::stage_seekable(
         path,
-        |out| fill(out),
+        fill,
         |_| {
             if let Some(stamp) = expected {
                 _lock = Some(stamp.verify(path, &check)?);
@@ -221,6 +221,20 @@ pub fn write_if_unchanged(path: &Path, expected: Option<Stamp>, bytes: &[u8]) ->
         return super::write_atomic(path, bytes);
     }
     guarded(path, expected, || Ok(()), |out| out.write_all(bytes))
+}
+
+/// [`write_if_unchanged`] for a file made piece by piece. `fill` runs
+/// first, so a change made while it works counts too.
+///
+/// # Errors
+/// Returns AlreadyExists for conflicts, the error of `fill`, or an
+/// underlying file error.
+pub fn write_seekable_if_unchanged(
+    path: &Path,
+    expected: Option<Stamp>,
+    fill: impl FnOnce(&mut dyn super::SeekWriter) -> io::Result<()>,
+) -> io::Result<()> {
+    guarded(path, expected, || Ok(()), fill)
 }
 
 // Hash the bytes actually accepted by the writer, including partial writes.

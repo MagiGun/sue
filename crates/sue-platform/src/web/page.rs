@@ -63,7 +63,7 @@ fn with<T>(work: impl FnOnce(&mut Page) -> T) -> T {
     PAGE.with(|page| work(&mut page.borrow_mut()))
 }
 
-fn wake() {
+pub(super) fn wake() {
     // The waker draws a frame, which may itself reach the page: call it
     // with the page let go.
     let waker = with(|page| page.waker.take());
@@ -110,7 +110,7 @@ fn safe_name(name: &str) -> String {
     }
 }
 
-fn text(error: &JsValue) -> String {
+pub(super) fn text(error: &JsValue) -> String {
     error
         .dyn_ref::<js_sys::Error>()
         .map(|error| String::from(error.message()))
