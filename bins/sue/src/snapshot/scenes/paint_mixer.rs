@@ -214,6 +214,20 @@ pub(super) fn scenes(tour: &mut Tour<'_>) -> Result<(), String> {
         tour.paint_command("anim.audio.mixer");
         tour.shoot_entering(&format!("mixer-9-phone-{name}"), 12)?;
     }
+    // The same palettes as the desktop has, on a tablet and a phone.
+    let mode = |name: &str| RiceValue::Text(name.to_owned());
+    tour.set(sue_paint::simple::MODE_KEY, mode("studio"));
+    for (name, interface, size) in [
+        ("tablet", "tablet", [1180, 820]),
+        ("phone", "phone", [360, 740]),
+    ] {
+        tour.set("display.interface", mode(interface));
+        tour.camera.size = size;
+        tour.paint_go(&["sheet/close"]);
+        tour.settle();
+        tour.paint_command("anim.audio.mixer");
+        tour.shoot_entering(&format!("mixer-10-studio-{name}"), 12)?;
+    }
     Ok(())
 }
 

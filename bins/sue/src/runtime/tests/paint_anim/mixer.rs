@@ -298,3 +298,26 @@ fn sue_paint_audio_mixer_stems_and_movie_sound_are_the_mix() {
         assert_eq!(*sample, (live[i] * 32767.0).round() as i16, "sample {i}");
     }
 }
+
+#[test]
+fn sue_paint_audio_mixer_opens_on_a_sheet_in_simple_mode() {
+    let mut paint = PaintDriver::new("paint-mixer-simple");
+    walk(&mut paint);
+    let phone = sue_rice::RiceValue::Text("phone".to_owned());
+    let rice = &mut paint.runtime.engine.world.rice;
+    rice.set("display.interface", phone).unwrap();
+    paint.settle(6);
+    let shown = |paint: &PaintDriver| {
+        let mut names = paint.texts.iter().map(|(text, _)| text.as_str());
+        names.any(|text| text == "Master")
+    };
+    assert!(!shown(&paint));
+    paint.command("anim.audio.mixer");
+    paint.settle(20);
+    assert!(shown(&paint), "{:?}", paint.texts);
+    // Back leads to the timeline it was opened from.
+    paint.click_text("Timeline");
+    paint.settle(20);
+    assert!(!shown(&paint), "{:?}", paint.texts);
+    assert!(paint.texts.iter().any(|(text, _)| text == "Tone"));
+}

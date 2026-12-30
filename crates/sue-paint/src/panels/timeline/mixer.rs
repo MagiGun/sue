@@ -213,7 +213,13 @@ impl SuePaint {
         {
             self.pick_strip(&cx.world.arena, Strip::Track(track));
         }
-        self.show_palette(crate::dock::Palette::Mixer);
+        let mixer = crate::dock::Palette::Mixer;
+        if self.bare {
+            // Simple Mode has the timeline on a sheet and no palettes.
+            self.sheet = Some(crate::phone::Sheet::Desktop(mixer));
+        } else {
+            self.show_palette(mixer);
+        }
     }
 
     /// Keys the strip picked in the mixer at the frame shown.
