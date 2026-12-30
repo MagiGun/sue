@@ -145,8 +145,8 @@ impl Texture {
         let (mut color, mut sum) = ([0.0_f32; 3], 0.0_f32);
         for (at, share) in near.into_iter().zip(shares) {
             let share = share * f32::from(self.rgba[at + 3]);
-            for k in 0..3 {
-                color[k] += share * f32::from(self.rgba[at + k]) / 255.0;
+            for (color, value) in color.iter_mut().zip(&self.rgba[at..at + 3]) {
+                *color += share * f32::from(*value) / 255.0;
             }
             sum += share;
         }
@@ -737,10 +737,14 @@ pub(super) fn coated_window(
             } => {
                 let wa = ((pb[0] - px) * (pc[1] - py) - (pb[1] - py) * (pc[0] - px)) / area;
                 let wb = ((pc[0] - px) * (pa[1] - py) - (pc[1] - py) * (pa[0] - px)) / area;
-                let wc = 1.0 - wa - wb;
-                if !(wa >= 0.0 && wb >= 0.0 && wc >= 0.0) {
+                // Two triangles find the same value with the other sign
+                // for the edge they share, so no point falls between
+                // them, as it would by the rounding of what is left.
+                let edge = ((pa[0] - px) * (pb[1] - py) - (pa[1] - py) * (pb[0] - px)) / area;
+                if !(wa >= 0.0 && wb >= 0.0 && edge >= 0.0) {
                     return None;
                 }
+                let wc = (1.0 - wa - wb).max(0.0);
                 let (ka, kb, kc) = (wa / pa[2], wb / pb[2], wc / pc[2]);
                 let depth = 1.0 / (ka + kb + kc);
                 Some((depth, [ka * depth, kb * depth, kc * depth]))

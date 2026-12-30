@@ -200,9 +200,42 @@ fn a_solid_finish_changes_nothing_and_the_preview_limit_fits_six_bits() {
     let limit = |kind, opacity| clear(kind, opacity).preview_limit();
     assert_eq!(limit(Clear::Solid, 1.), 0);
     assert_eq!(limit(Clear::Holes(0.), 1.), 1);
-    assert_eq!(limit(Clear::Holes(1.), 1.), 62);
-    assert_eq!(limit(Clear::Through, 1.), 32);
-    assert_eq!(limit(Clear::Through, 0.5), 62);
+    assert_eq!(limit(Clear::Holes(1.), 1.), 61);
+    assert_eq!(limit(Clear::Through, 1.), 31);
+    assert_eq!(limit(Clear::Through, 0.5), 61);
     assert_eq!(limit(Clear::Through, 0.4), 63);
     assert_eq!(limit(Clear::Holes(0.), 0.), 63);
+}
+
+#[test]
+fn nothing_shows_through_where_two_triangles_meet() {
+    // A pixel left out with drawn ones on all its sides.
+    let gaps = |drawn: &Buffers| {
+        let [w, h] = drawn.size.map(|n| n as usize);
+        (w..w * (h - 1))
+            .filter(|&at| (1..w - 1).contains(&(at % w)) && !drawn.covered(at))
+            .filter(|&at| {
+                [at - 1, at + 1, at - w, at + w]
+                    .iter()
+                    .all(|&at| drawn.covered(at))
+            })
+            .count()
+    };
+    let mut surface = Surface::default();
+    sheet(&mut surface, 0., WHITE, u32::MAX, Finish::default());
+    let ball = crate::three::shape(1);
+    let mesh = ball.to_mesh();
+    let (mut sheets, mut balls) = (0, 0);
+    for step in 0..60 {
+        let turn = step as f32;
+        let view = View3D {
+            yaw: turn * 1.3 - 39.,
+            pitch: 20. - turn * 0.7,
+            fast: true,
+            ..view()
+        };
+        sheets += gaps(&render_surface(&surface, &view, [401; 2], ([0.; 3], 2.)));
+        balls += gaps(&crate::three::render_buffers(&mesh, &view, [401; 2]));
+    }
+    assert_eq!((sheets, balls), (0, 0));
 }

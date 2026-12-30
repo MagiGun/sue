@@ -1007,10 +1007,13 @@ fn framed_window(
                 let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);
                 let wa = ((pb[0] - px) * (pc[1] - py) - (pb[1] - py) * (pc[0] - px)) / area;
                 let wb = ((pc[0] - px) * (pa[1] - py) - (pc[1] - py) * (pa[0] - px)) / area;
-                let wc = 1.0 - wa - wb;
-                if wa < 0.0 || wb < 0.0 || wc < 0.0 {
+                // Exact along the edge, as in `surface`: no point falls
+                // between two triangles that meet there.
+                let edge = ((pa[0] - px) * (pb[1] - py) - (pa[1] - py) * (pb[0] - px)) / area;
+                if wa < 0.0 || wb < 0.0 || edge < 0.0 {
                     continue;
                 }
+                let wc = (1.0 - wa - wb).max(0.0);
                 // Depth interpolated as one over the distance, as perspective
                 // asks.
                 let weights = [wa / pa[2], wb / pb[2], wc / pc[2]];
@@ -1069,7 +1072,8 @@ impl ShadowMap {
         let flat = |p: [f32; 3]| [dot(p, across), dot(p, up), dot(p, toward)];
         let n = Self::SIZE as f32;
         // Each triangle on the map's grid, with the cells it may cover.
-        let flats: Vec<(usize, [[f32; 3]; 3], f32, [usize; 4])> = indices
+        type Cast = (usize, [[f32; 3]; 3], f32, [usize; 4]);
+        let flats: Vec<Cast> = indices
             .as_chunks::<3>()
             .0
             .iter()

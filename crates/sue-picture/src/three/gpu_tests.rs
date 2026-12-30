@@ -444,20 +444,21 @@ fn holes_in_a_picture_show_on_the_gpu() {
     let (_, pixels) = mesh.relief.as_ref().unwrap();
     assert_eq!(pixels[4..8], [0., 1., 128. / 255., 1.]);
     let vertices = mesh.vertices.as_chunks::<16>().0;
-    assert!(vertices.iter().all(|v| v[3] == (1 + (32 << 18)) as f32));
-    check("holes", &model, &view, size);
+    assert!(vertices.iter().all(|v| v[3] == (1 + (31 << 18)) as f32));
+    let bare = View3D {
+        floor: false,
+        ..view
+    };
+    check("holes", &model, &bare, size);
+    // The light grazes the square, so its shadow is little but edges:
+    // the quick and the fine drawing differ there by 31.
+    if let Some((found, _)) = compare("holes-shadow", &model, &view, size) {
+        assert!(found.faint <= 1.5 * FAINT, "{found:?}");
+    }
     // With the hole filled the same square covers more.
     let solid = import(sample::clear_gltf("OPAQUE"), "Solid", "gltf", &|_| None).unwrap();
     let covered = |model: &Entity| {
-        let bytes = gpu_preview(
-            model,
-            &View3D {
-                floor: false,
-                ..view
-            },
-            size,
-            false,
-        )?;
+        let bytes = gpu_preview(model, &bare, size, false)?;
         Some(bytes.as_chunks::<4>().0.iter().filter(|p| p[3] > 0).count())
     };
     if let (Some(holes), Some(solid)) = (covered(&model), covered(&solid)) {

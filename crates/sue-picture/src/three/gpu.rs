@@ -50,7 +50,12 @@ pub fn layer_mesh(
     Some(match shape_of(model, place)? {
         // One pass keeps the nearest surface of a pixel. Pieces laid down
         // in order need the software's quick drawing.
-        Shape::Surface(surface, _) if surface.finishes.iter().any(|f| f.clear == Clear::Pieces) => {
+        Shape::Surface(surface, _)
+            if surface
+                .finishes
+                .iter()
+                .any(|f| f.clear == super::Clear::Pieces) =>
+        {
             return None;
         }
         Shape::Surface(surface, frame) => of_surface(layer, &surface, &view, size, frame),
