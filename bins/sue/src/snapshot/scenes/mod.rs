@@ -10,6 +10,7 @@
 //! at rest ([`paint_at_rest`]) where a run of scenes moved them.
 
 mod canvas_feedback;
+mod conveniences;
 mod dials;
 mod fit;
 mod flight;
@@ -160,6 +161,15 @@ pub(super) fn run(tour: &mut Tour<'_>) -> Result<(), String> {
     // `SUE_SNAPSHOT_ONLY=nodes` runs the Node Compositor's scenes alone.
     if std::env::var("SUE_SNAPSHOT_ONLY").as_deref() == Ok("nodes") {
         return paint_nodes::scenes(tour);
+    }
+    // `SUE_SNAPSHOT_ONLY=conveniences` runs the small conveniences' scenes
+    // alone, on a sample canvas.
+    if std::env::var("SUE_SNAPSHOT_ONLY").as_deref() == Ok("conveniences") {
+        tour.runtime
+            .with_context(&mut tour.camera.painter, tour.camera.now, |cx| {
+                sue_paint::sample_picture(cx, 1600, 1200)
+            });
+        return conveniences::scenes(tour);
     }
     // `SUE_SNAPSHOT_ONLY=cut` runs the edit lists' scenes alone.
     if std::env::var("SUE_SNAPSHOT_ONLY").as_deref() == Ok("cut") {
