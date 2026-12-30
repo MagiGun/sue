@@ -527,23 +527,12 @@ fn look(
         size.reverse();
     }
     let size = fit(size, within);
-    // A busy computer may skip the first pictures: the earliest of three
-    // looks then.
-    let mut first: Option<(i64, (u32, u32), Vec<u8>)> = None;
-    for _ in 0..3 {
-        let mut decoder = video::VideoDecoder::open(path, Some(size), true).map_err(words)?;
-        let mut rgba = Vec::new();
-        let Some(frame) = decoder.next_frame(&mut rgba).map_err(words)? else {
-            break;
-        };
-        if first.as_ref().is_none_or(|(time, ..)| frame.time < *time) {
-            first = Some((frame.time, decoder.size(), rgba));
-        }
-        if frame.time <= 0 {
-            break;
-        }
+    let mut decoder = video::VideoDecoder::open(path, Some(size), true).map_err(words)?;
+    let mut rgba = Vec::new();
+    if decoder.next_frame(&mut rgba).map_err(words)?.is_none() {
+        return Err(tr!("the-movie-has-no-frames"));
     }
-    let (_, (width, height), rgba) = first.ok_or_else(|| tr!("the-movie-has-no-frames"))?;
+    let (width, height) = decoder.size();
     let first = RasterTile2D::from_bytes(width, height, PixelFormat::Rgba8, rgba)
         .map_err(|error| error.to_string())?;
     let rate = match found.rate {

@@ -333,7 +333,6 @@ fn ab_notice_copied_stays_off_the_docked_timeline() {
         )
         .unwrap();
     ui.driver.new_timeline();
-    ui.driver.command("window.timeline");
     ui.settle(4);
     let ruler = ui
         .driver

@@ -118,6 +118,13 @@ pub struct FrameTime {
     pub duration: i64,
 }
 
+/// The smallest side a movie must have for the card. A card's decoder has
+/// a least size of its own and does not refuse a smaller movie: an RTX
+/// 5070 gave an 80 by 40 one without its first eight pictures and the rest
+/// at the wrong times (48 rows did the same, 64 were right). The
+/// processor shows so small a picture sooner than the card starts.
+const CARD_SIDE: u32 = 144;
+
 /// A Direct3D 11 device and the manager that hands it to Media
 /// Foundation, for decoding on the graphics card.
 struct Card {
@@ -348,6 +355,10 @@ impl MediaReader {
         if options.video {
             if out.info.width == 0 {
                 return Err(MediaError::BadInput("the file has no pictures"));
+            }
+            if out.card.is_some() && out.info.width.min(out.info.height) < CARD_SIDE {
+                drop(out);
+                return Self::open(path, ReaderOptions::video(options.size, false));
             }
             out.choose_video_type()?;
         } else {
@@ -809,9 +820,9 @@ mod tests {
 
     #[test]
     fn a_movie_reads_its_facts_frames_and_sound() {
-        let path = movie("facts", 160, 96, 24, 24);
+        let path = movie("facts", 256, 144, 24, 24);
         let info = probe(&path).unwrap();
-        assert_eq!((info.width, info.height), (160, 96));
+        assert_eq!((info.width, info.height), (256, 144));
         assert_eq!(info.rate, (24, 1));
         assert_eq!(info.video_codec, "H264");
         assert_eq!(info.audio, Some((48_000, 2)));
@@ -823,14 +834,14 @@ mod tests {
         for hardware in [false, true] {
             let mut reader =
                 MediaReader::open(&path, ReaderOptions::video(None, hardware)).unwrap();
-            assert_eq!(reader.size(), (160, 96));
+            assert_eq!(reader.size(), (256, 144));
             let mut rgba = Vec::new();
             let mut count = 0;
             let mut last = -1;
             while let Some(frame) = reader.next_frame(&mut rgba).unwrap() {
                 assert!(frame.time > last);
                 last = frame.time;
-                assert_eq!(rgba.len(), 160 * 96 * 4);
+                assert_eq!(rgba.len(), 256 * 144 * 4);
                 assert_eq!(rgba[3], 255, "opaque");
                 count += 1;
             }
@@ -844,6 +855,20 @@ mod tests {
         assert!((46_000..=51_000).contains(&frames), "{frames}");
         let peak = samples.iter().fold(0.0_f32, |m, s| m.max(s.abs()));
         assert!(peak > 0.3, "{peak}");
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn a_movie_too_small_for_the_card_comes_whole() {
+        let path = movie("small", 80, 40, 12, 10);
+        let mut reader = MediaReader::open(&path, ReaderOptions::video(None, true)).unwrap();
+        assert!(!reader.hardware(), "the processor reads it");
+        let mut rgba = Vec::new();
+        let mut times = Vec::new();
+        while let Some(frame) = reader.next_frame(&mut rgba).unwrap() {
+            times.push((frame.time * 12 + 5_000_000) / 10_000_000);
+        }
+        assert_eq!(times, (0..10).collect::<Vec<i64>>());
         let _ = std::fs::remove_file(&path);
     }
 

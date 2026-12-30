@@ -527,37 +527,7 @@ struct Reader<'a> {
     /// The frame the last seek was for: the decoder reads on to it from
     /// the key frame, however far that is.
     seeked_for: Option<i64>,
-    begin: Begin,
     rgba: Vec<u8>,
-}
-
-/// Where the pictures of a movie begin. A few files start late, and then
-/// their first picture stands for the frames before it. The system's
-/// decoder may also skip the first pictures after a seek when the
-/// computer is busy, which looks the same. Only what happens every time
-/// is believed.
-#[derive(Debug, Default)]
-struct Begin {
-    known: Option<i64>,
-    tries: u8,
-}
-
-impl Begin {
-    /// `true` when the first picture after a seek to `target` came too
-    /// late to be believed yet: open the file again and look once more.
-    fn doubts(&mut self, index: i64, target: i64) -> bool {
-        if index <= target || self.known.is_some_and(|known| index <= known) {
-            self.tries = 0;
-            return false;
-        }
-        self.tries += 1;
-        if self.tries <= 2 {
-            return true;
-        }
-        self.tries = 0;
-        self.known = Some(index);
-        false
-    }
 }
 
 impl<'a> Reader<'a> {
@@ -567,7 +537,6 @@ impl<'a> Reader<'a> {
             decoder: None,
             position: None,
             seeked_for: None,
-            begin: Begin::default(),
             rgba: Vec::new(),
         }
     }
@@ -631,10 +600,6 @@ impl<'a> Reader<'a> {
             Ok(Some(frame)) => {
                 stats.decoded.fetch_add(1, Ordering::Relaxed);
                 let index = movie.index_of(frame.time);
-                if before.is_none() && self.begin.doubts(index, target) {
-                    self.close();
-                    return self.step(target, cache, stats);
-                }
                 let until = movie
                     .index_of(frame.time.saturating_add(frame.duration.max(0)))
                     .max(index + 1);
@@ -875,23 +840,6 @@ mod tests {
         assert_eq!(cache.bytes(), 32);
         cache.hold(id, full, 4, i64::MAX);
         assert!(cache.has(id, full, 90_000));
-    }
-
-    #[test]
-    fn a_late_first_picture_is_believed_when_it_comes_every_time() {
-        let mut begin = Begin::default();
-        // The key frame before the target: nothing to doubt.
-        assert!(!begin.doubts(24, 30));
-        // Skipped under load, there the second time.
-        assert!(begin.doubts(4, 0));
-        assert!(!begin.doubts(0, 0));
-        assert_eq!(begin.known, None);
-        // A movie that really starts at frame 5: asked three times, once.
-        assert!(begin.doubts(5, 0) && begin.doubts(5, 0));
-        assert!(!begin.doubts(5, 0));
-        assert!(!begin.doubts(5, 2));
-        // Later than that is doubted again.
-        assert!(begin.doubts(9, 0));
     }
 
     #[test]

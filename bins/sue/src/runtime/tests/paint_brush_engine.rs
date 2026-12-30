@@ -285,13 +285,17 @@ fn every_built_in_brush_paints_through_the_engine_and_ends_no_wider_than_its_bod
                 );
                 // A scattered brush's tips land by chance: its body need
                 // not hold its largest tip, and two tips may fall in one
-                // column. Its end may hold two tips of the brush's own size
-                // overlapping in a column (a third more than one), or a
-                // column a sixth more than the body's, never a blob.
+                // column. An end may be as thick as a tip and all it can
+                // scatter to both sides, or a sixth more than the body,
+                // never a blob.
                 // Loose bristles leave gaps by chance (each stroke has its
                 // own seed), so one column may hold a few more of them.
                 let allowed = if scattered {
-                    (body + body / 6 + 1).max((tip * 4.0 / 3.0).ceil() as usize + 1)
+                    let scatter = preset
+                        .value(sue_model::brush::param::SCATTER)
+                        .unwrap_or(0.0);
+                    let most = tip * (1.0 + 2.0 * scatter).max(4.0 / 3.0);
+                    (body + body / 6 + 1).max(most.ceil() as usize + 1)
                 } else if bristled {
                     body + body / 6 + 1
                 } else {
