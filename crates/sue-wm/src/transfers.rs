@@ -165,7 +165,12 @@ impl Transfers {
     {
         let pool = self.pool.get_or_insert_with(|| JobPool::new(2));
         let job = pool.spawn(label.to_owned(), work);
-        let mut transfer = self.make(kind, label, path);
+        self.watch(kind, path, job)
+    }
+
+    /// Lists a job that runs already, by its label, and returns its id.
+    pub fn watch(&mut self, kind: TransferKind, path: Option<PathBuf>, job: JobHandle<()>) -> u64 {
+        let mut transfer = self.make(kind, job.label(), path);
         transfer.state = TransferState::Running(0.0);
         transfer.unclaimed = true;
         transfer.job = Some(job);
@@ -186,10 +191,15 @@ impl Transfers {
         F: FnOnce(&JobContext) -> Result<(), String> + Send + 'static,
     {
         let id = self.spawn(kind, label, path, work);
+        self.notice(id);
+        id
+    }
+
+    /// Shows the running transfer `id` in a notice, with its Cancel.
+    pub fn notice(&mut self, id: u64) {
         if let Some(transfer) = self.list.iter_mut().find(|transfer| transfer.id == id) {
             transfer.noticed = true;
         }
-        id
     }
 
     /// `true`, once, when a background transfer that wrote `path` finished
