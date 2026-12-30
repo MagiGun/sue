@@ -7,7 +7,7 @@ use sue_core::file::THUMBNAIL;
 use sue_core::{ComponentData, ComponentKind};
 
 /// A runtime with a Square Post picture open in Sue Paint.
-fn with_picture(tag: &str, remembering: bool) -> (Runtime, PathBuf) {
+pub(super) fn with_picture(tag: &str, remembering: bool) -> (Runtime, PathBuf) {
     let (runtime, root) = runtime(tag);
     let mut runtime = runtime.remembering(remembering);
     runtime.request(

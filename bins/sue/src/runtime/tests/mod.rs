@@ -73,6 +73,7 @@ mod paint_review;
 mod paint_rulers;
 mod paint_saving;
 mod paint_select;
+mod paint_shared;
 mod paint_theme;
 mod paint_tools;
 mod paint_touch;
