@@ -1144,3 +1144,41 @@ fn auto_preview_imports_compiled_paper_studies_and_applies_one_undoable_copy() {
     kept.undo();
     assert_eq!(kept.layers(), layers);
 }
+
+#[test]
+fn materials_keep_the_order_picked_in_the_palettes_menu() {
+    let mut kept = Kept::new("extras-material-sorting");
+    kept.show("material");
+    let thumbs = |kept: &Kept| -> Vec<String> {
+        let mut found: Vec<&Node> = kept
+            .nodes
+            .iter()
+            .filter(|node| {
+                node.role == Role::Button
+                    && node.on.is_some()
+                    && node.rect.width() > 40.0
+                    && (node.rect.width() - node.rect.height()).abs() < 2.0
+            })
+            .collect();
+        found.sort_by_key(|node| (node.rect.top() as i32, node.rect.left() as i32));
+        found.iter().map(|node| node.name.clone()).collect()
+    };
+    let before = thumbs(&kept);
+    let used = before[5].clone();
+    // Used once, it comes first in the order of use.
+    kept.double_click(&used, Some(Role::Button));
+    assert_eq!(thumbs(&kept), before);
+    kept.driver.command("material.sort_frequency");
+    kept.settle(4);
+    let sorted = thumbs(&kept);
+    assert_eq!(sorted[0], used);
+    assert_eq!(kept.data("material_sorting.txt").trim(), "frequency");
+    kept.driver.command("material.sort_name");
+    kept.settle(4);
+    let named = thumbs(&kept);
+    let lower = |name: &String| name.to_lowercase();
+    assert!(lower(&named[0]) <= lower(&named[1]), "{named:?}");
+    kept.driver.command("material.sort_folder");
+    kept.settle(4);
+    assert_eq!(thumbs(&kept), before);
+}
