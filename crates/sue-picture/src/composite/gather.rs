@@ -1107,15 +1107,40 @@ pub(crate) fn has_clipped_layer(arena: &Arena, page: EntityId, base: EntityId) -
     )
 }
 
+/// The drawing of the review note `view` shows over `picture`. It is in no
+/// layer stack: only what paints a screen asks for it.
+pub(super) fn review_layer<'a>(
+    arena: &'a Arena,
+    picture: EntityId,
+    view: Option<&FrameView>,
+) -> Option<Layer<'a>> {
+    let sheet = arena.get_by_id(view?.review?).ok()?;
+    let size = arena.get_by_id(picture).ok().and_then(picture::size)?;
+    let style = LayerStyle::of(sheet);
+    let raster = sheet.component(ComponentKind::RasterTile2D)?.as_raster()?;
+    let source = Source::Raster {
+        raster: Cow::Borrowed(raster),
+        offset: style.offset,
+    };
+    let [across, down] = crate::review::scale_on(sheet, size);
+    Some(Layer {
+        id: Some(sheet.id()),
+        warp: ([across, down] != [1.0, 1.0]).then_some([across, 0.0, 0.0, down, 0.0, 0.0]),
+        ..Layer::new(source, style)
+    })
+}
+
 impl Compositor {
     pub(super) fn screen_layers<'a>(&mut self, arena: &'a Arena) -> Vec<Layer<'a>> {
-        self.camera_rasters.gather(
+        let mut layers = self.camera_rasters.gather(
             arena,
             self.picture,
             RenderOptions::default(),
             self.view.as_ref(),
             self.live.as_ref(),
-        )
+        );
+        layers.extend(review_layer(arena, self.picture, self.view.as_ref()));
+        layers
     }
 
     /// Gives `layers` the occupancy kept for their current pixels. With

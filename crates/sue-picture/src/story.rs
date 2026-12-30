@@ -608,10 +608,11 @@ pub fn text_blocks(text: &str) -> Vec<Vec<String>> {
     pages
 }
 
-/// The edit that takes `page` and its layers away (undo brings them back).
+/// The edit that takes `page`, its layers and its review notes away (undo
+/// brings them back).
 #[must_use]
 pub fn delete_page(arena: &Arena, page: EntityId) -> Edit {
-    let mut edit = Edit::new(tr!("delete-page"));
+    let mut edit = crate::review::with_notes_gone(arena, page, Edit::new(tr!("delete-page")));
     for info in doc::layers(arena, page) {
         if let Some(mask) = doc::mask_of(arena, info.id)
             && arena

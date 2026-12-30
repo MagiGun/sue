@@ -37,7 +37,7 @@ use sue_core::{Arena, EntityId, PixelFormat, RasterTile2D};
 use sue_model::{BlendMode, picture};
 use sue_platform::{CanvasGpu, CanvasGpuError, PAGE, Page, PageKind, Tile};
 
-use super::gather::{Correction, Layer, Source, gather_stack, prepare};
+use super::gather::{Correction, Layer, Source, gather_stack, prepare, review_layer};
 use super::rows;
 use super::{FrameView, LiveStroke, RenderOptions};
 
@@ -1413,6 +1413,7 @@ impl GpuCompositor {
         let mut layers =
             self.camera_rasters
                 .gather(arena, picture, options, view, self.live.as_ref());
+        layers.extend(review_layer(arena, picture, view));
         if let Some(live) = &self.live
             && live.projected_revision().is_none()
         {

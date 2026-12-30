@@ -9,6 +9,8 @@ use super::{
     Edit, MAX_SIDE, MEMBER, delete, folder_of, key_above, layers, mask_of, raster, size_of,
 };
 
+use crate::review::{Canvas, follow_canvas};
+
 /// RGBA8 pixels resized to `to`: averaged over each new pixel's area when
 /// smaller, bilinear when larger, premultiplied so edges stay clean.
 #[must_use]
@@ -280,7 +282,12 @@ pub fn resize_canvas(
             [1.0, 1.0],
         );
     }
-    Ok(edit)
+    Ok(follow_canvas(
+        arena,
+        picture,
+        edit,
+        Canvas::Resized { size, shift },
+    ))
 }
 
 /// `edit` followed by moving a frame's or balloon layer's shapes too.
@@ -536,7 +543,8 @@ pub fn rotate_canvas(arena: &Arena, picture: EntityId, clockwise: bool) -> Resul
             ));
         }
     }
-    Ok(edit)
+    let turned = Canvas::Turned { right: clockwise };
+    Ok(follow_canvas(arena, picture, edit, turned))
 }
 
 /// The edit that mirrors `picture` across (`flip_h`), up and down
@@ -663,7 +671,11 @@ pub fn flip_canvas(
             ));
         }
     }
-    Ok(edit)
+    let flipped = Canvas::Flipped {
+        across: flip_h,
+        down: flip_v,
+    };
+    Ok(follow_canvas(arena, picture, edit, flipped))
 }
 
 /// `edit` followed by mirroring a gradient's line or an image material's

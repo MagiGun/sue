@@ -57,6 +57,7 @@ pub mod print;
 pub mod proof;
 pub mod psd_io;
 pub mod quick;
+pub mod review;
 pub mod rulers;
 pub mod select;
 pub mod shading;
