@@ -141,6 +141,8 @@ pub(crate) const MENU: &[&str] = &[
     "anim.storyboard.add",
     "anim.storyboard.prev",
     "anim.storyboard.next",
+    "anim.storyboard.export",
+    "anim.storyboard.import",
     "anim.onion",
     "anim.onion_settings",
     "anim.light_table.previous",

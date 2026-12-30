@@ -1660,6 +1660,8 @@ pub(super) const COMMANDS: &[Command<SuePaint>] = &[
         storyboard,
     )
     .state(on_timeline),
+    c("anim.storyboard.export", "cut-export", "export", storyboard).state(on_timeline),
+    c("anim.storyboard.import", "cut-import", "import", storyboard).state(on_timeline),
     c(
         "anim.timeline.enable",
         "enable-timeline",

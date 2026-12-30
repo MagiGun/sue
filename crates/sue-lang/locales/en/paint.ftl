@@ -7234,3 +7234,100 @@ mixer-unmute = Unmute { $name }
 mixer-solo = Solo { $name }
 mixer-send = Change Where Audio Goes
 mixer-stems-direct = Only in the full mix: { $tracks }
+
+# Edit lists: the storyboard to and from an editing program.
+cut-export = Export Edit List...
+cut-import = Import Edit List...
+cut-export-title = Export Edit List
+cut-import-title = Import Edit List
+cut-format = Format
+cut-otio = OpenTimelineIO (Resolve, Premiere, Hiero)
+cut-edl = Edit decision list, EDL (Avid and others)
+cut-media = Shots
+cut-media-movies = Movies, { $format }
+cut-media-png = Pictures, PNG
+cut-media-none = No files, only the list
+cut-media-folder = The shots and the sounds go in a new folder beside the list.
+cut-media-zip = The list, the shots and the sounds go in one ZIP. Unpack it before you open the list.
+cut-media-names = The list names its shots and sounds without any files. The editor asks for them.
+cut-counts = { $shots ->
+    [one] One shot
+   *[other] { $shots } shots
+}, { $sounds ->
+    [0] no sound
+    [one] one sound
+   *[other] { $sounds } sounds
+}, { $frames } frames at { $rate } fps
+cut-held = Editing programs have no { $rate } fps. Every frame is held for { $count } frames of the list.
+cut-from-timeline = There is no storyboard yet. The timeline is sent as it is, a shot for each of its labels.
+cut-stays = Not in the list:
+cut-muted = The track “{ $name }”, which is not heard.
+cut-mixed = Levels, pans and fades. The sounds are written as they were recorded.
+cut-track = The sound “{ $name }”. An EDL has four sound tracks, and they are taken there.
+cut-edl-rate = An EDL cannot count { $rate } frames a second. Choose OpenTimelineIO.
+cut-file = Edit list
+cut-not-a-list = This is not an OpenTimelineIO file or an EDL.
+cut-damaged = This edit list is damaged.
+cut-empty = This edit list has no shots.
+cut-too-large = This edit list is too large.
+cut-bad-rate = The timecode in this EDL does not fit { $rate } fps. Export it at that rate.
+cut-review = What changes in the storyboard
+cut-review-none = Nothing changes. The storyboard is already like this list.
+cut-review-lost = What Sue cannot take over
+cut-apply = Change Storyboard
+cut-no-shots = None of the shots in this list are from this storyboard.
+cut-unknown = “{ $name }” is not from this storyboard. It is left out.
+cut-moved = “{ $name }” moves from place { $from } to { $to }.
+cut-again = “{ $name }” is used again as shot { $number }.
+cut-renamed = “{ $name }” is now called “{ $to }”.
+cut-length = “{ $name }” lasts { $to } frames instead of { $from }.
+cut-range = “{ $name }” shows frames { $first } to { $last } of its timeline.
+cut-hard = “{ $name }” starts with a cut.
+cut-dissolve = { $count ->
+    [one] “{ $name }” starts with a dissolve of one frame.
+   *[other] “{ $name }” starts with a dissolve of { $count } frames.
+}
+cut-wipe = { $count ->
+    [one] “{ $name }” starts with a wipe of one frame.
+   *[other] “{ $name }” starts with a wipe of { $count } frames.
+}
+cut-removed = “{ $name }” is taken out.
+cut-rate = The list runs at { $from } fps, the storyboard at { $to }. Lengths are rounded to whole frames.
+cut-gap-start = { $count ->
+    [one] One empty frame at the start. The shots move together.
+   *[other] { $count } empty frames at the start. The shots move together.
+}
+cut-gap = { $count ->
+    [one] One empty frame after “{ $name }”. The shots move together.
+   *[other] { $count } empty frames after “{ $name }”. The shots move together.
+}
+cut-off = “{ $name }” is switched off in the list. It is left out.
+cut-nested = “{ $name }” is an edit of its own inside the list. It is left out.
+cut-over = “{ $name }” lies over other shots. It is left out.
+cut-effect = The effect { $effect } on “{ $name }”.
+cut-fade-black = A fade to or from black.
+cut-fade-lost = The fade into “{ $name }”, which has no shot before it to fade from.
+cut-fade-short = { $count ->
+    [0] The fade into “{ $name }”. The shots are too short for it.
+    [one] The fade into “{ $name }” is shortened to one frame, so that each shot keeps a frame of its own.
+   *[other] The fade into “{ $name }” is shortened to { $count } frames, so that each shot keeps a frame of its own.
+}
+cut-kind = The transition { $kind } into “{ $name }”. It becomes a dissolve.
+cut-short = { $count ->
+    [one] “{ $name }” needs one frame more than its timeline has. It plays slower instead.
+   *[other] “{ $name }” needs { $count } frames more than its timeline has. It plays slower instead.
+}
+cut-pace = “{ $name }” shows some drawings a frame earlier or later than the list.
+cut-sounds = { $count ->
+    [one] One sound is moved, trimmed or new in the list. Sue keeps its own sounds with the shots.
+   *[other] { $count } sounds are moved, trimmed or new in the list. Sue keeps its own sounds with the shots.
+}
+cut-sound-fades = { $count ->
+    [one] A crossfade between two sounds.
+   *[other] { $count } crossfades between sounds.
+}
+cut-markers = { $count ->
+    [one] One marker.
+   *[other] { $count } markers.
+}
+cut-second = A second edit in the same file, “{ $name }”. Only the first one is read.

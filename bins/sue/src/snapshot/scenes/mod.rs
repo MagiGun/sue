@@ -33,6 +33,7 @@ mod paint_canvas_chrome;
 mod paint_color;
 mod paint_comic;
 mod paint_command_bar;
+mod paint_cut;
 mod paint_dialogs;
 mod paint_dock;
 mod paint_engine;
@@ -135,6 +136,14 @@ pub(super) fn run(tour: &mut Tour<'_>) -> Result<(), String> {
                 sue_paint::sample_picture(cx, 1600, 1200)
             });
         return paint_mixer::scenes(tour);
+    }
+    // `SUE_SNAPSHOT_ONLY=cut` runs the edit lists' scenes alone.
+    if std::env::var("SUE_SNAPSHOT_ONLY").as_deref() == Ok("cut") {
+        tour.runtime
+            .with_context(&mut tour.camera.painter, tour.camera.now, |cx| {
+                sue_paint::sample_picture(cx, 1600, 1200)
+            });
+        return paint_cut::scenes(tour);
     }
     // `SUE_SNAPSHOT_ONLY=gpu` compares the canvas composited on the
     // graphics card with the processor's, on the README's pictures.

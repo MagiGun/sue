@@ -174,6 +174,8 @@ pub(crate) const TREE: &[Entry] = &[
             Item("anim.storyboard.add"),
             Item("anim.storyboard.prev"),
             Item("anim.storyboard.next"),
+            Item("anim.storyboard.export"),
+            Item("anim.storyboard.import"),
         ],
     ),
     Sub(
@@ -351,6 +353,8 @@ mod tests {
                 "anim.storyboard.add",
                 "anim.storyboard.prev",
                 "anim.storyboard.next",
+                "anim.storyboard.export",
+                "anim.storyboard.import",
             ]
         );
     }

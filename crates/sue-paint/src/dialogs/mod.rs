@@ -609,8 +609,17 @@ impl Dialog {
             Dialog::Anim(dialog) => Look::new(
                 dialog.title(),
                 Width::Points(dialog.size().x),
-                match **dialog {
+                match &**dialog {
                     AnimDialog::StopTimelapse(..) => Footer::none(),
+                    AnimDialog::CutExport(_) => Footer {
+                        accept: Some(tr!("export")),
+                        ..Footer::ok_cancel()
+                    },
+                    AnimDialog::CutReview(review) if review.changes() => Footer {
+                        accept: Some(tr!("cut-apply")),
+                        ..Footer::ok_cancel()
+                    },
+                    AnimDialog::CutReview(_) => Footer::close(),
                     AnimDialog::GoToFrame(_) => Footer {
                         accept: Some(tr!("go-to-frame-go")),
                         ..Footer::ok_cancel()

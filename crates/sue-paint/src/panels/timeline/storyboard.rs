@@ -1,6 +1,7 @@
 //! Storyboard drafts are private to the dialog. Opening one, playing it
 //! or cancelling it never tags a timeline or writes a history step.
 
+pub(crate) mod cut;
 mod export;
 mod sound;
 #[cfg(test)]
@@ -19,6 +20,7 @@ use sue_wm::AppletContext;
 pub(crate) struct State {
     visited: Option<(EntityId, usize)>,
     pending: Option<export::Pending>,
+    lists: cut::Lists,
     silent: bool,
 }
 
@@ -30,6 +32,8 @@ enum Finish {
     Sheet,
     Movie,
     FullMovie,
+    ExportList,
+    ImportList,
 }
 
 #[derive(Clone, Debug)]
@@ -69,7 +73,12 @@ impl Form {
             self.error = Some(tr!("board-full"));
             return;
         }
-        let Some(mut panel) = self.board.panels.get(self.selected).cloned() else {
+        let Some(mut panel) = self
+            .board
+            .panels
+            .get(self.selected)
+            .map(anim::storyboard::Panel::copied)
+        else {
             return;
         };
         // Duplicate the shot without duplicating the preceding edit.
@@ -228,6 +237,8 @@ impl SuePaint {
                 }
                 self.jump_to_panel(&cx.world.arena, &board, next);
             }
+            "anim.storyboard.export" => return self.ask_cut_export(cx),
+            "anim.storyboard.import" => self.ask_cut_import(cx),
             _ => {
                 if let Some(doc) = self.doc_mut() {
                     doc.playing = None
@@ -299,6 +310,12 @@ impl SuePaint {
                 form.finish != Finish::Sheet,
                 form.finish == Finish::FullMovie,
             ),
+            Finish::ExportList => {
+                if let Err(error) = self.ask_cut_export(cx) {
+                    cx.fail(error);
+                }
+            }
+            Finish::ImportList => self.ask_cut_import(cx),
         }
     }
 }

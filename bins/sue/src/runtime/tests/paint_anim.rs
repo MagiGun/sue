@@ -2,6 +2,7 @@
 
 use super::*;
 
+mod cut;
 mod graph;
 mod mixer;
 mod motion_presets;
