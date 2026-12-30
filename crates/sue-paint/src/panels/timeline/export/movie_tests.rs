@@ -680,10 +680,7 @@ fn a_cropped_or_scaled_sequence_keeps_16_bits() {
         let (x, y) = (picture.width() / 2, picture.height() / 2);
         let found = samples[((y * picture.width() + x) * 4) as usize];
         let wanted = slope(4 + x * step, 3 + y * step) + if step == 2 { 50 } else { 0 };
-        assert!(
-            found.abs_diff(wanted) <= step as u16 - 1,
-            "{found} {wanted}"
-        );
+        assert!(found.abs_diff(wanted) < step as u16, "{found} {wanted}");
     }
 }
 

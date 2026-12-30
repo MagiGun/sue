@@ -205,9 +205,7 @@ impl ProofCache {
     pub(crate) fn display(
         &mut self,
         picture: EntityId,
-        size: [u32; 2],
-        version: u64,
-        pixels: &[u8],
+        (pixels, size, version): (&[u8], [u32; 2], u64),
         settings: &ProofSettings,
         press: Option<(&Separation, Plate)>,
         changed_since: impl FnOnce(u64) -> Option<Vec<[u32; 4]>>,
@@ -278,17 +276,17 @@ mod tests {
         let unexpected =
             |_: u64| -> Option<Vec<[u32; 4]>> { panic!("there is no previous version to compare") };
         let (bytes, key) = cache
-            .display(first, [2, 2], 2, &red, &settings, None, unexpected)
+            .display(first, (&red, [2, 2], 2), &settings, None, unexpected)
             .unwrap();
         assert_eq!(bytes, crate::proof::proof(&red, 0));
         let (bytes, _) = cache
-            .display(second, [2, 2], 2, &blue, &settings, None, unexpected)
+            .display(second, (&blue, [2, 2], 2), &settings, None, unexpected)
             .unwrap();
         assert_eq!(bytes, crate::proof::proof(&blue, 0));
         let buffer = bytes.as_ptr();
         blue[12..].copy_from_slice(&red[12..]);
         let (bytes, _) = cache
-            .display(second, [2, 2], 3, &blue, &settings, None, |seen| {
+            .display(second, (&blue, [2, 2], 3), &settings, None, |seen| {
                 assert_eq!(seen, 2);
                 Some(vec![[1, 1, 2, 2]])
             })
@@ -296,12 +294,12 @@ mod tests {
         assert_eq!(bytes.as_ptr(), buffer);
         assert_eq!(bytes, crate::proof::proof(&blue, 0));
         let (again, _) = cache
-            .display(second, [2, 2], 3, &blue, &settings, None, unexpected)
+            .display(second, (&blue, [2, 2], 3), &settings, None, unexpected)
             .unwrap();
         assert_eq!(again.as_ptr(), buffer);
         cache.invalidate();
         let (_, new_key) = cache
-            .display(second, [2, 2], 3, &blue, &settings, None, unexpected)
+            .display(second, (&blue, [2, 2], 3), &settings, None, unexpected)
             .unwrap();
         assert_ne!(key, new_key);
     }
