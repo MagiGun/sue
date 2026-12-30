@@ -499,3 +499,24 @@ fn file_names_are_safe_on_every_system() {
     assert_eq!(in_order(&[2, 1, 0]), [1]);
     assert_eq!(in_order(&[]), Vec::<usize>::new());
 }
+
+#[test]
+fn a_list_says_that_it_leaves_the_effects_of_the_mixer_out() {
+    use crate::anim::audio::effects::{REVERB, SIZE};
+    let (mut arena, picture) = sounding();
+    let board = board(&arena, picture);
+    let mut set = |strip: Strip, name, value| {
+        let mut sequence = timeline(&arena, picture).unwrap().clone();
+        strip.set_effect(&mut sequence, name, value);
+        crate::anim::set(picture, sequence, "Effects")
+            .apply(&mut arena)
+            .unwrap();
+        board.to_cut(&arena, "Crossing").unwrap()
+    };
+    // A size without any reverb is not heard.
+    let plain = set(Strip::Master, SIZE, 80.0);
+    assert!(plain.lost.is_empty());
+    let sent = set(Strip::Master, REVERB, 20.0);
+    assert_eq!(sent.lost, [tr!("cut-mixed-effects")]);
+    assert_eq!(sent.cut, plain.cut, "the sounds stay as they were recorded");
+}

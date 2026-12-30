@@ -252,7 +252,7 @@ impl Board {
     /// What an edit list has no words for: mutes and the mixer.
     fn unsaid(&self, arena: &Arena) -> Vec<String> {
         let mut lost = Vec::new();
-        let mut mixed = false;
+        let (mut mixed, mut effects) = (false, false);
         for source in self.shown() {
             let Some(sequence) = timeline(arena, self.sources[source].holder) else {
                 continue;
@@ -267,6 +267,7 @@ impl Board {
                 }
                 mixed |= strip.keyed(arena, sequence) != [false; 2]
                     || strip.values(arena, sequence, Time::ZERO) != [0.0; 2];
+                effects |= strip.effects(sequence).on();
                 if let Strip::Track(track) = strip {
                     mixed |= sequence.tracks[track].clips().iter().any(|clip| {
                         crate::anim::volume_of(clip) != 1.0 || audio::fades(clip) != [0.0; 2]
@@ -274,7 +275,9 @@ impl Board {
                 }
             }
         }
-        if mixed {
+        if effects {
+            lost.push(tr!("cut-mixed-effects"));
+        } else if mixed {
             lost.push(tr!("cut-mixed"));
         }
         lost
