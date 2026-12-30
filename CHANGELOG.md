@@ -47,6 +47,12 @@ Writer and Sue VE are gone. Sue is now free software under the AGPL.
   as their maker meant them, instead of solid cards: holes in a picture
   are holes, outlines and shadows follow them, and what is half clear
   shows what is behind it. Read from glTF, GLB, VRM and OBJ files.
+- FBX characters with a skeleton open as figures you can pose, and
+  their blend shapes are sliders. This is how Maya, Blender and Mixamo
+  hand characters on.
+- File > Import > Pose from Motion File reads FBX motions, such as
+  Mixamo's, beside BVH ones, and Put on Timeline moves the figure with
+  the whole motion, one key a frame, behind your drawings.
 
 - Node Compositor (Animation > Node Compositor): join your layers with
   blur, glow, color, masks and World passes, and every export and movie
@@ -544,7 +550,7 @@ Writer and Sue VE are gone. Sue is now free software under the AGPL.
   a selection to mask the pattern and keep adjusting the tile.
 - View history splits and recent branch previews. Check the renderer,
   canvas update time, tile cache and pixel memory under Information.
-- Import static FBX 7.x models with diffuse colors and embedded pictures.
+- Import FBX 7.x models with diffuse colors and embedded pictures.
 
 - Pose a drawing figure with direct wrist and ankle grips, elbow and
   knee swivel, joint pins and a separate camera mode. The Pose library
@@ -906,6 +912,9 @@ Writer and Sue VE are gone. Sue is now free software under the AGPL.
 
 - Undo in a new or opened canvas stops where it started. One step too
   many used to close it.
+
+- 3D models no longer show single light pixels where two of their faces
+  meet.
 
 - Revert works on a picture that was opened beside another canvas.
 

@@ -1,13 +1,15 @@
-//! Pose library, partial application, mirroring and BVH motion sampling.
+//! Pose library, partial application, mirroring and motion files.
 //! Every preview is evaluated from the original pose. No temporary
 //! writes to the figure, camera, art or undo history.
 
 use super::{Dialog, Footer};
+use crate::anim::{self, motion::figure as actor};
+use crate::figure::bvh::Sequence;
 use crate::figure::{self, Body, Kind, MirrorParts, Pose, PosePart, Side};
 use crate::scan::Target;
 use crate::studio::SuePaint;
 use std::path::{Path, PathBuf};
-use sue_core::Arena;
+use sue_core::{Arena, Rate, Time};
 use sue_wm::{AppletContext, FilePick, ShellRequest};
 
 mod gallery;
@@ -88,7 +90,7 @@ impl Library {
         paint: &SuePaint,
         arena: &Arena,
         folder: Option<PathBuf>,
-        motion: Option<Motion>,
+        mut motion: Option<Motion>,
     ) -> Option<Self> {
         let target = Target::current(paint, arena)?;
         let sample = paint.figure_now(arena, target.layer)?;
@@ -99,6 +101,10 @@ impl Library {
         };
         if motion.is_some() && !accepts_motion(&body) {
             return None;
+        }
+        if let Some(motion) = &mut motion {
+            motion.timed =
+                paint.timeline_time_3d(arena).is_some() && actor::editable(arena, target.layer);
         }
         let source = if body.kind == Kind::Imported {
             use crate::three::paint::RenderSource;
@@ -197,24 +203,76 @@ impl Library {
         };
     }
 
+    /// The figure as `clip` has it at `frame`, in the chosen part and
+    /// strength.
+    fn moved(&self, clip: &Sequence, frame: usize) -> Option<Pose> {
+        let pose = if self.body.kind == Kind::Imported {
+            let source = Body::default();
+            clip.sample(frame, &source.standing(), &source, false)?
+        } else {
+            clip.sample(frame, &self.base, &self.body, false)?
+        };
+        let raw = figure::applied_part(
+            &self.base,
+            &self.body,
+            &pose,
+            Kind::Body,
+            self.part,
+            &[],
+            false,
+        )?;
+        Some(self.mixed(&raw))
+    }
+
+    fn mixed(&self, raw: &Pose) -> Pose {
+        figure::blended_pose(
+            &self.base,
+            &self.body,
+            raw,
+            self.amount as f32 / 100.,
+            &self.pins,
+            self.keep,
+        )
+    }
+
+    /// The whole motion from `start` on, a pose for each frame of the
+    /// timeline until either ends.
+    fn along(&self, start: u32, length: u32, rate: Rate) -> Option<Vec<(Time, actor::Sample)>> {
+        let motion = self.motion.as_ref()?;
+        let clip = motion.clip.as_ref()?;
+        // Another rig walks as far as a drawing figure of its size.
+        let walker = Body {
+            place: self.body.place,
+            ..if self.body.kind == Kind::Imported {
+                Body::default()
+            } else {
+                self.body
+            }
+        };
+        let time = |frame: u32| Time::from_frames(i64::from(frame), rate);
+        let last = clip.duration() - clip.frame_time() / 2.;
+        (0..length.saturating_sub(start))
+            .map(|frame| (time(start + frame), time(frame).seconds()))
+            .take_while(|(_, second)| *second < last)
+            .map(|(time, second)| {
+                let frame = clip.frame_at(second);
+                let mut place = self.body.place;
+                if motion.travel
+                    && let Some(by) = clip.root_delta(frame, &walker)
+                {
+                    for (to, by) in place.position.iter_mut().zip(by) {
+                        *to += by;
+                    }
+                }
+                let pose = self.moved(clip, frame)?;
+                Some((time, actor::Sample { pose, place }))
+            })
+            .collect()
+    }
+
     fn target(&self) -> Option<Pose> {
         let raw = if let Some(motion) = &self.motion {
-            let clip = motion.clip.as_ref()?;
-            let pose = if self.body.kind == Kind::Imported {
-                let source = Body::default();
-                clip.sample(motion.frame, &source.standing(), &source, false)?
-            } else {
-                clip.sample(motion.frame, &self.base, &self.body, false)?
-            };
-            figure::applied_part(
-                &self.base,
-                &self.body,
-                &pose,
-                Kind::Body,
-                self.part,
-                &[],
-                false,
-            )?
+            return self.moved(motion.clip.as_ref()?, motion.frame);
         } else if self.group == Group::Mirror {
             figure::mirrored_parts(&self.base, &self.body, self.from, self.mirror, &[], false)?
         } else {
@@ -229,14 +287,7 @@ impl Library {
                 false,
             )?
         };
-        Some(figure::blended_pose(
-            &self.base,
-            &self.body,
-            &raw,
-            self.amount as f32 / 100.,
-            &self.pins,
-            self.keep,
-        ))
+        Some(self.mixed(&raw))
     }
 
     fn changed(&self) -> bool {
@@ -303,7 +354,7 @@ impl SuePaint {
                 "figure-bvh",
                 &tr!("pose-lib-motion"),
             )
-            .extensions(&["bvh"])
+            .extensions(&["bvh", "fbx"])
             .starting_in(start),
         ));
     }
@@ -328,6 +379,9 @@ impl SuePaint {
             cx.notify(tr!("pose-lib-changed"));
             return;
         }
+        if library.motion.as_ref().is_some_and(|motion| motion.put) {
+            return self.put_motion(cx, &library);
+        }
         if !library.changed() {
             return;
         }
@@ -342,5 +396,31 @@ impl SuePaint {
             return;
         };
         Self::apply(cx, edit);
+    }
+
+    /// Keys the figure frame by frame from the shown one on.
+    fn put_motion(&mut self, cx: &mut AppletContext<'_>, library: &Library) {
+        let arena = &cx.world.arena;
+        let layer = library.binding.layer;
+        let edit = self.doc().and_then(|doc| {
+            let rate = anim::timeline(arena, doc.picture)?.rate;
+            let samples = library.along(doc.frame, anim::length(arena, doc.picture), rate)?;
+            let edit = actor::key_all(arena, layer, &samples)?;
+            Some(anim::setup::with_layer_track(
+                arena,
+                doc.picture,
+                layer,
+                edit,
+            ))
+        });
+        let Some(edit) = edit else {
+            return cx.fail(tr!("figure-key-protected"));
+        };
+        if let Some(doc) = self.doc_mut() {
+            doc.playing = None;
+        }
+        if Self::apply(cx, edit) {
+            self.panels.timeline = true;
+        }
     }
 }

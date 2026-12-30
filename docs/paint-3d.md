@@ -30,7 +30,8 @@ current Sue tools and their limits, see the 3D instructions in
   simulate cloth, cast shadows onto other objects or key individual bones.
   Outside World Space use matched cameras or a depth snapshot.
 - Transfer all or part of a pose from the library, mirror body regions
-  and sample a BVH frame. VRM humanoid support maps recognized body
+  and take a frame of a BVH or FBX motion, or key the whole motion on
+  the timeline. VRM humanoid support maps recognized body
   bones, without cloth simulation, toon shaders or expression clips.
 - Paint and erase on visible, mapped surfaces. Per-material RGBA overlays
   are independent of original color maps. Batch Export Textures writes

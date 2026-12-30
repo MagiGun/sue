@@ -1,5 +1,6 @@
-//! Preview a local BVH sequence. Playback never touches the artwork or
-//! moves a model across the page. Only Apply writes the chosen gesture.
+//! Preview a local BVH or FBX motion. Playback never touches the artwork
+//! or moves a model across the page. Only Apply writes the chosen
+//! gesture, and Put on Timeline the whole motion.
 use super::preview::{Ticket, pool};
 use crate::figure::bvh::{self, Sequence};
 use egui::Ui;
@@ -15,6 +16,12 @@ pub(super) struct Motion {
     pub error: Option<String>,
     pub frame: usize,
     playing: Option<f64>,
+    /// The layer can be keyed on a timeline.
+    pub timed: bool,
+    /// Walk the figure along with the motion, too.
+    pub travel: bool,
+    /// Put on Timeline was pressed.
+    pub put: bool,
 }
 
 impl Motion {
@@ -31,14 +38,13 @@ impl Motion {
                 let file = sue_platform::fs::open(path)
                     .map_err(|err| tr!("pose-lib-cannot-read", reason = err.to_string()))?;
                 let mut bytes = Vec::new();
-                file.take(bvh::MAX_BYTES as u64 + 1)
+                file.take(bvh::MAX_FILE as u64 + 1)
                     .read_to_end(&mut bytes)
                     .map_err(|err| tr!("pose-lib-cannot-read", reason = err.to_string()))?;
                 if job.is_cancelled() {
                     return Err(tr!("pose-lib-stopped"));
                 }
-                bvh::parse(&bytes)
-                    .map_err(|err| tr!("pose-lib-cannot-read", reason = err.to_string()))
+                bvh::open(&bytes).map_err(|reason| tr!("pose-lib-cannot-read", reason = reason))
             }))
         });
         Self {
@@ -48,6 +54,9 @@ impl Motion {
             error: (!ready).then(|| tr!("pose-lib-stopped")),
             frame: 0,
             playing: None,
+            timed: false,
+            travel: true,
+            put: false,
         }
     }
 
@@ -166,6 +175,27 @@ impl Motion {
             changed = true;
         }
         ui.weak(tr!("pose-lib-motion-note"));
+        ui.horizontal_wrapped(|ui| {
+            let label = tr!("pose-lib-put");
+            let tip = if self.timed {
+                tr!("pose-lib-put-tip")
+            } else {
+                tr!("pose-lib-put-off")
+            };
+            let response = ui::button("pose-motion-put", &label)
+                .enabled(self.timed && count > 1)
+                .show(ui, theme);
+            crate::launchers::note_palette_mark(ui.ctx(), "poses.put", response.rect.center());
+            self.put |= response.clicked();
+            let _ = ui::tooltip(response, &ui::Tip::new(&tip), theme);
+            if ui::checkbox("pose-motion-travel", &tr!("pose-lib-travel"), self.travel)
+                .enabled(self.timed)
+                .show(ui, theme)
+                .clicked()
+            {
+                self.travel = !self.travel;
+            }
+        });
         changed
     }
 }

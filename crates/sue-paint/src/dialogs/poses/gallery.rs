@@ -48,6 +48,9 @@ impl Library {
         if self.cache.idle() && self.cache.shows(self.revision) {
             note_palette_mark(ui.ctx(), "poses.ready", ui.min_rect().center());
         }
+        if self.motion.as_ref().is_some_and(|motion| motion.put) {
+            return Outcome::Ok;
+        }
         Outcome::Open
     }
 
