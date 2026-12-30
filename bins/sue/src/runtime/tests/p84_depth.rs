@@ -258,3 +258,78 @@ fn p84_each_tool_writes_16_bits_and_undoes_exactly() {
         assert!(arena_bytes(&paint) == after, "{what} is done again");
     }
 }
+
+/// Inside a selection, on a mask and as lines: strokes that take another
+/// way into their pixels than a plain one.
+#[test]
+fn p84_selections_masks_and_lines_keep_16_bits() {
+    let mut paint = PaintDriver::new("p84-depth-ways");
+    paint.command("edit.canvas_properties");
+    paint.settle(6);
+    paint.click_text("16 bit");
+    paint.click_text("OK");
+    paint.settle(6);
+    paint.command("select.all");
+    paint.settle(4);
+    let before = raster(&paint);
+    airbrush(&mut paint);
+    let inside = raster(&paint);
+    assert!(between(&inside) > 1000, "in a selection");
+    paint.command("edit.undo");
+    paint.settle(3);
+    assert!(raster(&paint) == before);
+    paint.command("edit.redo");
+    paint.settle(3);
+    assert!(raster(&paint) == inside);
+    // On its mask.
+    let below = layer(&paint);
+    paint.command("layer.mask.outside");
+    paint.settle(4);
+    paint.command("select.none");
+    paint.settle(2);
+    // All of it shows, so only an eraser changes it.
+    paint.command("tool.eraser");
+    paint.settle(4);
+    let middle = paint_middle(&paint.runtime);
+    paint.drag(
+        middle - vec2(90.0, 40.0),
+        middle + vec2(90.0, 40.0),
+        egui::PointerButton::Primary,
+    );
+    paint.settle(20);
+    let arena = &paint.runtime.engine.world.arena;
+    let mask = sue_paint::doc::mask_of(arena, below).expect("a mask");
+    let mask = sue_paint::doc::raster(arena, mask).expect("its pixels");
+    println!("{} samples between in the mask", between(mask));
+    assert!(between(mask) > 1000, "{}", between(mask));
+    // As lines of a vector layer, moved after that.
+    paint.command("layer.new.vector");
+    paint.settle(4);
+    let lines = layer_on_top(&paint);
+    assert_ne!(lines, below);
+    airbrush(&mut paint);
+    let arena = &paint.runtime.engine.world.arena;
+    let drawn = sue_paint::doc::raster(arena, lines).unwrap().clone();
+    assert!(between(&drawn) > 1000, "lines: {}", between(&drawn));
+    paint.command("edit.transform.scale");
+    // Beside the middle, where the pivot sits.
+    let inside = middle + vec2(40.0, 10.0);
+    drag_and_enter(&mut paint, inside, inside + vec2(20.0, 50.0));
+    let arena = &paint.runtime.engine.world.arena;
+    let moved = sue_paint::doc::raster(arena, lines).unwrap().clone();
+    assert_ne!(moved.bytes(), drawn.bytes(), "the lines moved");
+    assert!(between(&moved) > 1000, "moved lines: {}", between(&moved));
+    paint.command("edit.undo");
+    paint.settle(3);
+    let arena = &paint.runtime.engine.world.arena;
+    assert!(sue_paint::doc::raster(arena, lines).unwrap() == &drawn);
+}
+
+/// The layer on top, of any kind.
+fn layer_on_top(paint: &PaintDriver) -> EntityId {
+    let arena = &paint.runtime.engine.world.arena;
+    sue_paint::doc::layers(arena, picture(paint))
+        .last()
+        .expect("a layer")
+        .id
+}
