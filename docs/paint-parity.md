@@ -122,7 +122,7 @@ The order of work is the plan at the end.
 | Save Duplicate: BMP, JPEG, PNG, TIFF, Targa, WebP, PSB, PSD | File > Save Duplicate | done | JPEG XL, GIF, QOI, ICO and PPM too; a flat picture goes through the export settings first |
 | Show in folder | none (Sue's own) | done | File > Show in Folder shows the file the canvas was opened from or last written to; grayed while it has none |
 | Revert | File > Revert | done | Reloads the last saved file, and says so when nothing was saved yet |
-| Manage fonts | File > Manage fonts | partial | File > Manage Fonts lists the fonts every font menu of Sue offers (`sue_wm::fonts`), with a search, each family's faces and a sample line; fonts are not added or removed there |
+| Manage fonts | File > Manage fonts | done | File > Manage Fonts lists the fonts every font menu of Sue offers (`sue_wm::fonts`), with a search, each family's faces and a sample line. Add Font keeps a TTF or OTF file in Sue, also on a tablet and in the browser; Remove takes it out |
 | Connect to smartphone | File > Connect to smartphone | done | Window > Companion pairs a phone on the same network by a code; the phone runs the tools, undo, brush size and colors |
 | Quit | File > Quit | done | Back to the Hub first |
 

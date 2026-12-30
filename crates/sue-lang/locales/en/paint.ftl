@@ -2713,6 +2713,9 @@ keys-group-colors = Colors
 keys-group-other = Other Commands
 ## File menu commands added in 0.0.8 (P3-1, file)
 manage-fonts-ellipsis = Manage Fonts...
+add-font-title = Add Font
+font-files = Fonts
+cannot-add-font = Cannot add { $file }: { $error }
 manage-fonts = Manage Fonts
 pose-scanner-from-image-ellipsis = Pose Scanner (Scan Pose from Image)...
 copy-vectors-as-svg = Copy Vectors as SVG

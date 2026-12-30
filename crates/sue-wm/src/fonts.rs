@@ -17,17 +17,19 @@
 //! loading only the faces of the rows on screen and keeping a few dozen.
 
 use std::collections::{HashMap, VecDeque};
-use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, channel};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
 use egui::{FontData, FontDefinitions, FontFamily};
+use sue_platform::fs::FileReader;
 
 mod manage;
+mod own;
 
-pub use manage::{FontManager, MANAGE_SIZE, manage_ui};
+pub use manage::{FontManager, MANAGE_SIZE, Manage, manage_ui};
+pub use own::{AddError, add, is_added, remove, set_folder};
 
 /// The bundled proportional family, the interface font.
 pub const SANS: &str = "Inter";
@@ -232,8 +234,9 @@ struct Library {
     previews: VecDeque<(String, Arc<Vec<u8>>, u32)>,
     /// File contents read so far.
     files: HashMap<PathBuf, Arc<Vec<u8>>>,
-    /// Extra folders to scan (Sue's own fonts).
-    extra_dirs: Vec<PathBuf>,
+    /// Where the fonts added to Sue are kept, and their faces.
+    own_dir: Option<PathBuf>,
+    own: Vec<FontFace>,
     /// Faces that draw the scripts the bundled fonts lack (Japanese,
     /// Chinese, Korean): name, file bytes, face index.
     scripts: Vec<(String, Arc<Vec<u8>>, u32)>,
@@ -256,8 +259,10 @@ impl Library {
         match &self.scan {
             Scan::Idle => {
                 let (send, receive) = channel();
-                let mut dirs = sue_platform::system_font_dirs();
-                dirs.extend(self.extra_dirs.iter().cloned());
+                // The few added ones at once: a browser has no others.
+                self.own = self.own_dir.as_deref().map(own::kept).unwrap_or_default();
+                self.join();
+                let dirs = sue_platform::system_font_dirs();
                 let spawned = std::thread::Builder::new()
                     .name("sue-fonts".to_owned())
                     .spawn(move || {
@@ -271,6 +276,7 @@ impl Library {
             Scan::Running(receive) => {
                 if let Ok(families) = receive.try_recv() {
                     self.families = Arc::new(families);
+                    self.join();
                     self.scan = Scan::Done;
                 }
             }
@@ -285,15 +291,6 @@ impl Library {
         let bytes = Arc::new(sue_platform::fs::read(path).ok()?);
         self.files.insert(path.to_path_buf(), bytes.clone());
         Some(bytes)
-    }
-}
-
-/// Adds a folder of Sue's own fonts to the scan (call before the first
-/// look at the library).
-pub fn add_font_dir(dir: PathBuf) {
-    let mut library = library();
-    if !library.extra_dirs.contains(&dir) {
-        library.extra_dirs.push(dir);
     }
 }
 
@@ -879,22 +876,25 @@ pub fn scan_dirs(dirs: &[PathBuf]) -> Vec<FontFamilyInfo> {
             }
         }
     }
+    gather(files.iter().flat_map(|path| read_faces(path)))
+}
+
+/// `faces` by family, sorted by name.
+fn gather(faces: impl Iterator<Item = FontFace>) -> Vec<FontFamilyInfo> {
     let mut by_name: HashMap<String, FontFamilyInfo> = HashMap::new();
-    for path in files {
-        for face in read_faces(&path) {
-            let key = face.family.to_lowercase();
-            let family = by_name.entry(key).or_insert_with(|| FontFamilyInfo {
-                name: face.family.clone(),
-                faces: Vec::new(),
-            });
-            // The same face twice (system and user folders): keep the first.
-            if !family
-                .faces
-                .iter()
-                .any(|known| known.weight == face.weight && known.italic == face.italic)
-            {
-                family.faces.push(face);
-            }
+    for face in faces {
+        let key = face.family.to_lowercase();
+        let family = by_name.entry(key).or_insert_with(|| FontFamilyInfo {
+            name: face.family.clone(),
+            faces: Vec::new(),
+        });
+        // The same face twice (system and user folders): keep the first.
+        if !family
+            .faces
+            .iter()
+            .any(|known| known.weight == face.weight && known.italic == face.italic)
+        {
+            family.faces.push(face);
         }
     }
     let mut families: Vec<FontFamilyInfo> = by_name
@@ -922,7 +922,7 @@ fn be_u32(bytes: &[u8], at: usize) -> Option<u32> {
     Some(u32::from_be_bytes(bytes.get(at..at + 4)?.try_into().ok()?))
 }
 
-fn read_at(file: &mut File, offset: u64, len: usize) -> Option<Vec<u8>> {
+fn read_at(file: &mut FileReader, offset: u64, len: usize) -> Option<Vec<u8>> {
     // No font table we read is this large; a bigger one is a broken file.
     if len > 16 << 20 {
         return None;
@@ -937,7 +937,7 @@ fn read_at(file: &mut File, offset: u64, len: usize) -> Option<Vec<u8>> {
 /// only (never the whole file).
 #[must_use]
 pub fn read_faces(path: &Path) -> Vec<FontFace> {
-    let Ok(mut file) = File::open(path) else {
+    let Ok(mut file) = sue_platform::fs::open(path) else {
         return Vec::new();
     };
     let Some(head) = read_at(&mut file, 0, 12) else {
@@ -959,7 +959,7 @@ pub fn read_faces(path: &Path) -> Vec<FontFace> {
         .collect()
 }
 
-fn read_face(file: &mut File, path: &Path, index: u32, offset: u64) -> Option<FontFace> {
+fn read_face(file: &mut FileReader, path: &Path, index: u32, offset: u64) -> Option<FontFace> {
     let header = read_at(file, offset, 12)?;
     let tables = usize::from(be_u16(&header, 4)?).min(128);
     let directory = read_at(file, offset + 12, tables * 16)?;

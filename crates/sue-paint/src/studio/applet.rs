@@ -14,7 +14,7 @@ use sue_wm::{
 };
 
 use super::{
-    BRUSHES, ID, KEYS_SECTION, SuePaint, canvas_import, has_extension, me_id, opens,
+    BRUSHES, FONTS, ID, KEYS_SECTION, SuePaint, canvas_import, has_extension, me_id, opens,
     shortcut_table, to_rgba,
 };
 use crate::dialogs::{Dialog, NewDialog, PressureDialog};
@@ -474,6 +474,7 @@ impl SueApplet for SuePaint {
         opens(path)
             || has_extension(path, &["cmc"])
             || has_extension(path, BRUSHES)
+            || has_extension(path, FONTS)
             || has_extension(path, &[crate::materials::pack::EXTENSION])
             || (self.present && self.picture().is_some() && canvas_import(path).is_some())
             || self.is_our_review(path)
@@ -1258,6 +1259,7 @@ impl SuePaint {
                 self.story_script_picked(cx, &pick.purpose, path)
             }
             "brush-import" => self.import_brushes(cx, path),
+            "add-font" => self.add_fonts(cx, &pick.chosen(path)),
             "material-import" => self.review_material_pack(cx, path),
             "material-export" => self.write_material_pack(cx, path),
             "brush-export" => self.write_brush_set(cx, path),

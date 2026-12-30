@@ -83,6 +83,9 @@ const OPENS: &[&str] = &[
 /// picture; the Tool Group palette imports it as a brush.
 const BRUSHES: &[&str] = &["suebrush", "sut", "abr", "gbr", "gih"];
 
+/// The font files Sue adds to its own.
+pub(crate) const FONTS: &[&str] = &["ttf", "otf", "ttc", "otc"];
+
 /// The sound files that go on the timeline.
 const SOUNDS: &[&str] = &["wav", "flac", "mp3", "ogg", "aif", "aiff", "m4a"];
 

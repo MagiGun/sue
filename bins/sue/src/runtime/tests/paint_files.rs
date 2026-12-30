@@ -630,3 +630,54 @@ fn local_cold_project_reopen() {
         assert_eq!(std::fs::read(&copy).unwrap(), original);
     }
 }
+
+/// A tablet's system takes no fonts, so Sue keeps those it is given: one
+/// dropped on it is in the font menus, and Remove takes it out again.
+#[test]
+fn a_dropped_font_joins_the_font_menus_until_it_is_removed() {
+    let mut driver = PaintDriver::new("paint-add-font");
+    let from = driver.root.join("Comic Page.ttf");
+    let font: &[u8] =
+        include_bytes!("../../../../../crates/sue-wm/assets/fonts/MPLUS1p-Regular.ttf");
+    std::fs::write(&from, font).unwrap();
+    let kept = driver.runtime.engine.paths.data_dir.join("fonts");
+    let picture = driver.runtime.applets.get(&paint()).unwrap().focus();
+    // A file that only says it is a font changes nothing.
+    let bad = driver.root.join("Broken.otf");
+    std::fs::write(&bad, b"no font").unwrap();
+    let now = driver.now;
+    driver
+        .runtime
+        .request(ShellRequest::OpenFile(bad), &mut NoTextures, now);
+    driver.settle(3);
+    let (message, error) = driver.runtime.shell.message().unwrap();
+    assert!(error && message.contains("Broken.otf"), "{message}");
+    assert!(!kept.exists());
+    driver
+        .runtime
+        .request(ShellRequest::OpenFile(from), &mut NoTextures, now);
+    driver.settle(6);
+    // Manage Fonts shows it, picked, and the copy is Sue's own.
+    assert!(
+        driver.rect_of("Manage Fonts").is_some(),
+        "{:?}",
+        driver.texts
+    );
+    assert!(kept.join("Comic Page.ttf").exists());
+    let family = sue_wm::fonts::read_faces(&kept.join("Comic Page.ttf"))[0]
+        .family
+        .clone();
+    assert!(sue_wm::fonts::is_added(&family), "{family}");
+    assert!(sue_wm::fonts::families().contains(&family));
+    assert!(driver.rect_of("Add Font...").is_some());
+    driver.click_text("Remove");
+    driver.settle(3);
+    assert!(!sue_wm::fonts::is_added(&family));
+    assert!(!kept.join("Comic Page.ttf").exists());
+    assert!(driver.rect_of("Remove").is_none(), "only for added fonts");
+    // The canvas in front never changed.
+    assert_eq!(
+        driver.runtime.applets.get(&paint()).unwrap().focus(),
+        picture
+    );
+}

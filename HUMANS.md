@@ -1077,6 +1077,9 @@ Once a canvas is open:
   line up (start, middle or end), also for words being typed. Click inside
   a balloon and the words sit in its middle. Click any words you can see to
   type into them where you clicked; their layer becomes the current one.
+- **Your own fonts:** File > Manage Fonts > **Add Font** keeps a TTF or
+  OTF file in Sue, or drop the file on Sue. It is in every font menu at
+  once, also on a tablet and in the browser. Remove takes it out again.
 - **One word larger, bolder or in another font:** while typing, drag over
   some letters to pick them, or click twice for a word and three times for
   its line (Shift and the arrows, or `Ctrl+A`, work too). The font, size,
@@ -1906,10 +1909,10 @@ Paint.
 What the browser version leaves out, because a web page cannot do it, or
 because it runs as plain files with no server behind it:
 
-- **Your installed fonts.** Text uses the two fonts Sue carries, Inter
-  and Hack.
-- **Typing on phones and tablets.** The on-screen keyboard does not come up,
-  so use a computer to write.
+- **Your installed fonts.** A page cannot see them. Text uses the fonts
+  Sue carries and the ones you add in File > Manage Fonts.
+- **A keyboard of its own.** On a phone or tablet the browser decides when
+  its on-screen keyboard shows. A computer is surer for long texts.
 - **Work in the background.** Long jobs make the page wait until they
   finish.
 - **Show in Folder and opening other programs.**

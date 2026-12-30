@@ -251,6 +251,7 @@ impl Engine {
     pub fn boot_with(host: &dyn PlatformHost, options: BootOptions) -> Result<Self, String> {
         let paths = host.paths().clone();
         let (mut rice, rice_source) = load_rice(&paths.rice_dir().join(RICE_FILE))?;
+        sue_wm::fonts::set_folder(paths.data_dir.join("fonts"));
         let launchpad = applets::launchpad().map_err(|error| format!("launchpad: {error}"))?;
         sue_wm::register_rice(&mut rice).map_err(|error| format!("rice: {error}"))?;
         rice.register_all(&shell_declarations())

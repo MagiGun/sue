@@ -5,7 +5,7 @@
 
 use egui::{RichText, Ui, Vec2};
 
-use super::{FontFamilyInfo, families, find, ready, resolve};
+use super::{FontFamilyInfo, families, find, is_added, ready, remove, resolve};
 use crate::Theme;
 use crate::ui::{self, Space, TextRole};
 
@@ -21,6 +21,19 @@ pub struct FontManager {
     pub filter: String,
     /// The family picked in the list, or empty.
     pub selected: String,
+    /// Why the last Remove did not work, or empty.
+    problem: String,
+}
+
+/// What was pressed in the Manage Fonts dialog.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Manage {
+    /// Nothing that ends it.
+    Open,
+    /// Add Font: ask for the files, then [`super::add`] each.
+    Add,
+    /// Close.
+    Close,
 }
 
 impl FontManager {
@@ -31,6 +44,16 @@ impl FontManager {
         Self {
             filter: String::new(),
             selected: super::SANS.to_owned(),
+            problem: String::new(),
+        }
+    }
+
+    /// The dialog with `family` picked, a font just added.
+    #[must_use]
+    pub fn at(family: String) -> Self {
+        Self {
+            selected: family,
+            ..Self::open()
         }
     }
 
@@ -55,9 +78,8 @@ impl FontManager {
     }
 }
 
-/// Draws the Manage Fonts dialog's body into `ui`. Answers `true` when
-/// Close was pressed.
-pub fn manage_ui(ui: &mut Ui, manager: &mut FontManager, theme: &Theme) -> bool {
+/// Draws the Manage Fonts dialog's body into `ui`.
+pub fn manage_ui(ui: &mut Ui, manager: &mut FontManager, theme: &Theme) -> Manage {
     let gap = theme.space(Space::P8);
     let hint = tr!("search-fonts");
     ui::search_field("sue-manage-fonts-search", &mut manager.filter)
@@ -78,6 +100,7 @@ pub fn manage_ui(ui: &mut Ui, manager: &mut FontManager, theme: &Theme) -> bool 
     ui.add_space(gap);
     if let Some(family) = super::rows_ui(ui, &manager.selected, &manager.shown(), 0, theme) {
         manager.selected = family;
+        manager.problem.clear();
     }
     ui.add_space(gap);
     if !manager.selected.is_empty() {
@@ -116,19 +139,47 @@ pub fn manage_ui(ui: &mut Ui, manager: &mut FontManager, theme: &Theme) -> bool 
         ui.add_space(gap);
     }
     ui.label(
-        RichText::new(tr!("fonts-come-from-the-device"))
-            .size(theme.text_size(TextRole::Caption))
-            .color(theme.text_muted()),
+        RichText::new(if manager.problem.is_empty() {
+            tr!("fonts-come-from-the-device")
+        } else {
+            manager.problem.clone()
+        })
+        .size(theme.text_size(TextRole::Caption))
+        .color(theme.text_muted()),
     );
     ui.add_space(gap);
     // Close at the bottom right, where every dialog of Sue has its
-    // buttons.
-    ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
-        ui::button("sue-manage-fonts-close", &tr!("dialog-close"))
+    // buttons, what it does to the list at the left.
+    let mut pressed = Manage::Open;
+    ui.horizontal(|ui| {
+        if ui::button("sue-manage-fonts-add", &tr!("add-font"))
+            .hint(&tr!("add-font-hint"))
             .show(ui, theme)
             .clicked()
-    })
-    .inner
+        {
+            pressed = Manage::Add;
+        }
+        if is_added(&manager.selected)
+            && ui::button("sue-manage-fonts-remove", &tr!("remove-font"))
+                .hint(&tr!("remove-font-hint"))
+                .show(ui, theme)
+                .clicked()
+        {
+            match remove(&manager.selected) {
+                Ok(()) => *manager = FontManager::open(),
+                Err(error) => manager.problem = error.to_string(),
+            }
+        }
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
+            if ui::button("sue-manage-fonts-close", &tr!("dialog-close"))
+                .show(ui, theme)
+                .clicked()
+            {
+                pressed = Manage::Close;
+            }
+        });
+    });
+    pressed
 }
 
 #[cfg(test)]
@@ -174,6 +225,12 @@ mod tests {
             "font-sample",
             "font-bundled",
             "fonts-come-from-the-device",
+            "add-font",
+            "add-font-hint",
+            "remove-font",
+            "remove-font-hint",
+            "font-no-folder",
+            "font-not-a-font",
             "dialog-close",
         ] {
             assert!(sue_lang::has("wm", key), "{key}");

@@ -38,6 +38,10 @@ Writer and Sue VE are gone. Sue is now free software under the AGPL.
 
 ### Added
 
+- File > Manage Fonts > Add Font keeps a TTF or OTF file in Sue, so
+  comics can use their own fonts on a tablet and in the browser as well.
+  A font file dropped on Sue is added the same way.
+
 - Node Compositor (Animation > Node Compositor): join your layers with
   blur, glow, color, masks and World passes, and every export and movie
   shows the result. Your drawing stays as it is. Values can have keys,

@@ -245,7 +245,13 @@ font-families-count = { $count ->
 font-sample = The quick brown fox jumps over the lazy dog 0123456789
 font-bundled = Comes with Sue
 font-faces = Faces: { $faces }
-fonts-come-from-the-device = Sue sets text in the fonts installed on this device. A font installed in the system shows here and in every studio.
+fonts-come-from-the-device = These are the fonts of this device and the ones you add to Sue.
+add-font = Add Font...
+add-font-hint = Choose a TTF or OTF file. Sue keeps a copy.
+remove-font = Remove
+remove-font-hint = Take this font out of Sue. Text set in it changes to Sue's own font.
+font-no-folder = Sue has no folder to keep fonts in.
+font-not-a-font = Not a font Sue can use. Choose a TTF or OTF file.
 
 ## shell/hub.rs, shell/hub/*.rs, shell/bar.rs: the Hub's places
 

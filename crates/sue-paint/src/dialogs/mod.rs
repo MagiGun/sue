@@ -51,7 +51,7 @@ pub(crate) mod webtoon;
 use egui::{Response, Ui, vec2};
 use sue_core::EntityId;
 use sue_wm::ui::{Answer, Density, DialogHost, Space, TextRole, Tip, tooltip};
-use sue_wm::{AppletContext, Theme};
+use sue_wm::{AppletContext, FilePick, FileType, ShellRequest, Theme};
 
 use crate::filters::Filter;
 use crate::studio::SuePaint;
@@ -956,13 +956,25 @@ impl SuePaint {
             Dialog::SimpleTone(tone) => Self::simple_tone_ui(ui, tone, theme),
             Dialog::Anim(dialog) => dialog.ui(ui, theme, &cx.world.arena),
             Dialog::Color(color) => self.color_dialog_ui(ui, color, theme),
-            Dialog::Fonts(manager) => {
-                if sue_wm::fonts::manage_ui(ui, manager, theme) {
-                    Outcome::Ok
-                } else {
+            Dialog::Fonts(manager) => match sue_wm::fonts::manage_ui(ui, manager, theme) {
+                sue_wm::fonts::Manage::Close => Outcome::Ok,
+                sue_wm::fonts::Manage::Open => Outcome::Open,
+                sue_wm::fonts::Manage::Add => {
+                    cx.request(ShellRequest::PickFile(
+                        FilePick::open(
+                            Some(crate::studio::me_id()),
+                            "add-font",
+                            &tr!("add-font-title"),
+                        )
+                        .types(vec![FileType::new(
+                            &tr!("font-files"),
+                            crate::studio::FONTS,
+                        )])
+                        .many(),
+                    ));
                     Outcome::Open
                 }
-            }
+            },
         }
     }
 

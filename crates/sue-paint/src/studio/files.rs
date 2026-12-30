@@ -23,7 +23,7 @@ use sue_wm::ui::Answer;
 use sue_wm::{AppletContext, AppletId, FilePick, FileType, ShellRequest};
 
 use super::{
-    BRUSHES, CanvasImport, ID, OPENS, SuePaint, canvas_import, has_extension, me_id, opens,
+    BRUSHES, CanvasImport, FONTS, ID, OPENS, SuePaint, canvas_import, has_extension, me_id, opens,
 };
 use crate::composite::{self, RenderOptions};
 use crate::doc;
@@ -657,6 +657,10 @@ impl SuePaint {
             self.import_brushes(cx, path);
             return;
         }
+        if has_extension(path, FONTS) {
+            self.add_fonts(cx, &[path.to_path_buf()]);
+            return;
+        }
         match canvas_import(path) {
             Some(CanvasImport::Model) => self.import_3d(cx, path),
             Some(CanvasImport::Vector) => self.import_file(cx, "import-vector", path),
@@ -677,6 +681,29 @@ impl SuePaint {
                 }
             }
             None => self.open_picked(cx, path, false),
+        }
+    }
+
+    /// Adds font files to Sue and shows the last one in Manage Fonts.
+    pub(super) fn add_fonts(&mut self, cx: &mut AppletContext<'_>, files: &[PathBuf]) {
+        let mut added = None;
+        for file in files {
+            let made = sue_platform::fs::read(file)
+                .map_err(sue_wm::fonts::AddError::Write)
+                .and_then(|bytes| sue_wm::fonts::add(file, &bytes));
+            match made {
+                Ok(family) => added = Some(family),
+                Err(error) => cx.fail(tr!(
+                    "cannot-add-font",
+                    file = file.file_name().unwrap_or_default().to_string_lossy(),
+                    error = error
+                )),
+            }
+        }
+        if let Some(family) = added {
+            self.dialog = Some(crate::dialogs::Dialog::Fonts(
+                sue_wm::fonts::FontManager::at(family),
+            ));
         }
     }
 
