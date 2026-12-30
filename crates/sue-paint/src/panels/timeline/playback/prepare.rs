@@ -3,14 +3,15 @@
 
 use std::{sync::Arc, time::Duration};
 
-use sue_core::{Arena, EntityId};
+use sue_core::{Arena, EntityId, JobHandle, JobPool, Time};
 use sue_model::Sequence;
 use sue_platform::{FormFactor, time::Instant};
 use sue_wm::AppletContext;
 
 use super::world;
 use crate::anim;
-use crate::composite::{Compositor, FrameView, PreparedFrame};
+use crate::composite::{Compositor, FrameView, PreparedFrame, RenderOptions};
+use crate::nodes;
 use crate::studio::SuePaint;
 
 // A long or photographic shot can exceed the budget. Retain the prepared
@@ -72,6 +73,62 @@ pub(in crate::panels::timeline) struct Buffer {
     frames: Vec<Arc<PreparedFrame>>,
     // Set when a large frame takes several passes to draw.
     pending: bool,
+    // Frames show the Output of the node compositor.
+    output: Option<Output>,
+}
+
+/// The Output of the node compositor, drawn beside the interface.
+#[derive(Default)]
+struct Output {
+    /// The frame before, or the one that is being drawn.
+    view: FrameView,
+    kept: nodes::Kept,
+    job: Option<JobHandle<(Vec<u8>, nodes::Kept)>>,
+}
+
+impl Drop for Output {
+    fn drop(&mut self) {
+        if let Some(job) = &self.job {
+            job.cancel();
+        }
+    }
+}
+
+impl Output {
+    /// The pixels of the frame at a `scale`th of its size. `None` while it
+    /// is being drawn.
+    fn draw(
+        &mut self,
+        arena: &Arena,
+        picture: EntityId,
+        scale: u32,
+    ) -> Option<Result<Vec<u8>, sue_core::JobError>> {
+        let job = self.job.get_or_insert_with(|| {
+            static JOBS: std::sync::OnceLock<JobPool> = std::sync::OnceLock::new();
+            // Shares every raster: a reference count, not a copy.
+            let (arena, view) = (arena.clone(), self.view.clone());
+            let mut kept = std::mem::take(&mut self.kept);
+            JOBS.get_or_init(|| JobPool::new(1))
+                .spawn("node-playback", move |job| {
+                    let options = RenderOptions {
+                        paper: true,
+                        drafts: false,
+                    };
+                    let check = 1.0 / scale as f32;
+                    let stop = || job.is_cancelled();
+                    nodes::Renderer::new(&arena, picture, options)
+                        .preview(&view, scale, check, &mut kept, &stop)
+                        .map(|(pixels, _)| (pixels, kept))
+                        .ok_or_else(String::new)
+                })
+        });
+        let done = job.try_take()?;
+        self.job = None;
+        Some(done.map(|(pixels, kept)| {
+            self.kept = kept;
+            pixels
+        }))
+    }
 }
 
 impl Buffer {
@@ -112,6 +169,7 @@ impl Buffer {
             inputs: None,
             frames,
             pending: false,
+            output: None,
         })
     }
 
@@ -154,17 +212,28 @@ impl Buffer {
         let Stage::Rendering(renderer) = &mut self.stage else {
             return false;
         };
-        if !self.pending {
+        let drawing = self.output.as_ref().is_some_and(|out| out.job.is_some());
+        if !self.pending && !drawing {
             let started = Instant::now();
             let first = self.frames.len();
             loop {
                 let at = self.range.0 + self.frames.len() as u32;
                 let mut view = playback_view(arena, self.picture, sequence, at, self.step);
                 view.palette_colors = palette;
+                let mut shown = FrameView::default();
+                if self.output.is_some() {
+                    shown = view.clone();
+                    let time = Time::from_frames(at.into(), sequence.rate);
+                    nodes::finish(arena, self.picture, Some(time), &mut shown);
+                }
                 // Sample every tick, including cameras and lighting on held
                 // drawings. The arena cannot change during this short batch,
                 // so equal views need one document check per pass.
                 if renderer.view() == Some(&view)
+                    && self
+                        .output
+                        .as_ref()
+                        .is_none_or(|output| output.view.graph == shown.graph)
                     && let Some(held) = self.frames.last().cloned()
                     && (self.frames.len() != first || renderer.same_document(arena))
                 {
@@ -182,6 +251,10 @@ impl Buffer {
                 if crate::movie::resolve(arena, &mut view, 8) {
                     return true;
                 }
+                if let Some(output) = &mut self.output {
+                    shown.movies.clone_from(&view.movies);
+                    output.view = shown;
+                }
                 renderer.set_palette_colors(palette);
                 renderer.set_view(Some(view));
                 break;
@@ -196,11 +269,21 @@ impl Buffer {
         if self.pending {
             return true;
         }
-        let Some((frame, cost)) = renderer.prepare_preview(
-            self.frames.last().map(Arc::as_ref),
-            self.remaining.saturating_sub(FRAME_LINK),
-            self.divisor,
-        ) else {
+        let before = self.frames.last().map(Arc::as_ref);
+        let budget = self.remaining.saturating_sub(FRAME_LINK);
+        let prepared = match &mut self.output {
+            Some(output) if output.view.graph.is_some() => {
+                // Half the size at most: it is there to be judged in motion.
+                let scale = self.divisor.max(2);
+                match output.draw(arena, self.picture, scale) {
+                    None => return true,
+                    Some(Err(_)) => None,
+                    Some(Ok(pixels)) => renderer.prepare_output(&pixels, before, budget, scale),
+                }
+            }
+            _ => renderer.prepare_preview(before, budget, self.divisor),
+        };
+        let Some((frame, cost)) = prepared else {
             return false;
         };
         self.remaining = self.remaining.saturating_sub(cost + FRAME_LINK);
@@ -270,6 +353,7 @@ impl SuePaint {
         if let Some(buffer) = self.anim_ui.buffer.as_mut() {
             buffer.inputs = Some(inputs);
             buffer.divisor = settings.preview_divisor;
+            buffer.output = nodes::active(arena, picture).then(Output::default);
         }
     }
 
@@ -635,6 +719,81 @@ mod tests {
             assert!(edited.render_batch(arena, seq, true, Duration::MAX));
             assert_eq!(edited.frames.len(), 3);
             assert!(!Arc::ptr_eq(&edited.frames[1], &edited.frames[2]));
+        });
+    }
+
+    #[test]
+    fn prerender_shows_the_output_of_the_node_compositor() {
+        use crate::nodes::{Kind, Nodes};
+        with_test_layers(vec![(vec![255; 80 * 40 * 4], false)], |paint, cx, _| {
+            let pic = paint.picture().unwrap();
+            let timeline = anim::new_timeline(&cx.world.arena, pic, 12, 6);
+            assert!(SuePaint::apply(cx, timeline));
+            let rate = anim::timeline(&cx.world.arena, pic).unwrap().rate;
+            let linear = anim::motion::Ease::Linear;
+            let mut change = |edit: &dyn Fn(&Nodes<'_>) -> doc::Edit| {
+                let edit = edit(&Nodes::of(&cx.world.arena, pic));
+                assert!(SuePaint::apply(cx, edit));
+            };
+            // Canvas to Color to Output, darker from frame to frame.
+            change(&|nodes| nodes.add(Kind::Color, [0.; 2], None).0);
+            change(&|nodes| nodes.link(1, 3, "image").unwrap());
+            change(&|nodes| nodes.link(3, 2, "image").unwrap());
+            for (frame, dark) in [(0, 0.), (4, -0.8)] {
+                let time = Time::from_frames(frame, rate);
+                let filter = crate::filters::Filter::BrightnessContrast {
+                    brightness: dark,
+                    contrast: 0.,
+                };
+                change(&|nodes| nodes.set_filter(3, &filter, Some(time), linear));
+                if frame == 0 {
+                    change(&|nodes| nodes.key_here(3, time, linear));
+                }
+            }
+            let arena = &cx.world.arena;
+            let seq = anim::timeline(arena, pic).unwrap();
+            let mut b = Buffer::begin(
+                pic,
+                (cx.view.now, 0),
+                (0, 5),
+                [80, 40],
+                world::Preview::Full,
+                MOBILE,
+            )
+            .unwrap();
+            assert!(nodes::active(arena, pic));
+            b.output = Some(Output::default());
+            let start = Instant::now();
+            while b.render_batch(arena, seq, false, Duration::MAX) {
+                assert!(start.elapsed() < Duration::from_secs(60));
+            }
+            assert_eq!(b.frames.len(), 6);
+            assert!(Arc::ptr_eq(&b.frames[4], &b.frames[5]), "a hold");
+            let mut screen = Compositor::new(pic);
+            let mut before = 256;
+            for tick in 0..5 {
+                screen.set_view(Some(playback_view(arena, pic, seq, tick, b.step)));
+                assert!(screen.show_prepared(arena, b.frame(tick).unwrap()));
+                let export = nodes::flatten(
+                    arena,
+                    pic,
+                    RenderOptions {
+                        paper: true,
+                        drafts: false,
+                    },
+                    Some(tick),
+                );
+                let wanted = export.unwrap().bytes().unwrap()[..3].to_vec();
+                let shown = screen.pixel(3, 3).unwrap();
+                assert_eq!(shown[..3], wanted[..], "frame {tick}");
+                assert!(i32::from(shown[0]) < before, "darker at {tick}");
+                before = shown[0].into();
+            }
+            // Stopped, the canvas is there again.
+            assert!(screen.showing_preview());
+            screen.set_view(None);
+            screen.sync(arena);
+            assert_eq!(screen.pixel(3, 3), Some([255; 4]));
         });
     }
 

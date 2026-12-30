@@ -10,7 +10,7 @@ use sue_wm::{AppletContext, FilePick, ShellRequest};
 
 use super::exports::{Done, Staged, Steps, What, cannot, write_whole};
 use super::{SuePaint, me_id};
-use crate::composite::{self, RenderOptions};
+use crate::composite::RenderOptions;
 use crate::doc;
 
 impl SuePaint {
@@ -362,7 +362,7 @@ impl SuePaint {
                 if shown.apply(&mut arena).is_err() {
                     continue;
                 }
-                let flat = composite::flatten(&arena, picture, options);
+                let flat = crate::nodes::flatten(&arena, picture, options, None);
                 let _ = shown.revert(&mut arena);
                 let Some(flat) = flat else {
                     continue;

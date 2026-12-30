@@ -25,9 +25,12 @@ use sue_wm::{AppletContext, Theme};
 /// Whether a still of `picture` depends on where its timeline is.
 fn shows_a_frame(arena: &Arena, picture: EntityId) -> bool {
     crate::anim::timeline(arena, picture).is_some()
-        && sue_model::picture::layers(arena, picture)
-            .into_iter()
-            .any(|id| crate::three::is_3d(arena, id) || crate::movie::of_layer(arena, id).is_some())
+        && (crate::nodes::active(arena, picture)
+            || sue_model::picture::layers(arena, picture)
+                .into_iter()
+                .any(|id| {
+                    crate::three::is_3d(arena, id) || crate::movie::of_layer(arena, id).is_some()
+                }))
 }
 
 impl SuePaint {
@@ -61,18 +64,8 @@ impl SuePaint {
         options: crate::composite::RenderOptions,
         frame: u32,
     ) -> Option<sue_core::RasterTile2D> {
-        let view = if shows_a_frame(arena, picture) {
-            Some(crate::anim::frame_view(
-                arena,
-                picture,
-                frame,
-                None,
-                Some(false),
-            )?)
-        } else {
-            None
-        };
-        crate::composite::flatten_view(arena, picture, options, view.as_ref())
+        let frame = shows_a_frame(arena, picture).then_some(frame);
+        crate::nodes::flatten(arena, picture, options, frame)
     }
 
     pub(crate) fn world_canvas_state(

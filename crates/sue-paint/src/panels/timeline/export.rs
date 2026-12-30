@@ -25,6 +25,8 @@ mod job;
 #[cfg(test)]
 pub(crate) mod movie_tests;
 #[cfg(test)]
+mod node_tests;
+#[cfg(test)]
 mod retained;
 #[cfg(test)]
 mod speed67;
@@ -113,7 +115,10 @@ impl Frames {
         if frame >= self.frames.end {
             return None;
         }
-        anim::frame_view(&self.arena, self.picture, frame, None, Some(self.camera))
+        let mut view = anim::frame_view(&self.arena, self.picture, frame, None, Some(self.camera))?;
+        let time = sue_core::Time::from_frames(frame.into(), self.sequence.rate);
+        crate::nodes::finish(&self.arena, self.picture, Some(time), &mut view);
+        Some(view)
     }
 
     // The crop, format and Paper choice are constant for this snapshot.
