@@ -209,7 +209,8 @@ impl Engine {
             let next = self.parked.remove(&key).unwrap_or_default();
             let old = std::mem::replace(&mut self.history, next);
             let was = std::mem::replace(&mut self.history_key, key);
-            if !old.is_empty() {
+            // A document without a step yet is still a known one.
+            if !old.is_empty() || matches!(was, HistoryKey::Applet(_, Some(_))) {
                 self.parked.insert(was, old);
             }
             for step in made {

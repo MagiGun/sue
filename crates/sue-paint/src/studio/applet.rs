@@ -685,21 +685,23 @@ impl SueApplet for SuePaint {
                             .ordered(sue_core::OrderKey::default()),
                     ),
                 );
-            if Self::apply(cx, edit) {
-                self.activate(&cx.world.arena, picture_id);
-                self.saved_at.insert(picture_id, cx.history.cursor());
-                cx.request(ShellRequest::Open(me_id()));
-            }
+            self.start_work(cx, |paint, cx| {
+                if Self::apply(cx, edit) {
+                    paint.activate(&cx.world.arena, picture_id);
+                    paint.saved_at.insert(picture_id, cx.history.cursor());
+                    cx.request(ShellRequest::Open(me_id()));
+                }
+            });
             return;
         }
         match doc::adopt(cx.arena(), entity, &name) {
-            Ok((edit, picture)) => {
+            Ok((edit, picture)) => self.start_work(cx, |paint, cx| {
                 if Self::apply(cx, edit) {
-                    self.activate(&cx.world.arena, picture);
-                    self.came_from_picture(cx, entity, picture);
+                    paint.activate(&cx.world.arena, picture);
+                    paint.came_from_picture(cx, entity, picture);
                     cx.request(ShellRequest::Open(me_id()));
                 }
-            }
+            }),
             Err(error) => cx.fail(error),
         }
     }
@@ -791,7 +793,7 @@ impl SueApplet for SuePaint {
                 return;
             }
         } else if key == "world" {
-            crate::launchers::one_step(cx, tr!("world-model-name"), |cx| self.start_world(cx));
+            self.start_work(cx, Self::start_world);
         } else if key == "animation" {
             let mut dialog = NewDialog::new(&NewPicture::default());
             dialog.choose(crate::dialogs::Project::Animation);
@@ -807,7 +809,7 @@ impl SueApplet for SuePaint {
             dialog.apply_preset(preset);
             let mut spec = dialog.spec();
             spec.name = preset.name.clone();
-            self.make_picture(cx, &spec);
+            self.start_work(cx, |paint, cx| paint.make_picture(cx, &spec));
         }
         // Then into Sue Paint.
         cx.request(ShellRequest::Open(me_id()));

@@ -122,6 +122,28 @@ impl SuePaint {
         }
     }
 
+    /// Makes or opens a work with `make`. What made it is no step of its
+    /// own: Undo stops at the canvas as it came, the first row of its
+    /// History palette, and never closes it.
+    pub(crate) fn start_work<R>(
+        &mut self,
+        cx: &mut AppletContext<'_>,
+        make: impl FnOnce(&mut Self, &mut AppletContext<'_>) -> R,
+    ) -> R {
+        cx.typing.flush(cx.history);
+        let before = self.picture();
+        let mark = cx.history.cursor();
+        let made = make(self, cx);
+        if let Some(picture) = self.picture().filter(|now| Some(*now) != before) {
+            drop(cx.history.take_since(mark));
+            // The file it was read from is where its history starts.
+            if let Some(at) = self.saved_at.get_mut(&picture) {
+                *at = sue_core::NodeId::ROOT;
+            }
+        }
+        made
+    }
+
     /// Makes `picture` the current tab, opening one if it has none.
     pub(crate) fn activate(&mut self, arena: &Arena, picture: EntityId) {
         self.closed.remove(&picture);

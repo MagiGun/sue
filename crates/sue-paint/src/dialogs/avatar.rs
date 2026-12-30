@@ -402,14 +402,14 @@ impl SuePaint {
     pub(crate) fn new_avatar(&mut self, cx: &mut AppletContext<'_>) {
         match sue_picture::avatar::template(&tr!("avatar-name"), [1200, 1350]) {
             Err(err) => cx.fail(err),
-            Ok((edit, picture, face)) => {
+            Ok((edit, picture, face)) => self.start_work(cx, |paint, cx| {
                 if Self::apply(cx, edit) {
-                    self.activate(&cx.world.arena, picture);
-                    if let Some(doc) = self.doc_mut() {
+                    paint.activate(&cx.world.arena, picture);
+                    if let Some(doc) = paint.doc_mut() {
                         doc.layer = Some(face);
                     }
                 }
-            }
+            }),
         }
     }
 

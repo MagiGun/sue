@@ -287,21 +287,11 @@ fn new_animation_from_the_1920_preset_has_its_blank_space_and_timeline() {
         property(&driver, made, sue_model::picture::DPI).and_then(|v| v.as_f64()),
         Some(192.0)
     );
-    // What New set beyond the canvas is one step of the new canvas's
-    // history: undone, the output frame and the timeline's settings go;
-    // redone, they are back as they were, ids and all.
+    // All New set is where the animation starts: Undo takes none of it.
     let after = entities(&driver.runtime);
-    let depth_after = driver.runtime.engine.history.depth();
-    walk_to(&mut driver, depth_after - 1);
-    let arena = &driver.runtime.engine.world.arena;
-    assert!(sue_paint::anim::setup::OutputFrame::of(arena, made).is_none());
-    assert_eq!(
-        sue_paint::anim::setup::Settings::of(arena, made).division,
-        6,
-        "the default again"
-    );
-    walk_to(&mut driver, depth_after);
-    assert!(entities(&driver.runtime) == after, "redo brings it back");
+    assert!(!driver.runtime.engine.history.can_undo());
+    driver.command("edit.undo");
+    assert!(entities(&driver.runtime) == after, "Undo changes nothing");
 }
 
 #[test]

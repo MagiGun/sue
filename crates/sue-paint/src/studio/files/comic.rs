@@ -246,8 +246,14 @@ impl SuePaint {
                 Some(Err(JobError::Failed(message))) => cx.fail(message),
                 Some(Err(_)) => cx.fail(tr!("open-comic-failed")),
                 Some(Ok(book)) => {
-                    if Self::apply(cx, book.edit) {
-                        self.activate(&cx.world.arena, book.first);
+                    let opened = self.start_work(cx, |paint, cx| {
+                        let opened = Self::apply(cx, book.edit);
+                        if opened {
+                            paint.activate(&cx.world.arena, book.first);
+                        }
+                        opened
+                    });
+                    if opened {
                         self.open_page_manager(cx);
                         if let Some(pages) = &mut self.page_view {
                             pages.docked = ctx.content_rect().width() >= 960.;

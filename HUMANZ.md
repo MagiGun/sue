@@ -422,7 +422,8 @@ a studio (`AppletContext::edit_rice`) and by the shell (`ShellIo::apply_sue`)
 go to Sue's own. A document new to its studio takes the steps made since
 the history in use was last looked at (`UndoStack::take_since`,
 `record_boxed`): they made it, so undo in the canvas that was open then
-cannot take it away.
+cannot take it away. New and Open drop those steps instead
+(`SuePaint::start_work`), so undo stops at the canvas as it came.
 
 ### 1.9 The `.sue` project file
 

@@ -885,6 +885,11 @@ Writer and Sue VE are gone. Sue is now free software under the AGPL.
 
 ### Fixed
 
+- Undo in a new or opened canvas stops where it started. One step too
+  many used to close it.
+
+- Revert works on a picture that was opened beside another canvas.
+
 - Large bold text has clean corners. Sue's own font uses its real
   heavier letters.
 

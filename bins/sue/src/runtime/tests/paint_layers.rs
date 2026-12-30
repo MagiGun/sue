@@ -1933,3 +1933,85 @@ fn raster_and_vector_buttons_name_the_kind_they_create() {
         }
     }
 }
+
+/// Undo held too long must not close the canvas: a new one is where its
+/// history starts, and the canvas made before it keeps its own steps.
+#[test]
+fn undo_stops_at_the_new_canvas_and_never_closes_it() {
+    let mut driver = PaintDriver::new("paint-undo-new-canvas");
+    let first = driver.picture();
+    assert!(!driver.runtime.engine.history.can_undo(), "nothing yet");
+    driver.command("edit.fill");
+    driver.settle(3);
+    assert_eq!(driver.runtime.engine.history.depth(), 1);
+    driver.command("file.new");
+    driver.step(vec![key(egui::Key::Enter, egui::Modifiers::NONE)]);
+    driver.settle(10);
+    let second = driver.picture();
+    assert_ne!(second, first);
+    let stack = driver.stack();
+    driver.command("edit.undo");
+    driver.settle(3);
+    assert_eq!(driver.picture(), second, "Undo leaves the blank canvas");
+    driver.command("edit.fill");
+    driver.settle(3);
+    for _ in 0..3 {
+        driver.command("edit.undo");
+    }
+    driver.settle(3);
+    assert_eq!(driver.picture(), second);
+    assert_eq!(driver.stack(), stack);
+    assert!(driver.runtime.engine.history.can_redo());
+    // The canvas before it still has its fill to take back, once.
+    driver.command("window.next_tab");
+    driver.settle(4);
+    assert_eq!(driver.picture(), first);
+    assert_eq!(driver.runtime.engine.history.depth(), 1);
+    driver.command("edit.undo");
+    driver.command("edit.undo");
+    driver.settle(3);
+    assert_eq!(driver.picture(), first);
+}
+
+/// The same for a picture opened beside a canvas with steps of its own,
+/// and Revert finds its way back to the file.
+#[test]
+fn undo_stops_at_an_opened_picture_and_revert_goes_back_to_the_file() {
+    let mut driver = PaintDriver::new("paint-undo-opened-picture");
+    for _ in 0..3 {
+        driver.command("edit.fill");
+        driver.settle(2);
+    }
+    let first = driver.picture();
+    let path = driver.root.join("photo.png");
+    let tile = sue_core::RasterTile2D::from_bytes(
+        8,
+        8,
+        sue_core::PixelFormat::Rgba8,
+        [200, 120, 60, 255].repeat(64),
+    )
+    .unwrap();
+    std::fs::write(&path, sue_io::encode_png(&tile).unwrap()).unwrap();
+    let now = driver.now;
+    driver.runtime.open_path(&path, &mut NoTextures, now);
+    driver.settle(6);
+    let photo = driver.picture();
+    assert_ne!(photo, first);
+    let shown = |driver: &PaintDriver| {
+        let layer = *driver.stack().last().unwrap();
+        let raster = sue_paint::doc::raster(&driver.runtime.engine.world.arena, layer).unwrap();
+        raster.bytes().unwrap().to_vec()
+    };
+    let read = shown(&driver);
+    driver.command("edit.undo");
+    driver.settle(3);
+    assert_eq!(driver.picture(), photo, "Undo leaves the photo open");
+    driver.command("edit.clear");
+    driver.command("edit.fill");
+    driver.settle(3);
+    assert_ne!(shown(&driver), read);
+    driver.command("file.revert");
+    driver.settle(3);
+    assert_eq!(driver.picture(), photo);
+    assert_eq!(shown(&driver), read, "as it is in the file");
+}

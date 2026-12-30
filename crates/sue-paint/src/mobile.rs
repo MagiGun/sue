@@ -123,7 +123,7 @@ impl SuePaint {
             Act::Create => {
                 let spec = self.new_canvas.custom.spec();
                 let before = self.picture();
-                self.make_picture(cx, &spec);
+                self.start_work(cx, |paint, cx| paint.make_picture(cx, &spec));
                 if self.picture() != before {
                     let new = crate::dialogs::NewDialog::new(&spec);
                     self.keep_last_canvas(cx, new.to_preset(spec.name));
@@ -162,15 +162,15 @@ impl SuePaint {
                     return;
                 };
                 let defaults = crate::dialogs::NewDialog::new(&spec);
-                match template.work {
-                    Work::Illustration => self.make_picture(cx, &spec),
+                self.start_work(cx, |paint, cx| match template.work {
+                    Work::Illustration => paint.make_picture(cx, &spec),
                     Work::Comic => {
-                        self.make_story(cx, &spec, defaults.pages as usize, defaults.right_bound)
+                        paint.make_story(cx, &spec, defaults.pages as usize, defaults.right_bound);
                     }
                     Work::Animation => {
-                        self.make_animation(cx, &spec, defaults.frames, defaults.rate);
+                        paint.make_animation(cx, &spec, defaults.frames, defaults.rate);
                     }
-                }
+                });
                 self.new_canvas.category = None;
             }
         }

@@ -109,7 +109,7 @@ fn new_from_clipboard(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<
         timelapse: false,
         deep: clip.raster.is_deep(),
     };
-    paint.make_picture(cx, &spec);
+    paint.start_work(cx, |paint, cx| paint.make_picture(cx, &spec));
     paint.clipboard = Some(Clip {
         origin: [0, 0],
         ..clip.clone()

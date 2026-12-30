@@ -795,6 +795,20 @@ impl SuePaint {
         as_layer: bool,
         at: Option<Landing>,
     ) -> Result<(), String> {
+        if as_layer {
+            return self.read_in(cx, path, bytes, true, at);
+        }
+        self.start_work(cx, |paint, cx| paint.read_in(cx, path, bytes, false, at))
+    }
+
+    fn read_in(
+        &mut self,
+        cx: &mut AppletContext<'_>,
+        path: &Path,
+        bytes: &[u8],
+        as_layer: bool,
+        at: Option<Landing>,
+    ) -> Result<(), String> {
         if as_layer
             && !matches!(at, Some(Landing::World(..)))
             // Layered Photoshop import lands beside the current layer.
@@ -1265,6 +1279,19 @@ impl SuePaint {
     /// Decode before creating a canvas. New from Movie starts at the
     /// source rate and length, even when the clip is under 24 frames.
     pub(crate) fn import_movie(
+        &mut self,
+        cx: &mut AppletContext<'_>,
+        path: &Path,
+        new: Option<&doc::NewPicture>,
+    ) {
+        if new.is_some() {
+            self.start_work(cx, |paint, cx| paint.read_movie(cx, path, new));
+        } else {
+            self.read_movie(cx, path, None);
+        }
+    }
+
+    fn read_movie(
         &mut self,
         cx: &mut AppletContext<'_>,
         path: &Path,

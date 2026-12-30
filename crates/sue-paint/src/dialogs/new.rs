@@ -1774,10 +1774,15 @@ fn timeline_rows(form: &mut FormGrid<'_, '_>, new: &mut NewDialog, theme: &Theme
 }
 
 impl SuePaint {
-    /// Makes the new work, then gives it what the dialog set beyond its
-    /// canvas (its expression color, a comic's borders, an animation's
-    /// output frame and timeline) as one more undo step.
+    /// Makes the new work with all the dialog set. Undo in it stops there.
     pub(super) fn new_ok(&mut self, cx: &mut AppletContext<'_>, new: &NewDialog) {
+        self.start_work(cx, |paint, cx| paint.make_new(cx, new));
+    }
+
+    /// The work, then what the dialog set beyond its canvas (its
+    /// expression color, a comic's borders, an animation's output frame
+    /// and timeline).
+    fn make_new(&mut self, cx: &mut AppletContext<'_>, new: &NewDialog) {
         let spec = new.spec();
         let before = self.picture();
         match new.project {
