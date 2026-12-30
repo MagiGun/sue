@@ -39,8 +39,10 @@ const TALL: f32 = 140.0;
 /// How small and how large the graph is drawn.
 const ZOOM: std::ops::RangeInclusive<f32> = 0.2..=2.0;
 /// The words in the nodes are read down to this zoom, on a desk and on a
-/// tablet or phone. A large graph opens at it and shows a part.
-const READ: [f32; 2] = [0.5, 0.75];
+/// tablet or phone, which has finer points and is held closer.
+const READ: [f32; 2] = [0.5, 0.42];
+/// The zoom at which a graph that is larger opens and shows a part.
+const PART: [f32; 2] = [0.5, 0.75];
 
 /// What Delete takes away and Add Node goes on from.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -96,8 +98,23 @@ impl Held {
 enum Ask {
     Keep(Edit),
     Refuse(String),
-    /// A picture from a file, for a new node at this place.
-    File([f32; 2]),
+    /// A picture from a file.
+    File(ForFile),
+}
+
+/// Where the picture that is being chosen goes.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum ForFile {
+    /// Into a new node at this place.
+    New([f32; 2]),
+    /// Into this node, for the one it has.
+    Node(NodeKey),
+}
+
+impl Default for ForFile {
+    fn default() -> Self {
+        Self::New([0.0; 2])
+    }
 }
 
 /// The window's own state. Nothing of it is saved.
@@ -121,7 +138,7 @@ pub(crate) struct NodesUi {
     pane: Option<egui::Id>,
     erase: bool,
     /// Where the picture that is being chosen goes.
-    place: [f32; 2],
+    file: ForFile,
     preview: preview::Preview,
 }
 
@@ -189,14 +206,15 @@ impl NodesUi {
         all.fold(Rect::NOTHING, Rect::union).expand(24.0)
     }
 
-    /// Shows all of the graph, or at `least` zoom the part around the
-    /// picked node or the Output.
-    fn fit(&mut self, nodes: &Nodes<'_>, pane: Rect, least: f32) {
+    /// Shows all of the graph if it is `least` zoom or more then, else at
+    /// zoom `part` what is around the picked node or the Output.
+    fn fit(&mut self, nodes: &Nodes<'_>, pane: Rect, least: f32, part: f32) {
         let bounds = self.bounds(nodes);
         if !bounds.is_positive() || !pane.is_positive() {
             return;
         }
-        let zoom = (pane.size() / bounds.size()).min_elem().clamp(least, 1.0);
+        let whole = (pane.size() / bounds.size()).min_elem().min(1.0);
+        let zoom = if whole < least { part } else { whole };
         let key = match self.picked {
             Some(Picked::Node(key)) => Some(key),
             _ => nodes.output(),
@@ -433,8 +451,8 @@ impl SuePaint {
                     Self::apply(cx, edit);
                 }
                 Ask::Refuse(why) => cx.fail(why),
-                Ask::File(place) => {
-                    own.place = place;
+                Ask::File(file) => {
+                    own.file = file;
                     crate::commands::file::pick_node_picture(self, cx);
                 }
             }
@@ -442,7 +460,8 @@ impl SuePaint {
         self.nodes = own;
     }
 
-    /// The picture file that was chosen becomes a node.
+    /// The picture file that was chosen becomes a node, or takes the place
+    /// of the one a node has.
     pub(crate) fn node_picture_picked(
         &mut self,
         cx: &mut AppletContext<'_>,
@@ -453,7 +472,13 @@ impl SuePaint {
             return;
         };
         let nodes = Nodes::of(&cx.world.arena, picture);
-        let (edit, key) = nodes.add_file(self.nodes.place, name, pixels);
+        let (edit, key) = match self.nodes.file {
+            ForFile::New(place) => nodes.add_file(place, name, pixels),
+            ForFile::Node(key) if kind_of(&nodes, key) == Some(Kind::Picture) => {
+                (nodes.set_file(key, name, pixels), key)
+            }
+            ForFile::Node(_) => return,
+        };
         if Self::apply(cx, edit) {
             self.nodes.picked = Some(Picked::Node(key));
         }
@@ -523,7 +548,7 @@ impl SuePaint {
                 .show(ui, theme)
                 .clicked()
             {
-                own.fit(world.seen, pane, *ZOOM.start());
+                own.fit(world.seen, pane, *ZOOM.start(), *ZOOM.start());
             }
         });
     }
@@ -626,7 +651,7 @@ impl SuePaint {
         }
         let position = own.kept(place);
         let what = match kind {
-            Kind::Picture => return Some(Ask::File(position)),
+            Kind::Picture => return Some(Ask::File(ForFile::New(position))),
             Kind::Layer => self.layer().or_else(|| {
                 doc::layers(world.arena, world.picture)
                     .last()
@@ -882,7 +907,8 @@ impl SuePaint {
         let resized = own.fitted.is_some_and(|size| size != pane.size());
         if own.view.is_none() || (resized && !moved) {
             // The nodes have been measured now.
-            own.fit(seen, pane, READ[usize::from(own.touch)]);
+            let touch = usize::from(own.touch);
+            own.fit(seen, pane, READ[touch], PART[touch]);
             ui.ctx().request_discard("the graph is fitted");
         } else {
             own.view = Some(view);

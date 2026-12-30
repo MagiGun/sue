@@ -82,13 +82,49 @@ fn a_large_graph_opens_large_enough_to_read_at_its_output() {
     let pane = Rect::from_min_size(pos2(50.0, 50.0), vec2(700.0, 400.0));
     let inside = Rect::from_min_size(Pos2::ZERO, pane.size());
     let mut own = NodesUi::default();
-    own.fit(&nodes, pane, READ[0]);
+    own.fit(&nodes, pane, READ[0], PART[0]);
     let view = own.view.unwrap();
-    assert_eq!(view.scaling, READ[0]);
+    assert_eq!(view.scaling, PART[0]);
     assert!(inside.contains_rect(view * own.rect(&nodes, output)));
     // The button shows all of it.
-    own.fit(&nodes, pane, *ZOOM.start());
+    own.fit(&nodes, pane, *ZOOM.start(), *ZOOM.start());
     let view = own.view.unwrap();
     assert!(view.scaling < READ[0]);
     assert!(inside.contains_rect(view * own.bounds(&nodes).shrink(1.0)));
+}
+
+#[test]
+fn a_graph_of_three_nodes_opens_whole_on_a_phone() {
+    let mut arena = Arena::new();
+    let (edit, picture) = crate::doc::create(&crate::doc::NewPicture {
+        width: 32,
+        height: 32,
+        ..Default::default()
+    })
+    .unwrap();
+    let mut history = sue_core::UndoStack::new();
+    history.apply(&mut arena, edit).unwrap();
+    let nodes = Nodes::of(&arena, picture);
+    let output = nodes.output().unwrap();
+    let wide = |x: f32| nodes.change("Move".to_owned(), vec![GraphOp::Move(output, [x, 0.0])]);
+    let mut edits = vec![wide(520.0), wide(1040.0)];
+    let phone = Rect::from_min_size(Pos2::ZERO, vec2(336.0, 190.0));
+    let mut own = NodesUi {
+        touch: true,
+        ..Default::default()
+    };
+    history.apply(&mut arena, edits.remove(0)).unwrap();
+    let nodes = Nodes::of(&arena, picture);
+    own.fit(&nodes, phone, READ[1], PART[1]);
+    let view = own.view.unwrap();
+    assert!((READ[1]..PART[1]).contains(&view.scaling), "{view:?}");
+    assert!(phone.contains_rect(view * own.bounds(&nodes).shrink(1.0)));
+    // A longer one would be too small to read: a part of it, as large as
+    // fingers need it.
+    history.apply(&mut arena, edits.remove(0)).unwrap();
+    let nodes = Nodes::of(&arena, picture);
+    own.fit(&nodes, phone, READ[1], PART[1]);
+    let view = own.view.unwrap();
+    assert_eq!(view.scaling, PART[1]);
+    assert!(phone.contains_rect(view * own.rect(&nodes, output)));
 }

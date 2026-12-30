@@ -615,6 +615,51 @@ fn keys_move_the_values_and_go_with_the_timeline() {
 }
 
 #[test]
+fn the_file_of_a_node_is_exchanged_and_everything_else_stays() {
+    let mut scene = Scene::new([32, 32], Some(Color::srgb8(255, 255, 255)), false);
+    let plain = |ink: [u8; 4]| {
+        let bytes = ink.repeat(32 * 32);
+        RasterTile2D::from_bytes(32, 32, PixelFormat::Rgba8, bytes).unwrap()
+    };
+    let (edit, node) = scene
+        .nodes()
+        .add_file([40., 60.], "moon.png", plain([9, 9, 9, 255]));
+    scene.apply(edit);
+    scene.show(node);
+    let (moon, entities) = (scene.flat(), scene.arena.iter().count());
+    let old = scene.nodes().file(node).unwrap();
+    let place = |scene: &Scene| scene.nodes().graph().node(node).unwrap().position;
+
+    let edit = scene
+        .nodes()
+        .set_file(node, "sun.png", plain([250, 200, 0, 255]));
+    scene.apply(edit);
+    assert_eq!(scene.nodes().name(node), "sun.png");
+    assert_eq!(place(&scene), [40., 60.]);
+    assert_eq!(scene.flat().bytes().unwrap()[..4], [250, 200, 0, 255]);
+    // The picture it had is not left in the document.
+    assert!(scene.arena.get_by_id(old).is_err());
+    assert_eq!(scene.arena.iter().count(), entities);
+
+    scene.history.undo(&mut scene.arena).unwrap();
+    assert_eq!(scene.nodes().name(node), "moon.png");
+    assert_eq!(scene.nodes().file(node), Some(old));
+    assert_eq!(scene.flat(), moon);
+    scene.history.redo(&mut scene.arena).unwrap();
+    assert_eq!(scene.nodes().name(node), "sun.png");
+    // One whose picture is gone takes another too.
+    let gone = scene.nodes().file(node).unwrap();
+    scene.apply(Edit::new("Delete").then(DespawnEntity::new(gone)));
+    assert!(scene.nodes().problem(node).is_some());
+    let edit = scene
+        .nodes()
+        .set_file(node, "moon.png", plain([9, 9, 9, 255]));
+    scene.apply(edit);
+    assert_eq!(scene.nodes().problem(node), None);
+    assert_eq!(scene.flat(), moon);
+}
+
+#[test]
 fn a_deleted_or_renamed_layer_breaks_nothing() {
     let mut scene = Scene::new([32, 32], Some(Color::srgb8(255, 255, 255)), false);
     let lamp = scene.layer("Lamp", |_, _| [1., 0., 0., 0.5]);

@@ -191,6 +191,19 @@ impl Rows<'_, '_> {
         }
     }
 
+    /// The name of the file. A click on it chooses another one.
+    fn file(&mut self) {
+        let name = self.world.seen.name(self.key);
+        let label = Kind::Picture.label();
+        let salt = ("node-file", self.key);
+        let width = self.ui.available_width();
+        let theme = self.world.theme;
+        if wm_ui::picker_box(self.ui, salt, &name, &label, false, width, theme).clicked() {
+            self.own.picked = Some(Picked::Node(self.key));
+            self.asks.push(Ask::File(ForFile::Node(self.key)));
+        }
+    }
+
     /// What a list shows for something that is gone.
     fn missing(&self) -> String {
         let problem = self.world.seen.problem(self.key);
@@ -312,7 +325,6 @@ impl SuePaint {
         let width = filter.as_ref().map_or(WIDTH, width_of);
         let row = Density::of(scene).control_height();
         let name = match kind {
-            Some(Kind::Picture) => seen.name(key),
             Some(kind) => kind.label(),
             // A newer Sue made it.
             None => node.node_type.clone(),
@@ -411,6 +423,7 @@ impl SuePaint {
         match kind {
             Some(Kind::Layer) => rows.layer(),
             Some(Kind::World) => rows.camera(),
+            Some(Kind::Picture) => rows.file(),
             Some(Kind::Merge) => rows.merge(),
             Some(Kind::Mask) => rows.mask(),
             _ => {}
