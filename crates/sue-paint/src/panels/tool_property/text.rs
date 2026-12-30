@@ -8,6 +8,14 @@ use super::{Category, Rows};
 use crate::lettering::Typing;
 use crate::tools::SubTool;
 
+/// The signs of comic lettering a keyboard has no key for: hearts, stars,
+/// notes, the marks of a shout, a wavy line, quotes, rings and arrows.
+const SIGNS: [char; 24] = [
+    '\u{2665}', '\u{2661}', '\u{2605}', '\u{2606}', '\u{266a}', '\u{266b}', '\u{203c}', '\u{2049}',
+    '\u{ff01}', '\u{ff1f}', '\u{2026}', '\u{301c}', '\u{203b}', '\u{25cb}', '\u{25cf}', '\u{25ce}',
+    '\u{300c}', '\u{300d}', '\u{300e}', '\u{300f}', '\u{2190}', '\u{2191}', '\u{2192}', '\u{2193}',
+];
+
 /// Clip Studio Paint's Text tool property: the font, its size,
 /// the direction and the justification, also for the words
 /// being typed. Returns the command a button asks for.
@@ -87,8 +95,11 @@ pub(super) fn text_properties(
             tr!("justify-end"),
         ],
     );
-    // Ruby (furigana): a reading over the selected words.
     if let Some(typing) = typing {
+        rows.row(ui, "signs", Category::Text, |ui, _, _| {
+            signs_rows(ui, typing, theme);
+        });
+        // Ruby (furigana): a reading over the selected words.
         rows.row(ui, "ruby", Category::Text, |ui, _, _| {
             ruby_rows(ui, typing, theme)
         });
@@ -193,6 +204,21 @@ fn font_row(ui: &mut Ui, sub: &mut SubTool, theme: &Theme) {
         },
     );
     ui.data_mut(|data| data.insert_temp(open_id, open && !picked));
+}
+
+/// Clip Studio Paint's Character palette in short: a click types a sign.
+fn signs_rows(ui: &mut Ui, typing: &mut Typing, theme: &Theme) {
+    super::name_cell(ui, &tr!("text-signs"), theme);
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = egui::Vec2::splat(theme.space(Space::P2));
+        for sign in SIGNS {
+            let sign = sign.to_string();
+            let salt = ("sue-paint-text-sign", &sign);
+            if sue_wm::ui::button(salt, &sign).show(ui, theme).clicked() {
+                typing.insert(&sign);
+            }
+        }
+    });
 }
 
 /// The reading of the words picked, and the buttons that set and remove

@@ -2629,6 +2629,7 @@ no-person-in-photo = No person could be found clearly enough in the photo
 no-hand-in-photo = No hand could be found clearly enough in the photo
 model-download-damaged = { $name } did not download whole; try again
 paint-unpainted-area = Paint unpainted area
+text-signs = Symbols
 ruby = Ruby
 ruby-hint = Reading for the selected words
 set-ruby = Set ruby

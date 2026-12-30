@@ -30,6 +30,9 @@ follow [Semantic Versioning](https://semver.org/).
 - With the Text tool, Tool Property shows the font, size and style of the
   text layer you pick, and changes them without typing into the words.
 
+- Type hearts, stars, notes, arrows and Japanese marks from Symbols in
+  the Text tool's Tool Property. Japanese words show in every font.
+
 - Print a story as a booklet: two pages to a side, in the order that
   reads right once the sheets are folded.
 
@@ -769,6 +772,12 @@ follow [Semantic Versioning](https://semver.org/).
 - Lettering from a `.clip` keeps its bold, italic, underline, strike,
   font, size and color for each word, and its alignment, on opening and
   on export.
+
+- Turned and slanted lettering from a `.clip` looks as it did there, and
+  fonts are found by the names Clip Studio Paint gives them.
+
+- Border effects are as wide as in Clip Studio Paint. They were a pixel
+  too thin.
 
 - Words of a text layer that was moved show where they are while you type
   in them.

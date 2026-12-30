@@ -455,6 +455,19 @@ pub fn resolve(ctx: &egui::Context, name: &str, bold: bool, italic: bool) -> Res
     stand_in
 }
 
+/// The bytes of a font Sue ships, held once for everyone who letters
+/// with it. `slot` is its place among them.
+fn held(slot: usize, bytes: &'static [u8]) -> Arc<Vec<u8>> {
+    static HELD: [OnceLock<Arc<Vec<u8>>>; 3] = [const { OnceLock::new() }; 3];
+    HELD[slot].get_or_init(|| Arc::new(bytes.to_vec())).clone()
+}
+
+/// The bundled Japanese face, for characters a text's own font lacks.
+#[must_use]
+pub fn japanese() -> (Arc<Vec<u8>>, u32) {
+    (held(2, M_PLUS), 0)
+}
+
 /// The file of `name`'s face closest to `bold` and `italic`, with its index
 /// in a collection, for exporters that embed fonts. The bundled families
 /// answer with the fonts Sue ships.
@@ -471,7 +484,7 @@ pub fn face_bytes(name: &str, bold: bool, italic: bool) -> Option<(Arc<Vec<u8>>,
         } else {
             Weight::Regular
         };
-        return Some((Arc::new(weight.bytes().to_vec()), 0));
+        return Some((held(usize::from(bold), weight.bytes()), 0));
     }
     let face = find(name)?.face(bold, italic)?.clone();
     let mut library = library();

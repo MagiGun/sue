@@ -1110,6 +1110,32 @@ mod tests {
     }
 
     #[test]
+    fn japanese_words_are_lettered_in_any_font() {
+        let words = "\u{30c9}\u{30ad}\u{ff01} \u{6f2b}\u{753b}";
+        for font in ["", "Hack"] {
+            let shout = TextSpec {
+                font,
+                ..spec(words, true)
+            };
+            assert_eq!(measure_text(&shout).missing, 0, "{font}");
+            // Bold is bold here too.
+            let ink = |bold: bool| {
+                let mut shout = shout;
+                shout.style.bold = bold;
+                let mut pixels = vec![0; 200 * 200 * 4];
+                draw_text(&mut pixels, 200, 200, &shout);
+                pixels
+                    .iter()
+                    .skip(3)
+                    .step_by(4)
+                    .map(|a| u64::from(*a))
+                    .sum::<u64>()
+            };
+            assert!(ink(true) > ink(false) * 11 / 10);
+        }
+    }
+
+    #[test]
     fn measuring_keeps_the_rendered_bounds_and_finds_missing_glyphs() {
         let ruby = [Ruby {
             range: 0..2,

@@ -16,7 +16,10 @@ pub(super) struct Files {
     /// file of each weight and slant.
     families: Vec<(String, [usize; 4])>,
     primary: usize,
+    /// Where the faces begin that lend what the families lack: signs
+    /// first, then from `letters` on those with letters.
     fallback: usize,
+    letters: usize,
 }
 
 fn key(bold: bool, italic: bool) -> usize {
@@ -118,8 +121,14 @@ impl Files {
                         .find_map(|name| fonts::face_bytes(name, false, false)),
                 );
             }
+        }
+        let letters = files.len();
+        if words().any(|text| !text.is_ascii()) {
             if !spec.font.is_empty() && !spec.font.eq_ignore_ascii_case(fonts::SANS) {
                 files.extend(fonts::face_bytes("", false, false));
+            }
+            if words().flat_map(str::chars).any(|ch| ch >= '\u{2000}') {
+                files.push(fonts::japanese());
             }
         }
         Some(Self {
@@ -127,6 +136,7 @@ impl Files {
             primary: families[0].1[primary],
             families,
             fallback,
+            letters,
         })
     }
 
@@ -268,6 +278,8 @@ impl Faces<'_> {
                 .map_or(spec.size * 0.5, |units| f32::from(units) * font.scale)
                 * scale
         };
+        // A sign lent by another face is not made bold or slanted.
+        let styled = face < self.files.fallback || face >= self.files.letters;
         Letter {
             face,
             id,
@@ -283,8 +295,8 @@ impl Faces<'_> {
             } else {
                 index
             },
-            bold: bold && font.face.weight().to_number() < 600 && face < self.files.fallback,
-            italic: italic && !font.face.is_italic() && face < self.files.fallback,
+            bold: bold && font.face.weight().to_number() < 600 && styled,
+            italic: italic && !font.face.is_italic() && styled,
         }
     }
 

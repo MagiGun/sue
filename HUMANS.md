@@ -1029,6 +1029,9 @@ Once a canvas is open:
 - **Text on Curve** (the Text tool's second sub tool): draw a curve, then
   type, and the words follow it, each letter turned with it; more lines
   follow it further down.
+- **Symbols:** while typing, Symbols in Tool Property types a heart, a
+  star, a note, an arrow or a Japanese mark where the caret is. Japanese
+  words show in any font: what the font lacks comes from Sue's own.
 - **Ruby** (furigana): while typing, select some words, type their
   reading in Tool Property' Ruby field and press Enter (or Set ruby). The
   reading sits small over them, or to their right in vertical text, and

@@ -165,6 +165,18 @@ impl Typing {
         self.place = Some((index, self.anchor));
     }
 
+    /// Types `sign` where the caret is, over what is picked.
+    pub(crate) fn insert(&mut self, sign: &str) {
+        let before = self.lettering.content.clone();
+        let over = self.lettering.bytes_of(&self.selected);
+        self.lettering.content.replace_range(over, sign);
+        self.lettering.follow_edit(&before);
+        let end = self.selected.start + sign.chars().count();
+        self.anchor = end;
+        self.selected = end..end;
+        self.place = Some((end, end));
+    }
+
     /// Picks the word around the character `index`, or with `line` its
     /// whole line.
     pub(super) fn pick_around(&mut self, index: usize, line: bool) {

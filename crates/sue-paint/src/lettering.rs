@@ -1340,6 +1340,17 @@ mod tests {
             assert_eq!((typing.layer, typing.place), (Some(title), Some((5, 5))));
             assert!(typing.holds(pos2(x0 + 501.0, middle)));
             assert!(!typing.holds(pos2(x0 + 1.0, middle)));
+            // A sign of the Symbols row lands at the caret, over what is
+            // picked.
+            let typing = paint.typing.as_mut().unwrap();
+            typing.selected = 4..5;
+            typing.insert("\u{2665}");
+            typing.insert("!");
+            assert_eq!(typing.lettering.content, "Titl\u{2665}!");
+            assert_eq!(typing.place, Some((6, 6)));
+            paint.finish_typing(cx);
+            let entity = cx.world.arena.get_by_id(title).unwrap();
+            assert_eq!(Lettering::of(entity).unwrap().content, "Titl\u{2665}!");
         });
     }
 
