@@ -234,3 +234,82 @@ fn p85_change_canvas_height_keeps_the_picture_at_the_top() {
     assert_eq!(canvas(&paint), [320, 480]);
     assert_eq!(look(&paint, 480), before);
 }
+
+fn stack(paint: &PaintDriver) -> Vec<EntityId> {
+    let arena = &paint.runtime.engine.world.arena;
+    sue_paint::doc::layers(arena, picture(paint))
+        .into_iter()
+        .map(|info| info.id)
+        .collect()
+}
+
+/// Selects the box from `from` to `to`, points from the middle of the
+/// canvas, and puts the tone Simple Tone Settings offers there.
+fn tone(paint: &mut PaintDriver, from: egui::Vec2, to: egui::Vec2, together: bool) {
+    paint.command("tool.selection");
+    paint.settle(4);
+    let middle = paint_middle(&paint.runtime);
+    paint.drag(middle + from, middle + to, egui::PointerButton::Primary);
+    paint.settle(4);
+    paint.command("layer.new.tone");
+    paint.settle(4);
+    let asked = "Add to the layer with the same tone";
+    assert!(says(paint, asked));
+    if !together {
+        paint.click_text(asked);
+    }
+    paint.click_text("OK");
+    paint.settle(4);
+}
+
+/// Undoes until `depth` steps are left.
+fn back_to(paint: &mut PaintDriver, depth: usize) {
+    while paint.runtime.engine.history.depth() > depth {
+        paint.command("edit.undo");
+        paint.settle(4);
+    }
+}
+
+#[test]
+fn p85_a_tone_goes_into_the_layer_that_has_it() {
+    let (host, root) = runtime("p85-same-tone");
+    last_canvas(&root, 320, 480);
+    let mut paint = PaintDriver::with(host, root);
+    let count = stack(&paint).len();
+    let (left, right) = (vec2(-60.0, -60.0), vec2(20.0, -60.0));
+    let size = vec2(40.0, 50.0);
+    tone(&mut paint, left, left + size, true);
+    assert_eq!(stack(&paint).len(), count + 1, "the first of its kind");
+    let one = look(&paint, 480);
+
+    // Beside it, once on a layer of its own and once together: the same
+    // picture, one layer less.
+    let depth = paint.runtime.engine.history.depth();
+    tone(&mut paint, right, right + size, false);
+    let apart = look(&paint, 480);
+    assert_eq!(stack(&paint).len(), count + 2);
+    assert_ne!(apart, one);
+    back_to(&mut paint, depth);
+    assert_eq!(look(&paint, 480), one);
+    tone(&mut paint, right, right + size, true);
+    assert_eq!(stack(&paint).len(), count + 1);
+    assert_eq!(look(&paint, 480), apart, "pixel for pixel");
+    // One step takes it back.
+    let done = paint.runtime.engine.history.depth();
+    back_to(&mut paint, done - 1);
+    assert_eq!(look(&paint, 480), one);
+    back_to(&mut paint, depth);
+
+    // Merge Down does the same with two layers of one tone.
+    tone(&mut paint, right, right + size, false);
+    assert_eq!(stack(&paint).len(), count + 2);
+    paint.command("layer.merge_down");
+    paint.settle(4);
+    let merged = stack(&paint);
+    assert_eq!(merged.len(), count + 1);
+    assert_eq!(look(&paint, 480), apart);
+    let arena = &paint.runtime.engine.world.arena;
+    let top = arena.get_by_id(*merged.last().unwrap()).unwrap();
+    let toned = top.property(sue_paint::effects::TONE);
+    assert_eq!(toned.and_then(|value| value.as_bool()), Some(true));
+}

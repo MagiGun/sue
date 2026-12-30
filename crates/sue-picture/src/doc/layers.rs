@@ -486,6 +486,16 @@ pub fn merge_down_at(
         let edit = Bake::Remove.timing(arena, picture, &block, edit)?;
         Ok((edit, below.id))
     };
+    // Two layers of one tone stay that tone, its settings open to change,
+    // when the picture looks the same.
+    if light.is_none()
+        && let Some(pixels) = super::tones::tone_into(arena, picture, layer, below.id)
+    {
+        let edit = Edit::new(tr!("merge", name = stack[index].name))
+            .then(pixels)
+            .then(DespawnEntity::new(layer));
+        return finish(edit);
+    }
     if light.is_none()
         && (!super::picked::merges_plainly(arena, layer)
             || crate::anim::timeline(arena, picture).is_some_and(|timeline| {
