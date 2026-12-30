@@ -1183,9 +1183,9 @@ impl BrushPicture {
     /// A tip to stamp, including its colors when the brush asks for them.
     #[must_use]
     pub fn of_tip(shape: &TipShape, keep_colors: bool) -> Option<Self> {
-        let side = shape.side;
-        let count = (side as usize).checked_mul(side as usize)?;
-        if side == 0 || shape.cover.len() != count {
+        let (width, height) = (shape.width(), shape.side);
+        let count = (width as usize).checked_mul(height as usize)?;
+        if count == 0 || shape.cover.len() != count {
             return None;
         }
         if keep_colors
@@ -1193,8 +1193,8 @@ impl BrushPicture {
             && rgba.len() == count
         {
             return Some(Self {
-                width: side,
-                height: side,
+                width,
+                height,
                 coverage: rgba.iter().map(|pixel| pixel[3]).collect(),
                 rgb: Some(
                     rgba.iter()
@@ -1221,8 +1221,8 @@ impl BrushPicture {
                     .collect()
             });
         Some(Self {
-            width: side,
-            height: side,
+            width,
+            height,
             coverage,
             rgb,
         })
@@ -3241,6 +3241,7 @@ mod tests {
         let replaced = crate::brush::register_shape(TipShape {
             name,
             side: 2,
+            long: 1,
             cover: vec![0.0; 4],
             colors: None,
             opaque_rgba: None,
@@ -3261,6 +3262,7 @@ mod tests {
         let make = |rgb| TipShape {
             name: "same silhouette".into(),
             side: 2,
+            long: 1,
             cover: vec![0.0, 0.5, 1.0, 1.0],
             colors: Some(vec![rgb; 4]),
             opaque_rgba: None,

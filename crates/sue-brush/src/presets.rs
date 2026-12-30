@@ -13,7 +13,7 @@
 
 use std::sync::LazyLock;
 
-use crate::paint::{field as paint_field, key as paint_key};
+use crate::paint::{Flip, TipOrder, field as paint_field, key as paint_key};
 use crate::texture::{DryMedium, TextureMode};
 use sue_model::BrushPreset;
 use sue_model::brush::{
@@ -130,6 +130,8 @@ struct Make {
     grain: f32,
     mix: f32,
     shape: Option<&'static str>,
+    /// More pictures, one of them all taken at random for each dab.
+    more: &'static [&'static str],
     ribbon: bool,
     follow: bool,
     size_jitter: f32,
@@ -174,6 +176,7 @@ impl Make {
             grain: 0.0,
             mix: 0.0,
             shape: None,
+            more: &[],
             ribbon: false,
             follow: false,
             size_jitter: 0.0,
@@ -418,6 +421,17 @@ impl Make {
         self
     }
 
+    /// Takes its picture or one of `more` for each dab, as it is or
+    /// flipped across, all by chance.
+    fn varied(mut self, more: &'static [&'static str]) -> Self {
+        self.more = more;
+        let random = TipOrder::Random.name().as_bytes();
+        extra(&mut self.preset, paint_field::TIP_ORDER, random);
+        let random = Flip::Random.name().as_bytes();
+        extra(&mut self.preset, paint_field::FLIP_X, random);
+        self
+    }
+
     /// Sets the paint behaviours' flag `key`.
     fn flag(mut self, key: &str) -> Self {
         extra(&mut self.preset, key, &[1]);
@@ -559,7 +573,10 @@ impl Make {
         }
         preset.tip = match self.shape {
             Some(name) => TipSource::Images {
-                pictures: vec![PictureRef::Named(name.to_owned())],
+                pictures: std::iter::once(&name)
+                    .chain(self.more)
+                    .map(|name| PictureRef::Named((*name).to_owned()))
+                    .collect(),
                 pick: Pick::Random,
                 keep_colors: false,
             },
@@ -632,6 +649,8 @@ fn make_builtin() -> Vec<BrushPreset> {
     let nature = |id: &str, name: &str, shape: &'static str, size: f32, spacing: f32| {
         Make::deco(id, name, "Nature", shape, size, spacing)
     };
+    let building =
+        |id: &str, name: &'static str, size: f32| Make::deco(id, name, "Building", name, size, 1.0);
     let clothing = |id: &str, name: &str, shape: &'static str, size: f32, spacing: f32| {
         Make::deco(id, name, "Clothing", shape, size, spacing)
     };
@@ -1114,6 +1133,24 @@ fn make_builtin() -> Vec<BrushPreset> {
             1.0,
         )
         .ribbon(),
+        // Buildings and streets for backgrounds: bands drawn in pen
+        // lines, and a skyline that takes other houses for every dab.
+        building("sue.decoration.brick_wall", "Brick wall", 160.0).ribbon(),
+        building("sue.decoration.cobbles", "Cobbles", 160.0).ribbon(),
+        building("sue.decoration.roof_tiles", "Roof tiles", 160.0).ribbon(),
+        building("sue.decoration.windows", "Windows", 180.0).ribbon(),
+        building("sue.decoration.wooden_fence", "Wooden fence", 120.0).ribbon(),
+        building("sue.decoration.chain_link_fence", "Chain-link fence", 140.0).ribbon(),
+        building("sue.decoration.railing", "Railing", 120.0).ribbon(),
+        building("sue.decoration.power_lines", "Power lines", 240.0).ribbon(),
+        building("sue.decoration.distant_city", "Distant city", 200.0)
+            .spacing(0.94)
+            .varied(&[
+                "Distant city 2",
+                "Distant city 3",
+                "Distant city 4",
+                "Distant city 5",
+            ]),
         // The Eraser tool, with Clip Studio Paint's defaults.
         eraser("sue.eraser.hard", "Hard", 30.0)
             .no_size_pressure()
@@ -1231,6 +1268,23 @@ pub fn keep_unsaid(base: &BrushPreset, mut read: BrushPreset) -> BrushPreset {
         mixing.load = kept.load;
         mixing.pull = kept.pull;
         mixing.blur = kept.blur;
+    }
+    // The old text names the first picture and counts the others.
+    if let (TipSource::Images { pictures, .. }, TipSource::Images { pictures: kept, .. }) =
+        (&mut read.tip, &base.tip)
+        && kept.len() > 1
+        && pictures.first() == kept.first()
+    {
+        let count = format!("{}shape_count", BrushPreset::LEGACY);
+        let said = kept.len().to_string();
+        if let Some(at) = read
+            .extra
+            .iter()
+            .position(|(key, bytes)| *key == count && *bytes == said.as_bytes())
+        {
+            read.extra.remove(at);
+            pictures.clone_from(kept);
+        }
     }
     // The old text has no word for a blender: it stays one.
     if matches!(base.engine, EngineKind::Blend(_)) {
@@ -1562,7 +1616,7 @@ mod tests {
     fn ids_are_unique_stable_and_name_their_tool() {
         let presets = builtin();
         let mut ids: Vec<&str> = presets.iter().map(|preset| preset.id.as_str()).collect();
-        assert_eq!(ids.len(), 72);
+        assert_eq!(ids.len(), 81);
         ids.sort_unstable();
         ids.dedup();
         assert_eq!(ids.len(), presets.len(), "no id twice");

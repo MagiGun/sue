@@ -8,6 +8,8 @@
 //! jitter, and turning with the line. The shapes are drawn here from their
 //! geometry, so they are Sue's own and crisp at any size.
 
+mod building;
+mod drawing;
 mod dry;
 mod fibers;
 mod graphite;
@@ -15,6 +17,7 @@ mod scenery;
 
 use std::f32::consts::{PI, TAU};
 
+use crate::brush::legacy::register_shapes_later;
 use crate::brush::{TipShape, register_shape};
 
 /// How many samples a shape has across.
@@ -92,12 +95,13 @@ pub fn shape(name: &str) -> u32 {
     }
     static IDS: std::sync::OnceLock<Vec<(&'static str, u32)>> = std::sync::OnceLock::new();
     let ids = IDS.get_or_init(|| {
-        SHAPES
+        let mut ids: Vec<_> = SHAPES
             .iter()
             .map(|(name, inside)| {
                 let id = register_shape(TipShape {
                     name: (*name).to_owned(),
                     side: SIDE,
+                    long: 1,
                     cover: coverage(*inside, SIDE),
                     colors: None,
                     opaque_rgba: None,
@@ -105,11 +109,23 @@ pub fn shape(name: &str) -> u32 {
                 (*name, id)
             })
             .chain(scenery::tips().map(|(name, tip)| (name, register_shape(tip))))
-            .collect()
+            .collect();
+        // The buildings are large, so each is drawn for its first stroke.
+        let buildings = building::TIPS.map(|(name, draw)| (name, move || draw().tip(name)));
+        let later = register_shapes_later(buildings);
+        ids.extend(building::TIPS.iter().map(|(name, _)| *name).zip(later));
+        ids
     });
     ids.iter()
         .find(|(known, _)| *known == name)
         .map_or(0, |(_, id)| *id)
+}
+
+/// Whether `id` is one of the large tips drawn in fine pen lines, which
+/// a small sample of a brush has to show as large as it can.
+#[must_use]
+pub fn fine(id: u32) -> bool {
+    id != 0 && building::TIPS.iter().any(|(name, _)| shape(name) == id)
 }
 
 /// The brush tip for a brush read from a downloaded file (see

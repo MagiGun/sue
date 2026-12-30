@@ -23,7 +23,19 @@ fn sub_tools_take_their_preset_settings() {
     assert_eq!(eraser[0].kind, 0);
     let decoration = Tool::Decoration.sub_tools();
     let modes: Vec<u8> = decoration.iter().map(|sub| sub.mode).collect();
-    assert_eq!(modes, (0..29).collect::<Vec<u8>>());
+    assert_eq!(modes, (0..38).collect::<Vec<u8>>());
+}
+
+#[test]
+fn the_distant_city_takes_its_own_groups_of_houses() {
+    let _english = sue_lang::scope(sue_lang::ENGLISH);
+    let subs = Tool::Decoration.sub_tools();
+    let city = subs.iter().find(|sub| sub.name == "Distant city").unwrap();
+    assert_eq!(city.tip.shape_count, 5);
+    for n in 0..5 {
+        let shape = sue_picture::brush::shape(city.tip.shape + n).unwrap();
+        assert!(shape.name.starts_with("Distant city"), "{}", shape.name);
+    }
 }
 
 /// Draws every built-in brush, then a G-pen that went out as a `.sut`

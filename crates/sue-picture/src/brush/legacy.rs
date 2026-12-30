@@ -404,10 +404,13 @@ pub struct TipShape {
     pub name: String,
     /// The square's side in samples.
     pub side: u32,
-    /// `side * side` coverages, row by row.
+    /// How many squares it is long: 1 for a stamp, more for a band whose
+    /// repeat is longer than it is high.
+    pub long: u32,
+    /// `side * long * side` coverages, row by row.
     pub cover: Vec<f32>,
     /// Its own colors on a transparent background, straight sRGB 0 to 1,
-    /// `side * side` row by row. The legacy renderer uses this field.
+    /// one for each coverage. The legacy renderer uses this field.
     pub colors: Option<Vec<[f32; 3]>>,
     /// Straight RGBA8 for a chromatic image on an opaque background.
     /// Only a new brush set to keep its colors reads this. Old strokes,
@@ -417,6 +420,12 @@ pub struct TipShape {
 }
 
 impl TipShape {
+    /// How many samples a row has.
+    #[must_use]
+    pub const fn width(&self) -> u32 {
+        self.side * self.long
+    }
+
     /// The shape from straight RGBA8 `pixels`: dark paint on an opaque
     /// picture, or the alpha of one with transparency, centered in a
     /// square at most 128 samples a side.
@@ -516,6 +525,7 @@ impl TipShape {
         Some(Self {
             name: name.to_owned(),
             side,
+            long: 1,
             cover,
             colors,
             opaque_rgba,
@@ -527,10 +537,10 @@ impl TipShape {
     #[must_use]
     pub fn color_at(&self, u: f32, v: f32) -> Option<[f32; 3]> {
         let colors = self.colors.as_ref()?;
-        let side = self.side as f32;
-        let x = ((u + 1.0) * 0.5 * side).clamp(0.0, side - 1.0) as usize;
+        let (width, side) = (self.width() as f32, self.side as f32);
+        let x = ((u + 1.0) * 0.5 * width).clamp(0.0, width - 1.0) as usize;
         let y = ((v + 1.0) * 0.5 * side).clamp(0.0, side - 1.0) as usize;
-        colors.get(y * self.side as usize + x).copied()
+        colors.get(y * self.width() as usize + x).copied()
     }
 
     /// Its coverage at `(u, v)`, each -1 to 1 across the tip, bilinear.
@@ -539,49 +549,96 @@ impl TipShape {
         if u.abs() > 1.0 || v.abs() > 1.0 {
             return 0.0;
         }
-        let side = self.side as f32;
-        let x = ((u + 1.0) * 0.5 * side - 0.5).clamp(0.0, side - 1.0);
+        let (width, side) = (self.width() as f32, self.side as f32);
+        let x = ((u + 1.0) * 0.5 * width - 0.5).clamp(0.0, width - 1.0);
         let y = ((v + 1.0) * 0.5 * side - 0.5).clamp(0.0, side - 1.0);
         let (x0, y0) = (x.floor() as u32, y.floor() as u32);
-        let (x1, y1) = ((x0 + 1).min(self.side - 1), (y0 + 1).min(self.side - 1));
+        let (x1, y1) = ((x0 + 1).min(self.width() - 1), (y0 + 1).min(self.side - 1));
         let (fx, fy) = (x - x0 as f32, y - y0 as f32);
-        let get = |x: u32, y: u32| self.cover[(y * self.side + x) as usize];
+        let get = |x: u32, y: u32| self.cover[(y * self.width() + x) as usize];
         let top = get(x0, y0) + (get(x1, y0) - get(x0, y0)) * fx;
         let bottom = get(x0, y1) + (get(x1, y1) - get(x0, y1)) * fx;
         top + (bottom - top) * fy
     }
 }
 
-fn shapes_lock() -> &'static std::sync::RwLock<Vec<std::sync::Arc<TipShape>>> {
-    static SHAPES: std::sync::OnceLock<std::sync::RwLock<Vec<std::sync::Arc<TipShape>>>> =
-        std::sync::OnceLock::new();
+/// A shape in the registry, drawn when it is first asked for.
+struct Known {
+    name: String,
+    shape: std::sync::LazyLock<std::sync::Arc<TipShape>, DrawShape>,
+}
+
+type DrawShape = Box<dyn FnOnce() -> std::sync::Arc<TipShape> + Send>;
+
+impl Known {
+    fn new(name: &str, draw: DrawShape) -> std::sync::Arc<Self> {
+        std::sync::Arc::new(Self {
+            name: name.to_owned(),
+            shape: std::sync::LazyLock::new(draw),
+        })
+    }
+
+    fn drawn(shape: std::sync::Arc<TipShape>) -> std::sync::Arc<Self> {
+        let name = shape.name.clone();
+        Self::new(&name, Box::new(move || shape))
+    }
+}
+
+type Shapes = std::sync::RwLock<Vec<std::sync::Arc<Known>>>;
+
+fn shapes_lock() -> &'static Shapes {
+    static SHAPES: std::sync::OnceLock<Shapes> = std::sync::OnceLock::new();
     SHAPES.get_or_init(|| std::sync::RwLock::new(Vec::new()))
 }
 
 /// Makes `shape` a brush tip shape (a same-named one is replaced) and
 /// returns its number for [`Tip::shape`].
 pub fn register_shape(shape: TipShape) -> u32 {
+    register_known(vec![Known::drawn(std::sync::Arc::new(shape))])[0]
+}
+
+/// As [`register_shape`] for shapes that take a while to draw: each is
+/// known by its name at once and drawn when a brush first asks for it.
+/// New ones get numbers that follow each other.
+pub(crate) fn register_shapes_later<Draw: FnOnce() -> TipShape + Send + 'static>(
+    shapes: impl IntoIterator<Item = (&'static str, Draw)>,
+) -> Vec<u32> {
+    register_known(
+        shapes
+            .into_iter()
+            .map(|(name, draw)| Known::new(name, Box::new(move || std::sync::Arc::new(draw()))))
+            .collect(),
+    )
+}
+
+fn register_known(incoming: Vec<std::sync::Arc<Known>>) -> Vec<u32> {
     let mut shapes = shapes_lock()
         .write()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let shape = std::sync::Arc::new(shape);
-    if let Some(index) = shapes.iter().position(|known| known.name == shape.name) {
-        shapes[index] = shape;
-        return index as u32 + 1;
-    }
-    shapes.push(shape);
-    shapes.len() as u32
+    incoming
+        .into_iter()
+        .map(|shape| {
+            if let Some(index) = shapes.iter().position(|known| known.name == shape.name) {
+                shapes[index] = shape;
+                return index as u32 + 1;
+            }
+            shapes.push(shape);
+            shapes.len() as u32
+        })
+        .collect()
 }
 
 /// The brush tip shape numbered `id`.
 #[must_use]
 pub fn shape(id: u32) -> Option<std::sync::Arc<TipShape>> {
     let index = id.checked_sub(1)? as usize;
-    shapes_lock()
+    let known = shapes_lock()
         .read()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .get(index)
-        .cloned()
+        .cloned()?;
+    // Drawn, if it still has to be, with the registry free for others.
+    Some(std::sync::Arc::clone(&known.shape))
 }
 
 /// Check the entire batch, commit its backing store, then publish new
@@ -610,12 +667,13 @@ pub fn install_shapes_after<E>(
             .enumerate()
             .find(|(_, known)| known.name == shape.name)
         {
+            let known: &std::sync::Arc<TipShape> = &known.shape;
             if !std::sync::Arc::ptr_eq(known, shape) && known != shape {
                 return Err(conflict(&shape.name));
             }
             ids.push(index as u32 + 1);
         } else {
-            pending.push(shape.clone());
+            pending.push(Known::drawn(shape.clone()));
             ids.push((shapes.len() + pending.len()) as u32);
         }
     }
@@ -2013,7 +2071,7 @@ impl Stroke {
         );
         let radius = (radius * a.width.max(b.width)).max(0.5);
         let strength = (strength * a.alpha.max(b.alpha)).min(1.0);
-        let tile = (radius * 2.0 * self.tip.spacing).max(1.0);
+        let tile = (radius * 2.0 * self.tip.spacing * shaped.long as f32).max(1.0);
         let ([ax, ay], [bx, by]) = (a.at, b.at);
         let (dx, dy) = (bx - ax, by - ay);
         let squared = dx * dx + dy * dy;

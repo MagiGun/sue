@@ -18,10 +18,12 @@ pub(super) enum Art {
 }
 
 const MAX_SIDE: u32 = 320;
+/// How much longer than high a band's repeat may be.
+const MAX_LONG: u32 = 4;
 pub(super) const MAX_SAMPLES: usize = 4 * 1024 * 1024;
 
 fn samples(width: u32, height: u32) -> Result<usize, String> {
-    if !(1..=MAX_SIDE).contains(&width) || !(1..=MAX_SIDE).contains(&height) {
+    if !(1..=MAX_SIDE * MAX_LONG).contains(&width) || !(1..=MAX_SIDE).contains(&height) {
         return Err(invalid());
     }
     Ok((width * height) as usize)
@@ -35,12 +37,14 @@ fn check(value: f32) -> Result<f32, String> {
 }
 
 fn shape_bytes(shape: &TipShape) -> Result<Vec<u8>, String> {
-    let n = samples(shape.side, shape.side)?;
+    let n = samples(shape.width(), shape.side)?;
     if shape.cover.len() != n {
         return Err(invalid());
     }
     let mut out = Writer::new();
-    out.u32(shape.side);
+    // A stamp is only its side, as it always was. A band adds the
+    // squares it is longer in the high half, which no side reaches.
+    out.u32(shape.side | ((shape.long - 1) << 16));
     for &value in &shape.cover {
         out.f32(check(value)?);
     }
@@ -75,8 +79,9 @@ fn suffix_for(hash: ContentHash) -> String {
 }
 fn read_shape(name: String, bytes: &[u8], left: &mut usize) -> Result<(ContentHash, Art), String> {
     let mut input = Reader::new(bytes);
-    let side = input.u32().map_err(|_| invalid())?;
-    let n = samples(side, side)?;
+    let size = input.u32().map_err(|_| invalid())?;
+    let (side, long) = (size & 0xffff, (size >> 16) + 1);
+    let n = samples(side * long, side)?;
     *left = left.checked_sub(n).ok_or_else(large)?;
     let float = |input: &mut Reader<'_>| check(input.f32().map_err(|_| invalid())?);
     let cover = (0..n)
@@ -121,6 +126,7 @@ fn read_shape(name: String, bytes: &[u8], left: &mut usize) -> Result<(ContentHa
     let shape = TipShape {
         name: label,
         side,
+        long,
         cover,
         colors,
         opaque_rgba,

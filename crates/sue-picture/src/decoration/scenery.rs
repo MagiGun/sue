@@ -27,6 +27,7 @@ pub(super) fn tips() -> impl Iterator<Item = (&'static str, TipShape)> {
         let shape = TipShape {
             name: name.to_owned(),
             side: SIDE,
+            long: 1,
             cover,
             colors: None,
             opaque_rgba: None,
@@ -40,7 +41,7 @@ pub(super) fn tips() -> impl Iterator<Item = (&'static str, TipShape)> {
 }
 
 /// A number from 0 to 1 that is always the same for `n`.
-fn chance(n: u32) -> f32 {
+pub(super) fn chance(n: u32) -> f32 {
     let mixed = (n + 1).wrapping_mul(0x9E37_79B9);
     let mixed = (mixed ^ (mixed >> 16)).wrapping_mul(0x85EB_CA6B);
     let mixed = (mixed ^ (mixed >> 13)).wrapping_mul(0xC2B2_AE35);

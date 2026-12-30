@@ -387,6 +387,27 @@ fn shared_brush_erasing_multiple_layers_requires_an_explicit_pick() {
 }
 
 #[test]
+fn shared_brush_band_and_skyline_arrive_as_they_were() {
+    for (name, tips, long) in [("Brick wall", 1, 2), ("Distant city", 5, 1)] {
+        let tools = Toolbox::default();
+        let mut original = find(&tools, name).unwrap().clone();
+        original.name = format!("My {name}");
+        let bytes = export(std::slice::from_ref(&original)).unwrap();
+        let package = inspect(&bytes).unwrap();
+        let mut fresh = Toolbox::default();
+        Shelf::default().add(None, &mut fresh, &package).unwrap();
+        let received = find(&fresh, &original.name).unwrap();
+        let shapes = tips_of(received);
+        assert_eq!(shapes.len(), tips, "{name}");
+        assert_ne!(shapes, tips_of(&original), "{name}: the packed ones");
+        for id in shapes {
+            assert_eq!(crate::brush::shape(id).unwrap().long, long, "{name}");
+        }
+        assert_eq!(sample(&original), sample(received), "{name}");
+    }
+}
+
+#[test]
 fn shared_brush_maps_are_unique_per_role_but_keep_all_ordered_dabs() {
     let label = EntityId::new().to_string();
     let hash = crate::material_props::register_paper(&label, &[0, 0, 0, 87], 1, 1).unwrap();

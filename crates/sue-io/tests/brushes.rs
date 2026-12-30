@@ -1047,7 +1047,7 @@ fn the_standard_library_holds_every_built_in_brush_under_stable_ids() {
     assert_eq!(
         groups,
         [
-            "Effect", "Flower", "Hatching", "Nature", "Clothing", "Lines"
+            "Effect", "Flower", "Hatching", "Nature", "Clothing", "Lines", "Building"
         ]
     );
 

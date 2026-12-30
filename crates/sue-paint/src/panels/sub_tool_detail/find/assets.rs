@@ -609,6 +609,7 @@ mod tests {
         let shape = brush::register_shape(brush::TipShape {
             name: "Finder test stamp".into(),
             side: 1,
+            long: 1,
             cover: vec![1.0],
             colors: Some(vec![[1.0, 0.5, 0.0]]),
             opaque_rgba: None,

@@ -153,6 +153,55 @@ fn ledger() {
     std::fs::write(format!("{path}.times"), times).unwrap();
 }
 
+/// A building's band goes on after its repeat as it began, with no join
+/// to see, and ends cleanly.
+#[test]
+fn a_band_repeats_without_a_join() {
+    let _english = sue_lang::scope(sue_lang::ENGLISH);
+    let subs = Tool::Decoration.sub_tools();
+    for (name, long) in [
+        ("Brick wall", 2),
+        ("Cobbles", 2),
+        ("Roof tiles", 2),
+        ("Windows", 2),
+        ("Wooden fence", 2),
+        ("Chain-link fence", 2),
+        ("Railing", 2),
+        ("Power lines", 3),
+    ] {
+        let sub = subs.iter().find(|sub| sub.name == name).unwrap();
+        let size = 64.0;
+        let brush = brush("decoration", sub, size / sub.tip.size).unwrap();
+        let (width, height) = (560_u32, 100_u32);
+        let mut raster = RasterTile2D::new(width, height, PixelFormat::Rgba8).unwrap();
+        // The pen bends a little as it lands and as it lifts.
+        let line: Vec<_> = [[20.0, 48.6], [19.4, 50.6]]
+            .into_iter()
+            .chain((0..=125).map(|step| [20.0 + step as f32 * 4.0, 50.0]))
+            .chain([[520.8, 51.6], [519.6, 52.8]])
+            .map(|at| (at, 0.8))
+            .collect();
+        paint(&brush, &line, &mut raster);
+        let bytes = raster.bytes().unwrap();
+        let alpha = |x: u32, y: u32| i32::from(bytes[((y * width + x) * 4 + 3) as usize]);
+        let tile = size as u32 * long;
+        let mut inked = 0;
+        for y in 0..height {
+            for x in 48..500 - tile {
+                let (a, b) = (alpha(x, y), alpha(x + tile, y));
+                assert!((a - b).abs() <= 6, "{name} at {x}, {y}: {a} and {b}");
+                inked += u32::from(a > 127);
+            }
+            // Nothing past the ends of the stroke, which the hand may
+            // have turned by a hair.
+            for x in (0..14).chain(526..width) {
+                assert_eq!(alpha(x, y), 0, "{name} at {x}, {y}");
+            }
+        }
+        assert!(inked > 500, "{name}: {inked}");
+    }
+}
+
 /// Draws the Decoration sub tools `SUE_DECORATIONS` names (separated by
 /// commas) into the PNG `SUE_DECORATION_SHEET` names: each along a gentle
 /// wave at its own size, then small, then large round a loop that crosses

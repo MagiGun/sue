@@ -105,6 +105,16 @@ sub	decoration	Flowers
 sub	decoration	Clouds
 sub	decoration	Rain
 sub	decoration	Snow
+group	Building
+sub	decoration	Brick wall
+sub	decoration	Cobbles
+sub	decoration	Roof tiles
+sub	decoration	Windows
+sub	decoration	Wooden fence
+sub	decoration	Chain-link fence
+sub	decoration	Railing
+sub	decoration	Power lines
+sub	decoration	Distant city
 group	Ribbon
 sub	decoration	Rope
 sub	decoration	Braid
