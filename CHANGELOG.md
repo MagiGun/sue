@@ -707,6 +707,9 @@ Writer and Sue VE are gone. Sue is now free software under the AGPL.
 
 ### Changed
 
+- A hand pose dropped on one hand of a drawing figure poses that hand
+  only. Dropped elsewhere on the body it still poses both.
+
 - The Timeline palette opens by itself when you make an animation, a
   timeline or an animation folder, or import a movie.
 

@@ -228,11 +228,26 @@ impl Drag {
             if let Some(current) = &target_actor {
                 body.place = current.place;
             }
+            // A hand pose let go on one hand is for that hand.
+            let hand = (choice == Choice::Automatic && self.source.kind == Kind::Hand)
+                .then(|| {
+                    let [a, b, c, d, x, y] = frame
+                        .as_ref()
+                        .and_then(|view| view.warp(arena, layer))
+                        .unwrap_or([1., 0., 0., 1., 0., 0.]);
+                    let offset = LayerStyle::of(arena.get_by_id(layer).ok()?).offset;
+                    let at = [
+                        a * point.x + b * point.y + x - offset[0] as f32,
+                        c * point.x + d * point.y + y - offset[1] as f32,
+                    ];
+                    paint.hand_under(arena, layer, at, reach as f32)
+                })
+                .flatten();
             return Some(Proposal {
                 target_actor,
                 layer: Some(layer),
                 target_revisions: Some([arena.get_by_id(layer).ok()?.revision(), model.revision()]),
-                pose: paint.fitted_material_pose(arena, layer, &self.source)?,
+                pose: paint.fitted_material_pose(arena, layer, &self.source, hand)?,
                 body,
                 camera: paint.view3d_now(arena, layer)?,
                 size: [raster.width(), raster.height()],
@@ -576,6 +591,72 @@ mod tests {
     use super::*;
     use crate::{anim, materials};
     use sue_core::{Rate, ReversibleTransaction, Time};
+
+    #[test]
+    fn a_hand_pose_let_go_on_one_hand_poses_that_hand_alone() {
+        let mut arena = Arena::new();
+        let size = [900, 900];
+        let (mut create, picture) = doc::create(&doc::NewPicture {
+            width: size[0],
+            height: size[1],
+            ..Default::default()
+        })
+        .unwrap();
+        create.apply(&mut arena).unwrap();
+        let model = figure::new_model("Figure");
+        let (mut add, layer) = three::new_layer(&arena, picture, None, "Figure", model).unwrap();
+        add.apply(&mut arena).unwrap();
+        let mut paint = SuePaint::default();
+        paint.sync_docs(&arena);
+        paint.doc_mut().unwrap().layer = Some(layer);
+        let kinds = materials::MaterialKinds::builtin().scan(None);
+        let find = |name: &str| {
+            let material = kinds.iter().find(|m| m.name == name).unwrap();
+            materials::pose_material(material).unwrap()
+        };
+        // Arms out, so both hands show well apart.
+        figure::set_pose(&arena, layer, &find("T-pose").pose, "T-pose")
+            .unwrap()
+            .apply(&mut arena)
+            .unwrap();
+        let drag = Drag {
+            picture,
+            entry: EntityId::from_u128(1),
+            name: "Fist".to_owned(),
+            source: find("Fist"),
+            preview: Mutex::default(),
+        };
+        let sight = paint.figure_sight(&arena, layer).unwrap();
+        let before = sight.pose.clone();
+        let hands = [figure::Side::Left, figure::Side::Right].map(|side| {
+            (0..before.0.len())
+                .filter(|joint| {
+                    figure::pose_part(&sight.body, *joint) == Some(figure::PosePart::Hand(side))
+                })
+                .collect::<Vec<_>>()
+        });
+        let places = figure::solve(&before, &sight.body);
+        let changed = |at: Pos2, choice: Choice| {
+            let pose = drag
+                .proposal(&paint, &arena, size, at, 4, choice)
+                .unwrap()
+                .pose;
+            hands
+                .each_ref()
+                .map(|hand| hand.iter().any(|joint| pose.0[*joint] != before.0[*joint]))
+        };
+        for (side, hand) in hands.iter().enumerate() {
+            // The middle finger's knuckle.
+            let [x, y] = sight.lens.project(places[hand[7]].0).unwrap();
+            let mut only = [false; 2];
+            only[side] = true;
+            assert_eq!(changed(pos2(x, y), Choice::Automatic), only, "hand {side}");
+            assert_eq!(changed(pos2(x, y), Choice::Selected), [true; 2]);
+        }
+        // On the chest it closes both, as before.
+        let [x, y] = sight.lens.project(places[2].0).unwrap();
+        assert_eq!(changed(pos2(x, y), Choice::Automatic), [true; 2]);
+    }
 
     #[test]
     fn pose_drop_outline_follows_the_keyed_target_and_reuses_a_held_preview() {

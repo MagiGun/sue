@@ -1452,9 +1452,10 @@ Once a canvas is open:
   to turn, tilt or open the mouth. The hand is a detailed model with
   knuckles, tendons, veins and nails, left or right. Sue has 21
   hand poses (a fist, pointing, a peace sign, thumbs up, holding, OK,
-  pinch, claw and more) and 26 body poses. A hand pose dropped on a
-  body sets its hands (the one whose arm is picked, or both). The 12
-  head poses include a three-quarter turn and sideways glances.
+  pinch, claw and more) and 26 body poses. A hand pose dropped on
+  one hand of a body sets that hand. Anywhere else on the body it sets
+  the hand whose arm is picked, or both. The 12 head poses include a
+  three-quarter turn and sideways glances.
   **Register pose as material** in Tool Property keeps any
   pose in the Material palette's Poses, with a picture of it; double-click
   one to pose the figure, hand or head you have picked, or to add a new
@@ -2091,7 +2092,7 @@ Drag a pose onto a compatible figure to see its new pose and the target
 name first. Esc cancels. Drop on clear space or use Add Figure to create
 another figure. Apply to selected works even when the selected figure
 is behind another one. Shift and Alt choose these two actions during a
-drag. A hand pose can go directly onto a body.
+drag. A hand pose can go directly onto a body, or onto one of its hands.
 
 Select a handle to see its angles. Hold Shift as you start a ring drag
 for ten times finer movement. Reset joint leaves other joints alone.

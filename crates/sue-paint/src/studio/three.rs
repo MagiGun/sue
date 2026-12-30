@@ -37,6 +37,18 @@ impl SurfaceTool {
     }
 }
 
+/// The side a joint's name says it is on.
+fn side_of(joint: &str) -> Option<crate::figure::Side> {
+    use crate::figure::Side;
+    if joint.starts_with("Left") {
+        Some(Side::Left)
+    } else if joint.starts_with("Right") {
+        Some(Side::Right)
+    } else {
+        None
+    }
+}
+
 impl SuePaint {
     /// Keeps the pose of the figure, hand or head on the current 3D layer
     /// as a pose material, to use again (Clip Studio Paint's Register
@@ -100,7 +112,7 @@ impl SuePaint {
             return;
         };
         if let Some(layer) = self.layer()
-            && let Some(next) = self.fitted_material_pose(&cx.world.arena, layer, &source)
+            && let Some(next) = self.fitted_material_pose(&cx.world.arena, layer, &source, None)
         {
             if !crate::three::scene::editable(&cx.world.arena, layer) {
                 cx.notify(tr!("pose-lib-target"));
@@ -120,13 +132,53 @@ impl SuePaint {
         self.add_3d_layer(cx, &material.name, model);
     }
 
+    /// The hand of the drawing figure on `layer` at pixel `at` of that
+    /// layer: the nearer one, when `at` is on it or `reach` beside it.
+    pub(crate) fn hand_under(
+        &self,
+        arena: &sue_core::Arena,
+        layer: EntityId,
+        at: [f32; 2],
+        reach: f32,
+    ) -> Option<crate::figure::Side> {
+        use crate::figure::{Kind, PosePart, Side, pose_part, solve};
+        let sight = self.figure_sight(arena, layer)?;
+        if sight.body.kind != Kind::Body {
+            return None;
+        }
+        let joints = solve(&sight.pose, &sight.body);
+        let apart = |a: [f32; 2], b: [f32; 2]| (a[0] - b[0]).hypot(a[1] - b[1]);
+        [Side::Left, Side::Right]
+            .into_iter()
+            .filter_map(|side| {
+                // The wrist first, then every finger from palm to tip.
+                let hand: Vec<[f32; 2]> = joints
+                    .iter()
+                    .enumerate()
+                    .filter(|(joint, _)| {
+                        pose_part(&sight.body, *joint) == Some(PosePart::Hand(side))
+                    })
+                    .filter_map(|(_, (place, _))| sight.lens.project(*place))
+                    .collect();
+                let wrist = *hand.first()?;
+                let long = hand.iter().map(|p| apart(*p, wrist)).fold(0.0, f32::max);
+                let near = hand.iter().map(|p| apart(*p, at)).fold(f32::MAX, f32::min);
+                // A finger's tip and the palm's edge lie past its joints.
+                (near <= reach.max(long * 0.4)).then_some((side, near))
+            })
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(side, _)| side)
+    }
+
     /// Both a material drop and its preview fit the same pose, including
-    /// hand selection on the current body and VRM joint limits.
+    /// VRM joint limits. A hand pose goes to `hand` of a body, else to the
+    /// hand of the side picked on it, else to both.
     pub(crate) fn fitted_material_pose(
         &self,
         arena: &sue_core::Arena,
         layer: EntityId,
         source: &crate::materials::PoseMaterial,
+        hand: Option<crate::figure::Side>,
     ) -> Option<crate::figure::Pose> {
         use crate::figure::{Body, Kind, Side};
         let entity = arena
@@ -159,20 +211,10 @@ impl SuePaint {
             );
         }
         if kind == Kind::Hand && body.kind == Kind::Body {
-            let picked = self
-                .figure_joint
-                .filter(|_| self.layer() == Some(layer))
-                .and_then(|joint| {
-                    let joints = body.joints();
-                    let name = joints.get(joint)?.name;
-                    if name.starts_with("Left") {
-                        Some(Side::Left)
-                    } else if name.starts_with("Right") {
-                        Some(Side::Right)
-                    } else {
-                        None
-                    }
-                });
+            let picked = hand.or_else(|| {
+                let joint = self.figure_joint.filter(|_| self.layer() == Some(layer))?;
+                side_of(body.joints().get(joint)?.name)
+            });
             let mut next = now;
             for side in [Side::Left, Side::Right] {
                 if picked.is_none_or(|picked| picked == side) {
