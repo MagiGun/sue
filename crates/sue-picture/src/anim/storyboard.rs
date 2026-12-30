@@ -15,6 +15,8 @@ pub use score::Score;
 /// The holder entity is a temporary slot and cannot identify a timeline.
 pub(super) const SOURCE_ID: &str = "anim.storyboard.source";
 const BOARD: &str = "anim.storyboard";
+/// How the saved board is laid out.
+const VERSION: i64 = 3;
 /// Maximum number of panels per picture.
 pub const MAX_PANELS: usize = 512;
 /// Maximum length of one panel, in the storyboard's frames.
@@ -48,6 +50,8 @@ pub struct Source {
 /// One panel. Frame numbers are zero-based and both ends are included.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Panel {
+    /// What an editing program's cut knows this panel by.
+    id: EntityId,
     source: EntityId,
     /// Title shown on the card.
     pub title: String,
@@ -70,6 +74,16 @@ pub struct Panel {
 }
 
 impl Panel {
+    /// The same panel as one of its own, for a copy or the second half
+    /// of a split.
+    #[must_use]
+    pub fn copied(&self) -> Self {
+        Self {
+            id: EntityId::new(),
+            ..self.clone()
+        }
+    }
+
     /// The source frame at this local time. A short panel skips frames,
     /// a long one holds them. Both endpoints survive when duration > 1.
     #[must_use]
@@ -88,33 +102,34 @@ impl Panel {
         }
     }
 
-    fn value(&self, version: u32) -> Value {
-        let mut data = BTreeMap::from([
+    fn value(&self) -> Value {
+        let transition = match self.transition {
+            Transition::Dissolve => "dissolve",
+            Transition::Wipe => "wipe",
+        };
+        Value::Map(BTreeMap::from([
+            ("id".to_owned(), Value::Text(self.id.to_string())),
             ("timeline".to_owned(), Value::Text(self.source.to_string())),
             ("title".to_owned(), Value::Text(self.title.clone())),
             ("notes".to_owned(), Value::Text(self.notes.clone())),
             ("first".to_owned(), Value::Int(i64::from(self.first))),
             ("last".to_owned(), Value::Int(i64::from(self.last))),
             ("duration".to_owned(), Value::Int(i64::from(self.duration))),
-        ]);
-        if version == 2 {
-            let transition = match self.transition {
-                Transition::Dissolve => "dissolve",
-                Transition::Wipe => "wipe",
-            };
-            data.insert("overlap".into(), Value::Int(i64::from(self.overlap)));
-            data.insert("transition".into(), Value::Text(transition.into()));
-            data.insert("sound_in".into(), Value::Int(i64::from(self.sound_in)));
-            data.insert("sound_out".into(), Value::Int(i64::from(self.sound_out)));
-        }
-        Value::Map(data)
+            ("overlap".to_owned(), Value::Int(i64::from(self.overlap))),
+            ("transition".to_owned(), Value::Text(transition.to_owned())),
+            ("sound_in".to_owned(), Value::Int(i64::from(self.sound_in))),
+            (
+                "sound_out".to_owned(),
+                Value::Int(i64::from(self.sound_out)),
+            ),
+        ]))
     }
 
-    fn load(value: &Value, version: u32) -> Option<Self> {
+    fn load(value: &Value) -> Option<Self> {
         let Value::Map(data) = value else { return None };
         // All fields below are required. Extra fields may describe edits
         // from a newer writer that we cannot safely round-trip.
-        if data.len() != if version == 1 { 6 } else { 10 } {
+        if data.len() != 11 {
             return None;
         }
         let number = |name: &str| integer(data.get(name)?);
@@ -132,36 +147,30 @@ impl Panel {
         {
             return None;
         }
-        let (overlap, transition, sound_in, sound_out) = if version == 2 {
-            let offset = |key: &str| {
-                let Value::Int(value) = data.get(key)? else {
-                    return None;
-                };
-                i32::try_from(*value).ok()
+        let offset = |key: &str| {
+            let Value::Int(value) = data.get(key)? else {
+                return None;
             };
-            let transition = match text("transition")? {
-                "dissolve" => Transition::Dissolve,
-                "wipe" => Transition::Wipe,
-                _ => return None,
-            };
-            (
-                number("overlap")?,
-                transition,
-                offset("sound_in")?,
-                offset("sound_out")?,
-            )
-        } else {
-            (0, Transition::Dissolve, 0, 0)
+            i32::try_from(*value).ok()
+        };
+        let transition = match text("transition")? {
+            "dissolve" => Transition::Dissolve,
+            "wipe" => Transition::Wipe,
+            _ => return None,
         };
         Some(Self {
+            id: text("id")?
+                .parse()
+                .ok()
+                .filter(|id: &EntityId| !id.is_nil())?,
             source: text("timeline")?.parse().ok()?,
             first,
             last,
             duration,
-            overlap,
+            overlap: number("overlap")?,
             transition,
-            sound_in,
-            sound_out,
+            sound_in: offset("sound_in")?,
+            sound_out: offset("sound_out")?,
             title: title.to_owned(),
             notes: notes.to_owned(),
         })
@@ -265,8 +274,7 @@ impl Board {
                     .filter(|&n| n > 0)
                     .ok_or_else(invalid)
             };
-            let version = number("version")?;
-            if data.len() != 5 || !matches!(version, 1 | 2) {
+            if data.len() != 5 || data.get("version") != Some(&Value::Int(VERSION)) {
                 return Err(invalid());
             }
             board.rate = Rate::new(number("rate")?, number("denominator")?);
@@ -282,9 +290,13 @@ impl Board {
             }
             board.panels = panels
                 .iter()
-                .map(|panel| Panel::load(panel, version))
+                .map(Panel::load)
                 .collect::<Option<_>>()
                 .ok_or_else(invalid)?;
+            let ids: BTreeSet<EntityId> = board.panels.iter().map(|panel| panel.id).collect();
+            if ids.len() != board.panels.len() {
+                return Err(invalid());
+            }
             board.validate_timing()?;
         }
         if !(0.01..=1000.0).contains(&board.rate.as_f64()) {
@@ -294,18 +306,8 @@ impl Board {
     }
 
     fn value(&self) -> Value {
-        let version = if self.panels.iter().any(|p| {
-            p.overlap != 0
-                || p.transition != Transition::Dissolve
-                || p.sound_in != 0
-                || p.sound_out != 0
-        }) {
-            2
-        } else {
-            1
-        };
         Value::Map(BTreeMap::from([
-            ("version".to_owned(), Value::Int(i64::from(version))),
+            ("version".to_owned(), Value::Int(VERSION)),
             (
                 "rate".to_owned(),
                 Value::Int(i64::from(self.rate.numerator())),
@@ -317,7 +319,7 @@ impl Board {
             ("camera".to_owned(), Value::Bool(self.camera)),
             (
                 "panels".to_owned(),
-                Value::List(self.panels.iter().map(|p| p.value(version)).collect()),
+                Value::List(self.panels.iter().map(Panel::value).collect()),
             ),
         ]))
     }
@@ -393,6 +395,7 @@ impl Board {
             title
         };
         self.panels.push(Panel {
+            id: EntityId::new(),
             source: source.key,
             title,
             notes: String::new(),

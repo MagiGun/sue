@@ -3,7 +3,7 @@ use crate::doc;
 use sue_core::txn::SetExtension;
 use sue_core::{ReversibleTransaction, SueFile};
 
-fn scene() -> (Arena, EntityId) {
+pub(super) fn scene() -> (Arena, EntityId) {
     let mut arena = Arena::new();
     let (mut create, picture) = doc::create(&doc::NewPicture {
         width: 32,
@@ -18,13 +18,13 @@ fn scene() -> (Arena, EntityId) {
     (arena, picture)
 }
 
-fn bytes(arena: &Arena) -> Vec<u8> {
+pub(super) fn bytes(arena: &Arena) -> Vec<u8> {
     let mut out = sue_core::codec::Writer::new();
     arena.encode(&mut out);
     out.into_bytes()
 }
 
-fn undo_redo(arena: &mut Arena, mut edit: Edit) {
+pub(super) fn undo_redo(arena: &mut Arena, mut edit: Edit) {
     let before = bytes(arena);
     edit.apply(arena).unwrap();
     let after = bytes(arena);
@@ -232,23 +232,14 @@ fn inactive_timeline_clip_and_off_canvas_crop_have_distinct_pixels_without_a_swi
 }
 
 #[test]
-fn shared_frames_have_one_position_and_timing_round_trips_without_touching_old_panels() {
+fn shared_frames_have_one_position_and_timing_and_ids_round_trip() {
     let (mut arena, picture) = scene();
     let mut board = Board::open(&arena, picture).unwrap();
     for start in [0, 5, 10] {
         board.add(0, start, start + 4, "Cut".into()).unwrap();
     }
-    let Value::Map(old) = board.value() else {
-        unreachable!()
-    };
-    assert_eq!(old["version"], Value::Int(1));
-    let Value::List(panels) = &old["panels"] else {
-        unreachable!()
-    };
-    let Value::Map(panel) = &panels[0] else {
-        unreachable!()
-    };
-    assert_eq!(panel.len(), 6);
+    let copy = board.panels[0].copied();
+    assert!(copy.id != board.panels[0].id && copy.title == board.panels[0].title);
     board
         .edit(&arena, None)
         .unwrap()
@@ -307,7 +298,6 @@ fn shared_frames_have_one_position_and_timing_round_trips_without_touching_old_p
     let Value::Map(valid) = saved.value() else {
         unreachable!()
     };
-    assert_eq!(valid["version"], Value::Int(2));
     let mut newer = valid.clone();
     newer.insert("future".into(), Value::Bool(true));
     SetProperty::new(picture, BOARD, Value::Map(newer))
@@ -319,6 +309,9 @@ fn shared_frames_have_one_position_and_timing_round_trips_without_touching_old_p
         ("transition", Value::Text("future".into())),
         ("sound_in", Value::Int(i64::MAX)),
         ("overlap", Value::Int(-1)),
+        ("id", Value::Text("none".into())),
+        // Two panels may not share an id.
+        ("id", Value::Text(saved.panels[0].id.to_string())),
     ] {
         let mut data = valid.clone();
         let Some(Value::List(panels)) = data.get_mut("panels") else {
