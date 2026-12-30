@@ -257,6 +257,26 @@ pub fn write(
     check: impl Fn() -> io::Result<()>,
     fill: impl FnOnce(&mut dyn Write) -> io::Result<()>,
 ) -> io::Result<Option<Stamp>> {
+    replace(path, expected, check, fill).map_err(|error| {
+        if error.kind() == io::ErrorKind::AlreadyExists {
+            io::Error::other(conflict.to_owned())
+        } else {
+            error
+        }
+    })
+}
+
+/// As [`write`], for a caller that knows what to do about a conflict: it
+/// is [`io::ErrorKind::AlreadyExists`].
+///
+/// # Errors
+/// See [`write`].
+pub fn replace(
+    path: &Path,
+    expected: Option<Stamp>,
+    check: impl Fn() -> io::Result<()>,
+    fill: impl FnOnce(&mut dyn Write) -> io::Result<()>,
+) -> io::Result<Option<Stamp>> {
     if !tracked(path) {
         super::write_project_with(path, fill)?;
         return Ok(None);
@@ -274,13 +294,6 @@ pub fn write(
             digest: output.hash.finalize().into(),
         });
         Ok(())
-    })
-    .map_err(|error| {
-        if error.kind() == io::ErrorKind::AlreadyExists {
-            io::Error::other(conflict.to_owned())
-        } else {
-            error
-        }
     })?;
     Ok(saved)
 }
