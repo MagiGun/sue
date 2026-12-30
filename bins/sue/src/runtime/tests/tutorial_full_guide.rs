@@ -1995,7 +1995,7 @@ fn step_00_37_37_text_font_and_justify() {
     let rows = rows_of(&mut paint, "tool.pick.text", "Text");
     shows_all(
         &rows,
-        &["Font", "Justify:", "Direction", "Size", "Line spacing"],
+        &["Font", "Justify", "Direction", "Size", "Line spacing"],
         "Text",
     );
     let count = layers(&paint).len();

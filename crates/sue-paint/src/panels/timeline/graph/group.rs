@@ -4,7 +4,7 @@
 use super::*;
 use crate::anim::motion::batch::{Op, Selection};
 use crate::canvas::marks;
-use egui::{CursorIcon, Rangef};
+use egui::{CornerRadius, CursorIcon, Rangef};
 
 /// What a drag on the chosen keys has hold of.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -241,10 +241,14 @@ impl Group {
         let box_line = theme.hairline_active();
         if let Some(marquee) = &self.marquee {
             let area = Rect::from_two_pos(marquee.from, marquee.to).intersect(plot);
-            painter.rect_filled(area, 0.0, theme.focus().gamma_multiply(0.12));
-            painter.rect_stroke(area, 0.0, box_line, egui::StrokeKind::Inside);
+            painter.rect_stroke(area, CornerRadius::ZERO, box_line, egui::StrokeKind::Inside);
         } else if let Some(frame) = frame((plot, view), source, keys, times, reach(ui)) {
-            painter.rect_stroke(frame, 0.0, box_line, egui::StrokeKind::Inside);
+            painter.rect_stroke(
+                frame,
+                CornerRadius::ZERO,
+                box_line,
+                egui::StrokeKind::Inside,
+            );
             let held = self.hold.as_ref().map(|hold| hold.grip);
             for (grip, middle) in sides(frame, keys, times).filter(|_| !source.read_only()) {
                 marks::handle(&painter, middle, held == Some(grip), theme);

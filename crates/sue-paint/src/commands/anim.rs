@@ -184,7 +184,7 @@ fn layer_folder(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
     let (edit, folder, track) = anim::add_folder(&cx.world.arena, here.picture, paint.layer());
     if SuePaint::apply(cx, edit) {
         if opened {
-            paint.panels.timeline = true;
+            paint.show_timeline();
         }
         if let Some(doc) = paint.doc_mut() {
             doc.track = track;
@@ -224,7 +224,7 @@ fn cel_new(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
                 return;
             }
             if opened {
-                paint.panels.timeline = true;
+                paint.show_timeline();
             }
             folder
         }

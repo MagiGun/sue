@@ -957,9 +957,11 @@ fn step_00_37_42_fgv_39_text_style() {
     let styled = ink(&paint, layer);
     assert!(styled > 0);
     shoot_canvas(&paint, "37-42-text-bold-underline");
-    // The same words plain hold less ink.
+    // The same words plain hold less ink. The rows restyle the picked
+    // text layer too, a step each.
     click_named(&mut paint, "Bold");
     click_named(&mut paint, "Underline");
+    assert!(!flag_of(&paint, layer, "text.bold"));
     click_at(&mut paint, at + vec2(-80.0, 80.0));
     paint.step(vec![egui::Event::Text("Bold words".into())]);
     paint.settle(3);
@@ -968,9 +970,11 @@ fn step_00_37_42_fgv_39_text_style() {
     let plain = current_layer(&paint);
     assert_ne!(plain, layer);
     assert!(ink(&paint, plain) < styled, "styled words hold more ink");
-    // Undo takes the styled words away again, redo brings them back.
-    undo(&mut paint);
-    undo(&mut paint);
+    // Undo takes the plain words, both rows and the styled words away
+    // again, redo brings them back.
+    for _ in 0..4 {
+        undo(&mut paint);
+    }
     assert_eq!(layers(&paint).len(), count);
     redo(&mut paint);
     assert!(flag_of(&paint, layer, "text.bold"));

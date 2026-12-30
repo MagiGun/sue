@@ -367,6 +367,11 @@ const GLYPH_TEXT: &[(&str, Option<char>, &str)] = &[
         "a visible replacement in the document for a missing glyph",
     ),
     (
+        "crates/sue-paint/src/panels/tool_property/text.rs",
+        None,
+        "the Symbols of the Text tool: each button types what it shows",
+    ),
+    (
         "bins/sue/src/selfcheck.rs",
         Some('\u{2192}'),
         "the arrows of the self-check's report on the console",

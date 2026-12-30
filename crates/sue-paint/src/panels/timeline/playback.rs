@@ -136,6 +136,7 @@ impl SuePaint {
             if let Some(tracks) = anim::setup::give_every_layer_a_track(&cx.world.arena, picture) {
                 Self::apply(cx, tracks);
             }
+            self.show_timeline();
         }
     }
 

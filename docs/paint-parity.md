@@ -30,9 +30,9 @@ rows are at the end.
 
 | Area | done | partial | missing | percent |
 | --- | --- | --- | --- | --- |
-| File: new, open and save | 13 | 2 | 1 | 88 |
+| File: new, open and save | 14 | 2 | 0 | 94 |
 | File: export | 17 | 1 | 1 | 92 |
-| File: import, batch and scanning | 11 | 2 | 3 | 75 |
+| File: import, batch and scanning | 12 | 1 | 3 | 78 |
 | Edit: undo, clipboard and fills | 14 | 0 | 0 | 100 |
 | Edit: transform and canvas size | 13 | 1 | 0 | 96 |
 | Tonal correction and color | 12 | 0 | 0 | 100 |
@@ -55,7 +55,7 @@ rows are at the end.
 | Preferences and settings | 7 | 0 | 1 | 88 |
 | File formats | 8 | 5 | 1 | 75 |
 | Sue's own, beyond Clip Studio | 7 | 0 | 0 | 100 |
-| **All of Sue Paint** | 371 | 27 | 13 | 94 |
+| **All of Sue Paint** | 373 | 26 | 12 | 94 |
 
 A row counts 1 as `done`, half as `partial` and 0 as `missing`:
 percent = (done + partial / 2) / (done + partial + missing) x 100,
@@ -112,7 +112,7 @@ The order of work is the plan at the end.
 | New canvas with its six projects (Illustration, Webtoon, Comic, Fanzine, Full comic, Animation) | File > New | done | New is laid out as Clip Studio's, each project at its usual size |
 | Register and Delete canvas presets | File > New | done | Kept with your other Sue Paint settings |
 | Create New from Clipboard | File > Create New from Clipboard | done | A new canvas from the picture on the clipboard |
-| Create new from movie | File > Create new from movie | missing | An animation project from a video |
+| Create new from movie | File > Create new from movie | done | An animation of the movie's size, rate and length, the movie at the bottom and an empty cel above it. MP4 and MOV on Windows; GIF, APNG, WebP and Motion JPEG AVI everywhere, as cels |
 | Open pictures and projects | File > Open | done | Sue projects, PNG, JPEG, JPEG XL, WebP, TIFF, BMP, GIF, Targa, QOI, ICO, the PPM family, Photoshop files and .clip (see the rows below for those two), through the system's own dialog (`FilePick`) |
 | Open .clip files | File > Open | partial | Layers, folders with their own blend mode and clipping, masks as masks, paper as paper, gray layers, pixels off the canvas, draft and reference come in, and the layer color effect. A .clip Sue wrote opens live: fill, gradient and correction layers, text, vector lines, effects, palette colors, rulers, layer comps and the timeline (animation folders and cels, keyframes, the 2D camera, sound). From a file Clip Studio saved, fill layers, linear gradients, text (its words, font, size, color, underline, strike and place, each text of a layer that holds several, with the look the file has of it until it is edited) and vector lines (points, width, taper and color) open live from Clip Studio's own storage, Sue drawing the text and lines Clip Studio stores no pixels for; border effects are as wide as there; gray layers come in as their grays. Correction layers and circle or ellipse gradients still arrive empty, with their Clip Studio data kept for the way back. A notice says per layer what was not exact |
 | Recent files, Clear Recent Files | File > Recent | done | |
@@ -159,7 +159,7 @@ The order of work is the plan at the end.
 | Pattern from Image | File > Import > Pattern from Image | done | A layer that repeats the picture over the canvas from its corner; its size, angle and place change later in Layer Property |
 | Import vector | File > Import > Vector | done | SVG: strokes as vector lines, fills on a layer under them with their holes; text, gradients and clips are left out |
 | Import audio | File > Import > Audio | done | A sound on the timeline from the frame you are on |
-| Import movie | File > Import > Movie | partial | Animated GIF, APNG, animated WebP and Motion JPEG AVI land as an animation folder with a cel for each frame; MP4 is not read |
+| Import movie | File > Import > Movie | done | MP4 and MOV as one movie layer on the timeline (Windows only for now); animated GIF, APNG, animated WebP and Motion JPEG AVI as an animation folder with a cel for each frame |
 | Import 3D data (glTF, GLB, OBJ) | File > Import > 3D Data, or drop the file on the canvas | done | The file is kept inside the picture and among the 3D object materials; a skinned glTF is posed by its bones |
 | FBX import (5.1) | File > Import | missing | |
 | 3D pose from Posemaniacs | File > Import > 3D pose | missing | |

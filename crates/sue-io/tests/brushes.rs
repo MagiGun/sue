@@ -1042,7 +1042,12 @@ fn the_standard_library_holds_every_built_in_brush_under_stable_ids() {
         .filter(|set| library::tool(&arena, *set) == Some("decoration"))
         .map(|set| arena.get_by_id(set).unwrap().name().to_owned())
         .collect();
-    assert_eq!(groups, ["Effect", "Flower", "Clothing", "Lines"]);
+    assert_eq!(
+        groups,
+        [
+            "Effect", "Flower", "Hatching", "Nature", "Clothing", "Lines"
+        ]
+    );
 
     // Saved and read again: the same entities, ids and relations.
     let read = library::from_file(&library::to_file(&arena)).unwrap();

@@ -1278,6 +1278,20 @@ impl SuePaint {
             && ((self.dock.is_open(palette) && !folded_row) || self.dock.popped == Some(palette))
     }
 
+    /// Turns the timeline on for an animation just made. On the desktop
+    /// its palette opens too, out of a folded row as well. A phone or a
+    /// tablet keeps the canvas in sight.
+    pub(crate) fn show_timeline(&mut self) {
+        self.panels.timeline = true;
+        self.timeline_on = true;
+        let desktop = self
+            .laid_for
+            .is_none_or(|form| form == sue_platform::FormFactor::Desktop);
+        if desktop && !self.touch.handheld {
+            self.show_palette(Palette::Timeline);
+        }
+    }
+
     /// Shows `palette` as the Window menu does: its switch on, at the
     /// front of its tabs, open beside the strip if it is an icon there;
     /// a palette the layout lacks (closed for good) goes back where the

@@ -62,8 +62,10 @@ follow [Semantic Versioning](https://semver.org/).
 
 - Keep the filled areas of an SVG drawing when importing it as vector
   lines. They go on a layer of their own under the lines.
+
 - Fit Text to Balloon wraps, centers and sizes text for the balloon or the
   closed inked area it sits on.
+
 - Choose several keys in the Graph Editor and move, retime, stretch,
   ease or delete them together.
 
@@ -602,6 +604,9 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- The Timeline palette opens by itself when you make an animation, a
+  timeline or an animation folder, or import a movie.
+
 - Distinguish finger drawing and panning, clarify the selected START
   page and give Simple Mode on touch screens larger layer controls and a
   heading you can tap to expand.
@@ -781,6 +786,7 @@ follow [Semantic Versioning](https://semver.org/).
   heavier letters.
 
 - Black lines stay visible under Show Tone Area.
+
 - Lettering from a `.clip` keeps its bold, italic, underline, strike,
   font, size and color for each word, and its alignment, on opening and
   on export.

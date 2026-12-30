@@ -918,8 +918,7 @@ impl SuePaint {
         };
         if Self::apply(cx, edit) {
             if form.new {
-                self.panels.timeline = true;
-                self.timeline_on = true;
+                self.show_timeline();
                 self.anim_ui.selection = None;
                 self.anim_ui.clips.choose(picture, None);
                 if let Some(doc) = self.doc_mut() {

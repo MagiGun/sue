@@ -34,7 +34,7 @@ impl Placement {
 
     /// The same page on the right half of a booklet's side.
     fn over(mut self) -> Self {
-        self.rect = self.rect.translate(vec2(self.paper.x / 2.0, 0.0));
+        self.rect = self.rect.translate(Vec2::X * self.paper.x / 2.0);
         self
     }
 
@@ -59,7 +59,7 @@ impl Placement {
             .max(0.);
         let paper = Rect::from_center_size(area.center(), self.paper * scale);
         let painter = ui.painter().with_clip_rect(paper.intersect(ui.clip_rect()));
-        painter.rect_filled(paper, CornerRadius::ZERO, egui::Color32::WHITE);
+        crate::dialogs::paper_preview(&painter, paper, paper, None);
         let pages = beside
             .iter()
             .map(|(page, texture)| (page.rect, *texture))

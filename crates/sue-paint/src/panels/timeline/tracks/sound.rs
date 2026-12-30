@@ -16,6 +16,9 @@ use sue_model::{Clip, Sequence};
 use sue_wm::ui::{Density, Space, TextRole};
 use sue_wm::{AppletContext, Theme, ui as wm_ui};
 
+/// How much of its color a clip's body keeps: what lies under it shows.
+const SEE_THROUGH: f32 = 0.75;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Grip {
     Body,
@@ -478,12 +481,8 @@ impl SuePaint {
         }
         let round = theme.radius(wm_ui::Radius::Sm);
         let line = theme.hairline();
-        let edge = if picked {
-            Stroke::new(line.width * 2.0, theme.focus())
-        } else {
-            line
-        };
-        let body = theme.surface(2).gamma_multiply(0.75);
+        let edge = if picked { theme.focus_stroke() } else { line };
+        let body = theme.surface(2).gamma_multiply(SEE_THROUGH);
         painter.rect(rect, round, body, edge, egui::StrokeKind::Inside);
         let half_pad = theme.space(Space::P2);
         let wave = Rect::from_min_max(pos2(rect.left(), wave_top), rect.max);

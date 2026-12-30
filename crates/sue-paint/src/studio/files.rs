@@ -1172,8 +1172,7 @@ impl SuePaint {
         let frame = self.doc().map_or(0, |doc| doc.frame);
         let (edit, layer) = crate::anim::movie::import(arena, picture, below, &name, found, frame)?;
         if Self::apply(cx, edit) {
-            self.panels.timeline = true;
-            self.timeline_on = true;
+            self.show_timeline();
             let track = crate::anim::timeline(&cx.world.arena, picture)
                 .and_then(|sequence| crate::anim::setup::track_of_layer(sequence, layer));
             if new.is_none()
@@ -1236,7 +1235,7 @@ impl SuePaint {
                 rate,
             )?;
             if Self::apply(cx, edit) {
-                self.panels.timeline = true;
+                self.show_timeline();
                 if let Some(doc) = self.doc_mut() {
                     doc.track = track;
                 }

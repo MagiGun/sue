@@ -412,8 +412,7 @@ impl SuePaint {
                 .range(anim::length(arena, picture))
                 .0
         };
-        self.panels.timeline = true;
-        self.timeline_on = true;
+        self.show_timeline();
         let drawable = |mut layer| {
             for _ in 0..=65 {
                 let Ok(entity) = arena.get_by_id(layer) else {
