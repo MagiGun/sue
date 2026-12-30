@@ -225,17 +225,20 @@ impl SuePaint {
                 cx.fail(trouble);
             }
         }
+        if let Some(sheet) = self.review_shown(&cx.world.arena) {
+            view.get_or_insert_default().review = Some(sheet);
+        }
         let Some(doc) = self.doc_mut() else {
             return false;
         };
         let before = doc
             .compositor
             .view()
-            .map(|v| (v.cameras.as_slice(), v.movies.as_slice()))
+            .map(|v| (v.cameras.as_slice(), v.movies.as_slice(), v.review))
             .unwrap_or_default();
         let after = view
             .as_ref()
-            .map(|v| (v.cameras.as_slice(), v.movies.as_slice()))
+            .map(|v| (v.cameras.as_slice(), v.movies.as_slice(), v.review))
             .unwrap_or_default();
         let reframed = before != after;
         doc.compositor.set_view(view);

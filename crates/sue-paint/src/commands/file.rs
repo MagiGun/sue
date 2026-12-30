@@ -666,6 +666,13 @@ pub(super) const COMMANDS: &[Command<SuePaint>] = &[
     ),
     c("file.close", "close", "close", close).keys("Ctrl+W"),
     on("file.save", "save", "save", save),
+    on(
+        "file.shared_folder",
+        "shared-folder-ellipsis",
+        "folder",
+        |_, cx, _| cx.request(ShellRequest::Shared(sue_wm::shared::SharedAsk::Window)),
+    )
+    .state(|_, _, _| when(sue_wm::shared::possible())),
     on("file.save_as", "save-as-ellipsis", "save-as", save_as)
         .keys("Ctrl+Shift+S or Ctrl+Alt+S or Alt+Shift+S"),
     c(

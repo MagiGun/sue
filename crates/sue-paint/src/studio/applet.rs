@@ -476,6 +476,7 @@ impl SueApplet for SuePaint {
             || has_extension(path, BRUSHES)
             || has_extension(path, &[crate::materials::pack::EXTENSION])
             || (self.present && self.picture().is_some() && canvas_import(path).is_some())
+            || self.is_our_review(path)
     }
 
     fn reserved_keys(&self) -> Vec<sue_rice::Keybind> {
@@ -1198,6 +1199,13 @@ impl SuePaint {
             return;
         }
         match pick.purpose.as_str() {
+            super::notes::SEND => self.send_review(cx, path),
+            // The runtime hands over the one project file asked for in
+            // `opens_file`: a review copy, wherever it was let go.
+            "import" if has_extension(path, &["sue"]) => {
+                self.take_canvas_drop(path);
+                self.take_review(cx, path);
+            }
             "photoshop-copy" => self.photoshop_picked(cx, path),
             "press-profile" => self.pick_press_profile(path, cx),
             "new-from-movie" => self.new_from_movie(path, cx),

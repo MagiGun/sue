@@ -48,6 +48,8 @@ impl Shell {
             || crate::ui::MenuState::visible_last_pass(ctx)
             || self.quitting()
             || self.recovery.is_some()
+            || self.shared.is_some()
+            || self.shared_question.is_some()
             || self.about.is_some()
             || self.hub.library.editing()
             || ctx.memory(|memory| memory.top_modal_layer().is_some())

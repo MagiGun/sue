@@ -70,6 +70,9 @@ pub struct FrameView {
     /// as its layer color would, the picture itself unchanged (Layer
     /// Settings, Display palette colors on canvas).
     pub palette_colors: bool,
+    /// The drawing of the review note being looked at, over everything
+    /// ([`crate::review`]). Only the canvas shows it.
+    pub review: Option<EntityId>,
 }
 
 impl FrameView {

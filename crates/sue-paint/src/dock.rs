@@ -74,6 +74,8 @@ pub(crate) enum Palette {
     AutoAction,
     /// Things kept to use again.
     ItemBank,
+    /// The notes on the pictures (Review).
+    Review,
     /// The pointer's place and the canvas's size.
     Info,
     /// The animation timeline.
@@ -189,7 +191,7 @@ pub(crate) fn classic_layout() -> Dock {
 pub(crate) const TIMELINE_HEIGHT: f32 = 250.0;
 
 /// Every palette.
-const PALETTES: [Palette; 26] = [
+const PALETTES: [Palette; 27] = [
     Palette::CommandBar,
     Palette::QuickAccess,
     Palette::Tools,
@@ -206,6 +208,7 @@ const PALETTES: [Palette; 26] = [
     Palette::SubView,
     Palette::AutoAction,
     Palette::ItemBank,
+    Palette::Review,
     Palette::Info,
     Palette::Timeline,
     Palette::ToolProperty,
@@ -219,7 +222,7 @@ const PALETTES: [Palette; 26] = [
 ];
 
 /// The Window menu's commands that show each palette.
-const WINDOW_COMMANDS: [(&str, Palette); 26] = [
+const WINDOW_COMMANDS: [(&str, Palette); 27] = [
     ("window.command_bar", Palette::CommandBar),
     ("window.quick_access", Palette::QuickAccess),
     ("window.tool", Palette::Tools),
@@ -244,6 +247,7 @@ const WINDOW_COMMANDS: [(&str, Palette); 26] = [
     ("window.cels", Palette::Cels),
     ("window.auto_actions", Palette::AutoAction),
     ("window.item_bank", Palette::ItemBank),
+    ("window.review", Palette::Review),
     ("window.info", Palette::Info),
     ("window.audio_mixer", Palette::Mixer),
 ];
@@ -268,6 +272,7 @@ impl Palette {
             Self::SubView => tr!("sub-view"),
             Self::AutoAction => tr!("auto-actions"),
             Self::ItemBank => tr!("item-bank"),
+            Self::Review => tr!("review-notes"),
             Self::Info => tr!("info"),
             Self::Timeline => tr!("timeline"),
             Self::ToolProperty => tr!("tool-settings"),
@@ -396,6 +401,7 @@ impl DockPanel for Palette {
             Self::SubView => "sub_view",
             Self::AutoAction => "auto_action",
             Self::ItemBank => "item_bank",
+            Self::Review => "review",
             Self::Info => "info",
             Self::Timeline => "timeline",
             Self::ToolProperty => "tool_property",
@@ -425,11 +431,11 @@ impl DockPanel for Palette {
         }
     }
 
-    /// Sub Tool Detail and the Audio Mixer are nowhere until they are
-    /// opened (Tool Property's wrench, the Animation menu, Window), and
+    /// Sub Tool Detail, the Audio Mixer and Review are nowhere until they
+    /// are opened (Tool Property's wrench, the Animation menu, Window), and
     /// then float beside the palettes.
     fn optional(self) -> bool {
-        matches!(self, Self::SubToolDetail | Self::Mixer)
+        matches!(self, Self::SubToolDetail | Self::Mixer | Self::Review)
     }
 
     /// The command bar in a column of its own is as narrow as the tool
@@ -530,7 +536,7 @@ impl DockPanel for Palette {
             Self::CommandBar => vec2(620.0, 44.0),
             Self::Tools => vec2(44.0, 420.0),
             Self::BrushSize => vec2(62.0, 360.0),
-            Self::Layer => vec2(300.0, 420.0),
+            Self::Layer | Self::Review => vec2(300.0, 420.0),
             Self::Timeline => vec2(640.0, 220.0),
             Self::SubToolDetail => vec2(640.0, 660.0),
             Self::Mixer => vec2(560.0, 380.0),
@@ -2590,7 +2596,7 @@ mod tests {
         assert_eq!(laid.icons, STRIP_PALETTES);
         // Every palette has a place: none is left out, and none shows in
         // two places.
-        // Sub Tool Detail waits until it is opened.
+        // Sub Tool Detail and Review wait until they are opened.
         for palette in PALETTES.into_iter().filter(|palette| !palette.optional()) {
             let places = usize::from(dock.find(palette).is_some())
                 + usize::from(dock.iconized.contains(&palette));

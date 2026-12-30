@@ -289,6 +289,7 @@ const WINDOW_PALETTES: [&[(&str, Palette)]; 5] = [
         ("window.auto_actions", Palette::AutoAction),
         ("window.info", Palette::Info),
         ("window.item_bank", Palette::ItemBank),
+        ("window.review", Palette::Review),
         ("window.material", Palette::Material),
     ],
 ];
@@ -449,6 +450,7 @@ pub fn menus() -> Vec<Menu> {
                 ),
                 item("file.revert"),
                 item("file.show_in_folder"),
+                item("file.shared_folder"),
                 SEP,
                 sub(
                     &tr!("export-single-layer"),

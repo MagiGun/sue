@@ -104,6 +104,7 @@ picture = Picture
 close-picture-stays-your-project = Close (the picture stays in your project)
 save = Save
 save-as-ellipsis = Save As...
+shared-folder-ellipsis = Shared Folder...
 close = Close
 new-ctrl-n = New (Ctrl+N)
 no-canvas-is-open = No canvas is open
@@ -7244,6 +7245,38 @@ keep-settings = Settings
 keep-settings-back = Sue's own files as they were, only to look things up. A new version may not read them.
 keep-paint-folder = Workspace files
 
+# Review notes
+review-note = Review Note
+review-edit-note = Edit Note
+review-reply = Reply
+review-done = Note Done
+review-not-done = Note Not Done
+review-delete-note = Delete Note
+review-draw = Draw on Note
+review-notes-in = Review Notes
+review-too-long = The animation is too long for one review file
+review-notes = Review
+review-empty = No Notes Yet
+review-empty-detail = New Note marks this page or frame. Send for Review makes one small file to hand to somebody, and opening it again brings their notes in.
+review-new-note = New Note
+review-send = Send for Review
+review-send-ellipsis = Send for Review...
+review-file = Review file
+review-file-name = { $name } review
+review-is-copy = Save this file and send it back.
+review-page = Page { $page }
+review-frame = Frame { $frame }
+review-untold = New note
+review-text-hint = What should change?
+review-reply-hint = Answer
+review-said = { $name }: { $text }
+review-draw-on = Draw
+review-drawn = Done Drawing
+review-done-tick = Done
+review-finish-drawing = You are drawing on a note, which takes pens, brushes and erasers. Choose Done Drawing in the Review palette to go on with the picture.
+review-over-project = That file is a project. A review file holds no layers, so give it another name.
+review-not-of-this = These notes belong to pictures that are not in this project.
+review-nothing-new = There are no new notes in this file.
 ## The Audio Mixer (sue-picture/src/anim/audio/mix.rs, sue-paint/src/panels/timeline/mixer.rs)
 
 audio-mixer = Audio Mixer

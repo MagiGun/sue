@@ -53,6 +53,7 @@ mod palette;
 mod plain;
 pub mod scale;
 mod scheduler;
+pub mod shared;
 mod shell;
 pub mod shortcuts;
 pub mod start;
@@ -106,6 +107,7 @@ pub use theme::{COLOR_KEYS, Theme};
 pub use transfers::{Transfer, TransferKind, TransferState, Transfers};
 pub use transport::{Clip, ClipSource, Transport, pcm_of};
 pub use work::{
-    Autosave, Kept, LabelEdit, RecentFile, RecoveryPoint, RecoveryPoints, WorkList, ago, unix_now,
+    Autosave, Kept, LabelEdit, RecentFile, RecoveryPoint, RecoveryPoints, WorkList, ago, date_of,
+    person, unix_now,
 };
 pub use world::{ArenaEdit, Batch, RiceEdit, World};

@@ -1757,7 +1757,7 @@ pub(super) fn click_at(paint: &mut PaintDriver, at: Pos2) -> Vec<(String, egui::
 }
 
 /// Every file under `dir`.
-fn walk_files(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
+pub(super) fn walk_files(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
     let mut out = Vec::new();
     let Ok(entries) = std::fs::read_dir(dir) else {
         return out;

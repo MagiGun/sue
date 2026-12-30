@@ -74,6 +74,12 @@ impl Shell {
                 request(ShellRequest::RecoveryPoints),
             ));
         }
+        if crate::shared::possible() {
+            entries.push((
+                entry(&tr!("shared-folder-item"), String::new()),
+                request(ShellRequest::Shared(crate::shared::SharedAsk::Window)),
+            ));
+        }
         entries.push((
             entry(&tr!("about-sue"), String::new()),
             request(ShellRequest::About),

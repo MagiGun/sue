@@ -9,6 +9,8 @@ use super::{
     Edit, MAX_SIDE, MEMBER, delete, folder_of, key_above, layers, mask_of, raster, size_of,
 };
 
+use crate::review::{Canvas, follow_canvas};
+
 /// RGBA pixels resized to `to`: averaged over each new pixel's area when
 /// smaller, bilinear when larger, premultiplied so edges stay clean.
 #[must_use]
@@ -280,7 +282,12 @@ pub fn resize_canvas(
             [1.0, 1.0],
         );
     }
-    Ok(edit)
+    Ok(follow_canvas(
+        arena,
+        picture,
+        edit,
+        Canvas::Resized { size, shift },
+    ))
 }
 
 /// `edit` followed by moving a frame's or balloon layer's shapes too.
@@ -394,6 +401,22 @@ impl Remake for Turned {
         }
         out
     }
+}
+
+/// `raster` turned a quarter, to the right (`true`) or to the left.
+pub(crate) fn turned(raster: &RasterTile2D, right: bool) -> Result<RasterTile2D, String> {
+    let size = [raster.height(), raster.width()];
+    remade(raster, size, &Turned(right))
+}
+
+/// `raster` mirrored across, up and down, or both.
+pub(crate) fn mirrored(
+    raster: &RasterTile2D,
+    across: bool,
+    down: bool,
+) -> Result<RasterTile2D, String> {
+    let size = [raster.width(), raster.height()];
+    remade(raster, size, &Mirrored { across, down })
 }
 
 /// Mirrored across, up and down, or both.
@@ -594,7 +617,7 @@ pub fn rotate_canvas(arena: &Arena, picture: EntityId, clockwise: bool) -> Resul
             return Ok((edit, offset));
         }
         let (w, h) = (raster.width(), raster.height());
-        let tile = remade(raster, [h, w], &Turned(clockwise))?;
+        let tile = turned(raster, clockwise)?;
         let [x, y] = offset;
         let moved = if clockwise {
             [i64::from(height) - (y + i64::from(h)), x]
@@ -662,7 +685,8 @@ pub fn rotate_canvas(arena: &Arena, picture: EntityId, clockwise: bool) -> Resul
             ));
         }
     }
-    Ok(edit)
+    let turned = Canvas::Turned { right: clockwise };
+    Ok(follow_canvas(arena, picture, edit, turned))
 }
 
 /// The edit that mirrors `picture` across (`flip_h`), up and down
@@ -697,11 +721,7 @@ pub fn flip_canvas(
             return Ok((edit, offset));
         }
         let (w, h) = (raster.width(), raster.height());
-        let mirrored = Mirrored {
-            across: flip_h,
-            down: flip_v,
-        };
-        let tile = remade(raster, [w, h], &mirrored)?;
+        let tile = mirrored(raster, flip_h, flip_v)?;
         let [x, y] = offset;
         let moved = [
             if flip_h {
@@ -779,7 +799,11 @@ pub fn flip_canvas(
             ));
         }
     }
-    Ok(edit)
+    let flipped = Canvas::Flipped {
+        across: flip_h,
+        down: flip_v,
+    };
+    Ok(follow_canvas(arena, picture, edit, flipped))
 }
 
 /// `edit` followed by mirroring a gradient's line or an image material's

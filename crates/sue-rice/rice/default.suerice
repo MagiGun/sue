@@ -11,6 +11,7 @@
 
 [general]
 language = "system"            # @text Sue's language, which every studio and tool follows unless set apart (system follows the system's language)
+your_name = ""                 # @text Your name, as others see it on review notes and in a shared folder (empty: the name you signed in to the computer with)
 autosave_seconds = 60          # [0..3600] Keep unsaved work this often, so Sue START can bring it back (s; 0 turns autosave off)
 
 [launchpad]

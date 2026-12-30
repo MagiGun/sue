@@ -524,6 +524,12 @@ impl Compositor {
                     seen.push((id, revision));
                 });
             }
+            if let Some(sheet) = view.review {
+                let revision = arena
+                    .get_by_id(sheet)
+                    .map_or(u64::MAX, sue_core::Entity::revision);
+                seen.push((sheet, revision));
+            }
         }
         seen
     }

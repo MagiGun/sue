@@ -138,10 +138,11 @@ pub use input::{
 };
 pub use locale::{normalize_language, system_languages};
 pub use os::{
-    FileFilter, HAS_IMAGE_CLIPBOARD, PickNews, Picking, ShownPlace, copy_image, copy_text,
-    deliver_picked_files, file_manager, open_document, open_url, paste_image, paste_text,
-    pick_folder, pick_open_file, pick_open_files, pick_save_file, picks_busy, poll_picks,
-    reveal_file, reveal_folder, shown_path, shown_place, stays_in_cache, web_url,
+    FileFilter, HAS_IMAGE_CLIPBOARD, PickNews, Picking, ShownPlace, computer_name, copy_image,
+    copy_text, deliver_picked_files, file_manager, open_document, open_url, paste_image,
+    paste_text, pick_folder, pick_open_file, pick_open_files, pick_save_file, picks_busy,
+    poll_picks, reveal_file, reveal_folder, shown_path, shown_place, stays_in_cache, user_name,
+    web_url,
 };
 pub use paint::{EguiPainter, NoTextures, TextureUpload};
 pub use paths::{PlatformPaths, font_dirs, system_font_dirs};

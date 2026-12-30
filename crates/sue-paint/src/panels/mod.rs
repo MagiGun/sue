@@ -23,6 +23,7 @@ mod layer_property;
 mod material;
 mod navigator;
 pub(crate) mod quick_access;
+mod review;
 pub(crate) mod run_button;
 mod search_layer;
 mod sub_tool;
@@ -360,6 +361,7 @@ impl SuePaint {
             Palette::SubView => self.sub_view(ui, body.shrink(pad), cx, theme),
             Palette::AutoAction => self.auto_tab(ui, body, cx, theme),
             Palette::ItemBank => self.item_bank_tab(ui, body, cx, theme),
+            Palette::Review => self.review_tab(ui, body, cx, theme),
             Palette::Info => self.info_tab(ui, body, cx, theme),
             // Torn off their palettes' tabs.
             Palette::ToolProperty => self.drawn_as_tab(

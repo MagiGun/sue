@@ -388,6 +388,7 @@ pub(crate) const fn palette_icon_name(palette: Palette) -> &'static str {
         Palette::History => "palette-history",
         Palette::AutoAction => "palette-auto-action",
         Palette::ItemBank => "palette-item-bank",
+        Palette::Review => "comment",
         Palette::Info => "palette-info",
         Palette::Timeline => "palette-timeline",
         Palette::Cels => "palette-cels",

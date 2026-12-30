@@ -68,6 +68,7 @@ mod shell;
 mod shell_polish;
 mod stamps;
 mod studio_touch;
+mod team;
 mod touch_actions;
 mod ui_buttons;
 mod ui_dialogs;
@@ -93,6 +94,10 @@ pub(super) fn run(tour: &mut Tour<'_>) -> Result<(), String> {
     }
     if std::env::var("SUE_SNAPSHOT_ONLY").as_deref() == Ok("gauntlet-place") {
         return place::run(tour);
+    }
+    // `SUE_SNAPSHOT_ONLY=team` runs the scenes of working together.
+    if std::env::var("SUE_SNAPSHOT_ONLY").as_deref() == Ok("team") {
+        return team::scenes(tour);
     }
     if std::env::var("SUE_SNAPSHOT_ONLY").as_deref() == Ok("gauntlet-studio-touch") {
         return studio_touch::run(tour);

@@ -725,6 +725,13 @@ pub(super) const COMMANDS: &[Command<SuePaint>] = &[
         palette_state,
     ),
     c(
+        "window.review",
+        "review-notes",
+        "comment",
+        palette,
+        palette_state,
+    ),
+    c(
         "window.info",
         "information",
         "palette-info",
@@ -1098,7 +1105,7 @@ mod tests {
     }
 
     /// Every palette command of the Window menu.
-    const PALETTE_COMMANDS: [&str; 25] = [
+    const PALETTE_COMMANDS: [&str; 26] = [
         "window.command_bar",
         "window.quick_access",
         "window.tool",
@@ -1123,6 +1130,7 @@ mod tests {
         "window.auto_actions",
         "window.info",
         "window.item_bank",
+        "window.review",
         "window.material",
     ];
 

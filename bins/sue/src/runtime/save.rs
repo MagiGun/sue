@@ -22,6 +22,7 @@ use sue_core::pixels::PixelOptions;
 use sue_core::{Arena, JobContext, SueFile};
 use sue_paint::composite::{RenderOptions, flatten};
 use sue_platform::fs::project::{self, Stamp};
+use sue_wm::shared::{Saved, SharedFolder, Written};
 
 use crate::engine::HistoryKey;
 
@@ -220,6 +221,8 @@ pub(crate) struct SaveInput {
     pub path: PathBuf,
     /// The project revision the artist started from, if overwriting it.
     pub expected: Option<Stamp>,
+    /// Who saves, and which save it is, for a shared folder.
+    pub version: (sue_wm::shared::Me, sue_wm::shared::Version),
     /// This picker result supersedes an earlier baseline, even at the same path.
     pub selected: Option<sue_core::JobHandle<Option<Stamp>>>,
     /// A test makes the write fail after this many bytes.
@@ -235,6 +238,7 @@ pub(super) fn save(input: SaveInput, job: Option<&JobContext>) -> super::SavedFi
         active,
         path,
         expected,
+        version,
         selected,
         fail_after,
     } = input;
@@ -245,6 +249,7 @@ pub(super) fn save(input: SaveInput, job: Option<&JobContext>) -> super::SavedFi
         }
         return (file, Err(tr!("the-save-stopped")));
     }
+    let in_place = selected.is_none();
     let expected = match selected {
         Some(selection) => match selection.wait() {
             Ok(stamp) => stamp,
@@ -269,8 +274,37 @@ pub(super) fn save(input: SaveInput, job: Option<&JobContext>) -> super::SavedFi
     // The snapshot's pixels are let go before the write, so a stroke made
     // meanwhile copies nothing more than it must.
     drop(arena);
-    let result =
-        write_sue(&path, &file, expected, fail_after, job).map_err(|error| error.to_string());
+    let folder = match SharedFolder::of(&path) {
+        // Its own part of the folder is gone, or not there yet: the page
+        // was opened from a shared folder and goes on as one.
+        None if in_place && Saved::of(&file).is_some() => {
+            path.parent().map(SharedFolder::begin).transpose()
+        }
+        folder => Ok(folder),
+    };
+    let result = match folder {
+        Err(error) => Err(error),
+        Ok(Some(folder)) => {
+            let (me, version) = version;
+            folder.save(
+                &path,
+                &mut file,
+                expected,
+                &me,
+                version,
+                &|path, expected, file| replace_sue(path, file, expected, fail_after, job),
+            )
+        }
+        Ok(None) => {
+            Saved::take_out(&mut file);
+            write_sue(&path, &file, expected, fail_after, job).map(|stamp| Written {
+                path,
+                stamp,
+                beside: None,
+            })
+        }
+    }
+    .map_err(|error| error.to_string());
     if let Some(job) = job {
         job.set_progress(1.0);
     }
@@ -279,6 +313,24 @@ pub(super) fn save(input: SaveInput, job: Option<&JobContext>) -> super::SavedFi
 
 /// Writes `file` to `path` atomically, streamed.
 pub(crate) fn write_sue(
+    path: &Path,
+    file: &SueFile,
+    expected: Option<Stamp>,
+    fail_after: Option<u64>,
+    job: Option<&JobContext>,
+) -> io::Result<Option<Stamp>> {
+    replace_sue(path, file, expected, fail_after, job).map_err(|error| {
+        if error.kind() == io::ErrorKind::AlreadyExists {
+            io::Error::other(tr!("project-save-conflict"))
+        } else {
+            error
+        }
+    })
+}
+
+/// As [`write_sue`]; that `path` holds something else than `expected` is
+/// [`io::ErrorKind::AlreadyExists`].
+pub(crate) fn replace_sue(
     path: &Path,
     file: &SueFile,
     expected: Option<Stamp>,
@@ -296,20 +348,14 @@ pub(crate) fn write_sue(
         }
     };
     check()?;
-    let stamp = project::write(
-        path,
-        expected,
-        &tr!("project-save-conflict"),
-        check,
-        |mut out| {
-            match fail_after {
-                Some(left) => file.write_to(&mut FailAfter { out, left }),
-                None => file.write_to(&mut out),
-            }?;
-            // A cancellation during streaming abandons only the temporary file.
-            check()
-        },
-    )?;
+    let stamp = project::replace(path, expected, check, |mut out| {
+        match fail_after {
+            Some(left) => file.write_to(&mut FailAfter { out, left }),
+            None => file.write_to(&mut out),
+        }?;
+        // A cancellation during streaming abandons only the temporary file.
+        check()
+    })?;
     // A provider may already have accepted a cancelled request. Avoid
     // marking the project clean if cancellation came during handover.
     if sue_platform::fs::provider_project(path) {

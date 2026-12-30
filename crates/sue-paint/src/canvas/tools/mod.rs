@@ -96,6 +96,20 @@ impl SuePaint {
     /// keys left, or one a key or a mouse button borrows.
     fn press_as(&mut self, tool: Tool, sub: SubTool, press: &Press, cx: &mut AppletContext<'_>) {
         let press = *press;
+        if self.refuse_marking(tool, cx) {
+            return;
+        }
+        if self.marking() && !matches!(tool, Tool::Hand | Tool::Zoom | Tool::Eyedropper) {
+            self.engine_press(
+                press.pos,
+                &sub,
+                press.modifiers,
+                press.viewport,
+                press.size,
+                cx,
+            );
+            return;
+        }
         if tool == Tool::Operation
             && sub.mode == 0
             && self.world_press(press.p, press.pos, press.modifiers, cx)

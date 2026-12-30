@@ -8,6 +8,8 @@
 
 general-language = Language
     .description = Sue's language, which every studio and tool follows unless set apart (system follows the system's language)
+general-your_name = Your name
+    .description = Your name, as others see it on review notes and in a shared folder (empty: the name you signed in to the computer with)
 general-autosave_seconds = Autosave Every
     .description = Keep unsaved work this often, so Sue START can bring it back (s; 0 turns autosave off)
 

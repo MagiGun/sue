@@ -148,6 +148,8 @@ impl SuePaint {
     pub(super) fn settle(&mut self, cx: &mut AppletContext<'_>) {
         // A stroke of the new brush engine ends where the pen last was.
         self.engine_settle(cx);
+        // What was typed in a review note is in it.
+        self.keep_note_text(cx);
         // A 3D layer being dragged: drawn finely and kept.
         self.finish_drag_3d(cx);
         // Tone dots or the grid held by Move layer: kept as one step.
@@ -300,6 +302,7 @@ impl SuePaint {
         self.poll_scans(cx);
         self.poll_hand_scanner(cx);
         self.poll_exports(cx);
+        self.follow_notes(cx);
         self.poll_queue(cx);
         self.companion_tick(ui, cx);
         // The palette is drawn after the canvas is prepared. It renews
@@ -337,12 +340,13 @@ impl SuePaint {
         preview: Option<(EntityId, sue_model::BlendMode)>,
     ) {
         // The display still holds the preceding frame until bring_screen.
-        // A temporary blend must never enter a recorded timelapse.
-        let previous = self
-            .doc()
-            .and_then(|doc| doc.compositor.view()?.blend_preview);
+        // A temporary blend must never enter a recorded timelapse, nor a
+        // review note's drawing.
+        let shown = self.doc().and_then(|doc| doc.compositor.view());
+        let previous = shown.and_then(|view| view.blend_preview);
+        let noted = shown.is_some_and(|view| view.review.is_some());
         let reframed = self.animate(cx, &ui.ctx().clone(), preview);
-        if previous.is_none() {
+        if previous.is_none() && !noted {
             self.record_timelapse(cx, &ui.ctx().clone());
         }
         // Layer Settings, Display palette colors on canvas.

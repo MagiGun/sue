@@ -13,6 +13,45 @@ mod clipboard;
 #[cfg(not(any(target_arch = "wasm32", target_os = "android", target_os = "ios")))]
 static COPYING: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
+/// The name the person signed in to this computer with, where the system
+/// tells programs (not on phones, not in a browser).
+#[must_use]
+pub fn user_name() -> Option<String> {
+    ["USERNAME", "USER", "LOGNAME"]
+        .iter()
+        .find_map(|key| named(std::env::var(key).ok()?))
+}
+
+/// What this computer is called on its network, where the system tells
+/// programs (not on phones, not in a browser). Asked for once.
+#[must_use]
+pub fn computer_name() -> Option<String> {
+    static NAME: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    NAME.get_or_init(|| {
+        let set = || named(std::env::var("COMPUTERNAME").ok()?);
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        let asked = || {
+            let kept = std::fs::read_to_string("/etc/hostname").ok();
+            kept.and_then(named).or_else(|| {
+                let said = std::process::Command::new("hostname").output().ok()?;
+                named(String::from_utf8(said.stdout).ok()?)
+            })
+        };
+        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+        let asked = || None;
+        set().or_else(asked)
+    })
+    .clone()
+}
+
+/// `name` on one line without the network's own ending; nothing if that
+/// leaves nothing.
+fn named(name: String) -> Option<String> {
+    let name = name.lines().next()?.trim();
+    let name = name.strip_suffix(".local").unwrap_or(name);
+    (!name.is_empty()).then(|| name.to_owned())
+}
+
 /// Puts `text` on the system clipboard (`arboard`). Text fields copy and
 /// paste through egui on their own; this is for buttons such as "Copy path".
 ///

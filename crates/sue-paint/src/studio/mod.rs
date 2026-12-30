@@ -41,6 +41,7 @@ mod materials;
 mod media;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 pub(crate) mod movie_tests;
+pub(crate) mod notes;
 pub(crate) mod proof;
 pub(crate) mod queue;
 mod rulers;
@@ -951,6 +952,8 @@ pub struct SuePaint {
     /// Material palettes keep besides the fields above (their options,
     /// kept pictures, sets and filters).
     pub(crate) extras: crate::extras::Extras,
+    /// The review note picked and what is done with it.
+    pub(crate) notes: notes::ReviewNotes,
     /// Photos being read by the Pose and Hand Scanners.
     pub(crate) scans: crate::scan::Scans,
     /// The Hand Scanner while its dialog is open: its camera, tracker
@@ -1323,6 +1326,7 @@ impl Default for SuePaint {
             material_pick: None,
             material_thumbs: HashMap::new(),
             extras: crate::extras::Extras::default(),
+            notes: notes::ReviewNotes::default(),
             scans: crate::scan::Scans::default(),
             hand_scan: None,
             material_kinds: crate::materials::MaterialKinds::builtin(),
@@ -1706,11 +1710,18 @@ impl SuePaint {
     /// As [`Self::drawable`], for pens, brushes and erasers, which draw in
     /// the mask while Edit Mask is on: a layer of any kind whose mask is
     /// edited is taken, a folder's too.
+    /// While a review note is drawn on, its sheet.
     pub(crate) fn mask_drawable(&self, arena: &Arena) -> Result<doc::LayerInfo, String> {
+        if let Some(sheet) = self.marked_sheet(arena) {
+            return Ok(sheet);
+        }
         self.drawable_on(arena, true)
     }
 
     fn drawable_on(&self, arena: &Arena, masks: bool) -> Result<doc::LayerInfo, String> {
+        if self.marking() {
+            return Err(tr!("review-finish-drawing"));
+        }
         let info = self.layer_info(arena).ok_or(tr!("pick-layer-draw-first"))?;
         if crate::three::is_3d(arena, info.id) {
             return Err(tr!("n-3d-layer-draw-layer-above-use", name = info.name));
