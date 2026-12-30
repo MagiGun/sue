@@ -605,3 +605,69 @@ fn add_to_queue_makes_what_was_there_while_the_artist_draws_on() {
     paint.settle(3);
     assert!(shows(&paint, "Render Queue"), "File, Export Animation");
 }
+
+/// Five seconds at 24 fps on fours: 30 drawings, three files.
+#[test]
+fn a_queue_of_a_longer_cut_makes_every_file_whole() {
+    let (runtime, root) = runtime("paint-queue-long");
+    let mut paint = PaintDriver::with(runtime.remembering(true), root.clone());
+    paint.command("anim.timeline.new");
+    paint.settle(3);
+    super::paint_anim::fill(&mut paint, "Timeline name", "Cut 12");
+    super::paint_anim::fill(&mut paint, "Playback time", "120");
+    paint.step(vec![key(egui::Key::Enter, egui::Modifiers::NONE)]);
+    paint.settle(4);
+    paint.command("anim.layer.folder");
+    for drawing in 0..30 {
+        if drawing > 0 {
+            for _ in 0..4 {
+                paint.command("anim.next");
+            }
+        }
+        paint.command("anim.cel.new");
+        paint.settle(1);
+        line_on_canvas(&mut paint, drawing as f32 * 6.0 - 90.0);
+    }
+    let out = root.join("exports");
+    std::fs::create_dir(&out).unwrap();
+    let mp4 = sue_platform::movie::mp4_available();
+    let movie = out.join(if mp4 { "Cut.mp4" } else { "Cut.avi" });
+    let gif = out.join("Cut.gif");
+    for (command, purpose, path) in [
+        ("file.export.movie", "anim-movie", &movie),
+        (
+            "file.export.sequence",
+            "anim-sequence",
+            &out.join("Cut.png"),
+        ),
+        ("file.export.gif", "anim-gif", &gif),
+    ] {
+        ask(&mut paint, command, purpose, path, "Add to Queue");
+    }
+    // They are made one after the other, in the order they came.
+    wait_until(&mut paint, "all three are made", |paint| {
+        paint
+            .texts
+            .iter()
+            .filter(|(text, _)| text == "Done")
+            .count()
+            == 3
+    });
+    let pictures = names_in(&out)
+        .into_iter()
+        .filter(|name| name.ends_with(".png"))
+        .count();
+    assert_eq!(pictures, 150, "five seconds at 30 fps");
+    let whole = std::fs::read(&gif).unwrap();
+    assert!(whole.starts_with(b"GIF89a") && whole.ends_with(b";"));
+    if let Some(frames) = decoded(&movie) {
+        let one = frames.len() / 120;
+        assert_eq!(frames.len() % 120, 0, "120 frames");
+        assert_ne!(frames[..one], frames[one * 119..], "it moves");
+    }
+    assert!(
+        names_in(&out).iter().all(|name| name.starts_with("Cut")),
+        "nothing unfinished stays: {:?}",
+        names_in(&out)
+    );
+}
