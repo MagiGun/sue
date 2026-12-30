@@ -60,11 +60,28 @@ pub fn ago(then: u64, now: u64) -> String {
         3_600..86_400 => tr!("ago-hours", count = seconds / 3_600),
         86_400..172_800 => tr!("ago-yesterday"),
         172_800..604_800 => tr!("ago-days", count = seconds / 86_400),
-        _ => {
-            let (year, month, day) = civil_date(then / 86_400);
-            format!("{year}-{month:02}-{day:02}")
-        }
+        _ => date_of(then),
     }
+}
+
+/// The date of `seconds` since 1970, such as `2026-10-12`.
+#[must_use]
+pub fn date_of(seconds: u64) -> String {
+    let (year, month, day) = civil_date(seconds / 86_400);
+    format!("{year}-{month:02}-{day:02}")
+}
+
+/// What the person at this Sue is called where others read it (review
+/// notes, a shared folder): the name in Settings, else the name they
+/// signed in to the computer with.
+#[must_use]
+pub fn person(rice: &sue_rice::RiceSchema) -> String {
+    let set = rice.get_str("general.your_name").unwrap_or("").trim();
+    if !set.is_empty() {
+        // One line, and short enough for a file name.
+        return set.chars().filter(|c| !c.is_control()).take(40).collect();
+    }
+    sue_platform::user_name().unwrap_or_else(|| tr!("person-unnamed"))
 }
 
 /// The calendar date of a day counted from 1970-01-01 (Howard Hinnant's

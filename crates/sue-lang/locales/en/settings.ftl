@@ -91,6 +91,7 @@ applet-summary = Everything you can change in Sue.
 ## engine.rs
 
 unsaved-work = Unsaved Work
+working-together = Working Together
 sue-keeps-work-you-have-not = Sue keeps work you have not saved by itself. Sue START lists it among the recent projects, to bring it back.
 
 ## engine.rs: the pages of Settings (0.0.8)

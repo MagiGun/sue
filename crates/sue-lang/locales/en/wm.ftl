@@ -107,6 +107,7 @@ recover = Recover
 ## How long ago (Sue START's list)
 
 ago-just-now = just now
+person-unnamed = Someone
 ago-yesterday = yesterday
 ago-minutes = { $count ->
     [one] a minute ago

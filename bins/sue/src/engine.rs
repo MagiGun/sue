@@ -77,6 +77,11 @@ pub fn shell_declarations() -> Vec<RiceDeclaration> {
     let declare = RiceDeclaration::new;
     vec![
         declare(
+            "general.your_name",
+            text(""),
+            "Your name, as others see it on review notes and in a shared folder (empty: the name you signed in to the computer with)",
+        ),
+        declare(
             "general.autosave_seconds",
             int(60, 0, 3600),
             "Keep unsaved work this often, so Sue START can bring it back (s; 0 turns autosave off)",
@@ -394,6 +399,7 @@ impl Engine {
                             param("general.autosave_seconds"),
                         ],
                     ),
+                    group(tr!("working-together"), vec![param("general.your_name")]),
                     group(tr!("updates"), {
                         let mut items = vec![
                             fact("updates.version"),
