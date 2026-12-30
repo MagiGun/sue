@@ -31,7 +31,7 @@ def canvas_again(tab):
 def touch_name(tab):
     assert tab.locator("#sue-ime").count() == 0
     tab.evaluate("imeCheck.touch = false")
-    tab.touchscreen.tap(265, 295)
+    tab.touchscreen.tap(265, 271)
     assert tab.evaluate("imeCheck.touch"), "expected trusted primary touch on #sue"
     tab.wait_for_function("document.activeElement.id === 'sue-ime'", timeout=8000)
     proxy = tab.locator("#sue-ime")
@@ -45,14 +45,14 @@ def phone(tab):
     tab.wait_for_timeout(1800)
     # Changing from one numeric field to another must commit to the
     # right field without leaking text or losing keyboard focus.
-    for y, value in ((389, "1688"), (433, "1244")):
+    for y, value in ((365, "1688"), (411, "1244")):
         tab.touchscreen.tap(191, y)
         tab.wait_for_timeout(480)
         tab.wait_for_function("document.activeElement.id === 'sue-ime'", timeout=8000)
         tab.keyboard.press("Control+a")
         tab.keyboard.insert_text(value)
         copied_text(tab, value)
-    tab.touchscreen.tap(90, 612)
+    tab.touchscreen.tap(90, 636)
     canvas_again(tab)
     tab.wait_for_timeout(440)
     proxy = touch_name(tab)
@@ -82,7 +82,7 @@ def phone(tab):
     }""")
     copied_text(tab, "Ink虹-12")
     assert proxy.evaluate("el => el === document.activeElement && el.value.length <= 2")
-    tab.touchscreen.tap(90, 612)  # Blank area inside New, away from all controls.
+    tab.touchscreen.tap(90, 636)  # Blank area inside New, away from all controls.
     canvas_again(tab)
     touch_name(tab)
     copied_text(tab, "Ink虹-12")
@@ -93,7 +93,7 @@ def phone(tab):
 def desktop(tab):
     tab.mouse.click(60, 174, delay=100)  # New
     tab.wait_for_timeout(1800)
-    tab.mouse.click(755, 330, delay=100)  # File name
+    tab.mouse.click(755, 312, delay=100)  # File name
     tab.wait_for_timeout(250)
     canvas_again(tab)
     tab.keyboard.press("Control+a")
