@@ -251,7 +251,10 @@ impl Faces<'_> {
         let wanted = !invisible && !ch.is_whitespace() && !ch.is_control();
         let lookup = |i| {
             let face = self.get(i);
-            let id = face.face.glyph_index(ch)?;
+            let id = face
+                .face
+                .glyph_index(ch)
+                .or_else(|| fonts::symbol_glyph(&face.face, ch))?;
             (!wanted || face.face.glyph_bounding_box(id).is_some()).then_some((i, id))
         };
         let found = lookup(index)

@@ -25,8 +25,10 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
 use egui::{FontData, FontDefinitions, FontFamily};
 
+mod characters;
 mod manage;
 
+pub use characters::{CharacterList, characters, characters_ui, symbol_glyph};
 pub use manage::{FontManager, MANAGE_SIZE, manage_ui};
 
 /// The bundled proportional family, the interface font.

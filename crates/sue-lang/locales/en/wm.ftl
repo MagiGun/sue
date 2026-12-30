@@ -247,6 +247,15 @@ font-bundled = Comes with Sue
 font-faces = Faces: { $faces }
 fonts-come-from-the-device = Sue sets text in the fonts installed on this device. A font installed in the system shows here and in every studio.
 
+## fonts/characters.rs: every character of a font
+font-characters = All of This Font
+font-characters-search = Character or code, like U+2764
+font-characters-count = { $count ->
+    [one] { $count } character
+   *[other] { $count } characters
+}
+font-characters-missing = Not in this font
+
 ## shell/hub.rs, shell/hub/*.rs, shell/bar.rs: the Hub's places
 
 hub-home = Home

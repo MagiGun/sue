@@ -716,6 +716,9 @@ pub(crate) struct Typing {
     pub quiet: bool,
     /// The reading typed in Tool Property.
     pub reading: String,
+    /// The list of every character of the font, while it is open under the
+    /// Symbols.
+    pub characters: Option<sue_wm::fonts::CharacterList>,
 }
 
 impl Typing {
@@ -927,6 +930,7 @@ impl SuePaint {
             shown: 0..0,
             quiet: false,
             reading: String::new(),
+            characters: None,
         };
         let caret = match place {
             Some(p) => typing.index_at(p),
@@ -1037,7 +1041,9 @@ impl SuePaint {
                 && self.text_look() == typing.settings)
             || (!elsewhere
                 && ui.input_mut(|input| {
-                    input.consume_key(egui::Modifiers::NONE, egui::Key::Escape)
+                    // Escape closes the list of characters first.
+                    (typing.characters.is_none()
+                        && input.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
                         || input.consume_key(egui::Modifiers::COMMAND, egui::Key::Enter)
                 }));
         if done {
@@ -1099,6 +1105,8 @@ impl SuePaint {
         });
         if let Some((pos, line)) = clicks
             && viewport.contains(pos)
+            // The list of characters can lie over the words.
+            && typing.characters.is_none()
         {
             let p = view.to_picture(viewport, size, pos);
             if typing.holds(p) {
