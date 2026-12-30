@@ -80,6 +80,10 @@ pub trait AudioSink {
     fn push(&mut self, samples: &[f32]) -> usize;
     /// Drops everything queued, e.g. after a seek.
     fn clear(&mut self);
+    /// Replaces the newest queued samples with as many whole frames of
+    /// `samples`, so a change is heard before the queue has run out. The
+    /// caller leaves what is about to be played alone.
+    fn replace(&mut self, samples: &[f32]);
     /// Starts or stops the device. A stopped stream uses no CPU.
     fn set_playing(&mut self, playing: bool);
     /// Output gain, `0.0..=1.0`, applied in the callback so it takes effect
@@ -138,6 +142,18 @@ impl Ring {
         }
         self.head.store(head.wrapping_add(count), Ordering::Release);
         count
+    }
+
+    /// Producer side: writes over the newest samples in the queue. The
+    /// consumer may read on meanwhile, so the caller keeps clear of the
+    /// front. A slot already read is only written once more in vain.
+    fn replace(&self, samples: &[f32]) {
+        let count = samples.len().min(self.len());
+        let from = self.head.load(Ordering::Relaxed).wrapping_sub(count);
+        for (offset, sample) in samples[samples.len() - count..].iter().enumerate() {
+            self.slots[from.wrapping_add(offset) % self.capacity()]
+                .store(sample.to_bits(), Ordering::Relaxed);
+        }
     }
 
     /// Producer side: drops what is queued now; later pushes are kept.
@@ -402,6 +418,11 @@ impl AudioSink for AudioOutput {
 
     fn clear(&mut self) {
         self.ring.flush();
+    }
+
+    fn replace(&mut self, samples: &[f32]) {
+        let channels = usize::from(self.info.channels);
+        self.ring.replace(&samples[samples.len() % channels..]);
     }
 
     fn set_playing(&mut self, playing: bool) {
@@ -677,6 +698,8 @@ impl AudioSink for NullAudio {
         self.queued = 0;
     }
 
+    fn replace(&mut self, _samples: &[f32]) {}
+
     fn set_playing(&mut self, playing: bool) {
         self.playing = playing;
     }
@@ -722,6 +745,23 @@ mod tests {
         assert_eq!(ring.push(&[9.0, 8.0]), 2);
         assert_eq!(ring.pop(&mut out), 2);
         assert_eq!(&out[..2], &[9.0, 8.0]);
+    }
+
+    #[test]
+    fn the_newest_samples_in_the_ring_are_replaced_in_place() {
+        let ring = Ring::new(8);
+        let mut out = [0.0; 8];
+        assert_eq!(ring.push(&[1.0; 6]), 6);
+        assert_eq!(ring.pop(&mut out[..4]), 4);
+        // Over the end of the slots, with more than is still queued.
+        assert_eq!(ring.push(&[2.0, 3.0, 4.0, 5.0]), 4);
+        ring.replace(&[7.0, 8.0, 9.0]);
+        assert_eq!(ring.pop(&mut out), 6);
+        assert_eq!(&out[..6], &[1.0, 1.0, 2.0, 7.0, 8.0, 9.0]);
+        assert_eq!(ring.push(&[1.0]), 1);
+        ring.replace(&[4.0, 5.0, 6.0]);
+        assert_eq!(ring.pop(&mut out), 1);
+        assert_eq!(out[0], 6.0);
     }
 
     #[test]

@@ -16,6 +16,10 @@ use crate::World;
 /// Most device frames queued in one tick.
 const FEED_CHUNK: usize = 16_384;
 
+/// Device time that is left alone when the sound of a playing clip
+/// changes: the system may take it from the queue at any moment.
+const SETTLED: f64 = 0.04;
+
 /// The decoded audio of `handle`.
 #[must_use]
 pub fn pcm_of(world: &World, handle: AssetHandle) -> Option<&PCMFloat1D> {
@@ -252,6 +256,49 @@ impl Transport {
         if let Some(sink) = sink {
             sink.set_playing(self.playing);
         }
+    }
+
+    /// The first source frame of the playing clip that can still sound
+    /// different when its source does, without a gap or a jump. What is
+    /// queued before it is about to be heard.
+    #[must_use]
+    pub fn unsettled(&self, sink: &(dyn AudioSink + 'static), rate: u32) -> f64 {
+        let device = f64::from(sink.info().sample_rate.max(1));
+        let settled = (device * SETTLED) as usize;
+        let late = sink.queued_frames().saturating_sub(settled) as u64;
+        self.anchor_frame + self.fed.saturating_sub(late) as f64 * f64::from(rate) / device
+    }
+
+    /// Renders what is queued from source frame `from` on once more, for
+    /// a source that sounds different from there. `from` is one that
+    /// [`Self::unsettled`] gave.
+    pub fn requeue(&mut self, world: &World, sink: &mut (dyn AudioSink + 'static), from: f64) {
+        let Some(clip) = self.clip.as_ref().filter(|_| self.playing) else {
+            return;
+        };
+        let Some(source) = clip.source.source(world) else {
+            return;
+        };
+        let (rate, end) = source.bounds(clip.end);
+        let ratio = f64::from(rate) / f64::from(sink.info().sample_rate.max(1));
+        let channels = usize::from(sink.info().channels.max(1));
+        let first = ((from - self.anchor_frame) / ratio).round().max(0.0) as u64;
+        let mut samples = Vec::new();
+        let mut at = first;
+        while at < self.fed {
+            let count = usize::try_from(self.fed - at).unwrap_or(FEED_CHUNK);
+            let start = self.anchor_frame + at as f64 * ratio;
+            let Some(block) = source.samples(start, end, ratio, count, channels, clip.gain) else {
+                return;
+            };
+            let frames = block.len() / channels;
+            if frames == 0 {
+                return;
+            }
+            samples.extend(block);
+            at += frames as u64;
+        }
+        sink.replace(&samples);
     }
 
     /// Changes the gain of the loaded clip.
