@@ -26,6 +26,10 @@ pub(crate) struct AdvancedFill {
     pub area: crate::fill::AdvancedArea,
     /// Refer to every shown layer (else the current one).
     pub refer_all: bool,
+    /// The kinds of layers left out when referring to every one.
+    pub exclude: crate::fill::Exclude,
+    /// Stop at the middles of vector layers' lines, under the lines.
+    pub vector_path: bool,
 }
 
 impl Default for AdvancedFill {
@@ -42,6 +46,8 @@ impl Default for AdvancedFill {
                 ..crate::fill::AdvancedArea::default()
             },
             refer_all: false,
+            exclude: crate::fill::Exclude::default(),
+            vector_path: false,
         }
     }
 }
@@ -353,6 +359,28 @@ pub(super) fn advanced_fill_ui(
             let (name, help) = (tr!("refer-multiple"), tr!("refer-multiple-hint"));
             let salt = "sue-paint-advanced-fill-refer";
             check(ui, salt, &mut fill.refer_all, &name, &help, theme);
+        });
+        let refer_all = fill.refer_all;
+        form.row(&tr!("exclude"), |ui| {
+            crate::panels::tool_property::exclude_toggles(
+                ui,
+                &mut fill.exclude,
+                true,
+                refer_all,
+                theme,
+            );
+        });
+        form.wide(|ui| {
+            ui.add_enabled_ui(refer_all, |ui| {
+                let help = if refer_all {
+                    tr!("fill-up-to-vector-path-hint")
+                } else {
+                    tr!("fill-up-to-vector-path-off-hint")
+                };
+                let name = tr!("fill-up-to-vector-path");
+                let salt = "sue-paint-advanced-fill-vector-path";
+                check(ui, salt, &mut fill.vector_path, &name, &help, theme);
+            });
         });
         form.wide(|ui| {
             let name = tr!("refer-to-image-border");

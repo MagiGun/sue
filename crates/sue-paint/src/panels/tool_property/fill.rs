@@ -183,6 +183,21 @@ pub(super) fn exclude_row(
     enabled: bool,
     theme: &Theme,
 ) {
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = theme.space(Space::P2);
+        super::name_cell(ui, &tr!("exclude"), theme);
+        exclude_toggles(ui, exclude, editing, enabled, theme);
+    });
+}
+
+/// The toggles of the Exclude row, side by side.
+pub(crate) fn exclude_toggles(
+    ui: &mut Ui,
+    exclude: &mut Exclude,
+    editing: bool,
+    enabled: bool,
+    theme: &Theme,
+) {
     let offers_editing = editing;
     let Exclude {
         drafts,
@@ -210,7 +225,6 @@ pub(super) fn exclude_row(
     ];
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = theme.space(Space::P2);
-        super::name_cell(ui, &tr!("exclude"), theme);
         for (salt, icon, name, on) in toggles {
             if salt == "editing" && !offers_editing {
                 continue;

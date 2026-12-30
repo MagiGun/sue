@@ -34,6 +34,7 @@ use sue_wm::icons::Icon;
 use sue_wm::ui::{Density, PropertyGrid, PropertyRow, Space, TextRole, property_grid};
 
 pub(crate) use figure3d::MODELS;
+pub(crate) use fill::exclude_toggles;
 
 use crate::studio::SuePaint;
 use crate::tools::{SubTool, Tool};

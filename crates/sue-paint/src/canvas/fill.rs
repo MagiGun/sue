@@ -150,16 +150,6 @@ impl SuePaint {
         size: [u32; 2],
         arena: &Arena,
     ) -> Option<Vec<u8>> {
-        let picture_id = self.picture()?;
-        let refer = sub.referred();
-        if refer == fill::Refer::Editing {
-            return match self.area_target(arena) {
-                Ok(target) if target.mask => {
-                    placed(arena, target.id, target.offset, size).map(|p| p.into_owned())
-                }
-                _ => self.layer_on_picture(arena, size),
-            };
-        }
         let closing =
             sub.tool == crate::tools::Tool::Fill && sub.mode == crate::tools::CLOSE_AND_FILL;
         let mut exclude = sub.exclude;
@@ -168,14 +158,38 @@ impl SuePaint {
         if closing && sub.close_target != fill::Target::All {
             exclude.editing = true;
         }
+        let paths = self.fill_vector_path && sub.tool == crate::tools::Tool::Fill;
+        self.area_reference(sub.referred(), exclude, paths, closing, size, arena)
+    }
+
+    /// What `refer` names, less what `exclude` leaves out, as picture-sized
+    /// pixels: with `paths`, vector layers as their lines' middles, and with
+    /// `frame`, always as the frame out shows them.
+    pub(crate) fn area_reference(
+        &self,
+        refer: fill::Refer,
+        exclude: fill::Exclude,
+        paths: bool,
+        frame: bool,
+        size: [u32; 2],
+        arena: &Arena,
+    ) -> Option<Vec<u8>> {
+        let picture_id = self.picture()?;
+        if refer == fill::Refer::Editing {
+            return match self.area_target(arena) {
+                Ok(target) if target.mask => {
+                    placed(arena, target.id, target.offset, size).map(|p| p.into_owned())
+                }
+                _ => self.layer_on_picture(arena, size),
+            };
+        }
         let picked = self
             .doc()
             .map(|doc| doc.picked.as_slice())
             .unwrap_or_default();
-        let paths = self.fill_vector_path && sub.tool == crate::tools::Tool::Fill;
         // Static vector paths omit animation transforms and hidden
         // cels. Keep the displayed frame as the lasso's reference.
-        let frame = if closing || !paths {
+        let frame = if frame || !paths {
             self.frame_view(arena)
         } else {
             None
@@ -682,6 +696,29 @@ pub(in crate::canvas) mod tests {
                 fill.exclude.drafts = true;
                 paint.bucket(&[[10.0, 10.0]], &fill, SIZE, cx);
                 assert_eq!(alpha(cx, ids[1], 70), 255, "left out, it holds nothing");
+            },
+        );
+    }
+
+    #[test]
+    fn advanced_fill_leaves_out_the_kinds_of_layers_it_is_told_to() {
+        let draft_wall = picture(|x, _| x == 40);
+        with_layers(
+            vec![(draft_wall, true), (picture(|_, _| false), false)],
+            |paint, cx, ids| {
+                paint.advanced_fill.area = fill::AdvancedArea {
+                    target: fill::Target::Transparent,
+                    anti_alias: false,
+                    ..fill::AdvancedArea::default()
+                };
+                paint.advanced_fill.refer_all = true;
+                paint.advanced_fill_now(cx);
+                assert_eq!(alpha(cx, ids[1], 10), 255);
+                assert_eq!(alpha(cx, ids[1], 40), 0, "the draft's line is not clear");
+                assert!(cx.history.undo(cx.world).is_ok());
+                paint.advanced_fill.exclude.drafts = true;
+                paint.advanced_fill_now(cx);
+                assert_eq!(alpha(cx, ids[1], 40), 255, "left out, it is not seen");
             },
         );
     }

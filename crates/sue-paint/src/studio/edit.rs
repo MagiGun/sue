@@ -23,26 +23,22 @@ impl SuePaint {
         let Some(selection) = self.selection_or_all(&cx.world.arena) else {
             return;
         };
-        let Some(picture) = self.picture() else {
-            return;
-        };
         let size = selection.size();
         let settings = self.advanced_fill.clone();
-        let reference = if settings.refer_all {
-            crate::composite::render(
-                &cx.world.arena,
-                picture,
-                [0, 0, size[0], size[1]],
-                crate::composite::RenderOptions {
-                    paper: false,
-                    drafts: true,
-                },
-            )
+        let refer = if settings.refer_all {
+            crate::fill::Refer::All
         } else {
-            match self.layer_on_picture(&cx.world.arena, size) {
-                Some(pixels) => pixels,
-                None => return,
-            }
+            crate::fill::Refer::Editing
+        };
+        let Some(reference) = self.area_reference(
+            refer,
+            settings.exclude,
+            settings.vector_path,
+            false,
+            size,
+            &cx.world.arena,
+        ) else {
+            return;
         };
         let region: Vec<u8> = (0..size[1])
             .flat_map(|y| (0..size[0]).map(move |x| (x, y)))
