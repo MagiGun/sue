@@ -77,7 +77,7 @@ pub struct Origin {
     pub first: u32,
     /// See [`Origin::first`].
     pub last: u32,
-    /// How many frames of the edit they were spread over.
+    /// How many frames of the storyboard they were spread over.
     pub frames: u32,
 }
 

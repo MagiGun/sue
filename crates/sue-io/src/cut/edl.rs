@@ -77,8 +77,10 @@ impl Writer {
         if speed == 1.0 {
             return String::new();
         }
-        let fps = speed * f64::from(self.rate.timecode_base());
-        format!("M2   {reel:<8} {fps:05.1} {:>20}\n", self.clock(first))
+        let fps = (speed * f64::from(self.rate.timecode_base())).abs();
+        let back = if speed < 0.0 { "-" } else { "" };
+        let fps = format!("{back}{fps:05.1}");
+        format!("M2   {reel:<8} {fps:<7} {:>19}\n", self.clock(first))
     }
 }
 
