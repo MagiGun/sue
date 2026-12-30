@@ -302,6 +302,14 @@ impl SueApplet for SuePaint {
         Some(crate::hub::thumbnailer())
     }
 
+    fn keepsakes(&mut self, cx: &mut AppletContext<'_>) -> Vec<sue_wm::keepsakes::Keepsake> {
+        self.make_keepsakes(cx)
+    }
+
+    fn open_copies(&self) -> Option<sue_wm::keepsakes::OpenCopies> {
+        Some(crate::keepsakes::open_copies)
+    }
+
     /// A layered picture is a canvas as it is; a flat picture becomes one
     /// when it is handed over (see `take_entity`).
     fn accepts(&self, entity: &Entity) -> bool {

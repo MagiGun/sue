@@ -17,6 +17,7 @@ use sue_rice::{HardwareProfile, RiceDeclaration, RiceSchema, SetRiceValue};
 
 use crate::files::Thumbnailer;
 use crate::icons::Icon;
+use crate::keepsakes::{Keepsake, OpenCopies};
 use crate::{
     Catalog, Choice, RiceEdit, SettingsPage, Theme, Transport, Typing, WmError, WorkList, World,
 };
@@ -931,6 +932,21 @@ pub trait SueApplet: Send {
     /// the background, so Sue START never waits for it. `None`: Sue START
     /// draws only the pictures Sue reads by itself.
     fn thumbnail(&self) -> Option<Thumbnailer> {
+        None
+    }
+
+    /// What this applet keeps for a person outside their own files, made
+    /// into files for their copy of it ([`crate::keepsakes`]): brushes,
+    /// materials, color sets, settings. What cannot be made into a file
+    /// is left out here and goes along with the applet's own folder.
+    fn keepsakes(&mut self, cx: &mut AppletContext<'_>) -> Vec<Keepsake> {
+        let _ = cx;
+        Vec::new()
+    }
+
+    /// How this applet writes a project as files that every version of
+    /// Sue and other programs open ([`crate::keepsakes`]). Runs on a job.
+    fn open_copies(&self) -> Option<OpenCopies> {
         None
     }
 

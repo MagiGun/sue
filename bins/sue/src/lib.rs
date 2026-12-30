@@ -13,6 +13,7 @@ mod applets;
 mod desktop;
 mod engine;
 mod gallery;
+mod keep;
 #[cfg(test)]
 mod legal;
 mod runtime;

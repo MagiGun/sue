@@ -219,6 +219,39 @@ fn updates(tour: &mut Tour<'_>) -> Result<(), String> {
         modifiers: egui::Modifiers::NONE,
     }]);
     tour.settle();
+    // The step before an update, with things someone may have made.
+    let groups = [
+        ("Projects", 12),
+        ("Unsaved work", 1),
+        ("Brushes", 34),
+        ("Materials", 8),
+        ("Color sets", 2),
+    ];
+    let folder = |name: &str| Some(std::path::PathBuf::from(format!("C:/Users/you/{name}")));
+    tour.runtime.updater_mut().ask_to_keep(
+        true,
+        groups
+            .map(|(group, count)| (group.to_owned(), count))
+            .into(),
+        folder("Documents"),
+        folder("Downloads"),
+    );
+    tour.settle();
+    tour.shoot("05d-save-your-things")?;
+    tour.runtime
+        .updater_mut()
+        .kept(Ok(sue_wm::keepsakes::Saved {
+            folder: "C:/Users/you/Documents/Saved from Sue".into(),
+            files: 58,
+            left: vec!["Night train: the disk is full".to_owned()],
+        }));
+    tour.settle();
+    tour.shoot("05e-not-everything-saved")?;
+    let back = sue_lang::text("sue", "keep-back");
+    if let Some((_, rect)) = texts(tour).into_iter().find(|(text, _)| *text == back) {
+        tour.camera.click(rect.center());
+    }
+    tour.settle();
     tour.runtime
         .updater_mut()
         .fail("The releases could not be reached (no network).".to_owned());

@@ -4266,7 +4266,7 @@ Paint's page) and `search` words (Clip Studio's option names).
 
 | Page | Holds |
 | --- | --- |
-| General | Where Sue opens (`launchpad.open_at_launch`), how often unsaved work is kept, and updates (version, check automatically, Check for Updates, generation and rollback) |
+| General | Where Sue opens (`launchpad.open_at_launch`), how often unsaved work is kept, and updates (version, check automatically, Check for Updates, Save My Things, generation and rollback) |
 | Language | Sue's language and each studio's and tool's |
 | Appearance | Theme presets; interface font and interface scale; rounded corners; motion; Icons (packs, a sheet of each, install, remove, single icons replaced, Sue's set as a template); closed: every color, sizes and spacing |
 | Display and Performance | The interface (device layout); the graphics card, the GPU drawing, every GPU found and Restart Sue; the mouse wheel step |
@@ -4453,6 +4453,22 @@ GitHub releases of MagiGun/sue. The OS side lives in
   (`scoop update sue`), `Page` (portable zip, tarballs, iOS, or a missing
   file) or `Current` (the browser). Tests cover every system against
   v0.0.4's file list.
+- **Saving the person's things first** (`sue_wm::keepsakes`, the step in
+  `bins/sue/src/keep.rs`, `bins/sue/src/runtime/keep.rs`). Rule 4 lets a
+  new version refuse old files, so on a computer the update's own button
+  first asks (`Action::OfferToKeep`) unless the person has nothing. A
+  `Parcel` holds the projects of the `WorkList`, the open work (a snapshot
+  of the arena over a shared `SueFile`, as a recovery point takes it), the
+  work other runs kept, and what `SueApplet::keepsakes` hands over.
+  `Parcel::save` writes it on a transfer into a new folder. Files are made
+  there too (`KeepsakeSource::Make`), so the interface never waits.
+  `SueApplet::open_copies` writes a project as files every version reads
+  (Sue Paint: a `.clip` a page, a PNG where a World Space camera rules
+  `.clip` out). One thing that fails is named in `Saved::left` and stops
+  the update, not the copy. Cancelling, or closing Sue, removes the new
+  folder. `PlatformPaths::documents_dir` and `downloads_dir` give the
+  system's own folders. `app.save_my_things` (Settings, General) is the
+  same step by itself. Android, iOS and the browser do not have it.
 - **Downloading.** `download` streams the file on a thread into Sue's cache
   (beside the running AppImage for an AppImage, the Downloads folder for a
   package) as a `.part` file, hashing as it goes, and keeps it only when its

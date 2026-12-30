@@ -28,6 +28,7 @@
 
 use egui::{Rect, Ui, pos2, vec2};
 use sue_wm::icons::Icon;
+use sue_wm::keepsakes::{Keepsake, KeepsakeSource, file_name};
 use sue_wm::ui::{Density, Space, Tip, TreeRow};
 use sue_wm::{AppletContext, AppletId, FilePick, ShellRequest, Theme};
 
@@ -916,6 +917,25 @@ impl SuePaint {
             FilePick::open(me, "auto-import", &tr!("auto-import-set"))
         };
         cx.request(ShellRequest::PickFile(pick.extensions(&[EXTENSION, "txt"])));
+    }
+
+    /// The Auto Action sets that are not as Sue Paint brings them, as
+    /// files Import Set takes, for the person's own copy of their things.
+    pub(crate) fn keep_actions(&self, kept: &mut Vec<Keepsake>) {
+        let builtin = AutoActions::builtin();
+        for set in self.auto.all_sets() {
+            if set.actions.is_empty() || set.actions == builtin {
+                continue;
+            }
+            let text = AutoActions::write_sets(std::slice::from_ref(&set), 0);
+            kept.push(Keepsake {
+                group: tr!("keep-actions"),
+                back: tr!("keep-actions-back"),
+                name: format!("{}.{EXTENSION}", file_name(&set.name)),
+                count: 1,
+                source: KeepsakeSource::Bytes(text.into_bytes()),
+            });
+        }
     }
 
     /// Reads a shared set (`auto-import`), adding its sets after the

@@ -58,6 +58,7 @@ mod gradient_bar;
 pub mod grid;
 pub mod hub;
 mod icons;
+mod keepsakes;
 mod launchers;
 mod layout_style;
 mod lettering;

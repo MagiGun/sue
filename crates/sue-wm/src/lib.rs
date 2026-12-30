@@ -42,6 +42,7 @@ pub mod files;
 pub mod fonts;
 pub mod icons;
 pub mod job_list;
+pub mod keepsakes;
 pub mod keys;
 mod lang;
 mod launchpad;

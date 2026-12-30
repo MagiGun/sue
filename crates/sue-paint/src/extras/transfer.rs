@@ -5,6 +5,7 @@
 use std::io::{self, Read};
 use std::path::Path;
 
+use sue_wm::keepsakes::{Keepsake, KeepsakeSource, file_name};
 use sue_wm::{AppletContext, FilePick, FileType, ShellRequest, Theme};
 
 use super::{
@@ -169,19 +170,70 @@ impl SuePaint {
             .hidden_all
             .as_ref()
             .map_or((&self.panels, &self.dock), |(panels, dock)| (panels, dock));
+        self.portable_text(name, panels, self.strip_as_tab, &dock.to_lines())
+    }
+
+    /// A workspace file: only the layout style, the palette switches and
+    /// the dock in `lines`, checked as an import would.
+    fn portable_text(
+        &self,
+        name: &str,
+        panels: &crate::studio::Panels,
+        strip_as_tab: bool,
+        lines: &[String],
+    ) -> Result<String, String> {
+        let dock = Self::read_layout(lines, &self.style_layout())
+            .ok_or_else(|| tr!("workspace-transfer-invalid"))?;
         let mut lines = vec![format!("style {}", self.layout_style), panels_line(panels)];
-        if self.strip_as_tab {
+        if strip_as_tab {
             lines.push("strip tab".to_owned());
         }
-        let dock = Self::read_layout(&dock.to_lines(), &self.style_layout())
-            .ok_or_else(|| tr!("workspace-transfer-invalid"))?;
         lines.extend(dock.to_lines());
         let text = format!("{HEADER}\n[{name}]\n{}\n", lines.join("\n"));
         self.preview_workspace(&text)?;
         Ok(text)
     }
 
-    fn preview_workspace(&self, text: &str) -> Result<Preview, String> {
+    /// The registered workspaces as files Import Workspace takes, for the
+    /// person's own copy of their things. A name the file format refuses
+    /// is spelled with plain signs.
+    pub(crate) fn keep_workspaces(&self, kept: &mut Vec<Keepsake>) {
+        for space in &self.workspaces {
+            let plain: String = space
+                .name
+                .chars()
+                .map(|sign| {
+                    if sign.is_alphanumeric() || " _-+()'&".contains(sign) {
+                        sign
+                    } else {
+                        '_'
+                    }
+                })
+                .collect();
+            let name = file_name(&plain);
+            let text = space
+                .lines
+                .iter()
+                .find_map(|line| panels_from(line))
+                .ok_or_else(|| tr!("workspace-transfer-invalid"))
+                .and_then(|panels| {
+                    let strip = space.lines.iter().any(|line| line == "strip tab");
+                    self.portable_text(&name, &panels, strip, &space.lines)
+                });
+            // One it cannot write is still in Sue Paint's own folder.
+            if let Ok(text) = text {
+                kept.push(Keepsake {
+                    group: tr!("keep-workspaces"),
+                    back: tr!("keep-workspaces-back"),
+                    name: format!("{name}.{EXT}"),
+                    count: 1,
+                    source: KeepsakeSource::Bytes(text.into_bytes()),
+                });
+            }
+        }
+    }
+
+    pub(crate) fn preview_workspace(&self, text: &str) -> Result<Preview, String> {
         let invalid = || tr!("workspace-transfer-invalid");
         if text.len() > LIMIT || text.lines().count() > 256 {
             return Err(invalid());

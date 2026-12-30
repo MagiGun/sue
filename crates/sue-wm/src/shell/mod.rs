@@ -1169,6 +1169,20 @@ impl Shell {
         }
     }
 
+    /// What every applet keeps for the person, and how it writes a project
+    /// as open files, for a copy of it all ([`crate::keepsakes`]). The
+    /// projects are the caller's to add.
+    pub fn keepsakes(&self, io: &mut ShellIo<'_>, now: Instant) -> crate::keepsakes::Parcel {
+        let view = self.view(now, 0.0);
+        let (applets, mut cx) = split(io, &self.theme, view);
+        let mut parcel = crate::keepsakes::Parcel::default();
+        for (_, applet) in applets.iter_mut() {
+            parcel.keepsakes.extend(applet.keepsakes(&mut cx));
+            parcel.copies.extend(applet.open_copies());
+        }
+        parcel
+    }
+
     /// Runs `work` with an applet context over `io`, as an applet would see
     /// it this frame (scripted runs, snapshots and tests).
     pub fn with_context<R>(

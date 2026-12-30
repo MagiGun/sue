@@ -192,6 +192,70 @@ impl PlatformPaths {
     }
 }
 
+impl PlatformPaths {
+    /// The person's Documents folder, when this system has one Sue may
+    /// write to by its path (computers; phones and the browser do not).
+    #[must_use]
+    pub fn documents_dir(&self) -> Option<PathBuf> {
+        #[cfg(target_os = "windows")]
+        let known = sue_windows::folders::documents();
+        #[cfg(not(target_os = "windows"))]
+        let known = None;
+        self.own_folder(known, "XDG_DOCUMENTS_DIR", "Documents")
+    }
+
+    /// The person's Downloads folder, as [`Self::documents_dir`].
+    #[must_use]
+    pub fn downloads_dir(&self) -> Option<PathBuf> {
+        #[cfg(target_os = "windows")]
+        let known = sue_windows::folders::downloads();
+        #[cfg(not(target_os = "windows"))]
+        let known = None;
+        self.own_folder(known, "XDG_DOWNLOAD_DIR", "Downloads")
+    }
+
+    fn own_folder(&self, known: Option<PathBuf>, key: &str, name: &str) -> Option<PathBuf> {
+        let os = OsFamily::current();
+        if matches!(os, OsFamily::Android | OsFamily::Ios | OsFamily::Web) {
+            return None;
+        }
+        // Linux desktops name the folders in one small file, in the
+        // person's language.
+        let named = || {
+            (os == OsFamily::Linux).then_some(())?;
+            let config = std::env::var_os("XDG_CONFIG_HOME")
+                .map(PathBuf::from)
+                .filter(|path| path.has_root())
+                .unwrap_or_else(|| self.home_dir.join(".config"));
+            let text = std::fs::read_to_string(config.join("user-dirs.dirs")).ok()?;
+            user_dir(&text, key, &self.home_dir)
+        };
+        known
+            .or_else(named)
+            .into_iter()
+            .chain([self.home_dir.join(name)])
+            .find(|path| path.is_dir())
+    }
+}
+
+/// The folder `key` names in `text`, a `user-dirs.dirs` file: lines like
+/// `XDG_DOCUMENTS_DIR="$HOME/Dokumente"`.
+fn user_dir(text: &str, key: &str, home: &Path) -> Option<PathBuf> {
+    let value = text.lines().find_map(|line| {
+        line.trim()
+            .strip_prefix(key)?
+            .trim_start()
+            .strip_prefix('=')?
+            .trim()
+            .strip_prefix('"')?
+            .strip_suffix('"')
+    })?;
+    match value.strip_prefix("$HOME") {
+        Some(below) => Some(home.join(below.trim_start_matches('/'))),
+        None => Some(PathBuf::from(value)).filter(|path| path.has_root()),
+    }
+}
+
 /// The folders this OS installs fonts in, system-wide and for the user,
 /// that exist on this device.
 #[must_use]
@@ -429,6 +493,23 @@ mod tests {
         let paths = PlatformPaths::resolve(OsFamily::Ios, env_of(&[]), Some(root)).unwrap();
         assert_eq!(paths.models_dir(), root.join("data").join("models"));
         assert_eq!(paths.templates_dir(), root.join("data").join("templates"));
+    }
+
+    #[test]
+    fn linux_names_its_folders_in_the_persons_language() {
+        let text = "# made by xdg-user-dirs\nXDG_DOCUMENTS_DIR=\"$HOME/Dokumente\"\n\
+            XDG_DOWNLOAD_DIR=\"/data/loads\"\nXDG_MUSIC_DIR=broken\n";
+        let home = Path::new("/home/a");
+        assert_eq!(
+            user_dir(text, "XDG_DOCUMENTS_DIR", home),
+            Some(home.join("Dokumente"))
+        );
+        assert_eq!(
+            user_dir(text, "XDG_DOWNLOAD_DIR", home),
+            Some(PathBuf::from("/data/loads"))
+        );
+        assert_eq!(user_dir(text, "XDG_MUSIC_DIR", home), None);
+        assert_eq!(user_dir(text, "XDG_VIDEOS_DIR", home), None);
     }
 
     #[test]

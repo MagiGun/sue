@@ -13,6 +13,12 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Save your things before an update. Sue offers to copy your projects,
+  unsaved work, brushes, materials, color sets, Auto Actions and
+  workspaces into a folder in Documents, Downloads or wherever you choose.
+  Projects are also saved as .clip files, which every version opens. Save
+  My Things in Settings does the same at any time. Computers only.
+
 - Import an MP4 or MOV as one movie layer on the timeline and trace over
   it. It starts at the frame shown, plays and scrubs along, and can be
   moved, faded, masked, hidden and exported like any layer. The movie is

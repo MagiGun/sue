@@ -7184,3 +7184,21 @@ world-light-member-receive-help = Let other layers cast shadows on this one.
 world-light-member-locked = Show and unlock this layer and its timeline track to change shadows.
 world-light-strength = Maximum shadow opacity { $percent }%
 world-light-strength-help = Ambient light reduces cast shadows. Set Opacity to 0% to turn them off.
+
+## keepsakes.rs: what goes into the person's copy of their things
+
+keep-brushes = Brushes
+keep-brushes-file = My brushes
+keep-brushes-back = Drop the .suebrush file on Sue, or choose Import Sub Tool in the Sub Tool palette.
+keep-materials = Materials
+keep-materials-file = My materials
+keep-materials-back = Drop the .suepack file on Sue, or choose Import Material Pack in the Material palette.
+keep-colors = Color sets
+keep-colors-back = Choose Import Color Set in the Color Set palette. Other painting programs read .gpl files too.
+keep-actions = Auto Actions
+keep-actions-back = Choose Import Set in the Auto Action palette.
+keep-workspaces = Workspaces
+keep-workspaces-back = Choose Window, Workspace, Import Workspace.
+keep-settings = Settings
+keep-settings-back = Sue's own files as they were, only to look things up. A new version may not read them.
+keep-paint-folder = Workspace files

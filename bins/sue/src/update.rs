@@ -15,8 +15,10 @@ use sue_platform::PlatformPaths;
 use sue_platform::update::{self, Download, Install, Job, Plan, Release};
 use sue_wm::Theme;
 use sue_wm::icons::Icon;
+use sue_wm::keepsakes::Saved;
 use sue_wm::ui::{self, Answer, Dialog, Elevation, Layer, ScrollView, Space, TextRole, Tip};
 
+use crate::keep::{self, Keep, Stage};
 use crate::util::human_bytes;
 
 /// When this copy of Sue was built, in seconds since 1970 (the build
@@ -40,6 +42,17 @@ pub enum Action {
     Quit,
     /// Check for updates again.
     CheckAgain,
+    /// See what the person has of their own and offer to save it first
+    /// ([`Updater::ask_to_keep`]); `true` when the update goes on after.
+    OfferToKeep(bool),
+    /// Ask for the folder their things go into.
+    PickKeepFolder,
+    /// Save their things into a new folder in here.
+    KeepIn(PathBuf),
+    /// Stop saving them.
+    StopKeeping,
+    /// Show a folder in the file manager.
+    ShowFolder(PathBuf),
 }
 
 /// What was pressed in the window this frame.
@@ -96,6 +109,10 @@ pub struct Updater {
     downloads: PathBuf,
     /// Where packages for a package manager are downloaded.
     packages: PathBuf,
+    /// The offer to save the person's things, over everything else here.
+    keep: Option<Keep>,
+    /// Where their things went before this update.
+    kept_in: Option<PathBuf>,
 }
 
 impl Updater {
@@ -114,6 +131,93 @@ impl Updater {
             } else {
                 paths.cache_dir.join("updates")
             },
+            keep: None,
+            kept_in: None,
+        }
+    }
+
+    /// Offers to save what the person made (`groups`: what and how many)
+    /// into a folder of theirs, before the update goes on (`updating`) or
+    /// by itself.
+    pub(crate) fn ask_to_keep(
+        &mut self,
+        updating: bool,
+        groups: Vec<(String, usize)>,
+        documents: Option<PathBuf>,
+        downloads: Option<PathBuf>,
+    ) {
+        self.keep = Some(Keep::new(updating, groups, documents, downloads));
+        self.shown = true;
+    }
+
+    /// Takes the folder the person picked for their things.
+    pub(crate) fn keep_picked(&mut self, folder: PathBuf) {
+        if let Some(keep) = &mut self.keep {
+            keep.picked(folder);
+        }
+    }
+
+    /// How far saving the person's things is.
+    pub(crate) fn keep_stage(&mut self, stage: Stage) {
+        if let Some(keep) = &mut self.keep {
+            keep.stage = stage;
+        }
+    }
+
+    /// The person stops saving their things: nothing went wrong when the
+    /// job ends without a folder.
+    pub(crate) fn keep_stopping(&mut self) {
+        if let Some(keep) = &mut self.keep {
+            keep.stopping = true;
+        }
+    }
+
+    /// Their things were saved, or not. The update goes on by itself only
+    /// when everything is safe.
+    pub(crate) fn kept(&mut self, saved: Result<Saved, String>) {
+        let Some(keep) = &mut self.keep else {
+            return;
+        };
+        match saved {
+            Ok(saved) if saved.left.is_empty() && keep.updating && !keep.stopping => {
+                self.kept_in = Some(saved.folder);
+                self.go_on();
+            }
+            Ok(saved) => keep.stage = Stage::Saved(saved),
+            // Stopped on purpose: back to the question.
+            Err(_) if keep.stopping => keep.stage = Stage::Asking,
+            Err(error) => keep.stage = Stage::Failed(error),
+        }
+        if let Some(keep) = &mut self.keep {
+            keep.stopping = false;
+        }
+    }
+
+    /// Goes on with the update that is offered.
+    pub(crate) fn go_on(&mut self) {
+        self.keep = None;
+        self.start_download();
+    }
+
+    /// Carries out an answer to the offer to save the person's things.
+    fn keep_answered(&mut self, answer: keep::Answer) -> Option<Action> {
+        match answer {
+            keep::Answer::Save(folder) => Some(Action::KeepIn(folder)),
+            keep::Answer::Pick => Some(Action::PickKeepFolder),
+            keep::Answer::Stop => {
+                self.keep_stopping();
+                Some(Action::StopKeeping)
+            }
+            keep::Answer::Show(folder) => Some(Action::ShowFolder(folder)),
+            keep::Answer::GoOn => {
+                self.go_on();
+                None
+            }
+            keep::Answer::Back => {
+                self.keep = None;
+                self.shown = !matches!(self.state, State::Idle);
+                None
+            }
         }
     }
 
@@ -230,7 +334,9 @@ impl Updater {
                 self.answered(answer, SUE_VERSION, built());
                 None
             }
-            State::Downloading { download, .. } => {
+            // A download that is done waits while the person saves their
+            // things: installing it closes Sue.
+            State::Downloading { download, .. } if self.keep.is_none() => {
                 let answer = download.take()?;
                 let State::Downloading { release, plan, .. } =
                     std::mem::replace(&mut self.state, State::Idle)
@@ -352,9 +458,12 @@ impl Updater {
     }
 
     fn start_download(&mut self) {
-        let State::Available { release, plan } = std::mem::replace(&mut self.state, State::Idle)
-        else {
-            return;
+        let (release, plan) = match std::mem::replace(&mut self.state, State::Idle) {
+            State::Available { release, plan } => (release, plan),
+            other => {
+                self.state = other;
+                return;
+            }
         };
         let (asset, dir) = match &plan {
             Plan::Run(asset) => (asset.clone(), self.downloads.clone()),
@@ -408,6 +517,7 @@ impl Updater {
             return action;
         }
         let mut close = false;
+        let mut answer = None;
         let mut press = Press::default();
         let screen = ctx.content_rect();
         let edge = theme.space(Space::P16);
@@ -445,11 +555,23 @@ impl Updater {
                     .padding(Space::P16)
                     .show(ui, theme, |ui| {
                         ui.set_width(width - theme.space(Space::P16) * 2.0);
-                        self.body(ui, theme, &mut action, &mut close, &mut press);
+                        if let Some(keep) = &mut self.keep {
+                            answer = keep.body(ui, theme);
+                        } else {
+                            self.body(ui, theme, &mut action, &mut close, &mut press);
+                        }
                     });
             });
+        if let Some(answer) = answer {
+            action = self.keep_answered(answer).or(action);
+        }
         if press.download {
-            self.start_download();
+            // Phones have no plain folders to save into.
+            if self.install == Install::Android {
+                self.start_download();
+            } else {
+                action = Some(Action::OfferToKeep(true));
+            }
         }
         if press.cancel {
             self.cancel_download();
@@ -590,6 +712,22 @@ impl Updater {
                     {
                         *action = Some(Action::OpenUrl(release.page.clone()));
                     }
+                    // The update happens outside Sue, so it cannot ask then.
+                    if matches!(plan, Plan::Command(_) | Plan::Page)
+                        && !matches!(
+                            self.install,
+                            Install::Android | Install::Ios | Install::Browser
+                        )
+                        && button(
+                            ui,
+                            theme,
+                            "sue-update-keep",
+                            &tr!("keep-things"),
+                            Look::Plain,
+                        )
+                    {
+                        *action = Some(Action::OfferToKeep(false));
+                    }
                     read_button(ui, theme, release, press);
                     if button(
                         ui,
@@ -632,6 +770,13 @@ impl Updater {
                         human_bytes(received)
                     },
                 );
+                if let Some(folder) = &self.kept_in {
+                    muted(
+                        ui,
+                        theme,
+                        &tr!("keep-saved-in", path = folder.display().to_string()),
+                    );
+                }
                 ui.add_space(theme.space(Space::P8));
                 ui.horizontal(|ui| {
                     if button(
@@ -764,7 +909,7 @@ impl Updater {
 
 /// How a button of the update window looks.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Look {
+pub(crate) enum Look {
     /// What the window is there for.
     Main,
     /// Another answer.
@@ -775,7 +920,13 @@ enum Look {
 
 /// A button of the update window, with its name and what it does as its
 /// tooltip; `true` when pressed.
-fn button(ui: &mut egui::Ui, theme: &Theme, salt: &str, label: &str, look: Look) -> bool {
+pub(crate) fn button(
+    ui: &mut egui::Ui,
+    theme: &Theme,
+    salt: &str,
+    label: &str,
+    look: Look,
+) -> bool {
     let button = ui::button(salt, label);
     let button = match look {
         Look::Main => button.primary(),
@@ -802,7 +953,7 @@ fn read_button(ui: &mut egui::Ui, theme: &Theme, release: &Release, press: &mut 
 }
 
 /// The window's title line.
-fn heading(ui: &mut egui::Ui, theme: &Theme, text: &str) {
+pub(crate) fn heading(ui: &mut egui::Ui, theme: &Theme, text: &str) {
     ui.add(
         Label::new(
             RichText::new(text)
@@ -814,7 +965,7 @@ fn heading(ui: &mut egui::Ui, theme: &Theme, text: &str) {
 }
 
 /// A line in the secondary text color.
-fn muted(ui: &mut egui::Ui, theme: &Theme, text: &str) {
+pub(crate) fn muted(ui: &mut egui::Ui, theme: &Theme, text: &str) {
     ui.add(
         Label::new(
             RichText::new(text)

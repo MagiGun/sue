@@ -32,7 +32,7 @@ rows are at the end.
 | --- | --- | --- | --- | --- |
 | File: new, open and save | 14 | 2 | 0 | 94 |
 | File: export | 17 | 1 | 1 | 92 |
-| File: import, batch and scanning | 12 | 1 | 3 | 78 |
+| File: import, batch and scanning | 12 | 2 | 2 | 81 |
 | Edit: undo, clipboard and fills | 14 | 0 | 0 | 100 |
 | Edit: transform and canvas size | 13 | 1 | 0 | 96 |
 | Tonal correction and color | 12 | 0 | 0 | 100 |
@@ -46,16 +46,16 @@ rows are at the end.
 | Tools and drawing | 42 | 4 | 1 | 94 |
 | Text | 9 | 1 | 0 | 95 |
 | Vector | 13 | 0 | 0 | 100 |
-| 3D | 18 | 7 | 4 | 74 |
+| 3D | 18 | 9 | 2 | 78 |
 | Colors | 10 | 0 | 0 | 100 |
 | View and navigation | 14 | 0 | 0 | 100 |
 | Window, palettes and workspaces | 29 | 1 | 0 | 98 |
 | Materials and assets | 8 | 2 | 0 | 90 |
 | Print | 4 | 0 | 0 | 100 |
 | Preferences and settings | 7 | 0 | 1 | 88 |
-| File formats | 8 | 5 | 1 | 75 |
+| File formats | 8 | 6 | 0 | 79 |
 | Sue's own, beyond Clip Studio | 7 | 0 | 0 | 100 |
-| **All of Sue Paint** | 373 | 26 | 12 | 94 |
+| **All of Sue Paint** | 373 | 30 | 8 | 94 |
 
 A row counts 1 as `done`, half as `partial` and 0 as `missing`:
 percent = (done + partial / 2) / (done + partial + missing) x 100,
@@ -161,7 +161,7 @@ The order of work is the plan at the end.
 | Import audio | File > Import > Audio | done | A sound on the timeline from the frame you are on |
 | Import movie | File > Import > Movie | done | MP4 and MOV as one movie layer on the timeline (Windows only for now); animated GIF, APNG, animated WebP and Motion JPEG AVI as an animation folder with a cel for each frame |
 | Import 3D data (glTF, GLB, OBJ) | File > Import > 3D Data, or drop the file on the canvas | done | The file is kept inside the picture and among the 3D object materials; a skinned glTF is posed by its bones |
-| FBX import (5.1) | File > Import | missing | |
+| FBX import (5.1) | File > Import | partial | static FBX 7.x meshes with embedded pictures; rigs, skins and animation are refused with a message, convert those to GLB or VRM |
 | 3D pose from Posemaniacs | File > Import > 3D pose | missing | |
 | Pose Scanner (image to pose) | File > Import > Pose Scanner | done | Tool Property of a 3D drawing figure; MoveNet finds the body, limbs toward the camera guessed from how short they look |
 | Create file object | Layer > New Layer > File Object | done | A layer shows a picture file kept outside the canvas (its pixels kept too); Update File Object reads the file again; Rasterize makes it a layer to draw on. Pictures only: a `.clip` as a file object is not built |
@@ -517,7 +517,7 @@ decorations. Light and heavy pressure and a flick need a tablet.
 | 3D head models (5.1) | 3D | done | A realistic head (neck, skull, jaw and eyes pose) with seven presets; Face shapes the head, face, eyes, nose, mouth and ears, with Age, Face age and a Drawn style toward an anime head; five expressions and their mixes; eyes with irises and a gaze control. Sue's Drawn style is a mix of realistic targets, not a separately modeled anime head as Clip Studio's |
 | Joints that keep their volume | 3D | partial | Dual quaternion skinning, twist spread along the limbs, a helper at the hip and the point of a folded elbow or knee pushed out. Weaker than Clip Studio: no sculpted corrective shapes, so a shoulder raised right up and a deeply folded hip are plainer than a modeled one |
 | Imported models: materials, textures, morph targets | File > Import > 3D Data | partial | glTF base color factor, picture and point colors, OBJ diffuse color and picture, shown shaded with a tick for plain gray; morph targets as sliders; joint angle limits per model, off by default; up to 65535 bones. No normal, roughness or emissive maps, no transparency |
-| FBX import | File > Import > 3D Data | missing | No sound pure Rust reader to build on: `fbxcel` (MIT or Apache-2.0) reads the node tree of binary FBX only, and `fbxcel-dom` on top of it is at 0.0.10 and gives meshes and materials but not skins, bind poses or the axis and unit settings. The route is Sue's own reader over `fbxcel`'s tree (geometry layers, deformer clusters, pre and post rotations); until then convert to glTF |
+| FBX import | File > Import > 3D Data | partial | `sue-picture`'s own `model3d/fbx` reader: static FBX 7.x meshes with embedded pictures; rigs, skins and animation are refused with a message, convert those to GLB or VRM |
 | 3D hand models and Hand Scanner posing (5.0) | 3D, Materials | done | A detailed hand of sixteen joints, left or right, with knuckles, tendons, veins and nails (Veins, Vein pattern and Tendon and knuckle prominence sliders), sixteen poses, and the Hand Scanner |
 | Hand Scanner from the live camera (5.0) | 3D | partial | Hand scanner (camera) in Tool Property: the camera's picture with the hand boxed, a camera chooser, Pause Capture, OK and Cancel; the hand follows live, also one hand of a drawing figure; Windows only so far; its models are the optional package Hand tracking |
 | Painting directly on 3D (5.0, 5.1) | 3D | done | Brush strokes on the canvas go into the texture of an imported model, across its seams, with one undo step a stroke |
@@ -533,7 +533,7 @@ decorations. Light and heavy pressure and a flick need a tablet.
 | Hand pose on the figure itself, poses dragged onto the model, the 3D object launcher | 3D | partial | A pose dragged from the Material palette poses the figure of its kind under the pointer, whichever layer is current, and makes a new figure where none is; hands are their own 3D layer, so a hand pose does not pose a body figure's hands, and there is no object launcher |
 | Characters with physics, 3D backgrounds, motion materials | Materials | partial | 3D backgrounds (room, street, corridor, stairs, rooftop) and small 3D objects of Sue Paint's own, each a 3D layer; characters with physics and motion materials are downloaded materials in Clip Studio Paint and are left out (risk R6: Sue's own materials only) |
 | Batch texture export (EX) | File > Export | done | File, Special Export, Batch Export Textures writes every texture of the picked model |
-| FBX import (5.1) | File > Import | missing | |
+| FBX import (5.1) | File > Import | partial | static FBX 7.x meshes with embedded pictures; rigs, skins and animation are refused with a message, convert those to GLB or VRM |
 
 ## Colors
 
@@ -658,7 +658,7 @@ decorations. Light and heavy pressure and a flick need a tablet.
 | Animated GIF, MP4 | Export animation | done | |
 | APNG, Animated WebP | Export animation | done | |
 | OBJ (3D import) | File > Import > 3D Data | done | |
-| FBX (5.1) | File > Import | missing | |
+| FBX (5.1) | File > Import | partial | static FBX 7.x meshes with embedded pictures; rigs, skins and animation are refused with a message, convert those to GLB or VRM |
 
 ## Sue's own, beyond Clip Studio
 

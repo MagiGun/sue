@@ -19,6 +19,7 @@
 //! - [`decode`]: movies and sound read through the Media Foundation
 //!   Source Reader, on the graphics card where it can, with exact frame
 //!   seeking, for Sue VE.
+//! - [`folders`]: where the person's Documents and Downloads are.
 //! - [`memory`]: how much memory the computer and its graphics adapters
 //!   have, for the GPU canvas's page budget.
 //! - [`media`]: MP4 movies through the Media Foundation Sink Writer, with
@@ -42,6 +43,8 @@ pub mod camera;
 pub mod decode;
 #[cfg(target_os = "windows")]
 pub mod drop_target;
+#[cfg(target_os = "windows")]
+pub mod folders;
 #[cfg(target_os = "windows")]
 pub mod media;
 #[cfg(target_os = "windows")]

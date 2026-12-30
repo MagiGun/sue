@@ -107,6 +107,8 @@ macro_rules! shell_io {
     };
 }
 
+mod keep;
+
 /// The engine plus everything the shell needs between frames.
 pub struct Runtime {
     /// Every subsystem.
@@ -185,6 +187,8 @@ pub struct Runtime {
     keeping: Option<(Running<KeptWork>, Autosave)>,
     /// Named recovery points have no part in saved_at or the journal.
     recovery_job: Option<Running<Result<recovery::Finished, String>>>,
+    /// The person's things being written to a folder of theirs.
+    keep_job: Option<Running<Result<sue_wm::keepsakes::Saved, String>>>,
     /// Holds a project save's job until it is let go (tests).
     #[cfg(test)]
     pub(crate) save_gate: Option<std::sync::mpsc::Receiver<()>>,
@@ -278,6 +282,7 @@ impl Runtime {
             destination_checks: None,
             keeping: None,
             recovery_job: None,
+            keep_job: None,
             #[cfg(test)]
             save_gate: None,
             #[cfg(test)]
@@ -469,7 +474,7 @@ impl Runtime {
             self.shell.ui(ui, &mut io, now);
         }
         self.scale_keys(ui.ctx());
-        self.updates(ui.ctx(), now);
+        self.updates(ui.ctx(), textures, now);
         self.image_drop(ui.ctx());
         // Input or a request may have changed what an applet's tick
         // looks after (Space starts a clock, a click asks a monitor for
@@ -549,7 +554,8 @@ impl Runtime {
 
     /// Reads a running update check or download and draws the update
     /// window when it shows.
-    fn updates(&mut self, ctx: &egui::Context, now: Instant) {
+    fn updates(&mut self, ctx: &egui::Context, textures: &mut dyn TextureUpload, now: Instant) {
+        self.follow_keeping();
         let polled = self.updater.poll();
         let theme = self.shell.theme().clone();
         let clicked = self.updater.ui(ctx, &theme);
@@ -565,9 +571,17 @@ impl Runtime {
                     self.quit = true;
                 }
                 update::Action::CheckAgain => self.updater.check(false),
+                update::Action::OfferToKeep(updating) => {
+                    self.offer_to_keep(updating, textures, now);
+                }
+                update::Action::PickKeepFolder => self.pick_keep_folder(),
+                update::Action::KeepIn(folder) => self.keep_in(folder, textures, now),
+                update::Action::StopKeeping => self.stop_keeping(),
+                update::Action::ShowFolder(folder) => self.reveal(&folder),
             }
         }
-        self.next_update_poll = self.updater.busy().then(|| now + update::POLL);
+        self.next_update_poll =
+            (self.updater.busy() || self.keep_job.is_some()).then(|| now + update::POLL);
     }
 
     fn rebuild_catalog(&mut self) {
@@ -778,6 +792,7 @@ impl Runtime {
         if let Some(Err(error)) = self.persist() {
             eprintln!("sue: could not save the rice: {error}");
         }
+        self.end_keeping();
         // A save that runs is let finish, then the work is kept.
         self.wait_jobs();
         self.autosave();
@@ -1246,6 +1261,9 @@ impl Runtime {
                     Some(ShellRequest::Notify(text)) => self.shell.notify(text, false),
                     Some(ShellRequest::Fail(text)) => self.shell.notify(text, true),
                     Some(ShellRequest::OpenFile(path)) => self.open_path(&path, textures, now),
+                    Some(ShellRequest::Command(command)) if command == "app.save_my_things" => {
+                        self.offer_to_keep(false, textures, now);
+                    }
                     Some(ShellRequest::Command(command)) => self.run_command(&command),
                     Some(ShellRequest::Picked { pick, path }) => {
                         self.picked(&pick, &path, textures, now);
@@ -1416,6 +1434,7 @@ impl Runtime {
         match pick.purpose.as_str() {
             "open" => self.open_path(path, textures, now),
             "save-project" => self.save_to(path, pick.project_document, true),
+            keep::PICK => self.updater.keep_picked(path.to_path_buf()),
             value if value.starts_with(recovery::PICK) => {
                 self.copy_point(&value[recovery::PICK.len()..], path);
             }

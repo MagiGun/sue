@@ -177,6 +177,31 @@ corner says so and shows what is new. **Check for Updates** in the Sue menu
 (or in Settings, under Packages & Updates) looks right away. Turn **Check
 automatically** off in Settings and Sue only looks when you ask.
 
+**Save your things first.** Until 1.0, a new version of Sue may not open
+what an older one made. So on a computer Sue asks before it updates, when
+there is something of yours to save. **Save and Update** puts a copy into a
+new folder in Documents, in Downloads or in a folder you choose, then the
+update goes on. **Update Without Saving** skips it. If something could not
+be saved, Sue names it and waits for you. **Save My Things** in Settings,
+General does the same at any time.
+
+In the folder you find:
+
+- **Projects**: every project Sue remembers (up to the last 100 files you
+  opened or saved). Each one is there as the `.sue` file and as a `.clip`
+  for every page, which every version of Sue and Clip Studio Paint open.
+  `.clip` has no World Space cameras, so a page with one is a `.png`
+  picture instead.
+- **Unsaved work**, in the same two forms.
+- **Brushes**, **Materials**, **Color sets**, **Auto Actions** and
+  **Workspaces** you made. Drop the brush and material files on Sue to
+  bring them back, and use Import in the palette for the others.
+- **Settings**, only to look things up.
+- **About this folder.txt**, which says all this again.
+
+Projects Sue does not remember, and pictures you saved somewhere yourself,
+stay where they are and are not in the copy.
+
 Updating follows how you installed Sue:
 
 - **Windows**, installed with the setup program, the .msi or winget:

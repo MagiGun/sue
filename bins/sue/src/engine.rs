@@ -394,19 +394,27 @@ impl Engine {
                             param("general.autosave_seconds"),
                         ],
                     ),
-                    group(
-                        tr!("updates"),
-                        vec![
+                    group(tr!("updates"), {
+                        let mut items = vec![
                             fact("updates.version"),
                             param("updates.check_automatically"),
                             SettingsItem::Actions(vec![CommandButton::new(
                                 tr!("check-for-updates"),
                                 "app.check_updates",
                             )]),
-                            fact("packages.generation"),
-                            fact("packages.health"),
-                        ],
-                    ),
+                        ];
+                        // Phones and the browser have no plain folders.
+                        let os = sue_platform::OsFamily::current();
+                        if !os.is_mobile() && os != sue_platform::OsFamily::Web {
+                            items.push(SettingsItem::Note(tr!("keep-note").to_owned()));
+                            items.push(SettingsItem::Actions(vec![CommandButton::new(
+                                tr!("keep-things-ellipsis"),
+                                "app.save_my_things",
+                            )]));
+                        }
+                        items.extend([fact("packages.generation"), fact("packages.health")]);
+                        items
+                    }),
                 ],
             ),
             SettingsPage::new("language", tr!("language"), {

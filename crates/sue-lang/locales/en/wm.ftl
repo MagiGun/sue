@@ -551,3 +551,14 @@ start-custom-size = Custom
 
 sheet-large = Expand
 sheet-small = Reduce
+
+## keepsakes.rs: a copy of the person's own things, before an update
+
+keep-projects = Projects
+keep-unsaved = Unsaved work
+keep-projects-back = Every version of Sue opens the .clip files, and so does Clip Studio Paint. The .sue file is the whole project, for the version of Sue that made it. A page with a World Space camera is a .png picture instead of a .clip, because .clip has no such cameras.
+keep-stopped = Saving was stopped. The unfinished folder is gone again.
+keep-about-file = About this folder.txt
+keep-about = Your own things, saved from Sue. Keep this folder as long as you like. Sue does not change it.
+keep-about-left = These could not be saved:
+keep-left = { $name }: { $error }
