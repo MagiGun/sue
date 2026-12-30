@@ -9,7 +9,7 @@
 //! the perspective ruler's plane.
 
 use egui::{Painter, Pos2, Shape, Stroke};
-use sue_core::Arena;
+use sue_core::{Arena, ReversibleTransaction as _};
 use sue_wm::{AppletContext, ArenaEdit};
 
 use crate::color;
@@ -695,16 +695,27 @@ impl SuePaint {
         if both {
             // The fill in place, then the line over it: one undo step
             // from before the fill.
-            let Some(before) = doc::raster(&cx.world.arena, info.id).cloned() else {
+            let Some(before) = doc::held(&cx.world.arena, info.id) else {
                 return;
             };
-            let Some(pixels) = doc::raster_mut(&mut cx.world.arena, info.id)
-                .and_then(sue_core::RasterTile2D::bytes_mut)
-            else {
+            let filled = doc::rewrite_deep(
+                &cx.world.arena,
+                info.id,
+                &sub.name,
+                |pixels, width, height| {
+                    let layer = [width, height];
+                    crate::at_depth!(pixels, pixels => {
+                        fill::paint_mask(
+                            pixels, layer, offset, &mask, size, rgb, opacity, alpha_lock,
+                        );
+                    });
+                },
+            );
+            if let Ok(Some(mut edit)) = filled
+                && edit.apply(&mut cx.world.arena).is_err()
+            {
                 return;
-            };
-            let layer = [before.width(), before.height()];
-            fill::paint_mask(pixels, layer, offset, &mask, size, rgb, opacity, alpha_lock);
+            }
             let filled_rect = [
                 (min[0] - offset[0] as f32).floor() as i32 - 1,
                 (min[1] - offset[1] as f32).floor() as i32 - 1,
@@ -714,12 +725,12 @@ impl SuePaint {
             self.stroke_line_over(points, sub, cx, Some((before, filled_rect)));
             return;
         }
-        if let Ok(Some(edit)) = doc::rewrite(
+        if let Ok(Some(edit)) = doc::rewrite_deep(
             &cx.world.arena,
             info.id,
             &sub.name,
             |pixels, width, height| {
-                fill::paint_mask(
+                crate::at_depth!(pixels, pixels => fill::paint_mask(
                     pixels,
                     [width, height],
                     offset,
@@ -728,7 +739,7 @@ impl SuePaint {
                     rgb,
                     opacity,
                     alpha_lock,
-                );
+                ));
             },
         ) {
             Self::apply(cx, edit);

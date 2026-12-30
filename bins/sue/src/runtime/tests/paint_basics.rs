@@ -397,6 +397,7 @@ fn a_clip_file_opens_in_sue_paint_from_anywhere() {
             [9_u8, 9, 9, 255].repeat(64),
         )],
         merged: Vec::new(),
+        ..sue_io::psd::Psd::default()
     };
     let pictures = |runtime: &Runtime| {
         runtime
@@ -625,6 +626,7 @@ fn sue_paint_saves_as_a_project_or_any_picture_type() {
         height: 100,
         layers: vec![layer],
         merged: Vec::new(),
+        ..sue_io::psd::Psd::default()
     };
     std::fs::write(
         &foreign,

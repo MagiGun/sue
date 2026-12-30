@@ -1,7 +1,7 @@
 //! Copy and paste, and pasting a material.
 
 use sue_core::txn::SpawnEntity;
-use sue_core::{Arena, CHILD, Entity, EntityId, PixelFormat, RasterTile2D, Relation};
+use sue_core::{Arena, CHILD, Depth, Entity, EntityId, PixelFormat, RasterTile2D, Relation};
 use sue_model::picture;
 use sue_wm::AppletContext;
 
@@ -128,31 +128,14 @@ impl SuePaint {
         let Some([x0, y0, x1, y1]) = selection.bounds() else {
             return false;
         };
-        let (width, height) = (x1 - x0, y1 - y0);
-        let mut pixels = vec![0_u8; (width * height * 4) as usize];
-        let Some(bytes) = raster.bytes() else {
-            return false;
+        let (area, offset) = ([x0, y0, x1, y1], info.style.offset);
+        let copied = if raster.is_deep() {
+            copied::<u16>(raster, offset, area, &selection)
+        } else {
+            copied::<u8>(raster, offset, area, &selection)
         };
-        let [ox, oy] = info.style.offset;
-        for y in 0..height {
-            for x in 0..width {
-                let (lx, ly) = (i64::from(x0 + x) - ox, i64::from(y0 + y) - oy);
-                if lx < 0
-                    || ly < 0
-                    || lx >= i64::from(raster.width())
-                    || ly >= i64::from(raster.height())
-                {
-                    continue;
-                }
-                let from = ((ly as u32 * raster.width() + lx as u32) * 4) as usize;
-                let to = ((y * width + x) * 4) as usize;
-                pixels[to..to + 4].copy_from_slice(&bytes[from..from + 4]);
-                let cover = selection.at(x0 + x, y0 + y);
-                pixels[to + 3] = (f32::from(pixels[to + 3]) * cover).round() as u8;
-            }
-        }
-        match RasterTile2D::from_bytes(width, height, PixelFormat::Rgba8, pixels) {
-            Ok(raster) => {
+        match copied {
+            Some(raster) => {
                 self.clipboard = Some(Clip {
                     raster,
                     origin: [x0, y0],
@@ -160,7 +143,7 @@ impl SuePaint {
                 });
                 true
             }
-            Err(_) => false,
+            None => false,
         }
     }
 
@@ -207,6 +190,7 @@ impl SuePaint {
             else {
                 return;
             };
+            let raster = crate::depth::fitting(&cx.world.arena, picture, raster);
             let entity = clipboard_layer(raster, size, &name);
             let id = entity.id();
             let edit = pasted_layer(&cx.world.arena, picture, self.layer(), entity, false);
@@ -232,25 +216,13 @@ impl SuePaint {
             return;
         };
         let arena = &cx.world.arena;
-        let Some([width, height]) = arena.get_by_id(picture).ok().and_then(picture::size) else {
+        let Some(size) = arena.get_by_id(picture).ok().and_then(picture::size) else {
             return;
         };
-        let mut pixels = vec![0_u8; (width * height * 4) as usize];
-        let source = clip.raster.bytes().unwrap_or_default();
-        for y in 0..clip.raster.height() {
-            for x in 0..clip.raster.width() {
-                let (px, py) = (clip.origin[0] + x, clip.origin[1] + y);
-                if px >= width || py >= height {
-                    continue;
-                }
-                let from = ((y * clip.raster.width() + x) * 4) as usize;
-                let to = ((py * width + px) * 4) as usize;
-                pixels[to..to + 4].copy_from_slice(&source[from..from + 4]);
-            }
-        }
-        let Ok(raster) = RasterTile2D::from_bytes(width, height, PixelFormat::Rgba8, pixels) else {
+        let Some(raster) = doc::shifted(&clip.raster, size, clip.origin.map(i64::from)) else {
             return;
         };
+        let raster = crate::depth::fitting(arena, picture, raster);
         let layer = Entity::new(name, raster).with_class(sue_model::class::LAYER);
         let id = layer.id();
         let spawn = pasted_layer(arena, picture, self.layer(), layer, clip.cel);
@@ -260,6 +232,37 @@ impl SuePaint {
             doc.layer = Some(id);
         }
     }
+}
+
+/// The pixels of `raster`, which lies at `[ox, oy]` in the picture, in
+/// `area` of the picture as far as `selection` covers them.
+fn copied<S: Depth>(
+    raster: &RasterTile2D,
+    [ox, oy]: [i64; 2],
+    [x0, y0, x1, y1]: [u32; 4],
+    selection: &crate::select::Selection,
+) -> Option<RasterTile2D> {
+    let (width, height) = (x1 - x0, y1 - y0);
+    let source = S::read(raster)?;
+    let mut pixels = vec![S::ZERO; (width * height * 4) as usize];
+    for y in 0..height {
+        for x in 0..width {
+            let (lx, ly) = (i64::from(x0 + x) - ox, i64::from(y0 + y) - oy);
+            if lx < 0
+                || ly < 0
+                || lx >= i64::from(raster.width())
+                || ly >= i64::from(raster.height())
+            {
+                continue;
+            }
+            let from = ((ly as u32 * raster.width() + lx as u32) * 4) as usize;
+            let to = ((y * width + x) * 4) as usize;
+            pixels[to..to + 4].copy_from_slice(&source[from..from + 4]);
+            let cover = selection.at(x0 + x, y0 + y);
+            pixels[to + 3] = S::round(pixels[to + 3].level() * cover);
+        }
+    }
+    S::raster(width, height, PixelFormat::Rgba8, pixels).ok()
 }
 
 // A direct child of an animation folder is invisible until assigned

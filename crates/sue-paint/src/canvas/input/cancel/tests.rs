@@ -522,12 +522,13 @@ fn blend_and_gray_mask_cancellation_restore_exact_sample_values() {
         let before = pixels(cx, layer);
         paint.gesture = Some(Gesture::Blend {
             layer,
-            before: before.clone(),
+            before: doc::held(&cx.world.arena, layer).unwrap(),
             last: [20., 18.],
             since: 0.,
             offset: [0, 0],
             label: "Blur".into(),
             work: None,
+            source: None,
         });
         doc::raster_mut(&mut cx.world.arena, layer)
             .unwrap()
@@ -538,12 +539,12 @@ fn blend_and_gray_mask_cancellation_restore_exact_sample_values() {
         assert_eq!(pixels(cx, layer), before);
         let values = [3, 0, 64, 255];
         *doc::raster_mut(&mut cx.world.arena, layer).unwrap() =
-            sue_core::RasterTile2D::from_bytes(2, 2, PixelFormat::Gray8, vec![12; 4]).unwrap();
-        let expanded = values
-            .iter()
-            .flat_map(|&v| [v, v, v, 255])
-            .collect::<Vec<u8>>();
-        SuePaint::restore_preview_pixels(&mut cx.world.arena, layer, &expanded);
+            sue_core::RasterTile2D::from_bytes(2, 2, sue_core::PixelFormat::Gray8, vec![12; 4])
+                .unwrap();
+        let held =
+            sue_core::RasterTile2D::from_bytes(2, 2, sue_core::PixelFormat::Gray8, values.to_vec())
+                .unwrap();
+        SuePaint::restore_preview_pixels(&mut cx.world.arena, layer, held);
         assert_eq!(pixels(cx, layer), values);
         assert_eq!(cx.history.cursor(), cursor);
     });

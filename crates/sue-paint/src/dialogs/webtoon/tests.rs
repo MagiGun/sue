@@ -68,19 +68,23 @@ fn resizing_bands_is_identical_to_resizing_a_whole_strip_with_alpha() {
         from,
         [1, 1],
         1,
-        &mut [0; 4],
+        &mut [0_u8; 4],
         |_| unreachable!()
     ));
     assert!(!doc::resize_rgba_rows(
         from,
         [1, 1],
         0,
-        &mut [0; 3],
+        &mut [0_u8; 3],
         |_| unreachable!()
     ));
-    assert!(!doc::resize_rgba_rows(from, [1, 1], 0, &mut [0; 4], |_| {
-        Vec::new()
-    }));
+    assert!(!doc::resize_rgba_rows(
+        from,
+        [1, 1],
+        0,
+        &mut [0_u8; 4],
+        |_| { Vec::new() }
+    ));
 }
 
 #[test]

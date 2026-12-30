@@ -137,12 +137,15 @@ pub(crate) struct ResolutionDialog {
     pub keep: bool,
 }
 
-/// Canvas Properties: the canvas's name, resolution and paper.
+/// Canvas Properties: the canvas's name, resolution, color depth and
+/// paper.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct CanvasProperties {
     pub picture: sue_core::EntityId,
     pub name: String,
     pub dpi: f64,
+    /// 16 bits a channel, not 8.
+    pub deep: bool,
     pub paper: Option<sue_core::EntityId>,
     pub paper_color: [u8; 3],
     pub paper_shown: bool,
@@ -759,6 +762,16 @@ pub(super) fn canvas_properties_ui(
         form.row(&bare(tr!("resolution")), |ui| {
             resolution_field(ui, "sue-paint-canvas-dpi", &mut props.dpi, theme);
         });
+        form.row(&tr!("color-depth"), |ui| {
+            let depths = [(false, tr!("color-depth-8")), (true, tr!("color-depth-16"))];
+            radios(
+                ui,
+                "sue-paint-canvas-depth",
+                &mut props.deep,
+                &depths,
+                theme,
+            );
+        });
         if props.paper.is_some() {
             form.row(&tr!("paper-2"), |ui| {
                 let name = tr!("paper-2");
@@ -1184,7 +1197,8 @@ impl SuePaint {
         }
     }
 
-    /// Keeps the canvas's name, resolution and paper as one undo step.
+    /// Keeps the canvas's name, resolution, color depth and paper as one
+    /// undo step.
     pub(super) fn canvas_properties_ok(cx: &mut AppletContext<'_>, props: &CanvasProperties) {
         let mut edit = crate::doc::Edit::new(tr!("canvas-properties")).then(
             sue_core::txn::SetProperty::new(props.picture, sue_model::picture::DPI, props.dpi),
@@ -1192,6 +1206,9 @@ impl SuePaint {
         let name = props.name.trim();
         if !name.is_empty() {
             edit = edit.then(sue_core::txn::Rename::new(props.picture, name));
+        }
+        if let Some(depth) = crate::depth::convert(&cx.world.arena, props.picture, props.deep) {
+            edit = edit.then(depth);
         }
         if let Some(paper) = props.paper {
             let [r, g, b] = props.paper_color;

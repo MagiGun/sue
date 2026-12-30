@@ -591,12 +591,14 @@ fn photoshop_canvas_drop_places_one_image_while_tab_drop_preserves_masks_and_dpi
         outside: 0,
         enabled: true,
         linked: true,
+        fine: Vec::new(),
     });
     let document = Psd {
         width: 4,
         height: 3,
         layers: vec![ink],
         merged: [48, 24, 10, 255].repeat(12),
+        ..Psd::default()
     };
     let file = driver.root.join("Dropped.psd");
     std::fs::create_dir_all(&driver.root).unwrap();

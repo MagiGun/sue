@@ -19,6 +19,7 @@ pub(super) fn canvas_tool() -> Tool {
             "action":{"enum":["new","layer","timeline","shade","seek","exposures","move_exposure"]},"name":{"type":"string"},
             "width":{"type":"integer","minimum":1,"maximum":8192},"height":{"type":"integer","minimum":1,"maximum":8192},
             "transparent":{"type":"boolean"},
+            "color_depth":{"enum":[8,16],"description":"Bits a channel of a new picture. Defaults to 8."},
             "fps":{"type":"number","minimum":1,"maximum":120,"description":"Timeline only. Whole fps or 23.976, 29.97, 59.94. Defaults to 24. Use rate for another exact fraction."},
             "rate":rates::schema(),
         "layer":{"type":"string","description":"Source, generated shadow or isolated Normal folder UUID for shade or animation folder UUID for exposures and move_exposure."},
@@ -105,6 +106,7 @@ impl Session {
             status["picture"] = pic.to_string().into();
             status["name"] = entity.name().into();
             status["size"] = json!(picture::size(entity));
+            status["color_depth"] = if picture::is_deep(entity) { 16 } else { 8 }.into();
             if let Some(seq) = anim::timeline(arena, pic) {
                 let frames = anim::length(arena, pic);
                 let settings = anim::setup::Settings::of(arena, pic);
@@ -184,6 +186,7 @@ impl Session {
                     name: name.into(),
                     width,
                     height,
+                    deep: a["color_depth"] == 16,
                     ..Default::default()
                 };
                 if a["transparent"] == true {

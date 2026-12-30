@@ -107,6 +107,7 @@ fn new_from_clipboard(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<
         dpi: 72.0,
         paper: Some(sue_core::Color::srgb8(255, 255, 255)),
         timelapse: false,
+        deep: clip.raster.is_deep(),
     };
     paint.make_picture(cx, &spec);
     paint.clipboard = Some(Clip {

@@ -4,9 +4,12 @@
 //! it sits.
 
 use egui::{Pos2, Rect};
+use sue_core::{PixelFormat, RasterTile2D};
 use sue_wm::{AppletContext, ArenaEdit};
 
 use super::Press;
+use crate::at_depth;
+use crate::depth::{Depth, Samples};
 use crate::doc;
 use crate::studio::{Gesture, SuePaint};
 use crate::tools::SubTool;
@@ -58,19 +61,13 @@ impl SuePaint {
             return;
         }
         let (target, offset) = mask.unwrap_or((info.id, info.style.offset));
-        let Some(raster) = doc::raster(arena, target) else {
+        let Some(before) = doc::held(arena, target) else {
             return;
         };
-        let Some(mut before) = raster.bytes().map(<[u8]>::to_vec) else {
-            return;
-        };
-        // A gray mask blends as gray RGBA, its value in every channel.
-        let work: Option<Vec<u8>> = (raster.format() == sue_core::PixelFormat::Gray8)
-            .then(|| before.iter().flat_map(|&v| [v, v, v, 255]).collect());
-        if let Some(work) = &work {
-            before.clone_from(work);
-        }
-        if sub.mode == crate::blend::COPY_STAMP {
+        let work = working(&before);
+        let stamp = sub.mode == crate::blend::COPY_STAMP;
+        let source = work.clone().filter(|_| stamp);
+        if stamp {
             match &mut self.stamp {
                 None => {
                     cx.fail(tr!("copy-stamp-needs-source"));
@@ -92,6 +89,7 @@ impl SuePaint {
             offset,
             label: crate::localize(&sub.name),
             work,
+            source,
         });
     }
 
@@ -118,6 +116,7 @@ impl SuePaint {
             since,
             offset,
             work,
+            source,
             ..
         }) = self.gesture.as_mut()
         else {
@@ -135,70 +134,52 @@ impl SuePaint {
         let mut dirty: Option<[u32; 4]> = None;
         if let Some(raster) = doc::raster_mut(&mut cx.world.arena, layer) {
             let (width, height) = (raster.width(), raster.height());
-            let gray = work.is_some();
-            let pixels = match work.as_mut() {
-                Some(work) => Some(work.as_mut_slice()),
-                None => raster.bytes_mut(),
+            let mut along = step - *since;
+            let unit = [dx / length, dy / length];
+            // Liquify keeps its middle whole as far out as its Hardness
+            // says (crash course CC-4).
+            let hardness = if crate::blend::is_liquify(sub.mode) {
+                sub.tip.hardness
+            } else {
+                0.0
             };
-            if let Some(pixels) = pixels {
-                let mut along = step - *since;
-                let unit = [dx / length, dy / length];
-                while along <= length {
-                    let at = [last[0] + unit[0] * along, last[1] + unit[1] * along];
-                    let motion = [unit[0] * step, unit[1] * step];
-                    let changed = if sub.mode == crate::blend::COPY_STAMP {
-                        stamp.and_then(|gap| {
-                            crate::blend::stamp(
-                                pixels,
-                                width,
-                                height,
-                                before,
-                                at,
-                                radius,
-                                sub.tip.opacity,
-                                gap,
-                            )
-                        })
-                    } else {
-                        // Liquify keeps its middle whole as far out as
-                        // its Hardness says (crash course CC-4).
-                        let hardness = if crate::blend::is_liquify(sub.mode) {
-                            sub.tip.hardness
-                        } else {
-                            0.0
-                        };
-                        crate::blend::dab_hard(
-                            pixels,
-                            width,
-                            height,
-                            kind,
-                            at,
-                            radius,
-                            sub.tip.opacity,
-                            motion,
-                            hardness,
-                        )
-                    };
-                    if let Some([x0, y0, x1, y1]) = changed {
-                        dirty = Some(dirty.map_or([x0, y0, x1, y1], |[a, b, c, d]| {
-                            [a.min(x0), b.min(y0), c.max(x1), d.max(y1)]
-                        }));
+            let dabs = Dabs {
+                size: [width, height],
+                kind,
+                stamp: (sub.mode == crate::blend::COPY_STAMP).then_some(stamp),
+                radius,
+                strength: sub.tip.opacity,
+                motion: [unit[0] * step, unit[1] * step],
+                hardness,
+            };
+            while along <= length {
+                let at = [last[0] + unit[0] * along, last[1] + unit[1] * along];
+                let changed = match (work.as_mut(), source.as_ref()) {
+                    (Some(Samples::Bytes(work)), Some(Samples::Bytes(from))) => {
+                        dabs.lay(work, from, at)
                     }
-                    along += step;
+                    (Some(Samples::Deep(work)), Some(Samples::Deep(from))) => {
+                        dabs.lay(work, from, at)
+                    }
+                    (Some(work), _) => {
+                        at_depth!(work.pixels(), work => dabs.lay(work, &[], at))
+                    }
+                    (None, _) => raster
+                        .bytes_mut()
+                        .zip(before.bytes())
+                        .and_then(|(pixels, from)| dabs.lay(pixels, from, at)),
+                };
+                if let Some([x0, y0, x1, y1]) = changed {
+                    dirty = Some(dirty.map_or([x0, y0, x1, y1], |[a, b, c, d]| {
+                        [a.min(x0), b.min(y0), c.max(x1), d.max(y1)]
+                    }));
                 }
-                *since = length - (along - step);
+                along += step;
             }
-            // A gray mask takes back the values the dabs left.
-            if gray
-                && let (Some(work), Some([x0, y0, x1, y1]), Some(values)) =
-                    (work.as_ref(), dirty, raster.bytes_mut())
-            {
-                for y in y0..y1.min(height) {
-                    for x in x0..x1.min(width) {
-                        let at = (y * width + x) as usize;
-                        values[at] = work[at * 4];
-                    }
-                }
+            *since = length - (along - step);
+            // The layer takes back what the dabs left.
+            if let (Some(work), Some(rect)) = (work.as_mut(), dirty) {
+                at_depth!(work.pixels(), work => put_back(raster, work, rect));
             }
         }
         *last = to;
@@ -228,13 +209,7 @@ impl SuePaint {
         let Some(raster) = doc::raster(&cx.world.arena, layer) else {
             return;
         };
-        let patch = if raster.format() == sue_core::PixelFormat::Gray8 {
-            gray_patch(&before, raster)
-        } else {
-            raster
-                .bytes()
-                .and_then(|after| doc::diff_patch(&before, after, raster.width(), raster.height()))
-        };
+        let patch = crate::depth::patch(&before, raster);
         if let Some(patch) = patch {
             cx.record(ArenaEdit(sue_core::txn::RasterEdit::new(
                 layer,
@@ -245,44 +220,74 @@ impl SuePaint {
     }
 }
 
-/// The one patch that takes a gray raster from `before` (its values as
-/// gray RGBA) to what it holds now: the rectangle around every value that
-/// changed.
-fn gray_patch(
-    before: &[u8],
-    raster: &sue_core::RasterTile2D,
-) -> Option<sue_core::txn::RasterPatch> {
-    let after = raster.bytes()?;
-    let width = raster.width() as usize;
-    let (mut x0, mut y0, mut x1, mut y1) = (usize::MAX, usize::MAX, 0, 0);
-    for (at, (a, b)) in before.as_chunks::<4>().0.iter().zip(after).enumerate() {
-        if a[0] != *b {
-            let (x, y) = (at % width, at / width);
-            x0 = x0.min(x);
-            y0 = y0.min(y);
-            x1 = x1.max(x + 1);
-            y1 = y1.max(y + 1);
+/// How a drag of the Blend tool dabs.
+struct Dabs {
+    size: [u32; 2],
+    kind: crate::blend::BlendKind,
+    /// The Copy stamp: how far off it copies from, once that is known.
+    stamp: Option<Option<[f32; 2]>>,
+    radius: f32,
+    strength: f32,
+    motion: [f32; 2],
+    hardness: f32,
+}
+
+impl Dabs {
+    /// One dab at `at`. The Copy stamp reads `from`.
+    fn lay<S: Depth>(&self, pixels: &mut [S], from: &[S], at: [f32; 2]) -> Option<[u32; 4]> {
+        let [width, height] = self.size;
+        let (radius, strength) = (self.radius, self.strength);
+        match self.stamp {
+            Some(gap) => {
+                crate::blend::stamp(pixels, width, height, from, at, radius, strength, gap?)
+            }
+            None => crate::blend::dab_hard(
+                pixels,
+                width,
+                height,
+                self.kind,
+                at,
+                radius,
+                strength,
+                self.motion,
+                self.hardness,
+            ),
         }
     }
-    if x0 >= x1 {
-        return None;
+}
+
+/// The RGBA samples to blend apart from the raster: a gray mask's, its
+/// value in every channel, or a layer's of 16 bits. `None` for a layer
+/// that blends in its own bytes.
+fn working(raster: &RasterTile2D) -> Option<Samples> {
+    fn gray<S: Depth>(values: &[S]) -> Vec<S> {
+        values.iter().flat_map(|&v| [v, v, v, S::FULL]).collect()
     }
-    let rows = |bytes: &[u8], per: usize| -> Vec<u8> {
-        (y0..y1)
-            .flat_map(|y| {
-                bytes[(y * width + x0) * per..(y * width + x1) * per]
-                    .iter()
-                    .step_by(per)
-                    .copied()
-            })
-            .collect()
-    };
-    Some(sue_core::txn::RasterPatch {
-        x: x0 as u32,
-        y: y0 as u32,
-        width: (x1 - x0) as u32,
-        height: (y1 - y0) as u32,
-        before: rows(before, 4),
-        after: rows(after, 1),
-    })
+    let samples = Samples::of(raster)?;
+    match (raster.format(), samples) {
+        (PixelFormat::Gray8, Samples::Bytes(values)) => Some(Samples::Bytes(gray(&values))),
+        (PixelFormat::Gray8, Samples::Deep(values)) => Some(Samples::Deep(gray(&values))),
+        (_, samples @ Samples::Deep(_)) => Some(samples),
+        _ => None,
+    }
+}
+
+/// Puts `[x0, y0, x1, y1]` of the samples blended apart into the raster.
+fn put_back<S: Depth>(raster: &mut RasterTile2D, work: &[S], [x0, y0, x1, y1]: [u32; 4]) {
+    let (width, height) = (raster.width() as usize, raster.height());
+    let (x1, y1) = (x1.min(width as u32), y1.min(height));
+    if x0 >= x1 || y0 >= y1 {
+        return;
+    }
+    let per = 4 / raster.format().channels();
+    let mut samples = Vec::with_capacity(((x1 - x0) * (y1 - y0)) as usize * 4 / per);
+    for y in y0 as usize..y1 as usize {
+        let row = &work[(y * width + x0 as usize) * 4..(y * width + x1 as usize) * 4];
+        samples.extend(
+            row.iter()
+                .step_by(per)
+                .map(|sample| (sample.raw() * (65_535 / S::FULL.raw())) as u16),
+        );
+    }
+    raster.write16([x0, y0, x1 - x0, y1 - y0], &samples);
 }
