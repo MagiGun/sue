@@ -253,6 +253,15 @@ remove-font-hint = Take this font out of Sue. Text set in it changes to Sue's ow
 font-no-folder = Sue has no folder to keep fonts in.
 font-not-a-font = Not a font Sue can use. Choose a TTF or OTF file.
 
+## fonts/characters.rs: every character of a font
+font-characters = All of This Font
+font-characters-search = Character or code, like U+2764
+font-characters-count = { $count ->
+    [one] { $count } character
+   *[other] { $count } characters
+}
+font-characters-missing = Not in this font
+
 ## shell/hub.rs, shell/hub/*.rs, shell/bar.rs: the Hub's places
 
 hub-home = Home

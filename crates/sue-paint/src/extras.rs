@@ -136,8 +136,16 @@ const KEYS_WORD: &str = "keys";
 /// Its line for the keys of commands that ship without one.
 const SPARSE_WORD: &str = sue_wm::shortcuts::SPARSE_KEY;
 
+/// The word of a workspace's lines that keep the order of the tools.
+const TOOLS_WORD: &str = "tools";
+
 /// The word of a workspace's line that keeps the unit of lengths.
 const UNIT_WORD: &str = "unit";
+
+/// Whether a workspace's `lines` keep the order of the tools.
+pub(crate) fn keeps_tools(lines: &[String]) -> bool {
+    lines.iter().any(|line| line == TOOLS_WORD)
+}
 
 /// Chords as one word of a workspace line: `Ctrl+E or F7`, or `none`.
 fn chords_word(chords: &sue_rice::Keybinds) -> String {
@@ -251,14 +259,14 @@ pub(crate) fn write(folder: Option<&Path>, file: &str, text: &str) -> Result<(),
 }
 
 /// Workspaces from a `workspaces.txt` text.
-fn workspaces_from(text: &str) -> Vec<Workspace> {
+pub(crate) fn workspaces_from(text: &str) -> Vec<Workspace> {
     sections(text)
         .into_iter()
         .map(|(name, lines)| Workspace { name, lines })
         .collect()
 }
 
-fn workspaces_text(spaces: &[Workspace]) -> String {
+pub(crate) fn workspaces_text(spaces: &[Workspace]) -> String {
     write_sections(
         spaces
             .iter()
@@ -283,6 +291,10 @@ impl SuePaint {
         self.extras.info = read(folder.as_deref(), crate::panels::InfoOptions::FILE)
             .map(|text| crate::panels::InfoOptions::from_text(&text))
             .unwrap_or_default();
+        self.extras.material.sorting =
+            read(folder.as_deref(), crate::panels::MaterialSorting::FILE)
+                .and_then(|text| crate::panels::MaterialSorting::of_word(text.trim()))
+                .unwrap_or_default();
         self.extras.pictures = crate::panels::bank_pictures(folder.as_deref());
         self.canvas_presets = read(folder.as_deref(), "canvas_presets.txt")
             .map(|text| {
@@ -617,10 +629,41 @@ impl SuePaint {
         lines
     }
 
+    /// The order and the groups of the tools and sub tools, for a workspace
+    /// registered with them: `tools` alone, then `tools <line>` for each
+    /// line of a tool layout after its first. Only names and places, never
+    /// a sub tool's settings.
+    pub(crate) fn workspace_tool_lines(&self) -> Vec<String> {
+        let layout = self.toolbox.layout().to_text();
+        let mut lines = vec![TOOLS_WORD.to_owned()];
+        lines.extend(
+            layout
+                .lines()
+                .skip(1)
+                .map(|line| format!("{TOOLS_WORD} {line}")),
+        );
+        lines
+    }
+
+    /// Orders the tools as a workspace's `lines` say
+    /// ([`Self::workspace_tool_lines`]), if it keeps them. A sub tool made
+    /// since goes to the end of its tool.
+    fn apply_workspace_tools(&mut self, lines: &[String]) {
+        if !keeps_tools(lines) {
+            return;
+        }
+        let mut text = vec![crate::tools::layout::HEADER];
+        let prefix = format!("{TOOLS_WORD} ");
+        text.extend(lines.iter().filter_map(|line| line.strip_prefix(&prefix)));
+        let (layout, _) = crate::tools::layout::ToolLayout::parse(&text.join("\n"));
+        self.toolbox.rearrange(&layout);
+    }
+
     /// Sets the keyboard shortcuts and the unit a workspace's `lines` keep
     /// ([`Self::workspace_settings_lines`]), each a setting change Sue's
-    /// history can take back. A workspace kept without them (registered
-    /// before they were) leaves both as they are.
+    /// history can take back, and orders the tools if they are among them.
+    /// A workspace kept without them (registered before they were) leaves
+    /// all as they are.
     pub(crate) fn apply_workspace_settings(
         &mut self,
         lines: &[String],
@@ -682,6 +725,7 @@ impl SuePaint {
         {
             self.set_info(cx, |info| info.unit = unit);
         }
+        self.apply_workspace_tools(lines);
     }
 
     /// The snapshot tour's routes into these palettes:

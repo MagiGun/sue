@@ -165,8 +165,9 @@ impl WorkspaceTrail {
 }
 
 impl SuePaint {
-    /// Only a registered workspace can replace shortcuts and units.
-    /// Remember those as well when about to pick a registered one.
+    /// Only a registered workspace can replace shortcuts, units and the
+    /// order of the tools. Remember those as well when about to pick a
+    /// registered one.
     pub(crate) fn remember_workspace(
         &mut self,
         registered: Option<(usize, &sue_rice::RiceSchema)>,
@@ -174,6 +175,10 @@ impl SuePaint {
         let mut space = self.workspace_now(self.current_workspace.as_deref().unwrap_or_default());
         if let Some((index, rice)) = registered {
             space.lines.extend(self.workspace_settings_lines(rice));
+            let next = self.workspaces.get(index);
+            if next.is_some_and(|next| super::keeps_tools(&next.lines)) {
+                space.lines.extend(self.workspace_tool_lines());
+            }
             // Reload on an unchanged workspace should not consume Back.
             if self.workspaces.get(index) == Some(&space) {
                 return;

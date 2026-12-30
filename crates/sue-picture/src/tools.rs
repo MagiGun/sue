@@ -2125,6 +2125,33 @@ impl Toolbox {
         }
         problems
     }
+
+    /// [`Self::arrange`] for a workspace that keeps the order of the tools:
+    /// each entry also keeps the sub tool picked in it, and nothing happens
+    /// when the palette is arranged so already.
+    pub fn rearrange(&mut self, layout: &layout::ToolLayout) {
+        if layout.tools.is_empty() || self.layout() == *layout {
+            return;
+        }
+        let picked: Vec<(Tool, String)> = self
+            .slots
+            .iter()
+            .filter_map(|slot| slot.subs.get(slot.picked))
+            .map(|sub| (sub.tool, sub.name.clone()))
+            .collect();
+        let _ = self.arrange(layout);
+        let current = self.current;
+        for (at, slot) in self.slots.iter_mut().enumerate() {
+            let was = slot.subs.iter().position(|sub| {
+                picked
+                    .iter()
+                    .any(|(tool, name)| sub.tool == *tool && sub.name == *name)
+            });
+            if let Some(was) = was.filter(|_| at != current) {
+                slot.picked = was;
+            }
+        }
+    }
 }
 
 /// Where the item that was at `index` is once the item at `from` moved to

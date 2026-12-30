@@ -97,7 +97,7 @@ pub(super) fn text_properties(
     );
     if let Some(typing) = typing {
         rows.row(ui, "signs", Category::Text, |ui, _, _| {
-            signs_rows(ui, typing, theme);
+            signs_rows(ui, typing, sub, theme);
         });
         // Ruby (furigana): a reading over the selected words.
         rows.row(ui, "ruby", Category::Text, |ui, _, _| {
@@ -206,8 +206,9 @@ fn font_row(ui: &mut Ui, sub: &mut SubTool, theme: &Theme) {
     ui.data_mut(|data| data.insert_temp(open_id, open && !picked));
 }
 
-/// Clip Studio Paint's Character palette in short: a click types a sign.
-fn signs_rows(ui: &mut Ui, typing: &mut Typing, theme: &Theme) {
+/// Clip Studio Paint's Character palette: a click types a sign. Those of
+/// comic lettering show, and all of the font's open in a list.
+fn signs_rows(ui: &mut Ui, typing: &mut Typing, sub: &SubTool, theme: &Theme) {
     super::name_cell(ui, &tr!("text-signs"), theme);
     let side = sue_wm::ui::Density::of(ui).icon_button();
     let gap = theme.space(Space::P2);
@@ -228,6 +229,46 @@ fn signs_rows(ui: &mut Ui, typing: &mut Typing, theme: &Theme) {
         {
             typing.insert(&sign);
         }
+    }
+    let label = sue_lang::tr!("wm", "font-characters");
+    let mut open = typing.characters.is_some();
+    let width = ui.available_width();
+    let field = sue_wm::ui::picker_box(
+        ui,
+        "sue-paint-text-characters",
+        &label,
+        &label,
+        open,
+        width,
+        theme,
+    );
+    if field.clicked() {
+        open = !open;
+        typing.characters = open.then(Default::default);
+    }
+    let Some(list) = typing.characters.as_mut() else {
+        return;
+    };
+    let style = crate::lettering::text_style(sub.text_style);
+    let picked = sue_wm::ui::popover(
+        ui.ctx(),
+        egui::Id::unique("sue-paint-text-characters-list"),
+        field.rect,
+        &mut open,
+        theme,
+        |ui| {
+            ui.set_width(width.max(theme.space(Space::P48) * 6.0));
+            sue_wm::fonts::characters_ui(ui, &sub.font, style.bold, style.italic, list, theme)
+        },
+    )
+    .flatten();
+    if let Some(sign) = picked {
+        typing.insert(&sign.to_string());
+    }
+    if !open {
+        typing.characters = None;
+        // The words being typed do not end with the list.
+        ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
     }
 }
 

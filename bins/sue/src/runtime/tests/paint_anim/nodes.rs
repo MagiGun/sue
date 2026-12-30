@@ -389,6 +389,50 @@ fn sue_paint_node_compositor_shows_every_correction_and_rests() {
 }
 
 #[test]
+fn sue_paint_node_compositor_exchanges_the_file_of_a_node() {
+    let mut paint = open("paint-nodes-file");
+    let file = |paint: &PaintDriver, name: &str, ink: [u8; 4]| {
+        let tile = sue_core::RasterTile2D::from_bytes(
+            40,
+            30,
+            sue_core::PixelFormat::Rgba8,
+            ink.repeat(40 * 30),
+        );
+        let path = paint.root.join(name);
+        std::fs::write(&path, sue_io::encode_png(&tile.unwrap()).unwrap()).unwrap();
+        path
+    };
+    let dawn = file(&paint, "dawn.png", [240, 160, 90, 255]);
+    let dusk = file(&paint, "dusk.png", [40, 30, 90, 255]);
+    let answer = |paint: &mut PaintDriver, path: &std::path::Path| {
+        let pick = paint.runtime.pending_pick().expect("a picker");
+        assert_eq!(pick.purpose, "node-picture");
+        let now = paint.now;
+        assert!(paint.runtime.answer_pick(path, &mut NoTextures, now));
+        paint.settle(6);
+    };
+    paint.click_text("Add Node");
+    let row = Kind::Picture.label();
+    paint.click_text(&row);
+    answer(&mut paint, &dawn);
+    let node = key_of(&paint, Kind::Picture);
+    let (before, wired) = (arena_bytes(&paint), wires(&paint));
+    let named = graph(&paint).name(node);
+    assert!(named.starts_with("dawn"), "{named}");
+
+    // A click on the name asks for another file, in the same node.
+    paint.click_text(&named);
+    answer(&mut paint, &dusk);
+    let now = graph(&paint).name(node);
+    assert!(now.starts_with("dusk"), "{now}");
+    assert!(paint.rect_of(&now).is_some() && paint.rect_of(&named).is_none());
+    assert_eq!(wires(&paint), wired);
+    paint.command("edit.undo");
+    paint.settle(4);
+    assert!(arena_bytes(&paint) == before, "one step back");
+}
+
+#[test]
 fn sue_paint_node_compositor_works_with_fingers_on_a_phone() {
     let mut paint = PaintDriver::new("paint-nodes-phone");
     let phone = sue_rice::RiceValue::Text("phone".to_owned());

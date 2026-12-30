@@ -157,8 +157,9 @@ pub(crate) enum Dialog {
     Timeline(sue_core::Rate, u32),
     /// New 3D Layer: which of Sue Paint's shapes.
     Shape3D(usize),
-    /// Register Workspace: its name.
-    Workspace(String),
+    /// Register Workspace: its name, and whether it keeps the order of the
+    /// tools.
+    Workspace(String, bool),
     WorkspaceImport(crate::extras::transfer::Preview),
     /// Manage Workspaces.
     Workspaces,
@@ -517,7 +518,7 @@ impl Dialog {
             Dialog::Webtoon(_) => Look::new(tr!("export-webtoon"), Width::Points(720.0), ok()),
             Dialog::Timeline(..) => Look::new(tr!("change-frame-rate"), Narrow, ok()),
             Dialog::Shape3D(_) => Look::new(tr!("new-3d-layer"), Narrow, ok()),
-            Dialog::Workspace(_) => Look::new(tr!("register-workspace"), Form, ok()),
+            Dialog::Workspace(..) => Look::new(tr!("register-workspace"), Form, ok()),
             Dialog::WorkspaceImport(_) => Look::new(
                 tr!("workspace-import-title"),
                 Form,
@@ -904,7 +905,7 @@ impl SuePaint {
             Dialog::Text(_, lettering) => text_ui(ui, lettering, self.main, self.sub, theme),
             Dialog::Onion(onion) => onion_ui(ui, onion, theme),
             Dialog::SelectBy(kind, amount) => select_by_ui(ui, kind, amount, theme),
-            Dialog::Workspace(name) => workspace_ui(ui, name, theme),
+            Dialog::Workspace(name, tools) => workspace_ui(ui, name, tools, theme),
             Dialog::WorkspaceImport(preview) => {
                 preview.show(ui, theme);
                 Outcome::Open
@@ -1083,7 +1084,7 @@ impl SuePaint {
             Dialog::SelectBy(3, width) => self.outline_selection(cx, width),
             Dialog::SelectBy(kind, amount) => self.select_by_ok(kind, amount),
             Dialog::Gamut(tolerance, all) => self.select_gamut(cx, tolerance, all),
-            Dialog::Workspace(name) => self.workspace_ok(cx, &name),
+            Dialog::Workspace(name, tools) => self.workspace_ok(cx, &name, tools),
             Dialog::WorkspaceImport(preview) => self.accept_workspace_file(cx, preview),
             Dialog::Workspaces | Dialog::CommandBar(_) => self.save_extras(cx),
             Dialog::Print(settings, printing, _) => self.print_ok(cx, settings, printing),
@@ -1176,7 +1177,7 @@ impl SuePaint {
             | Dialog::Webtoon(..)
             | Dialog::Timeline(..)
             | Dialog::Shape3D(_)
-            | Dialog::Workspace(_)
+            | Dialog::Workspace(..)
             | Dialog::WorkspaceImport(_)
             | Dialog::Message(..)
             | Dialog::Preflight(_)

@@ -18,7 +18,7 @@ type Edit = Batch<Arena>;
 const SIZE: [u32; 2] = [1280, 720];
 
 /// Changes the arena with what `edit` makes of it.
-fn change<T, E: ReversibleTransaction<Arena> + 'static>(
+pub(super) fn change<T, E: ReversibleTransaction<Arena> + 'static>(
     tour: &mut Tour<'_>,
     edit: impl FnOnce(&Arena) -> Result<(E, T), String>,
 ) -> Result<T, String> {
@@ -212,7 +212,7 @@ fn street(tour: &mut Tour<'_>) -> Result<EntityId, String> {
 }
 
 /// A picture once the preview, drawn beside the interface, is there.
-fn seen(tour: &mut Tour<'_>, name: &str) -> Result<(), String> {
+pub(super) fn seen(tour: &mut Tour<'_>, name: &str) -> Result<(), String> {
     for _ in 0..30 {
         std::thread::sleep(std::time::Duration::from_millis(100));
         // The clock of the pictures goes slower than the real one.
@@ -223,7 +223,7 @@ fn seen(tour: &mut Tour<'_>, name: &str) -> Result<(), String> {
 }
 
 /// Turns the wheel over the graph.
-fn wheel(tour: &mut Tour<'_>, at: egui::Pos2, by: f32) {
+pub(super) fn wheel(tour: &mut Tour<'_>, at: egui::Pos2, by: f32) {
     tour.camera.input.push(vec![
         egui::Event::PointerMoved(at),
         egui::Event::MouseWheel {

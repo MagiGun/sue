@@ -33,8 +33,14 @@ pub(crate) const GESTURES: [(&str, &str); 13] = [
     ("Command palette", "Command in the status bar"),
 ];
 
-/// Register Workspace: its name.
-pub(super) fn workspace_ui(ui: &mut Ui, name: &mut String, theme: &Theme) -> Outcome {
+/// Register Workspace: its name, and whether it keeps the order of the
+/// tools too.
+pub(super) fn workspace_ui(
+    ui: &mut Ui,
+    name: &mut String,
+    tools: &mut bool,
+    theme: &Theme,
+) -> Outcome {
     let mut entered = false;
     form_grid(ui, "sue-paint-workspace", theme, |form| {
         let label = bare(tr!("name"));
@@ -50,6 +56,15 @@ pub(super) fn workspace_ui(ui: &mut Ui, name: &mut String, theme: &Theme) -> Out
             // it takes the key, so either may be seen this frame).
             entered = (field.lost_focus() || field.has_focus())
                 && ui.input(|input| input.key_pressed(egui::Key::Enter));
+        });
+        form.wide(|ui| {
+            let label = tr!("workspace-keeps-tools");
+            if sue_wm::ui::checkbox("sue-paint-workspace-tools", &label, *tools)
+                .show(ui, theme)
+                .clicked()
+            {
+                *tools = !*tools;
+            }
         });
         form.wide(|ui| note(ui, &tr!("workspace-keeps"), theme));
     });
@@ -187,7 +202,7 @@ impl SuePaint {
     }
 
     /// Keeps the workspace as it is now under `name`.
-    pub(super) fn workspace_ok(&mut self, cx: &mut AppletContext<'_>, name: &str) {
+    pub(super) fn workspace_ok(&mut self, cx: &mut AppletContext<'_>, name: &str, tools: bool) {
         let name = if name.trim().is_empty() {
             tr!("workspace")
         } else {
@@ -195,6 +210,9 @@ impl SuePaint {
         };
         let mut space = self.workspace_now(&name);
         space.lines.extend(self.workspace_settings_lines(cx.rice()));
+        if tools {
+            space.lines.extend(self.workspace_tool_lines());
+        }
         match self.workspaces.iter().position(|known| known.name == name) {
             Some(index) => self.workspaces[index] = space,
             None => self.workspaces.push(space),

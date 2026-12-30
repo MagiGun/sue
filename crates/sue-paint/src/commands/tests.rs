@@ -61,7 +61,7 @@ fn every_menu_command_is_registered() {
 /// Animation Cels and light table palettes, and the 3D drawing figure's
 /// tool property, and Quick Access's palette menu. Named one by one, so a command no one can reach cannot
 /// hide behind a prefix.
-const IN_PALETTES: [&str; 135] = [
+const IN_PALETTES: [&str; 139] = [
     "anim.camera.key",
     "anim.camera.unkey",
     "anim.light_table.reverse",
@@ -122,6 +122,10 @@ const IN_PALETTES: [&str; 135] = [
     "material.size_small",
     "material.size_large",
     "material.size_list",
+    "material.sort_name",
+    "material.sort_added",
+    "material.sort_frequency",
+    "material.sort_folder",
     "tool_palette.settings",
     "tool_palette.delete",
     "tool_palette.restore",

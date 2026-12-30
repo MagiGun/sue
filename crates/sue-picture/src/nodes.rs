@@ -910,6 +910,22 @@ impl<'a> Nodes<'a> {
         (edit.then(SpawnEntity::new(file)), key)
     }
 
+    /// The edit that has a Picture File node show another file. The picture
+    /// it had goes with it.
+    #[must_use]
+    pub fn set_file(&self, key: NodeKey, name: &str, pixels: RasterTile2D) -> Edit {
+        let file = Entity::new(name, pixels).with_class(sue_model::class::IMAGE);
+        let values = vec![
+            (FILE.to_owned(), Value::Entity(file.id())),
+            (NAME.to_owned(), name.to_owned().into()),
+        ];
+        let edit = self.put(key, values).then(SpawnEntity::new(file));
+        match self.file(key) {
+            Some(old) => edit.then(DespawnEntity::new(old)),
+            None => edit,
+        }
+    }
+
     fn free(&self) -> NodeKey {
         self.graph.nodes().map(|(key, _)| key).max().unwrap_or(0) + 1
     }

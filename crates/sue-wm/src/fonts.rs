@@ -25,9 +25,11 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use egui::{FontData, FontDefinitions, FontFamily};
 use sue_platform::fs::FileReader;
 
+mod characters;
 mod manage;
 mod own;
 
+pub use characters::{CharacterList, characters, characters_ui, symbol_glyph};
 pub use manage::{FontManager, MANAGE_SIZE, Manage, manage_ui};
 pub use own::{AddError, add, is_added, remove, set_folder};
 

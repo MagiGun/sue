@@ -74,6 +74,7 @@ fn real_registration_survives_transfer_and_restart_without_path_or_use_history()
         "location\t",
         "file:",
         "sue_paint.material.used",
+        "sue_paint.material.uses",
     ] {
         assert!(
             !bytes
@@ -110,7 +111,7 @@ fn real_registration_survives_transfer_and_restart_without_path_or_use_history()
     let imported = entry(&target, IMAGE, &name);
     assert_ne!(imported.id, image.id);
     assert_eq!(result.ids[0], imported.id);
-    assert_eq!(imported.used, 0);
+    assert_eq!((imported.used, imported.uses), (0, 0));
     assert!(imported.favorite);
     assert_eq!(imported.tags, ["Paper", "grain"]);
     assert_eq!(entry(&target, PATTERN, "Checker").tags, ["squares"]);

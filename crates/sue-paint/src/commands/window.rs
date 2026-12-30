@@ -206,10 +206,8 @@ fn tile_state(paint: &SuePaint, _: &Facts<'_>, _: Call<'_>) -> ItemState {
 
 /// Register Workspace...: asks for a name for the palettes as they are.
 fn workspace_save(paint: &mut SuePaint, _: &mut AppletContext<'_>, _: Call<'_>) {
-    paint.dialog = Some(Dialog::Workspace(tr!(
-        "workspace-2",
-        value = paint.workspaces.len() + 1
-    )));
+    let name = tr!("workspace-2", value = paint.workspaces.len() + 1);
+    paint.dialog = Some(Dialog::Workspace(name, false));
 }
 
 /// Manage Workspaces...: built-in and registered workspaces.
@@ -1267,7 +1265,7 @@ mod tests {
             assert!(!paint.panels.navigator);
             // The dialogs.
             registry().run(&mut paint, cx, "window.workspace.save");
-            assert!(matches!(paint.dialog, Some(Dialog::Workspace(_))));
+            assert!(matches!(paint.dialog, Some(Dialog::Workspace(..))));
             registry().run(&mut paint, cx, "window.workspace.manage");
             assert!(matches!(paint.dialog, Some(Dialog::Workspaces)));
         });
@@ -1391,6 +1389,73 @@ mod tests {
             registry().run(&mut paint, cx, "window.workspace.preset.illustration");
             assert_eq!(paint.dock, crate::dock::classic_layout());
             assert!(!enabled(&paint, cx, "window.workspace.preset.none"));
+        });
+    }
+
+    #[test]
+    fn a_workspace_registered_with_the_tool_order_brings_it_back() {
+        let mut paint = paint_with(1);
+        with_context(|cx| {
+            let builtin = paint.toolbox.layout();
+            let last = paint.toolbox.slots().len() - 1;
+            // Registered as before: the tools stay as they are.
+            let mut plain = paint.workspace_now("Plain");
+            plain
+                .lines
+                .extend(paint.workspace_settings_lines(cx.rice()));
+            assert!(!plain.lines.iter().any(|line| line.starts_with("tools")));
+            // The last tool goes first and the pen's groups trade places.
+            assert!(paint.toolbox.move_slot(last, 0));
+            let pen = paint
+                .toolbox
+                .slot_holding(|sub| sub.tool == crate::tools::Tool::Pen);
+            let pen = pen.unwrap();
+            assert!(paint.toolbox.move_group(pen, 0, 1));
+            let mine = paint.toolbox.layout();
+            assert_ne!(mine, builtin);
+            let mut inking = paint.workspace_now("Inking");
+            inking
+                .lines
+                .extend(paint.workspace_settings_lines(cx.rice()));
+            inking.lines.extend(paint.workspace_tool_lines());
+            // It is kept in the file as it is.
+            let text = crate::extras::workspaces_text(&[plain, inking]);
+            paint.workspaces = crate::extras::workspaces_from(&text);
+            assert_eq!(paint.workspaces.len(), 2);
+            let _ = paint.toolbox.arrange(&builtin);
+            assert_eq!(paint.toolbox.layout(), builtin);
+            registry().run(&mut paint, cx, "window.workspace.use.0");
+            assert_eq!(paint.toolbox.layout(), builtin);
+            // A sub tool picked and one made since both stay.
+            paint.toolbox.pick(crate::tools::Tool::Brush);
+            paint.toolbox.pick_sub(crate::tools::Tool::Brush, 1);
+            let picked = paint.toolbox.current().name.clone();
+            let mut made = paint.toolbox.current().clone();
+            made.name = "Made since".to_owned();
+            paint.toolbox.add_sub_unpicked(made);
+            paint.toolbox.pick(crate::tools::Tool::Pen);
+            let before = paint.toolbox.layout();
+            registry().run(&mut paint, cx, "window.workspace.use.1");
+            let now = paint.toolbox.layout();
+            let names = |layout: &crate::tools::layout::ToolLayout| -> Vec<String> {
+                layout.tools.iter().map(|tool| tool.name.clone()).collect()
+            };
+            assert_eq!(names(&now), names(&mine));
+            let has = |layout: &crate::tools::layout::ToolLayout| {
+                layout
+                    .tools
+                    .iter()
+                    .flat_map(|tool| &tool.groups)
+                    .flat_map(|group| &group.subs)
+                    .any(|(_, name)| name == "Made since")
+            };
+            assert!(has(&before) && has(&now));
+            assert_eq!(paint.toolbox.current().tool, crate::tools::Tool::Pen);
+            paint.toolbox.pick(crate::tools::Tool::Brush);
+            assert_eq!(paint.toolbox.current().name, picked);
+            // And the way back has the order from before.
+            registry().run(&mut paint, cx, "window.workspace.back");
+            assert_eq!(paint.toolbox.layout(), before);
         });
     }
 

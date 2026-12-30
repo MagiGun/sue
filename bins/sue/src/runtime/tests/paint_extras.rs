@@ -1144,3 +1144,101 @@ fn auto_preview_imports_compiled_paper_studies_and_applies_one_undoable_copy() {
     kept.undo();
     assert_eq!(kept.layers(), layers);
 }
+
+#[test]
+fn materials_keep_the_order_picked_in_the_palettes_menu() {
+    let mut kept = Kept::new("extras-material-sorting");
+    kept.show("material");
+    let thumbs = |kept: &Kept| -> Vec<String> {
+        let mut found: Vec<&Node> = kept
+            .nodes
+            .iter()
+            .filter(|node| {
+                node.role == Role::Button
+                    && node.on.is_some()
+                    && node.rect.width() > 40.0
+                    && (node.rect.width() - node.rect.height()).abs() < 2.0
+            })
+            .collect();
+        found.sort_by_key(|node| (node.rect.top() as i32, node.rect.left() as i32));
+        found.iter().map(|node| node.name.clone()).collect()
+    };
+    let before = thumbs(&kept);
+    let used = before[5].clone();
+    // Used once, it comes first in the order of use.
+    kept.double_click(&used, Some(Role::Button));
+    assert_eq!(thumbs(&kept), before);
+    kept.driver.command("material.sort_frequency");
+    kept.settle(4);
+    let sorted = thumbs(&kept);
+    assert_eq!(sorted[0], used);
+    assert_eq!(kept.data("material_sorting.txt").trim(), "frequency");
+    kept.driver.command("material.sort_name");
+    kept.settle(4);
+    let named = thumbs(&kept);
+    let lower = |name: &String| name.to_lowercase();
+    assert!(lower(&named[0]) <= lower(&named[1]), "{named:?}");
+    kept.driver.command("material.sort_folder");
+    kept.settle(4);
+    assert_eq!(thumbs(&kept), before);
+}
+
+#[test]
+fn every_character_of_the_font_is_typed_at_the_caret() {
+    let mut kept = Kept::new("extras-characters");
+    let words = |kept: &Kept| -> Vec<String> {
+        let arena = &kept.driver.runtime.engine.world.arena;
+        sue_paint::doc::layers(arena, kept.picture())
+            .iter()
+            .filter_map(|info| arena.get_by_id(info.id).ok())
+            .filter_map(|entity| {
+                let words = entity.property("text.content")?;
+                Some(words.as_str()?.to_owned())
+            })
+            .collect()
+    };
+    kept.driver.command("tool.pick.text");
+    kept.show("tool_property");
+    let middle = kept.driver.runtime.shell.page_rect().center();
+    kept.press_at(middle, Modifiers::NONE);
+    kept.step(vec![egui::Event::Text("Hi".to_owned())]);
+    kept.settle(4);
+    // The row lies at the end of the palette.
+    let all = "All of This Font";
+    let place = sue_paint::palette_place(&kept.driver.ctx, "tool_property").unwrap();
+    let over = place.center();
+    for _ in 0..12 {
+        let seen = kept.driver.rect_of(all);
+        if seen.is_some_and(|rect| rect.bottom() < place.bottom() - 8.0) {
+            break;
+        }
+        kept.step(vec![
+            egui::Event::PointerMoved(over),
+            egui::Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: egui::vec2(0.0, -60.0),
+                modifiers: Modifiers::NONE,
+                phase: egui::TouchPhase::Move,
+                source: egui::MouseWheelSource::Wheel,
+            },
+        ]);
+        kept.settle(12);
+    }
+    kept.click(all, None);
+    // The search has the keys: a code, Enter, and the words have it.
+    kept.step(vec![egui::Event::Text("U+2665".to_owned())]);
+    kept.settle(4);
+    assert!(kept.texts().iter().any(|text| text == "U+2665"));
+    kept.key(egui::Key::Enter, Modifiers::NONE);
+    // The list stays for the next one, which a click types.
+    let next = kept.node("\u{26a0}", Some(Role::Button));
+    kept.press_at(next.rect.center(), Modifiers::NONE);
+    kept.press_at(next.rect.center(), Modifiers::NONE);
+    // Escape closes the list, not the words, and they go on.
+    kept.key(egui::Key::Escape, Modifiers::NONE);
+    assert!(kept.find("\u{26a0}", Some(Role::Button)).is_empty());
+    assert!(words(&kept).is_empty(), "the typing goes on");
+    kept.step(vec![egui::Event::Text("!".to_owned())]);
+    kept.key(egui::Key::Escape, Modifiers::NONE);
+    assert_eq!(words(&kept), ["Hi\u{2665}\u{26a0}\u{26a0}!"]);
+}
