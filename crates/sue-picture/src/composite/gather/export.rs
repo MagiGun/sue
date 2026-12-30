@@ -4,7 +4,11 @@ use super::{
     Arena, Cow, EntityId, FrameView, Layer, PixelFormat, RasterTile2D, RenderOptions, Source,
     picture,
 };
-use crate::composite::{scene::CameraRasters, view::render_layers};
+use crate::composite::{
+    scene::CameraRasters,
+    view::{composite_each, render_layers},
+};
+use crate::nodes::Renderer;
 
 // Enough for one UHD 8K camera. An oversized frame still renders in full.
 const RETAINED_BYTES: usize = 128 * 1024 * 1024;
@@ -18,7 +22,11 @@ impl FrameView {
         options: RenderOptions,
     ) -> impl FnMut(&Self, [u32; 4]) -> Vec<u8> + '_ {
         let mut gather = frames(arena, picture, options, RETAINED_BYTES);
-        move |view, rect| render_layers(gather(view), rect)
+        let mut nodes = Renderer::new(arena, picture, options);
+        move |view, rect| match &view.graph {
+            Some(_) => nodes.draw(view, rect),
+            None => render_layers(gather(view), rect),
+        }
     }
 
     /// Flatten successive views of a single picture, including arbitrary
@@ -32,9 +40,13 @@ impl FrameView {
         let size = arena.get_by_id(picture).ok().and_then(picture::size);
         let deep = crate::depth::is_deep(arena, picture);
         let mut gather = frames(arena, picture, options, RETAINED_BYTES);
+        let mut nodes = Renderer::new(arena, picture, options);
         move |view| {
             let [w, h] = size?;
             let rect = [0, 0, w, h];
+            if view.graph.is_some() {
+                return nodes.flatten(view);
+            }
             if deep {
                 let pixels: Vec<u16> = render_layers(gather(view), rect);
                 RasterTile2D::from_samples16(w, h, PixelFormat::Rgba8, &pixels).ok()
@@ -43,6 +55,48 @@ impl FrameView {
                 RasterTile2D::from_bytes(w, h, PixelFormat::Rgba8, pixels).ok()
             }
         }
+    }
+}
+
+type Gather<'a> = Box<dyn FnMut(&FrameView) -> Vec<Layer<'a>> + 'a>;
+
+/// The whole picture, or one layer or folder of it by itself, at one frame
+/// after another, any part of it as straight RGBA of 0 to 1.
+pub(crate) struct Floats<'a> {
+    gather: Gather<'a>,
+    seen: Option<FrameView>,
+    layers: Vec<Layer<'a>>,
+}
+
+impl<'a> Floats<'a> {
+    pub(crate) fn new(arena: &'a Arena, picture: EntityId, options: RenderOptions) -> Self {
+        let mut gather = frames(arena, picture, options, RETAINED_BYTES);
+        Self {
+            gather: Box::new(move |view| {
+                let layers = gather(view);
+                match view.alone {
+                    Some(id) => super::alone(arena, layers, id),
+                    None => layers,
+                }
+            }),
+            seen: None,
+            layers: Vec::new(),
+        }
+    }
+
+    /// Goes to the frame `view` shows, by itself what it says is alone.
+    pub(crate) fn show(&mut self, view: FrameView) {
+        if self.seen.as_ref() != Some(&view) {
+            self.layers = Vec::new();
+            self.layers = (self.gather)(&view);
+            self.seen = Some(view);
+        }
+    }
+
+    pub(crate) fn part(&mut self, rect: [u32; 4]) -> Vec<f32> {
+        composite_each(&mut self.layers, rect, |color| {
+            color.map(|value| value.clamp(0.0, 1.0))
+        })
     }
 }
 

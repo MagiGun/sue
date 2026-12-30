@@ -714,8 +714,10 @@ impl<'a> Slider<'a> {
         if response.dragged()
             && let Some(at) = ui.input(|input| input.pointer.latest_pos())
         {
+            let at = super::within(ui, at);
             let mut held: BarHeld = ui.data(|data| data.get_temp(held_key)).unwrap_or_else(|| {
-                let from = ui.input(|input| input.pointer.press_origin()).unwrap_or(at);
+                let from = ui.input(|input| input.pointer.press_origin());
+                let from = from.map_or(at, |from| super::within(ui, from));
                 let touch = density == Density::Touch || ui.input(egui::InputState::any_touches);
                 let moved = at - from;
                 BarHeld {
@@ -1814,6 +1816,7 @@ impl<'a> RangeSlider<'a> {
         let picked = grabbed.or_else(|| {
             let (at, now) =
                 ui.input(|input| (input.pointer.press_origin(), input.pointer.latest_pos()));
+            let [at, now] = [at, now].map(|at| at.map(|at| super::within(ui, at)));
             let at = at.map_or(track.center().x, |at| at.x);
             let (to_low, to_high) = ((at - x_of(*self.low)).abs(), (at - x_of(*self.high)).abs());
             if (to_low - to_high).abs() >= f32::EPSILON {

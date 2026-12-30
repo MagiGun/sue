@@ -8,13 +8,14 @@
 
 use std::collections::HashSet;
 
-use sue_core::{Arena, EntityId, Rate};
+use sue_core::{Arena, EntityId, Rate, Time};
 use sue_io::openexr::{self, Channel, File, Part, REC709, Samples, Window};
 use sue_model::picture::{self, LayerKind};
 
 use crate::anim;
 use crate::composite::{FrameView, RenderOptions, flatten_view};
 use crate::doc;
+use crate::nodes;
 use crate::three::world::{self, render::passes};
 use passes::{FAR, Stage, Surfaces, crypto};
 
@@ -102,10 +103,16 @@ pub fn encode(arena: &Arena, picture: EntityId, export: &Export) -> Result<Vec<u
             .map_err(|error| error.to_string())?;
     }
     let view = |frame| anim::frame_view(arena, picture, frame, None, Some(export.cameras));
-    let now = match export.frame {
+    let mut now = match export.frame {
         Some(frame) => Some(view(frame).ok_or("the picture has no timeline")?),
         None => None,
     };
+    if nodes::active(arena, picture) {
+        let time = anim::timeline(arena, picture).map(|timeline| {
+            Time::from_frames(export.frame.unwrap_or_default().into(), timeline.rate)
+        });
+        nodes::finish(arena, picture, time, now.get_or_insert_default());
+    }
     let shot = Shot {
         arena,
         alone,
@@ -284,9 +291,13 @@ impl Shot<'_> {
             drafts: false,
         };
         let tile = match only {
-            None => flatten_view(self.arena, self.picture, options, self.view),
+            None => match self.view.filter(|view| view.graph.is_some()) {
+                Some(view) => nodes::Renderer::new(self.arena, self.picture, options).float(view),
+                None => flatten_view(self.arena, self.picture, options, self.view),
+            },
             Some(only) => {
                 let mut view = self.view.cloned().unwrap_or_default();
+                view.graph = None;
                 view.world_stage = stage;
                 let others = picture::layers(self.arena, self.picture)
                     .into_iter()

@@ -747,6 +747,7 @@ pub fn color_button(
         let gap = theme.space(Space::P8);
         let margin = theme.space(Space::P4);
         let screen = ui.ctx().content_rect();
+        let rect = crate::ui::on_screen(ui, rect);
         let size = ui
             .data(|data| data.get_temp::<Vec2>(size_id))
             .unwrap_or(vec2(200.0, 330.0));

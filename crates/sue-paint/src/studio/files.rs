@@ -1326,6 +1326,23 @@ impl SuePaint {
         }
     }
 
+    /// A picture for a node of the compositor, with every bit it has.
+    pub(crate) fn read_node_picture(&mut self, cx: &mut AppletContext<'_>, path: &Path) {
+        let Some((name, bytes)) = self.read_import(cx, path) else {
+            return;
+        };
+        match photo::read(path, &file_name(path), &bytes, 0.0) {
+            Ok(photo) => {
+                let rgba = match photo.rgba.format() {
+                    sue_core::PixelFormat::Rgba8 => photo.rgba,
+                    _ => super::to_rgba(&photo.rgba),
+                };
+                self.node_picture_picked(cx, &name, rgba);
+            }
+            Err(error) => cx.fail(error),
+        }
+    }
+
     /// File, Import, Vector, Movie or Pattern from Image.
     pub(crate) fn import_file(&mut self, cx: &mut AppletContext<'_>, purpose: &str, path: &Path) {
         let Some(picture) = self.picture() else {

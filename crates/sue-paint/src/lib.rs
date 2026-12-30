@@ -87,8 +87,8 @@ pub mod view;
 pub use sue_picture::{
     anim, avatar, blend, brush, camera, color, colorize, composite, correct, decoration, depth,
     doc, effects, exr, figure, fill, filters, gradient, gradient_map, hand_scan, inks, manga,
-    model3d, movie, print, proof, psd_io, quick, review, rulers, select, shading, story, templates,
-    three, timelapse, tools, transform, vector, warp,
+    model3d, movie, nodes, print, proof, psd_io, quick, review, rulers, select, shading, story,
+    templates, three, timelapse, tools, transform, vector, warp,
 };
 // Private in Sue Paint before the move, so private here still.
 use sue_picture::{at_depth, comps, smart};
@@ -100,6 +100,7 @@ pub use dock::palette_place;
 pub use launchers::shown_buttons;
 pub use lettering::native as text;
 pub use menus::menus;
+pub use panels::nodes::node_socket;
 pub use panels::timeline::forms::{sequence_frame_indices, sequence_frame_indices_at_rate};
 pub use studio::{
     ID, StrokeSeen, SuePaint, ViewSeen, canvas_probed, export_at_once, hold_export_starts,

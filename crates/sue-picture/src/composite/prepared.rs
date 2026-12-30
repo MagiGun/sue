@@ -344,6 +344,32 @@ impl Compositor {
         budget: usize,
         scale: u32,
     ) -> Option<(PreparedFrame, usize)> {
+        self.prepare(None, previous, budget, scale)
+    }
+
+    /// Keeps `pixels` for this view instead of its own: what the node
+    /// compositor makes of it, already at half (a `scale` of 2) or quarter
+    /// size (4), opaque.
+    #[must_use]
+    pub fn prepare_output(
+        &self,
+        pixels: &[u8],
+        previous: Option<&PreparedFrame>,
+        budget: usize,
+        scale: u32,
+    ) -> Option<(PreparedFrame, usize)> {
+        let [width, height] = self.size.map(|side| side.div_ceil(scale.max(1)) as usize);
+        let whole = scale > 1 && pixels.len() == width * height * 4;
+        whole.then(|| self.prepare(Some(pixels), previous, budget, scale))?
+    }
+
+    fn prepare(
+        &self,
+        output: Option<&[u8]>,
+        previous: Option<&PreparedFrame>,
+        budget: usize,
+        scale: u32,
+    ) -> Option<(PreparedFrame, usize)> {
         if !matches!(scale, 1 | 2 | 4) {
             return None;
         }
@@ -378,15 +404,16 @@ impl Compositor {
         }
         // Versions are unique across compositors. A hold on the offscreen
         // compositor therefore needs no pixel reads at all.
-        let strips = match previous {
-            Some(prior) if prior.source_version == self.version => Arc::clone(&prior.strips),
-            _ => strips(
-                &self.display,
-                row,
-                scale as usize,
-                previous.map(|p| &p.strips),
-                &mut left,
-            )?,
+        let prior = previous.map(|p| &p.strips);
+        let strips = match (output, previous) {
+            (Some(pixels), _) => {
+                let row = width.div_ceil(scale as usize) * 4;
+                strips(pixels, row, 1, prior, &mut left)?
+            }
+            (None, Some(prior)) if prior.source_version == self.version => {
+                Arc::clone(&prior.strips)
+            }
+            _ => strips(&self.display, row, scale as usize, prior, &mut left)?,
         };
         let state = match same_state {
             Some(prior) => Arc::clone(&prior.state),
@@ -405,7 +432,8 @@ impl Compositor {
             PreparedFrame {
                 picture: self.picture,
                 size: self.size,
-                source_version: self.version,
+                // The graph can change where no layer does.
+                source_version: output.map_or(self.version, |_| next_version()),
                 state,
                 strips,
             },

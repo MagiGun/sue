@@ -6,6 +6,7 @@ mod cut;
 mod graph;
 mod mixer;
 mod motion_presets;
+mod nodes;
 mod pins;
 mod repeat;
 mod sound;

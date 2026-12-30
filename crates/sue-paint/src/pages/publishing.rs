@@ -9,7 +9,7 @@ use sue_io::publish::{PictureBook, picture_epub_from};
 use sue_model::picture;
 use sue_wm::AppletContext;
 
-use crate::composite::{self, RenderOptions};
+use crate::composite::RenderOptions;
 use crate::print::{self, PrintSettings};
 use crate::story;
 use crate::studio::SuePaint;
@@ -66,7 +66,8 @@ fn flatten(arena: &Arena, page: EntityId, index: usize) -> Result<RasterTile2D, 
         paper: true,
         drafts: false,
     };
-    let mut flat = composite::flatten(arena, page, options).ok_or_else(|| missing(index))?;
+    let mut flat =
+        crate::nodes::flatten(arena, page, options, None).ok_or_else(|| missing(index))?;
     story::draw_folio(arena, page, &mut flat);
     Ok(flat)
 }

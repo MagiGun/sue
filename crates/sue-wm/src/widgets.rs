@@ -522,7 +522,7 @@ pub fn response_curve(
         // the point's reach by then.
         let press = ui
             .input(|input| input.pointer.press_origin())
-            .unwrap_or(pos);
+            .map_or(pos, |at| crate::ui::within(ui, at));
         held = nearest(curve, press).or_else(|| {
             let added = curve.insert(to_value(press));
             changed |= added.is_some();

@@ -762,7 +762,7 @@ pub(super) fn rows<T: Send>(
 }
 
 /// The gray of the transparency checkerboard at a pixel.
-pub(super) fn checker(x: u32, y: u32) -> f32 {
+pub(crate) fn checker(x: u32, y: u32) -> f32 {
     if ((x / 8) + (y / 8)).is_multiple_of(2) {
         1.0
     } else {

@@ -2,13 +2,14 @@
 //! Movies use the same renderer and audio mix as Paint's export dialog.
 
 use super::{Answer, Json, Session, err, json, rates};
-use sue_core::Rate;
+use sue_core::{Rate, Time};
 use sue_io::zip::ZipWriter;
 use sue_io::{MovieFormat, MovieSettings, MovieSound};
 use sue_model::picture;
 use sue_paint::{
     anim,
     composite::{FrameView, RenderOptions},
+    nodes,
 };
 
 pub(super) const MAX_FRAMES: u32 = 4096;
@@ -209,8 +210,11 @@ impl Session {
             let other = std::io::Error::other;
             for (index, offset) in offsets.enumerate() {
                 let frame = first + offset;
-                let view = anim::frame_view(arena, pic, frame, None, Some(camera))
+                let mut view = anim::frame_view(arena, pic, frame, None, Some(camera))
                     .ok_or_else(|| other("Could not read the animation frame."))?;
+                let time = anim::timeline(arena, pic)
+                    .map(|timeline| Time::from_frames(frame.into(), timeline.rate));
+                nodes::finish(arena, pic, time, &mut view);
                 if previous.as_ref() != Some(&view) {
                     let image = render(&view)
                         .ok_or_else(|| other("Could not render the animation frame."))?;

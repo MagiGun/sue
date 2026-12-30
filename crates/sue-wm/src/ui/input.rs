@@ -1754,6 +1754,7 @@ fn show_list(
     opacity: f32,
 ) -> ListOutcome {
     let ctx = ui.ctx();
+    let anchor = super::on_screen(ui, anchor);
     let metrics = ListMetrics::new(theme, density);
     let width = list_width(ui.painter(), options, theme, density);
     let place = list_rect(anchor, ctx.content_rect(), width, options.len(), &metrics);
@@ -1939,6 +1940,7 @@ fn list_keys(
 /// Closes the list of `id` when a press lands outside both the field
 /// `anchor` and the list `list`. Returns `true` when it did.
 fn pressed_outside(ui: &Ui, anchor: Rect, list: Option<Rect>) -> bool {
+    let anchor = super::on_screen(ui, anchor);
     ui.input(|input| {
         // A short tap can end in the same pass as its press. egui
         // clears press_origin on release, but retains the input events.

@@ -876,6 +876,8 @@ pub struct SuePaint {
     /// picked, its clipboard, export settings waiting for their file,
     /// the thumbnail size and time unit, and the drags under way.
     pub(crate) anim_ui: crate::panels::timeline::AnimUi,
+    /// What the Node Compositor keeps while it is open.
+    pub(crate) nodes: crate::panels::nodes::NodesUi,
     /// A 3D layer's view being changed in Tool Property, and its view and
     /// pixels from before.
     pub(crate) view3d_before: Option<(EntityId, crate::three::View3D, Vec<u8>)>,
@@ -1295,6 +1297,7 @@ impl Default for SuePaint {
             timeline_on: true,
             timeline_view: crate::panels::timeline::TimelineView::default(),
             anim_ui: crate::panels::timeline::AnimUi::default(),
+            nodes: crate::panels::nodes::NodesUi::default(),
             camera_pending: None,
             camera_value: None,
             edit_keyed: false,

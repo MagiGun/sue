@@ -54,7 +54,7 @@ pub(super) fn pages(tour: &mut Tour<'_>) -> Result<(), String> {
 }
 
 /// Every piece of text the next frame draws, with its rect.
-fn texts(tour: &mut Tour<'_>) -> Vec<(String, egui::Rect)> {
+pub(super) fn texts(tour: &mut Tour<'_>) -> Vec<(String, egui::Rect)> {
     let output = tour.camera.frame(&mut tour.runtime);
     tour.camera
         .painter

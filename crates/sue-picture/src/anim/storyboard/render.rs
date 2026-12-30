@@ -2,7 +2,7 @@
 
 use super::{Arena, Blend, Board, EntityId, Frame, Transition, setup, timeline};
 use crate::composite::{self, FrameView, RenderOptions};
-use sue_core::{PixelFormat, RasterTile2D};
+use sue_core::{PixelFormat, RasterTile2D, Time};
 
 impl Blend {
     /// The last pure outgoing and first pure incoming images are outside
@@ -149,9 +149,15 @@ impl Board {
                         }
                     }
                 };
-                paint(&frame.view(arena, frame.holder, frame.frame)?, None);
+                let shown = |holder, at| {
+                    let mut view = frame.view(arena, holder, at)?;
+                    let time = Time::from_frames(at.into(), timeline(arena, holder)?.rate);
+                    crate::nodes::finish(arena, picture, Some(time), &mut view);
+                    Some(view)
+                };
+                paint(&shown(frame.holder, frame.frame)?, None);
                 if let Some(blend) = frame.blend {
-                    paint(&frame.view(arena, blend.holder, blend.frame)?, Some(blend));
+                    paint(&shown(blend.holder, blend.frame)?, Some(blend));
                 }
             }
             RasterTile2D::from_bytes(w, h, PixelFormat::Rgba8, pixels).ok()

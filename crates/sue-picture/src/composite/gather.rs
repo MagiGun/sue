@@ -13,6 +13,7 @@ use super::{Compositor, FrameView, LiveStroke, RenderOptions, split};
 #[cfg(test)]
 mod bilinear_tests;
 mod export;
+pub(crate) use export::Floats;
 mod fx;
 pub(super) use fx::Cache as FxCache;
 mod artwork;
@@ -601,6 +602,8 @@ fn inherit<'a>(
     plane: Option<(EntityId, bool)>,
 ) {
     let mut through = true;
+    // From the one that is drawn by itself on, no eye counts.
+    let mut watched = view.is_none_or(|view| view.alone != Some(id));
     for folder in around(arena, id, plane.map(|(root, _)| root)) {
         let Ok(entity) = arena.get_by_id(folder) else {
             continue;
@@ -609,7 +612,8 @@ fn inherit<'a>(
         if let Some(opacity) = view.and_then(|view| view.opacity_of(folder)) {
             around.opacity = opacity;
         }
-        style.visible &= around.visible;
+        watched &= view.is_none_or(|view| view.alone != Some(folder));
+        style.visible &= around.visible || !watched;
         if let Some((_, drafts)) = plane {
             style.visible &= (drafts || !around.draft)
                 && !view.is_some_and(|frame| frame.hidden.contains(&folder));
@@ -691,6 +695,7 @@ fn gather_layer<'a>(
         return None;
     }
     let mut style = LayerStyle::of(entity);
+    style.visible |= how.view.is_some_and(|view| view.alone == Some(entity.id()));
     if let Some(mode) = preview_mode(how.view, entity.id()) {
         style.blend = mode;
     }
@@ -840,6 +845,7 @@ fn gather_group<'a>(
 ) -> Option<Layer<'a>> {
     let entity = arena.get_by_id(folder).ok()?;
     let mut style = LayerStyle::of(entity);
+    style.visible |= how.view.is_some_and(|view| view.alone == Some(folder));
     style.blend = folder_mode(arena, folder, how.view);
     style.offset = [0, 0];
     if let Some(opacity) = how.view.and_then(|view| view.opacity_of(folder)) {

@@ -1206,7 +1206,11 @@ pub fn edit_timeline_at_rate(
         .then(SetExtension::set(picture, changed))
         .then(SetProperty::new(picture, LENGTH, i64::from(length)));
     if sequence.rate != rate || length < previous {
-        for layer in sue_model::picture::layers(arena, picture) {
+        let nodes = crate::nodes::Nodes::of(arena, picture).id();
+        for layer in sue_model::picture::layers(arena, picture)
+            .into_iter()
+            .chain(nodes)
+        {
             if let Some(change) = motion::retime_layer(arena, layer, sequence.rate, rate, length) {
                 edit = edit.then(change);
             }

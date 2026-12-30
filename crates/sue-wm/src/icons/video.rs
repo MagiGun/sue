@@ -169,6 +169,15 @@ pub(super) const GRAPH: Art = line(
     ],
 );
 
+pub(super) const NODES: Art = line(
+    Keyline::Square,
+    &[
+        Part::Stroke("M4.75 5.75 H9.75 V10.75 H4.75 Z"),
+        Part::Stroke("M14.25 13.25 H19.25 V18.25 H14.25 Z"),
+        Part::Stroke("M9.75 8.25 C13.5 8.25 10.5 15.75 14.25 15.75"),
+    ],
+);
+
 pub(super) const SCOPE: Art = line(
     Keyline::Square,
     &[
@@ -219,6 +228,7 @@ mod tests {
             (Icon::Mixer, &super::MIXER),
             (Icon::Microphone, &super::MICROPHONE),
             (Icon::Graph, &super::GRAPH),
+            (Icon::Nodes, &super::NODES),
             (Icon::Scope, &super::SCOPE),
             (Icon::Aspect, &super::ASPECT),
             (Icon::Captions, &super::CAPTIONS),

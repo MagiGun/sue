@@ -1515,6 +1515,11 @@ fn audio_mixer(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
     paint.open_mixer(cx);
 }
 
+/// Shows the Node Compositor.
+fn node_compositor(paint: &mut SuePaint, _: &mut AppletContext<'_>, _: Call<'_>) {
+    paint.open_nodes();
+}
+
 /// Takes the chosen audio clip off its track.
 fn audio_clip_delete(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
     let Some((_, sequence, _)) = paint.timeline_here(&cx.world.arena) else {
@@ -2177,6 +2182,7 @@ pub(super) const COMMANDS: &[Command<SuePaint>] = &[
     )
     .state(has_sound),
     c("anim.audio.mixer", "audio-mixer", "mixer", audio_mixer).state(has_sound),
+    c("anim.nodes", "node-compositor", "nodes", node_compositor),
     c(
         "anim.audio.clip_delete",
         "delete-audio-clip",
