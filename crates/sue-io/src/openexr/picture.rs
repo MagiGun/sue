@@ -435,15 +435,15 @@ impl File {
         let mut out = vec![0.0_f32; self.window.area() * 4];
         for layer in picture.layers.iter().filter(|layer| layer.visible) {
             let row = layer.tile.width() as usize * 4;
-            let rows = layer.tile.bytes().unwrap_or_default().chunks_exact(row);
-            for (y, row) in rows.enumerate() {
+            let samples = layer.tile.samples16().unwrap_or_default();
+            for (y, row) in samples.chunks_exact(row).enumerate() {
                 let y = y as i64 + layer.offset[1];
                 for (x, pixel) in row.as_chunks::<4>().0.iter().enumerate() {
                     let x = x as i64 + layer.offset[0];
                     if !(0..i64::from(width)).contains(&x) || !(0..i64::from(height)).contains(&y) {
                         continue;
                     }
-                    let [r, g, b, a] = pixel.map(|value| f32::from(value) / 255.0);
+                    let [r, g, b, a] = pixel.map(|value| f32::from(value) / 65535.0);
                     let at = (y as usize * width as usize + x as usize) * 4;
                     for (under, over) in out[at..at + 4].iter_mut().zip([r * a, g * a, b * a, a]) {
                         *under = over + *under * (1.0 - a);

@@ -6064,3 +6064,100 @@ For exact model output, estimate and refine object windows until they
 fit the working and retained budgets. Keep contours and filters in the
 padded area. Membership, projected bounds and the selected window
 affect rasterization. Offscreen casters still belong to the light pass.
+
+### 16 bits a channel
+
+`RasterTile2D` keeps its 8-bit bytes as they are. A raster of a 16-bit
+picture is marked deep and may hold a second shared buffer, the fine
+part: one `i8` a sample, `value = byte * 257 + fine`. So the bytes are
+always the rounded 8-bit look and everything that shows or reads bytes
+needs no change. No buffer means every fine part is zero. The `.sue`
+codec stores the fine part as tiles of its own (one byte for a tile of
+zeros), a `RasterPatch` carries it before and after, and `==`,
+revisions, crops and clones take it along.
+
+The picture's property `image.color_depth` (8 or 16, absent is 8)
+decides. `sue_picture::depth` has the helpers: `is_deep`, `convert` (one
+undo step either way), `fitting` for a raster that comes into a picture,
+`patch` for an edit between two rasters, `Samples` and `at_depth!` to
+run one generic function on `u8` or `u16`, and `float_rows` for a
+picture or a layer as `f32` rows. `sue_core::Depth` is the trait of a
+sample type; brushes, filters, gradients, fills, transforms and the
+exact compositor are generic over it, so 8 bits run the same code as
+before with the same results.
+
+A tool that only knows bytes needs nothing: when its edit is applied or
+recorded, `RasterEdit` sets the fine part to zero wherever a byte
+changed (`settle`), in that one place, and undo restores the old fine
+parts exactly.
+
+For agents: `sue_canvas` with `action: new` takes `color_depth` (8 or
+16) and reports it. `sue_preview` shows 8 bits, and writes 16 when it is
+given a file `name` and the picture has them.
+
+A cropped or scaled frame of an export (`anim::setup::cropped`, `scaled`
+in the timeline's export) keeps the fine part, ProRes is encoded from
+`samples16`, and OpenEXR is read into and written from 16-bit samples.
+
+### Movie formats and the render queue
+
+`docs/movie-export.md` has all of it.
+
+- `sue_io::ProRes`, `ProResMov`: the encoder and the MOV writer, pure safe
+  Rust, 8-bit, 16-bit and float rows. `FrameEncoder` and
+  `MovieFile::write_packet` split a movie into frames that stand alone, so
+  they can be kept and joined later.
+- `sue_io::Mp4Packets`: an MP4 around packets another encoder made.
+- `sue_platform::movie`: `formats()`, `open()`, and `Mp4` with `run()` for
+  code that must also work in a browser, where the encoders answer between
+  frames of the page.
+- `sue-paint` `panels/timeline/export/job.rs`: `Export` is an export with
+  everything but the picture, and has a text form. `studio/queue.rs` is
+  the queue.
+- `JobHandle::elsewhere` and `Transfers::watch`: a job a future does.
+
+### Audio mixer and edit lists
+
+`docs/animation-data.md` has all of it.
+
+- `sue_picture::anim::audio::Mixer` is the one place where sound is mixed.
+  `mix.rs` has the strips and their edits, `limit.rs` the safety limiter.
+  Level and pan are channels on an entity of their own, so the timeline's
+  keys, the graph editor and `motion::key` work on them as on a layer.
+- `sue_wm::transport`: a clip that is playing can get a new source without
+  a gap (a fader that is dragged is heard at once).
+- `sue_io::cut`: the plain model of an edit list with `read_otio`,
+  `write_otio`, `read_edl`, `write_edl`. No Sue types in it.
+- `sue_picture::anim::storyboard::exchange`: a board to a cut and back
+  (`Board::to_cut`, `Board::revise`).
+- `sue-paint` `panels/timeline/storyboard/cut.rs`: the two dialogs and the
+  files. It writes the shots with the movie export's own `run_export`.
+- Storyboard panels have an `id` now. The saved map is version 3; boards
+  saved by earlier versions do not open.
+
+### OpenEXR
+
+- `sue_io::openexr` is the codec: `read`, `write`, `size`, `File`, `Part`,
+  `Channel`, `Samples`. Any packing but HTJ2K, scan lines or tiles, half,
+  float and whole numbers, several parts, data windows of their own. Deep
+  data and channels of a smaller size are refused with a sentence. Sides,
+  parts, channels and bytes are held against limits before memory is
+  taken. Built on the `exr` crate (BSD-3). Written files are one part,
+  ZIP, half (ids, depth and motion are float).
+- `openexr::pixels` is the one place where Sue's pixels become linear
+  premultiplied floats, `openexr::picture::tile` the one where a file's
+  become Sue's.
+- `File::picture(name, exposure)` makes layers of a file, `File::flat` one
+  picture. `OpenExrFormat` is in the format registry.
+- `sue_picture::exr::encode(arena, picture, &Export)` makes the file of one
+  picture at one frame: finished, layers, world passes, a part of the
+  canvas, a scale. Every frame of a timeline has the same channels. All
+  pixels are read in `Shot::pixels`.
+- `three::world::render::passes`: `FrameView::world_stage` says how much of
+  a World Space picture is drawn (color, light, shadow, ink), so the
+  ordinary compositor makes every stage with the camera's opacity, mask,
+  effects and folders. `passes::surfaces` traces the same rays for depth,
+  Cryptomatte ranks and motion.
+- An image sequence calls the same `encode` for each frame, with the
+  dialog's Layers and World passes. A held drawing is written again,
+  because a file names its frame and what moves next.

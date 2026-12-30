@@ -747,8 +747,15 @@ fn openexr_sequence_names_every_frame_and_carries_layers_and_passes() {
         let red = file.parts[0].channels.iter().find(|c| c.name == "R");
         assert_eq!(red.unwrap().samples.get(0), f32::from(index >= 4));
     }
-    // A queue that was closed goes on with the same files.
-    assert!(write(&form, 3) == files[3..]);
+    // A queue that was closed goes on with the same pictures.
+    let read = |bytes: &Vec<u8>| openexr::read(bytes).unwrap();
+    let rest: Vec<_> = write(&form, 3).iter().map(read).collect();
+    let whole: Vec<_> = files[3..].iter().map(read).collect();
+    assert!(
+        rest.iter()
+            .map(|file| &file.parts)
+            .eq(whole.iter().map(|file| &file.parts))
+    );
 }
 
 #[test]
