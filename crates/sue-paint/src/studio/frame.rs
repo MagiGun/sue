@@ -296,6 +296,7 @@ impl SuePaint {
             self.shown = true;
         }
         self.sync_docs(&cx.world.arena);
+        self.follow_inks(&cx.world.arena);
         self.poll_scans(cx);
         self.poll_hand_scanner(cx);
         self.poll_exports(cx);
@@ -326,6 +327,7 @@ impl SuePaint {
         if shown != self.layer_palette.blend_preview {
             ui.ctx().request_repaint();
         }
+        self.keep_picked_inks(cx);
     }
 
     pub(crate) fn sync_canvas_frame(

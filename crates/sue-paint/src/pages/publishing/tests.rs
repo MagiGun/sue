@@ -24,7 +24,7 @@ fn book() -> Publication {
         pages,
         metadata: PictureBook::default(),
         format: Format::Pdf,
-        press: None,
+        press: Vec::new(),
     }
 }
 

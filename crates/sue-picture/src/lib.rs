@@ -52,6 +52,7 @@ pub mod filters;
 pub mod gradient;
 pub mod gradient_map;
 pub mod hand_scan;
+pub mod inks;
 pub mod manga;
 pub mod model3d;
 pub mod movie;

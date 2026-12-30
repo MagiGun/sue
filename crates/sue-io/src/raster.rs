@@ -1,10 +1,12 @@
 //! PNG and JPEG: decoding with `zune-png` / `zune-jpeg`, and PNG encoding.
 //! Decoded images are `Rgba8` arena rasters, like JPEG XL ones.
 
+mod cmyk;
 mod photo;
 
+pub use cmyk::{ForPress, encode_press_tiff};
 pub use photo::PhotoInfo;
-pub(crate) use photo::{Managed, PROFILE_LIMIT, ToSrgb};
+pub(crate) use photo::{Managed, ToSrgb};
 
 use image::codecs::png::{CompressionType, FilterType, PngEncoder};
 use image::{ColorType, ImageEncoder};
@@ -125,6 +127,7 @@ pub fn decode_jpeg(bytes: &[u8]) -> Result<DecodedRaster, String> {
 impl DecodedRaster {
     /// Decode an additional picture format with its source metadata.
     /// TIFF and WebP share the color and orientation path used for photos.
+    /// A CMYK TIFF is read through its profile.
     ///
     /// # Errors
     /// If the format is not supported, decoding or color conversion fails.
@@ -132,6 +135,9 @@ impl DecodedRaster {
         bytes: &[u8],
         hint: Option<crate::PictureFormat>,
     ) -> Result<Self, String> {
+        if let Some(read) = cmyk::decode(bytes) {
+            return read;
+        }
         let (format, picture) = crate::pictures::read_image(bytes, hint)?;
         let rgb = matches!(
             picture.color(),

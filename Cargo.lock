@@ -3831,6 +3831,7 @@ dependencies = [
  "sue-lang",
  "sue-model",
  "symphonia",
+ "tiff",
  "ttf-parser",
  "zune-core",
  "zune-jpeg",

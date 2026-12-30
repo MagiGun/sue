@@ -113,13 +113,15 @@ web-time = "1"
 # Typography and publishing: reading installed fonts, the deflate inside
 # DOCX, EPUB, ODT and PDF files, and regular expressions in find.
 miniz_oxide = "0.8"
-moxcms = "0.8.1"
+# `options` has the weights that keep all 16 bits of a sample.
+moxcms = { version = "0.8.1", features = ["options"] }
 ttf-parser = "0.25"
 regex = { version = "1", default-features = false, features = ["std", "unicode", "perf"] }
 
 # Export: more picture formats in and out, and FLAC out.
 exr = { version = "1.74", default-features = false }
 flacenc = { version = "0.5", default-features = false }
+tiff = "0.11.3"
 image = { version = "0.25", default-features = false, features = ["bmp", "gif", "ico", "png", "pnm", "qoi", "tga", "tiff", "webp"] }
 
 [workspace.lints.rust]

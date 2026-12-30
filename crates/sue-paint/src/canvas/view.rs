@@ -354,10 +354,9 @@ impl SuePaint {
         if self.proof_on && display_size == size {
             match self.proof_cache.display(
                 doc.picture,
-                display_size,
-                version,
-                pixels,
+                (pixels, display_size, version),
                 &self.proof_settings,
+                self.inks.separation().map(|inks| (inks, self.inks.plate)),
                 changed,
             ) {
                 Ok((proofed, key)) => {

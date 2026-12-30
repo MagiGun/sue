@@ -175,7 +175,7 @@ pub(super) fn publishing(tour: &mut Tour<'_>) -> Result<(), String> {
             path: path.into(),
         });
         tour.shoot_entering("press", 12)?;
-        click(tour, "Use CMYK for Print and Export PDF")?;
+        click(tour, "Use CMYK for Print, PDF, TIFF and Photoshop files")?;
         click(tour, "OK")?;
         tour.paint_command("file.print_settings");
         tour.shoot_entering("print", 16)?;

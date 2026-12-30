@@ -12,6 +12,7 @@ license.workspace = true
 exr.workspace = true
 flacenc.workspace = true
 image.workspace = true
+tiff.workspace = true
 jxl-oxide.workspace = true
 sue-core.workspace = true
 jpeg-encoder.workspace = true

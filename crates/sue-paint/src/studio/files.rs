@@ -152,6 +152,10 @@ impl SuePaint {
         }
         let mut dialog = ExportDialog::for_picture(tr!("export-settings"), settings, size);
         dialog.world = crate::exr::has_world(&cx.world.arena, picture);
+        dialog.cmyk = self
+            .proof_settings
+            .in_cmyk()
+            .then(|| tr!("press-tiff-note", name = self.proof_settings.name()));
         self.files.export = Some(dialog);
     }
 
@@ -207,7 +211,8 @@ impl SuePaint {
                         cx.fail(tr!("this-picture-has-no-size"));
                         return;
                     };
-                    dialog.picture.export(&flat)
+                    let press = self.proof_settings.for_press(&cx.world.arena, picture);
+                    dialog.picture.export(&flat, press.as_ref())
                 }
             }
             ExportPage::Sound => {
@@ -483,7 +488,15 @@ impl SuePaint {
             cx.fail(tr!("this-picture-has-no-size"));
             return;
         };
-        match sue_io::encode_as(&flat, &extension, jpeg_quality(cx), super::JXL_EFFORT) {
+        let press = self.proof_settings.for_press(&cx.world.arena, picture);
+        let quality = jpeg_quality(cx);
+        match sue_io::encode_for(
+            &flat,
+            &extension,
+            quality,
+            super::JXL_EFFORT,
+            press.as_ref(),
+        ) {
             Ok(bytes) => {
                 if self.write_export(cx, path, &bytes, true) {
                     cx.request(ShellRequest::Remember {
@@ -513,7 +526,11 @@ impl SuePaint {
         bytes: &[u8],
         saving: bool,
     ) -> bool {
-        self.export_result(cx, path, bytes.len(), saving, write_atomic(path, bytes))
+        let result = write_atomic(path, bytes);
+        if result.is_ok() {
+            self.keep_inks_of(path, bytes);
+        }
+        self.export_result(cx, path, bytes.len(), saving, result)
     }
 
     /// The same notices and Show in Folder for new copies and replacements.
@@ -859,13 +876,14 @@ impl SuePaint {
         let photo::Photo {
             format,
             rgba,
-            metadata,
+            mut metadata,
         } = if place {
             let mut metadata = sue_io::PhotoInfo::default();
             let rgba = if bytes.starts_with(b"8BPS") {
                 let (source, features) = sue_io::psd::decode_psd_with_features(bytes)
                     .map_err(|error| tr!("cannot-open", file = file, error = crate::why(&error)))?;
                 metadata.icc_ignored = features.profile_ignored;
+                metadata.inks = source.inks;
                 metadata.dpi = sue_io::psd::psd_info(bytes).ok().and_then(|info| info.dpi);
                 RasterTile2D::from_bytes(
                     source.width,
@@ -904,6 +922,8 @@ impl SuePaint {
         };
 
         let ignored = metadata.icc_ignored;
+        let inks = metadata.inks.take();
+        let exact = inks.as_ref().map_or(&[][..], |inks| &inks.exact);
         let target = self.picture().filter(|_| as_layer);
         match (target, at) {
             (Some(picture), Some(Landing::World(world, point))) => {
@@ -940,7 +960,12 @@ impl SuePaint {
                 }
                 let id = layer.id();
                 let spawn = doc::landed(&cx.world.arena, picture, self.layer(), layer);
-                if Self::apply(cx, spawn) {
+                let label = sue_core::ReversibleTransaction::label(&spawn);
+                let mut edit = Batch::new(label).then(spawn);
+                if let Some(add) = crate::inks::add(&cx.world.arena, picture, exact) {
+                    edit = edit.then(add);
+                }
+                if Self::apply(cx, edit) {
                     self.files.review.placed(picture, &file, place, ignored);
                     if let Some(doc) = self.doc_mut() {
                         doc.layer = Some(id);
@@ -968,6 +993,9 @@ impl SuePaint {
                 let deep = rgba.is_deep();
                 if deep {
                     image = image.with_property(picture::DEPTH, 16_i64);
+                }
+                if !exact.is_empty() {
+                    image = image.with_property(crate::inks::EXACT_INKS, crate::inks::value(exact));
                 }
                 if !virtual_image {
                     image.set_meta(sue_io::meta::SOURCE, path.display().to_string());
@@ -1012,6 +1040,9 @@ impl SuePaint {
         }
         if ignored {
             cx.notify(tr!("photo-profile-ignored", file = file));
+        }
+        if let Some(inks) = &inks {
+            self.load_press_of(cx, &file, inks);
         }
         Ok(())
     }
@@ -1411,10 +1442,18 @@ impl SuePaint {
             };
             let name = canvas_export_name(arena, picture);
             let target = free_path(&dir.join(format!("{stem}-{name}.{extension}")));
-            match sue_io::encode_as(&flat, &extension, jpeg_quality(cx), super::JXL_EFFORT)
-                .and_then(|bytes| {
-                    sue_platform::fs::write(&target, bytes).map_err(|error| error.to_string())
-                }) {
+            let press = self.proof_settings.for_press(arena, picture);
+            let quality = jpeg_quality(cx);
+            match sue_io::encode_for(
+                &flat,
+                &extension,
+                quality,
+                super::JXL_EFFORT,
+                press.as_ref(),
+            )
+            .and_then(|bytes| {
+                sue_platform::fs::write(&target, bytes).map_err(|error| error.to_string())
+            }) {
                 Ok(()) => written += 1,
                 Err(error) => {
                     cx.fail(tr!(

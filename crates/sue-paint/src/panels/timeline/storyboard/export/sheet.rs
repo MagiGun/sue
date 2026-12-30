@@ -202,7 +202,7 @@ pub(super) fn pdf(
         &doc,
         count,
         &[],
-        None,
+        &[],
         |image| {
             steps.go_on()?;
             steps.part(image, count, 0.96);

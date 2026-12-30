@@ -140,7 +140,7 @@ fn only_merged_rgb_is_matted_even_when_the_layer_and_preview_share_values() {
             };
             // Inspect the actual merged planes before removing white.
             assert_eq!(
-                read_merged(&mut r, 1, 1, 4, 8).unwrap().0,
+                read_merged(&mut r, 1, 1, 4, 8, 4).unwrap().0,
                 [148, 161, 186, 124]
             );
             let (decoded, features) = decode_psd_with_features(&bytes).unwrap();

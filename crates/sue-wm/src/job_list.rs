@@ -301,7 +301,7 @@ fn convert(
         picture = RasterTile2D::from_bytes(width, height, picture.format(), pixels)
             .map_err(|error| error.to_string())?;
     }
-    let written = settings.export(&picture)?;
+    let written = settings.export(&picture, None)?;
     let (width, height) = settings.output_size(picture.width(), picture.height());
     if let Some(folder) = out.parent() {
         sue_platform::fs::create_dir_all(folder).map_err(|error| error.to_string())?;
@@ -1200,7 +1200,7 @@ mod tests {
         let mut jpeg = PictureSettings::default();
         assert!(jpeg.choose_format("jpg"));
         let tile = read_picture(Path::new("scan.png"), &png(6, 6)).unwrap();
-        let original = jpeg.export(&tile).unwrap();
+        let original = jpeg.export(&tile, None).unwrap();
         std::fs::write(dir.join("scan.jpg"), &original).unwrap();
         let mut list = JobList::default().with_pool(JobPool::inline());
         assert_eq!(list.add_path(&dir), 2);

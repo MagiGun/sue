@@ -355,6 +355,7 @@ fn records(arena: &Arena, id: EntityId, size: [u32; 2]) -> Result<Psd, FormatErr
         merged,
         deep,
         merged_fine,
+        inks: None,
     })
 }
 

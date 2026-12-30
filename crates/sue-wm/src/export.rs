@@ -25,7 +25,7 @@ use sue_core::{PCMFloat1D, RasterTile2D};
 use sue_io::picture_ops::{
     Filter, PictureOptions, Resize, flattens, resized, transform_picture, write_picture,
 };
-use sue_io::{PICTURE_SAVE_TYPES, PictureFormat, SampleDepth, SoundOptions};
+use sue_io::{ForPress, PICTURE_SAVE_TYPES, PictureFormat, SampleDepth, SoundOptions};
 use sue_rice::RiceSchema;
 
 use crate::Theme;
@@ -238,15 +238,22 @@ impl PictureSettings {
     }
 
     /// Changes `tile` as the settings say and writes it in the chosen
-    /// format.
+    /// format; a TIFF in CMYK `for_press` when given.
     ///
     /// # Errors
     /// What `sue_io` says: float pixels, or the encoder's message.
-    pub fn export(&self, tile: &RasterTile2D) -> Result<Vec<u8>, String> {
+    pub fn export(
+        &self,
+        tile: &RasterTile2D,
+        for_press: Option<&ForPress>,
+    ) -> Result<Vec<u8>, String> {
         let options = self.options();
         let extension = self.extension();
         let changed = transform_picture(tile, &options, extension)?;
-        write_picture(&changed, extension, &options)
+        match for_press {
+            Some(press) if extension == "tiff" => sue_io::encode_press_tiff(&changed, press),
+            _ => write_picture(&changed, extension, &options),
+        }
     }
 }
 
@@ -730,6 +737,8 @@ pub struct ExportDialog {
     /// Offers a file for each group of the mixer, and says this about
     /// them once they are chosen.
     pub stems: Option<String>,
+    /// What to say about a TIFF, when it is written in CMYK.
+    pub cmyk: Option<String>,
 }
 
 impl ExportDialog {
@@ -749,6 +758,7 @@ impl ExportDialog {
             world: false,
             title: title.into(),
             stems: None,
+            cmyk: None,
         }
     }
 
@@ -763,6 +773,7 @@ impl ExportDialog {
             world: false,
             title: title.into(),
             stems: None,
+            cmyk: None,
         }
     }
 
@@ -790,7 +801,14 @@ impl ExportDialog {
                 ExportPage::Picture if openexr => {
                     openexr_page(ui, theme, &mut self.picture, self.world);
                 }
-                ExportPage::Picture => picture_page(ui, theme, &mut self.picture, self.source),
+                ExportPage::Picture => {
+                    picture_page(ui, theme, &mut self.picture, self.source);
+                    if let Some(text) = &self.cmyk
+                        && self.picture.extension() == "tiff"
+                    {
+                        note(ui, theme, text);
+                    }
+                }
                 ExportPage::Sound => {
                     sound_page(ui, theme, &mut self.sound, self.stems.as_deref());
                 }
@@ -869,7 +887,7 @@ mod tests {
         }
         settings.options.background = [10, 20, 30];
         let clear = RasterTile2D::from_bytes(1, 1, PixelFormat::Rgba8, vec![0; 4]).unwrap();
-        let bytes = settings.export(&clear).unwrap();
+        let bytes = settings.export(&clear, None).unwrap();
         let back =
             sue_io::picture_ops::read_picture(std::path::Path::new("a.ppm"), &bytes).unwrap();
         assert_eq!(back.bytes().unwrap(), [10, 20, 30, 255]);
@@ -885,7 +903,7 @@ mod tests {
         settings.options.grayscale = true;
         for index in 0..PICTURE_SAVE_TYPES.len() {
             settings.format = index;
-            let bytes = settings.export(&card(24, 8)).unwrap();
+            let bytes = settings.export(&card(24, 8), None).unwrap();
             let path = std::path::Path::new("out").with_extension(settings.extension());
             let back = sue_io::picture_ops::read_picture(&path, &bytes).unwrap();
             assert_eq!((back.width(), back.height()), (12, 4), "{path:?}");

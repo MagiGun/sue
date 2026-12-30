@@ -50,6 +50,7 @@ mod paint_mixer;
 mod paint_modifiers;
 mod paint_palettes;
 mod paint_polish;
+mod paint_print;
 mod paint_redesign_b;
 mod paint_saving;
 mod paint_start;
@@ -157,6 +158,11 @@ pub(super) fn run(tour: &mut Tour<'_>) -> Result<(), String> {
                 sue_paint::sample_picture(cx, 1600, 1200)
             });
         return paint_cut::scenes(tour);
+    }
+    // `SUE_SNAPSHOT_ONLY=print` runs the scenes of the plates and CMYK
+    // files alone.
+    if std::env::var("SUE_SNAPSHOT_ONLY").as_deref() == Ok("print") {
+        return paint_print::scenes(tour);
     }
     // `SUE_SNAPSHOT_ONLY=gpu` compares the canvas composited on the
     // graphics card with the processor's, on the README's pictures.

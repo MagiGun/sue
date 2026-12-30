@@ -77,7 +77,7 @@ fn photoshop_refuses_a_hidden_world_inside_a_folder_in_both_sizes() {
             tr!("world-layered-export")
         );
         assert_eq!(
-            encode_at(&arena, picture, big, Some(1)).unwrap_err(),
+            encode_at(&arena, picture, big, Some(1), None).unwrap_err(),
             tr!("world-layered-export")
         );
     }
@@ -144,7 +144,7 @@ fn poster_frame_matches_the_reopened_layers_without_discarding_other_cels() {
             (Some(5), false, false),
             (Some(6), false, false),
         ] {
-            let (bytes, _) = encode_at(&arena, picture, big, playhead).unwrap();
+            let (bytes, _) = encode_at(&arena, picture, big, playhead, None).unwrap();
             let psd = sue_io::psd::decode_psd(&bytes).unwrap();
             let layer = |name: &str| psd.layers.iter().find(|l| l.name == name).unwrap();
             assert_eq!(layer("First").visible, red);
@@ -342,7 +342,7 @@ fn poster_frame_matches_animated_opacity_offsets_rotation_scale_and_mask() {
         let revision = arena.revision();
         for big in [false, true] {
             for i in 1..=3 {
-                let (bytes, _) = encode_at(&arena, picture, big, Some(i)).unwrap();
+                let (bytes, _) = encode_at(&arena, picture, big, Some(i), None).unwrap();
                 let psd = sue_io::psd::decode_psd(&bytes).unwrap();
                 let layer = psd.layers.iter().find(|l| l.name == "Ink").unwrap();
                 assert_eq!(layer.opacity, 128);

@@ -5,9 +5,19 @@
 use std::sync::Arc;
 
 use moxcms::{
-    ColorProfile, DataColorSpace, Layout, LutWarehouse, ParsingOptions, ProfileClass,
-    RenderingIntent, Transform8BitExecutor, TransformOptions,
+    BarycentricWeightScale, ColorProfile, DataColorSpace, Layout, LutWarehouse, ParsingOptions,
+    ProfileClass, RenderingIntent, Transform8BitExecutor, TransformExecutor, TransformF32Executor,
+    TransformOptions,
 };
+use sue_core::Depth;
+
+mod opening;
+mod separation;
+
+pub use opening::FileInks;
+pub(crate) use opening::Opening;
+pub(crate) use separation::on_white;
+pub use separation::{BLACK, ExactColor, Inks, Plate, Separation};
 
 /// Limit the file read at the picker as well as the ICC tables parsed.
 pub const MAX_PROFILE_BYTES: usize = 16 * 1024 * 1024;
@@ -27,14 +37,65 @@ pub enum PressError {
     Pixels,
 }
 
-/// One CMYK output profile and its two compiled transforms. Clones
-/// share the transforms and the original bytes to embed in a PDF.
+/// One CMYK output profile and its compiled transforms, for 8 and for 16
+/// bits. Clones share them and the original bytes to embed in a file.
 #[derive(Clone)]
 pub struct PressProfile {
     bytes: Arc<[u8]>,
     separate: Arc<Transform8BitExecutor>,
     preview: Arc<Transform8BitExecutor>,
+    separate_fine: Arc<TransformF32Executor>,
+    preview_fine: Arc<TransformF32Executor>,
+    /// Paper's share of a pure gray, black to white: the rest is black ink.
+    gray: Arc<Vec<f32>>,
     relative: bool,
+}
+
+/// A depth a press converts at.
+pub trait PressDepth: Depth {
+    /// Whole pixels, RGB `to_inks` or inks to RGB.
+    #[doc(hidden)]
+    fn convert(press: &PressProfile, to_inks: bool, from: &[Self], to: &mut [Self]) -> bool;
+}
+
+impl PressDepth for u8 {
+    fn convert(press: &PressProfile, to_inks: bool, from: &[Self], to: &mut [Self]) -> bool {
+        let transform = if to_inks {
+            &press.separate
+        } else {
+            &press.preview
+        };
+        transform.transform(from, to).is_ok()
+    }
+}
+
+impl PressDepth for u16 {
+    /// In floats: the 16-bit transforms of moxcms 0.8 keep 8 bits of a
+    /// sample with one set of weights and none with the other.
+    fn convert(press: &PressProfile, to_inks: bool, from: &[Self], to: &mut [Self]) -> bool {
+        const STRIP: usize = 1024;
+        let (transform, channels): (&dyn TransformExecutor<f32>, _) = if to_inks {
+            (&*press.separate_fine, [3, 4])
+        } else {
+            (&*press.preview_fine, [4, 3])
+        };
+        let mut source = [0.0_f32; STRIP * 4];
+        let mut made = [0.0_f32; STRIP * 4];
+        from.chunks(STRIP * channels[0])
+            .zip(to.chunks_mut(STRIP * channels[1]))
+            .all(|(from, to)| {
+                let source = &mut source[..from.len()];
+                let made = &mut made[..to.len()];
+                for (value, sample) in source.iter_mut().zip(from) {
+                    *value = sample.unit();
+                }
+                let done = transform.transform(source, made).is_ok();
+                for (sample, value) in to.iter_mut().zip(made) {
+                    *sample = Self::of_unit(*value);
+                }
+                done
+            })
+    }
 }
 
 impl std::fmt::Debug for PressProfile {
@@ -140,12 +201,32 @@ impl PressProfile {
             else {
                 continue;
             };
-            return Ok(Self {
+            // The usual weights know 256 places along a channel.
+            let fine = TransformOptions {
+                barycentric_weight_scale: BarycentricWeightScale::High,
+                ..options
+            };
+            let Ok(separate_fine) =
+                srgb.create_transform_f32(Layout::Rgb, &press, Layout::Rgba, fine)
+            else {
+                continue;
+            };
+            let Ok(preview_fine) =
+                press.create_transform_f32(Layout::Rgba, &srgb, Layout::Rgb, fine)
+            else {
+                continue;
+            };
+            let mut press = Self {
                 bytes: bytes.into(),
                 separate,
                 preview,
+                separate_fine,
+                preview_fine,
+                gray: Arc::default(),
                 relative: intent == RenderingIntent::RelativeColorimetric,
-            });
+            };
+            press.gray = Arc::new(separation::gray_tone(&press));
+            return Ok(press);
         }
         Err(PressError::Unsupported)
     }
@@ -163,63 +244,118 @@ impl PressProfile {
         self.relative
     }
 
-    /// Converts sRGB triplets to four straight ink amounts per pixel.
+    /// Converts sRGB triplets to four straight ink amounts per pixel, all
+    /// by the profile. [`Separation`] is what a picture prints with.
     ///
     /// # Errors
     /// [`PressError::Pixels`] if the slices do not describe the same
     /// number of pixels or the transform cannot run.
-    pub fn separate_into(&self, rgb: &[u8], cmyk: &mut [u8]) -> Result<(), PressError> {
-        if !rgb.len().is_multiple_of(3)
-            || !cmyk.len().is_multiple_of(4)
-            || rgb.len() / 3 != cmyk.len() / 4
-        {
-            return Err(PressError::Pixels);
-        }
-        self.separate
-            .transform(rgb, cmyk)
-            .map_err(|_| PressError::Pixels)
+    pub fn separate_into<S: PressDepth>(
+        &self,
+        rgb: &[S],
+        cmyk: &mut [S],
+    ) -> Result<(), PressError> {
+        same_pixels(rgb.len(), cmyk.len())?;
+        S::convert(self, true, rgb, cmyk)
+            .then_some(())
+            .ok_or(PressError::Pixels)
     }
 
-    /// Proofs straight sRGBA8 into a display buffer, preserving alpha.
-    /// Temporary storage stays fixed even for a poster-sized canvas.
+    /// Converts four ink amounts per pixel to the sRGB they print as.
     ///
     /// # Errors
-    /// [`PressError::Pixels`] for incomplete or unequal buffers, or
-    /// when a transform cannot run.
-    pub fn proof_into(&self, rgba: &[u8], display: &mut [u8]) -> Result<(), PressError> {
-        if rgba.len() != display.len() || !rgba.len().is_multiple_of(4) {
-            return Err(PressError::Pixels);
+    /// [`PressError::Pixels`] as for [`Self::separate_into`].
+    pub fn develop_into<S: PressDepth>(&self, cmyk: &[S], rgb: &mut [S]) -> Result<(), PressError> {
+        same_pixels(rgb.len(), cmyk.len())?;
+        S::convert(self, false, cmyk, rgb)
+            .then_some(())
+            .ok_or(PressError::Pixels)
+    }
+
+    /// The pure gray, 0 to 1, that prints with `black` ink, 0 to 1.
+    fn gray_of(&self, black: f32) -> f32 {
+        let paper = 1.0 - black;
+        let above = self.gray.partition_point(|&share| share < paper);
+        let (Some(low), Some(high)) = (self.gray.get(above.wrapping_sub(1)), self.gray.get(above))
+        else {
+            // Full ink, or none.
+            return if above == 0 { 0.0 } else { 1.0 };
+        };
+        (above as f32 - (high - paper) / (high - low)) / 255.0
+    }
+
+    /// The canvas color to paint `inks` with: how they print, and for
+    /// black ink alone the pure gray that prints with as much of it.
+    #[must_use]
+    pub fn color_of(&self, inks: Inks) -> [u8; 3] {
+        if inks[..3] == [0; 3] {
+            return [u8::of_unit(self.gray_of(inks[3].unit())); 3];
         }
-        const STRIP: usize = 1024;
-        let mut rgb = [0_u8; 3 * STRIP];
-        let mut inks = [0_u8; 4 * STRIP];
-        for (source, target) in rgba.chunks(STRIP * 4).zip(display.chunks_mut(STRIP * 4)) {
-            let rgb = &mut rgb[..source.len() / 4 * 3];
-            let inks = &mut inks[..source.len()];
-            for (p, c) in source
-                .as_chunks::<4>()
-                .0
-                .iter()
-                .zip(rgb.as_chunks_mut::<3>().0)
-            {
-                c.copy_from_slice(&p[..3]);
+        let mut rgb = [0_u16; 3];
+        // One whole pixel always has the right shape.
+        let _ = self.develop_into(&inks, &mut rgb);
+        rgb.map(Depth::byte)
+    }
+
+    /// The color to paint `inks` with in a picture whose exact colors are
+    /// `known`: the one it already has for them, or the way they print moved
+    /// to the nearest color without inks of its own. Black ink alone stays a
+    /// pure gray while grays print in black (`black_only`); anything else
+    /// keeps off the pure grays, whose inks are not its to change.
+    #[must_use]
+    pub fn color_for(&self, black_only: bool, known: &[ExactColor], inks: Inks) -> [u8; 3] {
+        if let Some(color) = known.iter().find(|color| color.inks == inks) {
+            return color.rgb;
+        }
+        let first = self.color_of(inks);
+        let gray = black_only && inks[..3] == [0; 3];
+        let free = |rgb: [u8; 3]| {
+            let is_gray = rgb[0] == rgb[1] && rgb[1] == rgb[2];
+            is_gray == gray && known.iter().all(|color| color.rgb != rgb)
+        };
+        if free(first) {
+            return first;
+        }
+        // A picture's few colors leave room close by.
+        for reach in 1..=16_i16 {
+            let mut best: Option<(i16, [u8; 3])> = None;
+            for r in -reach..=reach {
+                for g in -reach..=reach {
+                    for b in -reach..=reach {
+                        let off = [r, g, b];
+                        if off.iter().all(|step| step.abs() < reach) {
+                            continue;
+                        }
+                        let moved: [i16; 3] = std::array::from_fn(|c| i16::from(first[c]) + off[c]);
+                        let Ok(rgb) = <[u8; 3]>::try_from(
+                            moved
+                                .iter()
+                                .filter_map(|&v| u8::try_from(v).ok())
+                                .collect::<Vec<_>>(),
+                        ) else {
+                            continue;
+                        };
+                        let far = off.iter().map(|step| step * step).sum();
+                        if best.is_none_or(|(least, _)| far < least) && free(rgb) {
+                            best = Some((far, rgb));
+                        }
+                    }
+                }
             }
-            self.separate_into(rgb, inks)?;
-            self.preview
-                .transform(inks, rgb)
-                .map_err(|_| PressError::Pixels)?;
-            for ((p, d), c) in source
-                .as_chunks::<4>()
-                .0
-                .iter()
-                .zip(target.as_chunks_mut::<4>().0)
-                .zip(rgb.as_chunks::<3>().0)
-            {
-                d[..3].copy_from_slice(c);
-                d[3] = p[3];
+            if let Some((_, rgb)) = best {
+                return rgb;
             }
         }
+        first
+    }
+}
+
+/// Whether both buffers hold the same number of whole pixels.
+fn same_pixels(rgb: usize, cmyk: usize) -> Result<(), PressError> {
+    if rgb.is_multiple_of(3) && cmyk.is_multiple_of(4) && rgb / 3 == cmyk / 4 {
         Ok(())
+    } else {
+        Err(PressError::Pixels)
     }
 }
 

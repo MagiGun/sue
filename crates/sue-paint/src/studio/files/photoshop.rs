@@ -135,6 +135,9 @@ impl SuePaint {
             rounded,
         };
         self.open_layers(cx, name, file, source, as_layer)?;
+        if let Some(inks) = &psd.inks {
+            self.load_press_of(cx, file, inks);
+        }
         let mut notes = details(features);
         if rounded {
             notes.push(tr!("psd-depth"));
@@ -228,7 +231,9 @@ impl SuePaint {
             .doc()
             .filter(|doc| self.timeline_on && doc.picture == picture)
             .map(|doc| doc.frame);
-        let (bytes, features) = match crate::psd_io::encode_at(arena, picture, big, playhead) {
+        let press = self.proof_settings.output(arena, picture);
+        let encoded = crate::psd_io::encode_at(arena, picture, big, playhead, press.as_ref());
+        let (bytes, features) = match encoded {
             Ok(encoded) => encoded,
             Err(error) => {
                 fail_save(

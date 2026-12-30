@@ -1187,7 +1187,16 @@ pub fn menus() -> Vec<Menu> {
                 ),
                 sub(
                     &tr!("color-profile-2"),
-                    vec![item("view.profile_preview"), item("view.profile_settings")],
+                    vec![
+                        item("view.profile_preview"),
+                        item("view.profile_settings"),
+                        SEP,
+                        item("view.plate.cyan"),
+                        item("view.plate.magenta"),
+                        item("view.plate.yellow"),
+                        item("view.plate.black"),
+                        item("view.plate.over"),
+                    ],
                 ),
             ],
         ),

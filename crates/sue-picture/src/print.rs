@@ -3,7 +3,7 @@
 
 use sue_core::RasterTile2D;
 use sue_io::pdf::{PdfDocument, PdfItem, PdfPage, write_pdf_with_pages};
-use sue_io::press::PressProfile;
+use sue_io::press::Separation;
 
 /// Paper sizes: name, width and height in millimeters (portrait).
 pub const PAPERS: [(&str, f32, f32); 8] = [
@@ -147,7 +147,7 @@ pub fn pdf(
     dpi: f32,
     title: &str,
 ) -> Result<Vec<u8>, String> {
-    pdf_with_profile(settings, pages, dpi, title, None)
+    pdf_with_profile(settings, pages, dpi, title, &[])
 }
 
 /// Lays out print pages as [`pdf`] does, optionally sending their
@@ -160,7 +160,7 @@ pub fn pdf_with_profile(
     pages: &[RasterTile2D],
     dpi: f32,
     title: &str,
-    press: Option<&PressProfile>,
+    press: &[Separation],
 ) -> Result<Vec<u8>, String> {
     let mut doc = PdfDocument {
         title: title.to_owned(),

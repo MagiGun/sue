@@ -35,6 +35,7 @@ pub(crate) mod exports;
 mod files;
 mod frame;
 pub(crate) mod import_many;
+pub(crate) mod inks;
 mod layers;
 mod materials;
 mod media;
@@ -780,6 +781,8 @@ pub struct SuePaint {
     pub(crate) proof_settings: proof::ProofSettings,
     /// The most recent proof and the picture and version it was made for.
     pub(crate) proof_cache: proof::ProofCache,
+    /// The open picture's inks while a printer profile is loaded.
+    pub(crate) inks: inks::PictureInks,
     /// The tone area mask and the version it was made for.
     pub(crate) tone_cache: Option<(u64, [u32; 2], Vec<u8>)>,
     /// The sheet the phone layout shows, if any.
@@ -1248,6 +1251,7 @@ impl Default for SuePaint {
             proof_on: false,
             proof_settings: proof::ProofSettings::default(),
             proof_cache: proof::ProofCache::default(),
+            inks: inks::PictureInks::default(),
             tone_cache: None,
             sheet: None,
             laid_for: None,

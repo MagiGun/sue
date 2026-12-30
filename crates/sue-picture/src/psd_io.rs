@@ -9,6 +9,7 @@ use sue_core::txn::{Relate, SpawnEntity};
 use sue_core::{
     Arena, CHILD, Depth, Entity, EntityId, OrderKey, PixelFormat, RasterTile2D, Relation,
 };
+use sue_io::press::Separation;
 use sue_io::psd::{PixelBudget, Psd, PsdFeatures, PsdKind, PsdLayer, blend_key, blend_name};
 use sue_model::BlendMode;
 use sue_model::class;
@@ -36,11 +37,12 @@ pub fn encode(
     picture: EntityId,
     big: bool,
 ) -> Result<(Vec<u8>, PsdFeatures), String> {
-    encode_at(arena, picture, big, None)
+    encode_at(arena, picture, big, None, None)
 }
 
 /// Like [`encode`], with a zero-based playhead for the merged image and
-/// the layer visibility recorded in a still Photoshop document.
+/// the layer visibility recorded in a still Photoshop document, and in
+/// CMYK when a `press` is given.
 ///
 /// # Errors
 /// As for [`encode`].
@@ -49,6 +51,7 @@ pub fn encode_at(
     picture: EntityId,
     big: bool,
     playhead: Option<u32>,
+    press: Option<&Separation>,
 ) -> Result<(Vec<u8>, PsdFeatures), String> {
     let (document, features) = document(arena, picture, playhead)?;
     let dpi = arena
@@ -57,7 +60,8 @@ pub fn encode_at(
         .and_then(|entity| entity.property(picture::DPI))
         .and_then(sue_core::Value::as_f64)
         .filter(|value| value.is_finite() && *value > 0.0);
-    Ok((sue_io::psd::encode_psd_at(&document, big, dpi)?, features))
+    let bytes = sue_io::psd::encode_psd_for(&document, big, dpi, press)?;
+    Ok((bytes, features))
 }
 
 #[derive(Default)]
@@ -113,6 +117,7 @@ fn document(
             merged,
             deep: crate::depth::is_deep(arena, picture),
             merged_fine,
+            inks: None,
         },
         out.features,
     ))
@@ -417,7 +422,8 @@ fn trimmed(name: &str, raster: &RasterTile2D, [x, y]: [i64; 2]) -> Option<PsdLay
 
 /// The edit that adds the layers and folders of `psd` to `picture` right
 /// above `below` (or on top), each layer the picture's size with its
-/// pixels where the document put them.
+/// pixels where the document put them. The exact inks of a CMYK document
+/// come along.
 ///
 /// # Errors
 /// If the document has no layers or the picture has no size.
@@ -510,6 +516,11 @@ pub fn import(
         for remaining in open.concat() {
             edit = edit.then(Relate::new(Relation::new(outer, MEMBER, remaining)));
         }
+    }
+    if let Some(inks) = &psd.inks
+        && let Some(add) = crate::inks::add(arena, picture, &inks.exact)
+    {
+        edit = edit.then(add);
     }
     Ok(edit)
 }
