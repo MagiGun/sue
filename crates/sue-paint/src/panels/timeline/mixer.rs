@@ -4,7 +4,7 @@
 //! A fader and a dial are heard while they are held and kept as one undo
 //! step when they are let go. The strip picked last is the one the
 //! timeline's key commands and its graph editor work on, until a layer is
-//! picked.
+//! picked. A strip's effects are in a small popup of their own.
 
 use egui::{Align2, CornerRadius, Rect, Sense, Ui, pos2, vec2};
 use sue_core::{Arena, EntityId, Time};
@@ -15,10 +15,12 @@ use sue_wm::{AppletContext, Theme};
 use super::icon;
 use crate::anim;
 use crate::anim::audio::Mixer;
+use crate::anim::audio::effects::{self, Effects};
 use crate::anim::audio::mix::{self, Group, LEVEL, LOUDEST, PAN, SILENT, Strip};
 use crate::anim::motion;
 use crate::studio::SuePaint;
 
+mod popup;
 #[cfg(test)]
 mod tests;
 
@@ -55,12 +57,15 @@ pub(crate) struct MixerUi {
     read: Option<u64>,
     /// The control that is held.
     holds: Option<egui::Id>,
+    /// The strip whose effects are shown.
+    effects: Option<Strip>,
 }
 
 impl super::AnimUi {
     /// The Audio Mixer closes: nothing of it is held or picked any more.
     pub(crate) fn close_mixer(&mut self) {
         self.mixer.let_go();
+        self.mixer.effects = None;
         self.sound.held = None;
     }
 }
@@ -142,7 +147,7 @@ impl Layout {
 
     /// Everything but the fader.
     fn fixed(&self) -> f32 {
-        self.line * 2.0 + self.dial + self.control * 3.0 + self.gap * 8.0
+        self.line * 2.0 + self.dial + self.control * 4.0 + self.gap * 9.0
     }
 
     fn least(&self) -> f32 {
@@ -158,6 +163,8 @@ enum Ask {
     Set(Strip, &'static str, f64),
     Mute(Strip, bool),
     Solo(Strip, bool),
+    /// Show its effects, or put them away.
+    Effects(Strip, bool),
     Send(usize, Option<Group>),
     /// Key the strip at the frame shown, or take its key there away.
     Key(Strip, bool),
@@ -301,6 +308,7 @@ impl SuePaint {
                 held,
                 holds,
                 meter: mixer.meter(strip),
+                effects: mixer.effects == Some(strip),
             };
             shown.draw(ui, rect, &layout, &mut asks, theme);
         };
@@ -390,6 +398,19 @@ impl SuePaint {
                 self.anim_ui.mixer.holds = Some(id);
                 self.pick_strip(arena, strip);
                 return;
+            }
+            Ask::Effects(strip, open) => {
+                self.anim_ui.mixer.effects = open.then_some(strip);
+                if open {
+                    self.pick_strip(arena, strip);
+                }
+                return;
+            }
+            Ask::Set(strip, name, value) if effects::ALL.contains(&name) => {
+                self.anim_ui.sound.held = None;
+                self.pick_strip(arena, strip);
+                strip.set_effect(&mut after, name, value);
+                tr!("mixer-change-effect", name = popup::name(name))
             }
             Ask::Set(strip, channel, value) => {
                 self.anim_ui.sound.held = None;
@@ -518,6 +539,8 @@ struct Shown<'a> {
     /// The control that holds it.
     holds: Option<egui::Id>,
     meter: Meter,
+    /// Its effects are shown.
+    effects: bool,
 }
 
 impl Shown<'_> {
@@ -674,6 +697,9 @@ impl Shown<'_> {
                 asks.push(Ask::Solo(strip, !solo));
             }
         }
+
+        let row = take(&mut top, control);
+        self.effects_button(ui, row, &name, asks, theme);
 
         // The fader and its meter, on one scale.
         let foot = control * 2.0 + gap * 3.0;
