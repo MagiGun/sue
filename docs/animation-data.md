@@ -363,6 +363,24 @@ Everywhere else the samples are left as they are.
 Muted always wins. While anything is soloed, only what is soloed or goes
 to a soloed group is heard.
 
+The effects of a strip are plain numbers beside its mute: `mix.low_cut`
+(hertz, 40 to 200), `mix.eq.low`, `mix.eq.mid`, `mix.eq.high` (decibels,
+-12 to 12), `mix.compressor`, `mix.reverb` and `mix.reverb.size` (percent)
+on a track, and the same names after `mix.<group>.` or `mix.master.` in
+the sequence. A value at rest is not written (0, and 50 for the size), so
+a strip without effects has nothing and costs nothing. They have no keys.
+The sound goes through them in this order, then to the fader.
+
+Filters, the Compressor and the Reverb remember what they heard, yet every
+stretch of the mix is the same however it is asked for. The timeline is
+cut into parts of a fixed length, and the effects begin each part anew,
+long enough before it that what is missing is more than 80 dB down. So a
+start in the middle, an export of a few frames and the whole film have
+the very same samples. What the Compressor's look ahead delays is made
+good. The sound of a timeline ends when its last reverb has. In the file
+of one group Master's Compressor follows the full mix, so the files still
+add up to it.
+
 ### Movie sound
 
 In **File > Export Animation > Movie**, **With the timeline's sound**

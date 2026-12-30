@@ -10,11 +10,14 @@ use sue_model::Clip;
 use super::{MIX_RATE, VOLUME};
 
 pub mod clips;
+pub mod effects;
 mod limit;
 pub mod mix;
+mod rack;
 
 pub(super) use limit::limited;
 use mix::{At, Fader, Group, Strip};
+use rack::Rack;
 
 const FADES: [&str; 2] = ["audio.fade_in", "audio.fade_out"];
 // Where in the recording a fade in starts and a fade out ends, for a clip
@@ -135,7 +138,7 @@ pub struct Window<'a> {
     trim: Trim,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 struct Trim {
     first: usize,
     frames: usize,
@@ -359,13 +362,57 @@ impl Placed {
             trim: self.trim,
         }
     }
+
+    /// Both play the same samples. Recordings share their buffer until
+    /// one of them changes.
+    fn same(&self, other: &Self) -> bool {
+        let sound = |clip: &Self| {
+            let samples = clip.pcm.samples();
+            (samples.as_ptr(), samples.len(), clip.pcm.channels())
+        };
+        sound(self) == sound(other)
+            && self.trim == other.trim
+            && (self.start, self.end) == (other.start, other.end)
+            && (self.ratio, self.volume) == (other.ratio, other.volume)
+    }
+}
+
+/// What a strip does to its sound: its effects, then its fader.
+struct Bus {
+    rack: Option<Rack>,
+    fader: Fader,
+}
+
+impl Bus {
+    /// It changes nothing.
+    fn open(&self) -> bool {
+        self.rack.is_none() && self.fader.open()
+    }
+
+    fn same(&self, other: &Self) -> bool {
+        let effects = |bus: &Self| bus.rack.as_ref().map(Rack::effects);
+        effects(self) == effects(other) && self.fader == other.fader
+    }
+
+    /// How long after its input its sound is nothing at all.
+    fn over(&self) -> u64 {
+        self.rack.as_ref().map_or(0, Rack::over)
+    }
+
+    fn tail(&self) -> u64 {
+        self.rack.as_ref().map_or(0, Rack::tail)
+    }
+
+    fn reads(&self) -> u64 {
+        self.rack.as_ref().map_or(0, Rack::reads)
+    }
 }
 
 struct Lane {
     // Its place among the tracks of the timeline.
     track: usize,
     group: Option<Group>,
-    fader: Fader,
+    bus: Bus,
     clips: Vec<Placed>,
 }
 
@@ -381,7 +428,15 @@ impl Lane {
             .filter(move |clip| clip.volume > 0.0 && clip.end > from)
     }
 
-    /// Add what plays of the track, before its fader, to a stereo block.
+    /// Something of it is left in this range, `after` a clip ended.
+    fn sounds(&self, range: &Range<u64>, after: u64) -> bool {
+        self.active(range.start.saturating_sub(after)..range.end)
+            .next()
+            .is_some()
+    }
+
+    /// Add what plays of the track, before its effects and its fader, to
+    /// a stereo block.
     /// Evaluate a mapped sample at the original recording rate to avoid a
     /// second resampling pass or a temporary mix of the whole cut.
     fn add(&self, at: At<'_>, range: Range<u64>, out: &mut [f32]) {
@@ -455,18 +510,22 @@ fn louder(peak: &mut [f32; 2], block: &[f32]) {
     }
 }
 
-const BLOCK: usize = 512;
+const BLOCK: usize = effects::BLOCK;
 
 /// A snapshot of the sounds that are heard, sharing the recordings'
-/// sample buffers, with the mixer's faders. The one place where the sound
-/// of a timeline is mixed. A live transport can retain it across ticks
-/// without borrowing the arena or producing a complete timeline-sized
-/// recording.
+/// sample buffers, with the mixer's faders and effects. The one place
+/// where the sound of a timeline is mixed. A live transport can retain it
+/// across ticks without borrowing the arena or producing a complete
+/// timeline-sized recording.
 pub struct Mixer {
     tracks: Vec<Lane>,
-    groups: [Fader; 3],
-    master: Fader,
-    // No fader is moved: the clips are summed as they are.
+    groups: [Bus; 3],
+    master: Bus,
+    // Master's effects on the file of one group alone. Its Compressor
+    // follows the full mix there, so the files still add up to it.
+    stems: [Option<Rack>; 3],
+    // No fader is moved and no effect is on: the clips are summed as they
+    // are.
     open: bool,
 }
 
@@ -479,34 +538,43 @@ impl Mixer {
         Self::held(arena, sequence, None)
     }
 
-    /// As [`Self::new`], with one fader or dial held at a value that is
-    /// not kept yet.
+    /// As [`Self::new`], with one fader, dial or effect held at a value
+    /// that is not kept yet.
     #[must_use]
     pub fn held(
         arena: &sue_core::Arena,
         sequence: &sue_model::Sequence,
         held: Option<(Strip, &str, f64)>,
     ) -> Self {
-        let fader = |strip: Strip| {
+        // `after` is how far back the strips behind this one read.
+        let bus = |strip: Strip, after: u64| {
             let mut fader = Fader::new(arena, sequence, strip);
+            let mut effects = strip.effects(sequence);
             if let Some((held, channel, value)) = held
                 && held == strip
+                && !effects.set(channel, value)
             {
                 fader.hold(channel, value);
             }
-            fader
+            let rack = Rack::new(effects, after);
+            Bus { rack, fader }
         };
-        let groups = Group::ALL.map(|group| fader(Strip::Group(group)));
-        let master = fader(Strip::Master);
+        let master = bus(Strip::Master, 0);
+        let stems = [(); 3].map(|()| {
+            let rack = master.rack.as_ref()?;
+            Rack::new(rack.effects(), 0).map(Rack::listening)
+        });
+        let groups = Group::ALL.map(|group| bus(Strip::Group(group), master.reads()));
         let mut tracks = Vec::new();
         for index in super::audio_tracks(sequence) {
             let track = &sequence.tracks[index];
             let group = Group::of(sequence, index);
-            let fader = fader(Strip::Track(index));
+            let behind = group.map_or(0, |group| groups[group as usize].reads());
+            let bus = bus(Strip::Track(index), behind + master.reads());
             if !Strip::Track(index).heard(sequence)
-                || fader.shut()
-                || master.shut()
-                || group.is_some_and(|group| groups[group as usize].shut())
+                || bus.fader.shut()
+                || master.fader.shut()
+                || group.is_some_and(|group| groups[group as usize].fader.shut())
             {
                 continue;
             }
@@ -541,40 +609,102 @@ impl Mixer {
                 tracks.push(Lane {
                     track: index,
                     group,
-                    fader,
+                    bus,
                     clips,
                 });
             }
         }
         let open = master.open()
-            && groups.iter().all(Fader::open)
-            && tracks.iter().all(|lane| lane.fader.open());
+            && groups.iter().all(Bus::open)
+            && tracks.iter().all(|lane| lane.bus.open());
         Self {
             tracks,
             groups,
             master,
+            stems,
             open,
         }
     }
 
-    /// Exclusive output frame at the end of the last clip, or no sound.
+    /// Takes over what the effects of `old` worked out wherever a strip
+    /// still hears and does the same, so that a fader that moves while it
+    /// plays only costs the strips behind it.
+    pub fn keep(&mut self, old: &Self) {
+        fn share(new: &mut Bus, old: &Bus) {
+            if let (Some(new), Some(old)) = (&mut new.rack, &old.rack) {
+                new.share(old);
+            }
+        }
+        let mut all = true;
+        for group in [None].into_iter().chain(Group::ALL.map(Some)) {
+            let mut before = old.tracks.iter().filter(|lane| lane.group == group);
+            let mut same = true;
+            for lane in self.tracks.iter_mut().filter(|lane| lane.group == group) {
+                let heard = |was: &Lane| {
+                    was.clips.len() == lane.clips.len()
+                        && was.clips.iter().zip(&lane.clips).all(|(a, b)| a.same(b))
+                };
+                same &= before
+                    .next()
+                    .is_some_and(|was| heard(was) && was.bus.same(&lane.bus));
+                // The clips may be the same while the fader is not.
+                let was = old.tracks.iter().find(|was| was.track == lane.track);
+                if let Some(was) = was.filter(|was| lane.bus.rack.is_some() && heard(was)) {
+                    share(&mut lane.bus, &was.bus);
+                }
+            }
+            same &= before.next().is_none();
+            if let Some(group) = group {
+                let (new, was) = (
+                    &mut self.groups[group as usize],
+                    &old.groups[group as usize],
+                );
+                if same {
+                    share(new, was);
+                }
+                same &= new.same(was);
+            }
+            all &= same;
+        }
+        if all {
+            share(&mut self.master, &old.master);
+        }
+    }
+
+    fn bus(&self, group: Option<Group>) -> Option<&Bus> {
+        group.map(|group| &self.groups[group as usize])
+    }
+
+    /// Exclusive output frame at the end of the last sound, a reverb's
+    /// tail with it, or no sound.
     #[must_use]
     pub fn end(&self) -> Option<u64> {
         self.tracks
             .iter()
-            .filter_map(|lane| lane.clips.last().map(|clip| clip.through))
+            .filter_map(|lane| Some(lane.clips.last()?.through + self.tail(lane)))
             .max()
     }
 
-    /// True when a nonzero-gain clip overlaps this half-open interval
-    /// of stereo sample frames at [`MIX_RATE`].
+    /// How long after a clip nothing at all of it is left before Master.
+    fn over(&self, lane: &Lane) -> u64 {
+        lane.bus.over() + self.bus(lane.group).map_or(0, Bus::over)
+    }
+
+    /// How long the effects a track goes through sound on.
+    fn tail(&self, lane: &Lane) -> u64 {
+        lane.bus.tail() + self.bus(lane.group).map_or(0, Bus::tail) + self.master.tail()
+    }
+
+    /// True when a nonzero-gain clip, or what the effects make last of it,
+    /// overlaps this half-open interval of stereo sample frames at
+    /// [`MIX_RATE`].
     #[must_use]
     pub fn intersects(&self, range: Range<u64>) -> bool {
         !range.is_empty()
             && self
                 .tracks
                 .iter()
-                .any(|lane| lane.active(range.clone()).next().is_some())
+                .any(|lane| lane.sounds(&range, self.tail(lane)))
     }
 
     /// Fill an interleaved stereo block at [`MIX_RATE`]. Empty parts of
@@ -648,17 +778,18 @@ impl Mixer {
         only: Option<Group>,
         mut peaks: Option<&mut Peaks>,
     ) {
-        let lanes = || {
-            self.tracks
-                .iter()
-                .filter(|lane| only.is_none() || lane.group == only)
-        };
         if self.open && peaks.is_none() {
-            for lane in lanes() {
+            let lanes = self.tracks.iter();
+            for lane in lanes.filter(|lane| only.is_none() || lane.group == only) {
                 lane.add(at, range.clone(), out);
             }
             return;
         }
+        // The file of one group goes through a rack of its own.
+        let rack = match only {
+            Some(group) => &self.stems[group as usize],
+            None => &self.master.rack,
+        };
         for (index, out) in out.chunks_mut(BLOCK * 2).enumerate() {
             let skip = index * BLOCK;
             let frames = out.len() / 2;
@@ -670,53 +801,119 @@ impl Mixer {
                 }
                 At::Mapped(_) => (At::Mapped(&shifted), range.clone()),
             };
-            for group in [None]
-                .into_iter()
-                .chain(Group::ALL.map(Some))
-                .filter(|group| only.is_none() || *group == only)
-            {
-                let mut bus = [0.0; BLOCK * 2];
-                let bus = &mut bus[..out.len()];
-                let mut any = false;
-                for lane in lanes().filter(|lane| lane.group == group) {
-                    if lane.active(range.clone()).next().is_none() {
-                        continue;
+            match rack {
+                Some(rack) => {
+                    if peaks.is_some() {
+                        // The strips before the effects, for their meters.
+                        let mut before = [0.0; BLOCK * 2];
+                        let before = &mut before[..out.len()];
+                        self.groups(at, &range, before, only, peaks.as_deref_mut());
                     }
-                    any = true;
-                    let mut own = [0.0; BLOCK * 2];
-                    let own = &mut own[..out.len()];
-                    lane.add(at, range.clone(), own);
-                    lane.fader.apply(at, own);
-                    if let Some(peaks) = peaks.as_deref_mut() {
-                        match peaks.tracks.iter_mut().find(|(i, _)| *i == lane.track) {
-                            Some((_, peak)) => louder(peak, own),
-                            None => {
-                                let mut peak = [0.0; 2];
-                                louder(&mut peak, own);
-                                peaks.tracks.push((lane.track, peak));
+                    let left = self.tracks.iter().any(|lane| {
+                        (only.is_none() || lane.group == only)
+                            && lane.sounds(&range, self.over(lane) + rack.over())
+                    });
+                    if left {
+                        rack.read(at, out, &mut |first, sound, full| {
+                            let range = first..first.saturating_add(BLOCK as u64);
+                            self.groups(At::From(first), &range, sound, only, None);
+                            if let Some(full) = full {
+                                self.groups(At::From(first), &range, full, None, None);
                             }
-                        }
-                    }
-                    for (sum, value) in bus.iter_mut().zip(own) {
-                        *sum += *value;
+                        });
                     }
                 }
-                if !any {
-                    continue;
-                }
-                if let Some(group) = group {
-                    self.groups[group as usize].apply(at, bus);
-                    if let Some(peaks) = peaks.as_deref_mut() {
-                        louder(&mut peaks.groups[group as usize], bus);
-                    }
-                }
-                for (sum, value) in out.iter_mut().zip(bus) {
-                    *sum += *value;
-                }
+                None => self.groups(at, &range, out, only, peaks.as_deref_mut()),
             }
-            self.master.apply(at, out);
+            self.master.fader.apply(at, out);
             if let Some(peaks) = peaks.as_deref_mut() {
                 louder(&mut peaks.master, out);
+            }
+        }
+    }
+
+    /// The input of Master, added to `out`: a block at most.
+    fn groups(
+        &self,
+        at: At<'_>,
+        range: &Range<u64>,
+        out: &mut [f32],
+        only: Option<Group>,
+        mut peaks: Option<&mut Peaks>,
+    ) {
+        for group in [None]
+            .into_iter()
+            .chain(Group::ALL.map(Some))
+            .filter(|group| only.is_none() || *group == only)
+        {
+            let mut lanes = self.tracks.iter().filter(|lane| lane.group == group);
+            if !lanes.any(|lane| lane.sounds(range, self.over(lane))) {
+                continue;
+            }
+            let bus = self.bus(group);
+            let mut sum = [0.0; BLOCK * 2];
+            let sum = &mut sum[..out.len()];
+            match bus.and_then(|bus| bus.rack.as_ref()) {
+                Some(rack) => {
+                    if peaks.is_some() {
+                        let mut before = [0.0; BLOCK * 2];
+                        let before = &mut before[..out.len()];
+                        self.lanes(group, at, range, before, peaks.as_deref_mut());
+                    }
+                    rack.read(at, sum, &mut |first, sound, _| {
+                        let range = first..first.saturating_add(BLOCK as u64);
+                        self.lanes(group, At::From(first), &range, sound, None);
+                    });
+                }
+                None => self.lanes(group, at, range, sum, peaks.as_deref_mut()),
+            }
+            if let (Some(bus), Some(group)) = (bus, group) {
+                bus.fader.apply(at, sum);
+                if let Some(peaks) = peaks.as_deref_mut() {
+                    louder(&mut peaks.groups[group as usize], sum);
+                }
+            }
+            for (sum, value) in out.iter_mut().zip(sum) {
+                *sum += *value;
+            }
+        }
+    }
+
+    /// The input of a group, added to `out`: a block at most.
+    fn lanes(
+        &self,
+        group: Option<Group>,
+        at: At<'_>,
+        range: &Range<u64>,
+        out: &mut [f32],
+        mut peaks: Option<&mut Peaks>,
+    ) {
+        for lane in self.tracks.iter().filter(|lane| lane.group == group) {
+            if !lane.sounds(range, lane.bus.over()) {
+                continue;
+            }
+            let mut own = [0.0; BLOCK * 2];
+            let own = &mut own[..out.len()];
+            match &lane.bus.rack {
+                Some(rack) => rack.read(at, own, &mut |first, sound, _| {
+                    let range = first..first.saturating_add(BLOCK as u64);
+                    lane.add(At::From(first), range, sound);
+                }),
+                None => lane.add(at, range.clone(), own),
+            }
+            lane.bus.fader.apply(at, own);
+            if let Some(peaks) = peaks.as_deref_mut() {
+                match peaks.tracks.iter_mut().find(|(i, _)| *i == lane.track) {
+                    Some((_, peak)) => louder(peak, own),
+                    None => {
+                        let mut peak = [0.0; 2];
+                        louder(&mut peak, own);
+                        peaks.tracks.push((lane.track, peak));
+                    }
+                }
+            }
+            for (sum, value) in out.iter_mut().zip(own) {
+                *sum += *value;
             }
         }
     }

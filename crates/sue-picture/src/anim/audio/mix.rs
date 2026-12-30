@@ -3,7 +3,7 @@
 //!
 //! What a strip does is kept beside its track: solo and the group it goes
 //! to are properties of the track, a group's own switches are properties
-//! of the timeline. Level and pan sit on an entity of their own, made the
+//! of the timeline, and so are the effects of each. Level and pan sit on an entity of their own, made the
 //! first time one of them moves, so they are keyed, eased, dragged and
 //! undone by the same keys as a layer's.
 //!
@@ -100,7 +100,7 @@ impl Strip {
             .collect()
     }
 
-    fn key(self, name: &str) -> String {
+    pub(super) fn key(self, name: &str) -> String {
         match self {
             Self::Track(_) => format!("mix.{name}"),
             Self::Group(group) => format!("mix.{}.{name}", group.word()),
@@ -108,14 +108,14 @@ impl Strip {
         }
     }
 
-    fn properties(self, sequence: &Sequence) -> Option<&Properties> {
+    pub(super) fn properties(self, sequence: &Sequence) -> Option<&Properties> {
         match self {
             Self::Track(track) => sequence.tracks.get(track).map(|track| &track.properties),
             _ => Some(&sequence.properties),
         }
     }
 
-    fn properties_mut(self, sequence: &mut Sequence) -> Option<&mut Properties> {
+    pub(super) fn properties_mut(self, sequence: &mut Sequence) -> Option<&mut Properties> {
         match self {
             Self::Track(track) => sequence
                 .tracks
@@ -400,6 +400,7 @@ pub fn revision(arena: &Arena, sequence: &Sequence) -> Vec<u64> {
                     | u64::from(strip.solo(sequence)) << 1
                     | group << 2,
                 entity.map_or(0, |entity| entity.revision().wrapping_add(1)),
+                strip.effects(sequence).revision(),
             ]
         })
         .collect()
@@ -469,6 +470,7 @@ impl At<'_> {
     }
 }
 
+#[derive(PartialEq)]
 enum Lane {
     Still(f64),
     Moving(Curve),
@@ -484,6 +486,7 @@ impl Lane {
 }
 
 /// Level and pan of one strip, ready to be heard.
+#[derive(PartialEq)]
 pub(super) struct Fader {
     level: Lane,
     pan: Lane,
