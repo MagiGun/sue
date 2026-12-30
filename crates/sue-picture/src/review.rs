@@ -559,11 +559,11 @@ fn ink(raster: &RasterTile2D) -> Option<[u32; 4]> {
     let stride = (raster.width() as usize * 4).max(1);
     let mut found: Option<[u32; 4]> = None;
     for (y, row) in bytes.chunks_exact(stride).enumerate() {
-        let drawn = |pixel: &[u8]| pixel[3] > 0;
-        let Some(left) = row.chunks_exact(4).position(drawn) else {
+        let row = row.as_chunks::<4>().0;
+        let Some(left) = row.iter().position(|pixel| pixel[3] > 0) else {
             continue;
         };
-        let right = row.chunks_exact(4).rposition(drawn).unwrap_or(left);
+        let right = row.iter().rposition(|pixel| pixel[3] > 0).unwrap_or(left);
         let (left, right, y) = (left as u32, right as u32 + 1, y as u32);
         found = Some(found.map_or([left, y, right, y + 1], |[a, b, c, _]| {
             [a.min(left), b, c.max(right), y + 1]

@@ -294,10 +294,8 @@ fn laid_over(
     let mut below = spread(arena, ours, size)?;
     let above = spread(from, theirs, size)?;
     let under = below.bytes_mut()?;
-    for (under, over) in under
-        .chunks_exact_mut(4)
-        .zip(above.bytes()?.chunks_exact(4))
-    {
+    let over = above.bytes()?.as_chunks::<4>().0;
+    for (under, over) in under.as_chunks_mut::<4>().0.iter_mut().zip(over) {
         let alpha = f32::from(over[3]) / 255.0;
         if alpha <= 0.0 {
             continue;

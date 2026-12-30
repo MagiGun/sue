@@ -29,7 +29,12 @@ fn ink(driver: &PaintDriver, id: EntityId) -> u64 {
     doc::raster(arena(driver), id)
         .and_then(|raster| raster.bytes())
         .map_or(0, |bytes| {
-            bytes.chunks_exact(4).map(|pixel| u64::from(pixel[3])).sum()
+            bytes
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|pixel| u64::from(pixel[3]))
+                .sum()
         })
 }
 
@@ -176,7 +181,9 @@ fn a_note_is_drawn_on_with_the_pen_and_never_into_the_picture() {
         let offset = sue_model::picture::LayerStyle::of(entity).offset;
         let bytes = cut.bytes().unwrap();
         let at = bytes
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .position(|pixel| pixel[3] == 255)
             .unwrap() as u32;
         [
@@ -203,7 +210,7 @@ fn a_note_is_drawn_on_with_the_pen_and_never_into_the_picture() {
     let two = sheet_ink(&driver, &note);
     undo(&mut driver);
     assert_eq!(sheet_ink(&driver, &note), one);
-    assert!(one < two || one == two);
+    assert!(one <= two);
     undo(&mut driver);
     assert_eq!(sheet_ink(&driver, &note), 0);
     undo(&mut driver);
