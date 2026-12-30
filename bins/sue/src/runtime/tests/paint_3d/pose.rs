@@ -330,3 +330,52 @@ fn locked_figure_rejects_joints_and_camera_changes_in_properties() {
     assert!(arena_bytes(&paint) == before);
     assert_eq!(paint.runtime.engine.history.depth(), depth);
 }
+
+/// What Clip Studio keeps under a model: mirror the pose, let it go and
+/// put the figure on the ground, each one step of Undo.
+#[test]
+fn the_strip_mirrors_a_pose_grounds_the_figure_and_lets_the_pose_go() {
+    let mut paint = PaintDriver::new("pose-strip-launcher");
+    let layer = new_3d(&mut paint, "layer.new.figure");
+    let hand = wrist(&paint, layer);
+    paint.drag(
+        hand,
+        hand + vec2(-36.0, -70.0),
+        egui::PointerButton::Primary,
+    );
+    paint.settle(4);
+    let posed = sight(&paint, layer).0;
+    undo_pair(
+        &mut paint,
+        "mirrored",
+        |paint| tap(paint, "flip-pose"),
+        |paint| sight(paint, layer).0 != posed,
+    );
+    tap(&mut paint, "flip-pose");
+    assert_eq!(sight(&paint, layer).0, posed, "mirrored twice");
+    let depth = paint.runtime.engine.history.depth();
+    tap(&mut paint, "put-on-ground");
+    assert!(paint.runtime.engine.history.depth() <= depth + 1);
+    undo_pair(
+        &mut paint,
+        "let go",
+        |paint| tap(paint, "reset-pose"),
+        |paint| {
+            let (pose, body, _) = sight(paint, layer);
+            pose == body.standing()
+        },
+    );
+    // Turning the camera, only the camera's buttons show.
+    tap(&mut paint, "camera-view");
+    let viewport = paint
+        .ctx
+        .read_response(egui::Id::unique("sue-paint-canvas"))
+        .unwrap()
+        .rect;
+    let flip = sue_lang::text("paint", "flip-pose");
+    assert!(
+        !step_named(&mut paint, Vec::new())
+            .iter()
+            .any(|(name, rect)| *name == flip && viewport.contains(rect.center()))
+    );
+}

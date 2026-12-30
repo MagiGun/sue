@@ -5200,6 +5200,7 @@ pose-touch-turn = Turn
 pose-touch-next = Next
 pose-touch-pin = Pin
 pose-touch-unpin = Unpin
+pose-touch-ground = Ground
 pose-touch-less = -5°
 pose-touch-more = +5°
 model-textures-zip = 3D texture archive (ZIP)

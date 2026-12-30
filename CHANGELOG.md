@@ -713,6 +713,8 @@ Writer and Sue VE are gone. Sue is now free software under the AGPL.
 
 ### Changed
 
+- The buttons above a 3D figure also open the pose library, mirror the
+  pose, reset it and put the figure on the ground.
 - Batch Convert Pictures plays any Auto Action that changes a picture on
   every file, also one that turns the canvas, fills, selects or makes and
   merges layers. Before, only actions made of filters were offered.

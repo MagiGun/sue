@@ -2106,6 +2106,8 @@ drag. A hand pose can go directly onto a body, or onto one of its hands.
 
 Select a handle to see its angles. Hold Shift as you start a ring drag
 for ten times finer movement. Reset joint leaves other joints alone.
+The buttons above the figure open the pose library, mirror the pose,
+reset it and put the figure on the ground.
 Drag Orbit, Pan or Zoom directly, or focus a camera handle and use the
 arrow keys. Home resets the view. Reset camera leaves the pose and
 lighting intact. To hide the handles, clear Show camera toolbar on

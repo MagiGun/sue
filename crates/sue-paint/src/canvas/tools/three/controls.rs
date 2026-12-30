@@ -150,6 +150,11 @@ enum Action {
     Pin,
     Left,
     Right,
+    /// What Clip Studio's object launcher has: the pose mirrored, the
+    /// pose let go, the figure put on the ground.
+    Flip,
+    Straight,
+    Ground,
 }
 
 enum Control {
@@ -198,6 +203,9 @@ impl Action {
             Self::Pin => "figure.pin",
             Self::Left => "figure.left",
             Self::Right => "figure.right",
+            Self::Flip => "figure.flip",
+            Self::Straight => "figure.reset",
+            Self::Ground => "figure.object.ground",
         }
     }
 
@@ -228,6 +236,9 @@ impl Action {
             ),
             Self::Left => (Icon::RotateLeft, tr!("pose-swivel-minus"), false),
             Self::Right => (Icon::RotateRight, tr!("pose-swivel-plus"), false),
+            Self::Flip => (Icon::FlipHorizontal, tr!("flip-pose"), false),
+            Self::Straight => (Icon::Reset, tr!("reset-pose"), false),
+            Self::Ground => (Icon::ArrowDown, tr!("put-on-ground"), false),
         }
     }
 }
@@ -564,15 +575,21 @@ impl SuePaint {
             if limb.is_some() {
                 commands.extend([Action::Pin, Action::Left, Action::Right]);
             }
+            if touch || show {
+                commands.push(Action::Library);
+            }
+        }
+        if touch {
+            commands.push(Action::Views);
+        }
+        // Last, so a phone keeps them under More.
+        if camera.is_none() && (touch || show) {
+            commands.extend([Action::Flip, Action::Ground, Action::Straight]);
         }
         let selected = if touch {
             if !self.touch.actions.is_some_and(|b| b.is(Kind::Figure)) {
                 return true;
             }
-            if camera.is_none() {
-                commands.push(Action::Library);
-            }
-            commands.push(Action::Views);
             self.touch_3d_bar(ui, theme, cx, &commands, camera, pinned)
         } else {
             toolbar(
@@ -621,6 +638,7 @@ impl SuePaint {
                 }
             }
             Action::Pin => self.toggle_pin(cx),
+            Action::Flip | Action::Straight | Action::Ground => self.run(action.id(), cx),
             Action::Left | Action::Right => {
                 if let Some(limb) = limb {
                     self.step_swivel(
