@@ -7,6 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use sue_core::txn::SetProperty;
 use sue_core::{Arena, EntityId, Rate, Value};
 
+pub mod exchange;
 mod render;
 mod score;
 pub use score::Score;
