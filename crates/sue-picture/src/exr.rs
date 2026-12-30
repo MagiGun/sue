@@ -8,7 +8,7 @@
 
 use std::collections::HashSet;
 
-use sue_core::{Arena, EntityId};
+use sue_core::{Arena, EntityId, Rate};
 use sue_io::openexr::{self, Channel, File, Part, REC709, Samples, Window};
 use sue_model::picture::{self, LayerKind};
 
@@ -27,6 +27,8 @@ pub struct Export {
     /// The frame of the timeline, counted from 0. Without one the picture
     /// is a still.
     pub frame: Option<u32>,
+    /// The frame rate the file names, when it is not the timeline's.
+    pub rate: Option<Rate>,
     /// Seen through its 2D cameras.
     pub cameras: bool,
     /// With the Paper layer.
@@ -46,6 +48,7 @@ impl Default for Export {
     fn default() -> Self {
         Self {
             frame: None,
+            rate: None,
             cameras: false,
             paper: true,
             area: None,
@@ -119,7 +122,8 @@ pub fn encode(arena: &Arena, picture: EntityId, export: &Export) -> Result<Vec<u
     };
     let mut next = None;
     if let (Some(frame), Some(timeline)) = (export.frame, anim::timeline(arena, picture)) {
-        file.rate = Some([timeline.rate.numerator(), timeline.rate.denominator()]);
+        let rate = export.rate.unwrap_or(timeline.rate);
+        file.rate = Some([rate.numerator(), rate.denominator()]);
         // As the timeline counts them.
         file.frame = i32::try_from(frame + 1).ok();
         next = (frame + 1 < anim::length(arena, picture))

@@ -88,7 +88,7 @@ fn depth_and_ids_follow_what_shows() {
     scene.place(front, at([1., 0., 1.]));
     // A hole all the way through on the left edge.
     let raster = doc::raster_mut(&mut scene.arena, back).unwrap();
-    for row in raster.bytes_mut().unwrap().chunks_exact_mut(64 * 4) {
+    for row in raster.bytes_mut().unwrap().as_chunks_mut::<{ 64 * 4 }>().0 {
         row[..4 * 4].fill(0);
     }
     let still = FrameView::default();

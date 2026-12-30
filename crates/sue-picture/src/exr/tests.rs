@@ -332,6 +332,12 @@ fn frames_have_the_same_channels_and_their_own_motion() {
             ..Export::default()
         })
     });
+    let retimed = scene.file(Export {
+        frame: Some(0),
+        rate: Some(sue_core::Rate::FPS_29_97),
+        ..Export::default()
+    });
+    assert_eq!(retimed.rate, Some([30_000, 1001]));
     let index = 5 * 64 + 40;
     for (number, file) in files.iter().enumerate() {
         assert_eq!(names(file), names(&files[0]));
