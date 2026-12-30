@@ -146,3 +146,18 @@ project-open-preview = Finish or cancel the current preview before opening a pro
 project-open-unsaved = Sue could not keep a recovery copy. Save the current work before opening a project.
 
 project-save-conflict = The project changed, moved, or is in use. Choose Save As to keep your edits in a separate file.
+
+shared-page = Page
+shared-pick = Choose the Shared Folder
+shared-putting-in = Pages for the shared folder
+shared-busy = Wait until the current save is done, then try again.
+shared-gone = The shared folder is gone.
+shared-cannot-begin = Could not share this folder. { $error }
+shared-cannot-go-back = Could not open that version. { $error }
+shared-cannot-put-in = Not every page was put into the folder. { $error }
+shared-also-open = { $name } on { $computer } has { $page } open too.
+shared-newer = { $name } saved a newer { $page }.
+shared-open-newer = Open the New One
+shared-saved-beside = { $name } saved { $page } while you had it open. Yours is now { $copy }, and both are kept.
+shared-open-theirs = Open the Other One
+shared-two-saves = Two people saved one page at the same time. What { $name } drew is now { $file }.

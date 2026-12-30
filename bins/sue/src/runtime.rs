@@ -40,6 +40,7 @@ use save::{Running, SaveInput};
 
 mod recovery;
 mod save;
+mod shared;
 use crate::util::{file_name, human_bytes};
 
 /// How often the audio queue is topped up while something plays.
@@ -187,6 +188,8 @@ pub struct Runtime {
     keeping: Option<(Running<KeptWork>, Autosave)>,
     /// Named recovery points have no part in saved_at or the journal.
     recovery_job: Option<Running<Result<recovery::Finished, String>>>,
+    /// Working in a folder with others.
+    together: shared::Together,
     /// The person's things being written to a folder of theirs.
     keep_job: Option<Running<Result<sue_wm::keepsakes::Saved, String>>>,
     /// Holds a project save's job until it is let go (tests).
@@ -212,7 +215,7 @@ const REPLACED: &str = "; the unsaved work before it is on the Hub, under Unsave
 
 /// What a project save's job hands back: the project's file, for the
 /// next save, and how the write went.
-type SavedFile = (SueFile, Result<Option<Stamp>, String>);
+type SavedFile = (SueFile, Result<sue_wm::shared::Written, String>);
 
 struct PendingSave {
     path: PathBuf,
@@ -282,6 +285,7 @@ impl Runtime {
             destination_checks: None,
             keeping: None,
             recovery_job: None,
+            together: shared::Together::new(),
             keep_job: None,
             #[cfg(test)]
             save_gate: None,
@@ -667,6 +671,7 @@ impl Runtime {
             self.next_autosave,
             self.next_transfer_poll,
             self.next_update_poll,
+            self.together.wake(self.project.as_deref(), now),
         ]
         .into_iter()
         .flatten()
@@ -746,6 +751,7 @@ impl Runtime {
             self.next_update_poll = None;
             redraw = true;
         }
+        redraw |= self.shared_timer(now);
         self.schedule_autosave(now);
         redraw
     }
@@ -797,6 +803,7 @@ impl Runtime {
         self.wait_jobs();
         self.autosave();
         self.wait_jobs();
+        self.end_shared();
         sue_paint::movie::close();
     }
 
@@ -956,16 +963,21 @@ impl Runtime {
             } else if running.lost(&self.transfers) {
                 // The job crashed with the file. The project's file on
                 // disk was not replaced, so it is read again for the
-                // chunks this build does not know (Rule 3).
+                // chunks this build does not know (Rule 3). What it says
+                // about its save holds only while it is the one opened.
                 let path = path.clone();
                 self.saving = None;
-                self.project_file = Arc::new(
-                    self.project
-                        .as_deref()
-                        .and_then(|project| sue_platform::fs::read(project).ok())
-                        .and_then(|bytes| SueFile::from_bytes(&bytes).ok())
-                        .unwrap_or_default(),
-                );
+                let stamp = self.project_stamp;
+                let read = |project: &Path| {
+                    let bytes = sue_platform::fs::read(project).ok()?;
+                    let mut file = SueFile::from_bytes(&bytes).ok()?;
+                    if stamp != Some(Stamp::of_bytes(&bytes)) {
+                        sue_wm::shared::Saved::take_out(&mut file);
+                    }
+                    Some(file)
+                };
+                self.project_file =
+                    Arc::new(self.project.as_deref().and_then(read).unwrap_or_default());
                 self.save_failed(&path, &tr!("the-save-stopped"));
                 done = true;
             }
@@ -1178,6 +1190,7 @@ impl Runtime {
             applet.project_replaced(&self.engine.world.arena, None);
         }
         self.project_file = Arc::new(file);
+        self.together.reopened();
         // This run keeps it from now on, until it is saved; its next keep
         // writes it whole.
         self.work.adopt(&kept.id);
@@ -1285,6 +1298,7 @@ impl Runtime {
                         }
                     }
                     Some(ShellRequest::Recover(id)) => self.recover(&id, textures, now),
+                    Some(ShellRequest::Shared(ask)) => self.shared_ask(ask, textures, now),
                     Some(ShellRequest::CreateRecoveryPoint(name)) => self.create_point(&name),
                     Some(ShellRequest::CopyRecoveryPoint(id)) => self.pick_point_copy(id),
                     Some(ShellRequest::Discard(id)) => self.discard(&id),
@@ -1435,6 +1449,7 @@ impl Runtime {
             "open" => self.open_path(path, textures, now),
             "save-project" => self.save_to(path, pick.project_document, true),
             keep::PICK => self.updater.keep_picked(path.to_path_buf()),
+            shared::PICK => self.show_shared_window(Some(path.to_path_buf()), now),
             value if value.starts_with(recovery::PICK) => {
                 self.copy_point(&value[recovery::PICK.len()..], path);
             }
@@ -1572,6 +1587,9 @@ impl Runtime {
     /// Saves the project to its file, asking where first if it has none
     /// (or when `choose` is set).
     pub fn save_project(&mut self, choose: bool) {
+        if !choose && self.nothing_to_share() {
+            return;
+        }
         let path = match (&self.project, choose) {
             // Old recovery notes have no baseline. Save As obtains a new
             // approval without guessing from the time of an autosave.
@@ -1732,6 +1750,7 @@ impl Runtime {
     fn save_input(&mut self, next: &mut PendingSave) -> SaveInput {
         use sue_core::file::{ARENA, PIXELS, THUMBNAIL};
 
+        let version = self.next_version();
         let path = next.path.as_path();
         let document = next.document;
 
@@ -1775,6 +1794,7 @@ impl Runtime {
             },
             arena: self.engine.world.arena.clone(),
             path: path.to_path_buf(),
+            version,
             #[cfg(test)]
             fail_after: self.fail_save_after,
             #[cfg(not(test))]
@@ -1840,14 +1860,22 @@ impl Runtime {
     }
 
     /// A save of the arena at `revision` to `path` ended with `result`.
-    fn saved(&mut self, path: &Path, revision: u64, result: Result<Option<Stamp>, String>) {
-        self.project_stamp = match result {
-            Ok(stamp) => stamp,
+    fn saved(
+        &mut self,
+        asked: &Path,
+        revision: u64,
+        result: Result<sue_wm::shared::Written, String>,
+    ) {
+        let written = match result {
+            Ok(written) => written,
             Err(error) => {
-                self.save_failed(path, &error);
+                self.save_failed(asked, &error);
                 return;
             }
         };
+        // In a shared folder it may have gone beside the page.
+        let path = written.path.as_path();
+        self.project_stamp = written.stamp;
         self.project = Some(path.to_path_buf());
         self.saved_at = Some(revision);
         self.project_save_event(save::Event::Finished(Some(path)));
@@ -1860,7 +1888,10 @@ impl Runtime {
         }
         let page = self.shell.page().cloned();
         self.remember(path, true, page);
-        self.shell.notify_saved(path, "project");
+        match &written.beside {
+            Some(theirs) => self.tell_beside(asked, path, theirs),
+            None => self.shell.notify_saved(path, "project"),
+        }
     }
 
     /// Replaces the open document with the project in `bytes`.
@@ -1879,7 +1910,26 @@ impl Runtime {
         {
             return Err(tr!("project-open-unsaved"));
         }
-        let file = SueFile::from_bytes(bytes).map_err(|error| error.to_string())?;
+        let mut file = SueFile::from_bytes(bytes).map_err(|error| error.to_string())?;
+        if sue_wm::shared::SharedFolder::of(path).is_some() {
+            // What this one is made from, also for a file put there by hand.
+            sue_wm::shared::Saved::of_opened(&file, bytes).put(&mut file);
+        } else {
+            // A copy taken out of a shared folder is a file like any other.
+            sue_wm::shared::Saved::take_out(&mut file);
+        }
+        self.load_project(path, file, Stamp::opened(path, bytes), true)
+    }
+
+    /// Replaces the open document with `file`, whose place is `path`; what
+    /// is there now is `stamp`, which `file` equals when it is `saved`.
+    fn load_project(
+        &mut self,
+        path: &Path,
+        file: SueFile,
+        stamp: Option<Stamp>,
+        saved: bool,
+    ) -> Result<(), String> {
         // A drop can arrive during an edit, even on top of a preview.
         if self.applets.holds_preview() {
             return Err(tr!("project-open-preview"));
@@ -1910,12 +1960,14 @@ impl Runtime {
         self.engine.forget_histories();
         self.typing = Typing::default();
         self.project = Some(path.to_path_buf());
-        self.project_stamp = Stamp::opened(path, bytes);
+        self.project_stamp = stamp;
         for (_, applet) in self.applets.iter_mut() {
-            applet.project_replaced(&self.engine.world.arena, Some(path));
+            applet.project_replaced(&self.engine.world.arena, saved.then_some(path));
         }
         self.project_file = Arc::new(file);
-        self.saved_at = Some(self.engine.world.arena.revision());
+        self.together.reopened();
+        self.shell.close_shared();
+        self.saved_at = saved.then(|| self.engine.world.arena.revision());
         self.kept_at = None;
         self.kept = None;
         self.autosave_seen = self.engine.world.arena.revision();
@@ -1934,7 +1986,15 @@ impl Runtime {
     /// that works on it. A `.sue` project replaces the document. A file an
     /// applet takes itself (a Word document or a text file, for Sue Writer)
     /// goes to that applet instead.
+    ///
+    /// Asks first when somebody else has the file open in a shared folder.
     pub fn open_path(&mut self, path: &Path, textures: &mut dyn TextureUpload, now: Instant) {
+        if !self.shared_question(path, now) {
+            self.open_file(path, textures, now);
+        }
+    }
+
+    fn open_file(&mut self, path: &Path, textures: &mut dyn TextureUpload, now: Instant) {
         if self.interactive
             && let Some(answer) = sue_platform::fs::refresh_project(path)
         {

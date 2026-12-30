@@ -630,6 +630,33 @@ pub fn delete_page(arena: &Arena, page: EntityId) -> Edit {
     edit.then(DespawnEntity::new(page))
 }
 
+/// A project of its own with `page` alone in its story, numbered as it
+/// was: what a page is in a folder several people draw a comic in.
+#[must_use]
+pub fn alone(arena: &Arena, page: EntityId) -> Arena {
+    let mut alone = arena.clone();
+    let Some(story) = story_of(arena, page) else {
+        return alone;
+    };
+    let mut number = Folio::of(arena, story).first;
+    for (index, other) in pages(arena, story).into_iter().enumerate() {
+        if other == page {
+            number += index as i64;
+        } else if let Err(error) =
+            sue_core::ReversibleTransaction::apply(&mut delete_page(&alone, other), &mut alone)
+        {
+            // It stays in, as a page too many.
+            debug_assert!(false, "{error}");
+        }
+    }
+    if let Ok(entity) = alone.get_by_id_mut(story) {
+        entity
+            .properties_mut()
+            .set(FIRST_NUMBER, Value::from(number));
+    }
+    alone
+}
+
 /// The edit that moves `page` to position `index` of `story`.
 #[must_use]
 pub fn move_page(arena: &Arena, story: EntityId, page: EntityId, index: usize) -> Option<Edit> {

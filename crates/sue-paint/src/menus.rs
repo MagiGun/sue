@@ -448,6 +448,7 @@ pub fn menus() -> Vec<Menu> {
                 ),
                 item("file.revert"),
                 item("file.show_in_folder"),
+                item("file.shared_folder"),
                 SEP,
                 sub(
                     &tr!("export-single-layer"),

@@ -104,6 +104,7 @@ picture = Picture
 close-picture-stays-your-project = Close (the picture stays in your project)
 save = Save
 save-as-ellipsis = Save As...
+shared-folder-ellipsis = Shared Folder...
 close = Close
 new-ctrl-n = New (Ctrl+N)
 no-canvas-is-open = No canvas is open
