@@ -47,6 +47,11 @@ impl Page {
 }
 
 impl Preflight {
+    /// How many pages the book has.
+    fn total(&self) -> usize {
+        self.pages.last().map_or(0, |page| page.last)
+    }
+
     fn count(&self) -> usize {
         self.pages.iter().map(|p| p.findings.len()).sum()
     }
@@ -79,7 +84,7 @@ impl Preflight {
         let mut lines = vec![title, target, self.status()];
         for page in &self.pages {
             lines.push(String::new());
-            lines.push(tr!("publishing-bookmark", page = page.number));
+            lines.push(tr!("publishing-bookmark", page = page.label()));
             if page.spec.is_some() {
                 lines.push(page.description());
             }
@@ -99,15 +104,17 @@ impl Preflight {
     ) {
         ui.horizontal_wrapped(|ui| {
             if print.is_none() && self.pages.len() > 1 {
-                let mut number = (self.selected + 1) as f64;
+                let mut number = self.page().number as f64;
                 let label = tr!("preflight-page");
                 ui.label(&label);
                 number_field("preflight-page", &mut number)
                     .label(&label)
-                    .range(1.0..=self.pages.len() as f64)
+                    .range(1.0..=self.total() as f64)
                     .width(theme.space(Space::P8) * 10.)
                     .show(ui, theme);
-                self.select((number.round() as usize).saturating_sub(1));
+                let number = number.round() as usize;
+                let page = |page: &Page| (page.number..=page.last).contains(&number);
+                self.select(self.pages.iter().position(page).unwrap_or(self.selected));
                 ui.add_space(theme.space(Space::P8));
             }
             let label = tr!("preflight-minimum-label");
@@ -153,12 +160,12 @@ impl Preflight {
     fn details(&self, ui: &mut Ui, theme: &Theme) {
         let page = self.page();
         let title = if self.pages.len() == 1 {
-            tr!("publishing-bookmark", page = page.number)
+            tr!("publishing-bookmark", page = page.label())
         } else {
             tr!(
                 "publishing-preview-index",
-                page = page.number,
-                total = self.pages.len()
+                page = page.label(),
+                total = self.total()
             )
         };
         ui.label(RichText::new(title).font(theme.text_font(TextRole::BodyStrong)));
@@ -220,7 +227,7 @@ impl Preflight {
                             .map(move |(i, f)| (index, i, f))
                     });
                     for (index, i, finding) in all.skip(visible.start).take(visible.len()) {
-                        let title = tr!("publishing-bookmark", page = self.pages[index].number);
+                        let title = tr!("publishing-bookmark", page = self.pages[index].label());
                         if ListRow::new(("preflight-row", index, i), &title)
                             .detail(&finding.message)
                             .selected((self.selected, self.issue) == (index, i))

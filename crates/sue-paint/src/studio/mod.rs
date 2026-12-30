@@ -867,6 +867,8 @@ pub struct SuePaint {
     pub(crate) webtoon: (u32, u32),
     /// Canvas reviewed before choosing the output location.
     pub(crate) webtoon_source: Option<(EntityId, [u32; 2])>,
+    /// What Export All Pages was last told, until Sue closes.
+    pub(crate) page_export: Option<crate::pages::batch::PageExport>,
     /// The timeline drives what shows (Enable Timeline).
     pub(crate) timeline_on: bool,
     /// Where the Timeline palette looks: its zoom, the first frame at its
@@ -1294,6 +1296,7 @@ impl Default for SuePaint {
             object_bounds: None,
             webtoon: (1280, 800),
             webtoon_source: None,
+            page_export: None,
             timeline_on: true,
             timeline_view: crate::panels::timeline::TimelineView::default(),
             anim_ui: crate::panels::timeline::AnimUi::default(),

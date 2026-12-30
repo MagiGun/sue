@@ -54,18 +54,20 @@ impl Preflight {
             .map(|book| story::pages(arena, book))
             .filter(|pages| pages.contains(&source))
             .unwrap_or_else(|| vec![source]);
+        let numbers = story::numbers(arena, &ids);
         let pages: Vec<_> = ids
             .into_iter()
+            .zip(numbers)
             .enumerate()
-            .filter(|(_, id)| all || *id == source)
-            .map(|(i, id)| Page::new(id, i + 1))
+            .filter(|(_, (id, _))| all || *id == source)
+            .map(|(index, (id, numbers))| Page::new(id, index, numbers))
             .collect();
         let selected = pages
             .iter()
             .position(|p| p.id == source)
             .unwrap_or_default();
         let reference = pages.iter().find_map(|p| {
-            if checks::spread(arena, p.id) {
+            if story::is_spread(arena, p.id) {
                 return None;
             }
             Some((p.number, PageSpec::read(arena, p.id)?))
@@ -180,7 +182,7 @@ impl Preflight {
         paint.go_to_page(cx, page.id);
         if let Some(view) = &mut paint.page_view {
             if view.docked {
-                view.chosen = page.number - 1;
+                view.chosen = page.index;
                 view.dragging = None;
             } else {
                 paint.page_view = None;

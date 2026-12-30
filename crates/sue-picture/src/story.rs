@@ -83,30 +83,85 @@ pub fn spreads(count: usize, right_bound: bool) -> Vec<[Option<usize>; 2]> {
 /// starts on the other side (Clip Studio Paint's start page).
 #[must_use]
 pub fn spreads_from(count: usize, right_bound: bool, paired: bool) -> Vec<[Option<usize>; 2]> {
+    open_at(&vec![false; count], right_bound, paired)
+}
+
+/// [`spreads_from`] for a book in which some pages are two facing pages
+/// combined (`combined`): one of those fills both sides of its spread, so
+/// the page after it starts a new one.
+fn open_at(combined: &[bool], right_bound: bool, paired: bool) -> Vec<[Option<usize>; 2]> {
+    // The earlier page of a spread sits on the bound side.
+    let (first, second) = if right_bound { (1, 0) } else { (0, 1) };
     let mut out = Vec::new();
-    if count == 0 {
-        return out;
-    }
-    let mut index = 0;
-    if !paired {
-        out.push(if right_bound {
-            [Some(0), None]
+    // The spread whose second side is still free.
+    let mut half = (!paired).then_some([None, None]);
+    let filled = |pair: &[Option<usize>; 2]| pair.iter().any(Option::is_some);
+    for (index, both) in combined.iter().enumerate() {
+        if *both {
+            out.extend(half.take().filter(filled));
+            out.push([Some(index); 2]);
+        } else if let Some(mut pair) = half.take() {
+            pair[second] = Some(index);
+            out.push(pair);
         } else {
-            [None, Some(0)]
-        });
-        index = 1;
+            let mut pair = [None, None];
+            pair[first] = Some(index);
+            half = Some(pair);
+        }
     }
-    while index < count {
-        let (first, second) = (Some(index), (index + 1 < count).then_some(index + 1));
-        // The earlier page of a spread sits on the bound side.
-        out.push(if right_bound {
-            [second, first]
-        } else {
-            [first, second]
-        });
-        index += 2;
-    }
+    out.extend(half.filter(filled));
     out
+}
+
+/// `true` if `page` is two facing pages combined ([`combine`]).
+#[must_use]
+pub fn is_spread(arena: &Arena, page: EntityId) -> bool {
+    arena
+        .get_by_id(page)
+        .ok()
+        .and_then(|entity| entity.property(SPREAD))
+        .and_then(Value::as_bool)
+        == Some(true)
+}
+
+/// `story`'s pages as they face each other in the open book, by index:
+/// `[left, right]`, both the same for two pages combined.
+#[must_use]
+pub fn openings(arena: &Arena, story: EntityId) -> Vec<[Option<usize>; 2]> {
+    let combined: Vec<bool> = pages(arena, story)
+        .into_iter()
+        .map(|page| is_spread(arena, page))
+        .collect();
+    open_at(
+        &combined,
+        bound_right(arena, story),
+        starts_paired(arena, story),
+    )
+}
+
+/// The first and the last page of the book each of `pages` is, counted
+/// from 1: the same for one page, two in a row for two pages combined.
+#[must_use]
+pub fn numbers(arena: &Arena, pages: &[EntityId]) -> Vec<[usize; 2]> {
+    let mut last = 0;
+    pages
+        .iter()
+        .map(|page| {
+            let first = last + 1;
+            last = first + usize::from(is_spread(arena, *page));
+            [first, last]
+        })
+        .collect()
+}
+
+/// [`numbers`] as people read them: `4`, or `4 - 5` for two combined.
+#[must_use]
+pub fn number_text([first, last]: [usize; 2]) -> String {
+    if first == last {
+        first.to_string()
+    } else {
+        format!("{first} - {last}")
+    }
 }
 
 /// `true` if `story`'s first page is paired with its second.
@@ -148,11 +203,16 @@ impl Folio {
     }
 }
 
-/// A page's folio: what it says, where its middle goes (picture pixels)
-/// and its size in pixels. `None` when the page is in no story or its
-/// story shows no folio.
+/// A page's folios: what each says, where its middle goes (picture
+/// pixels) and its size in pixels. One for a page, one at either side of
+/// two pages combined, none when the page is in no story or its story
+/// shows no folio.
 #[must_use]
-pub fn folio_for(arena: &Arena, page: EntityId) -> Option<(String, [f32; 2], f32)> {
+pub fn folios_for(arena: &Arena, page: EntityId) -> Vec<(String, [f32; 2], f32)> {
+    folios(arena, page).unwrap_or_default()
+}
+
+fn folios(arena: &Arena, page: EntityId) -> Option<Vec<(String, [f32; 2], f32)>> {
     let story = story_of(arena, page)?;
     let folio = Folio::of(arena, story);
     if !folio.show {
@@ -175,51 +235,57 @@ pub fn folio_for(arena: &Arena, page: EntityId) -> Option<(String, [f32; 2], f32
         size
     };
     let y = h - bleed - margin;
-    let on_left = spreads_from(
-        pages.len(),
-        bound_right(arena, story),
-        starts_paired(arena, story),
-    )
-    .iter()
-    .any(|pair| pair[0] == Some(index));
-    let x = if folio.center {
-        w / 2.0
-    } else if on_left {
-        bleed + margin + size
-    } else {
-        w - bleed - margin - size
-    };
-    let text = (folio.first + index as i64).to_string();
-    Some((text, [x, y], size))
+    let opening = openings(arena, story)
+        .into_iter()
+        .find(|pair| pair.contains(&Some(index)))?;
+    let [first, last] = numbers(arena, &pages)[index];
+    let sides: Vec<usize> = (0..2)
+        .filter(|side| opening[*side] == Some(index))
+        .collect();
+    let part = w / sides.len() as f32;
+    let places = sides.iter().enumerate().map(|(at, side)| {
+        let x = if folio.center {
+            part * (at as f32 + 0.5)
+        } else if *side == 0 {
+            bleed + margin + size
+        } else {
+            w - bleed - margin - size
+        };
+        // The later page of two is on the side away from the binding.
+        let later = sides.len() == 2 && (*side == 1) != bound_right(arena, story);
+        let number = if later { last } else { first };
+        let text = (folio.first + number as i64 - 1).to_string();
+        (text, [x, y], size)
+    });
+    Some(places.collect())
 }
 
-/// Draws `page`'s folio, if it shows one, onto its flattened pixels.
+/// Draws `page`'s folios, if it shows any, onto its flattened pixels.
 pub fn draw_folio(arena: &Arena, page: EntityId, flat: &mut sue_core::RasterTile2D) {
-    let Some((text, at, size)) = folio_for(arena, page) else {
-        return;
-    };
-    let (width, height) = (flat.width(), flat.height());
-    if let Some(bytes) = flat.bytes_mut() {
-        sue_type::raster::draw_text(
-            bytes,
-            width,
-            height,
-            &sue_type::raster::TextSpec {
-                text: &text,
-                font: "",
-                size,
-                rgb: [0, 0, 0],
-                at,
-                center: true,
-                vertical: false,
-                tracking: 0.0,
-                leading: 0.0,
-                justify: sue_type::raster::Justify::Middle,
-                path: &[],
-                ruby: &[],
-                style: sue_type::raster::TextStyle::default(),
-            },
-        );
+    for (text, at, size) in folios_for(arena, page) {
+        let (width, height) = (flat.width(), flat.height());
+        if let Some(bytes) = flat.bytes_mut() {
+            sue_type::raster::draw_text(
+                bytes,
+                width,
+                height,
+                &sue_type::raster::TextSpec {
+                    text: &text,
+                    font: "",
+                    size,
+                    rgb: [0, 0, 0],
+                    at,
+                    center: true,
+                    vertical: false,
+                    tracking: 0.0,
+                    leading: 0.0,
+                    justify: sue_type::raster::Justify::Middle,
+                    path: &[],
+                    ruby: &[],
+                    style: sue_type::raster::TextStyle::default(),
+                },
+            );
+        }
     }
 }
 
@@ -421,8 +487,9 @@ pub fn combine(
 
 /// The edit that separates spread `page` of `story` into two pages at its
 /// middle (Separate Pages): its left half stays, its right half becomes a
-/// new page right after it with the same layers, folders and paper.
-/// Returns the new page.
+/// new page with the same layers, folders and paper, right after it, or
+/// right before it in a story read from right to left. Returns the new
+/// page.
 ///
 /// # Errors
 /// If `page` is not a page at least two pixels wide.
@@ -448,10 +515,11 @@ pub fn separate(
         .with_property(picture::WIDTH, i64::from(width - half))
         .with_property(SPREAD, false);
     let new_page = fresh.id();
+    let after = usize::from(!bound_right(arena, story));
     let index = pages(arena, story)
         .iter()
         .position(|known| *known == page)
-        .map_or(usize::MAX, |at| at + 1);
+        .map_or(usize::MAX, |at| at + after);
     let mut edit = Edit::new(tr!("separate-pages"))
         .then(SpawnEntity::new(fresh))
         .then(Relate::new(
@@ -631,9 +699,11 @@ pub fn alone(arena: &Arena, page: EntityId) -> Arena {
         return alone;
     };
     let mut number = Folio::of(arena, story).first;
-    for (index, other) in pages(arena, story).into_iter().enumerate() {
+    let all = pages(arena, story);
+    let numbers = numbers(arena, &all);
+    for (other, [first, _]) in all.into_iter().zip(numbers) {
         if other == page {
-            number += index as i64;
+            number += first as i64 - 1;
         } else if let Err(error) =
             sue_core::ReversibleTransaction::apply(&mut delete_page(&alone, other), &mut alone)
         {
@@ -847,6 +917,16 @@ mod tests {
         let (mut apart, right) = separate(&arena, story, ids[0]).unwrap();
         apart.apply(&mut arena).unwrap();
         assert_eq!(pages(&arena, story), vec![ids[0], right]);
+        // Read from right to left, the right half comes first again.
+        apart.revert(&mut arena).unwrap();
+        let mut turn = sue_core::txn::SetProperty::new(story, BINDING, "right");
+        turn.apply(&mut arena).unwrap();
+        let (mut manga, first) = separate(&arena, story, ids[0]).unwrap();
+        manga.apply(&mut arena).unwrap();
+        assert_eq!(pages(&arena, story), vec![first, ids[0]]);
+        manga.revert(&mut arena).unwrap();
+        turn.revert(&mut arena).unwrap();
+        apart.apply(&mut arena).unwrap();
         assert_eq!(
             arena.get_by_id(right).ok().and_then(picture::size),
             Some([40, 60])
@@ -961,6 +1041,64 @@ mod tests {
     }
 
     #[test]
+    fn two_pages_combined_count_as_two() {
+        let mut arena = Arena::new();
+        let book = NewPicture {
+            width: 400,
+            height: 600,
+            ..NewPicture::default()
+        };
+        let (mut edit, story, ids) = create(&book, 6, "Book", false).unwrap();
+        edit.apply(&mut arena).unwrap();
+        assert_eq!(openings(&arena, story), spreads(6, false));
+        // Pages 2 and 3 of a book bound on the left.
+        let mut combined = combine(&arena, story, ids[1], ids[2]).unwrap();
+        combined.apply(&mut arena).unwrap();
+        let now = pages(&arena, story);
+        assert_eq!(now, vec![ids[0], ids[1], ids[3], ids[4], ids[5]]);
+        assert_eq!(
+            openings(&arena, story),
+            vec![
+                [None, Some(0)],
+                [Some(1), Some(1)],
+                [Some(2), Some(3)],
+                [Some(4), None]
+            ],
+            "the pages after it still face each other"
+        );
+        let numbers = numbers(&arena, &now);
+        assert_eq!(numbers, vec![[1, 1], [2, 3], [4, 4], [5, 5], [6, 6]]);
+        assert_eq!(number_text(numbers[1]), "2 - 3");
+        assert_eq!(number_text(numbers[2]), "4");
+        // The page numbers printed on them go on counting right.
+        for (key, value) in [(FOLIO, Value::from(true)), (FOLIO_SIZE, Value::from(30.0))] {
+            let entity = arena.get_by_id_mut(story).unwrap();
+            entity.properties_mut().set(key, value);
+        }
+        let said = |arena: &Arena| -> Vec<Vec<String>> {
+            now.iter()
+                .map(|page| {
+                    let folios = folios_for(arena, *page);
+                    folios.into_iter().map(|(text, ..)| text).collect()
+                })
+                .collect()
+        };
+        assert_eq!(
+            said(&arena),
+            [vec!["1"], vec!["2", "3"], vec!["4"], vec!["5"], vec!["6"]]
+        );
+        let both = folios_for(&arena, now[1]);
+        assert!(both[0].1[0] < 400.0 && both[1].1[0] > 400.0, "{both:?}");
+        // Bound on the right, the earlier page is on the right.
+        let mut turn = sue_core::txn::SetProperty::new(story, BINDING, "right");
+        turn.apply(&mut arena).unwrap();
+        assert_eq!(said(&arena)[1], ["3", "2"]);
+        // A page alone in a project of its own keeps its number.
+        let alone = alone(&arena, now[2]);
+        assert_eq!(folios_for(&alone, now[2])[0].0, "4");
+    }
+
+    #[test]
     fn folios_number_pages_on_their_outer_corners() {
         let mut arena = Arena::new();
         let book = NewPicture {
@@ -971,6 +1109,7 @@ mod tests {
         let (mut edit, story, ids) = create(&book, 2, "Book", false).unwrap();
         edit.apply(&mut arena).unwrap();
         let (picture, second) = (ids[0], ids[1]);
+        let folio_for = |arena: &Arena, page| folios_for(arena, page).pop();
         assert_eq!(folio_for(&arena, picture), None, "off unless asked for");
         let story_entity = arena.get_by_id_mut(story).unwrap();
         story_entity.properties_mut().set(FOLIO, Value::from(true));

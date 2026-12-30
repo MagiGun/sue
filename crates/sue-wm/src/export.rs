@@ -419,150 +419,160 @@ pub fn picture_page(
     settings: &mut PictureSettings,
     source: Option<(u32, u32)>,
 ) {
+    form_grid(ui, "sue-export-picture", theme, |form| {
+        format_row(form, theme, settings);
+        picture_rows(form, theme, settings, source);
+    });
+}
+
+/// The rows of [`picture_page`] under the format, for a form that has
+/// rows of its own.
+pub fn picture_rows(
+    form: &mut FormGrid<'_, '_>,
+    theme: &Theme,
+    settings: &mut PictureSettings,
+    source: Option<(u32, u32)>,
+) {
     let sizes: Vec<String> = SizeMode::ALL.iter().map(|mode| mode.label()).collect();
     let filters: Vec<String> = Filter::ALL
         .iter()
         .map(|filter| sue_lang::translate("io", filter.name()))
         .collect();
     let pixels_suffix = tr!("export-px");
-    form_grid(ui, "sue-export-picture", theme, |form| {
-        format_row(form, theme, settings);
-        form.row(&tr!("export-output-size"), |ui| {
-            let mut mode = SizeMode::ALL
-                .iter()
-                .position(|mode| *mode == settings.size)
-                .unwrap_or(0);
-            if dropdown("sue-export-size", &mut mode, &sizes)
-                .label(&tr!("export-output-size"))
-                .show(ui, theme)
-                .changed()
-            {
-                settings.size = SizeMode::ALL[mode];
-            }
-        });
-        match settings.size {
-            SizeMode::Keep => {}
-            SizeMode::Scale => {
-                form.row(&tr!("export-size-scale"), |ui| {
-                    number_field("sue-export-percent", &mut settings.percent)
-                        .range(1.0..=400.0)
-                        .suffix(" %")
+    form.row(&tr!("export-output-size"), |ui| {
+        let mut mode = SizeMode::ALL
+            .iter()
+            .position(|mode| *mode == settings.size)
+            .unwrap_or(0);
+        if dropdown("sue-export-size", &mut mode, &sizes)
+            .label(&tr!("export-output-size"))
+            .show(ui, theme)
+            .changed()
+        {
+            settings.size = SizeMode::ALL[mode];
+        }
+    });
+    match settings.size {
+        SizeMode::Keep => {}
+        SizeMode::Scale => {
+            form.row(&tr!("export-size-scale"), |ui| {
+                number_field("sue-export-percent", &mut settings.percent)
+                    .range(1.0..=400.0)
+                    .suffix(" %")
+                    .show(ui, theme);
+            });
+        }
+        mode => {
+            if mode != SizeMode::Height {
+                form.row(&tr!("export-size-width"), |ui| {
+                    number_field("sue-export-width", &mut settings.width)
+                        .range(1.0..=f64::from(MOST_PIXELS))
+                        .suffix(&pixels_suffix)
                         .show(ui, theme);
                 });
             }
-            mode => {
-                if mode != SizeMode::Height {
-                    form.row(&tr!("export-size-width"), |ui| {
-                        number_field("sue-export-width", &mut settings.width)
-                            .range(1.0..=f64::from(MOST_PIXELS))
-                            .suffix(&pixels_suffix)
-                            .show(ui, theme);
-                    });
-                }
-                if mode != SizeMode::Width {
-                    form.row(&tr!("export-size-height"), |ui| {
-                        number_field("sue-export-height", &mut settings.height)
-                            .range(1.0..=f64::from(MOST_PIXELS))
-                            .suffix(&pixels_suffix)
-                            .show(ui, theme);
-                    });
-                }
+            if mode != SizeMode::Width {
+                form.row(&tr!("export-size-height"), |ui| {
+                    number_field("sue-export-height", &mut settings.height)
+                        .range(1.0..=f64::from(MOST_PIXELS))
+                        .suffix(&pixels_suffix)
+                        .show(ui, theme);
+                });
             }
         }
-        if settings.size != SizeMode::Keep {
-            form.row(&tr!("export-resampling"), |ui| {
-                let mut chosen = Filter::ALL
-                    .iter()
-                    .position(|filter| *filter == settings.options.filter)
-                    .unwrap_or(0);
-                if dropdown("sue-export-filter", &mut chosen, &filters)
-                    .label(&tr!("export-resampling"))
+    }
+    if settings.size != SizeMode::Keep {
+        form.row(&tr!("export-resampling"), |ui| {
+            let mut chosen = Filter::ALL
+                .iter()
+                .position(|filter| *filter == settings.options.filter)
+                .unwrap_or(0);
+            if dropdown("sue-export-filter", &mut chosen, &filters)
+                .label(&tr!("export-resampling"))
+                .show(ui, theme)
+                .changed()
+            {
+                settings.options.filter = Filter::ALL[chosen];
+            }
+        });
+    }
+    form.row(&tr!("export-colors"), |ui| {
+        let options = [tr!("export-colors-color"), tr!("export-colors-grays")];
+        let chosen = usize::from(settings.options.grayscale);
+        if let Some(picked) = segmented("sue-export-grays", &options, Some(chosen))
+            .show(ui, theme)
+            .picked
+        {
+            settings.options.grayscale = picked == 1;
+        }
+    });
+    let forced = settings.flattens();
+    form.row(&tr!("export-background"), |ui| {
+        ui.horizontal(|ui| {
+            let on = forced || settings.options.flatten;
+            if checkbox("sue-export-flatten", &tr!("export-fill-transparency"), on)
+                .enabled(!forced)
+                .show(ui, theme)
+                .clicked()
+            {
+                settings.options.flatten = !settings.options.flatten;
+            }
+            if on {
+                let [r, g, b] = settings.options.background;
+                let mut rgba = [r, g, b, 255];
+                if crate::color_button(ui, "sue-export-background", &mut rgba, false, theme).changed
+                {
+                    settings.options.background = [rgba[0], rgba[1], rgba[2]];
+                }
+            }
+        });
+    });
+    if forced {
+        form.wide(|ui| note(ui, theme, &tr!("export-no-transparency")));
+    }
+    match settings.extension() {
+        "jpg" => {
+            form.row(&tr!("export-quality"), |ui| {
+                let mut quality = f64::from(settings.options.jpeg_quality);
+                if slider("sue-export-quality", &mut quality, 1.0..=100.0)
+                    .step(1.0)
+                    .name(&tr!("export-quality"))
                     .show(ui, theme)
                     .changed()
                 {
-                    settings.options.filter = Filter::ALL[chosen];
+                    settings.options.jpeg_quality = quality.round().clamp(1.0, 100.0) as u8;
                 }
             });
         }
-        form.row(&tr!("export-colors"), |ui| {
-            let options = [tr!("export-colors-color"), tr!("export-colors-grays")];
-            let chosen = usize::from(settings.options.grayscale);
-            if let Some(picked) = segmented("sue-export-grays", &options, Some(chosen))
-                .show(ui, theme)
-                .picked
-            {
-                settings.options.grayscale = picked == 1;
-            }
-        });
-        let forced = settings.flattens();
-        form.row(&tr!("export-background"), |ui| {
-            ui.horizontal(|ui| {
-                let on = forced || settings.options.flatten;
-                if checkbox("sue-export-flatten", &tr!("export-fill-transparency"), on)
-                    .enabled(!forced)
+        "jxl" => {
+            form.row(&tr!("export-effort"), |ui| {
+                let mut effort = f64::from(settings.options.jxl_effort);
+                if slider("sue-export-effort", &mut effort, 1.0..=9.0)
+                    .step(1.0)
+                    .name(&tr!("export-effort"))
                     .show(ui, theme)
-                    .clicked()
+                    .on_hover_text(tr!("export-effort-hint"))
+                    .changed()
                 {
-                    settings.options.flatten = !settings.options.flatten;
-                }
-                if on {
-                    let [r, g, b] = settings.options.background;
-                    let mut rgba = [r, g, b, 255];
-                    if crate::color_button(ui, "sue-export-background", &mut rgba, false, theme)
-                        .changed
-                    {
-                        settings.options.background = [rgba[0], rgba[1], rgba[2]];
-                    }
+                    settings.options.jxl_effort = effort.round().clamp(1.0, 9.0) as u8;
                 }
             });
+        }
+        _ => {}
+    }
+    if let Some((width, height)) = source {
+        let (width, height) = settings.output_size(width, height);
+        form.wide(|ui| {
+            note(
+                ui,
+                theme,
+                &tr!("export-written-at", width = width, height = height),
+            );
         });
-        if forced {
-            form.wide(|ui| note(ui, theme, &tr!("export-no-transparency")));
-        }
-        match settings.extension() {
-            "jpg" => {
-                form.row(&tr!("export-quality"), |ui| {
-                    let mut quality = f64::from(settings.options.jpeg_quality);
-                    if slider("sue-export-quality", &mut quality, 1.0..=100.0)
-                        .step(1.0)
-                        .name(&tr!("export-quality"))
-                        .show(ui, theme)
-                        .changed()
-                    {
-                        settings.options.jpeg_quality = quality.round().clamp(1.0, 100.0) as u8;
-                    }
-                });
-            }
-            "jxl" => {
-                form.row(&tr!("export-effort"), |ui| {
-                    let mut effort = f64::from(settings.options.jxl_effort);
-                    if slider("sue-export-effort", &mut effort, 1.0..=9.0)
-                        .step(1.0)
-                        .name(&tr!("export-effort"))
-                        .show(ui, theme)
-                        .on_hover_text(tr!("export-effort-hint"))
-                        .changed()
-                    {
-                        settings.options.jxl_effort = effort.round().clamp(1.0, 9.0) as u8;
-                    }
-                });
-            }
-            _ => {}
-        }
-        if let Some((width, height)) = source {
-            let (width, height) = settings.output_size(width, height);
-            form.wide(|ui| {
-                note(
-                    ui,
-                    theme,
-                    &tr!("export-written-at", width = width, height = height),
-                );
-            });
-        }
-        if let Some(text) = settings.fit_note(source) {
-            form.wide(|ui| note(ui, theme, &text));
-        }
-    });
+    }
+    if let Some(text) = settings.fit_note(source) {
+        form.wide(|ui| note(ui, theme, &text));
+    }
 }
 
 fn format_row(form: &mut FormGrid<'_, '_>, theme: &Theme, settings: &mut PictureSettings) {

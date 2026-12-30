@@ -7452,3 +7452,25 @@ node-camera = Camera
 node-input = Input
 node-socket = { $socket } of { $name }
 node-preview = Preview of { $name }
+
+## pages/batch.rs
+
+export-pages-area = Area
+export-pages-whole = Whole page
+export-pages-trim = Up to the trim line
+export-pages-one-file = One file
+export-pages-two-files = A file for each page
+export-pages-range = Some
+export-pages-from = From page
+export-pages-to = To page
+export-pages-shown = As shown now
+export-pages-every = Every layer comp
+export-pages-without = Pages without it
+export-pages-leave-out = Leave out
+export-pages-layered = Keeps the layers. Text, effects and shapes may become pixels, and page numbers are left out.
+export-pages-none = No page to export
+export-pages-files = { $count ->
+    [one] Writes { $first }
+   *[other] Writes { $count } files, { $first } to { $last }
+}
+page-cannot-be-cut = its pixels cannot be cut

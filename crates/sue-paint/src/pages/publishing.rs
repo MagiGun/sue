@@ -13,7 +13,7 @@ use crate::composite::RenderOptions;
 use crate::print::{self, PrintSettings};
 use crate::story;
 use crate::studio::SuePaint;
-use crate::studio::exports::{self, Done, Staged, Steps, What};
+use crate::studio::exports::{self, Done, Steps, What};
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct PageSpec {
@@ -61,7 +61,9 @@ fn missing(index: usize) -> String {
     tr!("publishing-page-unavailable", page = index + 1)
 }
 
-fn flatten(arena: &Arena, page: EntityId, index: usize) -> Result<RasterTile2D, String> {
+/// `page` as it is printed: with its paper and page number, without its
+/// draft layers.
+pub(super) fn flatten(arena: &Arena, page: EntityId, index: usize) -> Result<RasterTile2D, String> {
     let options = RenderOptions {
         paper: true,
         drafts: false,
@@ -120,6 +122,7 @@ impl Publication {
             return write_pdf_from(&document, count, &[], &self.press, render, out);
         }
         let mut trims = Vec::with_capacity(count);
+        let numbers = story::numbers(&self.arena, &self.pages);
         for (index, &id) in self.pages.iter().enumerate() {
             steps.go_on()?;
             let spec = PageSpec::read(&self.arena, id).ok_or_else(|| missing(index))?;
@@ -128,7 +131,10 @@ impl Publication {
             trims.push(trim);
             if settings.is_none() {
                 document.bookmarks.push(PdfBookmark {
-                    title: tr!("publishing-bookmark", page = index + 1),
+                    title: tr!(
+                        "publishing-bookmark",
+                        page = story::number_text(numbers[index])
+                    ),
                     level: 1,
                     page: index,
                     y: 0.,
@@ -242,59 +248,6 @@ impl SuePaint {
             .map_or_else(std::env::temp_dir, |folder| folder.join("print"));
         let path = folder.join(format!("Sue-{}.pdf", EntityId::new()));
         self.start_publication(cx, &path, Format::Print(settings));
-    }
-
-    pub(crate) fn export_pages(&mut self, cx: &mut AppletContext<'_>, path: &Path) {
-        let Some((_, pages, _)) = self.story_here(&cx.world.arena) else {
-            return;
-        };
-        let extension = path.extension().map_or_else(
-            || "png".to_owned(),
-            |ext| ext.to_string_lossy().to_ascii_lowercase(),
-        );
-        let stem = path
-            .file_stem()
-            .map_or_else(|| tr!("page-2"), |s| s.to_string_lossy().into_owned());
-        let dir = path.parent().map(Path::to_path_buf).unwrap_or_default();
-        let quality = cx
-            .rice()
-            .get_i64("io.jpeg_quality")
-            .and_then(|v| u8::try_from(v).ok())
-            .unwrap_or(90);
-        let first = dir.join(format!("{stem}-001.{extension}"));
-        let start = first.clone();
-        let arena = cx.world.arena.clone();
-        let press: Vec<_> = pages
-            .iter()
-            .map(|&page| self.proof_settings.for_press(&arena, page))
-            .collect();
-        self.run_export(cx, What::Sequence, &first, move |steps| {
-            let mut pending = Staged::default();
-            if !dir.as_os_str().is_empty() {
-                pending.folder(&dir)?;
-            }
-            for (index, (&page, press)) in pages.iter().zip(&press).enumerate() {
-                steps.go_on()?;
-                steps.part(index, pages.len(), 0.97);
-                let flat = flatten(&arena, page, index)?;
-                let effort = crate::studio::JXL_EFFORT;
-                let bytes = sue_io::encode_for(&flat, &extension, quality, effort, press.as_ref())
-                    .map_err(|error| {
-                        tr!(
-                            "cannot-export-page",
-                            value = index + 1,
-                            error = crate::why(&error)
-                        )
-                    })?;
-                let target = dir.join(format!("{stem}-{:03}.{extension}", index + 1));
-                pending.write(&target, &bytes)?;
-            }
-            let files = pending.finish(&start, steps)?;
-            Ok(Done {
-                files,
-                ..Done::default()
-            })
-        });
     }
 }
 
