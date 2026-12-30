@@ -81,6 +81,14 @@ pub trait ReversibleTransaction<T>: Send {
     /// # Errors
     /// Any reason the change cannot be reverted.
     fn revert(&mut self, target: &mut T) -> Result<(), TxnError>;
+
+    /// Called once before a change that already happened in place is
+    /// recorded ([`UndoStack::record`]): the place to finish what the
+    /// tool that made it could not know of (a raster's fine part, see
+    /// [`crate::txn::RasterEdit`]). Nothing by default.
+    fn settle(&mut self, target: &mut T) {
+        let _ = target;
+    }
 }
 
 /// Identifies a node of an [`UndoStack`] tree.

@@ -308,7 +308,14 @@ impl SuePaint {
                     "x-px",
                     width = raster.width(),
                     height = raster.height(),
-                    format = format!("{:?}", raster.format())
+                    format = match raster.format() {
+                        sue_core::PixelFormat::Rgba8
+                            if crate::depth::is_deep(&cx.world.arena, info.id) =>
+                        {
+                            "Rgba16".to_owned()
+                        }
+                        format => format!("{format:?}"),
+                    }
                 ),
                 theme,
             );
@@ -804,35 +811,35 @@ impl SuePaint {
         only.tone = None;
         only.color = None;
         only.sub_color = None;
-        let Some(raster) = doc::raster(arena, id) else {
-            return;
-        };
-        let (Some(before), width, height) = (
-            raster.bytes().map(<[u8]>::to_vec),
-            raster.width(),
-            raster.height(),
-        ) else {
-            return;
-        };
         let [ox, oy] = info_offset(entity);
-        let mut after = before.clone();
-        for (index, pixel) in after.as_chunks_mut::<4>().0.iter_mut().enumerate() {
-            if pixel[3] == 0 {
-                continue;
-            }
-            let x = (index as i64 % i64::from(width) + ox).max(0) as u32;
-            let y = (index as i64 / i64::from(width) + oy).max(0) as u32;
-            *pixel = doc::bytes(only.apply(doc::unit(pixel), x, y));
-        }
         let label = tr!("apply-expression-color");
-        let Some(patch) = doc::diff_patch(&before, &after, width, height) else {
-            Self::apply(cx, doc::set(id, effects::EXPRESSION, 0_i64));
-            return;
+        let shown = doc::rewrite_deep(arena, id, &label, |pixels, width, _| {
+            crate::at_depth!(pixels, pixels => {
+                for (index, pixel) in pixels.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+                    if pixel[3] == 0 {
+                        continue;
+                    }
+                    let x = (index as i64 % i64::from(width) + ox).max(0) as u32;
+                    let y = (index as i64 / i64::from(width) + oy).max(0) as u32;
+                    *pixel = doc::samples_of(only.apply(doc::unit_of(pixel), x, y));
+                }
+            });
+        });
+        let pixels = match shown {
+            Ok(Some(pixels)) => pixels,
+            Ok(None) => {
+                Self::apply(cx, doc::set(id, effects::EXPRESSION, 0_i64));
+                return;
+            }
+            Err(error) => {
+                cx.fail(error);
+                return;
+            }
         };
         Self::apply(
             cx,
             doc::Edit::new(&label)
-                .then(sue_core::txn::RasterEdit::new(id, &label, vec![patch]))
+                .then(pixels)
                 .then(sue_core::txn::SetProperty::new(
                     id,
                     effects::EXPRESSION,

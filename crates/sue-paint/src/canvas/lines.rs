@@ -52,7 +52,7 @@ pub(crate) enum LinesGesture {
 #[derive(Debug)]
 pub(crate) struct BoxDrag {
     layer: EntityId,
-    before: Vec<u8>,
+    before: sue_core::RasterTile2D,
     geometry: Geometry,
     base: Vec<Line>,
     picked: Vec<usize>,
@@ -254,10 +254,7 @@ impl SuePaint {
         let Some(from) = vector::bounds(lines, &picked) else {
             return false;
         };
-        let Some(before) = doc::raster(&cx.world.arena, layer)
-            .and_then(|raster| raster.bytes())
-            .map(<[u8]>::to_vec)
-        else {
+        let Some(before) = doc::held(&cx.world.arena, layer) else {
             return false;
         };
         let reach = HANDLE_REACH / zoom.max(0.01);
@@ -410,7 +407,7 @@ impl SuePaint {
         match gesture {
             LinesGesture::Loop { .. } => {}
             LinesGesture::Box(drag) => {
-                Self::restore_preview_pixels(arena, drag.layer, &drag.before);
+                Self::restore_preview_pixels(arena, drag.layer, drag.before);
             }
             LinesGesture::Erase { layers, .. } => {
                 for layer in layers.into_iter().filter(|layer| layer.changed) {
@@ -471,17 +468,15 @@ impl SuePaint {
                 let mut step = crate::doc::Edit::new(&label);
                 let mut any = false;
                 for layer in layers.into_iter().filter(|layer| layer.changed) {
-                    if let Some(before) = layer.before.bytes()
-                        && let Some(edit) = Self::painted_edit(
-                            cx,
-                            layer.layer,
-                            before,
-                            layer.geometry,
-                            &layer.lines,
-                            &label,
-                            false,
-                        )
-                    {
+                    if let Some(edit) = Self::painted_edit(
+                        cx,
+                        layer.layer,
+                        &layer.before,
+                        layer.geometry,
+                        &layer.lines,
+                        &label,
+                        false,
+                    ) {
                         step = step.then(edit);
                         any = true;
                     }
@@ -498,7 +493,7 @@ impl SuePaint {
     /// preview can share the original raster without another pixel copy.
     pub(super) fn paint_lines(cx: &mut AppletContext<'_>, layer: EntityId, lines: &[Line]) -> bool {
         if let Some(raster) = doc::raster_mut(&mut cx.world.arena, layer)
-            && let Some(painted) = vector::render(lines, raster.width(), raster.height())
+            && let Some(painted) = vector::render_like(lines, raster)
             && painted.format() == raster.format()
         {
             *raster = painted;
@@ -513,7 +508,7 @@ impl SuePaint {
     fn kept_lines(
         cx: &mut AppletContext<'_>,
         layer: EntityId,
-        before: &[u8],
+        before: &sue_core::RasterTile2D,
         geometry: Geometry,
         lines: &[Line],
         label: &str,
@@ -529,14 +524,14 @@ impl SuePaint {
     pub(super) fn painted_edit(
         cx: &mut AppletContext<'_>,
         layer: EntityId,
-        before: &[u8],
+        before: &sue_core::RasterTile2D,
         geometry: Geometry,
         lines: &[Line],
         label: &str,
         input_only: bool,
     ) -> Option<crate::doc::Edit> {
         let raster = doc::raster(&cx.world.arena, layer)?;
-        let pixels = doc::diff_patch(before, raster.bytes()?, raster.width(), raster.height())
+        let pixels = crate::depth::patch(before, raster)
             .map(|patch| sue_core::txn::RasterEdit::new(layer, label, vec![patch]));
         let keep = if input_only {
             vector::keep_input
@@ -557,7 +552,7 @@ impl SuePaint {
     fn keep_lines(
         cx: &mut AppletContext<'_>,
         layer: EntityId,
-        before: &[u8],
+        before: &sue_core::RasterTile2D,
         geometry: Geometry,
         lines: &[Line],
         label: &str,
@@ -594,10 +589,7 @@ impl SuePaint {
             self.finish_line_preview(cx, None);
         }
         if self.line_preview.is_none() {
-            let Some(before) = doc::raster(&cx.world.arena, layer)
-                .filter(|raster| raster.bytes().is_some())
-                .cloned()
-            else {
+            let Some(before) = doc::held(&cx.world.arena, layer) else {
                 return;
             };
             let geometry = vector::geometry(&cx.world.arena, layer);
@@ -645,17 +637,15 @@ impl SuePaint {
             if previewed && let Some(raster) = doc::raster_mut(&mut cx.world.arena, preview.layer) {
                 *raster = preview.before;
             }
-        } else if let Some(before) = preview.before.bytes()
-            && let Some(edit) = Self::painted_edit(
-                cx,
-                preview.layer,
-                before,
-                preview.geometry,
-                &lines,
-                &tr!("line-style"),
-                preview.input_only,
-            )
-        {
+        } else if let Some(edit) = Self::painted_edit(
+            cx,
+            preview.layer,
+            &preview.before,
+            preview.geometry,
+            &lines,
+            &tr!("line-style"),
+            preview.input_only,
+        ) {
             cx.record(ArenaEdit(edit));
         }
         if let Some(doc) = self.docs.get_mut(self.active) {
@@ -691,10 +681,7 @@ impl SuePaint {
         if points.len() < 2 {
             return true;
         }
-        let Some(before) = doc::raster(arena, info.id)
-            .and_then(|raster| raster.bytes())
-            .map(<[u8]>::to_vec)
-        else {
+        let Some(before) = doc::held(arena, info.id) else {
             return true;
         };
         let offset = info.style.offset.map(|value| value as f32);
@@ -757,18 +744,14 @@ impl SuePaint {
             lines.push(kept);
             return (lines, Some(pixels));
         }
-        let Some(before) = doc::raster(&cx.world.arena, layer)
-            .and_then(|raster| raster.bytes())
-            .map(<[u8]>::to_vec)
-        else {
+        let Some(before) = doc::held(&cx.world.arena, layer) else {
             lines.push(kept);
             return (lines, None);
         };
         lines.push(snapped);
         Self::paint_lines(cx, layer, &lines);
-        let patch = doc::raster(&cx.world.arena, layer).and_then(|raster| {
-            doc::diff_patch(&before, raster.bytes()?, raster.width(), raster.height())
-        });
+        let patch = doc::raster(&cx.world.arena, layer)
+            .and_then(|raster| crate::depth::patch(&before, raster));
         if let Some(doc) = self.docs.get_mut(self.active) {
             doc.compositor
                 .refresh(&cx.world.arena, [0, 0, u32::MAX, u32::MAX]);
@@ -821,8 +804,7 @@ impl SuePaint {
                     && info.style.visible
             })
             .filter_map(|info| {
-                let before = doc::raster(arena, info.id)?.clone();
-                before.bytes()?;
+                let before = doc::held(arena, info.id)?;
                 let geometry = vector::geometry(arena, info.id);
                 Some(ErasedLayer {
                     layer: info.id,

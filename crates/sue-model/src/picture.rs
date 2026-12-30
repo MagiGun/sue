@@ -25,6 +25,10 @@ pub const DPI: &str = "image.dpi";
 pub const SOURCE_ICC: &str = "image.source_icc";
 /// Layer opacity, 0 to 1 (`Float`).
 pub const OPACITY: &str = "style.opacity";
+/// A picture's color depth in bits a channel (`Int`): 16, or 8 when it is
+/// missing. The layers of a picture of 16 bits keep a fine part beside
+/// their bytes ([`sue_core::RasterTile2D::fine`]).
+pub const DEPTH: &str = "image.color_depth";
 /// Layer blend mode by [`BlendMode::name`] (`Text`).
 pub const BLEND: &str = "style.blend";
 /// `false` hides a layer (`Bool`).
@@ -77,6 +81,12 @@ pub fn picture_of(arena: &Arena, layer: EntityId) -> Option<EntityId> {
         .get_by_id(parent)
         .is_ok_and(is_picture)
         .then_some(parent)
+}
+
+/// `true` for a picture of 16 bits a channel ([`DEPTH`]).
+#[must_use]
+pub fn is_deep(picture: &Entity) -> bool {
+    picture.property(DEPTH).and_then(sue_core::Value::as_i64) == Some(16)
 }
 
 /// What a layer is.

@@ -1,7 +1,12 @@
 //! Input color management for common RGB matrix/TRC profiles. The
 //! source profile never becomes a proof or an output profile.
 
-use moxcms::{ColorProfile, DataColorSpace, Layout, ParsingOptions, TransformOptions};
+use std::sync::Arc;
+
+use moxcms::{
+    ColorProfile, DataColorSpace, Layout, ParsingOptions, TransformExecutor, TransformOptions,
+};
+use sue_core::Depth;
 
 /// Enough for an RGB matrix and three 65,536-entry tone curves.
 pub(crate) const LIMIT: usize = 1024 * 1024;
@@ -62,56 +67,71 @@ fn input_profile(bytes: &[u8]) -> Option<ColorProfile> {
         .then_some(profile)
 }
 
-/// Work in fixed strips. Alpha never enters the color transform. Failure
-/// to prepare the transform leaves the original bytes intact. An error
-/// during execution aborts the decode to prevent a partly converted image.
-pub(super) fn to_srgb(bytes: &[u8], rgba: &mut [u8]) -> Result<bool, String> {
-    profiles_to_srgb(bytes, std::iter::once(rgba))
+/// A sample the color library converts.
+pub(crate) trait Managed: Depth {
+    /// The conversion of `profile` into sRGB, when there is one.
+    fn to_srgb(profile: &[u8]) -> Option<ToSrgb<Self>>;
 }
 
-/// Prepare the color transform once for all the layers in one image.
-pub(crate) fn profiles_to_srgb<'a>(
-    bytes: &[u8],
-    planes: impl IntoIterator<Item = &'a mut [u8]>,
-) -> Result<bool, String> {
-    let Some(profile) = input_profile(bytes) else {
-        return Ok(false);
-    };
-    let Ok(transform) = profile.create_transform_8bit(
-        Layout::Rgb,
-        &ColorProfile::new_srgb(),
-        Layout::Rgb,
-        TransformOptions::default(),
-    ) else {
-        return Ok(false);
-    };
-    const STRIP: usize = 1024;
-    let mut input = [0u8; STRIP * 3];
-    let mut output = [0u8; STRIP * 3];
-    for strip in planes
-        .into_iter()
-        .flat_map(|rgba| rgba.chunks_mut(STRIP * 4))
-    {
-        let len = strip.len() / 4 * 3;
-        for (rgb, pixel) in input
-            .as_chunks_mut::<3>()
-            .0
-            .iter_mut()
-            .zip(strip.as_chunks::<4>().0)
-        {
-            rgb.copy_from_slice(&pixel[..3]);
+macro_rules! managed {
+    ($sample:ty, $create:ident) => {
+        impl Managed for $sample {
+            fn to_srgb(profile: &[u8]) -> Option<ToSrgb<Self>> {
+                input_profile(profile)?
+                    .$create(
+                        Layout::Rgb,
+                        &ColorProfile::new_srgb(),
+                        Layout::Rgb,
+                        TransformOptions::default(),
+                    )
+                    .ok()
+                    .map(ToSrgb)
+            }
         }
-        transform
-            .transform(&input[..len], &mut output[..len])
-            .map_err(|_| "photo color conversion failed")?;
-        for (rgb, pixel) in output
-            .as_chunks::<3>()
-            .0
-            .iter()
-            .zip(strip.as_chunks_mut::<4>().0)
-        {
-            pixel[..3].copy_from_slice(rgb);
-        }
+    };
+}
+
+managed!(u8, create_transform_8bit);
+managed!(u16, create_transform_16bit);
+
+/// A prepared color transform, used for all the layers in one image.
+pub(crate) struct ToSrgb<S>(Arc<dyn TransformExecutor<S> + Send + Sync>);
+
+impl<S: Managed> ToSrgb<S> {
+    /// `None` for a profile Sue does not convert; the pixels then stay as
+    /// they are.
+    pub(crate) fn new(profile: &[u8]) -> Option<Self> {
+        S::to_srgb(profile)
     }
-    Ok(true)
+
+    /// Works in fixed strips. Alpha never enters the color transform. An
+    /// error aborts the decode to prevent a partly converted image.
+    pub(crate) fn apply(&self, rgba: &mut [S]) -> Result<(), String> {
+        const STRIP: usize = 1024;
+        let mut input = [S::ZERO; STRIP * 3];
+        let mut output = [S::ZERO; STRIP * 3];
+        for strip in rgba.chunks_mut(STRIP * 4) {
+            let len = strip.len() / 4 * 3;
+            for (rgb, pixel) in input
+                .as_chunks_mut::<3>()
+                .0
+                .iter_mut()
+                .zip(strip.as_chunks::<4>().0)
+            {
+                rgb.copy_from_slice(&pixel[..3]);
+            }
+            self.0
+                .transform(&input[..len], &mut output[..len])
+                .map_err(|_| "photo color conversion failed")?;
+            for (rgb, pixel) in output
+                .as_chunks::<3>()
+                .0
+                .iter()
+                .zip(strip.as_chunks_mut::<4>().0)
+            {
+                pixel[..3].copy_from_slice(rgb);
+            }
+        }
+        Ok(())
+    }
 }

@@ -447,3 +447,24 @@ fn prores_speed() {
         }
     }
 }
+
+#[test]
+fn a_picture_of_16_bits_is_encoded_from_all_of_them() {
+    let samples: Vec<u16> = (0..64 * 32)
+        .flat_map(|i: u16| {
+            [
+                20_000 + i,
+                21_000 + i % 64 * 9,
+                30_000 - i,
+                u16::MAX - i % 200,
+            ]
+        })
+        .collect();
+    let tile =
+        RasterTile2D::from_samples16(64, 32, sue_core::PixelFormat::Rgba8, &samples).unwrap();
+    let mut encoder = ProRes::new(ProResProfile::P4444, 64, 32, (24, 1));
+    let whole = encoder.encode(FramePixels::U16(&samples)).unwrap();
+    assert!(encoder.encode_tile(&tile).unwrap() == whole);
+    let rounded = FramePixels::U8(tile.bytes().unwrap());
+    assert!(encoder.encode(rounded).unwrap() != whole);
+}

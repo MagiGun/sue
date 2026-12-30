@@ -144,16 +144,7 @@ pub fn edit_between(
             let (x, y) = (tx * TILE, ty * TILE);
             let (w, h) = ((x + TILE).min(width) - x, (y + TILE).min(height) - y);
             let (x, y, w, h) = (x as u32, y as u32, w as u32, h as u32);
-            let old = RasterPatch::read(before, x, y, w, h)?;
-            let new = RasterPatch::read(after, x, y, w, h)?;
-            (old != new).then_some(RasterPatch {
-                x,
-                y,
-                width: w,
-                height: h,
-                before: old,
-                after: new,
-            })
+            RasterPatch::between(before, after, [x, y, w, h]).filter(|patch| !patch.is_same())
         })
         .collect();
     RasterEdit::new(id, label, patches)

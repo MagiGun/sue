@@ -1,10 +1,12 @@
 //! Tonal corrections and filters that rewrite a layer's pixels.
 //!
-//! Each [`Filter`] works on straight RGBA8 pixels. With a selection, the
+//! Each [`Filter`] works on straight RGBA pixels of 8 or 16 bits a
+//! channel. With a selection, the
 //! result is mixed in by the selection's coverage, so only the selected
 //! area changes. The studio previews a filter in place and records the
 //! changed rectangle as one undo step when it is applied.
 
+use crate::depth::Depth;
 use crate::select::Selection;
 
 /// A pixel operation with its settings.
@@ -491,9 +493,9 @@ impl Filter {
 
     /// Runs the filter over a layer's pixels. `offset` is where the layer
     /// sits in the picture, for reading the selection.
-    pub fn apply(
+    pub fn apply<S: Depth>(
         &self,
-        pixels: &mut [u8],
+        pixels: &mut [S],
         width: u32,
         height: u32,
         selection: Option<&Selection>,
@@ -508,9 +510,8 @@ impl Filter {
                 let stride = width as usize * 4;
                 by_rows(pixels, stride, |y, row| {
                     for (pixel, soft) in row.iter_mut().zip(&soft[y * stride..][..stride]) {
-                        let value =
-                            f32::from(*pixel) + (f32::from(*pixel) - f32::from(*soft)) * amount;
-                        *pixel = value.round().clamp(0.0, 255.0) as u8;
+                        let value = pixel.level() + (pixel.level() - soft.level()) * amount;
+                        *pixel = S::round(value);
                     }
                 });
             }
@@ -741,16 +742,16 @@ impl Filter {
                 strength,
                 rgb,
             } => {
-                let soft = blurred_values(&alphas(pixels), width, height, radius.max(0.5));
+                let soft = blurred_values::<S>(&alphas(pixels), width, height, radius.max(0.5));
                 for (pixel, glow) in pixels.as_chunks_mut::<4>().0.iter_mut().zip(soft) {
                     // The light spreads round the drawing and brightens it
                     // a little too.
                     let light = (glow * strength * 1.8).clamp(0.0, 1.0);
                     under(pixel, rgb, light);
                     for (channel, value) in pixel.iter_mut().take(3).zip(rgb) {
-                        let (a, b) = (f32::from(*channel) / 255.0, f32::from(value) / 255.0);
+                        let (a, b) = (channel.unit(), f32::from(value) / 255.0);
                         let screen = 1.0 - (1.0 - a) * (1.0 - b * light * 0.1);
-                        *channel = (screen * 255.0).round() as u8;
+                        *channel = S::round(screen * 255.0);
                     }
                 }
             }
@@ -775,7 +776,7 @@ impl Filter {
                     }
                 }
                 let shadow = if soft > 0.25 {
-                    blurred_values(&moved, width, height, soft)
+                    blurred_values::<S>(&moved, width, height, soft)
                 } else {
                     moved
                 };
@@ -786,13 +787,13 @@ impl Filter {
             Self::Inflate { size, depth } => {
                 // The shape's height: its alpha softened, so it rises from
                 // the edge to a plateau.
-                let height_map = blurred_values(&alphas(pixels), width, height, size.max(0.5));
+                let height_map = blurred_values::<S>(&alphas(pixels), width, height, size.max(0.5));
                 let at = |x: u32, y: u32| height_map[(y * width + x) as usize];
                 let gain = depth.clamp(0.0, 1.0) * size.max(0.5) * 0.55;
                 for y in 0..height {
                     for x in 0..width {
                         let index = ((y * width + x) * 4) as usize;
-                        if pixels[index + 3] == 0 {
+                        if pixels[index + 3] == S::ZERO {
                             continue;
                         }
                         let gx = at((x + 1).min(width - 1), y) - at(x.saturating_sub(1), y);
@@ -801,13 +802,13 @@ impl Filter {
                         let shade =
                             ((gx + gy) * std::f32::consts::FRAC_1_SQRT_2 * gain).clamp(-0.8, 0.8);
                         for channel in &mut pixels[index..index + 3] {
-                            let value = f32::from(*channel);
+                            let value = channel.level();
                             let lit = if shade > 0.0 {
                                 value + (255.0 - value) * shade
                             } else {
                                 value * (1.0 + shade)
                             };
-                            *channel = lit.round().clamp(0.0, 255.0) as u8;
+                            *channel = S::round(lit);
                         }
                     }
                 }
@@ -838,8 +839,8 @@ impl Filter {
                 for y in 0..height {
                     for x in 0..width {
                         let at = ((y * width + x) * 4) as usize;
-                        let [r, g, b] = [pixels[at], pixels[at + 1], pixels[at + 2]]
-                            .map(|v| f32::from(v) / 255.0);
+                        let [r, g, b] =
+                            [pixels[at], pixels[at + 1], pixels[at + 2]].map(Depth::unit);
                         let l = 0.299 * r + 0.587 * g + 0.114 * b;
                         // Toward sepia, faded, darker at the edges, grainy.
                         let sepia = [l * 1.07 + 0.08, l * 0.95 + 0.03, l * 0.75];
@@ -853,7 +854,7 @@ impl Filter {
                             ((c + (s - c) * a) * (1.0 - fade) + fade - edge + grain).clamp(0.0, 1.0)
                         });
                         for (channel, value) in out.enumerate() {
-                            pixels[at + channel] = (value * 255.0).round() as u8;
+                            pixels[at + channel] = S::round(value * 255.0);
                         }
                     }
                 }
@@ -875,9 +876,13 @@ impl Filter {
                             attenuation.clamp(0.0, 1.0),
                         );
                         let value = (((n - 0.5) * amplitude.max(0.0)) + 0.5).clamp(0.0, 1.0);
-                        let byte = (value * 255.0).round() as u8;
-                        pixels[((y * width + x) * 4) as usize..][..4]
-                            .copy_from_slice(&[byte, byte, byte, 255]);
+                        let gray = S::round(value * 255.0);
+                        pixels[((y * width + x) * 4) as usize..][..4].copy_from_slice(&[
+                            gray,
+                            gray,
+                            gray,
+                            S::FULL,
+                        ]);
                     }
                 }
             }
@@ -887,13 +892,13 @@ impl Filter {
                     for x in 0..width {
                         let t = fbm(x as f32 / scale, y as f32 / scale, 6).clamp(0.0, 1.0);
                         let mix = |a: u8, b: u8| {
-                            (f32::from(a) + (f32::from(b) - f32::from(a)) * t).round() as u8
+                            S::round(f32::from(a) + (f32::from(b) - f32::from(a)) * t)
                         };
                         pixels[((y * width + x) * 4) as usize..][..4].copy_from_slice(&[
                             mix(from[0], to[0]),
                             mix(from[1], to[1]),
                             mix(from[2], to[2]),
-                            255,
+                            S::FULL,
                         ]);
                     }
                 }
@@ -913,11 +918,9 @@ impl Filter {
                         if index % 4 == 3 {
                             continue;
                         }
-                        let difference = f32::from(*pixel) - f32::from(*soft);
+                        let difference = pixel.level() - soft.level();
                         if difference.abs() >= limit {
-                            *pixel = (f32::from(*pixel) + difference * amount)
-                                .round()
-                                .clamp(0.0, 255.0) as u8;
+                            *pixel = S::round(pixel.level() + difference * amount);
                         }
                     }
                 });
@@ -931,16 +934,15 @@ impl Filter {
             } => {
                 // A table per channel: the curves run once per value, not
                 // once per pixel.
-                let table = |curve: &sue_model::Response| -> [u8; 256] {
-                    std::array::from_fn(|value| {
-                        let out = curve.eval(rgb.eval(value as f32 / 255.0));
-                        (out.clamp(0.0, 1.0) * 255.0).round() as u8
-                    })
+                let table = |curve: &sue_model::Response| -> Vec<S> {
+                    (0..=S::FULL.raw())
+                        .map(|value| S::of_unit(curve.eval(rgb.eval(S::of_raw(value).unit()))))
+                        .collect()
                 };
                 let tables = [table(&red), table(&green), table(&blue)];
                 for pixel in pixels.as_chunks_mut::<4>().0 {
                     for (channel, table) in pixel.iter_mut().zip(&tables) {
-                        *channel = table[usize::from(*channel)];
+                        *channel = table[channel.raw() as usize];
                     }
                 }
             }
@@ -951,18 +953,20 @@ impl Filter {
                 jitter,
                 seed,
                 rgb,
-            } => crate::manga::focus_lines(
-                pixels,
-                width,
-                height,
-                [width as f32 / 2.0, height as f32 / 2.0],
-                count,
-                gap,
-                line,
-                jitter,
-                seed,
-                rgb,
-            ),
+            } => S::on_bytes(pixels, |pixels| {
+                crate::manga::focus_lines(
+                    pixels,
+                    width,
+                    height,
+                    [width as f32 / 2.0, height as f32 / 2.0],
+                    count,
+                    gap,
+                    line,
+                    jitter,
+                    seed,
+                    rgb,
+                )
+            }),
             Self::SpeedLines {
                 count,
                 angle,
@@ -970,15 +974,19 @@ impl Filter {
                 jitter,
                 seed,
                 rgb,
-            } => crate::manga::speed_lines(
-                pixels, width, height, count, angle, line, jitter, seed, rgb,
-            ),
+            } => S::on_bytes(pixels, |pixels| {
+                crate::manga::speed_lines(
+                    pixels, width, height, count, angle, line, jitter, seed, rgb,
+                )
+            }),
             Self::Tone {
                 density,
                 cell,
                 angle,
                 rgb,
-            } => crate::manga::tone(pixels, width, height, density, cell, angle, rgb),
+            } => S::on_bytes(pixels, |pixels| {
+                crate::manga::tone(pixels, width, height, density, cell, angle, rgb);
+            }),
             _ => by_rows(pixels, width as usize * 4, |y, row| {
                 for (x, pixel) in row.as_chunks_mut::<4>().0.iter_mut().enumerate() {
                     *pixel = self.point(*pixel, x as u32, y as u32);
@@ -1000,15 +1008,14 @@ impl Filter {
                         continue;
                     }
                     for channel in x * 4..x * 4 + 4 {
-                        let (old, new) = (f32::from(original[channel]), f32::from(row[channel]));
-                        row[channel] = (old + (new - old) * cover).round() as u8;
+                        let (old, new) = (original[channel].level(), row[channel].level());
+                        row[channel] = S::round(old + (new - old) * cover);
                     }
                 }
             });
         }
     }
 
-    /// The operation on one pixel (for the per-pixel filters).
     /// A correction as text, for a correction layer's setting; `None` for
     /// filters that are not corrections.
     #[must_use]
@@ -1169,10 +1176,27 @@ impl Filter {
         )
     }
 
-    pub(crate) fn point(&self, [r, g, b, a]: [u8; 4], x: u32, y: u32) -> [u8; 4] {
+    /// The operation on one pixel, straight RGBA (for the per-pixel
+    /// filters).
+    pub(crate) fn point<S: Depth>(&self, [r, g, b, a]: [S; 4], x: u32, y: u32) -> [S; 4] {
+        let out = self.at_point([r.unit(), g.unit(), b.unit(), a.unit()], x, y);
+        let alpha = match self {
+            Self::BrightnessToOpacity { .. } => S::of_unit(out[3]),
+            _ => a,
+        };
+        [
+            S::of_unit(out[0]),
+            S::of_unit(out[1]),
+            S::of_unit(out[2]),
+            alpha,
+        ]
+    }
+
+    /// [`Self::point`] on values of 0 to 1. The colors it gives may lie
+    /// outside.
+    pub(crate) fn at_point(&self, [r, g, b, a]: [f32; 4], x: u32, y: u32) -> [f32; 4] {
         let unit = |value: u8| f32::from(value) / 255.0;
-        let byte = |value: f32| (value.clamp(0.0, 1.0) * 255.0).round() as u8;
-        let rgb = [unit(r), unit(g), unit(b)];
+        let rgb = [r, g, b];
         let out = match *self {
             Self::Invert => rgb.map(|value| 1.0 - value),
             Self::BrightnessContrast {
@@ -1208,7 +1232,7 @@ impl Filter {
                 rgb.map(|value| value + grain)
             }
             Self::Recolor { rgb } => {
-                return [rgb[0], rgb[1], rgb[2], a];
+                return [unit(rgb[0]), unit(rgb[1]), unit(rgb[2]), a];
             }
             Self::ToneCurve {
                 rgb: all,
@@ -1269,7 +1293,12 @@ impl Filter {
             }
             Self::BrightnessToOpacity { rgb: color } => {
                 let luma = 0.299 * rgb[0] + 0.587 * rgb[1] + 0.114 * rgb[2];
-                return [color[0], color[1], color[2], byte(unit(a) * (1.0 - luma))];
+                return [
+                    unit(color[0]),
+                    unit(color[1]),
+                    unit(color[2]),
+                    a * (1.0 - luma),
+                ];
             }
             Self::GaussianBlur { .. }
             | Self::Sharpen { .. }
@@ -1307,7 +1336,7 @@ impl Filter {
             | Self::CurvedSurface { .. }
             | Self::Artistic { .. } => rgb,
         };
-        [byte(out[0]), byte(out[1]), byte(out[2]), a]
+        [out[0], out[1], out[2], a]
     }
 }
 
@@ -1354,39 +1383,16 @@ fn by_rows<T: Send>(buffer: &mut [T], stride: usize, work: impl Fn(usize, &mut [
     });
 }
 
-/// A byte value rounded as `f32::round` does (halves away from 0), done
-/// with a whole number cut, which a pixel loop does far faster.
-fn round(value: f32) -> f32 {
-    if (0.0..2_147_483_648.0).contains(&value) {
-        let whole = value as i32 as f32;
-        // Exact: `value` and `whole` lie within a step of each other.
-        if value - whole >= 0.5 {
-            whole + 1.0
-        } else {
-            whole
-        }
-    } else {
-        value.round()
-    }
-}
-
 /// `warp::sample` for a pixel loop: the same arithmetic in the same order
 /// (so the same bytes), with each alpha's fraction looked up.
-struct Sampler<'a> {
-    source: &'a [u8],
+struct Sampler<'a, S> {
+    source: &'a [S],
     width: u32,
     height: u32,
 }
 
-/// Each byte divided by 255, as `f32::from(byte) / 255.0` gives it.
-fn fractions() -> &'static [f32; 256] {
-    static TABLE: std::sync::OnceLock<[f32; 256]> = std::sync::OnceLock::new();
-    TABLE.get_or_init(|| std::array::from_fn(|value| value as f32 / 255.0))
-}
-
-impl Sampler<'_> {
-    fn at(&self, x: f32, y: f32) -> [u8; 4] {
-        let fraction = fractions();
+impl<S: Depth> Sampler<'_, S> {
+    fn at(&self, x: f32, y: f32) -> [S; 4] {
         let (x, y) = (x - 0.5, y - 0.5);
         let (x0, y0) = (x.floor(), y.floor());
         let (fx, fy) = (x - x0, y - y0);
@@ -1402,10 +1408,10 @@ impl Sampler<'_> {
         ];
         let mut add = |index: usize, weight: f32| {
             let pixel = &self.source[index..index + 4];
-            let a = fraction[usize::from(pixel[3])] * weight;
-            sum[0] += f32::from(pixel[0]) * a;
-            sum[1] += f32::from(pixel[1]) * a;
-            sum[2] += f32::from(pixel[2]) * a;
+            let a = pixel[3].fraction() * weight;
+            sum[0] += pixel[0].level() * a;
+            sum[1] += pixel[1].level() * a;
+            sum[2] += pixel[2].level() * a;
             alpha += a;
         };
         if bx >= 0 && by >= 0 && bx < w - 1 && by < h - 1 {
@@ -1427,20 +1433,25 @@ impl Sampler<'_> {
             }
         }
         if alpha <= 1e-6 {
-            return [0; 4];
+            return [S::ZERO; 4];
         }
         [
-            round(sum[0] / alpha).clamp(0.0, 255.0) as u8,
-            round(sum[1] / alpha).clamp(0.0, 255.0) as u8,
-            round(sum[2] / alpha).clamp(0.0, 255.0) as u8,
-            round(alpha * 255.0).clamp(0.0, 255.0) as u8,
+            S::round(sum[0] / alpha),
+            S::round(sum[1] / alpha),
+            S::round(sum[2] / alpha),
+            S::round(alpha * 255.0),
         ]
     }
 }
 
 /// `pixels` drawn again from where `from(x, y)` (picture pixel centers)
 /// says each one looks, bilinear.
-fn remap(pixels: &mut [u8], width: u32, height: u32, from: impl Fn(f32, f32) -> (f32, f32) + Sync) {
+fn remap<S: Depth>(
+    pixels: &mut [S],
+    width: u32,
+    height: u32,
+    from: impl Fn(f32, f32) -> (f32, f32) + Sync,
+) {
     let source = pixels.to_vec();
     let sampler = Sampler {
         source: &source,
@@ -1451,7 +1462,11 @@ fn remap(pixels: &mut [u8], width: u32, height: u32, from: impl Fn(f32, f32) -> 
         for (x, pixel) in row.as_chunks_mut::<4>().0.iter_mut().enumerate() {
             let (sx, sy) = from(x as f32 + 0.5, y as f32 + 0.5);
             let inside = sx >= 0.0 && sy >= 0.0 && sx <= width as f32 && sy <= height as f32;
-            *pixel = if inside { sampler.at(sx, sy) } else { [0; 4] };
+            *pixel = if inside {
+                sampler.at(sx, sy)
+            } else {
+                [S::ZERO; 4]
+            };
         }
     });
 }
@@ -1467,8 +1482,8 @@ fn along_steps<T>(steps: i32, each: impl Fn(f32) -> T) -> Vec<T> {
 
 /// Each pixel the average (premultiplied) of `count` samples at `at(x,
 /// y, step)` (the directional blurs).
-fn along(
-    pixels: &mut [u8],
+fn along<S: Depth>(
+    pixels: &mut [S],
     width: u32,
     height: u32,
     count: usize,
@@ -1480,7 +1495,6 @@ fn along(
         width,
         height,
     };
-    let fraction = fractions();
     let total = count as f32;
     by_rows(pixels, width as usize * 4, |y, row| {
         let py = y as f32 + 0.5;
@@ -1490,30 +1504,30 @@ fn along(
             for step in 0..count {
                 let (sx, sy) = at(px, py, step);
                 let sample = sampler.at(sx, sy);
-                let alpha = fraction[usize::from(sample[3])];
+                let alpha = sample[3].fraction();
                 for channel in 0..3 {
-                    sum[channel] += f32::from(sample[channel]) * alpha;
+                    sum[channel] += sample[channel].level() * alpha;
                 }
                 sum[3] += alpha;
             }
             if sum[3] > 0.0 {
                 for channel in 0..3 {
-                    pixel[channel] = round(sum[channel] / sum[3]).clamp(0.0, 255.0) as u8;
+                    pixel[channel] = S::round(sum[channel] / sum[3]);
                 }
             }
-            pixel[3] = round(sum[3] / total * 255.0).clamp(0.0, 255.0) as u8;
+            pixel[3] = S::round(sum[3] / total * 255.0);
         }
     });
 }
 
 /// Lines `by` pixels thicker (or, below 0, thinner): the layer's alpha
 /// grown or drawn in round, new pixels taking the color of the lines.
-fn line_width(pixels: &mut [u8], width: u32, height: u32, by: f32) {
+fn line_width<S: Depth>(pixels: &mut [S], width: u32, height: u32, by: f32) {
     let alpha = |inverted: bool| {
         let values: Vec<f32> = pixels
             .chunks(4)
             .map(|p| {
-                let a = f32::from(p[3]) / 255.0;
+                let a = p[3].unit();
                 if inverted { 1.0 - a } else { a }
             })
             .collect();
@@ -1528,19 +1542,18 @@ fn line_width(pixels: &mut [u8], width: u32, height: u32, by: f32) {
     if by >= 0.0 {
         // The color of the lines: the average of the opaque pixels.
         let (mut sum, mut count) = ([0.0_f32; 3], 0.0_f32);
-        for p in pixels.chunks(4).filter(|p| p[3] > 128) {
+        for p in pixels.chunks(4).filter(|p| p[3].level() > 128.0) {
             for channel in 0..3 {
-                sum[channel] += f32::from(p[channel]);
+                sum[channel] += p[channel].level();
             }
             count += 1.0;
         }
-        let ink = sum.map(|value| (value / count.max(1.0)).round() as u8);
+        let ink = sum.map(|value| S::round(value / count.max(1.0)));
         let grown = crate::effects::Edge::build(alpha(false), [0, 0, width, height], by);
         for (index, pixel) in pixels.chunks_mut(4).enumerate() {
-            let cover =
-                (grown.at(index as u32 % width, index as u32 / width) * 255.0).round() as u8;
+            let cover = S::round(grown.at(index as u32 % width, index as u32 / width) * 255.0);
             if cover > pixel[3] {
-                if pixel[3] == 0 {
+                if pixel[3] == S::ZERO {
                     pixel[..3].copy_from_slice(&ink);
                 }
                 pixel[3] = cover;
@@ -1550,7 +1563,7 @@ fn line_width(pixels: &mut [u8], width: u32, height: u32, by: f32) {
         let gaps = crate::effects::Edge::build(alpha(true), [0, 0, width, height], -by);
         for (index, pixel) in pixels.chunks_mut(4).enumerate() {
             let keep = 1.0 - gaps.at(index as u32 % width, index as u32 / width);
-            pixel[3] = (f32::from(pixel[3]) * keep).round() as u8;
+            pixel[3] = S::round(pixel[3].level() * keep);
         }
     }
 }
@@ -1619,7 +1632,7 @@ struct Artistic {
 /// Artistic: flat colors (blurred, then fewer tones, mixed with the
 /// original by `blending`) under drawn lines (Line Extraction's edges,
 /// thickened, their softness and opacity as set).
-fn artistic(pixels: &mut [u8], width: u32, height: u32, settings: &Artistic) {
+fn artistic<S: Depth>(pixels: &mut [S], width: u32, height: u32, settings: &Artistic) {
     let original = pixels.to_vec();
     let lines = settings.process != 2;
     let colors = settings.process != 1;
@@ -1639,11 +1652,11 @@ fn artistic(pixels: &mut [u8], width: u32, height: u32, settings: &Artistic) {
             line_width(&mut ink, width, height, grow);
         }
         for pixel in ink.as_chunks_mut::<4>().0 {
-            let mut alpha = f32::from(pixel[3]) / 255.0;
+            let mut alpha = pixel[3].unit();
             if !settings.antialias {
                 alpha = if alpha >= 0.5 { 1.0 } else { 0.0 };
             }
-            pixel[3] = (alpha * settings.line_opacity.clamp(0.0, 1.0) * 255.0).round() as u8;
+            pixel[3] = S::round(alpha * settings.line_opacity.clamp(0.0, 1.0) * 255.0);
         }
     }
     if colors {
@@ -1659,16 +1672,16 @@ fn artistic(pixels: &mut [u8], width: u32, height: u32, settings: &Artistic) {
             .zip(original.as_chunks::<4>().0)
         {
             for channel in 0..3 {
-                let value = f32::from(pixel[channel]) / 255.0;
+                let value = pixel[channel].unit();
                 let flat = (value * steps).round() / steps;
-                let mixed = flat + (f32::from(old[channel]) / 255.0 - flat) * keep;
-                pixel[channel] = (mixed.clamp(0.0, 1.0) * 255.0).round() as u8;
+                let mixed = flat + (old[channel].unit() - flat) * keep;
+                pixel[channel] = S::of_unit(mixed);
             }
             pixel[3] = old[3];
         }
     } else {
         // Lines only: on clear.
-        pixels.fill(0);
+        pixels.fill(S::ZERO);
     }
     if lines {
         for (pixel, line) in pixels
@@ -1677,30 +1690,28 @@ fn artistic(pixels: &mut [u8], width: u32, height: u32, settings: &Artistic) {
             .iter_mut()
             .zip(ink.as_chunks::<4>().0)
         {
-            let a = f32::from(line[3]) / 255.0;
+            let a = line[3].unit();
             if a <= 0.0 {
                 continue;
             }
-            let under = f32::from(pixel[3]) / 255.0;
+            let under = pixel[3].unit();
             let out = a + under * (1.0 - a);
             for channel in 0..3 {
-                let mixed =
-                    f32::from(line[channel]) * a + f32::from(pixel[channel]) * under * (1.0 - a);
-                pixel[channel] = (mixed / out.max(1e-6)).round().clamp(0.0, 255.0) as u8;
+                let mixed = line[channel].level() * a + pixel[channel].level() * under * (1.0 - a);
+                pixel[channel] = S::round(mixed / out.max(1e-6));
             }
-            pixel[3] = (out * 255.0).round() as u8;
+            pixel[3] = S::round(out * 255.0);
         }
     }
 }
 
 /// The brightness of each pixel over white, 0 to 1.
-fn luma_over_white(pixels: &[u8]) -> Vec<f32> {
+fn luma_over_white<S: Depth>(pixels: &[S]) -> Vec<f32> {
     pixels
         .chunks(4)
         .map(|p| {
-            let a = f32::from(p[3]) / 255.0;
-            let l = (0.299 * f32::from(p[0]) + 0.587 * f32::from(p[1]) + 0.114 * f32::from(p[2]))
-                / 255.0;
+            let a = p[3].unit();
+            let l = (0.299 * p[0].level() + 0.587 * p[1].level() + 0.114 * p[2].level()) / 255.0;
             l * a + (1.0 - a)
         })
         .collect()
@@ -1708,40 +1719,40 @@ fn luma_over_white(pixels: &[u8]) -> Vec<f32> {
 
 /// `values` (one a pixel) blurred by `radius`, through [`blur`].
 /// Every pixel's alpha, 0 to 1.
-fn alphas(pixels: &[u8]) -> Vec<f32> {
+fn alphas<S: Depth>(pixels: &[S]) -> Vec<f32> {
     pixels
         .as_chunks::<4>()
         .0
         .iter()
-        .map(|pixel| f32::from(pixel[3]) / 255.0)
+        .map(|pixel| pixel[3].unit())
         .collect()
 }
 
 /// `rgb` at `alpha` laid under `pixel` (straight alpha).
-fn under(pixel: &mut [u8; 4], rgb: [u8; 3], alpha: f32) {
-    let top = f32::from(pixel[3]) / 255.0;
+fn under<S: Depth>(pixel: &mut [S; 4], rgb: [u8; 3], alpha: f32) {
+    let top = pixel[3].unit();
     let out = top + alpha * (1.0 - top);
     if out <= 0.0 {
         return;
     }
     for (channel, value) in pixel.iter_mut().take(3).zip(rgb) {
-        let mixed = f32::from(*channel) * top + f32::from(value) * alpha * (1.0 - top);
-        *channel = (mixed / out).round().clamp(0.0, 255.0) as u8;
+        let mixed = channel.level() * top + f32::from(value) * alpha * (1.0 - top);
+        *channel = S::round(mixed / out);
     }
-    pixel[3] = (out * 255.0).round() as u8;
+    pixel[3] = S::round(out * 255.0);
 }
 
 ///
 /// The gray blurred as [`blur`] blurs an opaque gray picture, one channel
 /// instead of four alike: opaque, every channel is premultiplied by
 /// exactly 1 and summed alone, so the bytes are the same.
-fn blurred_values(values: &[f32], width: u32, height: u32, radius: f32) -> Vec<f32> {
+fn blurred_values<S: Depth>(values: &[f32], width: u32, height: u32, radius: f32) -> Vec<f32> {
     let (w, h) = (width as usize, height as usize);
     let mut data = vec![[0.0_f32; 1]; values.len()];
     by_rows(&mut data, w, |y, row| {
         let line = &values[y * w..][..w];
         for (out, value) in row.iter_mut().zip(line) {
-            *out = [f32::from((value.clamp(0.0, 1.0) * 255.0).round() as u8)];
+            *out = [S::of_unit(*value).level()];
         }
     });
     let mut scratch = vec![[0.0_f32; 1]; data.len()];
@@ -1753,7 +1764,7 @@ fn blurred_values(values: &[f32], width: u32, height: u32, radius: f32) -> Vec<f
     let mut out = vec![0.0_f32; values.len()];
     by_rows(&mut out, w, |y, row| {
         for (out, [value]) in row.iter_mut().zip(&data[y * w..][..w]) {
-            *out = f32::from(round(*value).clamp(0.0, 255.0) as u8) / 255.0;
+            *out = S::round(*value).unit();
         }
     });
     out
@@ -1769,8 +1780,8 @@ fn box_radius_of(radius: f32) -> usize {
 /// Line Extraction: where the picture is darker than its surroundings (a
 /// difference of a fine and a coarse gaussian), black line art on clear;
 /// areas darker than `black` fill in.
-fn extract_lines(
-    pixels: &mut [u8],
+fn extract_lines<S: Depth>(
+    pixels: &mut [S],
     width: u32,
     height: u32,
     sensitivity: f32,
@@ -1778,15 +1789,15 @@ fn extract_lines(
     smooth: f32,
 ) {
     let luma = luma_over_white(pixels);
-    let fine = blurred_values(&luma, width, height, smooth.max(0.5));
-    let coarse = blurred_values(&luma, width, height, smooth.max(0.5) * 2.5 + 1.0);
+    let fine = blurred_values::<S>(&luma, width, height, smooth.max(0.5));
+    let coarse = blurred_values::<S>(&luma, width, height, smooth.max(0.5) * 2.5 + 1.0);
     let gain = 4.0 + sensitivity.clamp(0.0, 1.0) * 40.0;
     for (index, pixel) in pixels.chunks_mut(4).enumerate() {
         let edge = ((coarse[index] - fine[index]) * gain - 0.15).clamp(0.0, 1.0);
         let dark = if luma[index] < black { 1.0 } else { 0.0 };
         let ink = edge.max(dark);
         let ink = ink * ink * (3.0 - 2.0 * ink);
-        pixel.copy_from_slice(&[0, 0, 0, (ink * 255.0).round() as u8]);
+        pixel.copy_from_slice(&[S::ZERO, S::ZERO, S::ZERO, S::round(ink * 255.0)]);
     }
 }
 
@@ -1794,11 +1805,11 @@ fn extract_lines(
 /// transparent pixels do not darken the edges.
 /// [`blur`] for the rest of the picture engine (Colorize softens with
 /// it).
-pub(crate) fn blur_pixels(pixels: &mut [u8], width: u32, height: u32, radius: f32) {
+pub(crate) fn blur_pixels<S: Depth>(pixels: &mut [S], width: u32, height: u32, radius: f32) {
     blur(pixels, width, height, radius);
 }
 
-fn blur(pixels: &mut [u8], width: u32, height: u32, radius: f32) {
+fn blur<S: Depth>(pixels: &mut [S], width: u32, height: u32, radius: f32) {
     let (w, h) = (width as usize, height as usize);
     let mut data = vec![[0.0_f32; 4]; w * h];
     {
@@ -1806,12 +1817,12 @@ fn blur(pixels: &mut [u8], width: u32, height: u32, radius: f32) {
         by_rows(&mut data, w, |y, row| {
             let line = &pixels[y * w * 4..][..w * 4];
             for (value, p) in row.iter_mut().zip(line.as_chunks::<4>().0) {
-                let alpha = f32::from(p[3]) / 255.0;
+                let alpha = p[3].unit();
                 *value = [
-                    f32::from(p[0]) * alpha,
-                    f32::from(p[1]) * alpha,
-                    f32::from(p[2]) * alpha,
-                    f32::from(p[3]),
+                    p[0].level() * alpha,
+                    p[1].level() * alpha,
+                    p[2].level() * alpha,
+                    p[3].level(),
                 ];
             }
         });
@@ -1828,16 +1839,16 @@ fn blur(pixels: &mut [u8], width: u32, height: u32, radius: f32) {
             let alpha = value[3] / 255.0;
             let color = |channel: f32| {
                 if alpha > 0.0 {
-                    round(channel / alpha).clamp(0.0, 255.0) as u8
+                    S::round(channel / alpha)
                 } else {
-                    0
+                    S::ZERO
                 }
             };
             *pixel = [
                 color(value[0]),
                 color(value[1]),
                 color(value[2]),
-                round(value[3]).clamp(0.0, 255.0) as u8,
+                S::round(value[3]),
             ];
         }
     });
@@ -1936,7 +1947,7 @@ fn box_pass<const N: usize>(
 }
 
 /// Averages square blocks.
-fn mosaic(pixels: &mut [u8], width: u32, height: u32, size: u32) {
+fn mosaic<S: Depth>(pixels: &mut [S], width: u32, height: u32, size: u32) {
     for by in (0..height).step_by(size as usize) {
         for bx in (0..width).step_by(size as usize) {
             let (x1, y1) = ((bx + size).min(width), (by + size).min(height));
@@ -1946,11 +1957,11 @@ fn mosaic(pixels: &mut [u8], width: u32, height: u32, size: u32) {
                 for x in bx..x1 {
                     let at = ((y * width + x) * 4) as usize;
                     for channel in 0..4 {
-                        sum[channel] += u64::from(pixels[at + channel]);
+                        sum[channel] += u64::from(pixels[at + channel].raw());
                     }
                 }
             }
-            let mean = sum.map(|value| (value / count.max(1)) as u8);
+            let mean = sum.map(|value| S::of_raw((value / count.max(1)) as u32));
             for y in by..y1 {
                 for x in bx..x1 {
                     let at = ((y * width + x) * 4) as usize;
@@ -1967,7 +1978,7 @@ fn mosaic(pixels: &mut [u8], width: u32, height: u32, size: u32) {
 /// Layers with see-through parts smooth their coverage (new edge pixels
 /// take the blurred color); opaque layers (ink on white) smooth each
 /// color channel's darkness.
-fn smart_smooth(pixels: &mut [u8], width: u32, height: u32, strength: f32) {
+fn smart_smooth<S: Depth>(pixels: &mut [S], width: u32, height: u32, strength: f32) {
     let sigma = 0.8 + 2.2 * strength.clamp(0.0, 1.0);
     let reach = (sigma * 2.0).ceil() as usize;
     let (w, h) = (width as usize, height as usize);
@@ -1999,7 +2010,7 @@ fn smart_smooth(pixels: &mut [u8], width: u32, height: u32, strength: f32) {
     // sets that level, so thin lines keep their width and every line its
     // darkness.
     let smooth_field = |field: &[f32]| -> Vec<f32> {
-        let soft = blurred_values(field, width, height, sigma);
+        let soft = blurred_values::<S>(field, width, height, sigma);
         let (soft_peak, own_peak) = (nearby_peak(&soft), nearby_peak(field));
         let mut out = vec![0.0_f32; field.len()];
         by_rows(&mut out, w, |y, row| {
@@ -2019,13 +2030,17 @@ fn smart_smooth(pixels: &mut [u8], width: u32, height: u32, strength: f32) {
         });
         out
     };
-    let see_through = pixels.as_chunks::<4>().0.iter().any(|pixel| pixel[3] < 250);
+    let see_through = pixels
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .any(|pixel| pixel[3] < S::of_byte(250));
     if see_through {
         let alpha: Vec<f32> = pixels
             .as_chunks::<4>()
             .0
             .iter()
-            .map(|pixel| f32::from(pixel[3]) / 255.0)
+            .map(|pixel| pixel[3].unit())
             .collect();
         let smoothed = smooth_field(&alpha);
         let mut colors = pixels.to_vec();
@@ -2033,10 +2048,10 @@ fn smart_smooth(pixels: &mut [u8], width: u32, height: u32, strength: f32) {
         by_rows(pixels, w * 4, |y, row| {
             for (x, pixel) in row.as_chunks_mut::<4>().0.iter_mut().enumerate() {
                 let index = y * w + x;
-                if pixel[3] == 0 {
+                if pixel[3] == S::ZERO {
                     pixel[..3].copy_from_slice(&colors[index * 4..index * 4 + 3]);
                 }
-                pixel[3] = (smoothed[index] * 255.0).round() as u8;
+                pixel[3] = S::round(smoothed[index] * 255.0);
             }
         });
     } else {
@@ -2047,7 +2062,7 @@ fn smart_smooth(pixels: &mut [u8], width: u32, height: u32, strength: f32) {
                 by_rows(&mut dark, w, |y, row| {
                     let line = &pixels[y * w * 4..][..w * 4];
                     for (value, pixel) in row.iter_mut().zip(line.as_chunks::<4>().0) {
-                        *value = 1.0 - f32::from(pixel[channel]) / 255.0;
+                        *value = 1.0 - pixel[channel].unit();
                     }
                 });
             }
@@ -2055,7 +2070,7 @@ fn smart_smooth(pixels: &mut [u8], width: u32, height: u32, strength: f32) {
             by_rows(pixels, w * 4, |y, row| {
                 let line = &smoothed[y * w..][..w];
                 for (pixel, value) in row.as_chunks_mut::<4>().0.iter_mut().zip(line) {
-                    pixel[channel] = ((1.0 - value) * 255.0).round() as u8;
+                    pixel[channel] = S::round((1.0 - value) * 255.0);
                 }
             });
         }
@@ -2066,14 +2081,14 @@ fn smart_smooth(pixels: &mut [u8], width: u32, height: u32, strength: f32) {
 /// row by row through a running sum of each row's span in the disc.
 /// Whole numbers throughout, so however the rows are split the bytes
 /// are the same.
-fn lens_blur(pixels: &mut [u8], width: u32, height: u32, radius: u32) {
+fn lens_blur<S: Depth>(pixels: &mut [S], width: u32, height: u32, radius: u32) {
     let (w, h, r) = (width as i64, height as i64, i64::from(radius));
     // Each row's half width in the disc.
     let spans: Vec<i64> = (-r..=r)
         .map(|dy| (((r * r - dy * dy) as f64).sqrt()).floor() as i64)
         .collect();
-    // Running sums along every row, per channel (a row of 255s stays
-    // well inside 32 bits).
+    // Running sums along every row, per channel. A long row of 16 bits
+    // may run past 32 of them, which cancels out in the differences.
     let stride = (w + 1) as usize;
     let mut sums = vec![[0_u32; 4]; stride * h as usize];
     {
@@ -2083,7 +2098,7 @@ fn lens_blur(pixels: &mut [u8], width: u32, height: u32, radius: u32) {
             for (x, pixel) in line.as_chunks::<4>().0.iter().enumerate() {
                 let mut next = row[x];
                 for channel in 0..4 {
-                    next[channel] += u32::from(pixel[channel]);
+                    next[channel] = next[channel].wrapping_add(pixel[channel].raw());
                 }
                 row[x + 1] = next;
             }
@@ -2105,12 +2120,12 @@ fn lens_blur(pixels: &mut [u8], width: u32, height: u32, radius: u32) {
                 let base = line as usize * stride;
                 let (a, b) = (sums[base + from as usize], sums[base + to as usize]);
                 for channel in 0..4 {
-                    total[channel] += b[channel] - a[channel];
+                    total[channel] += b[channel].wrapping_sub(a[channel]);
                 }
                 count += (to - from) as u32;
             }
             for channel in 0..4 {
-                pixel[channel] = (total[channel] / count.max(1)) as u8;
+                pixel[channel] = S::of_raw(total[channel] / count.max(1));
             }
         }
     });
@@ -2118,7 +2133,7 @@ fn lens_blur(pixels: &mut [u8], width: u32, height: u32, radius: u32) {
 
 /// Remove JPEG Noise: each pixel moved toward its neighbours that are
 /// close to it in color (the blocks and ringing), not across edges.
-fn remove_jpeg_noise(pixels: &mut [u8], width: u32, height: u32, strength: f32) {
+fn remove_jpeg_noise<S: Depth>(pixels: &mut [S], width: u32, height: u32, strength: f32) {
     let source = pixels.to_vec();
     let limit = 8.0 + 40.0 * strength;
     let (w, h) = (width as i64, height as i64);
@@ -2137,14 +2152,13 @@ fn remove_jpeg_noise(pixels: &mut [u8], width: u32, height: u32, strength: f32) 
                     let near = ((ny * w + nx) * 4) as usize;
                     let distance = (0..3)
                         .map(|channel| {
-                            (f32::from(source[near + channel]) - f32::from(source[at + channel]))
-                                .abs()
+                            (source[near + channel].level() - source[at + channel].level()).abs()
                         })
                         .fold(0.0, f32::max);
                     if distance <= limit {
                         let k = 1.0 - distance / (limit + 1.0);
                         for channel in 0..3 {
-                            total[channel] += f32::from(source[near + channel]) * k;
+                            total[channel] += source[near + channel].level() * k;
                         }
                         weight += k;
                     }
@@ -2152,8 +2166,8 @@ fn remove_jpeg_noise(pixels: &mut [u8], width: u32, height: u32, strength: f32) 
             }
             for channel in 0..3 {
                 let smooth = total[channel] / weight.max(1e-3);
-                let was = f32::from(source[at + channel]);
-                row[x as usize * 4 + channel] = (was + (smooth - was) * strength).round() as u8;
+                let was = source[at + channel].level();
+                row[x as usize * 4 + channel] = S::round(was + (smooth - was) * strength);
             }
         }
     });
@@ -2161,7 +2175,7 @@ fn remove_jpeg_noise(pixels: &mut [u8], width: u32, height: u32, strength: f32) 
 
 /// Crystallize: a scattered point in each `size` square, and every pixel
 /// the color of the point nearest it.
-fn crystallize(pixels: &mut [u8], width: u32, height: u32, size: u32) {
+fn crystallize<S: Depth>(pixels: &mut [S], width: u32, height: u32, size: u32) {
     let (columns, rows) = (width.div_ceil(size), height.div_ceil(size));
     // The same scatter every time, so a preview matches the result.
     let hash = |x: u32, y: u32, salt: u32| {
@@ -2418,7 +2432,7 @@ mod tests {
     fn line_extraction_finds_the_lines_of_a_picture() {
         // A gray photo-like ground with a dark stripe and a black blot.
         let (w, h) = (60_u32, 40_u32);
-        let mut pixels = Vec::new();
+        let mut pixels: Vec<u8> = Vec::new();
         for y in 0..h {
             for x in 0..w {
                 let value = if (28..31).contains(&x) {
@@ -2550,16 +2564,16 @@ mod tests {
 
     #[test]
     fn point_filters_follow_their_definitions() {
-        let mut pixels = vec![10, 20, 30, 200];
+        let mut pixels = vec![10_u8, 20, 30, 200];
         Filter::Invert.apply(&mut pixels, 1, 1, None, [0, 0]);
         assert_eq!(pixels, [245, 235, 225, 200]);
-        let mut gray = vec![100, 100, 100, 255];
+        let mut gray = vec![100_u8, 100, 100, 255];
         Filter::Binarize { threshold: 0.5 }.apply(&mut gray, 1, 1, None, [0, 0]);
         assert_eq!(gray, [0, 0, 0, 255]);
-        let mut poster = vec![100, 200, 0, 255];
+        let mut poster = vec![100_u8, 200, 0, 255];
         Filter::Posterize { levels: 2 }.apply(&mut poster, 1, 1, None, [0, 0]);
         assert_eq!(poster, [0, 255, 0, 255]);
-        let mut red = vec![255, 0, 0, 255];
+        let mut red = vec![255_u8, 0, 0, 255];
         Filter::HueSaturation {
             hue: 120.0,
             saturation: 0.0,
@@ -2567,10 +2581,10 @@ mod tests {
         }
         .apply(&mut red, 1, 1, None, [0, 0]);
         assert_eq!(red, [0, 255, 0, 255]);
-        let mut white = vec![255, 255, 255, 255, 0, 0, 0, 255];
+        let mut white = vec![255_u8, 255, 255, 255, 0, 0, 0, 255];
         Filter::BrightnessToOpacity { rgb: [9, 9, 9] }.apply(&mut white, 2, 1, None, [0, 0]);
         assert_eq!(white, [9, 9, 9, 0, 9, 9, 9, 255]);
-        let mut same = vec![1, 2, 3, 4];
+        let mut same = vec![1_u8, 2, 3, 4];
         Filter::BrightnessContrast {
             brightness: 0.0,
             contrast: 0.0,
@@ -2581,7 +2595,7 @@ mod tests {
 
     #[test]
     fn blurs_keep_flat_areas_and_soften_edges() {
-        let mut flat = [50, 60, 70, 255].repeat(16 * 16);
+        let mut flat = [50_u8, 60, 70, 255].repeat(16 * 16);
         Filter::GaussianBlur { radius: 3.0 }.apply(&mut flat, 16, 16, None, [0, 0]);
         assert!(
             flat.as_chunks::<4>()
@@ -2589,7 +2603,7 @@ mod tests {
                 .iter()
                 .all(|p| *p == [50, 60, 70, 255])
         );
-        let mut edge = Vec::new();
+        let mut edge: Vec<u8> = Vec::new();
         for x in 0..16 {
             edge.extend(if x < 8 {
                 [0, 0, 0, 255]
@@ -2600,7 +2614,7 @@ mod tests {
         Filter::GaussianBlur { radius: 2.0 }.apply(&mut edge, 16, 1, None, [0, 0]);
         assert!(edge[7 * 4] > 0 && edge[8 * 4] < 255);
         // A clear neighbor does not darken a white pixel.
-        let mut halo = vec![255, 255, 255, 255, 0, 0, 0, 0];
+        let mut halo = vec![255_u8, 255, 255, 255, 0, 0, 0, 0];
         Filter::GaussianBlur { radius: 1.0 }.apply(&mut halo, 2, 1, None, [0, 0]);
         assert_eq!(&halo[..3], &[255, 255, 255]);
         let mut blocks = image();
@@ -2705,7 +2719,7 @@ mod tests {
                 channel: 0
             })
         );
-        let mut pixel = vec![200, 200, 200, 255];
+        let mut pixel = vec![200_u8, 200, 200, 255];
         filter.apply(&mut pixel, 1, 1, None, [0, 0]);
         assert_eq!(&pixel[..3], &[100, 200, 200], "only red changes");
         assert!(filter.per_channel());
@@ -2741,7 +2755,7 @@ mod tests {
         // A half opaque stop mixes its color over the original.
         map.stop_mut(0).unwrap().alpha = 128;
         let half = Filter::Gradient { map };
-        let mut pixel = vec![0, 0, 0, 255];
+        let mut pixel = vec![0_u8, 0, 0, 255];
         half.apply(&mut pixel, 1, 1, None, [0, 0]);
         assert_eq!(&pixel[..3], &[0, 0, 128]);
     }

@@ -53,7 +53,10 @@ pub fn set_canvas_preview(doc: &mut ClipDocument, tile: &RasterTile2D) -> bool {
         return false;
     }
     let canvas = if doc.canvas_id == 0 { 1 } else { doc.canvas_id };
-    let Ok(data) = crate::raster::encode_png(tile) else {
+    // 8 bits a channel, as in every .clip file.
+    let mut tile = tile.clone();
+    tile.set_deep(false);
+    let Ok(data) = crate::raster::encode_png(&tile) else {
         return false;
     };
     if !bytes_match(&data, w, h) {

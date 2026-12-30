@@ -189,11 +189,7 @@ impl SuePaint {
         }
         let moving = hit.is_some() && !picked.is_empty();
         self.picked_lines = Some((info.id, picked));
-        if moving
-            && let Some(before) = doc::raster(&cx.world.arena, info.id)
-                .and_then(|raster| raster.bytes())
-                .map(<[u8]>::to_vec)
-        {
+        if moving && let Some(before) = doc::held(&cx.world.arena, info.id) {
             self.gesture = Some(Gesture::MoveLines {
                 layer: info.id,
                 before,
@@ -333,12 +329,7 @@ impl SuePaint {
             .unwrap_or_default();
         let lines = crate::vector::moved(base, &picked, *by);
         let layer = *layer;
-        if let Some(raster) = doc::raster_mut(&mut cx.world.arena, layer)
-            && let Some(painted) = crate::vector::render(&lines, raster.width(), raster.height())
-            && let (Some(into), Some(from)) = (raster.bytes_mut(), painted.bytes())
-        {
-            into.copy_from_slice(from);
-        }
+        Self::paint_lines(cx, layer, &lines);
         if let Some(doc) = self.docs.get_mut(self.active) {
             doc.compositor
                 .refresh(&cx.world.arena, [0, 0, u32::MAX, u32::MAX]);
@@ -368,7 +359,7 @@ impl SuePaint {
             .unwrap_or_default();
         let lines = crate::vector::moved(&base, &picked, by);
         let pixels = doc::raster(&cx.world.arena, layer).and_then(|raster| {
-            let patch = doc::diff_patch(&before, raster.bytes()?, raster.width(), raster.height())?;
+            let patch = crate::depth::patch(&before, raster)?;
             Some(sue_core::txn::RasterEdit::new(
                 layer,
                 tr!("move-lines"),

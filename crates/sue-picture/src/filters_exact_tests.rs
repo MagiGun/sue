@@ -480,10 +480,12 @@ fn lens_blur_over_many_rows_gives_the_very_same_bytes() {
 
 #[test]
 fn rounding_by_a_whole_number_cut_is_what_round_gives() {
+    let round = |level: f32| f32::from(<u8 as Depth>::round(level));
+    let whole = |level: f32| level.round().clamp(0.0, 255.0);
     let mut value = 0.0_f32;
     while value < 600.0 {
         for v in [value, value.next_up(), value.next_down().max(0.0)] {
-            assert_eq!(round(v), v.round(), "{v}");
+            assert_eq!(round(v), whole(v), "{v}");
         }
         value += 0.125;
     }
@@ -496,9 +498,9 @@ fn rounding_by_a_whole_number_cut_is_what_round_gives() {
         2.5,
         8_388_607.5,
     ] {
-        assert_eq!(round(v), v.round(), "{v}");
+        assert_eq!(round(v), whole(v), "{v}");
     }
-    assert!(round(f32::NAN).is_nan());
+    assert_eq!(round(f32::NAN), 0.0);
 }
 
 /// Smart Smoothing's gray blurred as it was: four alike channels.

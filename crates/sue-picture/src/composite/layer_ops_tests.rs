@@ -25,6 +25,7 @@ fn layered(size: [u32; 2], count: usize) -> (Arena, EntityId, Vec<EntityId>) {
         dpi: 350.0,
         paper: Some(Color::srgb8(255, 255, 255)),
         timelapse: false,
+        deep: false,
     })
     .unwrap();
     edit.apply(&mut arena).unwrap();
@@ -506,6 +507,7 @@ fn playback_speed(size: [u32; 2]) {
         dpi: 350.0,
         paper: Some(Color::srgb8(255, 255, 255)),
         timelapse: false,
+        deep: false,
     })
     .unwrap();
     edit.apply(&mut arena).unwrap();

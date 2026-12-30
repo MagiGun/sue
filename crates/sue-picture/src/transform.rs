@@ -6,6 +6,7 @@
 //! quad, worked backwards so every pixel of the result samples the piece
 //! with premultiplied bilinear filtering.
 
+use crate::depth::Depth;
 use crate::select::Selection;
 
 /// A quad's corners: top left, top right, bottom right, bottom left.
@@ -350,7 +351,7 @@ impl Lattice {
 
     /// `source` (RGBA8, `width` by `height`) bent by the lattice.
     #[must_use]
-    pub fn apply(&self, source: &[u8], width: u32, height: u32) -> Vec<u8> {
+    pub fn apply<S: Depth>(&self, source: &[S], width: u32, height: u32) -> Vec<S> {
         if self.from == self.to {
             return source.to_vec();
         }
@@ -370,17 +371,17 @@ impl Lattice {
 /// (in the layer's pixels), or all of its pixels. Returns the piece's
 /// rectangle `[x0, y0, x1, y1]`, its pixels and the layer without it.
 #[must_use]
-pub fn lift(
-    pixels: &[u8],
+pub fn lift<S: Depth>(
+    pixels: &[S],
     width: u32,
     height: u32,
     selection: Option<&Selection>,
-) -> Option<([u32; 4], Vec<u8>, Vec<u8>)> {
+) -> Option<([u32; 4], Vec<S>, Vec<S>)> {
     let cover = |x: u32, y: u32| selection.map_or(1.0, |selection| selection.at(x, y));
     let mut bounds: Option<[u32; 4]> = None;
     for y in 0..height {
         for x in 0..width {
-            if pixels[((y * width + x) * 4 + 3) as usize] == 0 || cover(x, y) <= 0.0 {
+            if pixels[((y * width + x) * 4 + 3) as usize] == S::ZERO || cover(x, y) <= 0.0 {
                 continue;
             }
             bounds = Some(match bounds {
@@ -391,7 +392,7 @@ pub fn lift(
     }
     let [x0, y0, x1, y1] = bounds?;
     let (w, h) = (x1 - x0, y1 - y0);
-    let mut piece = vec![0; (w * h * 4) as usize];
+    let mut piece = vec![S::ZERO; (w * h * 4) as usize];
     let mut rest = pixels.to_vec();
     for y in y0..y1 {
         for x in x0..x1 {
@@ -399,8 +400,8 @@ pub fn lift(
             let to = (((y - y0) * w + (x - x0)) * 4) as usize;
             let share = cover(x, y);
             piece[to..to + 4].copy_from_slice(&pixels[at..at + 4]);
-            piece[to + 3] = (f32::from(pixels[at + 3]) * share).round() as u8;
-            rest[at + 3] = (f32::from(pixels[at + 3]) * (1.0 - share)).round() as u8;
+            piece[to + 3] = S::round(pixels[at + 3].level() * share);
+            rest[at + 3] = S::round(pixels[at + 3].level() * (1.0 - share));
         }
     }
     Some(([x0, y0, x1, y1], piece, rest))
@@ -444,13 +445,13 @@ impl Interpolation {
     /// The pixel of `source` (`width` by `height`, straight RGBA8) at
     /// `x`, `y` (pixel centres at halves), transparent outside it.
     #[must_use]
-    pub fn sample(self, source: &[u8], width: u32, height: u32, x: f32, y: f32) -> [u8; 4] {
+    pub fn sample<S: Depth>(self, source: &[S], width: u32, height: u32, x: f32, y: f32) -> [S; 4] {
         match self {
             Self::Smooth => crate::warp::sample(source, width, height, x, y),
             Self::Nearest => {
                 let (nx, ny) = (x.floor(), y.floor());
                 if nx < 0.0 || ny < 0.0 || nx >= width as f32 || ny >= height as f32 {
-                    return [0; 4];
+                    return [S::ZERO; 4];
                 }
                 let at = ((ny as u32 * width + nx as u32) * 4) as usize;
                 [source[at], source[at + 1], source[at + 2], source[at + 3]]
@@ -474,7 +475,7 @@ fn cubic_weight(t: f32) -> f32 {
 
 /// Bicubic (Catmull-Rom) sampling over premultiplied colors, so a clear
 /// pixel's color never bleeds in; outside the source is clear.
-fn bicubic(source: &[u8], width: u32, height: u32, x: f32, y: f32) -> [u8; 4] {
+fn bicubic<S: Depth>(source: &[S], width: u32, height: u32, x: f32, y: f32) -> [S; 4] {
     let (x, y) = (x - 0.5, y - 0.5);
     let (x0, y0) = (x.floor(), y.floor());
     let (fx, fy) = (x - x0, y - y0);
@@ -493,22 +494,22 @@ fn bicubic(source: &[u8], width: u32, height: u32, x: f32, y: f32) -> [u8; 4] {
             }
             let at = ((py as u32 * width + px as u32) * 4) as usize;
             let weight = wx * wy;
-            let a = f32::from(source[at + 3]) / 255.0;
+            let a = source[at + 3].level() / 255.0;
             for channel in 0..3 {
-                sum[channel] += f32::from(source[at + channel]) * a * weight;
+                sum[channel] += source[at + channel].level() * a * weight;
             }
             sum[3] += a * weight;
         }
     }
     let alpha = sum[3].clamp(0.0, 1.0);
     if alpha <= 1e-6 {
-        return [0; 4];
+        return [S::ZERO; 4];
     }
     [
-        (sum[0] / alpha).round().clamp(0.0, 255.0) as u8,
-        (sum[1] / alpha).round().clamp(0.0, 255.0) as u8,
-        (sum[2] / alpha).round().clamp(0.0, 255.0) as u8,
-        (alpha * 255.0).round().clamp(0.0, 255.0) as u8,
+        S::round(sum[0] / alpha),
+        S::round(sum[1] / alpha),
+        S::round(sum[2] / alpha),
+        S::round(alpha * 255.0),
     ]
 }
 
@@ -516,14 +517,14 @@ fn bicubic(source: &[u8], width: u32, height: u32, x: f32, y: f32) -> [u8; 4] {
 /// (`size` pixels) laid over it on `quad`, straight RGBA8, sampled
 /// smoothly.
 #[must_use]
-pub fn place(
-    rest: &[u8],
+pub fn place<S: Depth>(
+    rest: &[S],
     width: u32,
     height: u32,
-    piece: &[u8],
+    piece: &[S],
     size: [u32; 2],
     quad: &Quad,
-) -> Vec<u8> {
+) -> Vec<S> {
     place_with(
         rest,
         width,
@@ -538,15 +539,15 @@ pub fn place(
 /// [`place`], sampling the piece as `interpolation` says.
 #[must_use]
 #[allow(clippy::too_many_arguments, reason = "place and how it samples")]
-pub fn place_with(
-    rest: &[u8],
+pub fn place_with<S: Depth>(
+    rest: &[S],
     width: u32,
     height: u32,
-    piece: &[u8],
+    piece: &[S],
     size: [u32; 2],
     quad: &Quad,
     sampling: Interpolation,
-) -> Vec<u8> {
+) -> Vec<S> {
     let whole_layer = [0, 0, width, height];
     let mut layer = rest.to_vec();
     place_into(
@@ -582,10 +583,10 @@ pub fn reach(quad: &Quad, [width, height]: [u32; 2]) -> Option<[u32; 4]> {
 /// [`place_with`] in place: `piece` laid over `out` (`layer` pixels, the
 /// layer without the piece) on `quad`, touching only the pixels inside
 /// `clip` (`[x0, y0, x1, y1]`), so a preview redraws only what changed.
-pub fn place_into(
-    out: &mut [u8],
+pub fn place_into<S: Depth>(
+    out: &mut [S],
     layer: [u32; 2],
-    piece: &[u8],
+    piece: &[S],
     size: [u32; 2],
     quad: &Quad,
     interpolation: Interpolation,
@@ -605,7 +606,7 @@ pub fn place_into(
         return;
     }
     let stride = layer[0] as usize * 4;
-    let paint_row = |y: u32, row: &mut [u8]| {
+    let paint_row = |y: u32, row: &mut [S]| {
         let cy = f64::from(y) + 0.5;
         for x in left..right {
             let Some([u, v]) = lookup.uv(f64::from(x) + 0.5, cy) else {
@@ -701,19 +702,19 @@ fn homogeneous_w(m: &Matrix, x: f64, y: f64) -> f64 {
 }
 
 /// Source-over: `top` (straight alpha) composited onto the pixel `dst`.
-fn lay_over(dst: &mut [u8], top: [u8; 4]) {
-    let cover = f32::from(top[3]) / 255.0;
+fn lay_over<S: Depth>(dst: &mut [S], top: [S; 4]) {
+    let cover = top[3].level() / 255.0;
     if cover <= 0.0 {
         return;
     }
-    let below = f32::from(dst[3]) / 255.0;
+    let below = dst[3].level() / 255.0;
     let through = 1.0 - cover;
     let result = cover + below * through;
     for (value, fresh) in dst.iter_mut().zip(top).take(3) {
-        let blend = f32::from(fresh) * cover + f32::from(*value) * below * through;
-        *value = (blend / result).round().clamp(0.0, 255.0) as u8;
+        let blend = fresh.level() * cover + value.level() * below * through;
+        *value = S::round(blend / result);
     }
-    dst[3] = (result * 255.0).round() as u8;
+    dst[3] = S::round(result * 255.0);
 }
 
 #[cfg(test)]
@@ -748,7 +749,7 @@ mod tests {
     #[test]
     fn a_lifted_piece_scales_into_its_new_place() {
         let (width, height) = (40, 40);
-        let mut pixels = vec![0; (width * height * 4) as usize];
+        let mut pixels = vec![0_u8; (width * height * 4) as usize];
         for y in 10..20 {
             for x in 10..20 {
                 pixels[((y * width + x) * 4) as usize..][..4].copy_from_slice(&[200, 30, 30, 255]);
@@ -781,7 +782,7 @@ mod tests {
             255,
             "the rest stays"
         );
-        assert!(lift(&[0; 64], 4, 4, None).is_none(), "nothing to lift");
+        assert!(lift(&[0_u8; 64], 4, 4, None).is_none(), "nothing to lift");
     }
 
     /// A square piece turned by half a radian and doubled still fills its

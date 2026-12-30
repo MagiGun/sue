@@ -12,6 +12,7 @@
 //! line without flags, the samples a simplified copy of it keeps.
 
 use crate::brush::Sample;
+use crate::depth::Depth;
 use crate::vector::{self, CONTROL, CORNER, Line};
 
 fn distance(a: [f32; 2], b: [f32; 2]) -> f32 {
@@ -737,11 +738,17 @@ pub fn redraw_width(lines: &mut [Line], path: &[([f32; 2], f32)], reach: f32) ->
 /// Remove dust: every speck of `pixels` (RGBA8, `width` by `height`) no
 /// wider or taller than `size` that lies inside `rect` (`[x0, y0, x1, y1]`)
 /// is cleared. Returns how many went.
-pub fn remove_dust(pixels: &mut [u8], width: u32, height: u32, rect: [u32; 4], size: u32) -> usize {
+pub fn remove_dust<S: Depth>(
+    pixels: &mut [S],
+    width: u32,
+    height: u32,
+    rect: [u32; 4],
+    size: u32,
+) -> usize {
     let (specks, count) = dust(pixels, width, height, rect, size, true);
     for (index, speck) in specks.iter().enumerate() {
         if *speck {
-            pixels[index * 4..index * 4 + 4].fill(0);
+            pixels[index * 4..index * 4 + 4].fill(S::ZERO);
         }
     }
     count
@@ -751,8 +758,8 @@ pub fn remove_dust(pixels: &mut [u8], width: u32, height: u32, rect: [u32; 4], s
 /// taller than `size` inside `rect`, ink all round it) is filled with
 /// `rgba`, so specks of paper left inside inked or painted areas go.
 /// Returns how many were filled.
-pub fn fill_leftover(
-    pixels: &mut [u8],
+pub fn fill_leftover<S: Depth>(
+    pixels: &mut [S],
     width: u32,
     height: u32,
     rect: [u32; 4],
@@ -762,7 +769,7 @@ pub fn fill_leftover(
     let (holes, count) = dust(pixels, width, height, rect, size, false);
     for (index, hole) in holes.iter().enumerate() {
         if *hole {
-            pixels[index * 4..index * 4 + 4].copy_from_slice(&rgba);
+            pixels[index * 4..index * 4 + 4].copy_from_slice(&rgba.map(S::of_byte));
         }
     }
     count
@@ -773,8 +780,8 @@ pub fn fill_leftover(
 /// pixels and 0 elsewhere, and how many there are. Pass a whole RGBA8
 /// raster or Gray8 layer mask. The mask's value is its coverage.
 #[must_use]
-pub fn dust_mask(
-    pixels: &[u8],
+pub fn dust_mask<S: Depth>(
+    pixels: &[S],
     width: u32,
     height: u32,
     rect: [u32; 4],
@@ -795,8 +802,8 @@ pub fn dust_mask(
 /// clear pixels joined at their sides, not touching the picture's edge)
 /// no wider or taller than `size` inside `rect`: which pixels they hold,
 /// and how many there are.
-fn dust(
-    pixels: &[u8],
+fn dust<S: Depth>(
+    pixels: &[S],
     width: u32,
     height: u32,
     rect: [u32; 4],
@@ -809,7 +816,7 @@ fn dust(
     // Alpha is the last channel in RGBA8 and the only one in Gray8.
     let stride = if pixels.len() == w * h { 1 } else { 4 };
     let wanted: Vec<bool> = (0..w * h)
-        .map(|index| (pixels[(index + 1) * stride - 1] > 0) == ink)
+        .map(|index| (pixels[(index + 1) * stride - 1] > S::ZERO) == ink)
         .collect();
     let mut found = vec![false; w * h];
     let mut seen = vec![false; w * h];

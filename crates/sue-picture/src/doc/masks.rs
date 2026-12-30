@@ -12,7 +12,7 @@
 //! does.
 
 use sue_core::txn::{DespawnEntity, SetProperty, SpawnEntity};
-use sue_core::{Arena, Entity, EntityId, PixelFormat, RasterTile2D, Relation, Value};
+use sue_core::{Arena, Depth, Entity, EntityId, PixelFormat, RasterTile2D, Relation, Value};
 use sue_model::picture::{self, LayerStyle};
 
 use super::{Edit, raster, size_of};
@@ -66,6 +66,11 @@ pub fn cover(mask: &RasterTile2D, x: i64, y: i64) -> f32 {
         return 0.0;
     }
     let index = y as usize * mask.width() as usize + x as usize;
+    if let (Some(bytes), Some(fine)) = (mask.bytes(), mask.fine()) {
+        let channels = mask.format().channels();
+        let at = (index + 1) * channels - 1;
+        return f32::from(sue_core::join16(bytes[at], fine[at])) / 65535.0;
+    }
     match mask.format() {
         PixelFormat::Gray8 => mask
             .bytes()
@@ -206,6 +211,28 @@ pub fn delete_mask(arena: &Arena, layer: EntityId) -> Option<Edit> {
     Some(Edit::new(tr!("delete-mask")).then(DespawnEntity::new(mask)))
 }
 
+/// `tile` with its alpha cut down by the mask `shape`, which sits at
+/// minus `shift` from it.
+fn masked<S: Depth>(
+    tile: &RasterTile2D,
+    shape: &RasterTile2D,
+    shift: [i64; 2],
+) -> Result<RasterTile2D, String> {
+    let mut pixels = S::read(tile)
+        .ok_or(tr!("the-layer-has-no-pixels"))?
+        .into_owned();
+    let width = tile.width() as usize;
+    let full = u64::from(S::FULL.raw());
+    for (index, pixel) in pixels.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+        let (x, y) = ((index % width) as i64, (index / width) as i64);
+        let shown = S::of_unit(cover(shape, x + shift[0], y + shift[1]));
+        let alpha = u64::from(pixel[3].raw()) * u64::from(shown.raw());
+        pixel[3] = S::of_raw(((alpha + full / 2) / full) as u32);
+    }
+    S::raster(tile.width(), tile.height(), PixelFormat::Rgba8, pixels)
+        .map_err(|error| error.to_string())
+}
+
 /// The edit that applies `layer`'s mask to its pixels, then deletes it.
 ///
 /// # Errors
@@ -222,22 +249,17 @@ pub fn apply_mask(arena: &Arena, layer: EntityId) -> Result<Edit, String> {
     if tile.format() != PixelFormat::Rgba8 {
         return Err(tr!("the-layer-has-no-pixels"));
     }
-    let mut pixels = tile.bytes().ok_or(tr!("the-layer-has-no-pixels"))?.to_vec();
     let base = arena
         .get_by_id(layer)
         .map(|entity| LayerStyle::of(entity).offset)
         .unwrap_or_default();
     let at = mask_offset(arena, layer).unwrap_or(base);
     let shift = [base[0] - at[0], base[1] - at[1]];
-    let width = tile.width() as usize;
-    for (index, pixel) in pixels.as_chunks_mut::<4>().0.iter_mut().enumerate() {
-        let (x, y) = ((index % width) as i64, (index / width) as i64);
-        let shown = cover(shape, x + shift[0], y + shift[1]);
-        let shown = (shown * 255.0).round() as u16;
-        pixel[3] = ((u16::from(pixel[3]) * shown + 127) / 255) as u8;
-    }
-    let applied = RasterTile2D::from_bytes(tile.width(), tile.height(), PixelFormat::Rgba8, pixels)
-        .map_err(|error| error.to_string())?;
+    let applied = if crate::depth::is_deep(arena, layer) {
+        masked::<u16>(tile, shape, shift)
+    } else {
+        masked::<u8>(tile, shape, shift)
+    }?;
     Ok(Edit::new(tr!("apply-mask-to-layer"))
         .then(sue_core::txn::ReplaceComponent::new(
             layer,

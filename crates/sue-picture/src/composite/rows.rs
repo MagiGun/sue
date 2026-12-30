@@ -340,6 +340,13 @@ pub(super) fn unit(byte: u8) -> f32 {
     TABLE[byte as usize]
 }
 
+/// A byte and its fine part (see [`sue_core::split16`]) as 0 to 1: what
+/// [`unit`] gives for a fine part of 0.
+#[inline]
+pub(super) fn unit16(byte: u8, fine: i8) -> f32 {
+    f32::from(sue_core::join16(byte, fine)) / 65535.0
+}
+
 /// One row of a mask as the fast path reads it: its bytes, the picture x
 /// of its first pixel, and the bytes a pixel takes (4 for `Rgba8`, whose
 /// last byte is the cover; 1 for `Gray8`).
@@ -360,6 +367,20 @@ impl MaskRow<'_> {
             0.0
         }
     }
+
+    /// [`Self::at`] with the mask's fine part.
+    fn at_deep(&self, x: u32, fine: Option<&[i8]>) -> f32 {
+        let Some(fine) = fine else {
+            return self.at(x);
+        };
+        let mx = i64::from(x) - self.left;
+        if mx >= 0 && (mx as usize) * self.step < self.bytes.len() {
+            let at = mx as usize * self.step + self.step - 1;
+            unit16(self.bytes[at], fine[at])
+        } else {
+            0.0
+        }
+    }
 }
 
 /// A layer as the fast path reads it along one row: the row's pixels and
@@ -374,8 +395,28 @@ pub(super) enum RowSource<'a> {
         left: i64,
         mask: Option<MaskRow<'a>>,
     },
+    /// [`Self::Pixels`] of a layer that keeps 16-bit samples, or whose
+    /// mask does.
+    Deep {
+        /// The layer's row, and its fine part when it has one.
+        bytes: &'a [u8],
+        fine: Option<&'a [i8]>,
+        left: i64,
+        mask: Option<(MaskRow<'a>, Option<&'a [i8]>)>,
+    },
     /// A folder composited on its own: its members' rows.
     Group(Vec<RowSource<'a>>),
+}
+
+/// The straight RGBA of picture pixel `x` in a row of 16-bit samples that
+/// starts at `left`; `None` when it is clear.
+fn deep_texel(bytes: &[u8], fine: Option<&[i8]>, left: i64, x: u32) -> Option<[f32; 4]> {
+    let at = usize::try_from(i64::from(x) - left).ok()? * 4;
+    let p = bytes.get(at..at + 4)?;
+    let fine = fine.map_or([0; 4], |fine| {
+        [fine[at], fine[at + 1], fine[at + 2], fine[at + 3]]
+    });
+    (p[3] != 0 || fine[3] > 0).then(|| [0, 1, 2, 3].map(|c| unit16(p[c], fine[c])))
 }
 
 impl Layer<'_> {
@@ -435,7 +476,23 @@ impl Layer<'_> {
                         },
                     }
                 });
-                RowSource::Pixels { bytes, left, mask }
+                let fine = raster.fine();
+                let mask_fine = self.mask.and_then(RasterTile2D::fine);
+                if fine.is_none() && mask_fine.is_none() {
+                    return RowSource::Pixels { bytes, left, mask };
+                }
+                RowSource::Deep {
+                    bytes,
+                    fine: fine.map(|fine| fine_row(raster, fine, *offset, y)),
+                    left,
+                    mask: mask.map(|row| {
+                        let fine = self.mask.zip(mask_fine);
+                        (
+                            row,
+                            fine.map(|(mask, fine)| fine_row(mask, fine, self.mask_offset, y)),
+                        )
+                    }),
+                }
             }
             Source::Group(members) => {
                 RowSource::Group(members.iter().map(|member| member.row(y)).collect())
@@ -466,6 +523,17 @@ fn raster_row(raster: &RasterTile2D, offset: [i64; 2], y: u32) -> (&[u8], i64) {
         bytes.get(start..start + stride).unwrap_or_default(),
         offset[0],
     )
+}
+
+/// The fine part of the row [`raster_row`] gives.
+fn fine_row<'a>(raster: &RasterTile2D, fine: &'a [i8], offset: [i64; 2], y: u32) -> &'a [i8] {
+    let ly = i64::from(y).saturating_sub(offset[1]);
+    if offset[0] <= -i64::from(raster.width()) || ly < 0 || ly >= i64::from(raster.height()) {
+        return &[];
+    }
+    let stride = raster.width() as usize * raster.format().channels();
+    let start = ly as usize * stride;
+    fine.get(start..start + stride).unwrap_or_default()
 }
 
 /// [`pixel`] for plain layers (see [`Layer::plain`]), reading each from
@@ -580,6 +648,23 @@ fn lay_plain(
             }
             source
         }
+        RowSource::Deep {
+            bytes,
+            fine,
+            left,
+            mask,
+        } => {
+            let Some(mut source) = deep_texel(bytes, *fine, *left, x) else {
+                if !layer.style.clip {
+                    state.base_alpha = 0.0;
+                }
+                return;
+            };
+            if let Some((mask, fine)) = mask {
+                source[3] *= mask.at_deep(x, *fine);
+            }
+            source
+        }
         RowSource::Group(rows) => {
             let Source::Group(members) = &layer.source else {
                 return;
@@ -639,14 +724,14 @@ pub(super) fn composite_span(layers: &[Layer<'_>], y: u32, x0: u32, x1: u32, row
     }
 }
 
-/// Runs `work(y, row)` for each `stride`-byte row of `buffer` (row `y0`
+/// Runs `work(y, row)` for each `stride`-long row of `buffer` (row `y0`
 /// first), spread over the cores when the area is large.
-pub(super) fn rows(
-    buffer: &mut [u8],
+pub(super) fn rows<T: Send>(
+    buffer: &mut [T],
     stride: usize,
     y0: u32,
     pixels: usize,
-    work: impl Fn(u32, &mut [u8]) + Sync,
+    work: impl Fn(u32, &mut [T]) + Sync,
 ) {
     if stride == 0 {
         return;

@@ -236,6 +236,7 @@ fn grouped_layer_and_photoshop_drops_check_later_exposures_before_inserting() {
                 height: 2,
                 layers: vec![PsdLayer::pixels("Line", 0, 0, 2, 2, vec![255; 16]); 2],
                 merged: vec![255; 16],
+                ..Psd::default()
             };
             let bytes = encode_psd(&document, false).unwrap();
             assert!(SuePaint::apply(cx, doc::set(b, picture::LOCKED, true)));

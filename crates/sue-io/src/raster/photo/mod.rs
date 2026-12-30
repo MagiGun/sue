@@ -2,7 +2,7 @@
 //! once, before the tile enters an arena or is used as a material.
 
 mod icc;
-pub(crate) use icc::{LIMIT as PROFILE_LIMIT, profiles_to_srgb};
+pub(crate) use icc::{LIMIT as PROFILE_LIMIT, Managed, ToSrgb};
 mod tags;
 
 #[cfg(test)]
@@ -10,7 +10,7 @@ mod tests;
 
 pub(super) use tags::{jpeg, png, tiff, webp};
 
-use sue_core::{Entity, PixelFormat, RasterTile2D, Value};
+use sue_core::{Entity, PixelFormat, Value};
 use sue_model::picture;
 
 use super::{DecodedRaster, RasterInfo};
@@ -71,11 +71,11 @@ pub(super) struct Metadata {
 }
 
 impl Metadata {
-    pub(super) fn finish(
+    pub(super) fn finish<S: Managed>(
         self,
         width: usize,
         height: usize,
-        mut pixels: Vec<u8>,
+        mut pixels: Vec<S>,
         color_model: &'static str,
         bits_per_sample: u32,
     ) -> Result<DecodedRaster, String> {
@@ -89,8 +89,9 @@ impl Metadata {
         if let Some(profile) = self.profile {
             if let Ok(bytes) = profile
                 && matches!(color_model, "RGB" | "RGB + alpha")
-                && icc::to_srgb(&bytes, &mut pixels)?
+                && let Some(to_srgb) = ToSrgb::<S>::new(&bytes)
             {
+                to_srgb.apply(&mut pixels)?;
                 photo.source_icc = Some(bytes);
             } else {
                 photo.icc_ignored = true;
@@ -107,7 +108,7 @@ impl Metadata {
         photo.dpi = self.density[usize::from(rotated)].or(self.density[usize::from(!rotated)]);
         let width = u32::try_from(width).map_err(|_| "the image is too wide")?;
         let height = u32::try_from(height).map_err(|_| "the image is too tall")?;
-        let tile = RasterTile2D::from_bytes(width, height, PixelFormat::Rgba8, pixels)
+        let tile = S::raster(width, height, PixelFormat::Rgba8, pixels)
             .map_err(|error| error.to_string())?;
         Ok(DecodedRaster {
             tile,
@@ -123,10 +124,15 @@ impl Metadata {
 }
 
 /// Apply all eight EXIF orientations to straight RGBA, moving all four
-/// bytes together. A quarter turn of a large phone photo needs only a
+/// samples together. A quarter turn of a large phone photo needs only a
 /// visited bit per pixel, not a second full-sized raster.
-fn orient(bytes: &mut [u8], width: usize, height: usize, orientation: u16) -> Result<(), String> {
-    let (pixels, _) = bytes.as_chunks_mut::<4>();
+fn orient<S: Copy>(
+    samples: &mut [S],
+    width: usize,
+    height: usize,
+    orientation: u16,
+) -> Result<(), String> {
+    let (pixels, _) = samples.as_chunks_mut::<4>();
     match orientation {
         2 => pixels.chunks_exact_mut(width).for_each(<[_]>::reverse),
         3 => pixels.reverse(),

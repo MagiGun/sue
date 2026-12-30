@@ -508,3 +508,25 @@ fn exposure_primaries_and_empty_alpha() {
         .push(channel("A", Samples::half([0.0; 2])));
     assert_eq!(first(&empty, 0.0), [0; 4]);
 }
+
+#[test]
+fn a_picture_of_16_bits_keeps_them() {
+    // Steps finer than 8 bits hold, dark and light, solid and see-through.
+    let samples: Vec<u16> = (0..256)
+        .flat_map(|i: u16| {
+            let alpha = if i.is_multiple_of(2) {
+                u16::MAX
+            } else {
+                40_000
+            };
+            [11 + i * 37, 30_000 + i * 13, u16::MAX - i * 29, alpha]
+        })
+        .collect();
+    let tile = RasterTile2D::from_samples16(16, 16, PixelFormat::Rgba8, &samples).unwrap();
+    let back = read(&encode(&tile).unwrap()).unwrap().flat(0.0).unwrap();
+    assert!(back.is_deep());
+    let off = back.samples16().unwrap().into_iter().zip(&samples);
+    let off = off.map(|(back, was)| back.abs_diff(*was)).max().unwrap();
+    // A half float has 11 bits of its own; one step of 8 bits is 257.
+    assert!(off <= 32, "{off}");
+}

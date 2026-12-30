@@ -154,9 +154,9 @@ impl Recent {
         let detail = match &self.issue {
             Issue::Brushes(report) => report.text(),
             Issue::Clip(summary) => format!("{summary}\n{}", tr!("import-review-check-clip")),
-            Issue::Photoshop(features, deep) => {
+            Issue::Photoshop(features, rounded) => {
                 let mut notes = photoshop::details(*features);
-                if *deep {
+                if *rounded {
                     notes.push(tr!("psd-depth"));
                 }
                 format!("{}\n{}", notes.join(", "), tr!("import-review-check-psd"))
@@ -288,11 +288,11 @@ impl Review {
         file: &str,
         source: &photoshop::Source<'_>,
     ) {
-        if source.deep || !photoshop::details(source.features).is_empty() {
+        if source.rounded || !photoshop::details(source.features).is_empty() {
             self.push(
                 Some(picture),
                 file,
-                Issue::Photoshop(source.features, source.deep),
+                Issue::Photoshop(source.features, source.rounded),
             );
         }
     }

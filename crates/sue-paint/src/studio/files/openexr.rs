@@ -222,6 +222,9 @@ impl SuePaint {
         let (picture, keys) = if let Some(picture) = current {
             let folder = (layers.len() > 1)
                 .then(|| Entity::empty(name, class::FOLDER).with_property(doc::OPEN, true));
+            for layer in &mut layers {
+                crate::depth::fit(&cx.world.arena, picture, layer);
+            }
             if let Some(folder) = &folder {
                 members.extend(layers.iter().map(|layer| (folder.id(), layer.id())));
             }
@@ -235,6 +238,7 @@ impl SuePaint {
             let mut image = Entity::empty(name, class::IMAGE)
                 .with_property(picture::WIDTH, i64::from(width))
                 .with_property(picture::HEIGHT, i64::from(height))
+                .with_property(picture::DEPTH, 16_i64)
                 .with_meta(sue_io::meta::BYTES, bytes.len().to_string());
             if sue_platform::fs::image_drop::bytes(path).is_none() {
                 image.set_meta(sue_io::meta::SOURCE, path.display().to_string());

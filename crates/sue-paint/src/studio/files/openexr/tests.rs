@@ -78,6 +78,12 @@ fn a_file_opens_as_a_canvas_with_its_layers() {
             ]
         );
         assert_eq!(paint.layer(), Some(doc::layers(arena, canvas)[0].id));
+        assert!(crate::depth::is_deep(arena, canvas));
+        assert!(
+            doc::raster(arena, paint.layer().unwrap())
+                .unwrap()
+                .is_deep()
+        );
         // Half of the light is 188 on the screen.
         assert_eq!(first_byte(arena, paint.layer().unwrap(), 0), 188);
         assert!(!paint.save_targets.contains_key(&canvas));
@@ -113,6 +119,8 @@ fn layers_brought_onto_a_canvas_come_in_a_folder_as_one_step() {
         let arena = &cx.world.arena;
         assert_eq!(doc::layers(arena, canvas).len(), before + 1);
         assert_eq!(doc::folder_of(arena, paint.layer().unwrap()), None);
+        let raster = doc::raster(arena, paint.layer().unwrap()).unwrap();
+        assert!(!raster.is_deep(), "a canvas of 8 bits stays one");
         let one = shown(arena, canvas).pop().unwrap();
         assert_eq!(one, ("one".to_owned(), true, [1, 0]));
     });

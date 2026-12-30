@@ -25,7 +25,7 @@ pub mod swatches;
 
 pub use convert::{
     fitted, flip_canvas, rasterize, resample, resize_canvas, resize_rgba, resize_rgba_rows,
-    rotate_canvas, vectorize,
+    rotate_canvas, shifted, vectorize,
 };
 pub use folders::{
     MEMBER, OPEN, delete_folder, folder_blend, folder_of, folders_around, is_folder, is_open,
@@ -69,6 +69,8 @@ use sue_core::{
     RasterTile2D, Relation, Value,
 };
 use sue_model::class;
+
+use crate::depth::{Depth, Pixels};
 use sue_model::picture::{self, LayerKind, LayerStyle};
 
 /// An edit of a picture: several arena steps undone as one.
@@ -92,6 +94,8 @@ pub struct NewPicture {
     pub paper: Option<Color>,
     /// It records its timelapse from the start.
     pub timelapse: bool,
+    /// 16 bits a channel instead of 8 (Color Depth).
+    pub deep: bool,
 }
 
 impl Default for NewPicture {
@@ -103,6 +107,7 @@ impl Default for NewPicture {
             dpi: 72.0,
             paper: Some(Color::srgb8(255, 255, 255)),
             timelapse: false,
+            deep: false,
         }
     }
 }
@@ -118,6 +123,7 @@ pub fn create(spec: &NewPicture) -> Result<(Edit, EntityId), String> {
 
 /// Creates a fresh canvas with named RGBA layers in bottom-to-top order.
 /// An empty list gives the same single transparent layer as [`create`].
+/// Layers that keep 16-bit samples make it a picture of 16 bits a channel.
 /// Paper, layers and picture form one reversible edit.
 ///
 /// # Errors
@@ -143,11 +149,15 @@ pub(crate) fn create_stack(
             MAX_SIDE = MAX_SIDE
         ));
     }
-    let image = Entity::empty(spec.name.clone(), class::IMAGE)
+    let deep = spec.deep || layers.iter().any(|(_, raster)| raster.is_deep());
+    let mut image = Entity::empty(spec.name.clone(), class::IMAGE)
         .with_property(picture::WIDTH, i64::from(spec.width))
         .with_property(picture::HEIGHT, i64::from(spec.height))
         .with_property(picture::DPI, spec.dpi)
         .with_property(crate::timelapse::RECORD, spec.timelapse);
+    if deep {
+        image = image.with_property(picture::DEPTH, 16_i64);
+    }
     let id = image.id();
     let mut edit = Edit::new(tr!("new", name = spec.name)).then(SpawnEntity::new(image));
     if layers.is_empty() {
@@ -212,10 +222,13 @@ pub fn adopt(arena: &Arena, layer: EntityId, name: &str) -> Result<(Edit, Entity
         .and_then(|photo| photo.properties().f64(picture::DPI))
         .filter(|dpi| (1.0..=10_000.0).contains(dpi))
         .unwrap_or(72.0);
-    let image = Entity::empty(name, class::IMAGE)
+    let mut image = Entity::empty(name, class::IMAGE)
         .with_property(picture::WIDTH, i64::from(width))
         .with_property(picture::HEIGHT, i64::from(height))
         .with_property(picture::DPI, dpi);
+    if raster.is_deep() {
+        image = image.with_property(picture::DEPTH, 16_i64);
+    }
     let id = image.id();
     let edit = Edit::new(tr!("open-in-sue-paint", name = name))
         .then(SpawnEntity::new(image))
@@ -274,6 +287,13 @@ pub fn layers(arena: &Arena, picture: EntityId) -> Vec<LayerInfo> {
         .collect()
 }
 
+/// Layer `id`'s pixels as they are now ([`raster_to_edit`]), to go back
+/// to; `None` for float pixels. They are shared until either is written.
+#[must_use]
+pub fn held(arena: &Arena, id: EntityId) -> Option<RasterTile2D> {
+    raster_to_edit(arena, id).filter(|raster| raster.bytes().is_some())
+}
+
 /// The pixels of a raster layer.
 #[must_use]
 pub fn raster(arena: &Arena, layer: EntityId) -> Option<&RasterTile2D> {
@@ -284,16 +304,36 @@ pub fn raster(arena: &Arena, layer: EntityId) -> Option<&RasterTile2D> {
         .as_raster()
 }
 
-/// The pixels of a raster layer, to paint in place (this marks it changed).
+/// The pixels of a raster layer, to paint in place (this marks it
+/// changed). In a picture of 16 bits a channel they keep 16-bit samples
+/// from here on ([`RasterTile2D::is_deep`]).
 pub fn raster_mut(arena: &mut Arena, layer: EntityId) -> Option<&mut RasterTile2D> {
+    let deep = crate::depth::is_deep(arena, layer);
     match arena
         .get_by_id_mut(layer)
         .ok()?
         .component_mut(ComponentKind::RasterTile2D)?
     {
-        ComponentData::RasterTile2D(raster) => Some(raster),
+        ComponentData::RasterTile2D(raster) => {
+            if deep {
+                raster.set_deep(true);
+            }
+            Some(raster)
+        }
         _ => None,
     }
+}
+
+/// A snapshot of a raster layer's pixels for a tool that works its result
+/// out apart: deep in a picture of 16 bits a channel, as [`raster_mut`]
+/// gives them.
+#[must_use]
+pub fn raster_to_edit(arena: &Arena, layer: EntityId) -> Option<RasterTile2D> {
+    let mut raster = raster(arena, layer)?.clone();
+    if crate::depth::is_deep(arena, layer) {
+        raster.set_deep(true);
+    }
+    Some(raster)
 }
 
 /// A name like `Layer 3`, in the language in use, that no layer of
@@ -381,6 +421,21 @@ pub fn bytes(color: [f32; 4]) -> [u8; 4] {
     color.map(|value| (value.clamp(0.0, 1.0) * 255.0).round() as u8)
 }
 
+/// Straight RGBA samples of either depth as 0 to 1.
+pub fn unit_of<S: Depth>(pixel: &[S]) -> [f32; 4] {
+    [
+        pixel[0].unit(),
+        pixel[1].unit(),
+        pixel[2].unit(),
+        pixel[3].unit(),
+    ]
+}
+
+/// 0 to 1 as straight RGBA samples of either depth.
+pub fn samples_of<S: Depth>(color: [f32; 4]) -> [S; 4] {
+    color.map(S::of_unit)
+}
+
 /// A whole-layer edit: `change` rewrites a copy of the layer's pixels (as
 /// straight RGBA8, with the layer's width) and the result becomes one
 /// patch over the rectangle that changed.
@@ -423,6 +478,48 @@ pub fn rewrite(
         .map(|patch| RasterEdit::new(layer, label, vec![patch])))
 }
 
+/// [`rewrite`] for a tool that works on samples of either depth: `change`
+/// is given 16-bit ones in a picture of 16 bits a channel
+/// ([`at_depth`](crate::at_depth)).
+///
+/// # Errors
+/// If the layer is not an 8-bit RGBA raster.
+pub fn rewrite_deep(
+    arena: &Arena,
+    layer: EntityId,
+    label: &str,
+    change: impl FnOnce(Pixels<'_>, u32, u32),
+) -> Result<Option<RasterEdit>, String> {
+    if !crate::depth::is_deep(arena, layer) {
+        return rewrite(arena, layer, label, |pixels, width, height| {
+            change(Pixels::Bytes(pixels), width, height);
+        });
+    }
+    let source = raster_to_edit(arena, layer).ok_or(tr!("only-raster-layers-can-change"))?;
+    let (width, height) = (source.width(), source.height());
+    let mut samples = source.samples16().ok_or(tr!("layer-not-8-bit"))?;
+    if source.format() == PixelFormat::Gray8 {
+        // A mask, as in `rewrite`: white whose alpha is how much shows.
+        let mut work: Vec<u16> = samples
+            .iter()
+            .flat_map(|value| [u16::MAX, u16::MAX, u16::MAX, *value])
+            .collect();
+        change(Pixels::Deep(&mut work), width, height);
+        for (value, pixel) in samples.iter_mut().zip(work.as_chunks::<4>().0) {
+            *value = pixel[3];
+        }
+    } else {
+        change(Pixels::Deep(&mut samples), width, height);
+    }
+    let after = source
+        .with_samples16(&samples)
+        .map_err(|error| error.to_string())?;
+    Ok(
+        crate::depth::patch(&source, &after)
+            .map(|patch| RasterEdit::new(layer, label, vec![patch])),
+    )
+}
+
 /// The smallest patch that turns `before` into `after` (both full layers).
 #[must_use]
 pub fn diff_patch(before: &[u8], after: &[u8], width: u32, height: u32) -> Option<RasterPatch> {
@@ -430,7 +527,7 @@ pub fn diff_patch(before: &[u8], after: &[u8], width: u32, height: u32) -> Optio
 }
 
 /// [`diff_patch`] for layers of `pixel` bytes a pixel.
-fn changed_rect(
+pub(crate) fn changed_rect(
     before: &[u8],
     after: &[u8],
     width: u32,
@@ -467,6 +564,7 @@ fn changed_rect(
         height: y1 - y0,
         before: cut(before),
         after: cut(after),
+        fine: None,
     })
 }
 

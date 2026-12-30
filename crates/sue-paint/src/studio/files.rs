@@ -907,6 +907,7 @@ impl SuePaint {
         let target = self.picture().filter(|_| as_layer);
         match (target, at) {
             (Some(picture), Some(Landing::World(world, point))) => {
+                let rgba = crate::depth::fitting(&cx.world.arena, picture, rgba);
                 let mut layer = Entity::new(name, rgba).with_class(class::LAYER);
                 metadata.attach(&mut layer);
                 if self.drop_drawing(cx, picture, world, layer, point)? {
@@ -964,6 +965,10 @@ impl SuePaint {
                     .with_property(picture::WIDTH, i64::from(width))
                     .with_property(picture::HEIGHT, i64::from(height))
                     .with_meta(sue_io::meta::BYTES, bytes.len().to_string());
+                let deep = rgba.is_deep();
+                if deep {
+                    image = image.with_property(picture::DEPTH, 16_i64);
+                }
                 if !virtual_image {
                     image.set_meta(sue_io::meta::SOURCE, path.display().to_string());
                 }
@@ -993,7 +998,7 @@ impl SuePaint {
                         self.saved_at.insert(picture_id, cx.history.cursor());
                         self.stroke_marks.saved_now(picture_id, cx.arena());
                     }
-                    if !virtual_image && super::saving::writes_back(path, bytes, format) {
+                    if !virtual_image && super::saving::writes_back(path, bytes, format, deep) {
                         self.opened_from(
                             picture_id,
                             super::saving::SaveTarget::Picture {
@@ -1103,11 +1108,14 @@ impl SuePaint {
             }
             return Ok(None);
         }
-        let image = Entity::empty(name.to_owned(), class::IMAGE)
+        let mut image = Entity::empty(name.to_owned(), class::IMAGE)
             .with_property(picture::WIDTH, i64::from(psd.width))
             .with_property(picture::HEIGHT, i64::from(psd.height))
             .with_property(picture::DPI, source.dpi)
             .with_property("sue.paint.psd_import", source.report());
+        if psd.deep {
+            image = image.with_property(picture::DEPTH, 16_i64);
+        }
         let picture = image.id();
         let layers = crate::psd_io::import(&cx.world.arena, picture, None, psd)?;
         let edit = Batch::new(tr!("open-3", file = file))

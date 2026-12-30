@@ -276,13 +276,17 @@ fn make_edit(
         target.layer
     };
     if plan.has_filters() {
-        let (before, size) = source_pixels(arena, target.layer)?;
-        let mut work = Vec::new();
-        work.try_reserve_exact(before.len())
-            .map_err(|_| tr!("auto-preview-memory"))?;
-        work.extend_from_slice(before);
-        plan.apply(&mut work, size, selection, target.offset, 1.0);
-        if let Some(patch) = doc::diff_patch(before, &work, size[0], size[1]) {
+        let (_, size) = source_pixels(arena, target.layer)?;
+        let invalid = || tr!("auto-preview-target");
+        let before = doc::held(arena, target.layer).ok_or_else(invalid)?;
+        let mut work = crate::depth::Samples::of(&before).ok_or_else(invalid)?;
+        crate::at_depth!(work.pixels(), pixels => {
+            plan.apply(pixels, size, selection, target.offset, 1.0);
+        });
+        let after = work
+            .into_raster(size, before.format())
+            .map_err(|_| invalid())?;
+        if let Some(patch) = crate::depth::patch(&before, &after) {
             edit = edit.then(RasterEdit::new(id, label, vec![patch]));
         }
     }

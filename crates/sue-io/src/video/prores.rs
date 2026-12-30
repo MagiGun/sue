@@ -423,7 +423,7 @@ impl ProRes {
         }
     }
 
-    /// Encodes a picture of 8-bit or float RGBA.
+    /// Encodes a picture of 8-bit, 16-bit or float RGBA.
     ///
     /// # Errors
     /// A picture of another size or kind.
@@ -434,9 +434,11 @@ impl ProRes {
         if frame.format().channels() != 4 {
             return Err(MovieError::NoPixels);
         }
-        let pixels = match frame.pixels() {
-            PixelStorage::U8(bytes) => FramePixels::U8(bytes),
-            PixelStorage::F32(samples) => FramePixels::F32(samples),
+        let deep = frame.fine().and_then(|_| frame.samples16());
+        let pixels = match (&deep, frame.pixels()) {
+            (Some(samples), _) => FramePixels::U16(samples),
+            (None, PixelStorage::U8(bytes)) => FramePixels::U8(bytes),
+            (None, PixelStorage::F32(samples)) => FramePixels::F32(samples),
         };
         self.encode(pixels).ok_or(MovieError::WrongSize)
     }

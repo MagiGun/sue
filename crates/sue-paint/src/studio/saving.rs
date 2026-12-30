@@ -110,10 +110,10 @@ fn animated(bytes: &[u8]) -> bool {
     false
 }
 
-/// Whether the TIFF `bytes` hold more than one 8-bit picture: more than
-/// 8 bits or float samples, a second page, or a layout this reading does
-/// not follow (then it is not risked).
-fn tiff_holds_more(bytes: &[u8]) -> bool {
+/// Whether the TIFF `bytes` hold more than one picture of `most` bits:
+/// more bits or float samples, a second page, or a layout this reading
+/// does not follow (then it is not risked).
+fn tiff_holds_more(bytes: &[u8], most: u16) -> bool {
     let little = match bytes.get(..4) {
         Some(b"II*\0") => true,
         Some(b"MM\0*") => false,
@@ -164,7 +164,7 @@ fn tiff_holds_more(bytes: &[u8]) -> bool {
                 };
                 for sample in 0..values.min(16) {
                     match word(from + sample * 2) {
-                        Some(bits) if bits <= 8 => {}
+                        Some(bits) if bits <= most => {}
                         _ => return true,
                     }
                 }
@@ -178,8 +178,8 @@ fn tiff_holds_more(bytes: &[u8]) -> bool {
     long(ifd + 2 + count * 12).is_none_or(|next| next != 0)
 }
 
-/// Whether the PNM `bytes` hold samples of more than 8 bits.
-fn pnm_holds_more(bytes: &[u8]) -> bool {
+/// Whether the PNM `bytes` hold samples of more than `most` bits.
+fn pnm_holds_more(bytes: &[u8], most: u16) -> bool {
     if !matches!(bytes.get(..2), Some(b"P2" | b"P3" | b"P5" | b"P6")) {
         return false;
     }
@@ -208,25 +208,25 @@ fn pnm_holds_more(bytes: &[u8]) -> bool {
         }
         at += 1;
     }
-    numbers.get(2).is_none_or(|max| *max > 255)
+    numbers.get(2).is_none_or(|max| *max >= 1_u64 << most)
 }
 
-/// Whether writing one 8-bit picture over the file `bytes` of type `ext`
-/// would lose some of it: frames, pages, or samples deeper than 8 bits
-/// that Sue Paint read as 8.
-fn holds_more(ext: &str, bytes: &[u8]) -> bool {
+/// Whether writing one picture of `most` bits a channel over the file
+/// `bytes` of type `ext` would lose some of it: frames, pages, or samples
+/// of more bits.
+fn holds_more(ext: &str, bytes: &[u8], most: u16) -> bool {
     match ext {
         // The bit depth in the header chunk.
-        "png" => animated(bytes) || bytes.get(24).is_none_or(|bits| *bits > 8),
+        "png" => animated(bytes) || bytes.get(24).is_none_or(|bits| u16::from(*bits) > most),
         "webp" => animated(bytes),
-        "tif" | "tiff" => tiff_holds_more(bytes),
-        "ppm" => pnm_holds_more(bytes),
+        "tif" | "tiff" => tiff_holds_more(bytes, most),
+        "ppm" => pnm_holds_more(bytes, most),
         "jxl" => {
             use sue_io::JxlPipeline;
             sue_io::NativeJxlPipeline
                 .decode(bytes, sue_io::ProgressiveTarget::DcPreview)
                 .map_or(true, |decoded| {
-                    decoded.info.bits_per_sample > 8 || decoded.info.frames > 1
+                    decoded.info.bits_per_sample > u32::from(most) || decoded.info.frames > 1
                 })
         }
         _ => false,
@@ -240,14 +240,16 @@ fn extension(path: &Path) -> String {
         .unwrap_or_default()
 }
 
-/// Whether Save may write a canvas made of `format` pixels read from
-/// `bytes` back over `path`: only when that loses nothing of the file.
+/// Whether Save may write a canvas made of `format` pixels (`deep`: of 16
+/// bits a channel) read from `bytes` back over `path`: only when that
+/// loses nothing of the file.
 #[must_use]
-pub(crate) fn writes_back(path: &Path, bytes: &[u8], format: PixelFormat) -> bool {
+pub(crate) fn writes_back(path: &Path, bytes: &[u8], format: PixelFormat, deep: bool) -> bool {
     let ext = extension(path);
+    let most = if deep { 16 } else { 8 };
     format != PixelFormat::RgbaF32
         && WRITES_BACK.contains(&ext.as_str())
-        && !holds_more(&ext, bytes)
+        && !holds_more(&ext, bytes, most)
 }
 
 /// Re-encoding a photo can lose its source tags or introduce compression
@@ -490,12 +492,12 @@ impl SuePaint {
         let Some(source) = entity.meta(sue_io::meta::SOURCE).map(PathBuf::from) else {
             return;
         };
-        let format = doc::raster(&cx.world.arena, layer).map(sue_core::RasterTile2D::format);
+        let kept = doc::raster(&cx.world.arena, layer).map(|r| (r.format(), r.is_deep()));
         let Ok(bytes) = sue_platform::fs::read(&source) else {
             return;
         };
-        if let Some(format) = format
-            && writes_back(&source, &bytes, format)
+        if let Some((format, deep)) = kept
+            && writes_back(&source, &bytes, format, deep)
         {
             self.opened_from(
                 picture,
@@ -755,20 +757,51 @@ mod tests {
         let still =
             sue_io::encode_png(&sue_core::RasterTile2D::new(2, 2, PixelFormat::Rgba8).unwrap())
                 .unwrap();
-        assert!(writes_back(Path::new("a.png"), &still, PixelFormat::Rgba8));
-        assert!(writes_back(Path::new("a.PNG"), &still, PixelFormat::Gray8));
-        assert!(!writes_back(Path::new("a.exr"), &still, PixelFormat::Rgba8));
+        assert!(writes_back(
+            Path::new("a.png"),
+            &still,
+            PixelFormat::Rgba8,
+            false
+        ));
+        assert!(writes_back(
+            Path::new("a.PNG"),
+            &still,
+            PixelFormat::Gray8,
+            false
+        ));
+        assert!(!writes_back(
+            Path::new("a.exr"),
+            &still,
+            PixelFormat::Rgba8,
+            false
+        ));
         assert!(!writes_back(
             Path::new("a.png"),
             &still,
-            PixelFormat::RgbaF32
+            PixelFormat::RgbaF32,
+            false
         ));
-        assert!(!writes_back(Path::new("a.gif"), &still, PixelFormat::Rgba8));
+        assert!(!writes_back(
+            Path::new("a.gif"),
+            &still,
+            PixelFormat::Rgba8,
+            false
+        ));
         let frame = sue_core::RasterTile2D::new(2, 2, PixelFormat::Rgba8).unwrap();
         let apng = sue_io::encode_apng(&[frame.clone(), frame.clone()], 100).unwrap();
-        assert!(!writes_back(Path::new("a.png"), &apng, PixelFormat::Rgba8));
+        assert!(!writes_back(
+            Path::new("a.png"),
+            &apng,
+            PixelFormat::Rgba8,
+            false
+        ));
         let webp = sue_io::encode_webp_animation(&[frame.clone(), frame], 100).unwrap();
-        assert!(!writes_back(Path::new("a.webp"), &webp, PixelFormat::Rgba8));
+        assert!(!writes_back(
+            Path::new("a.webp"),
+            &webp,
+            PixelFormat::Rgba8,
+            false
+        ));
     }
 
     #[test]
@@ -780,7 +813,12 @@ mod tests {
         assert_eq!(still[24], 8);
         let mut deep = still.clone();
         deep[24] = 16;
-        assert!(!writes_back(Path::new("a.png"), &deep, PixelFormat::Rgba8));
+        let png = |deep_picture| {
+            let path = Path::new("a.png");
+            writes_back(path, &deep, PixelFormat::Rgba8, deep_picture)
+        };
+        assert!(!png(false));
+        assert!(png(true), "a picture of 16 bits writes all of it");
         // TIFF, little and big endian: one 8-bit page is written back;
         // 16-bit samples, float samples or a second page are not.
         let tiff = |little: bool, bits: u16, format: u16, next: u32| {
@@ -815,7 +853,7 @@ mod tests {
             out.extend(w32(next));
             out
         };
-        let at = |bytes: &[u8]| writes_back(Path::new("a.tif"), bytes, PixelFormat::Rgba8);
+        let at = |bytes: &[u8]| writes_back(Path::new("a.tif"), bytes, PixelFormat::Rgba8, false);
         for little in [true, false] {
             assert!(at(&tiff(little, 8, 1, 0)), "one 8-bit page");
             assert!(!at(&tiff(little, 16, 1, 0)), "16-bit");
@@ -836,12 +874,14 @@ mod tests {
         assert!(writes_back(
             Path::new("a.ppm"),
             &ppm("255"),
-            PixelFormat::Rgba8
+            PixelFormat::Rgba8,
+            false
         ));
         assert!(!writes_back(
             Path::new("a.ppm"),
             &ppm("65535"),
-            PixelFormat::Rgba8
+            PixelFormat::Rgba8,
+            false
         ));
         // JPEG XL: what its header says, read by the decoder.
         let jxl = sue_io::encode_as(
@@ -851,11 +891,17 @@ mod tests {
             1,
         )
         .unwrap();
-        assert!(writes_back(Path::new("a.jxl"), &jxl, PixelFormat::Rgba8));
+        assert!(writes_back(
+            Path::new("a.jxl"),
+            &jxl,
+            PixelFormat::Rgba8,
+            false
+        ));
         assert!(!writes_back(
             Path::new("a.jxl"),
             b"not a picture",
-            PixelFormat::Rgba8
+            PixelFormat::Rgba8,
+            false
         ));
     }
 }

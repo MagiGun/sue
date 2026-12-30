@@ -65,6 +65,7 @@ pub fn encode(puppet: &Puppet) -> Result<Vec<u8>, String> {
         height,
         layers,
         merged,
+        ..Psd::default()
     };
     psd::encode_psd(&doc, false).map_err(|error| tr!("avatar-cubism-write", error = error))
 }

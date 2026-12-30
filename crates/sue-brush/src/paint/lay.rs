@@ -144,6 +144,24 @@ pub fn lay_field(
 ) -> Result<Option<PixelRect>, MergeError> {
     let (width, height) = (raster.width() as i32, raster.height() as i32);
     match raster.format() {
+        PixelFormat::Rgba8 if raster.is_deep() => {
+            // The part of the layer under the field, in 16-bit samples.
+            let r = field.rect;
+            let (x0, y0) = ((r.x0 - origin[0]).max(0), (r.y0 - origin[1]).max(0));
+            let x1 = (r.x1 - origin[0]).min(width);
+            let y1 = (r.y1 - origin[1]).min(height);
+            if x0 >= x1 || y0 >= y1 {
+                return Ok(None);
+            }
+            let (w, h) = (x1 - x0, y1 - y0);
+            let part = [x0 as u32, y0 as u32, w as u32, h as u32];
+            let mut samples = Vec::new();
+            raster.read16(part, &mut samples);
+            let at = [origin[0] + x0, origin[1] + y0];
+            let laid = lay_samples(field, &mut samples, w, h, at, lay, keep_alpha);
+            raster.write16(part, &samples);
+            Ok(laid)
+        }
         PixelFormat::Rgba8 => {
             let Some(bytes) = raster.bytes_mut() else {
                 return Err(MergeError::Format(PixelFormat::Rgba8));

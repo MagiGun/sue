@@ -13,6 +13,7 @@ use super::forms::{
 };
 use crate::anim;
 use crate::composite::{self, RenderOptions};
+use crate::depth;
 use crate::dialogs::{AnimDialog, Dialog};
 use crate::studio::SuePaint;
 use crate::studio::exports::{Done, Staged, Steps, What, write_file, write_whole};
@@ -40,23 +41,35 @@ pub(crate) struct Pending {
     pub queue: bool,
 }
 
-/// `tile` scaled to `size` (straight RGBA8), as it is when it is that size
+/// `tile` scaled to `size` (straight RGBA), as it is when it is that size
 /// already.
 fn scaled(tile: RasterTile2D, size: [u32; 2]) -> RasterTile2D {
     let [width, height] = size.map(|side| side.max(1));
     if (tile.width(), tile.height()) == (width, height) {
         return tile;
     }
-    let Some(pixels) = tile.bytes() else {
+    let Some(mut pixels) = depth::Samples::of(&tile) else {
         return tile;
     };
-    let resized = sue_io::picture_ops::resize(
-        pixels,
-        (tile.width(), tile.height()),
-        (width, height),
-        sue_io::picture_ops::Filter::Bicubic,
-    );
-    RasterTile2D::from_bytes(width, height, PixelFormat::Rgba8, resized).unwrap_or(tile)
+    let from = (tile.width(), tile.height());
+    let filter = sue_io::picture_ops::Filter::Bicubic;
+    let resized = match pixels.pixels() {
+        depth::Pixels::Bytes(pixels) => depth::Samples::Bytes(sue_io::picture_ops::resize(
+            pixels,
+            from,
+            (width, height),
+            filter,
+        )),
+        depth::Pixels::Deep(pixels) => depth::Samples::Deep(sue_io::picture_ops::resize(
+            pixels,
+            from,
+            (width, height),
+            filter,
+        )),
+    };
+    resized
+        .into_raster([width, height], PixelFormat::Rgba8)
+        .unwrap_or(tile)
 }
 
 use crate::anim::setup::cropped;

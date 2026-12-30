@@ -265,6 +265,7 @@ fn import_review_ignored_profile_survives_page_metadata_and_psd_detail_rows() {
         height: 1,
         layers: Vec::new(),
         merged: vec![0; 4],
+        ..sue_io::psd::Psd::default()
     };
     let source = photoshop::Source {
         document: &psd,
@@ -273,7 +274,7 @@ fn import_review_ignored_profile_survives_page_metadata_and_psd_detail_rows() {
             profile_ignored: true,
             ..Default::default()
         },
-        deep: false,
+        rounded: false,
     };
     let image = Entity::empty("Book", sue_model::class::IMAGE)
         .with_property("sue.paint.psd_import", source.report());

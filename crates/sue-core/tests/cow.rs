@@ -235,6 +235,7 @@ fn a_refused_edit_copies_nothing_and_changes_nothing() {
         height: 1,
         before: vec![0; 16],
         after: vec![1; 16],
+        fine: None,
     };
     let mut history = UndoStack::new();
     assert!(

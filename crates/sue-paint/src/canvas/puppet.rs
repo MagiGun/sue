@@ -14,7 +14,7 @@
 //! (`sue_picture::warp::puppet`).
 
 use egui::{Id, Key, Rect, Ui, Vec2, pos2};
-use sue_core::RasterTile2D;
+use sue_core::{Depth, RasterTile2D};
 use sue_wm::icons::Icon;
 use sue_wm::ui::{Elevation, Radius, Space, TextRole, Tip};
 use sue_wm::{AppletContext, Theme};
@@ -87,8 +87,8 @@ impl PinDrag {
 }
 
 impl WarpSession {
-    pub(crate) fn source(&self) -> &[u8] {
-        self.selected.as_deref().unwrap_or(&self.before)
+    pub(crate) fn source(&self) -> &RasterTile2D {
+        self.selected.as_ref().unwrap_or(&self.before)
     }
 
     /// With a selection, stationary faces stay in the base. Drawing the
@@ -104,31 +104,32 @@ impl WarpSession {
 
     /// Put back the pixels outside the selection, including the fraction
     /// of each feathered pixel that was not lifted.
-    pub(crate) fn fill_base(&self, pixels: &mut [u8], keep: bool) {
+    pub(crate) fn fill_base<S: Depth>(&self, pixels: &mut [S], keep: bool) {
+        let before = S::read(&self.before).unwrap_or_default();
         if keep {
-            pixels.copy_from_slice(&self.before);
-        } else if let Some(piece) = &self.selected {
-            pixels.copy_from_slice(&self.before);
+            pixels.copy_from_slice(&before);
+        } else if let Some(piece) = self.selected.as_ref().and_then(S::read) {
+            pixels.copy_from_slice(&before);
             for (p, s) in pixels
                 .as_chunks_mut::<4>()
                 .0
                 .iter_mut()
                 .zip(piece.as_chunks::<4>().0)
             {
-                p[3] -= s[3];
-                if p[3] == 0 && s[3] != 0 {
-                    p[..3].fill(0);
+                p[3] = S::of_raw(p[3].raw() - s[3].raw());
+                if p[3] == S::ZERO && s[3] != S::ZERO {
+                    p[..3].fill(S::ZERO);
                 }
             }
             crate::warp::draw_bend(
                 (pixels, self.size),
-                (&self.before, self.size),
+                (&before, self.size),
                 &self.mesh[..self.fixed_faces(false)],
                 Interpolation::Nearest,
                 false,
             );
         } else {
-            pixels.fill(0);
+            pixels.fill(S::ZERO);
         }
     }
 
@@ -162,7 +163,7 @@ impl WarpSession {
         {
             self.binding = None;
             self.silhouette = Some(crate::warp::PuppetMesh::build(
-                self.source(),
+                self.source().bytes().unwrap_or_default(),
                 self.size[0],
                 self.size[1],
                 Self::step(self.size, settings.spacing),
@@ -207,17 +208,29 @@ impl WarpSession {
         })
     }
 
-    pub(crate) fn bend(&self, settings: &PuppetSettings) -> Vec<u8> {
-        let mut pixels = vec![0; self.before.len()];
+    pub(crate) fn bend<S: Depth>(&self, settings: &PuppetSettings) -> Vec<S> {
+        let source = S::read(self.source()).unwrap_or_default();
+        let mut pixels = vec![S::ZERO; source.len()];
         self.fill_base(&mut pixels, settings.keep_original);
         crate::warp::draw_bend(
             (&mut pixels, self.size),
-            (self.source(), self.size),
+            (&source, self.size),
             &self.mesh[self.fixed_faces(settings.keep_original)..],
             settings.interpolation,
             true,
         );
         pixels
+    }
+
+    /// The layer bent, at its own depth.
+    pub(crate) fn bent(&self, settings: &PuppetSettings) -> Option<RasterTile2D> {
+        let [width, height] = self.size;
+        let format = self.before.format();
+        if self.before.is_deep() {
+            u16::raster(width, height, format, self.bend(settings)).ok()
+        } else {
+            u8::raster(width, height, format, self.bend(settings)).ok()
+        }
     }
 }
 
@@ -241,15 +254,17 @@ impl SuePaint {
         if base.is_some() && base == warp.bare {
             return;
         }
-        let pixels = (!floating && moved).then(|| warp.bend(&settings));
+        // On screen the bend shows in 8 bits; Apply bends every bit.
+        let pixels = (!floating && moved).then(|| warp.bend::<u8>(&settings));
+        let before = warp.before.bytes().unwrap_or_default();
         if let Some(bytes) = doc::raster_mut(&mut cx.world.arena, warp.layer)
             .and_then(RasterTile2D::bytes_mut)
-            .filter(|bytes| bytes.len() == warp.before.len())
+            .filter(|bytes| bytes.len() == before.len())
         {
             if base == Some(false) {
                 warp.fill_base(bytes, false);
             } else {
-                bytes.copy_from_slice(pixels.as_deref().unwrap_or(&warp.before));
+                bytes.copy_from_slice(pixels.as_deref().unwrap_or(before));
             }
         }
         warp.bare = base;
@@ -285,7 +300,14 @@ impl SuePaint {
             let surface = crate::transform_ui::Ghost::pinned(
                 &mut warp.ghost,
                 ui.ctx(),
-                (warp.selected.as_deref().unwrap_or(&warp.before), warp.size),
+                (
+                    warp.selected
+                        .as_ref()
+                        .unwrap_or(&warp.before)
+                        .bytes()
+                        .unwrap_or_default(),
+                    warp.size,
+                ),
                 self.transform_prefs.puppet.interpolation == Interpolation::Nearest,
                 &screen,
                 &warp.mesh[fixed..],

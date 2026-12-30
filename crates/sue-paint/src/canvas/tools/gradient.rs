@@ -194,12 +194,14 @@ impl SuePaint {
             clear: target.color.is_none() && takes_drawing,
         };
         let offset = target.offset;
-        if let Ok(Some(edit)) = doc::rewrite(
+        if let Ok(Some(edit)) = doc::rewrite_deep(
             &cx.world.arena,
             target.id,
             &tr!("gradient"),
             |pixels, width, height| {
-                crate::gradient::lay(pixels, [width, height], offset, line, &look, &how);
+                crate::at_depth!(pixels, pixels => {
+                    crate::gradient::lay(pixels, [width, height], offset, line, &look, &how);
+                });
             },
         ) {
             Self::apply(cx, edit);
@@ -305,12 +307,12 @@ impl SuePaint {
         };
         let offset = target.offset;
         let label = crate::localize(&sub.name);
-        if let Ok(Some(edit)) = doc::rewrite(
+        if let Ok(Some(edit)) = doc::rewrite_deep(
             &cx.world.arena,
             target.id,
             &label,
             |pixels, width, height| {
-                crate::gradient::lay_each(pixels, [width, height], offset, &how, |px, py| {
+                let color_at = |px: i64, py: i64| {
                     if px < 0 || py < 0 || px >= i64::from(size[0]) || py >= i64::from(size[1]) {
                         return None;
                     }
@@ -319,6 +321,9 @@ impl SuePaint {
                     let mut color = look.color_at(t);
                     color[3] *= f32::from(mask[index]) / 255.0;
                     Some(color)
+                };
+                crate::at_depth!(pixels, pixels => {
+                    crate::gradient::lay_each(pixels, [width, height], offset, &how, color_at);
                 });
             },
         ) {

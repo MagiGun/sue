@@ -317,6 +317,7 @@ pub fn add_page(
             .unwrap_or(72.0),
         paper,
         timelapse: false,
+        deep: picture::is_deep(entity),
     };
     let (spawn, id) = doc::create(&spec)?;
     let edit = Edit::new(tr!("add-page")).then(spawn).then(Relate::new(
@@ -464,26 +465,8 @@ pub fn separate(
     // The part of a layer's pixels between picture columns `from` and `to`.
     let cut = |info: &doc::LayerInfo, from: u32, to: u32| -> Option<sue_core::RasterTile2D> {
         let raster = doc::raster(arena, info.id)?;
-        let bytes = raster.bytes()?;
-        let w = to - from;
-        let mut out = vec![0_u8; (w * height * 4) as usize];
         let [ox, oy] = info.style.offset;
-        for y in 0..raster.height() {
-            let ty = i64::from(y) + oy;
-            if ty < 0 || ty >= i64::from(height) {
-                continue;
-            }
-            for x in 0..raster.width() {
-                let tx = i64::from(x) + ox;
-                if tx < i64::from(from) || tx >= i64::from(to) {
-                    continue;
-                }
-                let at = ((ty as u32 * w + (tx as u32 - from)) * 4) as usize;
-                out[at..at + 4]
-                    .copy_from_slice(&bytes[((y * raster.width() + x) * 4) as usize..][..4]);
-            }
-        }
-        sue_core::RasterTile2D::from_bytes(w, height, sue_core::PixelFormat::Rgba8, out).ok()
+        doc::shifted(raster, [to - from, height], [ox - i64::from(from), oy])
     };
     for info in &stack {
         let layer = arena

@@ -140,17 +140,17 @@ pub fn linear([r, g, b, a]: [f32; 4]) -> [f32; 4] {
     [r, g, b, a]
 }
 
-/// The pixels Sue paints on, from straight sRGB. Every layer read goes
-/// through here.
+/// The pixels Sue paints on, 16 bits a channel, from straight sRGB. Every
+/// layer read goes through here.
 fn tile(window: Window, pixel: impl Fn(usize) -> [f32; 4] + Sync) -> Option<RasterTile2D> {
     let width = window.width as usize;
     let rows = on_cores((0..window.height as usize).collect(), |y| {
         (y * width..(y + 1) * width)
-            .flat_map(|index| pixel(index).map(|value| (value * 255.0).round() as u8))
-            .collect::<Vec<u8>>()
+            .flat_map(|index| pixel(index).map(|value| (value * 65535.0).round() as u16))
+            .collect::<Vec<u16>>()
     });
-    let bytes = rows.concat();
-    RasterTile2D::from_bytes(window.width, window.height, PixelFormat::Rgba8, bytes).ok()
+    let samples = rows.concat();
+    RasterTile2D::from_samples16(window.width, window.height, PixelFormat::Rgba8, &samples).ok()
 }
 
 /// How dark each value of a channel that is not color is, 0 to 1: as it is
@@ -538,6 +538,24 @@ pub fn color(name: &str, pixels: &[[f32; 4]]) -> Vec<Channel> {
 /// # Errors
 /// A picture without pixels.
 pub fn pixels(tile: &RasterTile2D) -> Result<Vec<[f32; 4]>, String> {
+    if tile.fine().is_some()
+        && tile.format() == PixelFormat::Rgba8
+        && let Some(samples) = tile.samples16()
+    {
+        let light: Vec<f32> = (0..=u16::MAX)
+            .map(|value| {
+                let value = f32::from(value) / 65535.0;
+                linear([value, value, value, 1.0])[0]
+            })
+            .collect();
+        let samples = samples.as_chunks::<4>().0;
+        let light = |&[r, g, b, a]: &[u16; 4]| {
+            let a = f32::from(a) / 65535.0;
+            let [r, g, b] = [r, g, b].map(|value| light[usize::from(value)] * a);
+            [r, g, b, a]
+        };
+        return Ok(samples.iter().map(light).collect());
+    }
     let bytes = tile.bytes().unwrap_or_default();
     // Each byte's light once. A picture has millions of them.
     let light: [f32; 256] = std::array::from_fn(|value| {

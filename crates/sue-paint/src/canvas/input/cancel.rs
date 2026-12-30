@@ -4,7 +4,7 @@
 
 use crate::doc;
 use crate::studio::{Gesture, SuePaint};
-use sue_core::{Arena, EntityId, PixelFormat, ReversibleTransaction, Value};
+use sue_core::{Arena, EntityId, RasterTile2D, ReversibleTransaction, Value};
 use sue_model::picture;
 use sue_wm::AppletContext;
 
@@ -68,7 +68,7 @@ impl SuePaint {
             | Gesture::MoveLines { layer, before, .. }
             | Gesture::VectorErase {
                 layer,
-                before,
+                before: Some(before),
                 changed: true,
                 ..
             }
@@ -78,7 +78,7 @@ impl SuePaint {
                 changed: true,
                 ..
             } => {
-                Self::restore_preview_pixels(arena, layer, &before);
+                Self::restore_preview_pixels(arena, layer, before);
             }
             Gesture::Lines(lines) => Self::lines_abandon(*lines, arena),
             Gesture::SelectPaint { before, .. } => {
@@ -169,28 +169,14 @@ impl SuePaint {
         }
     }
 
-    /// Only pixels change before the vector edit is committed. Mask
-    /// blending temporarily expands every gray sample into an RGBA dab.
+    /// Only pixels change before an edit is committed.
     pub(in crate::canvas) fn restore_preview_pixels(
         arena: &mut Arena,
         layer: EntityId,
-        before: &[u8],
+        before: RasterTile2D,
     ) {
-        if before.is_empty() {
-            return;
-        }
-        let Some(raster) = doc::raster_mut(arena, layer) else {
-            return;
-        };
-        let gray = raster.format() == PixelFormat::Gray8;
-        if let Some(bytes) = raster.bytes_mut() {
-            if bytes.len() == before.len() {
-                bytes.copy_from_slice(before);
-            } else if gray && bytes.len().checked_mul(4) == Some(before.len()) {
-                for (value, rgba) in bytes.iter_mut().zip(before.as_chunks::<4>().0) {
-                    *value = rgba[0];
-                }
-            }
+        if let Some(raster) = doc::raster_mut(arena, layer) {
+            *raster = before;
         }
     }
 }

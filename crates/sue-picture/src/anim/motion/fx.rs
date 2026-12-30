@@ -3,7 +3,7 @@
 //! only the sampled settings, so identical holds share a prepared frame.
 
 use super::{Ease, KEYFRAMES, keyframes_on};
-use crate::{anim, doc, filters::Filter};
+use crate::{anim, depth::Depth, doc, filters::Filter};
 use sue_core::{Arena, Entity, EntityId, Time, Value, txn::SetProperty};
 use sue_model::{Animation, picture};
 
@@ -187,7 +187,7 @@ impl Sample {
         self.0[0].map(|_| self)
     }
 
-    pub(crate) fn apply(self, pixels: &mut [u8], width: u32, height: u32) {
+    pub(crate) fn apply<S: Depth>(self, pixels: &mut [S], width: u32, height: u32) {
         for stage in self.0.into_iter().flatten() {
             stage.filter().apply(pixels, width, height, None, [0, 0]);
         }

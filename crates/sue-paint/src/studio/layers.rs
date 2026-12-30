@@ -68,10 +68,7 @@ impl SuePaint {
         let Some((layer, picked)) = self.picked_lines.take() else {
             return;
         };
-        let Some(before) = doc::raster(&cx.world.arena, layer)
-            .and_then(|raster| raster.bytes())
-            .map(<[u8]>::to_vec)
-        else {
+        let Some(before) = doc::held(&cx.world.arena, layer) else {
             return;
         };
         let geometry = crate::vector::geometry(&cx.world.arena, layer);
@@ -81,23 +78,17 @@ impl SuePaint {
             .filter(|(index, _)| !picked.contains(index))
             .map(|(_, line)| line)
             .collect();
+        let painted = crate::vector::render_like(&lines, &before);
+        let pixels = painted
+            .as_ref()
+            .and_then(|after| crate::depth::patch(&before, after))
+            .map(|patch| sue_core::txn::RasterEdit::new(layer, tr!("delete-lines"), vec![patch]));
         let Some(raster) = doc::raster_mut(&mut cx.world.arena, layer) else {
             return;
         };
-        let (width, height) = (raster.width(), raster.height());
-        if let Some(painted) = crate::vector::render(&lines, width, height)
-            && let (Some(into), Some(from)) = (raster.bytes_mut(), painted.bytes())
-        {
-            into.copy_from_slice(from);
+        if let Some(painted) = painted {
+            *raster = painted;
         }
-        let pixels = doc::raster(&cx.world.arena, layer).and_then(|raster| {
-            let patch = doc::diff_patch(&before, raster.bytes()?, width, height)?;
-            Some(sue_core::txn::RasterEdit::new(
-                layer,
-                tr!("delete-lines"),
-                vec![patch],
-            ))
-        });
         let edit = crate::vector::keep(
             &mut cx.world.arena,
             layer,

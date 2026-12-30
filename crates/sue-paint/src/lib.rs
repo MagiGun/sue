@@ -85,13 +85,13 @@ pub mod view;
 // The picture engine moved to `sue-picture`; these keep every
 // `crate::brush::Tip` and `sue_paint::composite::flatten` path working.
 pub use sue_picture::{
-    anim, avatar, blend, brush, camera, color, colorize, composite, correct, decoration, doc,
-    effects, exr, figure, fill, filters, gradient, gradient_map, hand_scan, manga, model3d, movie,
-    print, proof, psd_io, quick, rulers, select, shading, story, templates, three, timelapse,
-    tools, transform, vector, warp,
+    anim, avatar, blend, brush, camera, color, colorize, composite, correct, decoration, depth,
+    doc, effects, exr, figure, fill, filters, gradient, gradient_map, hand_scan, manga, model3d,
+    movie, print, proof, psd_io, quick, rulers, select, shading, story, templates, three,
+    timelapse, tools, transform, vector, warp,
 };
 // Private in Sue Paint before the move, so private here still.
-use sue_picture::{comps, smart};
+use sue_picture::{at_depth, comps, smart};
 
 pub use bar_items::bar_button_rect;
 pub use commands::registry;
@@ -163,7 +163,7 @@ fn paint_path(
             part.pressure = Some((t * std::f32::consts::PI).sin().max(0.2));
         }
     }
-    let Some(before) = doc::raster(&cx.world.arena, layer).cloned() else {
+    let Some(before) = doc::raster_to_edit(&cx.world.arena, layer) else {
         return;
     };
     let Some(raster) = doc::raster_mut(&mut cx.world.arena, layer) else {

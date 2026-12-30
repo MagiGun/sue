@@ -5,6 +5,7 @@
 use super::*;
 use crate::anim::motion::fx::Sample;
 use crate::composite::{rows, tiles};
+use crate::depth::Depth;
 use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Arc;
@@ -27,6 +28,8 @@ struct Kept {
 
 struct Frame<'a> {
     arena: &'a Arena,
+    /// In a picture of 16 bits a channel.
+    deep: bool,
     size: [u32; 2],
     view: &'a FrameView,
     live: Option<&'a Arc<dyn LiveStroke>>,
@@ -47,6 +50,7 @@ impl Cache {
         };
         let frame = Frame {
             arena,
+            deep: crate::depth::is_deep(arena, picture),
             size,
             view,
             live: live.filter(|ink| ink.projected_revision().is_none()),
@@ -84,7 +88,7 @@ impl Cache {
                 ..style
             };
             let mut hasher = DefaultHasher::new();
-            frame.size.hash(&mut hasher);
+            (frame.size, frame.deep).hash(&mut hasher);
             let cacheable = stamp(frame.arena, layer, &mut hasher);
             layer.style = style;
             let source = hasher.finish();
@@ -94,7 +98,7 @@ impl Cache {
                 .filter(|old| cacheable && old.source == source && old.fx == fx);
             let result = if let Some(held) = saved {
                 held
-            } else if let Some(pixels) = render(layer, fx, frame.size) {
+            } else if let Some(pixels) = render(layer, fx, frame.size, frame.deep) {
                 Arc::new(Kept { source, fx, pixels })
             } else {
                 layer.outer = outer;
@@ -139,20 +143,33 @@ fn stamp(arena: &Arena, layer: &Layer<'_>, hasher: &mut DefaultHasher) -> bool {
 /// Filter at native resolution before any preview or output-frame crop.
 /// For large images, bound the temporary floating-point buffers by
 /// processing windows with the combined support of every stage.
-fn render(layer: &mut Layer<'_>, fx: Sample, [w, h]: [u32; 2]) -> Option<RasterTile2D> {
+fn render(layer: &mut Layer<'_>, fx: Sample, size: [u32; 2], deep: bool) -> Option<RasterTile2D> {
+    let [w, h] = size;
+    if deep {
+        let samples = samples::<u16>(layer, fx, size)?;
+        return RasterTile2D::from_samples16(w, h, PixelFormat::Rgba8, &samples).ok();
+    }
+    RasterTile2D::from_bytes(w, h, PixelFormat::Rgba8, samples::<u8>(layer, fx, size)?).ok()
+}
+
+fn samples<S: Depth>(layer: &mut Layer<'_>, fx: Sample, [w, h]: [u32; 2]) -> Option<Vec<S>> {
     let count = (w as usize).checked_mul(h as usize)?;
     if count == 0 {
         return None;
     }
-    let pixels = if count <= 2_100_000 {
-        window(layer, fx, [0, 0, w, h])?
+    if count <= 2_100_000 {
+        window(layer, fx, [0, 0, w, h])
     } else {
-        tiled(layer, fx, [w, h], 1024)?
-    };
-    RasterTile2D::from_bytes(w, h, PixelFormat::Rgba8, pixels).ok()
+        tiled(layer, fx, [w, h], 1024)
+    }
 }
 
-fn tiled(layer: &mut Layer<'_>, fx: Sample, [w, h]: [u32; 2], step: u32) -> Option<Vec<u8>> {
+fn tiled<S: Depth>(
+    layer: &mut Layer<'_>,
+    fx: Sample,
+    [w, h]: [u32; 2],
+    step: u32,
+) -> Option<Vec<S>> {
     let count = (w as usize).checked_mul(h as usize)?;
     let mut output = allocate(count)?;
     let padding = fx.padding();
@@ -177,24 +194,24 @@ fn tiled(layer: &mut Layer<'_>, fx: Sample, [w, h]: [u32; 2], step: u32) -> Opti
     Some(output)
 }
 
-fn allocate(pixels: usize) -> Option<Vec<u8>> {
-    let bytes = pixels.checked_mul(4)?;
+fn allocate<S: Depth>(pixels: usize) -> Option<Vec<S>> {
+    let samples = pixels.checked_mul(4)?;
     let mut data = Vec::new();
-    data.try_reserve_exact(bytes).ok()?;
-    data.resize(bytes, 0);
+    data.try_reserve_exact(samples).ok()?;
+    data.resize(samples, S::ZERO);
     Some(data)
 }
 
-fn window(layer: &mut Layer<'_>, fx: Sample, rect: [u32; 4]) -> Option<Vec<u8>> {
+fn window<S: Depth>(layer: &mut Layer<'_>, fx: Sample, rect: [u32; 4]) -> Option<Vec<S>> {
     let [left, top, right, bottom] = rect;
     let (w, h) = (right - left, bottom - top);
     let count = (w as usize).checked_mul(h as usize)?;
-    let mut pixels = allocate(count)?;
+    let mut pixels = allocate::<S>(count)?;
     prepare(std::slice::from_mut(layer), rect);
     rows::rows(&mut pixels, w as usize * 4, top, count, |y, row| {
         for (x, rgba) in (left..right).zip(row.as_chunks_mut::<4>().0) {
             *rgba = rows::unblended(layer, x, y, |children| rows::pixel(children, x, y))
-                .map(rows::to_byte);
+                .map(|value| S::near(value.clamp(0.0, 1.0) * 255.0));
         }
     });
     fx.apply(&mut pixels, w, h);
@@ -234,7 +251,7 @@ mod tests {
         draft.add(Kind::Blur, Time::ZERO);
         let fx = draft.sample(Time::ZERO).unwrap();
         let expected = window(&mut layer, fx, [0, 0, w, h]).unwrap();
-        let pieces = tiled(&mut layer, fx, [w, h], 32).unwrap();
+        let pieces: Vec<u8> = tiled(&mut layer, fx, [w, h], 32).unwrap();
         assert!(pieces[(22 * 139 + 71) * 4 + 3] > 0);
         for (a, b) in pieces
             .as_chunks::<4>()

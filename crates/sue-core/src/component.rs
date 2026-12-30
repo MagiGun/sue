@@ -4,8 +4,10 @@ use std::fmt;
 use std::ops::Range;
 
 use crate::codec::{CodecError, Reader, Writer};
-use crate::pixels::{PixelReader, PixelWriter, TILED};
+use crate::pixels::{FINE, PixelReader, PixelWriter, TILED};
 use crate::{CoreError, EntityId, Shared};
+
+pub mod deep;
 
 /// Discriminant of the seven typed buffer components.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -401,12 +403,19 @@ pub enum PixelStorage {
 /// one revision hold the same pixels. Saving uses it to skip tiles that
 /// did not change. Revisions are not part of the file and play no part in
 /// `==`.
+///
+/// A layer of a picture of 16 bits a channel holds what its bytes round
+/// away in a second buffer, the fine part ([`Self::fine`], [`deep`]).
 #[derive(Clone, Debug)]
 pub struct RasterTile2D {
     width: u32,
     height: u32,
     format: PixelFormat,
     pixels: PixelStorage,
+    /// What 16-bit samples hold beyond the bytes; `None` is all zero.
+    fine: Option<Shared<Vec<i8>>>,
+    /// Whether 16-bit samples are to be kept here.
+    deep: bool,
     revisions: Vec<u64>,
 }
 
@@ -417,6 +426,12 @@ impl PartialEq for RasterTile2D {
             && self.height == other.height
             && self.format == other.format
             && self.pixels == other.pixels
+            && match (&self.fine, &other.fine) {
+                (None, None) => true,
+                (Some(a), Some(b)) => a == b,
+                // No fine part is a fine part of zeros.
+                (Some(fine), None) | (None, Some(fine)) => fine.iter().all(|part| *part == 0),
+            }
     }
 }
 
@@ -500,6 +515,8 @@ impl RasterTile2D {
             height,
             format,
             pixels,
+            fine: None,
+            deep: false,
             revisions: new_revisions(width, height),
         })
     }
@@ -524,6 +541,8 @@ impl RasterTile2D {
             height,
             format,
             pixels: PixelStorage::U8(blank_bytes(len)?),
+            fine: None,
+            deep: false,
             revisions: new_revisions(width, height),
         })
     }
@@ -551,6 +570,8 @@ impl RasterTile2D {
             height,
             format,
             pixels: PixelStorage::U8(Shared::new(bytes)),
+            fine: None,
+            deep: false,
             revisions: new_revisions(width, height),
         })
     }
@@ -568,6 +589,8 @@ impl RasterTile2D {
             height,
             format: PixelFormat::RgbaF32,
             pixels: PixelStorage::F32(Shared::new(samples)),
+            fine: None,
+            deep: false,
             revisions: new_revisions(width, height),
         })
     }
@@ -678,8 +701,9 @@ impl RasterTile2D {
         }
     }
 
-    /// Size of the pixel data in bytes. Every raster that shares one
-    /// buffer reports it, so a sum over snapshots counts it more than once.
+    /// Size of the pixel data in bytes, without the fine part. Every
+    /// raster that shares one buffer reports it, so a sum over snapshots
+    /// counts it more than once.
     #[must_use]
     pub fn byte_len(&self) -> usize {
         match &self.pixels {
@@ -1090,10 +1114,14 @@ impl ComponentData {
             Self::RasterTile2D(tile) => {
                 out.u32(tile.width);
                 out.u32(tile.height);
-                out.u8(tile.format.code());
+                out.u8(tile.format.code() | if tile.is_deep() { FINE } else { 0 });
                 match &tile.pixels {
                     PixelStorage::U8(bytes) => out.bytes(bytes),
                     PixelStorage::F32(samples) => out.f32s(samples),
+                }
+                if tile.is_deep() {
+                    let fine = tile.fine().unwrap_or_default();
+                    out.bytes(&fine.iter().map(|part| *part as u8).collect::<Vec<_>>());
                 }
             }
             Self::MeshBuffer3D(mesh) => {
@@ -1175,7 +1203,7 @@ impl ComponentData {
             // Width, height, then the format code.
             let mut peek = input.clone();
             let code = peek.raw(8).and_then(|_| peek.u8());
-            if code.is_ok_and(|code| PixelFormat::from_code(code).is_none()) {
+            if code.is_ok_and(|code| PixelFormat::from_code(code & !FINE).is_none()) {
                 return Ok(None);
             }
         }
@@ -1215,9 +1243,17 @@ impl ComponentData {
             ComponentKind::RasterTile2D => {
                 let (width, height) = (input.u32()?, input.u32()?);
                 let code = input.u8()?;
-                let tile = match PixelFormat::from_code(code) {
+                let tile = match PixelFormat::from_code(code & !FINE) {
                     Some(format @ (PixelFormat::Gray8 | PixelFormat::Rgba8)) => {
-                        RasterTile2D::from_bytes(width, height, format, input.bytes()?.to_vec())
+                        let bytes = input.bytes()?.to_vec();
+                        if code & FINE == 0 {
+                            RasterTile2D::from_bytes(width, height, format, bytes)
+                        } else {
+                            let fine = input.bytes()?;
+                            let fine = (!fine.is_empty())
+                                .then(|| fine.iter().map(|part| *part as i8).collect());
+                            RasterTile2D::from_parts(width, height, format, bytes, fine)
+                        }
                     }
                     Some(PixelFormat::RgbaF32) => {
                         RasterTile2D::from_f32(width, height, input.f32s()?)

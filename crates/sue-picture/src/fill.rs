@@ -10,6 +10,7 @@ use sue_core::{Arena, EntityId};
 
 use crate::brush::AntiAlias;
 use crate::composite::{self, FrameView, RenderOptions};
+use crate::depth::Depth;
 use crate::doc;
 use crate::select::Selection;
 
@@ -770,8 +771,8 @@ fn grow(mask: &[u8], width: u32, height: u32) -> Vec<u8> {
 /// `mask` (one byte per picture pixel). The layer is `layer_size` and sits
 /// at `offset` in a picture of `picture_size`. `alpha_lock` keeps alpha.
 #[allow(clippy::too_many_arguments, reason = "a fill names its whole setting")]
-pub fn paint_mask(
-    pixels: &mut [u8],
+pub fn paint_mask<S: Depth>(
+    pixels: &mut [S],
     layer_size: [u32; 2],
     offset: [i64; 2],
     mask: &[u8],
@@ -795,7 +796,7 @@ pub fn paint_mask(
                 continue;
             }
             let at = ((y * layer_size[0] + x) * 4) as usize;
-            let old = crate::doc::unit(&pixels[at..at + 4]);
+            let old = crate::doc::unit_of(&pixels[at..at + 4]);
             let amount = cover * opacity;
             let out = if alpha_lock {
                 [
@@ -807,7 +808,7 @@ pub fn paint_mask(
             } else {
                 sue_model::BlendMode::Normal.composite(old, [color[0], color[1], color[2], amount])
             };
-            pixels[at..at + 4].copy_from_slice(&crate::doc::bytes(out));
+            pixels[at..at + 4].copy_from_slice(&crate::doc::samples_of(out));
         }
     }
 }
@@ -819,8 +820,8 @@ pub fn paint_mask(
     clippy::too_many_arguments,
     reason = "a gradient names its whole setting"
 )]
-pub fn gradient(
-    pixels: &mut [u8],
+pub fn gradient<S: Depth>(
+    pixels: &mut [S],
     layer_size: [u32; 2],
     offset: [i64; 2],
     [from, to]: [[f32; 2]; 2],
@@ -1147,8 +1148,8 @@ pub fn advanced_mask(
 /// Lays `color` (sRGB 0 to 1, or `None` to erase) at `opacity` in `blend`
 /// over the layer pixels `mask` covers, as [`paint_mask`] places them.
 #[allow(clippy::too_many_arguments, reason = "a fill names its whole setting")]
-pub fn paint_blended(
-    pixels: &mut [u8],
+pub fn paint_blended<S: Depth>(
+    pixels: &mut [S],
     layer_size: [u32; 2],
     offset: [i64; 2],
     mask: &[u8],
@@ -1173,7 +1174,7 @@ pub fn paint_blended(
                 continue;
             }
             let at = ((y * layer_size[0] + x) * 4) as usize;
-            let old = crate::doc::unit(&pixels[at..at + 4]);
+            let old = crate::doc::unit_of(&pixels[at..at + 4]);
             let amount = cover * opacity;
             let mut out = match color {
                 None => [old[0], old[1], old[2], old[3] * (1.0 - amount)],
@@ -1182,7 +1183,7 @@ pub fn paint_blended(
             if alpha_lock {
                 out[3] = old[3];
             }
-            pixels[at..at + 4].copy_from_slice(&crate::doc::bytes(out));
+            pixels[at..at + 4].copy_from_slice(&crate::doc::samples_of(out));
         }
     }
 }
@@ -2007,6 +2008,7 @@ mod tests {
             dpi: 72.0,
             paper: Some(sue_core::Color::srgb8(255, 255, 255)),
             timelapse: false,
+            deep: false,
         })
         .unwrap();
         edit.apply(&mut arena).unwrap();

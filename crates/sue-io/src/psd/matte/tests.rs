@@ -102,12 +102,14 @@ fn example(rgba: [u8; 4]) -> Psd {
         outside: 0,
         enabled: false,
         linked: true,
+        fine: Vec::new(),
     });
     Psd {
         width: 1,
         height: 1,
         layers: vec![layer],
         merged: rgba.to_vec(),
+        ..Psd::default()
     }
 }
 
@@ -138,7 +140,7 @@ fn only_merged_rgb_is_matted_even_when_the_layer_and_preview_share_values() {
             };
             // Inspect the actual merged planes before removing white.
             assert_eq!(
-                read_merged(&mut r, 1, 1, 4, 8).unwrap(),
+                read_merged(&mut r, 1, 1, 4, 8).unwrap().0,
                 [148, 161, 186, 124]
             );
             let (decoded, features) = decode_psd_with_features(&bytes).unwrap();
@@ -189,7 +191,7 @@ fn low_alpha_quantization_preserves_the_visible_color() {
         for c in 0..=255_u8 {
             let stored = super::over_white(c, a);
             let mut rgba = [stored, stored, stored, a];
-            super::Alpha::White.restore(&mut rgba);
+            super::Alpha::White.restore(&mut rgba, &mut []);
             assert_eq!(rgba[3], a);
             assert_eq!(super::over_white(rgba[0], a), stored);
             // Once composited, the round trip costs less than one

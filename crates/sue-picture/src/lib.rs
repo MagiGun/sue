@@ -41,6 +41,7 @@ pub mod composite;
 pub mod comps;
 pub mod correct;
 pub mod decoration;
+pub mod depth;
 pub mod doc;
 pub mod effects;
 pub mod exr;

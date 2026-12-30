@@ -641,6 +641,53 @@ fn sequence_writes_held_frames_and_switches_at_a_new_exposure() {
 }
 
 #[test]
+fn a_cropped_or_scaled_sequence_keeps_16_bits() {
+    let mut frames = two_holds(24, 18).0;
+    let picture = frames.picture;
+    let mut deep = crate::depth::convert(&frames.arena, picture, true).unwrap();
+    deep.apply(&mut frames.arena).unwrap();
+    let cel = doc::layers(&frames.arena, picture)
+        .into_iter()
+        .map(|layer| layer.id)
+        .filter(|id| doc::raster(&frames.arena, *id).is_some())
+        .find(|id| doc::raster(&frames.arena, *id).unwrap().bytes().unwrap()[..4] == [0, 0, 0, 255])
+        .unwrap();
+    let slope = |x: u32, y: u32| (20_000 + x * 30 + y * 70) as u16;
+    let samples: Vec<u16> = (0..24 * 18)
+        .flat_map(|at| [slope(at % 24, at / 24), 0, 0, u16::MAX])
+        .collect();
+    let raster = doc::raster_mut(&mut frames.arena, cel).unwrap();
+    assert!(raster.write16([0, 0, 24, 18], &samples));
+    frames.output = Some([4, 3, 16, 12]);
+    frames.frames = 0..1;
+    for scale in [100, 50] {
+        let form = super::SequenceForm {
+            scale,
+            ..Default::default()
+        };
+        let mut picture = None;
+        frames
+            .write_sequence(&form, "png", 0, Steps::NOW, |_, bytes| {
+                picture = Some(sue_io::decode_png(bytes).unwrap().tile);
+                Ok(())
+            })
+            .unwrap();
+        let picture = picture.unwrap();
+        let step = 100 / scale;
+        assert_eq!([picture.width(), picture.height()], [16 / step, 12 / step]);
+        let samples = picture.samples16().unwrap();
+        // The middle, where a resize has a neighbour on every side.
+        let (x, y) = (picture.width() / 2, picture.height() / 2);
+        let found = samples[((y * picture.width() + x) * 4) as usize];
+        let wanted = slope(4 + x * step, 3 + y * step) + if step == 2 { 50 } else { 0 };
+        assert!(
+            found.abs_diff(wanted) <= step as u16 - 1,
+            "{found} {wanted}"
+        );
+    }
+}
+
+#[test]
 fn openexr_sequence_names_every_frame_and_carries_layers_and_passes() {
     use sue_io::openexr;
 

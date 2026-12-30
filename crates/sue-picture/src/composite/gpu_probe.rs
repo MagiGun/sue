@@ -176,6 +176,7 @@ impl Probe {
             dpi: 72.0,
             paper: Some(Color::srgb8(255, 255, 255)),
             timelapse: false,
+            deep: false,
         })
         .unwrap_or_else(|_| unreachable!("a picture of a valid size"));
         let _ = edit.apply(&mut arena);

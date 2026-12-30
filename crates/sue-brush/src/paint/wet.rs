@@ -31,7 +31,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use sue_core::{JobPool, PixelFormat, RasterTile2D};
+use sue_core::{JobPool, PixelFormat, RasterTile2D, join16};
 use sue_model::brush::Mixing;
 
 use super::math::{pow_unit, unit};
@@ -84,9 +84,16 @@ impl Backdrop for RasterBackdrop<'_> {
         }
         let i = ((ry * w + rx) * 4) as usize;
         match self.raster.format() {
-            PixelFormat::Rgba8 => self.raster.bytes().map_or([0.0; 4], |b| {
-                [b[i], b[i + 1], b[i + 2], b[i + 3]].map(|v| f32::from(v) / 255.0)
-            }),
+            PixelFormat::Rgba8 => {
+                self.raster
+                    .bytes()
+                    .map_or([0.0; 4], |b| match self.raster.fine() {
+                        None => [b[i], b[i + 1], b[i + 2], b[i + 3]].map(|v| f32::from(v) / 255.0),
+                        Some(fine) => std::array::from_fn(|c| {
+                            f32::from(join16(b[i + c], fine[i + c])) / 65_535.0
+                        }),
+                    })
+            }
             PixelFormat::RgbaF32 => self
                 .raster
                 .f32_samples()
@@ -1548,6 +1555,9 @@ impl WetCanvas {
         let (w, h) = (raster.width() as i32, raster.height() as i32);
         let format = raster.format();
         match format {
+            PixelFormat::Rgba8 if raster.is_deep() => {
+                Ok(self.merge_deep(raster, origin, region, paper, keep_alpha))
+            }
             PixelFormat::Rgba8 => {
                 let bytes = raster.bytes_mut().ok_or(MergeError::Format(format))?;
                 Ok(self.merge_into(bytes, [w, h], origin, region, paper, keep_alpha))
@@ -1558,6 +1568,51 @@ impl WetCanvas {
             }
             other => Err(MergeError::Format(other)),
         }
+    }
+
+    /// [`Self::merge`] into a raster of 16 bits a channel, a tile at a
+    /// time.
+    fn merge_deep(
+        &self,
+        raster: &mut RasterTile2D,
+        origin: [i32; 2],
+        region: Option<&Region>,
+        paper: Option<&Texture<'_>>,
+        keep_alpha: bool,
+    ) -> Vec<PixelRect> {
+        let (w, h) = (raster.width() as i32, raster.height() as i32);
+        let mut samples = Vec::new();
+        let mut changed = Vec::new();
+        let mut merge = |[x0, y0, x1, y1]: [i32; 4]| {
+            let rect = [x0 as u32, y0 as u32, (x1 - x0) as u32, (y1 - y0) as u32];
+            raster.read16(rect, &mut samples);
+            let rects = self.merge_into(
+                &mut samples,
+                [x1 - x0, y1 - y0],
+                [origin[0] + x0, origin[1] + y0],
+                region,
+                paper,
+                keep_alpha,
+            );
+            if !rects.is_empty() {
+                raster.write16(rect, &samples);
+                changed.extend(rects);
+            }
+        };
+        if w <= TILE && h <= TILE {
+            merge([0, 0, w, h]);
+            return changed;
+        }
+        for key in self.keys() {
+            let [ox, oy] = key.origin();
+            let (x0, y0) = ((ox - origin[0]).max(0), (oy - origin[1]).max(0));
+            let x1 = (ox + TILE - origin[0]).min(w);
+            let y1 = (oy + TILE - origin[1]).min(h);
+            if x0 < x1 && y0 < y1 {
+                merge([x0, y0, x1, y1]);
+            }
+        }
+        changed
     }
 
     /// [`Self::merge`] into the samples of a raster of `size`.
@@ -1649,6 +1704,18 @@ impl Stored for u8 {
     fn store(pixel: &mut [Self], straight: [f32; 4]) {
         for (b, v) in pixel.iter_mut().zip(straight) {
             *b = <u8 as crate::raster::kernel::Channel>::from_unit(v);
+        }
+    }
+}
+
+impl Stored for u16 {
+    fn straight(s: &[Self]) -> [f32; 4] {
+        [s[0], s[1], s[2], s[3]].map(|v| f32::from(v) / 65_535.0)
+    }
+
+    fn store(pixel: &mut [Self], straight: [f32; 4]) {
+        for (s, v) in pixel.iter_mut().zip(straight) {
+            *s = <u16 as crate::raster::kernel::Channel>::from_unit(v);
         }
     }
 }

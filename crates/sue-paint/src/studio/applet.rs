@@ -647,7 +647,7 @@ impl SueApplet for SuePaint {
             },
         );
         // Gray and float pixels cannot be painted on as they are. The
-        // canvas gets an 8-bit copy, and the picture itself stays as it
+        // canvas gets a copy it can paint on, and the picture itself stays as it
         // was: nothing of it is lost, and Save asks where to write.
         let copy = cx.arena().get_by_id(entity).ok().and_then(|found| {
             let raster = found.component(ComponentKind::RasterTile2D)?.as_raster()?;
@@ -669,6 +669,9 @@ impl SueApplet for SuePaint {
                 .with_property(picture::WIDTH, i64::from(width))
                 .with_property(picture::HEIGHT, i64::from(height))
                 .with_property(picture::DPI, 72.0);
+            if rgba.is_deep() {
+                image = image.with_property(picture::DEPTH, 16_i64);
+            }
             if let Some(source) = source {
                 image = image.with_meta(sue_io::meta::SOURCE, source);
             }

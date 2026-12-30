@@ -379,7 +379,7 @@ pub fn cpu_only_layers(
     options: RenderOptions,
     view: Option<&FrameView>,
 ) -> Vec<(EntityId, &'static str)> {
-    let layers = gather_stack(arena, picture, options, view);
+    let layers = gather_stack(arena, picture, options, view, false);
     layers
         .iter()
         .filter_map(|layer| {
@@ -852,7 +852,9 @@ fn bake_settings(layer: &Layer<'_>, hasher: &mut impl Hasher) {
         }
         Source::Raster { raster, offset } => (shape(raster), offset).hash(hasher),
         Source::Correction(Correction::Table(table)) => table.hash(hasher),
-        Source::Correction(Correction::Pixel(filter)) => format!("{filter:?}").hash(hasher),
+        Source::Correction(Correction::Pixel(filter) | Correction::Exact(filter)) => {
+            format!("{filter:?}").hash(hasher);
+        }
         Source::Group(members) => {
             members.len().hash(hasher);
             for member in members {

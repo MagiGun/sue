@@ -89,6 +89,7 @@ fn busy_picture(size: [u32; 2], dice: &mut Dice) -> (Arena, EntityId) {
         dpi: 72.0,
         paper: Some(Color::srgb8(250, 248, 240)),
         timelapse: false,
+        deep: false,
     })
     .unwrap();
     edit.apply(&mut arena).unwrap();
@@ -355,6 +356,7 @@ fn big_picture(size: [u32; 2]) -> (Arena, EntityId, [EntityId; 2]) {
         dpi: 600.0,
         paper: Some(Color::srgb8(255, 255, 255)),
         timelapse: false,
+        deep: false,
     })
     .unwrap();
     edit.apply(&mut arena).unwrap();

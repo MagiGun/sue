@@ -38,7 +38,7 @@ impl SuePaint {
         }
         self.gesture = Some(Gesture::VectorErase {
             layer,
-            before: Vec::new(),
+            before: None,
             lines,
             geometry,
             last: [p.x - offset[0] as f32, p.y - offset[1] as f32],
@@ -86,11 +86,11 @@ impl SuePaint {
             return;
         };
         // A gesture that misses every line needs no copy of the page.
-        if before.is_empty() {
-            let Some(bytes) = doc::raster(&cx.world.arena, *layer).and_then(|r| r.bytes()) else {
-                return;
-            };
-            before.extend_from_slice(bytes);
+        if before.is_none() {
+            *before = doc::held(&cx.world.arena, *layer);
+        }
+        if before.is_none() {
+            return;
         }
         if !Self::paint_lines(cx, *layer, &left) {
             return;
@@ -119,6 +119,7 @@ impl SuePaint {
             return;
         };
         if changed
+            && let Some(before) = before
             && let Some(edit) =
                 Self::painted_edit(cx, layer, &before, geometry, &lines, &label, false)
         {

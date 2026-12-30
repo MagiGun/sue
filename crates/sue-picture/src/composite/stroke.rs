@@ -823,6 +823,7 @@ mod tests {
             dpi: 72.0,
             paper: Some(Color::srgb8(255, 255, 255)),
             timelapse: false,
+            deep: false,
         })
         .unwrap();
         edit.apply(&mut arena).unwrap();
@@ -914,6 +915,7 @@ mod tests {
             dpi: 72.0,
             paper: Some(Color::srgb8(255, 255, 255)),
             timelapse: false,
+            deep: false,
         })
         .unwrap();
         edit.apply(&mut arena).unwrap();

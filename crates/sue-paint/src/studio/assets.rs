@@ -419,9 +419,10 @@ impl SuePaint {
                 return;
             }
         };
-        if doc::raster(&cx.world.arena, layer)
-            .is_some_and(|now| now.bytes() == tile.bytes() && now.width() == tile.width())
-        {
+        let tile = crate::depth::fitting(&cx.world.arena, layer, tile);
+        if doc::raster(&cx.world.arena, layer).is_some_and(|now| {
+            now.bytes() == tile.bytes() && now.fine() == tile.fine() && now.width() == tile.width()
+        }) {
             cx.notify(tr!("file-object-is-up-to-date"));
             return;
         }

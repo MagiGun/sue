@@ -463,6 +463,7 @@ fn photoshop_copy_keeps_the_print_resolution_title_and_protects_existing_files()
             [1, 2, 3, 255].repeat(48),
         )],
         merged: [1, 2, 3, 255].repeat(48),
+        ..sue_io::psd::Psd::default()
     };
     let original = sue_io::psd::encode_psd_at(&picture, false, Some(600.0)).unwrap();
     std::fs::create_dir_all(&driver.root).unwrap();

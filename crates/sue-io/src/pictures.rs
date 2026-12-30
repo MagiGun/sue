@@ -6,8 +6,8 @@
 
 use std::io::{Cursor, Seek, SeekFrom, Write};
 
-use image::{DynamicImage, ImageFormat, RgbaImage};
-use sue_core::{PixelFormat, RasterTile2D, Rate};
+use image::{DynamicImage, ImageBuffer, ImageFormat, RgbaImage};
+use sue_core::{Depth, PixelFormat, RasterTile2D, Rate};
 
 /// A picture format of this module.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -242,19 +242,28 @@ pub const PICTURE_SAVE_TYPES: &[(&str, &[&str])] = &[
 
 /// `tile` laid over white, for the formats that hold no transparency.
 fn over_white(tile: &RasterTile2D) -> RasterTile2D {
-    let mut flat = tile.clone();
-    if flat.format() == PixelFormat::Rgba8
-        && let Some(pixels) = flat.bytes_mut()
-    {
+    fn flat<S: Depth>(tile: &RasterTile2D) -> Option<RasterTile2D> {
+        let mut pixels = S::read(tile)?.into_owned();
+        let full = u64::from(S::FULL.raw());
         for pixel in pixels.as_chunks_mut::<4>().0 {
-            let alpha = u32::from(pixel[3]);
+            let alpha = u64::from(pixel[3].raw());
             for channel in &mut pixel[..3] {
-                *channel = ((u32::from(*channel) * alpha + 255 * (255 - alpha)) / 255) as u8;
+                let over = u64::from(channel.raw()) * alpha + full * (full - alpha);
+                *channel = S::of_raw((over / full) as u32);
             }
-            pixel[3] = 255;
+            pixel[3] = S::FULL;
         }
+        S::raster(tile.width(), tile.height(), tile.format(), pixels).ok()
     }
-    flat
+    if tile.format() != PixelFormat::Rgba8 {
+        return tile.clone();
+    }
+    let flat = if tile.is_deep() {
+        flat::<u16>(tile)
+    } else {
+        flat::<u8>(tile)
+    };
+    flat.unwrap_or_else(|| tile.clone())
 }
 
 /// Encodes `tile` as the picture format of `extension` (any of
@@ -288,7 +297,8 @@ pub fn encode_as(
     }
 }
 
-/// Writes an `Rgba8` (or `Gray8`) tile as `format`.
+/// Writes an `Rgba8` (or `Gray8`) tile as `format`: a deep tile with 16
+/// bits a channel as TIFF or PPM, rounded to 8 bits as the others.
 ///
 /// # Errors
 /// If the tile is too large for the format, or the encoder fails.
@@ -305,6 +315,15 @@ pub fn encode_picture(tile: &RasterTile2D, format: PictureFormat) -> Result<Vec<
     if format == PictureFormat::Exr {
         return crate::openexr::encode(tile);
     }
+    if matches!(format, PictureFormat::Tiff | PictureFormat::Pnm)
+        && tile.format() == PixelFormat::Rgba8
+        && let Some(samples) = crate::raster::samples16(tile)
+    {
+        let picture = ImageBuffer::from_raw(width, height, samples)
+            .map(DynamicImage::ImageRgba16)
+            .ok_or("the pixels do not fit the size")?;
+        return written(&picture, format);
+    }
     let bytes = tile.bytes().ok_or("the picture has no pixels")?;
     let rgba: Vec<u8> = match tile.format() {
         PixelFormat::Rgba8 => bytes.to_vec(),
@@ -316,11 +335,18 @@ pub fn encode_picture(tile: &RasterTile2D, format: PictureFormat) -> Result<Vec<
     };
     let picture =
         RgbaImage::from_raw(width, height, rgba).ok_or("the pixels do not fit the size")?;
-    let picture = if format.keeps_alpha() {
-        DynamicImage::ImageRgba8(picture)
-    } else {
-        DynamicImage::ImageRgb8(DynamicImage::ImageRgba8(picture).into_rgb8())
+    written(&DynamicImage::ImageRgba8(picture), format)
+}
+
+/// `picture` as a file of `format`, without its alpha where the format
+/// holds none.
+fn written(picture: &DynamicImage, format: PictureFormat) -> Result<Vec<u8>, String> {
+    let opaque = match picture {
+        _ if format.keeps_alpha() => None,
+        DynamicImage::ImageRgba16(_) => Some(DynamicImage::ImageRgb16(picture.to_rgb16())),
+        _ => Some(DynamicImage::ImageRgb8(picture.to_rgb8())),
     };
+    let picture = opaque.as_ref().unwrap_or(picture);
     let mut out = Cursor::new(Vec::new());
     picture
         .write_to(&mut out, format.image_format())

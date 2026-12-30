@@ -50,7 +50,13 @@ struct Kept {
 
 /// Only the most recent visible frame, never a raster per keyframe.
 #[derive(Clone, Debug, Default)]
-pub(super) struct CameraRasters(HashMap<EntityId, Arc<Kept>>, super::gather::FxCache);
+pub(super) struct CameraRasters(
+    HashMap<EntityId, Arc<Kept>>,
+    super::gather::FxCache,
+    /// Corrections reckon with everything a picture of 16 bits a channel
+    /// holds ([`Self::exact`]).
+    bool,
+);
 
 struct Frame<'a> {
     view: Option<&'a FrameView>,
@@ -178,6 +184,12 @@ fn shot_frame(view: &FrameView, ids: &HashSet<EntityId>) -> FrameView {
 }
 
 impl CameraRasters {
+    /// For pixels that leave the screen: nothing is rounded to bytes on
+    /// the way in a picture of 16 bits a channel.
+    pub(super) fn exact() -> Self {
+        Self(HashMap::new(), super::gather::FxCache::default(), true)
+    }
+
     pub(super) fn gather<'a>(
         &mut self,
         arena: &'a Arena,
@@ -186,8 +198,9 @@ impl CameraRasters {
         view: Option<&FrameView>,
         live: Option<&Arc<dyn LiveStroke>>,
     ) -> Vec<Layer<'a>> {
-        let mut layers = gather_stack(arena, picture, options, view);
+        let mut layers = gather_stack(arena, picture, options, view, self.2);
         let mut previous = std::mem::take(self);
+        self.2 = previous.2;
         let ink = live.and_then(|stroke| {
             let version = stroke.projected_revision()?;
             let world = three::world::owner(arena, stroke.layer())?;

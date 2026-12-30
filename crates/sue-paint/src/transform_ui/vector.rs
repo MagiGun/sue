@@ -41,9 +41,7 @@ impl Editing {
         if paint.doc().is_some_and(|doc| doc.mask_edit) && doc::mask_of(arena, layer).is_some() {
             return Err(tr!("transform-vector-mask"));
         }
-        let original = doc::raster(arena, layer)
-            .filter(|raster| raster.bytes().is_some())
-            .ok_or_else(|| tr!("nothing-to-transform-here"))?;
+        let original = doc::held(arena, layer).ok_or_else(|| tr!("nothing-to-transform-here"))?;
         let lines = vector::layer_lines(arena, layer);
         if lines.is_empty() {
             return Err(tr!("nothing-to-transform-here"));
@@ -80,7 +78,7 @@ impl Editing {
             picked,
             by_selection,
             thicken: paint.line_thicken,
-            original: original.clone(),
+            original,
             lifted: None,
             preview: None,
             shown: None,
@@ -129,14 +127,25 @@ impl Editing {
             })
     }
 
+    /// A clear layer of `size`, as deep as the original.
+    fn blank(&self, [w, h]: [u32; 2]) -> Option<RasterTile2D> {
+        let mut raster = RasterTile2D::new(w, h, PixelFormat::Rgba8).ok()?;
+        raster.set_deep(self.original.is_deep());
+        Some(raster)
+    }
+
+    /// `lines` painted onto a clear layer of `size`.
+    fn painted(&self, lines: &[Line], size: [u32; 2]) -> Option<RasterTile2D> {
+        vector::render_like(lines, &self.blank(size)?)
+    }
+
     /// Replay one half of a line selection on a clear canvas. Subtraction
     /// from the cached pixels cannot reveal ink under a crossing stroke.
     fn half(&self, selected: bool) -> Option<RasterTile2D> {
         if selected && self.picked.len() == self.lines.len() {
             return Some(self.original.clone());
         }
-        let [w, h] = self.size();
-        let mut raster = RasterTile2D::new(w, h, PixelFormat::Rgba8).ok()?;
+        let mut raster = self.blank(self.size())?;
         for (i, line) in self.lines.iter().enumerate() {
             if self.picked.binary_search(&i).is_ok() == selected {
                 line.paint(&mut raster);
@@ -194,7 +203,6 @@ impl Editing {
             .ok_or_else(|| tr!("lines-cannot-replay"))?;
         let geometry = paths::geometry(original, &lines, if keep { &self.picked } else { &[] })
             .ok_or_else(|| tr!("lines-cannot-replay"))?;
-        let [w, h] = frame.size;
         let painted = self
             .preview
             .as_ref()
@@ -202,14 +210,11 @@ impl Editing {
                 frame == Frame::new(self.size()) && self.shown == Some((quad, keep, self.thicken))
             })
             .cloned()
-            .or_else(|| vector::render(&lines, w, h))
+            .or_else(|| self.painted(&lines, frame.size))
             .ok_or_else(|| tr!("transform-limit"))?;
         let mut edit = doc::Edit::new(&label).then(SetExtension::set(self.layer, geometry));
         if frame == Frame::new(self.size()) {
-            let Some((before, after)) = self.original.bytes().zip(painted.bytes()) else {
-                return Err(tr!("lines-cannot-replay"));
-            };
-            if let Some(patch) = doc::diff_patch(before, after, w, h) {
+            if let Some(patch) = crate::depth::patch(&self.original, &painted) {
                 edit = edit.then(RasterEdit::new(self.layer, &label, vec![patch]));
             }
         } else {
@@ -292,10 +297,9 @@ impl TransformSession {
         let image = if original {
             Some(edit.original.clone())
         } else {
-            let [w, h] = edit.size();
             edit.transformed(quad, keep)
                 .ok()
-                .and_then(|lines| vector::render(&lines, w, h))
+                .and_then(|lines| edit.painted(&lines, edit.size()))
         };
         if let Some(image) = image {
             if !edit.show(arena, image) {

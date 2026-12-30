@@ -15,10 +15,10 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use sue_brush::buffer::{AREA, TILE, TileKey};
-use sue_brush::raster::kernel::{Ink, paint_row};
+use sue_brush::raster::kernel::{Channel, Ink, paint_row};
 use sue_brush::worker::LiveView;
 use sue_core::txn::{RasterEdit, RasterPatch};
-use sue_core::{Arena, EntityId, PixelFormat, RasterTile2D};
+use sue_core::{Arena, Depth, EntityId, PixelFormat, RasterTile2D};
 
 use crate::select::Selection;
 
@@ -32,9 +32,9 @@ pub(crate) struct Target {
     pub(crate) delta: [i64; 2],
     /// Its transparent pixels stay transparent, and its alpha as it is.
     pub(crate) lock: bool,
-    /// Each tile's rectangle (raster pixels) and its bytes before the
+    /// Each tile's rectangle (raster pixels) and what it held before the
     /// stroke, by the stroke tile it lies under.
-    before: HashMap<TileKey, ([u32; 4], Vec<u8>)>,
+    before: HashMap<TileKey, ([u32; 4], RasterTile2D)>,
 }
 
 impl Target {
@@ -153,7 +153,7 @@ impl Lay {
         rects
     }
 
-    /// What the stroke changed in each target, already applied: the bytes
+    /// What the stroke changed in each target, already applied: the pixels
     /// of every tile it painted before and after, under `label`. Empty
     /// edits are left out.
     pub(crate) fn edits(&self, arena: &Arena, label: &str) -> Vec<RasterEdit> {
@@ -167,16 +167,8 @@ impl Lay {
             let patches: Vec<RasterPatch> = keys
                 .into_iter()
                 .filter_map(|key| {
-                    let ([x, y, width, height], before) = target.before.get(key)?;
-                    let after = RasterPatch::read(raster, *x, *y, *width, *height)?;
-                    (after != *before).then(|| RasterPatch {
-                        x: *x,
-                        y: *y,
-                        width: *width,
-                        height: *height,
-                        before: before.clone(),
-                        after,
-                    })
+                    let (rect, before) = target.before.get(key)?;
+                    RasterPatch::capture_cut(raster, *rect, before).filter(|patch| !patch.is_same())
                 })
                 .collect();
             if !patches.is_empty() {
@@ -213,8 +205,8 @@ fn tile_rect(key: TileKey, delta: [i64; 2], size: [u32; 2]) -> Option<[u32; 4]> 
     (x0 < x1 && y0 < y1).then(|| [x0 as u32, y0 as u32, (x1 - x0) as u32, (y1 - y0) as u32])
 }
 
-/// Bytes a pixel takes in `raster`.
-fn pixel_bytes(raster: &RasterTile2D) -> Option<usize> {
+/// Samples a pixel takes in `raster`.
+fn pixel_samples(raster: &RasterTile2D) -> Option<usize> {
     match raster.format() {
         PixelFormat::Rgba8 => Some(4),
         PixelFormat::Gray8 => Some(1),
@@ -222,8 +214,8 @@ fn pixel_bytes(raster: &RasterTile2D) -> Option<usize> {
     }
 }
 
-/// Paints one stroke tile into one raster (see [`Lay::lay`]): its bytes
-/// before are kept the first time, then the tile is painted from them.
+/// Paints one stroke tile into one raster (see [`Lay::lay`]): what it
+/// held before is kept the first time, then the tile is painted from them.
 /// Answers the raster rectangle `[x, y, width, height]` it painted.
 fn lay_tile(
     target: &mut Target,
@@ -234,66 +226,100 @@ fn lay_tile(
 ) -> Option<[u32; 4]> {
     let size = [raster.width(), raster.height()];
     let rect = tile_rect(key, target.delta, size)?;
-    let per = pixel_bytes(raster)?;
+    let per = pixel_samples(raster)?;
     let before = match target.before.entry(key) {
         std::collections::hash_map::Entry::Occupied(kept) => &kept.into_mut().1,
         std::collections::hash_map::Entry::Vacant(free) => {
             // Never covered, never changed: nothing to keep or paint.
             coverage?;
-            let bytes = RasterPatch::read(raster, rect[0], rect[1], rect[2], rect[3])?;
-            &free.insert((rect, bytes)).1
+            let held = raster.cut(rect)?;
+            &free.insert((rect, held)).1
         }
     };
-    let [x, y, width, height] = rect;
+    let [x, y, width, _] = rect;
     let stride = size[0] as usize * per;
-    let row_bytes = width as usize * per;
+    let length = width as usize * per;
     let [ox, oy] = key.origin();
     // Where the rectangle starts inside the stroke tile.
     let tx = (i64::from(x) + target.delta[0] - i64::from(ox)) as usize;
     let ty = (i64::from(y) + target.delta[1] - i64::from(oy)) as usize;
     let lock = target.lock;
+    // The coverage over row `r` of the rectangle; none where nothing
+    // covers it any more, and it goes back as it was.
+    let cover = |r: usize| {
+        let from = (ty + r) * TILE as usize + tx;
+        coverage.map(|coverage| &coverage[from..from + width as usize])
+    };
+    if raster.is_deep() {
+        let old = before.samples16()?;
+        let mut new = old.clone();
+        let mut row = vec![0_u16; width as usize * 4];
+        for (r, (out, old)) in new
+            .chunks_exact_mut(length)
+            .zip(old.chunks_exact(length))
+            .enumerate()
+        {
+            lay_row(out, old, cover(r), ink, lock, &mut row);
+        }
+        raster.write16(rect, &new);
+        return Some(rect);
+    }
+    let before = before.bytes()?;
     let bytes = raster.bytes_mut()?;
     let mut row = vec![0_u8; width as usize * 4];
-    for r in 0..height as usize {
-        let old = &before[r * row_bytes..(r + 1) * row_bytes];
+    for (r, old) in before.chunks_exact(length).enumerate() {
         let start = (y as usize + r) * stride + x as usize * per;
-        let out = &mut bytes[start..start + row_bytes];
-        let Some(coverage) = coverage else {
-            // Nothing covers it any more: as it was.
-            out.copy_from_slice(old);
-            continue;
-        };
-        let cover = &coverage
-            [(ty + r) * TILE as usize + tx..(ty + r) * TILE as usize + tx + width as usize];
-        if per == 4 {
-            row.copy_from_slice(old);
-        } else {
-            for (pixel, &value) in row.as_chunks_mut::<4>().0.iter_mut().zip(old) {
-                *pixel = [255, 255, 255, value];
-            }
+        lay_row(
+            &mut bytes[start..start + length],
+            old,
+            cover(r),
+            ink,
+            lock,
+            &mut row,
+        );
+    }
+    Some(rect)
+}
+
+/// Paints one row of a layer (four samples a pixel) or a mask (one) from
+/// `old` into `out`; `row` is room for its colors.
+fn lay_row<S: Channel + Depth>(
+    out: &mut [S],
+    old: &[S],
+    cover: Option<&[u16]>,
+    ink: Ink,
+    lock: bool,
+    row: &mut [S],
+) {
+    let Some(cover) = cover else {
+        out.copy_from_slice(old);
+        return;
+    };
+    if old.len() != row.len() {
+        for (pixel, &value) in row.as_chunks_mut::<4>().0.iter_mut().zip(old) {
+            *pixel = [S::FULL, S::FULL, S::FULL, value];
         }
-        paint_row(&mut row, cover, ink);
-        if per == 4 {
-            if lock {
-                for (pixel, was) in row
-                    .as_chunks_mut::<4>()
-                    .0
-                    .iter_mut()
-                    .zip(old.as_chunks::<4>().0)
-                {
-                    if was[3] == 0 {
-                        *pixel = *was;
-                    } else {
-                        pixel[3] = was[3];
-                    }
-                }
-            }
-            out.copy_from_slice(&row);
-        } else {
-            for (value, pixel) in out.iter_mut().zip(row.as_chunks::<4>().0) {
-                *value = pixel[3];
+        paint_row(row, cover, ink);
+        for (value, pixel) in out.iter_mut().zip(row.as_chunks::<4>().0) {
+            *value = pixel[3];
+        }
+        return;
+    }
+    row.copy_from_slice(old);
+    paint_row(row, cover, ink);
+    if lock {
+        for (pixel, was) in row
+            .as_chunks_mut::<4>()
+            .0
+            .iter_mut()
+            .zip(old.as_chunks::<4>().0)
+        {
+            if was[3] == S::ZERO {
+                *pixel = *was;
+            } else {
+                pixel[3] = was[3];
             }
         }
     }
-    Some(rect)
+    out.copy_from_slice(row);
 }

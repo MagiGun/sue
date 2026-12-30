@@ -25,6 +25,7 @@ mod p81_scanner;
 mod p82_figures;
 mod p82_layers;
 mod p83_figures;
+mod p84_depth;
 mod p9_figure_drag;
 mod p9_figure_drag_gpu;
 mod p9_filter_preview;
