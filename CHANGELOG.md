@@ -13,6 +13,23 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Review notes: Window > Review lists notes on pages and frames, with
+  answers and Done. Draw marks the canvas with the normal pen, on a
+  sheet that is never part of the picture or an export. A note stays
+  with its drawing when frames are retimed.
+
+- Send for Review writes one small file with flat pictures and the
+  notes. The other person opens it in Sue, adds notes and sends it back;
+  opening it brings the notes into your project.
+
+- Shared Folder: several people draw one comic or film in a folder they
+  all see (network drive, Dropbox, Syncthing). Sue says who has a page
+  open and asks before two people open the same one. A save never goes
+  over somebody else's newer page: both are kept, the second as a copy
+  with the person's name. Earlier versions of every page, with pictures.
+
+- Settings, General: Your Name, which notes and shared folders show.
+
 - Files for a printer in CMYK. Load the printer's profile under View,
   Color Profile, Preview Settings and turn on Use CMYK for Print, PDF,
   TIFF and Photoshop files: TIFF, PSD and PSB, flat and layered, are

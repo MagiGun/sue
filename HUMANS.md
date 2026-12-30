@@ -3451,3 +3451,51 @@ with the profile in it. Flat areas keep their inks, so they are written back
 with the same numbers. Photos and soft edges go through the profile and can
 change a little. Save never writes RGB over such a TIFF; use Save As or
 Export.
+
+### Review notes
+
+Open **Window > Review**.
+
+- **New Note** puts a note on the page or frame you see. Type what you mean.
+  Click a note later to go to its page and frame.
+- **Draw** lets you mark the canvas with your pen. Press **Done Drawing**
+  when you are finished. The marks are not in your picture and in no export;
+  they show only while their note is selected.
+- Write in **Answer** to reply. The tick marks a note as done.
+- **Send for Review** saves one small file: flat pictures without your
+  layers, and the notes. Send it to a friend. They open it in Sue, add
+  notes, save it and send it back. Open it while your project is open and
+  their notes are in your list. Undo takes them out again.
+
+Notes are kept in the Sue project. A `.clip` file does not have them, and no
+exported picture or movie shows them. The file for review has 8 bits for
+each color, also when your picture has 16. Your own picture keeps all of its
+colors when the notes come back.
+
+### Drawing with others in one folder
+
+Others see your name. Set it in **Settings, General, Your name**; left empty
+it is the name you signed in to the computer with.
+
+1. Make a folder that everybody sees: a network drive, or a folder of
+   Dropbox, Syncthing or something like it.
+2. Choose **File > Shared Folder...**, then the folder, then **Share This
+   Folder**. The others choose the same folder.
+3. **Put This Project Here** makes a file for each page of your comic, so
+   everybody can draw a page of their own at the same time. Your own project
+   stays as it is.
+
+The window shows every page, who has it open and who saved it last. Point at
+a page to read on which computer and since when. Click a page to open it. If
+somebody else has it open, Sue asks first.
+
+When two people draw on one page anyway, nothing is lost. The first one who
+saves keeps the page. The other one gets a copy beside it, such as "Page 003
+(Ann)", and goes on in that. Sue says so.
+
+Point at a page and click the clock: these are its **Earlier Versions**.
+Click one to open it. The page changes only when you save.
+
+Sue keeps the last four versions and one for each of seven days before that.
+They are in the folder `.sue-shared`. Leave that folder there: it is what
+makes the folder a shared one.

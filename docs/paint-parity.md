@@ -41,7 +41,7 @@ rows are at the end.
 | Selection | 11 | 0 | 0 | 100 |
 | Rulers and symmetry | 8 | 0 | 0 | 100 |
 | Comics: frames, balloons and webtoons | 15 | 0 | 0 | 100 |
-| Story: multi-page works (EX) | 13 | 0 | 1 | 93 |
+| Story: multi-page works (EX) | 13 | 1 | 0 | 96 |
 | Animation | 29 | 0 | 0 | 100 |
 | Tools and drawing | 42 | 4 | 1 | 94 |
 | Text | 9 | 1 | 0 | 95 |
@@ -54,8 +54,8 @@ rows are at the end.
 | Print | 8 | 0 | 0 | 100 |
 | Preferences and settings | 7 | 0 | 1 | 88 |
 | File formats | 8 | 6 | 0 | 79 |
-| Sue's own, beyond Clip Studio | 7 | 0 | 0 | 100 |
-| **All of Sue Paint** | 377 | 30 | 8 | 94 |
+| Sue's own, beyond Clip Studio | 8 | 0 | 0 | 100 |
+| **All of Sue Paint** | 378 | 31 | 7 | 95 |
 
 A row counts 1 as `done`, half as `partial` and 0 as `missing`:
 percent = (done + partial / 2) / (done + partial + missing) x 100,
@@ -350,7 +350,7 @@ The order of work is the plan at the end.
 | 3D Preview for Binding (EX) | Page Manager, File > Export Multiple Pages | done | The book a spread at a time, bleed cut off; zoom and turn the pages |
 | Webtoon reading direction | Page Manager, Story | done | Right to left or left to right; the Page Manager stands the pages in columns |
 | Sort page file names | Page Manager | n/a | Pages are not files: they live in the one project file in their order |
-| Group work and Teamwork (EX) | Story, Page Manager | missing | |
+| Group work and Teamwork (EX) | Story, Page Manager | partial | File, Shared Folder: a file for each page in a folder all see, who has it open, both versions kept, earlier versions with pictures. No account and no server. The pages are not one story in the Page Manager |
 
 ## Animation
 
@@ -675,6 +675,7 @@ decorations. Light and heavy pressure and a flick need a tablet.
 | One project holds Paint with every studio | done | Entities by EntityId in the `.sue` file |
 | Send To between studios | done | Work moves by EntityId, never by exporting and importing |
 | Command button (the palette of commands) | done | On the command bar, and `Ctrl+Enter`, since Tab belongs to the palettes |
+| Review notes with drawings on pages and frames, sent as one small file | done | Window, Review |
 
 ## Not built on purpose
 

@@ -6194,3 +6194,38 @@ and read with the `tiff` crate that `image` already uses.
 
 `press/test-press.icc` is a small profile made by `press/test-press.py` from
 a made-up ink model, only for tests and snapshot pictures.
+
+### Review notes and shared folders
+
+- `sue_picture::review`: a note is an entity on its picture (author, time,
+  text, answers, done, a drawing sheet), tied to a cel, else to a frame.
+  Notes merge by entity id (`review::merge`), one undo step. The sheet is no
+  layer; only the view on screen composites it. A sheet is always 8 bits (it
+  hangs on its note, not on the picture), and so is the copy that is sent.
+- `sue_wm::shared`: the shared folder store. `.sue-shared/versions/` has
+  every save whole under a name nobody else uses; `.sue-shared/open/` says
+  who has which page open.
+  - A save writes its version first, then takes the page's place only if the
+    page still holds what the save was made from (`fs::project::replace`),
+    else it goes beside the page.
+  - Which save was made from which is a version vector in the project's META
+    (`shared.version`, `shared.history`). Clocks are shown, never decided
+    by.
+  - `SharedFolder::round`, once a minute on a job, puts right what a cloud
+    folder did: a save that lost its place gets a file of its own, and a
+    page thrown back to an older version gets its newest one again. It waits
+    two minutes before it does so.
+  - A claim counts up once a minute. One that stands still for ten minutes
+    by the reader's own watch means nothing any more.
+  - A page that is half a file is never replaced by itself, as the rest may
+    still be coming. Earlier Versions has what it was before.
+  - Pages travel as whole `.sue` files, so a 16-bit layer keeps all of its
+    bits in the page, the copy beside it and the earlier versions.
+- `bins/sue/src/runtime/shared.rs` is the part that runs it. The window
+  opens at once; the last shared folder is looked for in the background, as
+  it may lie on a drive that does not answer.
+- Work kept after a crash is not thrown away any more when its project lies
+  in a shared folder and changed since (`WorkList::refresh`): that was
+  somebody else's save.
+- Nothing of this is on phones, tablets and the web, where a file has no
+  folder that others see.

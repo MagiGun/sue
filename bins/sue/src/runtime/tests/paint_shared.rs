@@ -224,7 +224,7 @@ fn half_a_page_is_neither_opened_nor_saved_over() {
 
     // Bob cannot open it, and finds what it was among its versions.
     ask(&mut bob, SharedAsk::Begin(folder.0.clone()));
-    assert!(says(&bob, &["Not whole yet"]), "{:?}", bob.texts);
+    assert!(says(&bob, &["Still copying"]), "{:?}", bob.texts);
     ask(&mut bob, SharedAsk::Earlier(page.clone()));
     let versions = SharedFolder::at(&folder.0).unwrap().earlier(&page).unwrap();
     assert_eq!(squares(&versions[0].path, &[40]), [100]);
