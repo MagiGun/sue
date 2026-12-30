@@ -4375,6 +4375,7 @@ adjust-brush-density-by-gap-hint = Dabs that fall close together are made lighte
 flip-off = Off
 flip-on = On
 flip-random = Random
+flip-on-reversed-strokes = Flip on reversed strokes
 spraying-effect = Spraying effect
 spraying-effect-hint = Each dab is laid as a spray of small particles
 particle-size = Particle size

@@ -559,7 +559,8 @@ fn fg_002947_brush_shape_presets_register_and_apply() {
 /// lays a low line across and a full one down; Vertical turns that
 /// round. The tip can be made of several pictures picked from the brush
 /// tips, and with more than one the Stroke category offers the Repeat
-/// method; the flips are offered as Off, On and Random.
+/// method; the flips are offered as Off, On and Random, and once three
+/// pictures go back and forth also as Flip on reversed strokes.
 #[test]
 fn fg_002953_fg_003024_fgv24_tips_thickness_direction_and_flips() {
     let _english = sue_lang::scope(sue_lang::ENGLISH);
@@ -634,6 +635,28 @@ fn fg_002953_fg_003024_fgv24_tips_thickness_direction_and_flips() {
     );
     detail(&mut driver, "Stroke");
     assert!(shows(&mut driver, "Repeat method"), "{:?}", driver.texts);
+    choose(&mut driver, "Repeat method", 1, "Back and forth");
+    detail(&mut driver, "Brush Tip");
+    // Two pictures only change places: there is no way back to flip on.
+    let flip = |driver: &mut PaintDriver| -> Vec<String> {
+        let rect = control(driver, "Flip Horizontal");
+        click(driver, rect.center());
+        driver.settle(3);
+        widgets(driver);
+        let texts = driver.texts.iter().map(|(text, _)| text.clone()).collect();
+        driver.step(vec![key(Key::Escape, Modifiers::NONE)]);
+        driver.settle(3);
+        texts
+    };
+    let reversed = "Flip on reversed strokes".to_owned();
+    assert!(!flip(&mut driver).contains(&reversed));
+    detail(&mut driver, "Brush Tip");
+    let field = control(&mut driver, "Search tips");
+    super::paint_anim::type_into(&mut driver, field, "Heart");
+    click_last(&mut driver, "Heart");
+    assert!(flip(&mut driver).contains(&reversed));
+    detail(&mut driver, "Brush Tip");
+    choose(&mut driver, "Flip Horizontal", 3, &reversed);
 }
 
 // ----- 00:30:34: brush density, adjust by gap --------------------------------

@@ -61,6 +61,35 @@ pub mod kept {
     pub const MATERIALS: &str = "sut.materials";
     /// Other columns of the matching MaterialFile rows, keyed by original path.
     pub const MATERIAL_ROWS: &str = "sut.material_rows";
+    /// Only in the preset inside a `.sut` that Sue wrote: its row names
+    /// each flip by a number of its own. Sue wrote 1 for all of them
+    /// before.
+    pub(super) const FLIPS: &str = "sut.flips";
+}
+
+/// The columns of the tip's flips, across and up and down.
+const FLIPS: [&str; 2] = [
+    "BrushPatternReverseHorizontal",
+    "BrushPatternReverseVertical",
+];
+
+/// The number Clip Studio stores for `flip`.
+const fn flip_number(flip: Flip) -> i64 {
+    match flip {
+        Flip::Off => 0,
+        Flip::On => 1,
+        Flip::Random => 2,
+        Flip::Reversed => 3,
+    }
+}
+
+/// The flip in `row`'s column `name`.
+fn flip_of(row: &Row, name: &str) -> Flip {
+    Flip::ALL
+        .iter()
+        .copied()
+        .find(|flip| row.int(name) == Some(flip_number(*flip)))
+        .unwrap_or_default()
 }
 
 /// Sizes in millimeters, points and the like become pixels at this
@@ -1294,17 +1323,7 @@ fn aspects() -> Vec<Aspect> {
                             && !row.on("BrushChangePatternColor"),
                     }
                 };
-                let flip = |name: &str| {
-                    if row.on(name) {
-                        Flip::Random
-                    } else {
-                        Flip::Off
-                    }
-                };
-                let flips = [
-                    flip("BrushPatternReverseHorizontal"),
-                    flip("BrushPatternReverseVertical"),
-                ];
+                let flips = FLIPS.map(|name| flip_of(row, name));
                 let darken = row.on("BrushBlendPatternByDarken");
                 with_behaviours(preset, |b| {
                     b.tip_order = order;
@@ -1369,14 +1388,9 @@ fn aspects() -> Vec<Aspect> {
                         TipOrder::Random => 3,
                     },
                 );
-                row.set_int(
-                    "BrushPatternReverseHorizontal",
-                    i64::from(b.flip[0] != Flip::Off),
-                );
-                row.set_int(
-                    "BrushPatternReverseVertical",
-                    i64::from(b.flip[1] != Flip::Off),
-                );
+                for (name, flip) in FLIPS.into_iter().zip(b.flip) {
+                    row.set_int(name, flip_number(flip));
+                }
                 row.set_int(
                     "BrushBlendPatternByDarken",
                     i64::from(b.tip_blend == TipBlend::Darken),
@@ -2020,7 +2034,7 @@ fn import_limited(bytes: &[u8], fallback: &str, limit: usize) -> Result<Vec<SutB
         let Some(id) = node.int("NodeVariantID").filter(|id| *id > 0) else {
             continue;
         };
-        let Some(row) = variant(id) else {
+        let Some(mut row) = variant(id) else {
             continue;
         };
         let name = node
@@ -2045,6 +2059,14 @@ fn import_limited(bytes: &[u8], fallback: &str, limit: usize) -> Result<Vec<SutB
             // A Sue brush: the preset as Sue wrote it, with what was
             // changed in Clip Studio since.
             Some(mut preset) => {
+                if preset.extra(kept::FLIPS).is_none() {
+                    // An older Sue: its 1 is whichever flip the preset has.
+                    for (name, flip) in FLIPS.into_iter().zip(behaviours(&preset).flip) {
+                        if row.int(name) == Some(1) && flip != Flip::Off {
+                            row.set_int(name, flip_number(flip));
+                        }
+                    }
+                }
                 // These rows belong to the enclosing file. A nested
                 // preset must never supply a second set of raw archives.
                 preset.extra.retain(|(key, _)| !key.starts_with("sut."));
@@ -2375,6 +2397,7 @@ pub fn export(
     // Studio.
     let mut own = preset.clone();
     own.extra.retain(|(key, _)| !key.starts_with("sut."));
+    put_extra(&mut own, kept::FLIPS, b"1".to_vec());
 
     let (manager_sql, manager_columns) = create("Manager", &[&manager]);
     let (node_sql, node_columns) = create("Node", &[&node]);

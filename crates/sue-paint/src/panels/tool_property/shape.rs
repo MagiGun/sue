@@ -278,8 +278,25 @@ pub(super) fn shape_rows(
 }
 
 /// What people read for a flip setting.
-fn flip_names() -> Vec<String> {
-    vec![tr!("flip-off"), tr!("flip-on"), tr!("flip-random")]
+fn flip_name(flip: Flip) -> String {
+    match flip {
+        Flip::Off => tr!("flip-off"),
+        Flip::On => tr!("flip-on"),
+        Flip::Random => tr!("flip-random"),
+        Flip::Reversed => tr!("flip-on-reversed-strokes"),
+    }
+}
+
+/// The flips to choose from. A tip has a way back to flip on only when
+/// it takes three pictures or more back and forth; one that is `set`
+/// stays in the list, so the row never shows another.
+fn flips_for(pictures: usize, order: TipOrder, set: Flip) -> Vec<Flip> {
+    let returns = pictures > 2 && order == TipOrder::BackAndForth;
+    Flip::ALL
+        .iter()
+        .copied()
+        .filter(|flip| *flip != Flip::Reversed || returns || set == Flip::Reversed)
+        .collect()
 }
 
 /// Brush Tip (00:29:53, 00:30:24, 00:30:34, FGV-24): round or pictures,
@@ -400,17 +417,18 @@ pub(super) fn tip_rows(
     if changed {
         sub.brush_rows.preset = Some(r);
     }
-    let flips = flip_names();
     for (axis, id, label) in [
         (0, "tip-flip-x", tr!("flip-horizontal")),
         (1, "tip-flip-y", tr!("flip-vertical")),
     ] {
-        let mut at = Flip::ALL
+        let flips = flips_for(tips.len(), b.tip_order, b.flip[axis]);
+        let names: Vec<String> = flips.iter().map(|flip| flip_name(*flip)).collect();
+        let mut at = flips
             .iter()
             .position(|flip| *flip == b.flip[axis])
             .unwrap_or(0);
-        if rows.choice(ui, id, Category::BrushTip, &label, &mut at, &flips) {
-            edit_behaviours(sub, |b| b.flip[axis] = Flip::ALL[at]);
+        if rows.choice(ui, id, Category::BrushTip, &label, &mut at, &names) {
+            edit_behaviours(sub, |b| b.flip[axis] = flips[at]);
         }
     }
     let mut by_gap = b.gap_density;

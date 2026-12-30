@@ -55,7 +55,7 @@ model's own parameter `texture_strength`.
 | Field | Kind | Values | Meaning |
 | --- | --- | --- | --- |
 | `paint.tip_order` | choice | `repeat`, `back-and-forth`, `clamp`, `random` | How a tip of several pictures takes them, dab by dab |
-| `paint.flip_x`, `paint.flip_y` | choice | `off`, `on`, `random` | Flip the tip across, and up and down |
+| `paint.flip_x`, `paint.flip_y` | choice | `off`, `on`, `random`, `reversed` | Flip the tip across, and up and down; `reversed` flips it while `back-and-forth` takes the pictures back from the last to the first, and does nothing with the other orders |
 | `paint.gap_density` | flag | | Build-up dabs keep their density however close they fall |
 | `paint.tip_blend` | choice | `over`, `darken` | How the dabs of a stroke whose dabs differ in color meet |
 | `paint.spray` | flag | | The spraying effect is on |

@@ -240,6 +240,10 @@ choice! {
         On => "on",
         /// At random, dab by dab.
         Random => "random",
+        /// While [`TipOrder::BackAndForth`] takes the pictures back the
+        /// other way: the tip's other side. The other orders never go
+        /// back, so nothing is flipped with them.
+        Reversed => "reversed",
     }
 }
 

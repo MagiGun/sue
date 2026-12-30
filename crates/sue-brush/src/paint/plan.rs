@@ -492,7 +492,15 @@ impl Planner {
             Flip::Off => false,
             Flip::On => true,
             Flip::Random => chance(self.seed, index, if axis == 0 { FLIP_X } else { FLIP_Y }) < 0.5,
+            Flip::Reversed => self.reversed(self.picks),
         }
+    }
+
+    /// Whether dab number `pick` takes its picture on the way back from
+    /// the last one to the first. Both ends belong to the way there.
+    fn reversed(&self, pick: u64) -> bool {
+        let n = self.settings.tips as u64;
+        self.settings.order == TipOrder::BackAndForth && n > 1 && pick % (2 * n - 2) >= n
     }
 
     /// One dab of the stroke at `p`: scattered, sprayed, picked.
@@ -775,6 +783,45 @@ mod tests {
         let random = flips([Flip::Random, Flip::Off]);
         let across = random.iter().filter(|f| f[0]).count();
         assert!(across > 10 && across < 31, "{across} of {}", random.len());
+    }
+
+    #[test]
+    fn a_tip_shows_its_other_side_on_the_way_back_only() {
+        let flips = |tips: usize, order: TipOrder, spray: Option<Spray>| -> Vec<bool> {
+            let settings = PlanSettings {
+                spacing: Spacing::Ratio,
+                tips,
+                order,
+                flip: [Flip::Reversed, Flip::Off],
+                spray,
+                ..PlanSettings::default()
+            };
+            plan(settings, &[0.0, 45.0])
+                .iter()
+                .map(|d| {
+                    assert!(!d.flip[1]);
+                    d.flip[0]
+                })
+                .collect()
+        };
+        // Pictures 0 1 2 3 2 1 0 1 2 3: the second 2 and 1 come back.
+        assert_eq!(
+            flips(4, TipOrder::BackAndForth, None),
+            [
+                false, false, false, false, true, true, false, false, false, false
+            ]
+        );
+        let spray = Spray {
+            density: 6.0,
+            ..Spray::default()
+        };
+        let sprayed = flips(4, TipOrder::BackAndForth, Some(spray));
+        assert_eq!(sprayed[..6], [false, false, false, false, true, true]);
+        // One picture has no way back, and the other orders never return.
+        assert!(!flips(1, TipOrder::BackAndForth, None).contains(&true));
+        for order in [TipOrder::Repeat, TipOrder::Clamp, TipOrder::Random] {
+            assert!(!flips(4, order, None).contains(&true), "{order:?}");
+        }
     }
 
     #[test]
