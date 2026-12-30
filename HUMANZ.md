@@ -6294,3 +6294,22 @@ a made-up ink model, only for tests and snapshot pictures.
 - To add a kind of node: a `Kind`, its ports and values in `nodes.rs`, its
   picture in `nodes/render.rs`, its rows in `panels/nodes/card.rs` and its
   name in `paint.ftl`.
+
+### Sorting materials, characters of a font, tools in a workspace
+
+- Materials: `sue_paint.material.uses` beside `used` counts how often a
+  material was put on the canvas. `Library::used` writes both in one step of
+  the library's own history; a material used before the count counts as one.
+  Packs carry neither. The palette's order is the word in
+  `material_sorting.txt` in Sue Paint's data folder.
+- `sue_wm::fonts::characters` reads every character a face draws, once per
+  font (the last one stays in memory), and `characters_ui` is the list with
+  its search for any place that types text. Only the rows on screen are laid
+  out. `symbol_glyph` finds the characters of a Windows symbol font at U+F000
+  to U+F0FF; `sue-type` draws them with it.
+- Workspaces: the lines `tools` and `tools <line of a tool layout>`
+  (`docs/paint-workspace-files.md`).
+  `Toolbox::rearrange` is `arrange` that keeps the sub tool picked in each
+  tool. Shared `.sueworkspace` files still hold only the layout.
+- `Nodes::set_file` exchanges the picture of a Picture File node in one undo
+  step.

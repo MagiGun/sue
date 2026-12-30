@@ -30,9 +30,9 @@ rows are at the end.
 
 | Area | done | partial | missing | percent |
 | --- | --- | --- | --- | --- |
-| File: new, open and save | 14 | 2 | 0 | 94 |
+| File: new, open and save | 15 | 1 | 0 | 97 |
 | File: export | 17 | 1 | 1 | 92 |
-| File: import, batch and scanning | 12 | 2 | 2 | 81 |
+| File: import, batch and scanning | 15 | 0 | 1 | 94 |
 | Edit: undo, clipboard and fills | 14 | 0 | 0 | 100 |
 | Edit: transform and canvas size | 13 | 1 | 0 | 96 |
 | Tonal correction and color | 12 | 0 | 0 | 100 |
@@ -44,18 +44,18 @@ rows are at the end.
 | Story: multi-page works (EX) | 13 | 1 | 0 | 96 |
 | Animation | 29 | 0 | 0 | 100 |
 | Tools and drawing | 42 | 4 | 1 | 94 |
-| Text | 9 | 1 | 0 | 95 |
+| Text | 10 | 0 | 0 | 100 |
 | Vector | 13 | 0 | 0 | 100 |
-| 3D | 18 | 9 | 2 | 78 |
+| 3D | 21 | 6 | 2 | 83 |
 | Colors | 10 | 0 | 0 | 100 |
 | View and navigation | 14 | 0 | 0 | 100 |
-| Window, palettes and workspaces | 29 | 1 | 0 | 98 |
-| Materials and assets | 8 | 2 | 0 | 90 |
+| Window, palettes and workspaces | 30 | 0 | 0 | 100 |
+| Materials and assets | 9 | 1 | 0 | 95 |
 | Print | 8 | 0 | 0 | 100 |
-| Preferences and settings | 7 | 0 | 1 | 88 |
-| File formats | 8 | 6 | 0 | 79 |
+| Preferences and settings | 7 | 0 | 0 | 100 |
+| File formats | 9 | 5 | 0 | 82 |
 | Sue's own, beyond Clip Studio | 9 | 0 | 0 | 100 |
-| **All of Sue Paint** | 379 | 31 | 7 | 95 |
+| **All of Sue Paint** | 390 | 21 | 5 | 96 |
 
 A row counts 1 as `done`, half as `partial` and 0 as `missing`:
 percent = (done + partial / 2) / (done + partial + missing) x 100,
@@ -481,7 +481,7 @@ decorations. Light and heavy pressure and a flick need a tablet.
 | Letter spacing, line spacing, justification | Text tool | done | Tool Property, also for words being typed; kept on the text layer |
 | Font list with previews and recent fonts | Tool Property | done | Each name in its own font, a search, and the last five picked first |
 | Text along a curve or inside a shape | Text tool | done | Text on Curve; Fit Text to Balloon wraps words to a balloon or any closed outline |
-| Character palette (special glyphs) | Palette | partial | Symbols in the Text tool's Tool Property types hearts, stars, notes, brackets, arrows and the like at the caret; a grid of every glyph of a font is not built. Characters a font lacks come from the bundled Japanese face or the system's |
+| Character palette (special glyphs) | Palette | done | Symbols in the Text tool's Tool Property types hearts, stars, notes, brackets, arrows and the like at the caret, and All of This Font lists every character of the font, found by its code or by typing it. Characters a font lacks come from the bundled Japanese face or the system's |
 
 ## Vector
 
@@ -589,7 +589,7 @@ decorations. Light and heavy pressure and a flick need a tablet.
 | Drag column widths and palette heights | Dock | done | Also the widths in the row under the canvas and its height; narrow windows fold the widest palettes by themselves |
 | Use Current Workspace as Default, Reset to Default | Window > Workspace | done | Reset goes back to the workspace you chose as the default, and again to Sue Paint's own |
 | Register and Manage Workspaces | Window > Workspace | done | Register, switch, rename and delete; layouts saved before tabs still open; the one in use is checked, Reload puts it back; Illustration and Animation ship with Sue |
-| What a workspace keeps | Register Workspace | partial | Palettes, the menu bar, the Command Bar and Quick Access, the keyboard shortcuts and the unit of lengths, as the dialog says; not yet the tool order |
+| What a workspace keeps | Register Workspace | done | Palettes, the menu bar, the Command Bar and Quick Access, the keyboard shortcuts and the unit of lengths, as the dialog says, and with a tick the order and groups of the tools and sub tools |
 | Hide All Palettes, Hide Menu Bar | Window | done | Tab and Shift+Tab; Hide All hides every palette but the command bar and shows them back as they were, reading Show All Palettes meanwhile |
 | Command Bar | Window > Command Bar | done | |
 | Palettes: Tool, Sub Tool, Tool Property, Brush Size, Tool Sliders | Window | done | The names the tutorials show; the Window menu reads each palette's own title, in Clip Studio's order and groups, and Tool Sliders is Sue's own |
@@ -615,7 +615,7 @@ decorations. Light and heavy pressure and a flick need a tablet.
 | Double-click to put on a canvas | Palette | done | Tones and patterns in your drawing color |
 | Register Material: Image and Brush Tip | Edit > Register Material | done | |
 | Materials kept in a folder of your choice | Settings | done | |
-| Recently used folder and frequency sorting (5.0) | Palette | partial | Recently used is a folder of its own, the last one first; no sorting by how often |
+| Recently used folder and frequency sorting (5.0) | Palette | done | Recently used is a folder of its own, the last one first; the palette menu's Sorting has Name, Date Added, Frequency and Folder Name (without a choice of the direction) |
 | User tags and batch tag management (5.1) | Palette | done | Type tags for one picked material, or for several at once the tags they share; the search finds them |
 | Pose, 3D and texture material kinds | Palette | partial | Poses (every preset among them), 3D backgrounds and small 3D objects of Sue Paint's own, effect lines, balloons and templates; downloaded 3D characters and textures are not built (material downloads are left out on purpose) |
 

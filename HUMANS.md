@@ -895,49 +895,53 @@ Once a canvas is open:
 - **Arrange the palettes your way:** drag a palette by its title bar (or
   its tab, or its icon in the strip) and let go where it should be. Sue
   lights up the spot first: the middle of another palette stacks them as
-  tabs (drag a tab along the tabs to reorder them), its top or bottom puts
-  it above or below, a column's edge or the canvas's left or right edge
-  gives it a column of its own, the canvas's bottom puts it under the
-  canvas beside the timeline, its top puts it in the row at the top beside
-  the command bar, the strip folds it into an icon, and anywhere else
-  floats it over the canvas. Drag a tab such as Color Slider, Tool
-  Property or History off its group to make it a palette of its own. The command bar (by
-  the grip at its left end) and the tool palette move the same way. Drag
-  the edge of a column to make it wider (the tool palette then shows its
-  tools in several columns), the line between two palettes to share the
-  room differently, and the edge of the row under the canvas or at the
-  top to make it taller. Each palette's menu (the three lines at its top
-  left, on floating palettes too) holds the palette's own commands (the
-  Layer palette's new layers, for one), then docks it on either side, in
-  a new column on the left or right, at the top or at the bottom, floats
-  it over the canvas, pops it out into a window of its own that you can
-  move anywhere (outside Sue's window too, onto another screen) and
-  resize, or folds it into an icon in a strip at the far right (click the
-  icon to see it); its last item, Hide (name) Palette, hides it. Hiding a
-  palette, or the X of a floating one, hides it for good: only the Window
-  menu shows it again, where it was. Double-click a floating palette's
-  title to roll it up. Right-click an icon of the strip to choose Display
-  Palette as Tab (it stays open until you click its icon again) or as
-  Pop-up (a click elsewhere closes it). The row under the canvas has
-  arrows at its right end: one folds it into icons, two close it to a
-  thin bar. In a narrow window,
-  the widest palettes fold into the strip by themselves and come back when
-  there is room. Sue Paint opens with the palettes where you left them
-  (Settings, Remember the palette layout, turns that off). Window,
-  Workspace keeps layouts by name: Register Workspace saves the one you
-  have, its name in the menu brings it back, Manage Workspaces renames and
-  deletes them, Use Current Workspace as Default keeps the palettes as they
-  are as your default, and Reset to Default puts everything back that way
-  (choose it again to get the layout style's own layout, as it was at
-  first). The workspace in use is checked, and Reload puts it back as you
-  registered it. Illustration, Comics, Lettering, Concept Art and Animation
-  come with Sue Paint. Animation opens the Timeline and puts Animation Cels
-  beside the layers. A workspace keeps the command bar's buttons too. The layouts
-  and workspaces are plain text files in Sue Paint's data folder, which
-  you can copy, share and edit (`docs/paint-workspace-files.md`).
-  `Tab` (Window, Hide All Palettes) hides every palette but the command
-  bar, and shows them all again exactly as they were (the item then reads
-  Show All Palettes); `Shift+Tab` hides the menus.
+  tabs (drag a tab along the tabs to reorder them), its top or bottom
+  puts it above or below, a column's edge or the canvas's left or right
+  edge gives it a column of its own, the canvas's bottom puts it under
+  the canvas beside the timeline, its top puts it in the row at the top
+  beside the command bar, the strip folds it into an icon, and anywhere
+  else floats it over the canvas. Drag a tab such as Color Slider, Tool
+  Property or History off its group to make it a palette of its own. The
+  command bar (by the grip at its left end) and the tool palette move the
+  same way. Drag the edge of a column to make it wider (the tool palette
+  then shows its tools in several columns), the line between two palettes
+  to share the room differently, and the edge of the row under the canvas
+  or at the top to make it taller. Each palette's menu (the three lines
+  at its top left, on floating palettes too) holds the palette's own
+  commands (the Layer palette's new layers, for one), then docks it on
+  either side, in a new column on the left or right, at the top or at the
+  bottom, floats it over the canvas, pops it out into a window of its own
+  that you can move anywhere (outside Sue's window too, onto another
+  screen) and resize, or folds it into an icon in a strip at the far
+  right (click the icon to see it); its last item, Hide (name) Palette,
+  hides it. Hiding a palette, or the X of a floating one, hides it for
+  good: only the Window menu shows it again, where it was. Double-click a
+  floating palette's title to roll it up. Right-click an icon of the
+  strip to choose Display Palette as Tab (it stays open until you click
+  its icon again) or as Pop-up (a click elsewhere closes it). The row
+  under the canvas has arrows at its right end: one folds it into icons,
+  two close it to a thin bar. In a narrow window, the widest palettes
+  fold into the strip by themselves and come back when there is room. Sue
+  Paint opens with the palettes where you left them (Settings, Remember
+  the palette layout, turns that off). Window, Workspace keeps layouts by
+  name: Register Workspace saves the one you have, its name in the menu
+  brings it back, Manage Workspaces renames and deletes them, Use Current
+  Workspace as Default keeps the palettes as they are as your default,
+  and Reset to Default puts everything back that way (choose it again to
+  get the layout style's own layout, as it was at first). The workspace
+  in use is checked, and Reload puts it back as you registered it.
+  Illustration, Comics, Lettering, Concept Art and Animation come with
+  Sue Paint. Animation opens the Timeline and puts Animation Cels beside
+  the layers. A workspace keeps the command bar's buttons too. Tick
+  **Keep the order of tools and sub tools** when you register it, and
+  picking the workspace also puts the Tool and Sub Tool palettes in that
+  order. Tools you made since go to the end of their group; nothing is
+  lost, and no brush setting changes. The layouts and workspaces are
+  plain text files in Sue Paint's data folder, which you can copy, share
+  and edit (`docs/paint-workspace-files.md`). `Tab` (Window, Hide All
+  Palettes) hides every palette but the command bar, and shows them all
+  again exactly as they were (the item then reads Show All Palettes);
+  `Shift+Tab` hides the menus.
 - **Moving the Tool palette:** drag it by its grip like any palette:
   to a side for a column, to the canvas's top or bottom edge for a row,
   into the top row beside the command bar (each takes its share, and
@@ -1081,8 +1085,11 @@ Once a canvas is open:
   type, and the words follow it, each letter turned with it; more lines
   follow it further down.
 - **Symbols:** while typing, Symbols in Tool Property types a heart, a
-  star, a note, an arrow or a Japanese mark where the caret is. Japanese
-  words show in any font: what the font lacks comes from Sue's own.
+  star, a note, an arrow or a Japanese mark where the caret is. **All of
+  This Font** under them lists every character of the font you type in.
+  Type a character or its code, like U+2764, and the list jumps to it;
+  Enter or a click types it. The list stays open for more. Japanese words
+  show in any font: what the font lacks comes from Sue's own.
 - **Ruby** (furigana): while typing, select some words, type their
   reading in Tool Property' Ruby field and press Enter (or Set ruby). The
   reading sits small over them, or to their right in vertical text, and
@@ -1690,6 +1697,11 @@ a template (a `.clip` file you can share), and File, New's **Template**
 row starts a new canvas with one. Layer, New Layer, **File Object** shows
 a picture file on a layer; **Update File Object** shows it as the file is
 now, and Rasterize makes it a layer to draw on.
+
+The Material palette's menu has **Sorting**: Name, Date Added (the newest
+first), Frequency (what you put on the canvas most often first) or Folder
+Name, the order it starts with. Sue remembers your choice. The Recent
+folder always shows the last one used first.
 
 **Seeing your work as readers will.** Layer, Layer Settings, **Display
 Palette Colors on Canvas** shows each layer's drawing in its palette color
@@ -3578,7 +3590,9 @@ box you picked, or into the line you picked.
   eye is off.
 - **World Pass**: one part of a World Space camera: color, light, shadow,
   ink or depth.
-- **Picture File**: a picture from your disk.
+- **Picture File**: a picture from your disk. The name in a Picture File
+  node is a button: click it to choose another file. Its wires stay, and
+  undo brings the first picture back.
 - **Merge**: puts Top over Bottom with a blending mode. A picture joined to
   Mask says where.
 - **Color**: the same corrections as in the Layer menu.

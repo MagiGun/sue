@@ -38,6 +38,13 @@ Writer and Sue VE are gone. Sue is now free software under the AGPL.
 
 ### Added
 
+- The Material palette can be sorted: its menu has Sorting with Name,
+  Date Added, Frequency (what you use most comes first) and Folder Name.
+- Symbols of the Text tool opens All of This Font: every character the
+  font has. Type a character or its code, like U+2764, to jump to it.
+- Register Workspace has a tick to keep the order and groups of the
+  tools and sub tools with the workspace.
+
 - Audio Mixer: every strip has Effects. Low Cut takes the rumble away,
   the Equalizer turns lows, mids and highs up or down, the Compressor
   evens out loud and quiet words, and the Reverb puts the sound in a
@@ -728,6 +735,12 @@ Writer and Sue VE are gone. Sue is now free software under the AGPL.
   their icons. The line of keys under the cards is gone.
 
 ### Changed
+
+- Node Compositor: a click on the file name in a Picture File node
+  exchanges the picture. On a phone or tablet a graph opens whole when
+  it can be read that way.
+- Fonts made of symbols only, such as Wingdings, show their characters
+  instead of boxes.
 
 - The buttons above a 3D figure also open the pose library, mirror the
   pose, reset it and put the figure on the ground.
