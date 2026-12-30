@@ -344,6 +344,11 @@ pub fn duplicate_page(
         ids.extend(doc::mask_of(arena, layer));
         ids.extend(doc::linked::embedded(arena, layer));
     }
+    // The mixer's keys are the page's own. Its sounds stay shared.
+    if let Some(sequence) = crate::anim::timeline(arena, page) {
+        let strips = crate::anim::audio::mix::entities(sequence);
+        ids.extend(strips.into_iter().filter(|id| arena.get_by_id(*id).is_ok()));
+    }
     let mut copy =
         sue_core::Bundle::copy_from(arena, &ids, false).map_err(|error| error.to_string())?;
     let id = copy.renew_ids()[&page];

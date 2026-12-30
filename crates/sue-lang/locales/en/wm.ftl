@@ -336,6 +336,7 @@ export-channels-mono = Mono
 export-channels-stereo = Stereo
 export-channels-count = { $count } channels
 export-normalize = Normalize the loudest peak to -1 dB
+export-stems = Also write Dialogue, Music and Effects as files of their own
 
 ## job_list.rs: the batch list of Batch Convert Pictures
 

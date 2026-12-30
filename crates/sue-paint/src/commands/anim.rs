@@ -1485,8 +1485,10 @@ fn keyframes(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
 }
 
 fn keyframe_edit_state(paint: &SuePaint, facts: &Facts<'_>, call: Call<'_>) -> ItemState {
+    let strip = paint.mixer_strip(facts.arena).is_some();
     super::when(
-        on_timeline(paint, facts, call).enabled && paint.writable_key_layer(facts.arena).is_some(),
+        on_timeline(paint, facts, call).enabled
+            && (strip || paint.writable_key_layer(facts.arena).is_some()),
     )
 }
 
@@ -1504,6 +1506,11 @@ fn keyframes_state(paint: &SuePaint, facts: &Facts<'_>, _: Call<'_>) -> ItemStat
 /// Audio Clip Settings of the audio clip picked.
 fn audio_settings(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
     paint.ask_audio_clip_here(cx);
+}
+
+/// Shows the Audio Mixer at the audio track picked.
+fn audio_mixer(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
+    paint.open_mixer(cx);
 }
 
 /// Takes the chosen audio clip off its track.
@@ -1653,6 +1660,8 @@ pub(super) const COMMANDS: &[Command<SuePaint>] = &[
         storyboard,
     )
     .state(on_timeline),
+    c("anim.storyboard.export", "cut-export", "export", storyboard).state(on_timeline),
+    c("anim.storyboard.import", "cut-import", "import", storyboard).state(on_timeline),
     c(
         "anim.timeline.enable",
         "enable-timeline",
@@ -2165,6 +2174,7 @@ pub(super) const COMMANDS: &[Command<SuePaint>] = &[
         audio_settings,
     )
     .state(has_sound),
+    c("anim.audio.mixer", "audio-mixer", "mixer", audio_mixer).state(has_sound),
     c(
         "anim.audio.clip_delete",
         "delete-audio-clip",

@@ -68,13 +68,19 @@ impl SuePaint {
             pos2(header.right() - TARGET, header.top()),
             vec2(TARGET, TARGET),
         );
-        if ui::button("phone-back-to-panels", &tr!("studio-all-palettes"))
+        // The Audio Mixer in Simple Mode was opened from the timeline.
+        let (from, name) = if self.bare && panel == Palette::Mixer {
+            (Sheet::Timeline, tr!("timeline"))
+        } else {
+            (Sheet::Palettes, tr!("studio-all-palettes"))
+        };
+        if ui::button("phone-back-to-panels", &name)
             .ghost()
             .icon(Icon::ArrowLeft)
             .show_at(ui, back, theme)
             .clicked()
         {
-            self.sheet = Some(Sheet::Palettes);
+            self.sheet = Some(from);
             self.dock.menu = None;
         }
         let mut content = Rect::from_min_max(

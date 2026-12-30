@@ -690,6 +690,13 @@ pub(super) const COMMANDS: &[Command<SuePaint>] = &[
         palette_state,
     ),
     c(
+        "window.audio_mixer",
+        "audio-mixer",
+        "mixer",
+        palette,
+        palette_state,
+    ),
+    c(
         "window.cels",
         "animation-cels",
         "palette-cels",
@@ -1091,7 +1098,7 @@ mod tests {
     }
 
     /// Every palette command of the Window menu.
-    const PALETTE_COMMANDS: [&str; 24] = [
+    const PALETTE_COMMANDS: [&str; 25] = [
         "window.command_bar",
         "window.quick_access",
         "window.tool",
@@ -1109,6 +1116,7 @@ mod tests {
         "window.layer_property",
         "window.cels",
         "window.timeline",
+        "window.audio_mixer",
         "window.navigator",
         "window.sub_view",
         "window.history",

@@ -278,6 +278,7 @@ const WINDOW_PALETTES: [&[(&str, Palette)]; 5] = [
         ("window.layer_property", Palette::LayerProperty),
         ("window.cels", Palette::Cels),
         ("window.timeline", Palette::Timeline),
+        ("window.audio_mixer", Palette::Mixer),
     ],
     &[
         ("window.navigator", Palette::Navigator),
@@ -474,6 +475,7 @@ pub fn menus() -> Vec<Menu> {
                         item("file.export.webp_animation"),
                         item("file.export.movie"),
                         item("file.export.audio"),
+                        item("anim.storyboard.export"),
                         item("file.export.cels"),
                         item("file.export.exposure_sheet"),
                         item("file.export.xdts"),
@@ -842,8 +844,11 @@ pub fn menus() -> Vec<Menu> {
                         item("anim.storyboard.add"),
                         item("anim.storyboard.prev"),
                         item("anim.storyboard.next"),
+                        item("anim.storyboard.export"),
+                        item("anim.storyboard.import"),
                     ],
                 ),
+                item("anim.audio.mixer"),
                 sub(
                     &tr!("show-animation-cels"),
                     vec![

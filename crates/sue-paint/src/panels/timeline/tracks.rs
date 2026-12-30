@@ -8,6 +8,7 @@
 mod exposure;
 mod names;
 pub(super) mod sound;
+mod strip_keys;
 
 use std::collections::{HashMap, HashSet};
 
@@ -126,7 +127,7 @@ fn rows(
             0.0
         };
         let band = notes
-            + if kind == Kind::Cels && at.keys {
+            + if matches!(kind, Kind::Cels | Kind::Audio) && at.keys {
                 row
             } else {
                 0.0
@@ -162,9 +163,11 @@ fn palette_ink(color: sue_core::Color) -> egui::Color32 {
 }
 
 /// The entity whose keyframes a row shows: the camera folder, a layer's
-/// own, or the animation folder's.
+/// own, the animation folder's, or an audio track's level and pan.
 fn keyed(track: &Track) -> Option<EntityId> {
-    anim::track_folder(track).or_else(|| anim::setup::track_layer(track))
+    anim::track_folder(track)
+        .or_else(|| anim::setup::track_layer(track))
+        .or_else(|| anim::audio::mix::of_track(track))
 }
 
 /// Folding a row, disabling its motion or undoing a copy can leave marks
@@ -304,6 +307,13 @@ impl SuePaint {
             }
             return true;
         }
+        let sounds = anim::audio_tracks(sequence);
+        if self.delete_strip_key(focused, &sounds, cx) {
+            return true;
+        }
+        let Some((picture, sequence, _)) = self.current_timeline(&cx.world.arena) else {
+            return false;
+        };
         // A drag is still a preview. Never clear ink or edit its source
         // while the pointer is down.
         if self.anim_ui.press.is_some() {
@@ -586,6 +596,7 @@ impl SuePaint {
         match row.kind {
             Kind::Audio => {
                 return vec![
+                    item("anim.audio.mixer"),
                     item("anim.audio.settings"),
                     item("anim.clip.split"),
                     item("anim.audio.clip_delete"),
@@ -803,8 +814,11 @@ impl SuePaint {
                 stack: stack.get(&layer).copied(),
                 depth,
                 folded,
-                keys: track.kind == anim::CELS
-                    && arena.get_by_id(layer).is_ok_and(anim::motion::keyframes_on),
+                keys: match track.kind.as_str() {
+                    anim::CELS => arena.get_by_id(layer).is_ok_and(anim::motion::keyframes_on),
+                    anim::AUDIO => strip_keys::of(arena, track).is_some(),
+                    _ => false,
+                },
             }
         });
         let ruler = row_size * 1.5;
@@ -1216,6 +1230,7 @@ impl SuePaint {
         );
         self.anim_ui.frames_at = Some((frames_area.left(), origin, step, length));
         let header_menu = [self.thumbnail_menu(cx)];
+        let strip = self.mixer_strip(arena);
         for (index, row) in layout.iter().copied().enumerate() {
             let top = rows_top + row.top - down;
             if top > area.bottom() || top + row.height < rows_top {
@@ -1231,7 +1246,8 @@ impl SuePaint {
             if row.kind == Kind::Cels {
                 self.anim_ui.cel_rows.push((cells, row.track));
             }
-            let chosen = row.track == current_track;
+            let chosen = row.track == current_track
+                || strip == Some(anim::audio::mix::Strip::Track(row.track));
             if chosen {
                 names_painter.rect_filled(name_rect, CornerRadius::ZERO, theme.fill_selected());
                 cells_painter.rect_filled(cells, CornerRadius::ZERO, theme.fill_hover());
@@ -1253,7 +1269,7 @@ impl SuePaint {
             }
             // The name column: the eye, the kind, the name and what shows.
             let line = top + row_size / 2.0;
-            let target = keyed(track);
+            let target = keyed(track).filter(|_| row.kind != Kind::Audio);
             let locked = target
                 .and_then(|layer| cx.world.arena.get_by_id(layer).ok())
                 .is_some_and(|entity| {
@@ -1678,9 +1694,25 @@ impl SuePaint {
                 }
             }
             if row.kind == Kind::Audio {
-                let place = (row, cells);
+                let [mut band, mut clips] = [cells; 2];
+                band.max.y = top + row.band;
+                clips.min.y = band.bottom();
+                let place = (row, clips);
                 if let Some(picked) = self.sound_row(ui, &sounds, place, &mut actions, cx, theme) {
                     menu_picked = Some(picked);
+                }
+                if let Some(keys) = strip_keys::of(arena, track) {
+                    let picked = self.strip_keys(
+                        ui,
+                        &sounds,
+                        (index, row, band),
+                        keys,
+                        (length, key_preview),
+                        &mut actions,
+                        cx,
+                        theme,
+                    );
+                    menu_picked = picked.or(menu_picked);
                 }
                 continue;
             }

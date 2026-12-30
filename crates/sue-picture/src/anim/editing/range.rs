@@ -455,10 +455,15 @@ pub fn drag_keyframes(
     };
     let mut edit = Edit::new(label);
     for (layer, mut times) in layers {
-        let row = setup::track_of_layer(sequence, layer)
-            .or_else(|| anim::track_of(sequence, layer))
-            .ok_or_else(|| tr!("timeline-incompatible-rows"))?;
-        if !editable(arena, &sequence.tracks[row]) || !layer_editable(arena, layer) {
+        let writable = if let Some(strip) = anim::audio::mix::strip_of(sequence, layer) {
+            !strip.locked(sequence)
+        } else {
+            let row = setup::track_of_layer(sequence, layer)
+                .or_else(|| anim::track_of(sequence, layer))
+                .ok_or_else(|| tr!("timeline-incompatible-rows"))?;
+            editable(arena, &sequence.tracks[row]) && layer_editable(arena, layer)
+        };
+        if !writable {
             return Err(tr!("timeline-locked-rows"));
         }
         let available = motion::key_times(arena, layer);

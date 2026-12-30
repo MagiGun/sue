@@ -84,6 +84,7 @@ pub(super) fn scenes(tour: &mut Tour<'_>) -> Result<(), String> {
             .position(|count| *count == Some(2))
             .unwrap_or(0),
         normalize: true,
+        stems: false,
     };
     let mut dialog = ExportDialog::for_sound("Export Animation Audio", sound);
     shoot_ui(tour, "28p-ui-export-sound", false, |ui, theme| {

@@ -205,6 +205,10 @@ pub(crate) enum AnimDialog {
     Pins(Box<crate::panels::timeline::pins::Form>),
     /// Timeline shots, held panels and the timed animatic preview.
     Board(Box<crate::panels::timeline::storyboard::Form>),
+    /// Export Edit List: the format and the shots' files.
+    CutExport(Box<crate::panels::timeline::storyboard::cut::ExportForm>),
+    /// Import Edit List: what a revised cut changes.
+    CutReview(Box<crate::panels::timeline::storyboard::cut::Review>),
     /// A named track label: its name and range.
     TrackNote(TrackNoteForm),
     /// Assign Multiple Cels: which cels, from which frame, how long each.
@@ -236,6 +240,8 @@ impl AnimDialog {
             Self::Motion(_) => tr!("motion-presets"),
             Self::Pins(_) => tr!("anim-pins"),
             Self::Board(_) => tr!("board-title"),
+            Self::CutExport(_) => tr!("cut-export-title"),
+            Self::CutReview(_) => tr!("cut-import-title"),
             Self::TrackNote(_) => tr!("track-label"),
             Self::AssignMany(_) => tr!("assign-multiple-cels"),
         }
@@ -255,6 +261,8 @@ impl AnimDialog {
             Self::Animated(_) => 9.0,
             Self::Cels(_) => return egui::Vec2::new(row * 19.0, row * 11.0),
             Self::AudioClip(_) => return egui::Vec2::new(row * 18.0, row * 20.0),
+            Self::CutExport(_) => return egui::Vec2::new(row * 17.0, row * 12.0),
+            Self::CutReview(_) => return egui::Vec2::new(row * 19.0, row * 16.0),
             Self::Label(_) | Self::StopTimelapse(..) => 4.0,
             Self::Insert(_) | Self::TrackNote(_) => 5.5,
             Self::Repeat(_) => 6.5,
@@ -296,6 +304,11 @@ impl AnimDialog {
                     Outcome::Open
                 }
             }
+            Self::CutExport(form) => form.ui(ui, theme),
+            Self::CutReview(form) => {
+                form.ui(ui, theme);
+                Outcome::Open
+            }
             Self::TrackNote(form) => track_note_ui(ui, form, theme),
             Self::AssignMany(form) => assign_many_ui(ui, form, theme),
         }
@@ -322,6 +335,8 @@ impl SuePaint {
             AnimDialog::Motion(form) => self.motion_ok(cx, form),
             AnimDialog::Pins(form) => self.pins_ok(cx, &form),
             AnimDialog::Board(form) => self.storyboard_ok(cx, form),
+            AnimDialog::CutExport(form) => self.cut_export_ok(cx, &form),
+            AnimDialog::CutReview(form) => self.cut_review_ok(cx, &form),
             AnimDialog::TrackNote(form) => self.track_note_ok(cx, &form),
             AnimDialog::AssignMany(form) => self.assign_many_ok(cx, &form),
         }

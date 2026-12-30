@@ -51,6 +51,7 @@ pub(super) fn run(tour: &mut Tour<'_>) -> Result<(), String> {
             ("window.auto_actions", "auto_action"),
             ("window.item_bank", "item_bank"),
             ("window.info", "info"),
+            ("window.audio_mixer", "audio_mixer"),
         ] {
             tour.paint_command(command);
             tour.shoot_entering(&format!("{name}-{panel}"), 10)?;

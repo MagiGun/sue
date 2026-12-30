@@ -288,6 +288,9 @@ pub struct SoundSettings {
     pub channels: usize,
     /// Bring the loudest peak to -1 dB.
     pub normalize: bool,
+    /// Write a file for each group of the mixer as well. They keep their
+    /// levels, so they add up to the mix, and are not normalized.
+    pub stems: bool,
 }
 
 impl Default for SoundSettings {
@@ -298,6 +301,7 @@ impl Default for SoundSettings {
             rate: 0,
             channels: 0,
             normalize: false,
+            stems: false,
         }
     }
 }
@@ -552,7 +556,7 @@ pub fn picture_page(
 
 /// Draws the sound page: the format, the bits, the sample rate, the
 /// channels and normalizing.
-pub fn sound_page(ui: &mut Ui, theme: &Theme, settings: &mut SoundSettings) {
+pub fn sound_page(ui: &mut Ui, theme: &Theme, settings: &mut SoundSettings, stems: Option<&str>) {
     let formats: Vec<String> = SOUND_FORMATS
         .iter()
         .map(|(name, _)| sue_lang::translate("io", name))
@@ -594,6 +598,26 @@ pub fn sound_page(ui: &mut Ui, theme: &Theme, settings: &mut SoundSettings) {
                 .label(&tr!("export-channels"))
                 .show(ui, theme);
         });
+        if let Some(about) = stems {
+            form.wide(|ui| {
+                if checkbox("sue-export-stems", &tr!("export-stems"), settings.stems)
+                    .show(ui, theme)
+                    .clicked()
+                {
+                    settings.stems = !settings.stems;
+                    // Files that are mixed again keep the finer steps.
+                    if settings.stems && settings.depth == SampleDepth::Int16 {
+                        settings.depth = SampleDepth::Int24;
+                    }
+                }
+            });
+            if settings.stems && !about.is_empty() {
+                form.wide(|ui| note(ui, theme, about));
+            }
+            if settings.stems {
+                return;
+            }
+        }
         form.wide(|ui| {
             if checkbox(
                 "sue-export-normalize",
@@ -645,6 +669,9 @@ pub struct ExportDialog {
     pub source: Option<(u32, u32)>,
     /// The dialog's title, e.g. the command that opened it.
     pub title: String,
+    /// Offers a file for each group of the mixer, and says this about
+    /// them once they are chosen.
+    pub stems: Option<String>,
 }
 
 impl ExportDialog {
@@ -662,6 +689,7 @@ impl ExportDialog {
             sound: SoundSettings::default(),
             source,
             title: title.into(),
+            stems: None,
         }
     }
 
@@ -674,6 +702,7 @@ impl ExportDialog {
             sound: settings,
             source: None,
             title: title.into(),
+            stems: None,
         }
     }
 
@@ -698,7 +727,9 @@ impl ExportDialog {
             .cancel()
             .show(ctx, |ui| match page {
                 ExportPage::Picture => picture_page(ui, theme, &mut self.picture, self.source),
-                ExportPage::Sound => sound_page(ui, theme, &mut self.sound),
+                ExportPage::Sound => {
+                    sound_page(ui, theme, &mut self.sound, self.stems.as_deref());
+                }
             })
             .answer
     }
@@ -824,6 +855,7 @@ mod tests {
                 .unwrap(),
             channels: CHANNELS.iter().position(|c| *c == Some(1)).unwrap(),
             normalize: true,
+            stems: false,
         };
         assert_eq!(settings.extension(), "flac");
         let bytes = settings.export(&pcm).unwrap();

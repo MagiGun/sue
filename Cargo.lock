@@ -3774,6 +3774,7 @@ dependencies = [
  "jxl-oxide",
  "miniz_oxide 0.8.9",
  "moxcms",
+ "serde_json",
  "sha2",
  "sue-brush",
  "sue-core",

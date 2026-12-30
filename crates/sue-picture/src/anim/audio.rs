@@ -10,6 +10,11 @@ use sue_model::Clip;
 use super::{MIX_RATE, VOLUME};
 
 pub mod clips;
+mod limit;
+pub mod mix;
+
+pub(super) use limit::limited;
+use mix::{At, Fader, Group, Strip};
 
 const FADES: [&str; 2] = ["audio.fade_in", "audio.fade_out"];
 // Where in the recording a fade in starts and a fade out ends, for a clip
@@ -356,22 +361,153 @@ impl Placed {
     }
 }
 
-/// A snapshot of the enabled sounds, sharing the recordings' sample
-/// buffers. A live transport can retain it across ticks without borrowing
-/// the arena or producing a complete timeline-sized recording.
+struct Lane {
+    // Its place among the tracks of the timeline.
+    track: usize,
+    group: Option<Group>,
+    fader: Fader,
+    clips: Vec<Placed>,
+}
+
+impl Lane {
+    /// Seek into the sorted clips, preserving the original order of
+    /// summation where they overlap. No allocation on the render path.
+    fn active(&self, range: Range<u64>) -> impl Iterator<Item = &Placed> {
+        let (from, to) = (range.start, range.end);
+        let first = self.clips.partition_point(|clip| clip.through <= from);
+        self.clips[first..]
+            .iter()
+            .take_while(move |clip| clip.start < to)
+            .filter(move |clip| clip.volume > 0.0 && clip.end > from)
+    }
+
+    /// Add what plays of the track, before its fader, to a stereo block.
+    /// Evaluate a mapped sample at the original recording rate to avoid a
+    /// second resampling pass or a temporary mix of the whole cut.
+    fn add(&self, at: At<'_>, range: Range<u64>, out: &mut [f32]) {
+        for clip in self.active(range.clone()) {
+            let sound = clip.sound();
+            if let At::From(first) = at {
+                let from = first.max(clip.start);
+                let until = range.end.min(clip.end);
+                let block = &mut out[(from - first) as usize * 2..(until - first) as usize * 2];
+                for (i, frame) in block.as_chunks_mut::<2>().0.iter_mut().enumerate() {
+                    let t = ((from as i64 + i as i64) - clip.trim.zero) as f64 * clip.ratio;
+                    sound.add(frame, t, clip.volume);
+                }
+                continue;
+            }
+            let (start, end) = (clip.start as f64, clip.end as f64);
+            for (i, frame) in out.as_chunks_mut::<2>().0.iter_mut().enumerate() {
+                let at = at.sample(i);
+                if (start..end).contains(&at) {
+                    let t = (at - clip.trim.zero as f64) * clip.ratio;
+                    sound.add(frame, t, clip.volume);
+                }
+            }
+        }
+    }
+}
+
+/// The files a mix can be written as.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Stem {
+    /// What goes through one group, as loud as it is in the full mix.
+    Group(Group),
+    /// Everything.
+    Master,
+}
+
+/// The loudest samples of a stretch, left and right, after each strip's
+/// fader. Master is measured before its safety limiter: above 1 the mix
+/// is overloaded.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Peaks {
+    /// The tracks that play, by their place in the timeline.
+    pub tracks: Vec<(usize, [f32; 2])>,
+    /// Dialogue, Music and Effects.
+    pub groups: [[f32; 2]; 3],
+    /// The whole mix.
+    pub master: [f32; 2],
+}
+
+impl Peaks {
+    /// The peaks of `strip`, silent when it is not in the mix.
+    #[must_use]
+    pub fn of(&self, strip: Strip) -> [f32; 2] {
+        match strip {
+            Strip::Track(track) => self
+                .tracks
+                .iter()
+                .find(|(index, _)| *index == track)
+                .map_or([0.0; 2], |(_, peak)| *peak),
+            Strip::Group(group) => self.groups[group as usize],
+            Strip::Master => self.master,
+        }
+    }
+}
+
+fn louder(peak: &mut [f32; 2], block: &[f32]) {
+    for frame in block.as_chunks::<2>().0 {
+        for side in 0..2 {
+            peak[side] = peak[side].max(frame[side].abs());
+        }
+    }
+}
+
+const BLOCK: usize = 512;
+
+/// A snapshot of the sounds that are heard, sharing the recordings'
+/// sample buffers, with the mixer's faders. The one place where the sound
+/// of a timeline is mixed. A live transport can retain it across ticks
+/// without borrowing the arena or producing a complete timeline-sized
+/// recording.
 pub struct Mixer {
-    tracks: Vec<Vec<Placed>>,
+    tracks: Vec<Lane>,
+    groups: [Fader; 3],
+    master: Fader,
+    // No fader is moved: the clips are summed as they are.
+    open: bool,
 }
 
 impl Mixer {
-    /// Gather enabled clips on unmuted tracks once. Each keeps its own
-    /// source window, fades and gain, even if a recording appears twice.
+    /// Gather enabled clips on the tracks that are heard once. Each keeps
+    /// its own source window, fades and gain, even if a recording appears
+    /// twice.
     #[must_use]
     pub fn new(arena: &sue_core::Arena, sequence: &sue_model::Sequence) -> Self {
+        Self::held(arena, sequence, None)
+    }
+
+    /// As [`Self::new`], with one fader or dial held at a value that is
+    /// not kept yet.
+    #[must_use]
+    pub fn held(
+        arena: &sue_core::Arena,
+        sequence: &sue_model::Sequence,
+        held: Option<(Strip, &str, f64)>,
+    ) -> Self {
+        let fader = |strip: Strip| {
+            let mut fader = Fader::new(arena, sequence, strip);
+            if let Some((held, channel, value)) = held
+                && held == strip
+            {
+                fader.hold(channel, value);
+            }
+            fader
+        };
+        let groups = Group::ALL.map(|group| fader(Strip::Group(group)));
+        let master = fader(Strip::Master);
         let mut tracks = Vec::new();
         for index in super::audio_tracks(sequence) {
             let track = &sequence.tracks[index];
-            if track.muted {
+            let group = Group::of(sequence, index);
+            let fader = fader(Strip::Track(index));
+            if !Strip::Track(index).heard(sequence)
+                || fader.shut()
+                || master.shut()
+                || group.is_some_and(|group| groups[group as usize].shut())
+            {
                 continue;
             }
             let mut clips = Vec::new();
@@ -402,10 +538,23 @@ impl Mixer {
                 });
             }
             if !clips.is_empty() {
-                tracks.push(clips);
+                tracks.push(Lane {
+                    track: index,
+                    group,
+                    fader,
+                    clips,
+                });
             }
         }
-        Self { tracks }
+        let open = master.open()
+            && groups.iter().all(Fader::open)
+            && tracks.iter().all(|lane| lane.fader.open());
+        Self {
+            tracks,
+            groups,
+            master,
+            open,
+        }
     }
 
     /// Exclusive output frame at the end of the last clip, or no sound.
@@ -413,51 +562,50 @@ impl Mixer {
     pub fn end(&self) -> Option<u64> {
         self.tracks
             .iter()
-            .filter_map(|track| track.last().map(|clip| clip.through))
+            .filter_map(|lane| lane.clips.last().map(|clip| clip.through))
             .max()
-    }
-
-    /// Seek into each sorted track, preserving the original order of
-    /// summation where clips overlap. No allocation on the render path.
-    fn active(&self, range: Range<u64>) -> impl Iterator<Item = &Placed> {
-        let (from, to) = (range.start, range.end);
-        self.tracks.iter().flat_map(move |track| {
-            let first = track.partition_point(|clip| clip.through <= from);
-            track[first..]
-                .iter()
-                .take_while(move |clip| clip.start < to)
-                .filter(move |clip| clip.volume > 0.0 && clip.end > from)
-        })
     }
 
     /// True when a nonzero-gain clip overlaps this half-open interval
     /// of stereo sample frames at [`MIX_RATE`].
     #[must_use]
     pub fn intersects(&self, range: Range<u64>) -> bool {
-        !range.is_empty() && self.active(range).next().is_some()
+        !range.is_empty()
+            && self
+                .tracks
+                .iter()
+                .any(|lane| lane.active(range.clone()).next().is_some())
     }
 
     /// Fill an interleaved stereo block at [`MIX_RATE`]. Empty parts of
     /// the range are silent, including the tail beyond the final clip.
     pub fn render(&self, first: u64, out: &mut [f32]) {
-        let end = first.saturating_add((out.len() / 2) as u64);
-        out.fill(0.0);
-        for clip in self.active(first..end) {
-            let sound = clip.sound();
-            let from = first.max(clip.start);
-            let until = end.min(clip.end);
-            let block = &mut out[(from - first) as usize * 2..(until - first) as usize * 2];
-            for (i, frame) in block.as_chunks_mut::<2>().0.iter_mut().enumerate() {
-                let t = ((from as i64 + i as i64) - clip.trim.zero) as f64 * clip.ratio;
-                sound.add(frame, t, clip.volume);
-            }
-        }
-        limit(out);
+        limited(first, out, |first, out| self.raw(first, out));
     }
 
-    /// The caller maps a monotonic run of output samples into the source
-    /// timeline. Evaluate each sample at the original recording rate to
-    /// avoid a second resampling pass or a temporary mix of the whole cut.
+    /// As [`Self::render`], one of the files of the mix. The groups add up
+    /// to the full mix, but for tracks that go straight to Master.
+    pub fn stem(&self, stem: Stem, first: u64, out: &mut [f32]) {
+        limited(first, out, |first, out| self.raw_stem(stem, first, out));
+    }
+
+    fn raw_stem(&self, stem: Stem, first: u64, out: &mut [f32]) {
+        let only = match stem {
+            Stem::Group(group) => Some(group),
+            Stem::Master => None,
+        };
+        out.fill(0.0);
+        let end = first.saturating_add((out.len() / 2) as u64);
+        self.sum(At::From(first), first..end, out, only, None);
+    }
+
+    /// The mix before its safety limiter.
+    pub(super) fn raw(&self, first: u64, out: &mut [f32]) {
+        self.raw_stem(Stem::Master, first, out);
+    }
+
+    /// The mix before its safety limiter, each sample from wherever the
+    /// caller maps it to in the timeline. The run is monotonic.
     pub(super) fn mapped(&self, out: &mut [f32], position: impl Fn(usize) -> f64) {
         out.fill(0.0);
         if out.len() < 2 {
@@ -465,25 +613,112 @@ impl Mixer {
         }
         let (a, b) = (position(0), position(out.len() / 2 - 1));
         let range = a.min(b) as u64..(b.max(a) as u64).saturating_add(1);
-        for clip in self.active(range) {
-            let sound = clip.sound();
-            let start = clip.start as f64;
-            let end = clip.end as f64;
-            for (i, frame) in out.as_chunks_mut::<2>().0.iter_mut().enumerate() {
-                let at = position(i);
-                if (start..end).contains(&at) {
-                    let t = (at - clip.trim.zero as f64) * clip.ratio;
-                    sound.add(frame, t, clip.volume);
+        self.sum(At::Mapped(&position), range, out, None, None);
+    }
+
+    /// How loud each strip is over a stretch of the timeline.
+    #[must_use]
+    pub fn peaks(&self, range: Range<u64>) -> Peaks {
+        let mut peaks = Peaks::default();
+        let mut block = [0.0; BLOCK * 2];
+        let mut at = range.start;
+        while at < range.end {
+            let frames = (range.end - at).min(BLOCK as u64) as usize;
+            let out = &mut block[..frames * 2];
+            out.fill(0.0);
+            self.sum(
+                At::From(at),
+                at..at + frames as u64,
+                out,
+                None,
+                Some(&mut peaks),
+            );
+            at += frames as u64;
+        }
+        peaks
+    }
+
+    /// Clips to tracks, tracks to groups, groups to Master, all in f32,
+    /// added to a silent `out`.
+    fn sum(
+        &self,
+        at: At<'_>,
+        range: Range<u64>,
+        out: &mut [f32],
+        only: Option<Group>,
+        mut peaks: Option<&mut Peaks>,
+    ) {
+        let lanes = || {
+            self.tracks
+                .iter()
+                .filter(|lane| only.is_none() || lane.group == only)
+        };
+        if self.open && peaks.is_none() {
+            for lane in lanes() {
+                lane.add(at, range.clone(), out);
+            }
+            return;
+        }
+        for (index, out) in out.chunks_mut(BLOCK * 2).enumerate() {
+            let skip = index * BLOCK;
+            let frames = out.len() / 2;
+            let shifted = |i: usize| at.sample(skip + i);
+            let (at, range) = match at {
+                At::From(first) => {
+                    let first = first.saturating_add(skip as u64);
+                    (At::From(first), first..first.saturating_add(frames as u64))
+                }
+                At::Mapped(_) => (At::Mapped(&shifted), range.clone()),
+            };
+            for group in [None]
+                .into_iter()
+                .chain(Group::ALL.map(Some))
+                .filter(|group| only.is_none() || *group == only)
+            {
+                let mut bus = [0.0; BLOCK * 2];
+                let bus = &mut bus[..out.len()];
+                let mut any = false;
+                for lane in lanes().filter(|lane| lane.group == group) {
+                    if lane.active(range.clone()).next().is_none() {
+                        continue;
+                    }
+                    any = true;
+                    let mut own = [0.0; BLOCK * 2];
+                    let own = &mut own[..out.len()];
+                    lane.add(at, range.clone(), own);
+                    lane.fader.apply(at, own);
+                    if let Some(peaks) = peaks.as_deref_mut() {
+                        match peaks.tracks.iter_mut().find(|(i, _)| *i == lane.track) {
+                            Some((_, peak)) => louder(peak, own),
+                            None => {
+                                let mut peak = [0.0; 2];
+                                louder(&mut peak, own);
+                                peaks.tracks.push((lane.track, peak));
+                            }
+                        }
+                    }
+                    for (sum, value) in bus.iter_mut().zip(own) {
+                        *sum += *value;
+                    }
+                }
+                if !any {
+                    continue;
+                }
+                if let Some(group) = group {
+                    self.groups[group as usize].apply(at, bus);
+                    if let Some(peaks) = peaks.as_deref_mut() {
+                        louder(&mut peaks.groups[group as usize], bus);
+                    }
+                }
+                for (sum, value) in out.iter_mut().zip(bus) {
+                    *sum += *value;
                 }
             }
+            self.master.apply(at, out);
+            if let Some(peaks) = peaks.as_deref_mut() {
+                louder(&mut peaks.master, out);
+            }
         }
-        limit(out);
-    }
-}
-
-fn limit(out: &mut [f32]) {
-    for value in out {
-        *value = value.clamp(-1.0, 1.0);
     }
 }
 
@@ -525,7 +760,7 @@ mod tests {
         sequence.tracks.push(track);
         let mixer = Mixer::new(&arena, &sequence);
         let old = source(&arena, id).samples().as_ptr();
-        assert_eq!(mixer.tracks[0][0].pcm.samples().as_ptr(), old);
+        assert_eq!(mixer.tracks[0].clips[0].pcm.samples().as_ptr(), old);
         assert!(mixer.intersects(1023..1024));
         assert!(!mixer.intersects(1024..2000));
         assert!(mixer.intersects(1999..2001));

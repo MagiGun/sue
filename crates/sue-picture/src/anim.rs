@@ -1212,6 +1212,11 @@ pub fn edit_timeline_at_rate(
             }
         }
     }
+    if sequence.rate != rate {
+        for change in audio::mix::snap(arena, sequence, rate) {
+            edit = edit.then(change);
+        }
+    }
     Some(edit)
 }
 
