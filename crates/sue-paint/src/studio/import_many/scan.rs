@@ -111,7 +111,13 @@ impl Scan {
         }
     }
 
-    pub fn show(&mut self, ui: &mut Ui, paths: &[PathBuf], theme: &Theme) -> Outcome {
+    pub fn show(
+        &mut self,
+        ui: &mut Ui,
+        paths: &[PathBuf],
+        exposure: f32,
+        theme: &Theme,
+    ) -> Outcome {
         if checkbox("scan-enable", &tr!("scan-prepare"), self.session.is_some())
             .show(ui, theme)
             .clicked()
@@ -154,7 +160,7 @@ impl Scan {
                 .show(ui, theme)
                 .clicked()
             {
-                session.start(paths, self.canvas);
+                session.start(paths, self.canvas, exposure);
                 ui.ctx().request_repaint();
             }
             note(ui, &tr!("scan-check-first"), theme);
@@ -254,7 +260,7 @@ impl Session {
         }
     }
 
-    fn start(&mut self, paths: &[PathBuf], canvas: [u32; 2]) {
+    fn start(&mut self, paths: &[PathBuf], canvas: [u32; 2], exposure: f32) {
         static POOL: OnceLock<JobPool> = OnceLock::new();
         let pool = POOL.get_or_init(|| JobPool::new(1));
         let paths = paths.to_vec();
@@ -262,7 +268,8 @@ impl Session {
         let language = sue_lang::current();
         let handle = pool.spawn("scan-registration", move |job| {
             let _language = sue_lang::scope(&language);
-            prepare::prepare(&paths, canvas, options, super::read_cel, |fraction| {
+            let read = |path: &std::path::Path| super::read_cel(path, exposure);
+            prepare::prepare(&paths, canvas, options, read, |fraction| {
                 job.set_progress(fraction);
                 !job.is_cancelled()
             })

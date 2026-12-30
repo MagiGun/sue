@@ -70,8 +70,8 @@ pub(crate) const JXL_EFFORT: u8 = 7;
 
 /// The picture files Sue Paint opens as canvases.
 const OPENS: &[&str] = &[
-    "clip", "png", "jpg", "jpeg", "jxl", "psd", "psb", "webp", "tif", "tiff", "bmp", "gif", "tga",
-    "qoi", "ico", "ppm", "pgm", "pbm", "pnm", "pam",
+    "clip", "png", "jpg", "jpeg", "jxl", "psd", "psb", "webp", "tif", "tiff", "exr", "bmp", "gif",
+    "tga", "qoi", "ico", "ppm", "pgm", "pbm", "pnm", "pam",
 ];
 
 /// The brush files Sue Paint makes sub tools of when one is handed to
@@ -1819,6 +1819,7 @@ pub(crate) const KEYS_SECTION: &str = "sue_paint_keys";
 pub(crate) use crate::commands::shortcut_table;
 pub use exports::{export_at_once, hold_export_starts, hold_exports_to};
 pub(crate) use files::export_dir;
+pub(crate) use files::openexr::Question as OpenExrQuestion;
 
 /// Sue Paint's applet id.
 pub(crate) fn me_id() -> AppletId {

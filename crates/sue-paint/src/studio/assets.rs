@@ -223,8 +223,8 @@ pub(crate) const THEME_DENSITY: &str = "sue_paint.theme_density";
 pub(crate) const FILE_OBJECT: &str = "sue_paint.file_object";
 
 /// The picture files a File Object layer can show.
-const FILE_OBJECT_TYPES: [&str; 11] = [
-    "png", "jpg", "jpeg", "webp", "bmp", "tif", "tiff", "jxl", "qoi", "tga", "gif",
+const FILE_OBJECT_TYPES: [&str; 12] = [
+    "png", "jpg", "jpeg", "webp", "bmp", "tif", "tiff", "exr", "jxl", "qoi", "tga", "gif",
 ];
 
 /// The pixels of the picture file `bytes` (read from `path`), as RGBA8.
@@ -233,6 +233,9 @@ fn decode_file(path: &Path, bytes: &[u8]) -> Result<sue_core::RasterTile2D, Stri
     let file = path
         .file_name()
         .map_or_else(String::new, |file| file.to_string_lossy().into_owned());
+    if sue_io::openexr::is_exr(bytes) {
+        return super::files::read_pixels(path, &file, bytes, 0.0).map(|(_, tile)| tile);
+    }
     let formats = sue_io::formats(sue_model::registry());
     let imported = formats.import(bytes, &file, &sue_core::Properties::new());
     let read = imported.as_ref().ok().and_then(|bundle| {

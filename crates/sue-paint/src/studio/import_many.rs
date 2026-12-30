@@ -14,6 +14,7 @@ use sue_wm::ui::{checkbox, form_grid, number_field, radio};
 use sue_wm::{AppletContext, Theme};
 
 use super::SuePaint;
+use super::files::openexr::{Exposure, Reading};
 use crate::anim;
 use crate::commands::fold_since;
 use crate::dialogs::{Dialog, Outcome};
@@ -56,7 +57,27 @@ pub(crate) struct ImportMany {
     /// Only Frames uses these. Existing timelines keep their frame rate.
     pub timing: anim::SequenceTiming,
     pub new_timeline: bool,
+    /// Asked when there is OpenEXR with light above white.
+    pub exposure: Option<Exposure>,
+    /// More pictures came since that was looked for.
+    more: bool,
     scan: scan::Scan,
+}
+
+impl ImportMany {
+    fn exposure(&self) -> f32 {
+        self.exposure
+            .as_ref()
+            .map_or(0.0, |asked| asked.value as f32)
+    }
+
+    /// Dropped pictures come one after another. The exposure is looked for
+    /// once they are all here.
+    pub(super) fn look(&mut self) {
+        if std::mem::take(&mut self.more) && self.exposure.is_none() {
+            self.exposure = Exposure::of_run(&self.paths);
+        }
+    }
 }
 
 /// File names in the order people count them: `img2` before `img10`,
@@ -112,9 +133,11 @@ pub(crate) fn natural(a: &str, b: &str) -> Ordering {
 /// One picture for Import Pictures as frames: the name it gives its cel
 /// (the file name without extension) and its pixels.
 ///
+/// `exposure`, in stops, is for OpenEXR alone.
+///
 /// # Errors
 /// Returns the file or decoder error if the picture cannot be read.
-pub fn read_cel(path: &Path) -> Result<(String, sue_core::RasterTile2D), String> {
+pub fn read_cel(path: &Path, exposure: f32) -> Result<(String, sue_core::RasterTile2D), String> {
     let file = path
         .file_name()
         .map(|file| file.to_string_lossy().into_owned())
@@ -123,7 +146,7 @@ pub fn read_cel(path: &Path) -> Result<(String, sue_core::RasterTile2D), String>
         let why = crate::why(&error);
         tr!("cannot-read", path = path.display(), error = why)
     })?;
-    let (_, pixels) = super::files::read_pixels(path, &file, &bytes)?;
+    let (_, pixels) = super::files::read_pixels(path, &file, &bytes, exposure)?;
     let stem = path
         .file_stem()
         .map(|stem| stem.to_string_lossy().into_owned());
@@ -154,6 +177,13 @@ pub(crate) fn import_many_ui(ui: &mut Ui, many: &mut ImportMany, theme: &Theme) 
             many.how = choice;
         }
     }
+    many.look();
+    let exposure = many.exposure();
+    if let Some(asked) = &mut many.exposure
+        && asked.show(ui, theme)
+    {
+        many.scan.invalidate();
+    }
     if many.how == ImportAs::Frames {
         let hold = &mut many.timing.hold_identical;
         if checkbox("import-hold", &tr!("import-pictures-hold-identical"), *hold)
@@ -173,7 +203,7 @@ pub(crate) fn import_many_ui(ui: &mut Ui, many: &mut ImportMany, theme: &Theme) 
                 });
             });
         }
-        return many.scan.show(ui, &many.paths, theme);
+        return many.scan.show(ui, &many.paths, exposure, theme);
     }
     Outcome::Open
 }
@@ -204,7 +234,11 @@ impl SuePaint {
     /// in the order of their names, as one step.
     pub(crate) fn import_layers(&mut self, cx: &mut AppletContext<'_>, paths: Vec<PathBuf>) {
         let many = self.several(cx, paths, None);
-        self.import_many_ok(cx, &many);
+        if many.exposure.is_some() {
+            self.dialog = Some(Dialog::ImportMany(many));
+        } else {
+            self.import_many_ok(cx, &many);
+        }
     }
 
     fn several(
@@ -216,6 +250,8 @@ impl SuePaint {
         paths.sort_by(|a, b| natural_order(a, b));
         paths.dedup();
         ImportMany {
+            exposure: Exposure::of_run(&paths),
+            more: false,
             paths,
             how: ImportAs::Layers,
             at,
@@ -238,6 +274,7 @@ impl SuePaint {
         if let Some(Dialog::ImportMany(many)) = &mut self.dialog {
             if !many.paths.iter().any(|known| known == path) {
                 many.scan.invalidate();
+                many.more = true;
                 many.paths.push(path.to_path_buf());
                 many.paths.sort_by(|a, b| natural_order(a, b));
             }
@@ -304,6 +341,16 @@ impl SuePaint {
     /// Brings the pictures in as the dialog says. The layers, and the
     /// frames with their folder, are one undo step.
     pub(crate) fn import_many_ok(&mut self, cx: &mut AppletContext<'_>, many: &ImportMany) {
+        // Without a canvas nothing has been asked yet.
+        self.files.exr = self.picture().map(|_| Reading {
+            exposure: many.exposure(),
+            flat: many.how == ImportAs::Layers,
+        });
+        self.bring_in_many(cx, many);
+        self.files.exr = None;
+    }
+
+    fn bring_in_many(&mut self, cx: &mut AppletContext<'_>, many: &ImportMany) {
         let picture = match (many.how, self.picture()) {
             (ImportAs::Layers | ImportAs::Frames, Some(picture)) => picture,
             _ => {
@@ -356,7 +403,9 @@ impl SuePaint {
                 picture,
                 below,
                 &folder,
-                many.paths.iter().map(|path| read_cel(path)),
+                many.paths
+                    .iter()
+                    .map(|path| read_cel(path, many.exposure())),
                 many.timing,
                 &label,
             ),
@@ -849,7 +898,7 @@ mod tests {
             .collect();
         paths.sort_by(|a, b| natural_order(a, b));
         assert_eq!(paths.len(), 36);
-        let mut files = paths.iter().map(|path| super::read_cel(path));
+        let mut files = paths.iter().map(|path| super::read_cel(path, 0.0));
         let first = files.next().unwrap().unwrap();
         let mut arena = Arena::new();
         let (mut make, picture) = doc::create(&doc::NewPicture {
@@ -891,7 +940,7 @@ mod tests {
         // Reopen one PNG at a time. Each frame must show exactly what
         // was decoded for that frame, including colors under zero alpha.
         for (i, path) in paths.iter().enumerate() {
-            let (_, source) = super::read_cel(path).unwrap();
+            let (_, source) = super::read_cel(path, 0.0).unwrap();
             let id = anim::cel_at(track, sequence.rate, i as u32).unwrap();
             assert!(doc::raster(&arena, id) == Some(&source), "frame {i}");
         }

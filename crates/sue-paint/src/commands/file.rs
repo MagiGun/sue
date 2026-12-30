@@ -256,7 +256,7 @@ fn import_layers(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) 
             &tr!("import-image-as-separate-layers"),
         )
         .extensions(&[
-            "clip", "psd", "psb", "png", "jpg", "jpeg", "jxl", "webp", "tif", "tiff", "bmp",
+            "clip", "psd", "psb", "png", "jpg", "jpeg", "jxl", "webp", "tif", "tiff", "exr", "bmp",
         ])
         .many()
         .starting_in(start),
@@ -324,7 +324,9 @@ fn import_onto_canvas(paint: &mut SuePaint, cx: &mut AppletContext<'_>, call: Ca
         _ => (
             "import-pattern",
             tr!("pattern-from-image"),
-            &["png", "jpg", "jpeg", "jxl", "webp", "bmp", "tif", "tiff"],
+            &[
+                "png", "jpg", "jpeg", "jxl", "webp", "bmp", "tif", "tiff", "exr",
+            ],
         ),
     };
     let start = open_dir(paint, cx);

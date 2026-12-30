@@ -175,7 +175,8 @@ impl SuePaint {
                 &tr!("import-a-reference-picture"),
             )
             .extensions(&[
-                "png", "jpg", "jpeg", "jxl", "webp", "bmp", "gif", "tif", "tiff", "tga", "qoi",
+                "png", "jpg", "jpeg", "jxl", "webp", "bmp", "gif", "tif", "tiff", "exr", "tga",
+                "qoi",
             ]),
         ));
     }
