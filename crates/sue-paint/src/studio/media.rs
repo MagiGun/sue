@@ -168,7 +168,7 @@ impl SuePaint {
             .picture()
             .and_then(|picture| cx.world.arena.get_by_id(picture).ok())
             .map_or_else(|| tr!("timelapse"), |entity| entity.name().to_owned());
-        let mp4 = sue_platform::movie::mp4_available();
+        let mp4 = sue_platform::movie::mp4_available() && !sue_platform::movie::MP4_BETWEEN_FRAMES;
         let mut types = Vec::new();
         if mp4 {
             types.push(sue_wm::FileType::new(&tr!("mp4-video"), &["mp4"]));

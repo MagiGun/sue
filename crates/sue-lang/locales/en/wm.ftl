@@ -321,6 +321,10 @@ export-no-transparency = This format holds no transparency, so the background fi
 export-quality = Quality
 export-effort = Effort
 export-effort-hint = Higher is smaller and slower
+export-layers = Layers
+export-layers-hint = Every layer and folder by itself, next to the finished picture
+export-world = World passes
+export-world-hint = Color, light, shadow, ink, depth, object ids and motion of the World Space camera
 export-written-at = Written at { $width } by { $height } pixels.
 export-fit-note = { $format } pictures are at most { $max } by { $max } pixels; bigger ones are fitted into that.
 export-bits = Bits
@@ -337,6 +341,7 @@ export-channels-mono = Mono
 export-channels-stereo = Stereo
 export-channels-count = { $count } channels
 export-normalize = Normalize the loudest peak to -1 dB
+export-stems = Also write Dialogue, Music and Effects as files of their own
 
 ## job_list.rs: the batch list of Batch Convert Pictures
 

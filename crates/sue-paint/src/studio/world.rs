@@ -22,6 +22,14 @@ use sue_core::{Arena, EntityId};
 use sue_wm::ui::{self, Density, Space};
 use sue_wm::{AppletContext, Theme};
 
+/// Whether a still of `picture` depends on where its timeline is.
+fn shows_a_frame(arena: &Arena, picture: EntityId) -> bool {
+    crate::anim::timeline(arena, picture).is_some()
+        && sue_model::picture::layers(arena, picture)
+            .into_iter()
+            .any(|id| crate::three::is_3d(arena, id) || crate::movie::of_layer(arena, id).is_some())
+}
+
 impl SuePaint {
     /// Raster exports of a keyed camera or a movie use the playhead. Build
     /// the clean view from the timeline, never from an isolated plane, a
@@ -32,11 +40,19 @@ impl SuePaint {
         picture: EntityId,
         options: crate::composite::RenderOptions,
     ) -> Option<sue_core::RasterTile2D> {
-        let current = self
-            .doc()
+        Self::picture_at_frame(arena, picture, options, self.playhead_of(picture))
+    }
+
+    /// The frame an export of one picture shows, when it depends on it.
+    pub(super) fn export_frame(&self, arena: &Arena, picture: EntityId) -> Option<u32> {
+        shows_a_frame(arena, picture).then(|| self.playhead_of(picture))
+    }
+
+    fn playhead_of(&self, picture: EntityId) -> u32 {
+        self.doc()
             .filter(|doc| doc.picture == picture)
-            .or_else(|| self.docs.iter().find(|doc| doc.picture == picture));
-        Self::picture_at_frame(arena, picture, options, current.map_or(0, |doc| doc.frame))
+            .or_else(|| self.docs.iter().find(|doc| doc.picture == picture))
+            .map_or(0, |doc| doc.frame)
     }
 
     pub(crate) fn picture_at_frame(
@@ -45,13 +61,7 @@ impl SuePaint {
         options: crate::composite::RenderOptions,
         frame: u32,
     ) -> Option<sue_core::RasterTile2D> {
-        let keyed = crate::anim::timeline(arena, picture).is_some()
-            && sue_model::picture::layers(arena, picture)
-                .into_iter()
-                .any(|id| {
-                    crate::three::is_3d(arena, id) || crate::movie::of_layer(arena, id).is_some()
-                });
-        let view = if keyed {
+        let view = if shows_a_frame(arena, picture) {
             Some(crate::anim::frame_view(
                 arena,
                 picture,

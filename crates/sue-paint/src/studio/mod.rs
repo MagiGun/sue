@@ -18,6 +18,7 @@ use sue_wm::{AppletContext, AppletId, ArenaEdit, Menu, MenuBar};
 
 use crate::color::{self, History};
 use crate::composite::Compositor;
+use crate::depth::Samples;
 use crate::dialogs::Dialog;
 use crate::doc::{self};
 use crate::select::{Op, Selection};
@@ -41,6 +42,7 @@ mod media;
 pub(crate) mod movie_tests;
 pub(crate) mod notes;
 pub(crate) mod proof;
+pub(crate) mod queue;
 mod rulers;
 mod saving;
 mod stroke_marks;
@@ -71,8 +73,8 @@ pub(crate) const JXL_EFFORT: u8 = 7;
 
 /// The picture files Sue Paint opens as canvases.
 const OPENS: &[&str] = &[
-    "clip", "png", "jpg", "jpeg", "jxl", "psd", "psb", "webp", "tif", "tiff", "bmp", "gif", "tga",
-    "qoi", "ico", "ppm", "pgm", "pbm", "pnm", "pam",
+    "clip", "png", "jpg", "jpeg", "jxl", "psd", "psb", "webp", "tif", "tiff", "exr", "bmp", "gif",
+    "tga", "qoi", "ico", "ppm", "pgm", "pbm", "pnm", "pam",
 ];
 
 /// The brush files Sue Paint makes sub tools of when one is handed to
@@ -315,7 +317,8 @@ pub(crate) enum Gesture {
     /// lines now, and where the eraser last was (layer pixels).
     VectorErase {
         layer: EntityId,
-        before: Vec<u8>,
+        /// `None` until it takes something away.
+        before: Option<RasterTile2D>,
         geometry: sue_model::Geometry,
         lines: Vec<crate::vector::Line>,
         last: [f32; 2],
@@ -332,7 +335,7 @@ pub(crate) enum Gesture {
     /// lines Process whole line has done.
     Correct {
         layer: EntityId,
-        before: Vec<u8>,
+        before: RasterTile2D,
         geometry: sue_model::Geometry,
         base: Vec<crate::vector::Line>,
         lines: Vec<crate::vector::Line>,
@@ -350,7 +353,7 @@ pub(crate) enum Gesture {
     /// it has moved them (layer pixels).
     MoveLines {
         layer: EntityId,
-        before: Vec<u8>,
+        before: RasterTile2D,
         geometry: sue_model::Geometry,
         base: Vec<crate::vector::Line>,
         start: [f32; 2],
@@ -436,14 +439,17 @@ pub(crate) enum Gesture {
     /// last dab was (layer pixels), and how far the pen went since.
     Blend {
         layer: EntityId,
-        before: Vec<u8>,
+        before: RasterTile2D,
         last: [f32; 2],
         since: f32,
         offset: [i64; 2],
         label: String,
-        /// On a gray mask (`layer` is the mask): its values as RGBA that
-        /// the blend dabs work on. `before` is also expanded to RGBA.
-        work: Option<Vec<u8>>,
+        /// The RGBA samples the dabs work on, where they are not the
+        /// layer's own bytes: a mask's values (`layer` is the mask) in
+        /// every channel, or 16 bits a channel.
+        work: Option<Samples>,
+        /// What the Copy stamp reads: `before` as `work` holds it.
+        source: Option<Samples>,
     },
     /// Dragging a transform handle: what it grabbed, where (picture
     /// pixels), the box as it was, the rotation centre or lattice point
@@ -1164,6 +1170,8 @@ pub struct SuePaint {
     pub(crate) select_turn: Option<SelectTurn>,
     /// The exports running in the background.
     pub(crate) exports: exports::Exports,
+    /// The exports waiting in the render queue.
+    pub(crate) queue: queue::Queue,
     /// Show Edited Cel Only: the cel being drawn shows in its animation
     /// folder in place of the one the frame shows.
     pub(crate) edited_cel_only: bool,
@@ -1435,6 +1443,7 @@ impl Default for SuePaint {
             gradient_work: GradientWork::default(),
             select_turn: None,
             exports: exports::Exports::default(),
+            queue: queue::Queue::default(),
             edited_cel_only: false,
             cel_peek: None,
             brush_work: crate::brush_rows::BrushWork::default(),
@@ -1555,9 +1564,9 @@ pub(crate) fn texture_key(id: EntityId, salt: u64) -> u64 {
 pub(crate) struct WarpSession {
     pub layer: EntityId,
     pub size: [u32; 2],
-    pub before: Vec<u8>,
+    pub before: RasterTile2D,
     /// Only allocate a masked source if this layer has a selection.
-    pub selected: Option<Vec<u8>>,
+    pub selected: Option<RasterTile2D>,
     pub pins: Vec<crate::warp::Pin>,
     pub shown: Vec<crate::warp::Pin>,
     /// The layer's offset in the picture.
@@ -1781,7 +1790,7 @@ impl SuePaint {
         &mut self,
         cx: &mut AppletContext<'_>,
         label: &str,
-        change: impl FnOnce(&mut [u8], u32, u32),
+        change: impl FnOnce(crate::depth::Pixels<'_>, u32, u32),
     ) {
         let info = match self.paintable(&cx.world.arena) {
             Ok(info) => info,
@@ -1790,7 +1799,7 @@ impl SuePaint {
                 return;
             }
         };
-        match doc::rewrite(&cx.world.arena, info.id, label, change) {
+        match doc::rewrite_deep(&cx.world.arena, info.id, label, change) {
             Ok(Some(edit)) => {
                 Self::apply(cx, edit);
             }
@@ -1830,6 +1839,7 @@ pub(crate) const KEYS_SECTION: &str = "sue_paint_keys";
 pub(crate) use crate::commands::shortcut_table;
 pub use exports::{export_at_once, hold_export_starts, hold_exports_to};
 pub(crate) use files::export_dir;
+pub(crate) use files::openexr::Question as OpenExrQuestion;
 
 /// Sue Paint's applet id.
 pub(crate) fn me_id() -> AppletId {
@@ -1837,7 +1847,7 @@ pub(crate) fn me_id() -> AppletId {
 }
 
 /// Mirrors RGBA pixels left to right and/or top to bottom.
-pub fn mirror(pixels: &mut [u8], width: u32, height: u32, flip_h: bool, flip_v: bool) {
+pub fn mirror<S: Copy>(pixels: &mut [S], width: u32, height: u32, flip_h: bool, flip_v: bool) {
     let source = pixels.to_vec();
     for y in 0..height {
         for x in 0..width {
@@ -1850,18 +1860,22 @@ pub fn mirror(pixels: &mut [u8], width: u32, height: u32, flip_h: bool, flip_v: 
     }
 }
 
-/// An 8-bit RGBA copy of any raster (gray and float pictures convert).
+/// An RGBA copy of any raster, to paint on: gray converts, and float
+/// pixels become 16 bits a channel.
 pub(crate) fn to_rgba(raster: &RasterTile2D) -> RasterTile2D {
+    use sue_core::Depth;
     let (width, height) = (raster.width(), raster.height());
-    let pixels = match (raster.format(), raster.bytes(), raster.f32_samples()) {
-        (PixelFormat::Rgba8, Some(bytes), _) => bytes.to_vec(),
-        (PixelFormat::Gray8, Some(bytes), _) => bytes
+    if let Some(samples) = raster.f32_samples() {
+        let samples = samples.iter().map(|value| u16::of_unit(*value)).collect();
+        if let Ok(deep) = u16::raster(width, height, PixelFormat::Rgba8, samples) {
+            return deep;
+        }
+    }
+    let pixels = match (raster.format(), raster.bytes()) {
+        (PixelFormat::Rgba8, Some(_)) => return raster.clone(),
+        (PixelFormat::Gray8, Some(bytes)) => bytes
             .iter()
             .flat_map(|value| [*value, *value, *value, 255])
-            .collect(),
-        (_, _, Some(samples)) => samples
-            .iter()
-            .map(|value| (value.clamp(0.0, 1.0) * 255.0).round() as u8)
             .collect(),
         _ => vec![0; width as usize * height as usize * 4],
     };

@@ -962,6 +962,7 @@ pub fn decode_clip(bytes: &[u8]) -> Result<Clip, String> {
             height: doc.height,
             layers,
             merged: Vec::new(),
+            ..Psd::default()
         },
         dpi: doc.dpi,
         sue: doc.sue,

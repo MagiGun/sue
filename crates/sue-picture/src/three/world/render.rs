@@ -19,6 +19,7 @@ mod actors;
 mod coverage;
 mod mapping;
 mod model;
+pub mod passes;
 mod plane;
 mod shadows;
 #[cfg(test)]
@@ -71,6 +72,7 @@ struct Shot<'a> {
     // Exercise both splitting and unbounded reference renders in tests.
     #[cfg(test)]
     limits: window::Limits,
+    stage: passes::Stage,
     projected: std::cell::RefCell<HashMap<EntityId, Option<Window>>>,
     arena: &'a Arena,
     picture: EntityId,
@@ -125,6 +127,7 @@ impl<'a> Shot<'a> {
         Some(Self {
             #[cfg(test)]
             limits: window::LIMITS,
+            stage: frame.map(|frame| frame.world_stage).unwrap_or_default(),
             projected: Default::default(),
             arena,
             picture,
@@ -251,7 +254,11 @@ impl<'a> Shot<'a> {
         // window, including one behind the camera, can still cast into it.
         // Keep the same source indices in every window. Picking needs no RGB.
         let shadows = if let Some(light) = self.light.filter(|l| {
-            layers.len() > 1 && probe.is_none() && l.strength() > 0. && l.tint != [1.; 3]
+            self.stage.shadows()
+                && layers.len() > 1
+                && probe.is_none()
+                && l.strength() > 0.
+                && l.tint != [1.; 3]
         }) {
             self.shadows
                 .get_or_init(|| shadows::Map::build(self, frame, &layers, light))
@@ -303,6 +310,7 @@ impl<'a> Shot<'a> {
                     target,
                     cull && !projected,
                     shadows.zip(receiver),
+                    self.stage,
                 ) else {
                     continue;
                 };
@@ -399,8 +407,7 @@ fn paint_window<'a>(
     // A partial preview pixel at the right or bottom edge still samples
     // the picture. Its nominal center can fall outside the drawing.
     let last = size.map(|n| (n as f32 - 0.5) / view.shrink as f32);
-    let shadows = shot.shadows.get().and_then(Option::as_ref);
-    let camera = &shot.camera;
+    let rays = Rays::new(shot, &passes, cull);
     let rows = &mut output[area.y * stride..area.bottom * stride];
     in_bands(rows, stride, |first, band| {
         let mut hits = Vec::with_capacity(passes.len());
@@ -431,32 +438,7 @@ fn paint_window<'a>(
                 if candidates.is_empty() {
                     continue;
                 }
-                hits.clear();
-                // Even an opaque Multiply or Screen needs its backdrop.
-                // A later candidate can still cross in front of a solid.
-                let mut opaque = f32::INFINITY;
-                for &index in candidates {
-                    let pass = &passes[index];
-                    if let Some(mut hit) = pass.before(point, view, opaque, &mut sampler) {
-                        if let Some((map, source)) = shadows.zip(pass.receiver)
-                            && !matches!(&pass.source, Source::Model(_))
-                        {
-                            // The same ray and center depth used for plane sorting.
-                            // A clear texel never becomes a shadow catcher.
-                            map.shade_plane(camera, source, point, &mut hit);
-                        }
-                        let sample = Sample {
-                            hit,
-                            blend: pass.layer.blend,
-                            order: index,
-                        };
-                        if cull && sample.solid() {
-                            opaque = opaque.min(sample.hit.depth);
-                        }
-                        hits.push(sample);
-                    }
-                }
-                *pixel = resolve(&mut hits);
+                *pixel = rays.sample(point, candidates, &mut hits, &mut sampler);
                 if guide.is_some() {
                     pixel[3] = (f32::from(pixel[3]) * 0.32).round() as u8;
                 }
@@ -464,6 +446,65 @@ fn paint_window<'a>(
         }
     });
     Some(())
+}
+
+/// The rays of one window. Pictures and passes see the same surfaces,
+/// masks, light and blend order through them.
+struct Rays<'p, 'a> {
+    view: &'p View3D,
+    camera: &'p Camera,
+    passes: &'p [Pass<'a>],
+    shadows: Option<&'p shadows::Map>,
+    cull: bool,
+}
+
+impl<'p, 'a> Rays<'p, 'a> {
+    fn new(shot: &'p Shot<'a>, passes: &'p [Pass<'a>], cull: bool) -> Self {
+        Self {
+            view: &shot.view,
+            camera: &shot.camera,
+            passes,
+            shadows: shot.shadows.get().and_then(Option::as_ref),
+            cull,
+        }
+    }
+
+    /// The color at `point`, and in `hits` everything there, nearest first.
+    #[inline]
+    fn sample(
+        &self,
+        point: [f32; 2],
+        candidates: &[usize],
+        hits: &mut Vec<Sample>,
+        sampler: &mut ArtworkSampler,
+    ) -> [u8; 4] {
+        hits.clear();
+        // Even an opaque Multiply or Screen needs its backdrop.
+        // A later candidate can still cross in front of a solid.
+        let mut opaque = f32::INFINITY;
+        for &index in candidates {
+            let pass = &self.passes[index];
+            if let Some(mut hit) = pass.before(point, self.view, opaque, sampler) {
+                if let Some((map, source)) = self.shadows.zip(pass.receiver)
+                    && !matches!(&pass.source, Source::Model(_))
+                {
+                    // The same ray and center depth used for plane sorting.
+                    // A clear texel never becomes a shadow catcher.
+                    map.shade_plane(self.camera, source, point, &mut hit);
+                }
+                let sample = Sample {
+                    hit,
+                    blend: pass.layer.blend,
+                    order: index,
+                };
+                if self.cull && sample.solid() {
+                    opaque = opaque.min(sample.hit.depth);
+                }
+                hits.push(sample);
+            }
+        }
+        resolve(hits)
+    }
 }
 
 struct Mask<'a> {

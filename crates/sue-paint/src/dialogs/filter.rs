@@ -38,6 +38,9 @@ pub(crate) struct FilterDialog {
     /// The layer's pixels when the dialog opened, shared with the
     /// preview's worker.
     pub before: std::sync::Arc<Vec<u8>>,
+    /// The layer itself then, which Cancel puts back: it has every bit of
+    /// a picture of 16 bits a channel.
+    pub held: RasterTile2D,
     pub size: [u32; 2],
     pub selection: Option<Selection>,
     pub offset: [i64; 2],
@@ -76,7 +79,7 @@ impl FilterDialog {
     pub(crate) fn new(
         filter: Filter,
         layer: EntityId,
-        raster: &RasterTile2D,
+        raster: RasterTile2D,
         selection: Option<Selection>,
         offset: [i64; 2],
     ) -> Self {
@@ -85,6 +88,7 @@ impl FilterDialog {
             layer,
             before: std::sync::Arc::new(raster.bytes().map(<[u8]>::to_vec).unwrap_or_default()),
             size: [raster.width(), raster.height()],
+            held: raster,
             selection,
             offset,
             shown: None,
@@ -113,26 +117,17 @@ impl FilterDialog {
         self
     }
 
-    /// The layer's pixels with `filter` applied to the originals.
-    fn result(&self, filter: Filter) -> Vec<u8> {
-        let mut pixels = self.before.as_ref().clone();
-        filter.apply(
-            &mut pixels,
-            self.size[0],
-            self.size[1],
-            self.selection.as_ref(),
-            self.offset,
-        );
-        pixels
+    /// The layer with `filter` applied to its original pixels, at their
+    /// depth.
+    fn result(&self, filter: Filter) -> Option<RasterTile2D> {
+        let selection = self.selection.as_ref();
+        filtered(&self.held, filter, selection, self.offset)
     }
 
-    /// Writes `pixels` into the layer in place (a preview, not history).
-    fn show(&self, cx: &mut AppletContext<'_>, pixels: &[u8]) {
-        if let Some(bytes) = doc::raster_mut(&mut cx.world.arena, self.layer)
-            .and_then(RasterTile2D::bytes_mut)
-            .filter(|bytes| bytes.len() == pixels.len())
-        {
-            bytes.copy_from_slice(pixels);
+    /// Makes the layer show `pixels` (not history).
+    fn show(&self, cx: &mut AppletContext<'_>, pixels: &RasterTile2D) {
+        if let Some(raster) = doc::raster_mut(&mut cx.world.arena, self.layer) {
+            *raster = pixels.clone();
         }
     }
 
@@ -167,8 +162,7 @@ impl FilterDialog {
         let wanted = self.preview.then_some(self.filter);
         let Some(filter) = wanted else {
             if self.dirty {
-                let before = std::sync::Arc::clone(&self.before);
-                self.show(cx, &before);
+                self.show(cx, &self.held);
                 self.dirty = false;
             }
             self.shown = None;
@@ -219,13 +213,28 @@ impl FilterDialog {
     /// The layer's pixels as they were, when a preview is in them.
     fn take_back(&mut self, cx: &mut AppletContext<'_>) {
         if self.dirty {
-            let before = std::sync::Arc::clone(&self.before);
-            self.show(cx, &before);
+            self.show(cx, &self.held);
             self.dirty = false;
         }
         self.shown = None;
         self.asked = None;
     }
+}
+
+/// `layer`, which lies at `offset` in the picture, with `filter` applied
+/// at its own depth, within `selection`.
+fn filtered(
+    layer: &RasterTile2D,
+    filter: Filter,
+    selection: Option<&Selection>,
+    offset: [i64; 2],
+) -> Option<RasterTile2D> {
+    let (width, height) = (layer.width(), layer.height());
+    let mut samples = crate::depth::Samples::of(layer)?;
+    crate::at_depth!(samples.pixels(), pixels => {
+        filter.apply(pixels, width, height, selection, offset);
+    });
+    samples.into_raster([width, height], layer.format()).ok()
 }
 
 /// How large a filter's dialog is before the screen clamps it, so every
@@ -282,13 +291,14 @@ impl SuePaint {
         if let Filter::Gradient { map } = &filter.filter {
             self.gradients.keep(map);
         }
-        let after = filter.result(filter.filter);
+        let Some(after) = filter.result(filter.filter) else {
+            return;
+        };
         filter.show(cx, &after);
         let label = filter.filter.label();
         let mut edit = crate::doc::Edit::new(label.clone());
         let mut changed = false;
-        if let Some(patch) = doc::diff_patch(&filter.before, &after, filter.size[0], filter.size[1])
-        {
+        if let Some(patch) = crate::depth::patch(&filter.held, &after) {
             edit = edit.then(sue_core::txn::RasterEdit::new(
                 filter.layer,
                 label.clone(),
@@ -335,22 +345,17 @@ impl SuePaint {
             }) else {
                 continue;
             };
-            let Some(raster) = doc::raster_mut(&mut cx.world.arena, layer) else {
+            let Some(before) = doc::held(&cx.world.arena, layer) else {
                 continue;
             };
-            let (width, height) = (raster.width(), raster.height());
-            let Some(bytes) = raster.bytes_mut() else {
+            let selection = dialog.selection.as_ref();
+            let Some(after) = filtered(&before, dialog.filter, selection, info.style.offset) else {
                 continue;
             };
-            let before = bytes.to_vec();
-            dialog.filter.apply(
-                bytes,
-                width,
-                height,
-                dialog.selection.as_ref(),
-                info.style.offset,
-            );
-            if let Some(patch) = doc::diff_patch(&before, bytes, width, height) {
+            if let Some(patch) = crate::depth::patch(&before, &after)
+                && let Some(raster) = doc::raster_mut(&mut cx.world.arena, layer)
+            {
+                *raster = after;
                 out.push((layer, patch));
             }
         }
@@ -1915,7 +1920,7 @@ impl SuePaint {
     pub(super) fn filter_cancel(&mut self, cx: &mut AppletContext<'_>, filter: &FilterDialog) {
         self.gpu.end_filter_previews();
         if filter.dirty {
-            filter.show(cx, &filter.before);
+            filter.show(cx, &filter.held);
         }
         if filter.merged {
             // Take back the merged layer made for it.

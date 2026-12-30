@@ -232,7 +232,7 @@ fn world_blend_preview_and_folder_masks_refresh_only_the_affected_camera() {
     let gather = |cache: &mut CameraRasters, arena: &Arena, frame: &FrameView| {
         let options = RenderOptions::default();
         let layers = cache.gather(arena, page, options, Some(frame), None);
-        let pixels = composite::view::render_layers(layers, RECT);
+        let pixels: Vec<u8> = composite::view::render_layers(layers, RECT);
         let fresh = composite::render_view(arena, page, RECT, options, Some(frame));
         assert!(pixels == fresh, "a retained shot has stale pixels");
         pixels

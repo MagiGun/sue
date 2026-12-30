@@ -118,6 +118,20 @@ fn audio_header(sound: MovieSound, frames: u32, largest: u32) -> Vec<u8> {
     stream
 }
 
+/// `frame` as the JPEG a movie of `settings` holds.
+pub(super) fn jpeg_frame(
+    frame: &RasterTile2D,
+    settings: &MovieSettings,
+) -> Result<Vec<u8>, MovieError> {
+    if (frame.width(), frame.height()) != (settings.width, settings.height) {
+        return Err(MovieError::WrongSize);
+    }
+    if frame.format() != PixelFormat::Rgba8 || frame.bytes().is_none() {
+        return Err(MovieError::NoPixels);
+    }
+    crate::encode_as(frame, "jpg", settings.quality.jpeg_quality(), 1).map_err(MovieError::Encoder)
+}
+
 impl MjpegAvi {
     /// A silent video of `width` by `height` pictures, `fps` a second.
     #[must_use]
@@ -332,15 +346,7 @@ impl<W: Write + Seek> MjpegAvi<W> {
     /// # Errors
     /// An invalid frame, size limit, JPEG error or I/O failure.
     pub fn write_frame(&mut self, frame: &RasterTile2D) -> Result<(), MovieError> {
-        if frame.width() != self.settings.width || frame.height() != self.settings.height {
-            return Err(MovieError::WrongSize);
-        }
-        if frame.format() != PixelFormat::Rgba8 || frame.bytes().is_none() {
-            return Err(MovieError::NoPixels);
-        }
-        let jpeg = crate::encode_as(frame, "jpg", self.settings.quality.jpeg_quality(), 1)
-            .map_err(MovieError::Encoder)?;
-        self.push_jpeg(&jpeg)
+        self.push_jpeg(&jpeg_frame(frame, &self.settings)?)
     }
 
     /// How many frames it has.

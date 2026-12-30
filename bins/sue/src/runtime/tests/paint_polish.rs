@@ -157,7 +157,7 @@ fn sue_paint_export_notice_never_covers_the_timeline() {
     let _release = Release(gif.clone());
     paint.command("file.export.gif");
     paint.settle(3);
-    paint.click_text("OK");
+    paint.click_text("Export");
     paint.runtime.request(
         ShellRequest::Picked {
             pick: FilePick::save(

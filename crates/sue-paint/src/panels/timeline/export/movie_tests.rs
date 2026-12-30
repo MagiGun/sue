@@ -2,11 +2,44 @@
 
 mod world;
 
-use super::{Frames, MovieForm, MoviePlan, Range, Steps, encode_movie, scaled, write_movie};
+use super::{
+    Done, Frames, MovieForm, MoviePlan, Range, Steps, movie_error, movie_frames, movie_sound,
+    scaled, write_movie_output,
+};
 use crate::{anim, doc};
 use sue_core::{Arena, Color, EntityId, PCMFloat1D, Rate, ReversibleTransaction, SueFile, Time};
 use sue_io::MovieSettings;
 use sue_platform::time::Instant;
+
+fn write_movie(
+    target: &std::path::Path,
+    frames: &Frames,
+    form: &MovieForm,
+    steps: Steps<'_>,
+) -> Result<Done, String> {
+    write_movie_output(target, frames, form.chosen(), form.settings(), None, steps)
+        .map(|(done, _)| done)
+}
+
+/// Hands every frame of a movie to `send`, with the sound under it.
+pub(super) fn encode_movie(
+    frames: &Frames,
+    settings: MovieSettings,
+    mix: Option<&anim::audio::Mixer>,
+    paper: bool,
+    steps: Steps<'_>,
+    mut send: impl FnMut(&sue_core::RasterTile2D, &[f32]) -> Result<(), sue_io::MovieError>,
+) -> Result<usize, String> {
+    let mut sound = Vec::new();
+    let (total, pictures) = movie_frames(frames, settings, paper, 0, steps)?;
+    for picture in pictures {
+        let (at, frame, _) = picture?;
+        movie_sound(frames, settings, mix, at, &mut sound);
+        send(&frame, &sound).map_err(movie_error)?;
+    }
+    steps.go_on()?;
+    Ok(total)
+}
 
 fn movie(arena: Arena, picture: EntityId) -> Frames {
     let sequence = anim::timeline(&arena, picture).unwrap().clone();
@@ -50,6 +83,12 @@ fn two_holds(width: u32, height: u32) -> (Frames, EntityId) {
         }
     }
     (movie(arena, picture), folder)
+}
+
+/// The pictures of [`two_holds`] on their own.
+pub(crate) fn two_holds_arena(width: u32, height: u32) -> (Arena, EntityId) {
+    let frames = two_holds(width, height).0;
+    (frames.arena, frames.picture)
 }
 
 #[test]
@@ -118,11 +157,11 @@ fn slow_movie_sources_keep_their_duration_with_a_bounded_output() {
     frames.frames = 0..1;
     let settings = MovieSettings::new(8, 8, 24);
     frames.sequence.rate = Rate::new(1, 2);
-    let count = encode_movie(&frames, settings, None, Steps::NOW, |_, _| Ok(())).unwrap();
+    let count = encode_movie(&frames, settings, None, true, Steps::NOW, |_, _| Ok(())).unwrap();
     assert_eq!(count, 48);
     frames.sequence.rate = Rate::new(1, u32::MAX);
     assert!(
-        encode_movie(&frames, settings, None, Steps::NOW, |_, _| {
+        encode_movie(&frames, settings, None, true, Steps::NOW, |_, _| {
             panic!("an unbounded export reached the sink")
         })
         .is_err()
@@ -228,6 +267,7 @@ fn fractional_movie_cuts_align_holds_and_audio_at_both_edges() {
             &frames,
             settings,
             Some(&mixer),
+            true,
             Steps::NOW,
             |tile, sound| {
                 audio.extend_from_slice(sound);
@@ -274,6 +314,7 @@ fn held_cels_reuse_the_scaled_tile_while_audio_and_keys_advance() {
         &frames,
         settings,
         Some(&mixer),
+        true,
         Steps::NOW,
         |tile, sound| {
             sent.push(tile.clone());
@@ -316,6 +357,7 @@ fn held_cels_reuse_the_scaled_tile_while_audio_and_keys_advance() {
         &frames,
         MovieSettings::new(8, 8, 48),
         None,
+        true,
         Steps::NOW,
         |tile, _| {
             sent.push(tile.clone());
@@ -384,10 +426,17 @@ fn movie_36_frames_1080p_24fps() {
     }
     let uncached = start.elapsed();
     let start = Instant::now();
-    let count = encode_movie(&frames, form.settings(), None, Steps::NOW, |tile, _| {
-        assert_eq!([tile.width(), tile.height()], form.size);
-        Ok(())
-    })
+    let count = encode_movie(
+        &frames,
+        form.settings(),
+        None,
+        true,
+        Steps::NOW,
+        |tile, _| {
+            assert_eq!([tile.width(), tile.height()], form.size);
+            Ok(())
+        },
+    )
     .unwrap();
     let cached = start.elapsed();
     assert_eq!(count, 36);
@@ -450,6 +499,7 @@ fn movie_changes_with_a_3d_orbit_and_reuses_only_the_final_hold() {
         &frames,
         MovieSettings::new(112, 84, 24),
         None,
+        true,
         Steps::NOW,
         |pixels, _| {
             sent.push(pixels.clone());
@@ -537,7 +587,7 @@ fn sequence_area_and_paper_are_independent_and_leave_movie_defaults_alone() {
         let mut data = Vec::new();
         let mut written = 0;
         frames
-            .write_sequence(&form, "png", Steps::NOW, |i, bytes| {
+            .write_sequence(&form, "png", 0, Steps::NOW, |i, bytes| {
                 if i == 17 {
                     data.extend_from_slice(bytes);
                 }
@@ -578,7 +628,7 @@ fn sequence_writes_held_frames_and_switches_at_a_new_exposure() {
     };
     let mut written = 0;
     frames
-        .write_sequence(&form, "png", Steps::NOW, |index, bytes| {
+        .write_sequence(&form, "png", 0, Steps::NOW, |index, bytes| {
             assert_eq!(index, written);
             let tile = sue_io::decode_png(bytes).unwrap().tile;
             assert_eq!([tile.width(), tile.height()], [16, 9]);
@@ -588,6 +638,127 @@ fn sequence_writes_held_frames_and_switches_at_a_new_exposure() {
         })
         .unwrap();
     assert_eq!(written, 36);
+}
+
+#[test]
+fn a_cropped_or_scaled_sequence_keeps_16_bits() {
+    let mut frames = two_holds(24, 18).0;
+    let picture = frames.picture;
+    let mut deep = crate::depth::convert(&frames.arena, picture, true).unwrap();
+    deep.apply(&mut frames.arena).unwrap();
+    let cel = doc::layers(&frames.arena, picture)
+        .into_iter()
+        .map(|layer| layer.id)
+        .filter(|id| doc::raster(&frames.arena, *id).is_some())
+        .find(|id| doc::raster(&frames.arena, *id).unwrap().bytes().unwrap()[..4] == [0, 0, 0, 255])
+        .unwrap();
+    let slope = |x: u32, y: u32| (20_000 + x * 30 + y * 70) as u16;
+    let samples: Vec<u16> = (0..24 * 18)
+        .flat_map(|at| [slope(at % 24, at / 24), 0, 0, u16::MAX])
+        .collect();
+    let raster = doc::raster_mut(&mut frames.arena, cel).unwrap();
+    assert!(raster.write16([0, 0, 24, 18], &samples));
+    frames.output = Some([4, 3, 16, 12]);
+    frames.frames = 0..1;
+    for scale in [100, 50] {
+        let form = super::SequenceForm {
+            scale,
+            ..Default::default()
+        };
+        let mut picture = None;
+        frames
+            .write_sequence(&form, "png", 0, Steps::NOW, |_, bytes| {
+                picture = Some(sue_io::decode_png(bytes).unwrap().tile);
+                Ok(())
+            })
+            .unwrap();
+        let picture = picture.unwrap();
+        let step = 100 / scale;
+        assert_eq!([picture.width(), picture.height()], [16 / step, 12 / step]);
+        let samples = picture.samples16().unwrap();
+        // The middle, where a resize has a neighbour on every side.
+        let (x, y) = (picture.width() / 2, picture.height() / 2);
+        let found = samples[((y * picture.width() + x) * 4) as usize];
+        let wanted = slope(4 + x * step, 3 + y * step) + if step == 2 { 50 } else { 0 };
+        assert!(
+            found.abs_diff(wanted) <= step as u16 - 1,
+            "{found} {wanted}"
+        );
+    }
+}
+
+#[test]
+fn openexr_sequence_names_every_frame_and_carries_layers_and_passes() {
+    use sue_io::openexr;
+
+    let mut frames = two_holds(24, 18).0;
+    let picture = frames.picture;
+    let (mut world, camera) = crate::three::world::create(&frames.arena, picture, None).unwrap();
+    world.apply(&mut frames.arena).unwrap();
+    let mut film = movie(frames.arena, picture);
+    film.frames = 16..20;
+    film.output = Some([4, 3, 16, 12]);
+    let write = |form: &super::SequenceForm, from| {
+        let mut files = Vec::new();
+        film.write_sequence(form, "exr", from, Steps::NOW, |index, bytes| {
+            assert_eq!(index, from + files.len());
+            files.push(bytes.to_vec());
+            Ok(())
+        })
+        .unwrap();
+        files
+    };
+    let has = |file: &openexr::File, name: &str| {
+        let mut channels = file.parts[0].channels.iter();
+        channels.any(|channel| channel.name == name)
+    };
+    let layer = format!(
+        "{}.R",
+        film.arena
+            .get_by_id(camera)
+            .unwrap()
+            .name()
+            .replace('.', "_")
+    );
+    let mut form = super::SequenceForm {
+        scale: 50,
+        ..Default::default()
+    };
+    // The picture alone.
+    for bytes in write(&form, 0) {
+        let file = openexr::read(&bytes).unwrap();
+        assert_eq!(file.parts[0].channels.len(), 4);
+        assert_eq!([file.window.width, file.window.height], [8, 6]);
+    }
+    form.layers = true;
+    form.world = Some(true);
+    form.rate = Some(Rate::new(48, 1));
+    let files = write(&form, 0);
+    assert_eq!(files.len(), 8, "twice as many at twice the rate");
+    for (index, bytes) in files.iter().enumerate() {
+        let file = openexr::read(bytes).unwrap();
+        // Held drawings too say which frame they are, from 1.
+        assert_eq!(file.frame, Some(17 + index as i32 / 2));
+        assert_eq!(file.rate, Some([48, 1]));
+        assert_eq!([file.window.width, file.window.height], [8, 6]);
+        for name in ["R", "color.R", "ink.A", "Z", "motion.X", &layer] {
+            assert!(has(&file, name), "{name}");
+        }
+        // Red from frame 19 on, black before it.
+        let green = file.parts[0].channels.iter().find(|c| c.name == "G");
+        assert_eq!(green.unwrap().samples.get(0), 0.0);
+        let red = file.parts[0].channels.iter().find(|c| c.name == "R");
+        assert_eq!(red.unwrap().samples.get(0), f32::from(index >= 4));
+    }
+    // A queue that was closed goes on with the same pictures.
+    let read = |bytes: &Vec<u8>| openexr::read(bytes).unwrap();
+    let rest: Vec<_> = write(&form, 3).iter().map(read).collect();
+    let whole: Vec<_> = files[3..].iter().map(read).collect();
+    assert!(
+        rest.iter()
+            .map(|file| &file.parts)
+            .eq(whole.iter().map(|file| &file.parts))
+    );
 }
 
 #[test]
@@ -609,7 +780,7 @@ fn sequence_numbers_a_retimed_subrange_from_its_own_start() {
         };
         let mut written = 0;
         frames
-            .write_sequence(&form, "png", Steps::NOW, |index, bytes| {
+            .write_sequence(&form, "png", 0, Steps::NOW, |index, bytes| {
                 assert_eq!(index, written);
                 let tile = sue_io::decode_png(bytes).unwrap().tile;
                 assert_eq!(tile.bytes().unwrap()[0], if index < red { 0 } else { 255 });
@@ -650,7 +821,7 @@ fn transparent_sequence_trial() {
     let canvas = sue_model::picture::size(frames.arena.get_by_id(picture).unwrap()).unwrap();
     let start = Instant::now();
     frames
-        .write_sequence(&form, "png", Steps::NOW, |index, bytes| {
+        .write_sequence(&form, "png", 0, Steps::NOW, |index, bytes| {
             if bytes != prev {
                 let tile = sue_io::decode_png(bytes).unwrap().tile;
                 assert_eq!([tile.width(), tile.height()], canvas);

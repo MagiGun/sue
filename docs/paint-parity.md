@@ -130,12 +130,12 @@ The order of work is the plan at the end.
 
 | Feature | Clip Studio | Sue | Notes |
 | --- | --- | --- | --- |
-| Export single layer: BMP, JPEG, PNG, TIFF, Targa, WebP, PSB, PSD | File > Export (Single Layer) | done | JPEG XL, GIF, QOI, ICO and PPM too; a flat picture goes through the export settings first |
+| Export single layer: BMP, JPEG, PNG, TIFF, Targa, WebP, PSB, PSD | File > Export (Single Layer) | done | JPEG XL, GIF, QOI, ICO, PPM and OpenEXR too; 16 bits a channel where the format has them; a flat picture goes through the export settings first |
 | Export settings before a flat export | the export settings dialog | done | Format, output size in six ways, resampling, color or grays, background, JPEG quality, JPEG XL effort; the next export starts from the last one's settings |
 | Export animation: audio | File > Export animation | done | The timeline's sound mixed, as WAV, FLAC or AIFF with bits, sample rate, channels and normalizing; grayed without sound |
-| Export animation: image sequence | File > Export animation > Image sequence | done | |
+| Export animation: image sequence | File > Export animation > Image sequence | done | OpenEXR too, with layers and World Space passes |
 | Export animation: Animated GIF | File > Export animation > Animated GIf | done | Its settings first: size, loop count, frames |
-| Export animation: movie | File > Export animation > Movie | done | MP4 (H.264 and AAC, through Windows' own encoder) with the timeline's sound; Motion JPEG AVI where Windows has no encoder; size, frame rate, quality, 2D camera, frames |
+| Export animation: movie | File > Export animation > Movie | done | MP4 (H.264 and AAC) through Windows' own encoder, an installed ffmpeg on other computers, or the browser's; ProRes 422 HQ, and 4444 with transparency, everywhere; Motion JPEG AVI where there is no MP4; the timeline's sound, size, frame rate, quality, 2D camera, frames. Add to Queue makes exports one after another while you draw, which Clip Studio Paint does not have |
 | Export animation: Animated sticker (APNG) | File > Export animation | done | Loops forever; other viewers show the first frame |
 | Export animation: Animated WebP | File > Export animation | done | Lossless frames, looping |
 | Export animation: Exposure sheet | File > Export animation | done | As CSV: frames down, folders across |

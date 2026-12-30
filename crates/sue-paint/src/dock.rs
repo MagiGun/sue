@@ -94,6 +94,8 @@ pub(crate) enum Palette {
     ColorHistory,
     /// Sub Tool Detail: every setting of the picked sub tool.
     SubToolDetail,
+    /// The Audio Mixer: levels and pans of the timeline's sound.
+    Mixer,
 }
 
 /// The palettes the "Clip Studio" style keeps folded in the strip at the
@@ -189,7 +191,7 @@ pub(crate) fn classic_layout() -> Dock {
 pub(crate) const TIMELINE_HEIGHT: f32 = 250.0;
 
 /// Every palette.
-const PALETTES: [Palette; 26] = [
+const PALETTES: [Palette; 27] = [
     Palette::CommandBar,
     Palette::QuickAccess,
     Palette::Tools,
@@ -216,10 +218,11 @@ const PALETTES: [Palette; 26] = [
     Palette::Approximate,
     Palette::ColorHistory,
     Palette::SubToolDetail,
+    Palette::Mixer,
 ];
 
 /// The Window menu's commands that show each palette.
-const WINDOW_COMMANDS: [(&str, Palette); 26] = [
+const WINDOW_COMMANDS: [(&str, Palette); 27] = [
     ("window.command_bar", Palette::CommandBar),
     ("window.quick_access", Palette::QuickAccess),
     ("window.tool", Palette::Tools),
@@ -246,6 +249,7 @@ const WINDOW_COMMANDS: [(&str, Palette); 26] = [
     ("window.item_bank", Palette::ItemBank),
     ("window.review", Palette::Review),
     ("window.info", Palette::Info),
+    ("window.audio_mixer", Palette::Mixer),
 ];
 
 impl Palette {
@@ -278,6 +282,7 @@ impl Palette {
             Self::Approximate => tr!("approximate-color"),
             Self::ColorHistory => tr!("color-history"),
             Self::SubToolDetail => tr!("sub-tool-detail"),
+            Self::Mixer => tr!("audio-mixer"),
         }
     }
 
@@ -406,6 +411,7 @@ impl DockPanel for Palette {
             Self::Approximate => "approximate_color",
             Self::ColorHistory => "color_history",
             Self::SubToolDetail => "sub_tool_detail",
+            Self::Mixer => "audio_mixer",
         }
     }
 
@@ -425,10 +431,11 @@ impl DockPanel for Palette {
         }
     }
 
-    /// Sub Tool Detail and Review are nowhere until they are opened (Tool
-    /// Property's wrench, Window), and then float beside the palettes.
+    /// Sub Tool Detail, the Audio Mixer and Review are nowhere until they
+    /// are opened (Tool Property's wrench, the Animation menu, Window), and
+    /// then float beside the palettes.
     fn optional(self) -> bool {
-        matches!(self, Self::SubToolDetail | Self::Review)
+        matches!(self, Self::SubToolDetail | Self::Mixer | Self::Review)
     }
 
     /// The command bar in a column of its own is as narrow as the tool
@@ -532,6 +539,7 @@ impl DockPanel for Palette {
             Self::Layer | Self::Review => vec2(300.0, 420.0),
             Self::Timeline => vec2(640.0, 220.0),
             Self::SubToolDetail => vec2(640.0, 660.0),
+            Self::Mixer => vec2(560.0, 380.0),
             _ => vec2(260.0, 320.0),
         }
     }
@@ -1234,6 +1242,9 @@ impl SuePaint {
             if self.touch.handheld {
                 return;
             }
+        }
+        if closing == Palette::Mixer {
+            self.anim_ui.close_mixer();
         }
         if let Some(on) = closing.switch(&mut self.panels) {
             *on = false;

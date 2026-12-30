@@ -611,6 +611,27 @@ mod tests {
     }
 
     #[test]
+    fn a_canvas_of_16_bits_exports_them_and_previews_in_8() {
+        let workspace = super::super::super::files::Private::new().unwrap();
+        let mut s = Session::boot(&workspace.0, true).unwrap();
+        for bits in [8, 16] {
+            let new = json!({"action":"new","width":32,"height":16,"color_depth":bits});
+            assert_eq!(s.execute("sue_canvas", &new).unwrap()["color_depth"], bits);
+            let name = format!("depth{bits}.png");
+            s.execute("sue_preview", &json!({"name":name})).unwrap();
+            assert_eq!(
+                std::fs::read(workspace.0.join(name)).unwrap()[24],
+                bits,
+                "the file"
+            );
+            let shown = s.execute("sue_preview", &json!({})).unwrap();
+            let start = shown["image_block"]["data"].as_str().unwrap()[..36].to_owned();
+            // The bit depth is byte 24 of a PNG: the 33rd letter on.
+            assert!(start[32..].starts_with("CA"), "8 bits to look at: {start}");
+        }
+    }
+
+    #[test]
     fn canvas_uses_the_playhead_and_layer_probes_leave_the_editor_alone() {
         let workspace = super::super::super::files::Private::new().unwrap();
         let mut s = Session::boot(&workspace.0, true).unwrap();

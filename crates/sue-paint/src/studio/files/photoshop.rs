@@ -63,7 +63,8 @@ pub(super) struct Source<'a> {
     pub document: &'a psd::Psd,
     pub dpi: f64,
     pub features: PsdFeatures,
-    pub deep: bool,
+    /// Its 16 bits a channel were rounded, to go into a picture of 8.
+    pub rounded: bool,
 }
 
 impl Source<'_> {
@@ -94,7 +95,7 @@ impl Source<'_> {
             (f.adjustments, "ps-adjustments"),
             (f.other, "ps-other"),
             (f.profile_ignored, "ps-profile"),
-            (self.deep, "ps-depth"),
+            (self.rounded, "ps-depth"),
         ] {
             if set {
                 rows.push(Value::List(vec![
@@ -122,15 +123,20 @@ impl SuePaint {
         let failed = |error: String| tr!("cannot-open", file = file, error = crate::why(&error));
         let info = psd::psd_info(bytes).map_err(failed)?;
         let (psd, features) = psd::decode_psd_with_features(bytes).map_err(failed)?;
+        let rounded = psd.deep
+            && as_layer
+            && self
+                .picture()
+                .is_some_and(|picture| !crate::depth::is_deep(&cx.world.arena, picture));
         let source = Source {
             document: &psd,
             dpi: info.dpi.unwrap_or(72.0),
             features,
-            deep: info.depth == 16,
+            rounded,
         };
         self.open_layers(cx, name, file, source, as_layer)?;
         let mut notes = details(features);
-        if info.depth == 16 {
+        if rounded {
             notes.push(tr!("psd-depth"));
         }
         if !notes.is_empty() {

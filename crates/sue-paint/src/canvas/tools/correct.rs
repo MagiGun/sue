@@ -55,10 +55,7 @@ impl SuePaint {
                 cx.fail(tr!("not-vector-layer-correct-line-works", name = info.name));
                 return;
             }
-            let Some(before) = doc::raster(&cx.world.arena, info.id)
-                .and_then(|raster| raster.bytes())
-                .map(<[u8]>::to_vec)
-            else {
+            let Some(before) = doc::held(&cx.world.arena, info.id) else {
                 return;
             };
             let offset = info.style.offset;
@@ -135,13 +132,7 @@ impl SuePaint {
             return;
         };
         *changed = true;
-        let layer = *layer;
-        if let Some(raster) = doc::raster_mut(&mut cx.world.arena, layer)
-            && let Some(painted) = crate::vector::render(lines, raster.width(), raster.height())
-            && let (Some(into), Some(from)) = (raster.bytes_mut(), painted.bytes())
-        {
-            into.copy_from_slice(from);
-        }
+        Self::paint_lines(cx, *layer, lines);
         if let Some(doc) = self.docs.get_mut(self.active) {
             // The whole picture: the compositor keeps it to the canvas.
             doc.compositor
@@ -329,13 +320,7 @@ impl SuePaint {
             traced |= crate::canvas::lines::join_dragged_end(&mut lines, line, index, reach);
         }
         if traced {
-            if let Some(raster) = doc::raster_mut(&mut cx.world.arena, layer)
-                && let Some(painted) =
-                    crate::vector::render(&lines, raster.width(), raster.height())
-                && let (Some(into), Some(from)) = (raster.bytes_mut(), painted.bytes())
-            {
-                into.copy_from_slice(from);
-            }
+            Self::paint_lines(cx, layer, &lines);
             if let Some(doc) = self.docs.get_mut(self.active) {
                 doc.compositor
                     .refresh(&cx.world.arena, [0, 0, u32::MAX, u32::MAX]);
@@ -346,7 +331,7 @@ impl SuePaint {
             return;
         }
         let pixels = doc::raster(&cx.world.arena, layer).and_then(|raster| {
-            let patch = doc::diff_patch(&before, raster.bytes()?, raster.width(), raster.height())?;
+            let patch = crate::depth::patch(&before, raster)?;
             Some(sue_core::txn::RasterEdit::new(
                 layer,
                 label.clone(),

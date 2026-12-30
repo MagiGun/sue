@@ -303,32 +303,34 @@ fn fill(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
         .map(|(x, y)| (selection.at(x, y) * 255.0).round() as u8)
         .collect();
     let label = tr!("fill");
-    match crate::doc::rewrite(
+    match crate::doc::rewrite_deep(
         &cx.world.arena,
         target.id,
         &label,
-        |pixels, width, height| match target.color {
-            Some(rgb) => crate::fill::paint_mask(
-                pixels,
-                [width, height],
-                target.offset,
-                &mask,
-                size,
-                rgb,
-                1.0,
-                target.alpha_lock,
-            ),
-            None => crate::fill::paint_blended(
-                pixels,
-                [width, height],
-                target.offset,
-                &mask,
-                size,
-                None,
-                1.0,
-                sue_model::BlendMode::Normal,
-                target.alpha_lock,
-            ),
+        |pixels, width, height| {
+            crate::at_depth!(pixels, pixels => match target.color {
+                Some(rgb) => crate::fill::paint_mask(
+                    pixels,
+                    [width, height],
+                    target.offset,
+                    &mask,
+                    size,
+                    rgb,
+                    1.0,
+                    target.alpha_lock,
+                ),
+                None => crate::fill::paint_blended(
+                    pixels,
+                    [width, height],
+                    target.offset,
+                    &mask,
+                    size,
+                    None,
+                    1.0,
+                    sue_model::BlendMode::Normal,
+                    target.alpha_lock,
+                ),
+            })
         },
     ) {
         Ok(Some(edit)) => {
@@ -387,7 +389,7 @@ fn flip_h(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
         return;
     }
     paint.rewrite(cx, &tr!("flip-layer"), |p, w, h| {
-        mirror(p, w, h, true, false)
+        crate::at_depth!(p, p => mirror(p, w, h, true, false));
     });
 }
 
@@ -396,7 +398,7 @@ fn flip_v(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
         return;
     }
     paint.rewrite(cx, &tr!("flip-layer"), |p, w, h| {
-        mirror(p, w, h, false, true)
+        crate::at_depth!(p, p => mirror(p, w, h, false, true));
     });
 }
 
@@ -405,7 +407,7 @@ fn rotate180(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
         return;
     }
     paint.rewrite(cx, &tr!("rotate-layer"), |p, w, h| {
-        mirror(p, w, h, true, true);
+        crate::at_depth!(p, p => mirror(p, w, h, true, true));
     });
 }
 
@@ -602,6 +604,7 @@ fn canvas_properties(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'
             .and_then(|entity| entity.property(picture::DPI))
             .and_then(Value::as_f64)
             .unwrap_or(72.0),
+        deep: entity.is_some_and(picture::is_deep),
         paper: paper.as_ref().map(|info| info.id),
         paper_color: paper_color.unwrap_or([255, 255, 255]),
         paper_shown: paper.as_ref().is_some_and(|info| info.style.visible),

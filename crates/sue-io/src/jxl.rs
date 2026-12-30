@@ -6,7 +6,7 @@ use std::fmt;
 use std::io::Cursor;
 
 use jxl_oxide::{JpegReconstructionStatus, JxlImage, PixelFormat as JxlPixelFormat};
-use sue_core::{PixelFormat, PixelStorage, RasterTile2D};
+use sue_core::{Depth, PixelFormat, PixelStorage, RasterTile2D};
 use zune_core::bit_depth::BitDepth;
 use zune_core::colorspace::ColorSpace;
 use zune_core::options::EncoderOptions;
@@ -233,16 +233,25 @@ impl JxlPipeline for NativeJxlPipeline {
             .map_err(|error| JxlError::Decode(error.to_string()))?;
         let mut stream = render.stream();
         let (width, height, channels) = (stream.width(), stream.height(), stream.channels());
-        let mut samples = vec![0_u8; width as usize * height as usize * channels as usize];
-        let written = stream.write_to_buffer(&mut samples);
-        if written != samples.len() {
-            return Err(JxlError::Decode(
-                "the decoder produced too few samples".to_owned(),
-            ));
+        let length = width as usize * height as usize * channels as usize;
+        let bits = image.image_header().metadata.bit_depth.bits_per_sample();
+        let few = || JxlError::Decode("the decoder produced too few samples".to_owned());
+        let tile = if bits > 8 {
+            let mut samples = vec![0_u16; length];
+            if stream.write_to_buffer(&mut samples) != length {
+                return Err(few());
+            }
+            let rgba = expand_to_rgba(&samples, channels as usize)?;
+            RasterTile2D::from_samples16(width, height, PixelFormat::Rgba8, &rgba)
+        } else {
+            let mut samples = vec![0_u8; length];
+            if stream.write_to_buffer(&mut samples) != length {
+                return Err(few());
+            }
+            let rgba = expand_to_rgba(&samples, channels as usize)?;
+            RasterTile2D::from_bytes(width, height, PixelFormat::Rgba8, rgba)
         }
-        let rgba = expand_to_rgba(&samples, channels as usize)?;
-        let tile = RasterTile2D::from_bytes(width, height, PixelFormat::Rgba8, rgba)
-            .map_err(|error| JxlError::Decode(error.to_string()))?;
+        .map_err(|error| JxlError::Decode(error.to_string()))?;
         let (tile, scale) = match target {
             ProgressiveTarget::DcPreview => {
                 (downscale_rgba(&tile, DC_PREVIEW_SCALE)?, DC_PREVIEW_SCALE)
@@ -250,13 +259,12 @@ impl JxlPipeline for NativeJxlPipeline {
             // Pass targets decode fully until the streaming decoder lands.
             ProgressiveTarget::Pass(_) | ProgressiveTarget::Full => (tile, 1),
         };
-        let header = image.image_header();
         let info = JxlImageInfo {
             width: image.width(),
             height: image.height(),
             color_model: color_model_name(format),
             has_alpha: format.has_alpha(),
-            bits_per_sample: header.metadata.bit_depth.bits_per_sample(),
+            bits_per_sample: bits,
             frames: image.num_loaded_frames(),
             jpeg_reconstruction: image.jpeg_reconstruction_status()
                 == JpegReconstructionStatus::Available,
@@ -315,19 +323,71 @@ impl JxlPipeline for NativeJxlPipeline {
                     .into(),
             ),
         };
+        let (pixels, depth) = match crate::raster::samples16(layer) {
+            // The encoder takes samples as this computer keeps them.
+            Some(samples) => (
+                samples
+                    .iter()
+                    .flat_map(|value| value.to_ne_bytes())
+                    .collect(),
+                BitDepth::Sixteen,
+            ),
+            None => (pixels, BitDepth::Eight),
+        };
         let options = EncoderOptions::new(
             layer.width() as usize,
             layer.height() as usize,
             colorspace,
-            BitDepth::Eight,
+            depth,
         )
         .set_effort(effort);
         let mut encoded = Vec::new();
         JxlSimpleEncoder::new(&pixels, options)
             .encode(&mut encoded)
             .map_err(|error| JxlError::Encode(error.to_string()))?;
+        if depth == BitDepth::Sixteen && colorspace.has_alpha() {
+            say_16_bit_alpha(&mut encoded);
+        }
         Ok(encoded)
     }
+}
+
+/// `zune-jpegxl` writes the opacity of a picture of 16 bits with 16 bits
+/// and says in the header that it has 8, so readers take nearly all of it
+/// as opaque. The one bit that says so is replaced by the full
+/// description of an opacity channel with 16 bits: 16 bits longer, so
+/// what follows only moves two bytes on.
+fn say_16_bit_alpha(file: &mut Vec<u8>) {
+    let bits = |at: usize, count: usize| {
+        (0..count).fold(0_usize, |value, i| {
+            let bit = file
+                .get((at + i) / 8)
+                .map_or(0, |byte| (byte >> ((at + i) % 8)) & 1);
+            value | (usize::from(bit) << i)
+        })
+    };
+    // The signature and "not small", then the height, no ratio and the
+    // width, each with its length in two bits.
+    let mut at = 17;
+    at += 2 + [9, 13, 18, 30][bits(at, 2)] + 3;
+    at += 2 + [9, 13, 18, 30][bits(at, 2)];
+    // From the lowest bit: 000 (not the defaults, no extra fields, whole
+    // numbers), 11 and 001111 (16 bits), 0 (more than 16 to work with), 01
+    // (one extra channel) and 1 (all of it as usual).
+    let known = bits(at, 15) == 0x51F8;
+    debug_assert!(known, "the header is written another way now");
+    if !known {
+        return;
+    }
+    at += 14;
+    let (byte, bit) = (at / 8, at % 8);
+    // From the lowest bit: 0 (not as usual), 00 (opacity), 0 (whole
+    // numbers), 11 and 001111 (16 bits), 00 (full size), 00 (no name) and
+    // 0 (not multiplied in).
+    let channel = 0x3F0_u32;
+    let old = u32::from(file[byte]);
+    let new = (old & ((1 << bit) - 1)) | (channel << bit) | ((old >> (bit + 1)) << (bit + 17));
+    file.splice(byte..=byte, new.to_le_bytes().into_iter().take(3));
 }
 
 fn color_model_name(format: JxlPixelFormat) -> &'static str {
@@ -342,14 +402,14 @@ fn color_model_name(format: JxlPixelFormat) -> &'static str {
 }
 
 /// Widens 1-, 2-, 3- or 4-channel samples to RGBA.
-fn expand_to_rgba(samples: &[u8], channels: usize) -> Result<Vec<u8>, JxlError> {
-    let pixel = |chunk: &[u8]| -> [u8; 4] {
+fn expand_to_rgba<S: Depth>(samples: &[S], channels: usize) -> Result<Vec<S>, JxlError> {
+    let pixel = |chunk: &[S]| -> [S; 4] {
         match *chunk {
-            [gray] => [gray, gray, gray, u8::MAX],
+            [gray] => [gray, gray, gray, S::FULL],
             [gray, alpha] => [gray, gray, gray, alpha],
-            [r, g, b] => [r, g, b, u8::MAX],
+            [r, g, b] => [r, g, b, S::FULL],
             [r, g, b, a] => [r, g, b, a],
-            _ => [0, 0, 0, 0],
+            _ => [S::ZERO; 4],
         }
     };
     if !(1..=4).contains(&channels) {

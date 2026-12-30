@@ -578,6 +578,7 @@ mod tests {
             dpi: 72.,
             paper: None,
             timelapse: false,
+            deep: false,
         })
         .unwrap();
         edit.apply(arena).unwrap();

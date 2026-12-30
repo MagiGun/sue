@@ -8,6 +8,8 @@
 //! Each dab reads a copy of the pixels it covers from before the dab, so a
 //! dab never reads its own result, and falls off smoothly to the rim.
 
+use crate::depth::Depth;
+
 /// What a Blend dab does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BlendKind {
@@ -149,11 +151,11 @@ pub const COPY_STAMP: u8 = 6;
 /// stroke began, as large as `pixels`) holds `offset` away. Returns the
 /// rectangle it changed, `[x0, y0, x1, y1]`.
 #[allow(clippy::too_many_arguments, reason = "a dab's whole description")]
-pub fn stamp(
-    pixels: &mut [u8],
+pub fn stamp<S: Depth>(
+    pixels: &mut [S],
     width: u32,
     height: u32,
-    source: &[u8],
+    source: &[S],
     center: [f32; 2],
     radius: f32,
     strength: f32,
@@ -224,8 +226,8 @@ fn falloff_sq(t_sq: f32, hardness: f32) -> f32 {
     clippy::too_many_arguments,
     reason = "a dab and the pixels it lands on"
 )]
-pub fn dab(
-    pixels: &mut [u8],
+pub fn dab<S: Depth>(
+    pixels: &mut [S],
     width: u32,
     height: u32,
     kind: BlendKind,
@@ -245,8 +247,8 @@ pub fn dab(
     clippy::too_many_arguments,
     reason = "a dab and the pixels it lands on"
 )]
-pub fn dab_hard(
-    pixels: &mut [u8],
+pub fn dab_hard<S: Depth>(
+    pixels: &mut [S],
     width: u32,
     height: u32,
     kind: BlendKind,
@@ -271,7 +273,7 @@ pub fn dab_hard(
     }
     // A copy of the patch from before this dab, to read from.
     let (pw, ph) = (x1 - x0, y1 - y0);
-    let mut patch = vec![0; (pw * ph * 4) as usize];
+    let mut patch = vec![S::ZERO; (pw * ph * 4) as usize];
     for y in 0..ph {
         let from = (((y0 + y) * width + x0) * 4) as usize;
         let to = (y * pw * 4) as usize;
@@ -315,21 +317,21 @@ pub fn dab_hard(
                         (0.0, spread),
                     ] {
                         let sample = read(px + ox, py + oy);
-                        let a = f32::from(sample[3]) / 255.0;
+                        let a = sample[3].level() / 255.0;
                         for channel in 0..3 {
-                            sum[channel] += f32::from(sample[channel]) * a;
+                            sum[channel] += sample[channel].level() * a;
                         }
                         sum[3] += a;
                     }
                     let soft = if sum[3] > 0.0 {
                         [
-                            (sum[0] / sum[3]) as u8,
-                            (sum[1] / sum[3]) as u8,
-                            (sum[2] / sum[3]) as u8,
-                            (sum[3] / 5.0 * 255.0) as u8,
+                            S::cut(sum[0] / sum[3]),
+                            S::cut(sum[1] / sum[3]),
+                            S::cut(sum[2] / sum[3]),
+                            S::cut(sum[3] / 5.0 * 255.0),
                         ]
                     } else {
-                        [0; 4]
+                        [S::ZERO; 4]
                     };
                     mix(here, soft, weight)
                 }
@@ -379,23 +381,17 @@ pub fn dab_hard(
 }
 
 /// `a` moved `t` (0 to 1) of the way to `b`, over premultiplied alpha.
-fn mix(a: [u8; 4], b: [u8; 4], t: f32) -> [u8; 4] {
-    let (aa, ba) = (f32::from(a[3]) / 255.0, f32::from(b[3]) / 255.0);
+fn mix<S: Depth>(a: [S; 4], b: [S; 4], t: f32) -> [S; 4] {
+    let (aa, ba) = (a[3].level() / 255.0, b[3].level() / 255.0);
     let alpha = aa + (ba - aa) * t;
     if alpha <= 0.0 {
-        return [0; 4];
+        return [S::ZERO; 4];
     }
     let channel = |index: usize| {
-        let value =
-            f32::from(a[index]) * aa + (f32::from(b[index]) * ba - f32::from(a[index]) * aa) * t;
-        (value / alpha + 0.5).clamp(0.0, 255.0) as u8
+        let value = a[index].level() * aa + (b[index].level() * ba - a[index].level() * aa) * t;
+        S::near(value / alpha)
     };
-    [
-        channel(0),
-        channel(1),
-        channel(2),
-        (alpha * 255.0 + 0.5) as u8,
-    ]
+    [channel(0), channel(1), channel(2), S::near(alpha * 255.0)]
 }
 
 #[cfg(test)]

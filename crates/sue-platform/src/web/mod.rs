@@ -6,6 +6,7 @@
 
 pub(crate) mod ime;
 mod leave;
+pub(crate) mod movie;
 pub(crate) mod page;
 mod pen;
 pub(crate) mod store;

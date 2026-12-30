@@ -2,6 +2,7 @@
 
 mod clip_review;
 mod comic;
+pub(crate) mod openexr;
 mod photo;
 mod photoshop;
 mod replace;
@@ -53,6 +54,8 @@ pub(crate) struct Files {
     clip_pick: Option<(EntityId, u64)>,
     photoshop_pick: Option<(EntityId, u64, bool)>,
     photoshop_review: Option<photoshop::Review>,
+    /// How OpenEXR files are read, once that has been asked.
+    pub(super) exr: Option<openexr::Reading>,
     /// The export settings dialog while it is open.
     pub(crate) export: Option<ExportDialog>,
     /// The picture page as the last export left it, so the next one
@@ -147,11 +150,9 @@ impl SuePaint {
             cx.fail(tr!("export-failed", error = ext));
             return;
         }
-        self.files.export = Some(ExportDialog::for_picture(
-            tr!("export-settings"),
-            settings,
-            size,
-        ));
+        let mut dialog = ExportDialog::for_picture(tr!("export-settings"), settings, size);
+        dialog.world = crate::exr::has_world(&cx.world.arena, picture);
+        self.files.export = Some(dialog);
     }
 
     /// File, Export Animation, Audio: the sound page of the export
@@ -188,16 +189,26 @@ impl SuePaint {
                 let Some(picture) = self.picture() else {
                     return;
                 };
-                let options = RenderOptions {
-                    paper: true,
-                    drafts: false,
-                };
-                let Some(flat) = self.flatten_picture_export(&cx.world.arena, picture, options)
-                else {
-                    cx.fail(tr!("this-picture-has-no-size"));
-                    return;
-                };
-                dialog.picture.export(&flat)
+                if dialog.extension() == "exr" {
+                    let export = crate::exr::Export {
+                        frame: self.export_frame(&cx.world.arena, picture),
+                        layers: dialog.picture.layers,
+                        world: dialog.picture.world,
+                        ..Default::default()
+                    };
+                    crate::exr::encode(&cx.world.arena, picture, &export)
+                } else {
+                    let options = RenderOptions {
+                        paper: true,
+                        drafts: false,
+                    };
+                    let Some(flat) = self.flatten_picture_export(&cx.world.arena, picture, options)
+                    else {
+                        cx.fail(tr!("this-picture-has-no-size"));
+                        return;
+                    };
+                    dialog.picture.export(&flat)
+                }
             }
             ExportPage::Sound => {
                 self.files.sound = Some(dialog.sound.clone());
@@ -676,10 +687,7 @@ impl SuePaint {
         at: Option<Landing>,
     ) {
         if let Some(bytes) = sue_platform::fs::image_drop::bytes(path) {
-            if let Err(error) = self.open_bytes_at(cx, path, &bytes, as_layer, at) {
-                cx.fail(error);
-            }
-            return;
+            return self.open_read(cx, path, &bytes, as_layer, at);
         }
         if has_extension(path, &["clip"]) {
             // Begin indexing fonts before decoding the layer tree.
@@ -714,22 +722,36 @@ impl SuePaint {
             return;
         }
         match sue_platform::fs::read(path) {
-            Ok(bytes) => match self.open_bytes_at(cx, path, &bytes, as_layer, at) {
-                Ok(()) => {
-                    if !as_layer {
-                        if let Some(picture) = self.picture() {
-                            self.files.written.insert(picture, path.to_path_buf());
-                        }
-                        Self::remember_recent(cx, path);
-                    }
-                }
-                Err(error) => cx.fail(error),
-            },
+            Ok(bytes) => self.open_read(cx, path, &bytes, as_layer, at),
             Err(error) => cx.fail(tr!(
                 "cannot-read",
                 path = path.display(),
                 error = crate::why(&error)
             )),
+        }
+    }
+
+    /// Opens `bytes`, read from `path`. A canvas made of a real file knows
+    /// it, and Recent lists it.
+    fn open_read(
+        &mut self,
+        cx: &mut AppletContext<'_>,
+        path: &Path,
+        bytes: &[u8],
+        as_layer: bool,
+        at: Option<Landing>,
+    ) {
+        let before = self.picture();
+        if let Err(error) = self.open_bytes_at(cx, path, bytes, as_layer, at) {
+            return cx.fail(error);
+        }
+        if as_layer || sue_platform::fs::image_drop::bytes(path).is_some() {
+            return;
+        }
+        // An OpenEXR file may still wait for its exposure.
+        if let Some(picture) = self.picture().filter(|id| Some(*id) != before) {
+            self.files.written.insert(picture, path.to_path_buf());
+            Self::remember_recent(cx, path);
         }
     }
 
@@ -789,6 +811,15 @@ impl SuePaint {
                 .map_err(|error| tr!("cannot-import", name = name, error = crate::why(&error)))?;
             self.place_model(cx, &name, model, at)?;
             return Ok(());
+        }
+        if sue_io::openexr::is_exr(bytes) {
+            if self.waits_for_exposure(path, &file, bytes, as_layer, at)? {
+                return Ok(());
+            }
+            let one = at.is_some() || self.files.exr.is_some_and(|reading| reading.flat);
+            if !(one && as_layer && self.picture().is_some()) {
+                return self.open_exr(cx, path, &name, &file, bytes, as_layer);
+            }
         }
         let layered = bytes.starts_with(b"8BPS") || sue_io::clip::sniff(bytes);
         let place = layered && as_layer && at.is_some() && self.picture().is_some();
@@ -868,13 +899,15 @@ impl SuePaint {
                 metadata,
             }
         } else {
-            photo::read(path, &file, bytes)?
+            let exposure = self.files.exr.map_or(0.0, |reading| reading.exposure);
+            photo::read(path, &file, bytes, exposure)?
         };
 
         let ignored = metadata.icc_ignored;
         let target = self.picture().filter(|_| as_layer);
         match (target, at) {
             (Some(picture), Some(Landing::World(world, point))) => {
+                let rgba = crate::depth::fitting(&cx.world.arena, picture, rgba);
                 let mut layer = Entity::new(name, rgba).with_class(class::LAYER);
                 metadata.attach(&mut layer);
                 if self.drop_drawing(cx, picture, world, layer, point)? {
@@ -932,6 +965,10 @@ impl SuePaint {
                     .with_property(picture::WIDTH, i64::from(width))
                     .with_property(picture::HEIGHT, i64::from(height))
                     .with_meta(sue_io::meta::BYTES, bytes.len().to_string());
+                let deep = rgba.is_deep();
+                if deep {
+                    image = image.with_property(picture::DEPTH, 16_i64);
+                }
                 if !virtual_image {
                     image.set_meta(sue_io::meta::SOURCE, path.display().to_string());
                 }
@@ -961,7 +998,7 @@ impl SuePaint {
                         self.saved_at.insert(picture_id, cx.history.cursor());
                         self.stroke_marks.saved_now(picture_id, cx.arena());
                     }
-                    if !virtual_image && super::saving::writes_back(path, bytes, format) {
+                    if !virtual_image && super::saving::writes_back(path, bytes, format, deep) {
                         self.opened_from(
                             picture_id,
                             super::saving::SaveTarget::Picture {
@@ -1071,11 +1108,14 @@ impl SuePaint {
             }
             return Ok(None);
         }
-        let image = Entity::empty(name.to_owned(), class::IMAGE)
+        let mut image = Entity::empty(name.to_owned(), class::IMAGE)
             .with_property(picture::WIDTH, i64::from(psd.width))
             .with_property(picture::HEIGHT, i64::from(psd.height))
             .with_property(picture::DPI, source.dpi)
             .with_property("sue.paint.psd_import", source.report());
+        if psd.deep {
+            image = image.with_property(picture::DEPTH, 16_i64);
+        }
         let picture = image.id();
         let layers = crate::psd_io::import(&cx.world.arena, picture, None, psd)?;
         let edit = Batch::new(tr!("open-3", file = file))
@@ -1297,7 +1337,7 @@ impl SuePaint {
                 }),
             // It stays a pattern: a material layer whose size, angle and
             // place change later.
-            _ => photo::read(path, &file_name(path), &bytes).map(|photo| {
+            _ => photo::read(path, &file_name(path), &bytes, 0.0).map(|photo| {
                 ignored = photo.metadata.icc_ignored;
                 let place = doc::Placement {
                     // From the canvas' top left corner.
@@ -1462,14 +1502,17 @@ impl SuePaint {
 /// The pixels of the picture file `bytes` (read from `path`, named
 /// `file`) as straight RGBA, and the format they had in the file.
 ///
+/// `exposure` is for OpenEXR alone.
+///
 /// # Errors
 /// If no format reads the file as pixels.
 pub(super) fn read_pixels(
     path: &Path,
     file: &str,
     bytes: &[u8],
+    exposure: f32,
 ) -> Result<(sue_core::PixelFormat, RasterTile2D), String> {
-    let photo = photo::read(path, file, bytes)?;
+    let photo = photo::read(path, file, bytes, exposure)?;
     Ok((photo.format, photo.rgba))
 }
 
@@ -1547,7 +1590,7 @@ fn save_as_types(saves_clip: bool) -> Vec<FileType> {
 }
 
 /// Shows `path` selected in the system's file manager.
-fn reveal_file(cx: &mut AppletContext<'_>, path: &Path) {
+pub(super) fn reveal_file(cx: &mut AppletContext<'_>, path: &Path) {
     cx.request(ShellRequest::Command(format!(
         "reveal-file:{}",
         path.display()

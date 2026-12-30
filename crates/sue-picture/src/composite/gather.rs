@@ -24,6 +24,9 @@ pub(crate) use artwork::{Artwork, ArtworkSampler};
 pub(super) enum Correction {
     Table(Box<[[u8; 256]; 3]>),
     Pixel(Box<crate::filters::Filter>),
+    /// In a picture of 16 bits a channel: the filter itself on the values
+    /// as they are, not rounded to bytes first.
+    Exact(Box<crate::filters::Filter>),
 }
 
 impl Correction {
@@ -51,6 +54,11 @@ impl Correction {
             Self::Pixel(filter) => {
                 let out = filter.point([byte(rgb[0]), byte(rgb[1]), byte(rgb[2]), 255], 0, 0);
                 [0, 1, 2].map(|channel| f32::from(out[channel]) / 255.0)
+            }
+            Self::Exact(filter) => {
+                let [r, g, b] = rgb.map(|value| value.clamp(0.0, 1.0));
+                let out = filter.at_point([r, g, b, 1.0], 0, 0);
+                [out[0], out[1], out[2]].map(|value| value.clamp(0.0, 1.0))
             }
         }
     }
@@ -208,6 +216,7 @@ impl Occupancy {
             return None;
         }
         let bytes = raster.bytes()?;
+        let fine = raster.fine();
         let columns = size[0].div_ceil(OCCUPANCY_TILE);
         let rows = size[1].div_ceil(OCCUPANCY_TILE);
         let count = (columns * rows) as usize;
@@ -231,7 +240,14 @@ impl Occupancy {
                 if bits[index / 64] & (1 << (index % 64)) == 0 {
                     let from = (px - offset[0]) as usize * 4;
                     let to = (tile_end - offset[0]) as usize * 4;
-                    if row[from..to].as_chunks::<4>().0.iter().any(|p| p[3] != 0) {
+                    // Paint of 16 bits may be too thin for a byte to show.
+                    let thin = || {
+                        fine.is_some_and(|fine| {
+                            let row = &fine[ly as usize * stride..][from..to];
+                            row.as_chunks::<4>().0.iter().any(|p| p[3] != 0)
+                        })
+                    };
+                    if row[from..to].as_chunks::<4>().0.iter().any(|p| p[3] != 0) || thin() {
                         bits[index / 64] |= 1 << (index % 64);
                     }
                 }
@@ -404,6 +420,7 @@ impl Layer<'_> {
         };
         if self.live.is_none()
             && raster.format() == PixelFormat::Rgba8
+            && raster.fine().is_none()
             && let Some(pixels) = rgba_quad(raster, *offset, x0 as i64, y0 as i64)
         {
             if pixels[0][3] | pixels[1][3] | pixels[2][3] | pixels[3][3] == 0
@@ -477,6 +494,15 @@ impl Layer<'_> {
                     return [0.0; 4];
                 }
                 let index = ly as usize * raster.width() as usize + lx as usize;
+                if let (Some(bytes), Some(fine)) = (raster.bytes(), raster.fine()) {
+                    let at = |sample: usize| super::rows::unit16(bytes[sample], fine[sample]);
+                    return if raster.format() == PixelFormat::Gray8 {
+                        let value = at(index);
+                        [value, value, value, 1.0]
+                    } else {
+                        [0, 1, 2, 3].map(|channel| at(index * 4 + channel))
+                    };
+                }
                 match raster.format() {
                     PixelFormat::Rgba8 => raster.bytes().map_or([0.0; 4], |bytes| {
                         let p = &bytes[index * 4..index * 4 + 4];
@@ -514,6 +540,9 @@ struct Gathering<'v> {
     options: RenderOptions,
     view: Option<&'v FrameView>,
     dpi: f64,
+    /// Correction layers work on the values as they are, not on bytes: in
+    /// a picture of 16 bits a channel, anywhere but on the screen.
+    deep: bool,
 }
 
 fn preview_mode(view: Option<&FrameView>, id: EntityId) -> Option<sue_model::BlendMode> {
@@ -750,7 +779,11 @@ fn gather_layer<'a>(
                 .property(crate::doc::CORRECTION_FILTER)
                 .and_then(sue_core::Value::as_str)
                 .and_then(crate::filters::Filter::from_text)?;
-            Source::Correction(Correction::of(filter))
+            Source::Correction(if how.deep {
+                Correction::Exact(Box::new(filter))
+            } else {
+                Correction::of(filter)
+            })
         }
         LayerKind::Other => return None,
     };
@@ -855,6 +888,7 @@ impl FrameView {
         let how = Gathering {
             plane: None,
             outside: &[],
+            deep: false,
             options: RenderOptions {
                 paper: false,
                 drafts: false,
@@ -896,19 +930,20 @@ impl FrameView {
     /// Keep the original blend mode, opacity, clipping and mask out of
     /// the color plane. These belong to the receiving layer. Sample a
     /// disabled mask too so that turning it on after export still works.
-    pub(crate) fn poster_planes(
+    pub(crate) fn poster_planes<S: sue_core::Depth>(
         &self,
         arena: &Arena,
         picture: EntityId,
         id: EntityId,
-        pixels: &mut [u8],
-        mask: Option<&mut [u8]>,
+        pixels: &mut [S],
+        mask: Option<&mut [S]>,
     ) -> Option<()> {
         let page = arena.get_by_id(picture).ok()?;
         let [w, h] = picture::size(page)?;
         let how = Gathering {
             plane: None,
             outside: &[],
+            deep: picture::is_deep(page),
             options: RenderOptions {
                 paper: false,
                 drafts: false,
@@ -949,8 +984,8 @@ impl FrameView {
             let [mx, my] = crate::doc::mask_offset(arena, id)?;
             for (y, row) in gray.chunks_exact_mut(w as usize).enumerate() {
                 for (x, slot) in row.iter_mut().enumerate() {
-                    *slot = layer.seen(x as u32, y as u32).map_or(0, |(sx, sy)| {
-                        super::rows::to_byte(crate::doc::cover(
+                    *slot = layer.seen(x as u32, y as u32).map_or(S::ZERO, |(sx, sy)| {
+                        S::of_unit(crate::doc::cover(
                             source,
                             i64::from(sx) - mx,
                             i64::from(sy) - my,
@@ -968,12 +1003,59 @@ impl FrameView {
             w as usize * h as usize,
             |y, row| {
                 for (x, slot) in row.as_chunks_mut::<4>().0.iter_mut().enumerate() {
-                    *slot = super::rows::pixel(&layers, x as u32, y).map(super::rows::to_byte);
+                    *slot = super::rows::pixel(&layers, x as u32, y).map(S::of_unit);
                 }
             },
         );
         Some(())
     }
+}
+
+/// The layer or folder `id` out of a gathered stack, by itself: shown,
+/// laid on plainly, clipped to nothing. A Through folder is its layers as
+/// they are, since it has no row of its own.
+pub(super) fn alone<'a>(arena: &Arena, layers: Vec<Layer<'a>>, id: EntityId) -> Vec<Layer<'a>> {
+    fn find<'a>(layers: Vec<Layer<'a>>, id: EntityId) -> Option<Layer<'a>> {
+        for layer in layers {
+            if layer.id == Some(id) {
+                return Some(layer);
+            }
+            if let Source::Group(members) = layer.source
+                && let Some(found) = find(members, id)
+            {
+                return Some(found);
+            }
+        }
+        None
+    }
+    fn members<'a>(arena: &Arena, layers: Vec<Layer<'a>>, folder: EntityId) -> Vec<Layer<'a>> {
+        let mut out = Vec::new();
+        for layer in layers {
+            let inside = layer
+                .id
+                .is_some_and(|id| crate::doc::folders_around(arena, id).contains(&folder));
+            if inside {
+                out.push(layer);
+            } else if let Source::Group(inner) = layer.source {
+                out.extend(members(arena, inner, folder));
+            }
+        }
+        out
+    }
+    if crate::doc::is_folder(arena, id)
+        && folder_mode(arena, id, None) == sue_model::BlendMode::Through
+    {
+        return members(arena, layers, id);
+    }
+    find(layers, id)
+        .map(|mut layer| {
+            layer.style.visible = true;
+            layer.style.clip = false;
+            layer.style.blend = sue_model::BlendMode::Normal;
+            layer.shade = false;
+            vec![layer]
+        })
+        .unwrap_or_default()
 }
 
 /// A one-off composite, with each visible 3D camera drawn once.
@@ -983,22 +1065,25 @@ pub(super) fn gather_view<'a>(
     options: RenderOptions,
     view: Option<&FrameView>,
 ) -> Vec<Layer<'a>> {
-    super::scene::CameraRasters::default().gather(arena, picture, options, view, None)
+    super::scene::CameraRasters::exact().gather(arena, picture, options, view, None)
 }
 
 /// The layers of `picture`, bottom first, ready to composite: each folder
 /// that is not Through becomes one layer holding its members (see
 /// [`Source::Group`]), and a Through folder's layers stay in the stack
-/// the folder is in, passed its visibility, opacity and mask.
+/// the folder is in, passed its visibility, opacity and mask. `exact`: a
+/// picture of 16 bits a channel is not rounded to bytes on the way.
 pub(super) fn gather_stack<'a>(
     arena: &'a Arena,
     picture: EntityId,
     options: RenderOptions,
     view: Option<&FrameView>,
+    exact: bool,
 ) -> Vec<Layer<'a>> {
     let how = Gathering {
         plane: None,
         outside: &[],
+        deep: exact && crate::depth::is_deep(arena, picture),
         options,
         view,
         dpi: arena
@@ -1102,7 +1187,7 @@ pub(crate) fn has_clipped_layer(arena: &Arena, page: EntityId, base: EntityId) -
         false
     }
     used(
-        &gather_stack(arena, page, RenderOptions::default(), None),
+        &gather_stack(arena, page, RenderOptions::default(), None, false),
         base,
     )
 }
@@ -1249,6 +1334,9 @@ fn material_texel(image: &RasterTile2D, place: &crate::doc::Placement, x: i64, y
         };
         let at = (iy as usize * size[0] as usize + ix as usize) * 4;
         let p = &bytes[at..at + 4];
+        if let Some(fine) = image.fine() {
+            return [0, 1, 2, 3].map(|c| super::rows::unit16(p[c], fine[at + c]));
+        }
         [0, 1, 2, 3].map(|channel| f32::from(p[channel]) / 255.0)
     };
     let mut sum = [0.0_f32; 4];

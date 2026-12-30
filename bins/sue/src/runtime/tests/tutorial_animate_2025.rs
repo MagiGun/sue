@@ -734,7 +734,7 @@ fn top_anchored_camera_handles_zoom_the_part_that_exports() {
     std::fs::create_dir_all(&root).unwrap();
     paint.command("file.export.sequence");
     paint.settle(3);
-    paint.click_text("OK");
+    paint.click_text("Export");
     picked(&mut paint, "anim-sequence", &root.join("Shot.png"));
     let first = std::fs::read_dir(root)
         .unwrap()
@@ -2907,7 +2907,7 @@ fn step_109_image_sequence_with_a_prefix_a_start_number_and_png() {
     let prefix = super::paint_anim::right_of(&paint, "File name prefix");
     super::paint_anim::type_into(&mut paint, prefix, "Animation_");
     super::paint_anim::fill(&mut paint, "First number", "1");
-    paint.click_text("OK");
+    paint.click_text("Export");
     picked(&mut paint, "anim-sequence", &root.join("Animation.png"));
     let first = std::fs::read_dir(&root)
         .unwrap()
@@ -3121,7 +3121,7 @@ fn step_117_export_movie_mp4_at_1920_by_1080_and_24_fps() {
         shows(&paint, "1,920") && shows(&paint, "1,080"),
         "{texts:?}"
     );
-    paint.click_text("OK");
+    paint.click_text("Export");
     let root = paint.root.join("movie");
     std::fs::create_dir_all(&root).unwrap();
     let file = root.join(if mp4 { "A.mp4" } else { "A.avi" });

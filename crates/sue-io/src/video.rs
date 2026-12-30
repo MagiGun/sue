@@ -3,12 +3,13 @@
 //! picture conversion every system encoder wants (RGBA to [`Nv12`], in
 //! safe Rust) and the small [`MovieSink`] trait every writer implements.
 //!
-//! One sink is Sue's own: Motion JPEG in an AVI container ([`MjpegAvi`]),
-//! which the players people already have open. Each frame is a whole JPEG
-//! picture, so frames need no encoder of their own and every one is a key
-//! frame. The MP4 sink stands on the operating system's own H.264 and AAC
-//! encoders, so it lives in `sue-platform` (`sue_platform::movie`); this
-//! crate holds nothing of the system.
+//! Two writers are Sue's own: Motion JPEG in an AVI container
+//! ([`MjpegAvi`]), which the players people already have open, and ProRes
+//! in a QuickTime movie ([`ProResMov`]), which editors and studios ask
+//! for. Every frame of both is a whole picture. [`MovieFile`] is either of
+//! them, written straight into a file. The MP4 sinks stand on encoders of
+//! the system, so they live in `sue-platform` (`sue_platform::movie`);
+//! this crate holds nothing of the system.
 //!
 //! The texts stay English here; the interface reads them in the language in
 //! use through `sue_lang::translate("io", ...)`.
@@ -17,13 +18,22 @@ use sue_core::{PixelFormat, RasterTile2D, Rate};
 
 mod avi;
 mod cadence;
+mod mov;
+mod mp4;
+mod prores;
 pub use avi::MjpegAvi;
 pub use cadence::mp4_set_cadence;
+pub use mov::ProResMov;
+pub use mp4::{Mp4Packets, PacketHeads};
+pub use prores::{FramePixels, ProRes, ProResProfile};
 
 /// "MP4 (H.264)", the name a dialog shows for [`MovieFormat::Mp4H264`].
 const MP4_NAME: &str = "MP4 (H.264)";
 /// "AVI (Motion JPEG)", the name for [`MovieFormat::MjpegAvi`].
 const AVI_NAME: &str = "AVI (Motion JPEG)";
+/// The names of the two kinds of ProRes.
+const PRORES_422_NAME: &str = "ProRes 422 HQ (MOV)";
+const PRORES_4444_NAME: &str = "ProRes 4444 with transparency (MOV)";
 /// The names of the three qualities.
 const SMALL_NAME: &str = "Small file";
 const NORMAL_NAME: &str = "Normal";
@@ -59,11 +69,20 @@ pub enum MovieFormat {
     Mp4H264,
     /// Motion JPEG in AVI with optional 16-bit PCM sound on every system.
     MjpegAvi,
+    /// ProRes 422 HQ and 24-bit PCM sound in MOV, on every system.
+    ProRes422,
+    /// ProRes 4444 with the alpha of the pictures, sound as above.
+    ProRes4444,
 }
 
 impl MovieFormat {
-    /// Every format, MP4 first.
-    pub const ALL: [Self; 2] = [Self::Mp4H264, Self::MjpegAvi];
+    /// Every format, the ones for watching first.
+    pub const ALL: [Self; 4] = [
+        Self::Mp4H264,
+        Self::MjpegAvi,
+        Self::ProRes422,
+        Self::ProRes4444,
+    ];
 
     /// The stable name, as presets and settings store it.
     #[must_use]
@@ -71,6 +90,8 @@ impl MovieFormat {
         match self {
             Self::Mp4H264 => "mp4-h264",
             Self::MjpegAvi => "avi-mjpeg",
+            Self::ProRes422 => "mov-prores-422-hq",
+            Self::ProRes4444 => "mov-prores-4444",
         }
     }
 
@@ -86,6 +107,7 @@ impl MovieFormat {
         match self {
             Self::Mp4H264 => "mp4",
             Self::MjpegAvi => "avi",
+            Self::ProRes422 | Self::ProRes4444 => "mov",
         }
     }
 
@@ -95,7 +117,33 @@ impl MovieFormat {
         match self {
             Self::Mp4H264 => MP4_NAME,
             Self::MjpegAvi => AVI_NAME,
+            Self::ProRes422 => PRORES_422_NAME,
+            Self::ProRes4444 => PRORES_4444_NAME,
         }
+    }
+
+    /// The kind of ProRes, or none.
+    #[must_use]
+    pub fn prores(self) -> Option<ProResProfile> {
+        match self {
+            Self::Mp4H264 | Self::MjpegAvi => None,
+            Self::ProRes422 => Some(ProResProfile::Hq422),
+            Self::ProRes4444 => Some(ProResProfile::P4444),
+        }
+    }
+
+    /// Whether see-through pixels stay see-through. Other formats lay
+    /// them over white.
+    #[must_use]
+    pub fn keeps_alpha(self) -> bool {
+        self == Self::ProRes4444
+    }
+
+    /// Whether [`MovieQuality`] and a bit rate change anything. ProRes
+    /// has one rate for each of its kinds.
+    #[must_use]
+    pub fn has_quality(self) -> bool {
+        self.prores().is_none()
     }
 
     /// Whether the format carries a sound track.
@@ -109,7 +157,9 @@ impl MovieFormat {
     #[must_use]
     pub fn sound_rates(self) -> &'static [u32] {
         match self {
-            Self::Mp4H264 | Self::MjpegAvi => &[44_100, 48_000],
+            Self::Mp4H264 | Self::MjpegAvi | Self::ProRes422 | Self::ProRes4444 => {
+                &[44_100, 48_000]
+            }
         }
     }
 
@@ -128,6 +178,8 @@ impl MovieFormat {
         match self {
             Self::Mp4H264 => (34, 4096),
             Self::MjpegAvi => (1, 0x7FFF),
+            // The sides of an 8K picture.
+            Self::ProRes422 | Self::ProRes4444 => (1, 8192),
         }
     }
 }
@@ -397,8 +449,9 @@ pub trait MovieSink {
     /// The settings it was begun with.
     fn settings(&self) -> &MovieSettings;
 
-    /// Adds the next frame: straight 8-bit RGBA of the settings' size.
-    /// Transparent pixels are laid over white.
+    /// Adds the next frame: straight 8-bit RGBA of the settings' size
+    /// (ProRes takes float RGBA too). See-through pixels are laid over
+    /// white unless [`MovieFormat::keeps_alpha`].
     ///
     /// # Errors
     /// A frame of another size or kind, or a failing encoder.
@@ -420,6 +473,110 @@ pub trait MovieSink {
     /// # Errors
     /// No frames, or a failing encoder.
     fn finish(self: Box<Self>) -> Result<Vec<u8>, MovieError>;
+}
+
+/// A movie Sue writes itself ([`MjpegAvi`] or [`ProResMov`]), straight
+/// into a file or any other output that can seek, so its length never
+/// has to fit in memory.
+#[derive(Debug)]
+pub enum MovieFile<W> {
+    /// Motion JPEG.
+    Avi(MjpegAvi<W>),
+    /// ProRes.
+    Mov(Box<ProResMov<W>>),
+}
+
+impl<W: std::io::Write + std::io::Seek> MovieFile<W> {
+    /// Begins a movie in an empty output.
+    ///
+    /// # Errors
+    /// [`MovieError::NoEncoder`] for a format the system encodes, settings
+    /// the format refuses, or a failed write.
+    pub fn begin(format: MovieFormat, settings: MovieSettings, out: W) -> Result<Self, MovieError> {
+        match format.prores() {
+            Some(profile) => {
+                ProResMov::stream(profile, settings, out).map(|movie| Self::Mov(Box::new(movie)))
+            }
+            None if format == MovieFormat::MjpegAvi => {
+                MjpegAvi::stream(settings, out).map(Self::Avi)
+            }
+            None => Err(MovieError::NoEncoder),
+        }
+    }
+
+    /// Adds the next frame, as a [`FrameEncoder`] with the same format
+    /// and settings made it.
+    ///
+    /// # Errors
+    /// A failed write, or an AVI that is full.
+    pub fn write_packet(&mut self, packet: &[u8]) -> Result<(), MovieError> {
+        match self {
+            Self::Avi(movie) => movie.push_jpeg(packet),
+            Self::Mov(movie) => movie.write_encoded(packet),
+        }
+    }
+
+    /// Adds sound, as [`MovieSink::push_sound`].
+    ///
+    /// # Errors
+    /// No sound track, part of a sample frame, or a failed write.
+    pub fn write_sound(&mut self, samples: &[f32]) -> Result<(), MovieError> {
+        match self {
+            Self::Avi(movie) => movie.write_sound(samples),
+            Self::Mov(movie) => movie.write_sound(samples),
+        }
+    }
+
+    /// Ends the movie and answers the size of the file.
+    ///
+    /// # Errors
+    /// No frames, or a failed write.
+    pub fn finish(self) -> Result<usize, MovieError> {
+        match self {
+            Self::Avi(movie) => movie.finish_stream(),
+            Self::Mov(movie) => movie
+                .finish_stream()
+                .map(|size| usize::try_from(size).unwrap_or(usize::MAX)),
+        }
+    }
+}
+
+/// Makes the frames of a [`MovieFile`], each a whole picture, so they can
+/// be kept and put into the file later.
+#[derive(Debug)]
+pub struct FrameEncoder {
+    settings: MovieSettings,
+    /// None makes JPEG.
+    prores: Option<ProRes>,
+}
+
+impl FrameEncoder {
+    /// An encoder for `format`.
+    ///
+    /// # Errors
+    /// [`MovieError::NoEncoder`] for a format the system encodes, or
+    /// settings the format refuses.
+    pub fn new(format: MovieFormat, settings: MovieSettings) -> Result<Self, MovieError> {
+        if format == MovieFormat::Mp4H264 {
+            return Err(MovieError::NoEncoder);
+        }
+        settings.check(format)?;
+        let prores = format
+            .prores()
+            .map(|profile| ProRes::new(profile, settings.width, settings.height, settings.rate));
+        Ok(Self { settings, prores })
+    }
+
+    /// The bytes of `frame`.
+    ///
+    /// # Errors
+    /// A frame of another size or kind.
+    pub fn encode(&mut self, frame: &RasterTile2D) -> Result<Vec<u8>, MovieError> {
+        match &mut self.prores {
+            Some(prores) => prores.encode_tile(frame),
+            None => avi::jpeg_frame(frame, &self.settings),
+        }
+    }
 }
 
 /// A picture in NV12, the layout system H.264 encoders take: the full
@@ -1443,7 +1600,15 @@ mod tests {
     fn format_and_quality_names_are_stable() {
         // Saved in settings and presets: never renamed (rule 4).
         let ids: Vec<_> = MovieFormat::ALL.iter().map(|format| format.id()).collect();
-        assert_eq!(ids, ["mp4-h264", "avi-mjpeg"]);
+        assert_eq!(
+            ids,
+            [
+                "mp4-h264",
+                "avi-mjpeg",
+                "mov-prores-422-hq",
+                "mov-prores-4444"
+            ]
+        );
         let ids: Vec<_> = MovieQuality::ALL
             .iter()
             .map(|quality| quality.id())

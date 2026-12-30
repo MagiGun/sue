@@ -78,6 +78,7 @@ fn every_picture_file_opens_as_a_canvas_in_sue_paint() {
         ("a.bmp", PictureFormat::Bmp),
         ("a.webp", PictureFormat::WebP),
         ("a.tiff", PictureFormat::Tiff),
+        ("a.exr", PictureFormat::Exr),
     ];
     for (name, format) in files {
         let path = root.join(name);

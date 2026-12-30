@@ -1173,6 +1173,7 @@ mod tests {
                 folder,
             ],
             merged: Vec::new(),
+            ..Psd::default()
         }
     }
 

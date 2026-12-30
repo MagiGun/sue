@@ -7,6 +7,7 @@ mod coverage;
 mod detail;
 mod lighting;
 mod live;
+mod passes;
 
 const RED: [u8; 4] = [255, 0, 0, 255];
 const BLUE: [u8; 4] = [0, 0, 255, 255];

@@ -38,7 +38,7 @@ fn png_rejects_bad_crc_and_bounded_inflation_stops_oversized_profiles() {
     bytes.extend(&body);
     bytes.extend(crate::pictures::crc32(b"iCCP", &body).to_be_bytes());
     let result = png(&bytes)
-        .finish(1, 1, vec![1, 2, 3, 4], "RGB", 8)
+        .finish(1, 1, vec![1_u8, 2, 3, 4], "RGB", 8)
         .unwrap();
     assert!(result.photo.icc_ignored);
     assert!(result.photo.source_icc.is_none());
@@ -98,7 +98,7 @@ fn exif_offsets_and_chunk_sizes_do_not_walk_past_the_input() {
     }
     assert!(
         Metadata::default()
-            .finish(usize::MAX, 2, vec![], "RGB", 8)
+            .finish::<u8>(usize::MAX, 2, vec![], "RGB", 8)
             .is_err()
     );
 }

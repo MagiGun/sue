@@ -20,6 +20,7 @@ fn artwork(big: bool) -> Vec<u8> {
         outside: 0,
         enabled: false,
         linked: true,
+        fine: Vec::new(),
     });
     let mut hidden = PsdLayer::pixels("Study", 1, 0, 1, 1, vec![35, 110, 219, 103]);
     hidden.visible = false;
@@ -28,6 +29,7 @@ fn artwork(big: bool) -> Vec<u8> {
         height: 1,
         layers: vec![ink, hidden],
         merged,
+        ..Psd::default()
     };
     encode_psd_at(&document, big, Some(350.0)).unwrap()
 }

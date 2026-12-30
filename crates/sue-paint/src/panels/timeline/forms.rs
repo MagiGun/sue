@@ -308,6 +308,11 @@ pub(crate) struct SequenceForm {
     pub paper: bool,
     /// Seen through the 2D camera folders.
     pub camera: bool,
+    /// Every layer too, in OpenEXR files.
+    pub layers: bool,
+    /// The passes of the World Space cameras too, in OpenEXR files. None
+    /// when the picture has no such camera.
+    pub world: Option<bool>,
 }
 
 impl Default for SequenceForm {
@@ -328,6 +333,8 @@ impl Default for SequenceForm {
             crop: true,
             paper: true,
             camera: true,
+            layers: false,
+            world: None,
         }
     }
 }

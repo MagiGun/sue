@@ -19,6 +19,7 @@ pub(super) fn canvas_tool() -> Tool {
             "action":{"enum":["new","layer","timeline","shade","seek","exposures","move_exposure"]},"name":{"type":"string"},
             "width":{"type":"integer","minimum":1,"maximum":8192},"height":{"type":"integer","minimum":1,"maximum":8192},
             "transparent":{"type":"boolean"},
+            "color_depth":{"enum":[8,16],"description":"Bits a channel of a new picture. Defaults to 8."},
             "fps":{"type":"number","minimum":1,"maximum":120,"description":"Timeline only. Whole fps or 23.976, 29.97, 59.94. Defaults to 24. Use rate for another exact fraction."},
             "rate":rates::schema(),
         "layer":{"type":"string","description":"Source, generated shadow or isolated Normal folder UUID for shade or animation folder UUID for exposures and move_exposure."},
@@ -105,6 +106,7 @@ impl Session {
             status["picture"] = pic.to_string().into();
             status["name"] = entity.name().into();
             status["size"] = json!(picture::size(entity));
+            status["color_depth"] = if picture::is_deep(entity) { 16 } else { 8 }.into();
             if let Some(seq) = anim::timeline(arena, pic) {
                 let frames = anim::length(arena, pic);
                 let settings = anim::setup::Settings::of(arena, pic);
@@ -184,6 +186,7 @@ impl Session {
                     name: name.into(),
                     width,
                     height,
+                    deep: a["color_depth"] == 16,
                     ..Default::default()
                 };
                 if a["transparent"] == true {
@@ -247,6 +250,13 @@ impl Session {
 
     fn preview(&mut self, a: &Json) -> Answer {
         let kind = a["source"].as_str().unwrap_or("canvas");
+        // A file keeps all of a 16-bit picture; to look at, 8 bits do.
+        let png = |mut tile: sue_core::RasterTile2D| {
+            if a["name"].as_str().is_none() {
+                tile.set_deep(false);
+            }
+            sue_io::encode_png(&tile)
+        };
         let bytes = if kind == "window" {
             self.screen()?
         } else {
@@ -258,9 +268,9 @@ impl Session {
                     .filter(|s| !s.is_empty())
                     .ok_or("Supply a layer UUID or exact name.")?;
                 let id = probe::layer_id(arena, pic, key)?;
-                sue_io::encode_png(
-                    doc::raster(arena, id).ok_or("Select a raster or exposed cel.")?,
-                )?
+                png(doc::raster(arena, id)
+                    .ok_or("Select a raster or exposed cel.")?
+                    .clone())?
             } else {
                 let frame = picture_frame(arena, pic, a, 0)?;
                 let view = anim::frame_view(arena, pic, frame, None, Some(true));
@@ -280,7 +290,7 @@ impl Session {
                         || false,
                     )
                     .ok_or("Unable to preview the canvas.")?;
-                    sue_io::encode_png(&tile)?
+                    png(tile)?
                 } else if let Some(side) = a["side"].as_u64() {
                     let size = [side as u32; 2];
                     let (pixels, [w, h]) = match view {
@@ -295,10 +305,8 @@ impl Session {
                     if u64::from(size[0]) * u64::from(size[1]) > 33_554_432 {
                         return Err("Use side for large pictures.".into());
                     }
-                    sue_io::encode_png(
-                        &composite::flatten_view(arena, pic, options, view.as_ref())
-                            .ok_or("Could not render the canvas.")?,
-                    )?
+                    png(composite::flatten_view(arena, pic, options, view.as_ref())
+                        .ok_or("Could not render the canvas.")?)?
                 }
             }
         };

@@ -24,7 +24,7 @@ fn frame(scene: &Scene, light: Light) -> FrameView {
     }
 }
 
-fn cube(scene: &mut Scene, position: [f32; 3], scale: f32) -> EntityId {
+pub(super) fn cube(scene: &mut Scene, position: [f32; 3], scale: f32) -> EntityId {
     let (mut edit, id) = world::add_object(&scene.arena, scene.picture, scene.world, 0).unwrap();
     edit.apply(&mut scene.arena).unwrap();
     scene.place(

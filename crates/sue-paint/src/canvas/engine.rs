@@ -1239,7 +1239,7 @@ impl SuePaint {
                 snapshot: if waiting {
                     None
                 } else {
-                    doc::raster(arena, target).cloned()
+                    doc::raster_to_edit(arena, target)
                 },
                 keep_alpha: lock,
                 copies: if transforms.len() > 1 {

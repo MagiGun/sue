@@ -3,7 +3,7 @@
 
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::ops::Range;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use crate::studio::exports::{Done, What, before_writing};
 use sue_core::{Arena, EntityId, PCMFloat1D};
@@ -13,7 +13,8 @@ use sue_wm::{AppletContext, FilePick, FileType, ShellRequest};
 
 use super::forms::AudioClipForm;
 use crate::anim;
-use crate::anim::audio::Window;
+use crate::anim::audio::mix::{self, Strip};
+use crate::anim::audio::{Stem, Window};
 use crate::dialogs::{AnimDialog, Dialog};
 use crate::studio::SuePaint;
 
@@ -54,11 +55,15 @@ pub(super) fn clip_sound(arena: &Arena, source: EntityId) -> Option<(&PCMFloat1D
 pub(super) fn mix_signature(arena: &Arena, sequence: &sue_model::Sequence) -> Option<u64> {
     let mut hash = DefaultHasher::new();
     let mut any = false;
-    for track in &sequence.tracks {
-        if track.kind != anim::AUDIO || track.muted {
+    for index in anim::audio_tracks(sequence) {
+        if !Strip::Track(index).heard(sequence) {
             continue;
         }
-        for clip in track.clips().iter().filter(|clip| clip.enabled) {
+        for clip in sequence.tracks[index]
+            .clips()
+            .iter()
+            .filter(|clip| clip.enabled)
+        {
             if let Some((pcm, revision)) = clip_sound(arena, clip.source)
                 && Window::new(clip, pcm).frames() != 0
             {
@@ -67,7 +72,10 @@ pub(super) fn mix_signature(arena: &Arena, sequence: &sue_model::Sequence) -> Op
             }
         }
     }
-    any.then(|| hash.finish())
+    any.then(|| {
+        mix::revision(arena, sequence).hash(&mut hash);
+        hash.finish()
+    })
 }
 
 // Cache one peak per 64 sample frames of the recording, once for all its
@@ -236,10 +244,23 @@ impl SuePaint {
             return;
         }
         let settings = self.anim_ui.sound_settings.clone().unwrap_or_default();
-        self.anim_ui.sound_export = Some(ExportDialog::for_sound(
-            tr!("export-animation-audio"),
-            settings,
-        ));
+        let mut dialog = ExportDialog::for_sound(tr!("export-animation-audio"), settings);
+        dialog.stems = mix::Group::used(sequence).then(|| {
+            let direct: Vec<&str> = anim::audio_tracks(sequence)
+                .into_iter()
+                .filter(|track| {
+                    mix::Group::of(sequence, *track).is_none()
+                        && Strip::Track(*track).heard(sequence)
+                })
+                .map(|track| sequence.tracks[track].name.as_str())
+                .collect();
+            if direct.is_empty() {
+                String::new()
+            } else {
+                tr!("mixer-stems-direct", tracks = direct.join(", "))
+            }
+        });
+        self.anim_ui.sound_export = Some(dialog);
     }
 
     /// Shows the sound export dialog while it is open; Export asks where
@@ -290,36 +311,74 @@ impl SuePaint {
             cx.fail(tr!("the-timeline-has-no-sound"));
             return;
         };
-        let settings = self.anim_ui.sound_settings.clone().unwrap_or_default();
-        let target = path.to_path_buf();
+        let mut settings = self.anim_ui.sound_settings.clone().unwrap_or_default();
+        let mut files = vec![(path.to_path_buf(), Stem::Master)];
+        if settings.stems && mix::Group::used(sequence) {
+            // Files that add up to the mix keep the levels they have in it.
+            settings.normalize = false;
+            files.extend(mix::Group::ALL.map(|group| (stem_path(path, group), Stem::Group(group))));
+        }
+        // The file dialog asked about replacing the mix only.
+        if !sue_platform::fs::exists(path)
+            && let Some((taken, _)) = files
+                .iter()
+                .find(|(file, _)| sue_platform::fs::exists(file))
+        {
+            cx.fail(tr!("animation-file-exists", name = taken.display()));
+            return;
+        }
         self.run_export(cx, What::Sound, path, move |steps| {
             let mut bytes = 0;
-            sue_platform::fs::write_atomic_seekable(&target, |writer| {
-                bytes = settings
-                    .options()
-                    .write_stereo(
-                        writer,
-                        settings.extension(),
-                        anim::MIX_RATE,
-                        length,
-                        |first, samples, progress| {
-                            steps.go_on()?;
-                            steps.set(progress * 0.95);
-                            mix.render(first, samples);
-                            Ok(())
-                        },
-                    )
-                    .map_err(std::io::Error::other)?;
-                before_writing(&target, steps).map_err(std::io::Error::other)
-            })
-            .map_err(|error| error.to_string())?;
+            let count = files.len();
+            let mut written = Vec::new();
+            for (index, (target, stem)) in files.into_iter().enumerate() {
+                let done = sue_platform::fs::write_atomic_seekable(&target, |writer| {
+                    bytes += settings
+                        .options()
+                        .write_stereo(
+                            writer,
+                            settings.extension(),
+                            anim::MIX_RATE,
+                            length,
+                            |first, samples, progress| {
+                                steps.go_on()?;
+                                steps.set((index as f32 + progress * 0.95) / count as f32);
+                                mix.stem(stem, first, samples);
+                                Ok(())
+                            },
+                        )
+                        .map_err(std::io::Error::other)?;
+                    before_writing(&target, steps).map_err(std::io::Error::other)
+                });
+                if let Err(error) = done {
+                    // Leave no half of a set behind.
+                    for file in written {
+                        let _ = sue_platform::fs::remove_file(&file);
+                    }
+                    return Err(error.to_string());
+                }
+                written.push(target);
+            }
             Ok(Done {
-                files: 1,
+                files: count,
                 bytes,
                 ..Done::default()
             })
         });
     }
+}
+
+/// Where a group's file goes beside the mix.
+fn stem_path(path: &Path, group: mix::Group) -> PathBuf {
+    let part = |part: Option<&std::ffi::OsStr>| {
+        part.map_or_else(String::new, |part| part.to_string_lossy().into_owned())
+    };
+    path.with_file_name(format!(
+        "{} {}.{}",
+        part(path.file_stem()),
+        super::mixer::group_name(group),
+        part(path.extension())
+    ))
 }
 
 #[cfg(test)]

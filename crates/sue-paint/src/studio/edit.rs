@@ -4,7 +4,7 @@
 use std::borrow::Cow;
 
 use sue_core::txn::{SetProperty, SpawnEntity};
-use sue_core::{Arena, CHILD, Entity, EntityId, PixelFormat, RasterTile2D, Relation};
+use sue_core::{Arena, CHILD, Depth, Entity, EntityId, PixelFormat, RasterTile2D, Relation};
 use sue_model::picture;
 use sue_wm::{AppletContext, ArenaEdit};
 
@@ -58,7 +58,7 @@ impl SuePaint {
                 (info.style.offset, info.alpha_locked)
             });
         self.rewrite(cx, &tr!("advanced-fill"), |pixels, width, height| {
-            crate::fill::paint_blended(
+            crate::at_depth!(pixels, pixels => crate::fill::paint_blended(
                 pixels,
                 [width, height],
                 offset,
@@ -68,7 +68,7 @@ impl SuePaint {
                 settings.opacity / 100.0,
                 settings.blend,
                 alpha_lock,
-            );
+            ));
         });
     }
 
@@ -84,32 +84,23 @@ impl SuePaint {
                 return;
             }
         };
-        let Some(raster) = doc::raster(&cx.world.arena, info.id) else {
+        let Some(before) = doc::held(&cx.world.arena, info.id) else {
             return;
         };
-        let Some(before) = raster.bytes().map(<[u8]>::to_vec) else {
-            return;
-        };
-        let size = [raster.width(), raster.height()];
+        let size = [before.width(), before.height()];
         let selected = self
             .doc()
             .and_then(|doc| doc.selection.as_ref())
-            .map(|selection| {
-                let mut piece = before.clone();
-                let [ox, oy] = info.style.offset;
-                for (i, pixel) in piece.as_chunks_mut::<4>().0.iter_mut().enumerate() {
-                    let x = ox.saturating_add((i % size[0] as usize) as i64);
-                    let y = oy.saturating_add((i / size[0] as usize) as i64);
-                    let cover = match (u32::try_from(x), u32::try_from(y)) {
-                        (Ok(x), Ok(y)) => selection.at(x, y),
-                        _ => 0.,
-                    };
-                    pixel[3] = (f32::from(pixel[3]) * cover).round() as u8;
+            .and_then(|selection| {
+                if before.is_deep() {
+                    selected_part::<u16>(&before, selection, info.style.offset)
+                } else {
+                    selected_part::<u8>(&before, selection, info.style.offset)
                 }
-                piece
             });
         if selected
             .as_ref()
+            .and_then(RasterTile2D::bytes)
             .is_some_and(|piece| piece.as_chunks::<4>().0.iter().all(|p| p[3] == 0))
         {
             cx.notify(tr!("nothing-to-transform-here"));
@@ -154,27 +145,19 @@ impl SuePaint {
             return;
         }
         let after = if keep && warp.changed() {
-            warp.bend(&settings)
+            warp.bent(&settings)
         } else {
-            Vec::new()
+            None
         };
-        let pixels = if after.is_empty() {
-            &warp.before
-        } else {
-            &after
-        };
-        if let Some(bytes) = doc::raster_mut(&mut cx.world.arena, warp.layer)
-            .and_then(RasterTile2D::bytes_mut)
-            .filter(|bytes| bytes.len() == pixels.len())
-        {
-            bytes.copy_from_slice(pixels);
+        if let Some(raster) = doc::raster_mut(&mut cx.world.arena, warp.layer) {
+            *raster = after.as_ref().unwrap_or(&warp.before).clone();
         }
         if let Some(doc) = self.doc_mut() {
             doc.compositor
                 .refresh(&cx.world.arena, [0, 0, u32::MAX, u32::MAX]);
         }
-        if !after.is_empty()
-            && let Some(patch) = doc::diff_patch(&warp.before, &after, warp.size[0], warp.size[1])
+        if let Some(after) = after
+            && let Some(patch) = crate::depth::patch(&warp.before, &after)
         {
             cx.record(ArenaEdit(sue_core::txn::RasterEdit::new(
                 warp.layer,
@@ -306,7 +289,7 @@ impl SuePaint {
         if filter.to_text().is_some()
             && self.doc().is_some_and(|doc| !doc.picked.is_empty())
             && let Ok(info) = self.paintable(&cx.world.arena)
-            && let Some(raster) = doc::raster(&cx.world.arena, info.id)
+            && let Some(raster) = doc::held(&cx.world.arena, info.id)
         {
             let dialog = FilterDialog::new(
                 filter,
@@ -323,7 +306,9 @@ impl SuePaint {
             .layer_info(&cx.world.arena)
             .map_or([0, 0], |info| info.style.offset);
         self.rewrite(cx, &filter.label(), |pixels, width, height| {
-            filter.apply(pixels, width, height, selection.as_ref(), offset);
+            crate::at_depth!(pixels, pixels => {
+                filter.apply(pixels, width, height, selection.as_ref(), offset);
+            });
         });
     }
 
@@ -336,7 +321,7 @@ impl SuePaint {
                 return;
             }
         };
-        let Some(raster) = doc::raster(&cx.world.arena, info.id) else {
+        let Some(raster) = doc::held(&cx.world.arena, info.id) else {
             return;
         };
         self.dialog = Some(Dialog::Filter(
@@ -406,7 +391,9 @@ impl SuePaint {
             .layer_info(&cx.world.arena)
             .map_or([0, 0], |info| info.style.offset);
         self.rewrite(cx, &tr!("outline-selection"), |pixels, w, h| {
-            crate::fill::paint_mask(pixels, [w, h], offset, &mask, size, rgb, 1.0, alpha_lock);
+            crate::at_depth!(pixels, pixels => {
+                crate::fill::paint_mask(pixels, [w, h], offset, &mask, size, rgb, 1.0, alpha_lock);
+            });
         });
     }
 
@@ -424,8 +411,10 @@ impl SuePaint {
             && target.mask
         {
             let offset = target.offset;
-            match crate::doc::rewrite(&cx.world.arena, target.id, label, |pixels, width, _| {
-                clear_selected(pixels, width, offset, &selection);
+            match crate::doc::rewrite_deep(&cx.world.arena, target.id, label, |pixels, width, _| {
+                crate::at_depth!(pixels, pixels => {
+                    clear_selected(pixels, width, offset, &selection);
+                });
             }) {
                 Ok(Some(edit)) => {
                     Self::apply(cx, edit);
@@ -439,7 +428,7 @@ impl SuePaint {
             .layer_info(&cx.world.arena)
             .map_or([0, 0], |info| info.style.offset);
         self.rewrite(cx, label, |pixels, width, _| {
-            clear_selected(pixels, width, offset, &selection);
+            crate::at_depth!(pixels, pixels => clear_selected(pixels, width, offset, &selection));
         });
     }
 
@@ -683,8 +672,8 @@ fn colorize_edit(
 /// Takes away as much of each pixel's alpha (straight RGBA8, rows
 /// `width` wide, the top left at `offset` in the picture) as `selection`
 /// covers it.
-fn clear_selected(
-    pixels: &mut [u8],
+fn clear_selected<S: Depth>(
+    pixels: &mut [S],
     width: u32,
     offset: [i64; 2],
     selection: &crate::select::Selection,
@@ -697,9 +686,30 @@ fn clear_selected(
         }
         let cover = selection.at(px as u32, py as u32);
         if cover > 0.0 {
-            pixel[3] = (f32::from(pixel[3]) * (1.0 - cover)).round() as u8;
+            pixel[3] = S::round(pixel[3].level() * (1.0 - cover));
         }
     }
+}
+
+/// What of `layer`, which lies at `[ox, oy]` in the picture, `selection`
+/// holds.
+fn selected_part<S: Depth>(
+    layer: &RasterTile2D,
+    selection: &Selection,
+    [ox, oy]: [i64; 2],
+) -> Option<RasterTile2D> {
+    let (width, height) = (layer.width(), layer.height());
+    let mut piece = S::read(layer)?.into_owned();
+    for (i, pixel) in piece.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+        let x = ox.saturating_add((i % width as usize) as i64);
+        let y = oy.saturating_add((i / width as usize) as i64);
+        let cover = match (u32::try_from(x), u32::try_from(y)) {
+            (Ok(x), Ok(y)) => selection.at(x, y),
+            _ => 0.,
+        };
+        pixel[3] = S::round(pixel[3].level() * cover);
+    }
+    S::raster(width, height, layer.format(), piece).ok()
 }
 
 #[cfg(test)]

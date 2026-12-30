@@ -48,6 +48,12 @@ impl Cut {
         .then_some(Self(points))
     }
 
+    /// Any face with a part in front of the near plane, also a whole one.
+    pub(super) fn seen(points: [Point; 3]) -> Option<Self> {
+        (points.iter().any(|p| p[2] > NEAR) && points.iter().flatten().all(|v| v.is_finite()))
+            .then_some(Self(points))
+    }
+
     /// The visible vertices and both new edges' endpoints, in full
     /// camera pixels. Never divide by the depth of a hidden vertex.
     pub(super) fn bounds(&self, lens: &Camera) -> [f32; 4] {

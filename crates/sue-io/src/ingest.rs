@@ -245,6 +245,7 @@ pub fn ingest_bytes(
             | NativeFormat::Gif
             | NativeFormat::Bmp
             | NativeFormat::Tiff
+            | NativeFormat::Exr
             | NativeFormat::Ico),
         ) => match DecodedRaster::decode_picture(&bytes, None) {
             Ok(decoded) => {
@@ -257,7 +258,7 @@ pub fn ingest_bytes(
                     format.name(),
                     [
                         (meta::COLOR, "RGBA".to_owned()),
-                        (meta::BITS, "8".to_owned()),
+                        (meta::BITS, decoded.info.bits_per_sample.to_string()),
                     ],
                     length,
                     elapsed(options.clock, started),

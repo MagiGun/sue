@@ -118,6 +118,7 @@ ttf-parser = "0.25"
 regex = { version = "1", default-features = false, features = ["std", "unicode", "perf"] }
 
 # Export: more picture formats in and out, and FLAC out.
+exr = { version = "1.74", default-features = false }
 flacenc = { version = "0.5", default-features = false }
 image = { version = "0.25", default-features = false, features = ["bmp", "gif", "ico", "png", "pnm", "qoi", "tga", "tiff", "webp"] }
 

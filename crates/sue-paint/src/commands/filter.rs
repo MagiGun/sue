@@ -100,8 +100,10 @@ fn grayscale(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
     let mut changed = false;
     for info in std::iter::once(current).chain(others) {
         let offset = info.style.offset;
-        let made = doc::rewrite(arena, info.id, &label, |pixels, width, height| {
-            GRAY.apply(pixels, width, height, selection.as_ref(), offset);
+        let made = doc::rewrite_deep(arena, info.id, &label, |pixels, width, height| {
+            crate::at_depth!(pixels, pixels => {
+                GRAY.apply(pixels, width, height, selection.as_ref(), offset);
+            });
         });
         match made {
             Ok(Some(step)) => {

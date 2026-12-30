@@ -22,10 +22,12 @@ pub mod brushes;
 mod bytemap;
 pub mod clip;
 pub mod cmc;
+pub mod cut;
 mod formats;
 mod ingest;
 mod jxl;
 mod layered;
+pub mod openexr;
 pub mod pdf;
 pub mod picture_ops;
 mod pictures;
@@ -74,8 +76,9 @@ pub use sniff::{
 };
 pub use tile_cache::{TileCache, TileCacheStats, TileKey};
 pub use video::{
-    MAX_FRAMES, MP4_MOST_BLOCKS, MjpegAvi, MovieError, MovieFormat, MovieQuality, MovieSettings,
-    MovieSink, MovieSound, Nv12, PADDED_NOTE, TICKS_PER_SECOND, decode_frames,
+    FrameEncoder, FramePixels, MAX_FRAMES, MP4_MOST_BLOCKS, MjpegAvi, MovieError, MovieFile,
+    MovieFormat, MovieQuality, MovieSettings, MovieSink, MovieSound, Mp4Packets, Nv12, PADDED_NOTE,
+    PacketHeads, ProRes, ProResMov, ProResProfile, TICKS_PER_SECOND, decode_frames,
     decode_frames_at_rate, mp4_index_first, mp4_set_cadence, rgba_to_nv12, rgba_to_nv12_into,
 };
 
@@ -103,6 +106,7 @@ pub fn builtin_codecs() -> Vec<CodecInfo> {
         codec("JPEG XL", "lossless encode", "zune-jpegxl 0.5"),
         codec("PNG", "decode, encode", "zune-png 0.5"),
         codec("JPEG", "decode", "zune-jpeg 0.5"),
+        codec("OpenEXR", "decode, encode", "exr 1.74"),
         codec("MP3, FLAC, WAV, Ogg Vorbis, AAC", "decode", "symphonia 0.5"),
         codec("WAV", "16-bit PCM encode", "built in"),
         codec("Anything else", "hex and byte map", "built in"),

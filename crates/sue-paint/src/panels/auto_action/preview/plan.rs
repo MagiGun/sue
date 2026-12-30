@@ -261,9 +261,9 @@ impl Plan {
         Ok(out)
     }
 
-    pub fn apply(
+    pub fn apply<S: sue_core::Depth>(
         &self,
-        pixels: &mut [u8],
+        pixels: &mut [S],
         [w, h]: [u32; 2],
         selection: Option<&Selection>,
         offset: [i64; 2],

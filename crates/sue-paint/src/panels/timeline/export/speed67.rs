@@ -6,7 +6,8 @@
 //! Throughput and the 60 Hz budget count view + render. Wall time also includes
 //! initialization, diagnostics and optional encoding, before the parity pass.
 
-use super::{Frames, RenderOptions, Steps, composite, encode_movie};
+use super::movie_tests::encode_movie;
+use super::{Frames, RenderOptions, Steps, composite};
 use crate::anim::{
     self,
     motion::{self, Ease, fx},
@@ -223,6 +224,7 @@ fn verify_movie(frames: &Frames, [w, h]: [u32; 2], hashes: &[u64]) {
         frames,
         sue_io::MovieSettings::new(w, h, 60),
         None,
+        true,
         Steps::NOW,
         |tile, _| {
             let view = frames.view(i).unwrap();

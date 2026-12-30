@@ -2,7 +2,7 @@
 //! the drawing still while its dialogue runs at normal speed.
 
 use super::{Board, timeline};
-use crate::anim::audio::{Mixer, sample_at};
+use crate::anim::audio::{Mixer, limited, sample_at};
 use std::ops::Range;
 use sue_core::{Arena, Rate};
 
@@ -84,7 +84,7 @@ impl Cut {
         {
             let start =
                 i128::from(self.source.start) + i128::from(at) - i128::from(self.picture.start);
-            mix.render(start as u64, out);
+            mix.raw(start as u64, out);
         } else {
             mix.mapped(out, |i| self.position(at + i as u64));
         }
@@ -187,10 +187,13 @@ impl Score {
     /// Write any portion of the board into an interleaved stereo buffer
     /// at the timeline mix rate. Never read past a cut for interpolation.
     pub fn render(&self, first: u64, out: &mut [f32]) {
+        limited(first, out, |first, out| self.raw(first, out));
+    }
+
+    fn raw(&self, first: u64, out: &mut [f32]) {
         let end = first.saturating_add((out.len() / 2) as u64);
         out.fill(0.0);
         let mut written = first;
-        let mut mixed = false;
         for cut in self
             .cuts
             .iter()
@@ -204,7 +207,6 @@ impl Score {
             let until = cut.output.end.min(end);
             let block = &mut out[(start - first) as usize * 2..(until - first) as usize * 2];
             if start < written {
-                mixed = true;
                 let mut scratch = [0.0; 2048];
                 for (i, chunk) in block.chunks_mut(scratch.len()).enumerate() {
                     let extra = &mut scratch[..chunk.len()];
@@ -217,11 +219,6 @@ impl Score {
                 cut.render(mix, start, block);
             }
             written = written.max(until);
-        }
-        if mixed {
-            for value in out {
-                *value = value.clamp(-1.0, 1.0);
-            }
         }
     }
 }

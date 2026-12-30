@@ -493,6 +493,10 @@ swap = Swap
 swap-width-and-height = Swap width and height
 common = Common
 basic-expression-color = Basic expression color:
+color-depth = Color depth
+color-depth-8 = 8 bit
+color-depth-16 = 16 bit
+change-color-depth = Change Color Depth
 color-2 = Color
 gray = Gray
 monochrome = Monochrome
@@ -753,6 +757,26 @@ tga-targa-ellipsis = {"."}tga (Targa)...
 psb-photoshop-big-ellipsis = {"."}psb (Photoshop Big)...
 animated-gif-ellipsis = Animated GIF...
 image-sequence-ellipsis = Image Sequence...
+add-to-queue = Add to Queue
+render-queue = Render Queue
+queue-sequence = Image sequence ({ $format })
+queue-start = Start
+queue-stop = Stop
+queue-retry = Retry
+queue-remove = Remove
+queue-saving = Adding
+queue-waiting = Waiting
+queue-percent = { $percent }%
+queue-done = Done
+queue-not-made = Not made
+queue-empty = The queue is empty
+queue-empty-detail = Add to Queue in the export dialogs puts an export here. You can go on drawing while it is made.
+queue-path = The folder's name has a character Sue cannot write down. Choose another folder.
+queue-no-folder = Sue has no folder to keep the queue in. Press Export instead.
+queue-crashed = Sue closed unexpectedly twice while this was made.
+queue-unreadable = The pictures kept for this export cannot be read ({ $error }). Add it to the queue again.
+queue-file-changed = { $name } changed after this export was added to the queue, so it was left alone. Move or rename it, then press Retry.
+queue-failed = { $name } was not made. { $error }
 animation-cels-ellipsis = Export Animation Cels...
 export-multiple-pages = Export Multiple Pages
 batch-export-ellipsis = Batch Export...
@@ -1489,6 +1513,8 @@ placed-pins = Pins
 placed-dismiss = Hide image controls
 transform-limit = This edit would make the layer too large. The original is unchanged. Try a smaller adjustment.
 import-picture-as-a-layer = Import Picture as a Layer
+exr-title = OpenEXR
+exr-exposure = Exposure
 import-pictures-title = Import Pictures
 import-pictures-count = { $count } pictures come in, in the order of their names. They become:
 import-pictures-as-layers = Separate layers of this canvas
@@ -3728,6 +3754,8 @@ audio-clip-length = The clip lasts { $value } s of { $whole } s.
 audio-clip-changed = The audio clip changed. Open Audio Clip Settings again.
 audio-empty-cut = Leave at least one sample between the cuts.
 avi-pcm-sound = AVI uses uncompressed 16-bit stereo sound at 48 kHz.
+prores-pcm-sound = ProRes uses uncompressed 24-bit stereo sound at 48 kHz.
+movie-without-paper = The Paper layer is left out and the background stays transparent.
 movie-frame-unavailable = Sue could not render timeline frame { $number }. Check the drawing and output frame.
 cels-export-flattened = Each cel is written flattened, a folder cel with everything in it.
 change-settings-ellipsis = Change Settings...
@@ -3951,7 +3979,7 @@ psd-other = other layer settings
 psd-timeline = timeline
 psd-rulers = rulers and guides
 psd-depth = 16-bit color
-psd-opened = Opened { $file } as 8-bit layers. Some details may differ, including { $features }.
+psd-opened = Opened { $file } as layers. Some details may differ, including { $features }.
 psd-review-title = Review Photoshop copy
 psd-review-details = The copy may flatten or omit { $features }. Keep a Sue project for editing.
 psd-adjustment-note = The merged image includes your adjustments. The individual layers will open without them.
@@ -3965,6 +3993,7 @@ gif-gif-ellipsis = {"."}gif (GIF)...
 qoi-qoi-ellipsis = {"."}qoi (QOI)...
 ico-icon-ellipsis = {"."}ico (Icon)...
 ppm-portable-pixmap-ellipsis = {"."}ppm (Portable Pixmap)...
+exr-openexr-ellipsis = {"."}exr (OpenEXR)...
 # 3D Tool Property: the object, camera, light, outline and body shape (P4-16)
 section-camera = Camera
 light-source = Light source
@@ -5220,7 +5249,7 @@ open-comic-available = Opened { $file }. See File > Import Report for layer deta
 import-details-for = { $page } / { $count } entries
 import-details-intro = Original Clip Studio conversion. Editable text uses local fonts. Line breaks, spacing and effects can differ.
 import-details-empty = No import report was saved for this canvas.
-import-photoshop-intro = Photoshop conversion to 8-bit layers. Check the merged image before replacing a file. Live type and effects may only be visible as pixels.
+import-photoshop-intro = Photoshop conversion to pixel layers. Check the merged image before replacing a file. Live type and effects may only be visible as pixels.
 import-photoshop-mask = Layer with mask
 import-photoshop-raster = Raster layer
 page-manager-docked-help = Click to open, drag to move, right-click for more
@@ -7047,6 +7076,7 @@ movie-needs-aac = This encoder cannot write AAC. Choose AVI to keep sound or cle
 movie-aac-sound = MP4 uses stereo AAC at 48 kHz.
 movie-range-silent = This range contains no active sound. The movie will be silent.
 movie-web-no-h264 = This browser has no available H.264 export. Use AVI here.
+movie-install-ffmpeg = Install ffmpeg to add MP4 (H.264) to the list.
 movie-device-no-h264 = H.264 export is unavailable on this device. Use AVI here.
 world-strip-frame = Frame { $frame }
 world-camera-auto-key = Key Camera (auto)
@@ -7236,3 +7266,131 @@ review-finish-drawing = You are drawing on a note, which takes pens, brushes and
 review-over-project = That file is a project. A review file holds no layers, so give it another name.
 review-not-of-this = These notes belong to pictures that are not in this project.
 review-nothing-new = There are no new notes in this file.
+## The Audio Mixer (sue-picture/src/anim/audio/mix.rs, sue-paint/src/panels/timeline/mixer.rs)
+
+audio-mixer = Audio Mixer
+mixer-dialogue = Dialogue
+mixer-music = Music
+mixer-effects = Effects
+mixer-master = Master
+mixer-level = Level
+mixer-pan = Pan
+mixer-level-of = Level of { $name }
+mixer-pan-of = Pan of { $name }
+mixer-goes-to = Where { $name } goes
+mixer-keys-of = Level and pan keys of { $name }
+mixer-center = Center
+mixer-left = L { $value }
+mixer-right = R { $value }
+mixer-mute-letter = M
+mixer-solo-letter = S
+mixer-mute-help = Mute. A muted strip is never heard.
+mixer-solo-help = Solo. Only soloed strips are heard.
+mixer-too-loud = Too loud
+mixer-overload = The mix is too loud. Turn Master down.
+mixer-empty = Import a sound first: File, Import, Audio.
+mixer-no-keys = { $name } has no keys yet. Click Add Keyframe in the Audio Mixer.
+mixer-change-level = Change Level
+mixer-change-pan = Change Pan
+mixer-mute = Mute { $name }
+mixer-unmute = Unmute { $name }
+mixer-solo = Solo { $name }
+mixer-send = Change Where Audio Goes
+mixer-stems-direct = Only in the full mix: { $tracks }
+
+# Edit lists: the storyboard to and from an editing program.
+cut-export = Export Edit List...
+cut-import = Import Edit List...
+cut-export-title = Export Edit List
+cut-import-title = Import Edit List
+cut-format = Format
+cut-otio = OpenTimelineIO (Resolve, Premiere, Hiero)
+cut-edl = Edit decision list, EDL (Avid and others)
+cut-media = Shots
+cut-media-movies = Movies, { $format }
+cut-media-png = Pictures, PNG
+cut-media-none = No files, only the list
+cut-media-folder = The shots and the sounds go in a new folder beside the list.
+cut-media-zip = The list, the shots and the sounds go in one ZIP. Unpack it before you open the list.
+cut-media-names = The list names its shots and sounds without any files. The editor asks for them.
+cut-counts = { $shots ->
+    [one] One shot
+   *[other] { $shots } shots
+}, { $sounds ->
+    [0] no sound
+    [one] one sound
+   *[other] { $sounds } sounds
+}, { $frames } frames at { $rate } fps
+cut-held = Editing programs have no { $rate } fps. Every frame is held for { $count } frames of the list.
+cut-from-timeline = There is no storyboard yet. The timeline is sent as it is, a shot for each of its labels.
+cut-stays = Not in the list:
+cut-muted = The track “{ $name }”, which is not heard.
+cut-mixed = Levels, pans and fades. The sounds are written as they were recorded.
+cut-track = The sound “{ $name }”. An EDL has four sound tracks, and they are taken there.
+cut-edl-rate = An EDL cannot count { $rate } frames a second. Choose OpenTimelineIO.
+cut-file = Edit list
+cut-not-a-list = This is not an OpenTimelineIO file or an EDL.
+cut-damaged = This edit list is damaged.
+cut-empty = This edit list has no shots.
+cut-too-large = This edit list is too large.
+cut-bad-rate = The timecode in this EDL does not fit { $rate } fps. Export it at that rate.
+cut-review = What changes in the storyboard
+cut-review-none = Nothing changes. The storyboard is already like this list.
+cut-review-lost = What Sue cannot take over
+cut-apply = Change Storyboard
+cut-no-shots = None of the shots in this list are from this storyboard.
+cut-unknown = “{ $name }” is not from this storyboard. It is left out.
+cut-moved = “{ $name }” moves from place { $from } to { $to }.
+cut-again = “{ $name }” is used again as shot { $number }.
+cut-renamed = “{ $name }” is now called “{ $to }”.
+cut-length = “{ $name }” lasts { $to } frames instead of { $from }.
+cut-range = “{ $name }” shows frames { $first } to { $last } of its timeline.
+cut-hard = “{ $name }” starts with a cut.
+cut-dissolve = { $count ->
+    [one] “{ $name }” starts with a dissolve of one frame.
+   *[other] “{ $name }” starts with a dissolve of { $count } frames.
+}
+cut-wipe = { $count ->
+    [one] “{ $name }” starts with a wipe of one frame.
+   *[other] “{ $name }” starts with a wipe of { $count } frames.
+}
+cut-removed = “{ $name }” is taken out.
+cut-rate = The list runs at { $from } fps, the storyboard at { $to }. Lengths are rounded to whole frames.
+cut-gap-start = { $count ->
+    [one] One empty frame at the start. The shots move together.
+   *[other] { $count } empty frames at the start. The shots move together.
+}
+cut-gap = { $count ->
+    [one] One empty frame after “{ $name }”. The shots move together.
+   *[other] { $count } empty frames after “{ $name }”. The shots move together.
+}
+cut-off = “{ $name }” is switched off in the list. It is left out.
+cut-nested = “{ $name }” is an edit of its own inside the list. It is left out.
+cut-over = “{ $name }” lies over other shots. It is left out.
+cut-effect = The effect { $effect } on “{ $name }”.
+cut-fade-black = A fade to or from black.
+cut-fade-lost = The fade into “{ $name }”, which has no shot before it to fade from.
+cut-fade-short = { $count ->
+    [0] The fade into “{ $name }”. The shots are too short for it.
+    [one] The fade into “{ $name }” is shortened to one frame, so that each shot keeps a frame of its own.
+   *[other] The fade into “{ $name }” is shortened to { $count } frames, so that each shot keeps a frame of its own.
+}
+cut-kind = The transition { $kind } into “{ $name }”. It becomes a dissolve.
+cut-short = { $count ->
+    [one] “{ $name }” needs one frame more than its timeline has. It plays slower instead.
+   *[other] “{ $name }” needs { $count } frames more than its timeline has. It plays slower instead.
+}
+cut-pace = “{ $name }” shows some drawings a frame earlier or later than the list.
+cut-sounds = { $count ->
+    [one] One sound is moved, trimmed or new in the list. Sue keeps its own sounds with the shots.
+   *[other] { $count } sounds are moved, trimmed or new in the list. Sue keeps its own sounds with the shots.
+}
+cut-sound-fades = { $count ->
+    [one] A crossfade between two sounds.
+   *[other] { $count } crossfades between sounds.
+}
+cut-markers = { $count ->
+    [one] One marker.
+   *[other] { $count } markers.
+}
+cut-second = A second edit in the same file, “{ $name }”. Only the first one is read.

@@ -75,6 +75,10 @@ impl<X: ReversibleTransaction<Arena>> ReversibleTransaction<World> for ArenaEdit
     fn revert(&mut self, world: &mut World) -> Result<(), TxnError> {
         self.0.revert(&mut world.arena)
     }
+
+    fn settle(&mut self, world: &mut World) {
+        self.0.settle(&mut world.arena);
+    }
 }
 
 /// Lifts a rice transaction onto the [`World`].

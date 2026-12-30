@@ -48,8 +48,10 @@ pub(crate) use rows::shade;
 pub use stroke::view_step;
 pub use stroke::{BrushLive, share_brush_pool};
 pub(crate) use tiles::each_index;
-pub(crate) use view::compose;
-pub use view::{FrameView, Skin, flatten_view, render_view, sample_view, shown_pixel};
+pub use view::{
+    FrameView, Skin, flatten_view, render_view, render_view16, sample_view, shown_pixel,
+};
+pub(crate) use view::{compose, float_rows};
 
 use sue_core::{Arena, EntityId, RasterTile2D};
 use sue_model::picture;
@@ -188,7 +190,8 @@ pub fn render(arena: &Arena, picture: EntityId, rect: [u32; 4], options: RenderO
     render_view(arena, picture, rect, options, None)
 }
 
-/// The whole picture flattened into one straight RGBA8 raster.
+/// The whole picture flattened into one straight RGBA8 raster, which
+/// keeps 16-bit samples when the picture does.
 #[must_use]
 pub fn flatten(arena: &Arena, picture: EntityId, options: RenderOptions) -> Option<RasterTile2D> {
     flatten_view(arena, picture, options, None)
@@ -609,6 +612,7 @@ mod tests {
             dpi: 72.0,
             paper: Some(Color::srgb8(255, 255, 255)),
             timelapse: false,
+            deep: false,
         })
         .unwrap();
         edit.apply(&mut arena).unwrap();
@@ -635,6 +639,7 @@ mod tests {
             dpi: 72.,
             timelapse: false,
             paper: Some(Color::srgb8(222, 223, 224)),
+            deep: false,
         })
         .unwrap();
         edit.apply(&mut arena).unwrap();
@@ -860,6 +865,7 @@ mod tests {
             dpi: 72.0,
             paper: Some(Color::srgb8(255, 255, 255)),
             timelapse: false,
+            deep: false,
         })
         .unwrap();
         edit.apply(&mut arena).unwrap();
@@ -932,6 +938,7 @@ mod tests {
             dpi: 72.0,
             paper: Some(Color::srgb8(255, 255, 255)),
             timelapse: false,
+            deep: false,
         })
         .unwrap();
         edit.apply(&mut arena).unwrap();
@@ -1161,6 +1168,7 @@ mod speed {
             dpi: 72.0,
             paper: Some(Color::srgb8(255, 255, 255)),
             timelapse: false,
+            deep: false,
         })
         .unwrap();
         edit.apply(&mut arena).unwrap();
@@ -1409,6 +1417,7 @@ mod speed {
             dpi: 72.0,
             paper: Some(Color::srgb8(255, 255, 255)),
             timelapse: false,
+            deep: false,
         })
         .unwrap();
         edit.apply(&mut arena).unwrap();

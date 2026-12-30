@@ -1,7 +1,7 @@
 //! A sequence and a set of cels share the same delivery rules. Only the
 //! exact file chosen in Save As may be replaced. Generated names are new.
 
-use std::io::{Error, Write};
+use std::io::Write;
 use std::path::{Component, Path, PathBuf};
 
 use sue_io::zip::ZipWriter;
@@ -9,7 +9,7 @@ use sue_platform::fs;
 
 use super::super::forms::valid_component;
 use super::{Done, Staged, Steps};
-use crate::studio::exports::{before_writing, cannot};
+use crate::studio::exports::{cannot, write_file};
 
 #[cfg(test)]
 mod tests;
@@ -27,6 +27,15 @@ impl Pictures {
     pub fn first(&self) -> Option<PathBuf> {
         let first = self.targets.first()?;
         Some(self.archive.as_ref().unwrap_or(first).clone())
+    }
+
+    /// Generated names are never written over a file that is there.
+    pub fn check_free(&self) -> Result<(), String> {
+        let taken = self.targets.iter().find(|path| fs::exists(path));
+        match taken.filter(|_| self.archive.is_none()) {
+            Some(path) => Err(tr!("animation-file-exists", name = path.display())),
+            None => Ok(()),
+        }
     }
 
     pub fn write(
@@ -47,11 +56,11 @@ impl Pictures {
                 u32::MAX as usize - 1
             };
             let mut bytes = 0;
-            fs::write_atomic_with(path, |out| {
-                bytes = self.write_zip(out, limit, encode).map_err(Error::other)?;
-                before_writing(path, steps).map_err(Error::other)
+            write_file(path, steps, |out| {
+                bytes = self.write_zip(out, limit, encode)?;
+                Ok(())
             })
-            .map_err(|error| cannot(&error.to_string()))?;
+            .map_err(|error| cannot(&error))?;
             return Ok(Done {
                 files: 1,
                 frames: self.targets.len(),
@@ -62,9 +71,7 @@ impl Pictures {
         // Check the entire set before rendering. Also require exclusive
         // creation of both temporary and final files in case a name is
         // taken while the worker runs.
-        if let Some(path) = self.targets.iter().find(|path| fs::exists(path)) {
-            return Err(tr!("animation-file-exists", name = path.display()));
-        }
+        self.check_free()?;
         let mut staged = Staged::default();
         encode(&mut |index, bytes| {
             let path = &self.targets[index];

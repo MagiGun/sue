@@ -629,7 +629,7 @@ JPEG or another picture Sue writes saves back in its format, as in Clip
 Studio Paint; once it has more than one layer, Save says the layers will
 be merged into the picture (the canvas keeps them) and asks first. A
 picture that holds more than Sue Paint shows (frames of an animation,
-pages of a TIFF, more than 8 bits a channel, or float pixels) is never
+pages of a TIFF, or float pixels) is never
 written over: Save keeps it in the Sue project instead. File, Save As can
 make a Sue project, a `.clip`, a Photoshop document or a flat picture;
 with Settings (Sue Paint, Save format) on Clip Studio Paint, Save on a new
@@ -3284,3 +3284,136 @@ to the whole member, including all cels of an animation folder.
 Key lighting at the start and end of a move. Use the camera timeline
 to adjust the timing. Return to **Local** to see each model's own
 lighting without losing the shared setup or its keys.
+
+### Color depth
+
+A picture has 8 bits for each color, which is enough for most work.
+Choose **16 bit** when a picture has long soft gradients (skies, skin,
+light) and you plan to correct its tones strongly: 8 bits can show steps
+there, 16 bits stay smooth.
+
+- For a new picture: File, New, **Color depth**.
+- For the picture you have: Edit, Canvas Properties, **Color depth**.
+  Going to 16 bit changes no color. Going back to 8 bit rounds the
+  colors. You can undo both.
+
+All tools work the same. A 16-bit picture needs about twice the memory,
+and big soft brushes take a little longer. Your screen still shows 8
+bits, so you see the difference after a correction and in the files.
+
+Save or export as PSD, PSB, PNG, TIFF, PPM or JPEG XL to keep the 16
+bits. Other formats get the 8-bit look. A 16-bit file opens as a 16-bit
+picture.
+
+These still work in 8 bits, and what they change is exact 8-bit color:
+text, dust removal, 3D layers and images made by the color match tools.
+The Eyedropper picks an 8-bit color.
+
+### Which movie format
+
+- **MP4 (H.264)**: to send, post and watch. On Linux, macOS and FreeBSD
+  install ffmpeg and it appears in the list.
+- **ProRes 422 HQ (MOV)**: to go on in Premiere, Resolve, After Effects or
+  Final Cut. Large files, hardly any loss, no transparency.
+- **ProRes 4444 with transparency (MOV)**: the same with a see-through
+  background. The Paper is left out, so you can lay the animation over
+  another picture.
+- **AVI (Motion JPEG)**: for old programs.
+
+### Render Queue
+
+In an export dialog press **Add to Queue** instead of Export and pick the
+file. The Render Queue window opens. Sue keeps the animation as it is
+now, so you can draw on, even in the same picture.
+
+- The exports are made one after another.
+- **Stop** pauses, **Start** goes on. Closing Sue pauses too; the queue
+  goes on the next time you open Sue.
+- **Remove** takes an export out. **Retry** makes one again that failed.
+- If somebody changed the file in the meantime, Sue leaves it alone and
+  says so. Move or rename it and press Retry.
+- Click a finished export to see its file.
+- You find the window again at File > Export Animation > Render Queue.
+
+The queue is there on Windows, macOS, Linux and FreeBSD.
+
+### Audio Mixer
+
+Open it with **Animation > Audio Mixer** or from an audio track's menu.
+
+- Every audio track has a strip. Drag the fader for its level and the dial
+  for left and right. Ctrl+click puts either back (on a tablet: press long,
+  Reset to Default).
+- **M** mutes, **S** plays only that strip. Muted always wins.
+- The choice on a strip says where the track goes: Dialogue,
+  Music, Effects, or straight to Master. Moving the fader of Music turns all
+  your music down at once.
+- The meter runs while the timeline plays. A mark on Master ("Too loud") means the
+  mix is too loud. Turn Master down and play again. Nothing crackles
+  meanwhile: a limiter holds the peaks.
+- To make a level change over time, go to a frame, press the key button on
+  the strip, go to another frame and move the fader. The keys are on the
+  timeline and in the Graph Editor like all others.
+
+### The sound for a studio
+
+**File > Export Animation > Audio** writes the whole mix as WAV. Tick
+**Also write Dialogue, Music and Effects as files of their own** to get four
+files that fit under each other in any program.
+
+### To an editing program and back
+
+1. Make a storyboard (Animation > Storyboard). Without one the timeline is
+   sent as it is, a shot for each label.
+2. **File > Export Animation > Export Edit List**. Take OpenTimelineIO for
+   Resolve, Premiere and Hiero, EDL for Avid. Choose movies, PNG pictures, or
+   only the list.
+3. Open the list in the editing program. The shots and sounds are in the
+   folder beside it. Keep the two together.
+   A film at 12 or 8 fps arrives at 24 fps with its frames held, because
+   editing programs have no 12 fps. It counts back when it returns.
+4. When the cut changed, save it there as OpenTimelineIO or EDL again and
+   choose **Import Edit List** in Sue. Sue shows what will change in your
+   storyboard first. One Undo takes all of it back.
+
+Sue takes over the order and the lengths of your shots, their fades and
+names. New clips, effects and moved sounds stay in the editing program. Sue
+lists them so you know.
+
+### OpenEXR
+
+OpenEXR (.exr) is the file of film and 3D programs. Colors in it are
+light, not paint, so they can be brighter than white.
+
+**Opening one.** Use File > Open, or drop the file on Sue. Each layer in
+it becomes a layer with its name. The finished picture is at the bottom
+and shows; the other layers are off. Depth, normals and ids become gray
+layers, also off. When something in the file is brighter than white, Sue
+asks for the **Exposure**: lower it until you like the picture. A
+numbered run of files (name.0001.exr, name.0002.exr) comes in like any
+image sequence: drop them all at once on the canvas, or choose them all in
+File > Import > Image. There is one Exposure for all. A file you open as
+a canvas of its own makes a picture of 16 bits.
+
+Sue paints in the colors of a screen. What is brighter than white after
+the Exposure becomes white.
+
+**Writing one.** File > Export (Single Layer) > .exr (OpenEXR).
+
+- **Layers**: every layer and folder by itself too, with its name, next to
+  the finished picture. Correction layers change what is below them and
+  have nothing to show alone, so they are only in the finished picture.
+- **World passes**: when the picture has a World Space camera, what it
+  sees taken apart. `color`, `light`, `shadow` and `ink` added together
+  (Plus in Nuke, Add in After Effects) are the camera's layer. They can be
+  below zero where they darken, so do not clamp them. `Z` is how far away
+  things are. `CryptoObject` is for the Cryptomatte tool: click a layer to
+  get a mask of it. `motion` is how many pixels each point moves to the
+  next frame, right and up.
+
+The file is linear with the usual sRGB colors (Rec. 709) and premultiplied
+alpha. Read it as "linear" or "scene linear", not as "raw".
+
+**A sequence.** File > Export Animation > Image Sequence with the format
+OpenEXR has the same two choices, and so has the Render Queue. Every
+frame has the same channels, also where a layer is empty.

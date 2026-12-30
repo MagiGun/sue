@@ -755,10 +755,11 @@ impl AppletContext<'_> {
 
     /// Records `txn`, whose effect already happened in place (a finished
     /// paint stroke), closing any open typing group first.
-    pub fn record<X>(&mut self, txn: X) -> sue_core::NodeId
+    pub fn record<X>(&mut self, mut txn: X) -> sue_core::NodeId
     where
         X: ReversibleTransaction<World> + 'static,
     {
+        txn.settle(self.world);
         self.typing.flush(self.history);
         self.history.record(txn)
     }

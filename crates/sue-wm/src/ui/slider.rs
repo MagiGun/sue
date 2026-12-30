@@ -1494,6 +1494,13 @@ impl<'a> TallSlider<'a> {
     }
 }
 
+/// The track of a tall slider shown in `lane`: its top is the highest
+/// value and its bottom the lowest, for a scale or a meter beside it.
+#[must_use]
+pub fn tall_track(ui: &Ui, lane: Rect) -> Rect {
+    TallGeometry::new(ui.painter(), lane, Density::of(ui), false).track
+}
+
 /// Where the parts of a tall slider lie, on whole screen pixels so its
 /// checkerboard stays crisp.
 struct TallGeometry {

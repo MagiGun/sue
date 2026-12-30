@@ -648,7 +648,7 @@ impl SueApplet for SuePaint {
             },
         );
         // Gray and float pixels cannot be painted on as they are. The
-        // canvas gets an 8-bit copy, and the picture itself stays as it
+        // canvas gets a copy it can paint on, and the picture itself stays as it
         // was: nothing of it is lost, and Save asks where to write.
         let copy = cx.arena().get_by_id(entity).ok().and_then(|found| {
             let raster = found.component(ComponentKind::RasterTile2D)?.as_raster()?;
@@ -670,6 +670,9 @@ impl SueApplet for SuePaint {
                 .with_property(picture::WIDTH, i64::from(width))
                 .with_property(picture::HEIGHT, i64::from(height))
                 .with_property(picture::DPI, 72.0);
+            if rgba.is_deep() {
+                image = image.with_property(picture::DEPTH, 16_i64);
+            }
             if let Some(source) = source {
                 image = image.with_meta(sue_io::meta::SOURCE, source);
             }
@@ -837,14 +840,16 @@ impl SueApplet for SuePaint {
         // So do the exports running in the background: each says how it
         // went when it ends.
         self.poll_exports(cx);
+        let queue = self.poll_queue(cx);
         sue_wm::Tick {
             wake: (self
                 .files
                 .batch
                 .as_ref()
                 .is_some_and(sue_wm::job_list::JobList::busy)
-                || self.exports.busy())
-            .then(|| cx.view.now + std::time::Duration::from_millis(100)),
+                || self.exports.busy()
+                || queue)
+                .then(|| cx.view.now + std::time::Duration::from_millis(100)),
             ..sue_wm::Tick::default()
         }
     }
@@ -1131,6 +1136,12 @@ impl SueApplet for SuePaint {
                 }
                 true
             }
+            // Add to Queue in an export dialog (the snapshot tour).
+            "dialog/add-to-queue" => {
+                self.dialog = None;
+                self.anim_ui.pending.queue = true;
+                true
+            }
             "dialog/close" => {
                 self.dialog = None;
                 self.save_ask = None;
@@ -1295,6 +1306,8 @@ impl SuePaint {
             "anim-motion-write" => self.export_motion(cx, path),
             "anim-board-pdf" => self.write_board(cx, path, false),
             "anim-board-avi" => self.write_board(cx, path, true),
+            "anim-cut-write" => self.write_cut(cx, path),
+            "anim-cut-read" => self.read_cut(cx, path),
             "colorset-import" => self.import_color_set(cx, path),
             "colorset-export" => self.export_color_set(cx, path),
             _ => {}

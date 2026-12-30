@@ -26,8 +26,10 @@
 //! go, the pieces are laid in for real, redoing only the pixels they
 //! covered or cover now.
 
+use std::borrow::Cow;
+
 use egui::{Id, Key, Modifiers, Pos2, Rect, Ui, Vec2, pos2};
-use sue_core::{EntityId, RasterTile2D};
+use sue_core::{Depth, EntityId, RasterTile2D};
 use sue_wm::icons::Icon;
 use sue_wm::ui::{Elevation, Radius, Space, Tip};
 use sue_wm::{AppletContext, ArenaEdit, Theme};
@@ -157,9 +159,12 @@ impl Default for TransformPrefs {
 pub(crate) struct Part {
     pub layer: EntityId,
     pub size: [u32; 2],
-    pub before: Vec<u8>,
+    pub before: RasterTile2D,
     pub rest: Vec<u8>,
     pub piece: Vec<u8>,
+    /// `rest` and `piece` of a layer of 16 bits a channel. The preview
+    /// shows 8; what is kept comes from these.
+    pub deep: Option<(Vec<u16>, Vec<u16>)>,
     /// The piece's rectangle in the layer's pixels.
     pub rect: [u32; 4],
     pub offset: [i64; 2],
@@ -180,10 +185,21 @@ impl Part {
     /// The layer without the piece, or with it when the original stays.
     fn base(&self, keep_original: bool) -> &[u8] {
         if keep_original {
-            &self.before
+            self.before.bytes().unwrap_or_default()
         } else {
             &self.rest
         }
+    }
+
+    /// [`Self::base`] and the piece at 16 bits, for a layer that has them.
+    fn at_depth(&self, keep_original: bool) -> Option<(Cow<'_, [u16]>, &[u16])> {
+        let (rest, piece) = self.deep.as_ref()?;
+        let base = if keep_original {
+            u16::read(&self.before)?
+        } else {
+            Cow::Borrowed(rest.as_slice())
+        };
+        Some((base, piece))
     }
 }
 
@@ -415,30 +431,42 @@ impl TransformSession {
         self.mesh.as_ref().map(|mesh| mesh.to.clone())
     }
 
-    /// The pixels of part `index` as the box puts them, sampled as
-    /// `interpolation` says.
-    fn render(
+    /// Part `index` as the box puts it, at the depth of its layer.
+    fn rendered(
         &self,
         index: usize,
         keep_original: bool,
         interpolation: transform::Interpolation,
-    ) -> Vec<u8> {
+    ) -> Option<RasterTile2D> {
+        let part = &self.parts[index];
+        match part.at_depth(keep_original) {
+            Some((base, piece)) => {
+                extend::layer_of(part.size, self.render(index, &base, piece, interpolation))
+            }
+            None => extend::layer_of(
+                part.size,
+                self.render(index, part.base(keep_original), &part.piece, interpolation),
+            ),
+        }
+    }
+
+    /// The pixels of part `index` as the box puts them: its `piece` over
+    /// `base`, sampled as `interpolation` says.
+    fn render<S: Depth>(
+        &self,
+        index: usize,
+        base: &[S],
+        piece: &[S],
+        interpolation: transform::Interpolation,
+    ) -> Vec<S> {
         let part = &self.parts[index];
         let [w, h] = part.size;
         if let Some(mesh) = &self.mesh {
-            let bent = part.mesh_pixels(mesh, extend::Frame::new(part.size));
-            return over(part.base(keep_original), &bent);
+            let bent = part.mesh_pixels(piece, mesh, extend::Frame::new(part.size));
+            return over(base, &bent);
         }
         let local = self.local_quad(index, &self.quad());
-        transform::place_with(
-            part.base(keep_original),
-            w,
-            h,
-            &part.piece,
-            part.piece_size(),
-            &local,
-            interpolation,
-        )
+        transform::place_with(base, w, h, piece, part.piece_size(), &local, interpolation)
     }
 }
 
@@ -485,7 +513,12 @@ impl TransformSession {
         if self.mesh.is_some() || kept_before != Some(keep) {
             // A full redraw: the bend or the base under the piece changed.
             if let Some(&(_, _, keep_now, sampling)) = target {
-                bytes.copy_from_slice(&self.render(index, keep_now, sampling));
+                bytes.copy_from_slice(&self.render(
+                    index,
+                    part.base(keep_now),
+                    &part.piece,
+                    sampling,
+                ));
             } else {
                 bytes.copy_from_slice(part.base(keep));
             }
@@ -742,32 +775,31 @@ fn ghost_pixels(piece: &[u8], width: u32, height: u32, lod: u32) -> ([usize; 2],
     (inner, texture)
 }
 
-/// `top` (straight RGBA8) laid over `under`, the same size.
-fn over(under: &[u8], top: &[u8]) -> Vec<u8> {
+/// `top` (straight RGBA) laid over `under`, the same size.
+fn over<S: Depth>(under: &[S], top: &[S]) -> Vec<S> {
     let mut out = under.to_vec();
     over_into(&mut out, top);
     out
 }
 
-fn over_into(out: &mut [u8], top: &[u8]) {
+fn over_into<S: Depth>(out: &mut [S], top: &[S]) {
     for (pixel, source) in out
         .as_chunks_mut::<4>()
         .0
         .iter_mut()
         .zip(top.as_chunks::<4>().0)
     {
-        let a = f32::from(source[3]) / 255.0;
+        let a = source[3].unit();
         if a <= 0.0 {
             continue;
         }
-        let below = f32::from(pixel[3]) / 255.0;
+        let below = pixel[3].unit();
         let alpha = a + below * (1.0 - a);
         for channel in 0..3 {
-            let mixed =
-                f32::from(source[channel]) * a + f32::from(pixel[channel]) * below * (1.0 - a);
-            pixel[channel] = (mixed / alpha).round().clamp(0.0, 255.0) as u8;
+            let mixed = source[channel].level() * a + pixel[channel].level() * below * (1.0 - a);
+            pixel[channel] = S::round(mixed / alpha);
         }
-        pixel[3] = (alpha * 255.0).round() as u8;
+        pixel[3] = S::round(alpha * 255.0);
     }
 }
 
@@ -891,17 +923,29 @@ impl SuePaint {
                 }
                 continue;
             }
-            let Some(raster) = doc::raster(&cx.world.arena, info.id) else {
+            let Some(before) = doc::held(&cx.world.arena, info.id) else {
                 continue;
             };
-            let Some(before) = raster.bytes().map(<[u8]>::to_vec) else {
-                continue;
-            };
-            let size = [raster.width(), raster.height()];
+            let size = [before.width(), before.height()];
             let shifted = selection.map(|selection| selection.shifted(info.style.offset));
-            let Some((rect, piece, rest)) =
-                transform::lift(&before, size[0], size[1], shifted.as_ref())
-            else {
+            let (width, height, shifted) = (size[0], size[1], shifted.as_ref());
+            // Opacity too faint for 8 bits is part of a deep piece, so its
+            // rectangle can be larger: the preview is cut the same way.
+            let lifted = if before.is_deep() {
+                before
+                    .samples16()
+                    .and_then(|samples| transform::lift(&samples, width, height, shifted))
+                    .map(|(rect, piece, rest)| {
+                        let rounded = |samples: &[u16]| samples.iter().map(|v| v.byte()).collect();
+                        (rect, rounded(&piece), rounded(&rest), Some((rest, piece)))
+                    })
+            } else {
+                before
+                    .bytes()
+                    .and_then(|bytes| transform::lift(bytes, width, height, shifted))
+                    .map(|(rect, piece, rest)| (rect, piece, rest, None))
+            };
+            let Some((rect, piece, rest, deep)) = lifted else {
                 continue;
             };
             parts.push(Part {
@@ -910,6 +954,7 @@ impl SuePaint {
                 before,
                 rest,
                 piece,
+                deep,
                 rect,
                 offset: info.style.offset,
             });
@@ -1000,7 +1045,7 @@ impl SuePaint {
             let part = &session.parts[index];
             let Some(bytes) = doc::raster_mut(&mut cx.world.arena, part.layer)
                 .and_then(RasterTile2D::bytes_mut)
-                .filter(|bytes| bytes.len() == part.before.len())
+                .filter(|bytes| bytes.len() == part.rest.len())
             else {
                 continue;
             };
@@ -1096,11 +1141,8 @@ impl SuePaint {
         }
         if !keep || frames.is_err() {
             for part in &session.parts {
-                if let Some(bytes) = doc::raster_mut(&mut cx.world.arena, part.layer)
-                    .and_then(RasterTile2D::bytes_mut)
-                    .filter(|bytes| bytes.len() == part.before.len())
-                {
-                    bytes.copy_from_slice(&part.before);
+                if let Some(raster) = doc::raster_mut(&mut cx.world.arena, part.layer) {
+                    *raster = part.before.clone();
                 }
             }
             if let Some(doc) = self.docs.get_mut(self.active) {
@@ -1121,16 +1163,13 @@ impl SuePaint {
                     continue;
                 }
                 let part = &session.parts[index];
-                let after = session.render(index, keep_original, interpolation);
-                if let Some(bytes) = doc::raster_mut(&mut cx.world.arena, part.layer)
-                    .and_then(RasterTile2D::bytes_mut)
-                    .filter(|bytes| bytes.len() == after.len())
-                {
-                    bytes.copy_from_slice(&after);
+                let Some(after) = session.rendered(index, keep_original, interpolation) else {
+                    continue;
+                };
+                if let Some(raster) = doc::raster_mut(&mut cx.world.arena, part.layer) {
+                    *raster = after.clone();
                 }
-                if let Some(patch) =
-                    doc::diff_patch(&part.before, &after, part.size[0], part.size[1])
-                {
+                if let Some(patch) = crate::depth::patch(&part.before, &after) {
                     cx.record(ArenaEdit(sue_core::txn::RasterEdit::new(
                         part.layer,
                         label.clone(),
@@ -2609,10 +2648,10 @@ mod tests {
 
     #[test]
     fn laying_over_mixes_straight_alpha() {
-        let under = [0, 0, 255, 255, 0, 0, 0, 0];
-        let top = [255, 0, 0, 255, 255, 0, 0, 0];
+        let under = [0_u8, 0, 255, 255, 0, 0, 0, 0];
+        let top = [255_u8, 0, 0, 255, 255, 0, 0, 0];
         assert_eq!(over(&under, &top), [255, 0, 0, 255, 0, 0, 0, 0]);
-        let half = [255, 0, 0, 128, 0, 0, 0, 0];
+        let half = [255_u8, 0, 0, 128, 0, 0, 0, 0];
         let mixed = over(&under, &half);
         assert_eq!(mixed[3], 255);
         assert!(mixed[0] > 120 && mixed[2] > 120);

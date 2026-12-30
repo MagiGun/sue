@@ -278,6 +278,7 @@ const WINDOW_PALETTES: [&[(&str, Palette)]; 5] = [
         ("window.layer_property", Palette::LayerProperty),
         ("window.cels", Palette::Cels),
         ("window.timeline", Palette::Timeline),
+        ("window.audio_mixer", Palette::Mixer),
     ],
     &[
         ("window.navigator", Palette::Navigator),
@@ -440,6 +441,7 @@ pub fn menus() -> Vec<Menu> {
                         item("file.export.psb"),
                         item("file.export.psd"),
                         item("file.export.jxl"),
+                        item("file.export.exr"),
                         item("file.duplicate.gif"),
                         item("file.duplicate.qoi"),
                         item("file.duplicate.ico"),
@@ -462,26 +464,31 @@ pub fn menus() -> Vec<Menu> {
                         item("file.export.psb"),
                         item("file.export.psd"),
                         item("file.export.jxl"),
+                        item("file.export.exr"),
                         item("file.duplicate.gif"),
                         item("file.duplicate.qoi"),
                         item("file.duplicate.ico"),
                         item("file.duplicate.ppm"),
                     ],
                 ),
-                sub(
-                    &tr!("export-animation"),
-                    vec![
+                sub(&tr!("export-animation"), {
+                    let mut items = vec![
                         item("file.export.sequence"),
                         item("file.export.gif"),
                         item("file.export.apng"),
                         item("file.export.webp_animation"),
                         item("file.export.movie"),
                         item("file.export.audio"),
+                        item("anim.storyboard.export"),
                         item("file.export.cels"),
                         item("file.export.exposure_sheet"),
                         item("file.export.xdts"),
-                    ],
-                ),
+                    ];
+                    if crate::studio::queue::offered() {
+                        items.extend([SEP, item("file.export.queue")]);
+                    }
+                    items
+                }),
                 sub(
                     &tr!("export-multiple-pages"),
                     vec![
@@ -841,8 +848,11 @@ pub fn menus() -> Vec<Menu> {
                         item("anim.storyboard.add"),
                         item("anim.storyboard.prev"),
                         item("anim.storyboard.next"),
+                        item("anim.storyboard.export"),
+                        item("anim.storyboard.import"),
                     ],
                 ),
+                item("anim.audio.mixer"),
                 sub(
                     &tr!("show-animation-cels"),
                     vec![

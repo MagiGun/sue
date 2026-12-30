@@ -116,7 +116,7 @@ impl Session {
                 return Ok(source.clone());
             }
             let path = self.input_copy(name)?;
-            let read = sue_paint::read_cel(&path);
+            let read = sue_paint::read_cel(&path, 0.0);
             let _ = std::fs::remove_file(&path);
             let source = read?;
             if timing.hold_identical {

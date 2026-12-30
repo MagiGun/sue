@@ -113,6 +113,8 @@ pub(crate) enum Dialog {
     Frame(crate::comic::FrameSpec),
     /// Several pictures came in at once: what they become.
     ImportMany(crate::studio::import_many::ImportMany),
+    /// OpenEXR with light above white: how much of it to keep.
+    OpenExr(Box<crate::studio::OpenExrQuestion>),
     BrushInstall(Box<crate::brush_rows::share::Package>),
     MaterialPack(Box<material_pack::Review>),
     /// Review all selected files, including selections hidden by a search.
@@ -290,6 +292,8 @@ const TITLE_ROOM: f32 = 64.0;
 #[derive(Clone, Debug, Default, PartialEq)]
 struct Footer {
     accept: Option<String>,
+    /// Another way to accept (Add to Queue).
+    alternate: Option<String>,
     cancel: Option<String>,
     extra: Option<String>,
     /// Accepting destroys something: focus starts on Cancel.
@@ -344,7 +348,10 @@ impl Footer {
     }
 
     fn is_empty(&self) -> bool {
-        self.accept.is_none() && self.cancel.is_none() && self.extra.is_none()
+        self.accept.is_none()
+            && self.alternate.is_none()
+            && self.cancel.is_none()
+            && self.extra.is_none()
     }
 }
 
@@ -485,6 +492,7 @@ impl Dialog {
                 },
             ),
             Dialog::ImportMany(_) => Look::new(tr!("import-pictures-title"), Form, ok()),
+            Dialog::OpenExr(_) => Look::new(tr!("exr-title"), Form, ok()),
             Dialog::Canvas(_) => Look::new(tr!("change-canvas-size"), Narrow, ok()),
             Dialog::Resolution(_) => Look::new(tr!("change-image-resolution"), Narrow, ok()),
             Dialog::Text(..) => Look::new(tr!("text"), Wide, ok()).enter_is_the_bodys(),
@@ -542,6 +550,7 @@ impl Dialog {
                 Wide,
                 Footer {
                     accept: preview.apply_caption(),
+                    alternate: None,
                     cancel: Some(tr!("cancel")),
                     extra: preview.can_save().then(|| tr!("auto-preview-save")),
                     danger: false,
@@ -609,12 +618,28 @@ impl Dialog {
             Dialog::Anim(dialog) => Look::new(
                 dialog.title(),
                 Width::Points(dialog.size().x),
-                match **dialog {
+                match &**dialog {
                     AnimDialog::StopTimelapse(..) => Footer::none(),
+                    AnimDialog::CutExport(_) => Footer {
+                        accept: Some(tr!("export")),
+                        ..Footer::ok_cancel()
+                    },
+                    AnimDialog::CutReview(review) if review.changes() => Footer {
+                        accept: Some(tr!("cut-apply")),
+                        ..Footer::ok_cancel()
+                    },
+                    AnimDialog::CutReview(_) => Footer::close(),
                     AnimDialog::GoToFrame(_) => Footer {
                         accept: Some(tr!("go-to-frame-go")),
                         ..Footer::ok_cancel()
                     },
+                    AnimDialog::Movie(..) | AnimDialog::Sequence(_) | AnimDialog::Animated(_) => {
+                        Footer {
+                            accept: Some(tr!("export")),
+                            alternate: crate::studio::queue::offered().then(|| tr!("add-to-queue")),
+                            ..Footer::ok_cancel()
+                        }
+                    }
                     _ => ok(),
                 },
             ),
@@ -750,6 +775,9 @@ impl SuePaint {
         if let Dialog::MaterialPack(review) = &dialog {
             host = host.accept_enabled(review.has_selection());
         }
+        if let Some(label) = &look.footer.alternate {
+            host = host.alternate(label.clone());
+        }
         if let Some(label) = &look.footer.extra {
             host = host.extra(label.clone());
         }
@@ -803,14 +831,18 @@ impl SuePaint {
         });
         let mut outcome = shown.inner;
         match shown.answer {
-            Some(Answer::Accept) if outcome == Outcome::Invalid => {}
-            Some(Answer::Accept) => outcome = Outcome::Ok,
+            Some(Answer::Accept | Answer::Alternate) if outcome == Outcome::Invalid => {}
+            Some(answer @ (Answer::Accept | Answer::Alternate)) => {
+                // Read by the export whose file is picked next.
+                self.anim_ui.pending.queue = answer == Answer::Alternate;
+                outcome = Outcome::Ok;
+            }
             Some(Answer::Cancel) => outcome = Outcome::Cancel,
             Some(Answer::Extra) => {
                 self.dialog_extra(cx, &mut dialog);
                 outcome = Outcome::Open;
             }
-            Some(Answer::Alternate) | None => {}
+            None => {}
         }
         // A dialog whose body has its own buttons still takes Enter as
         // OK when nothing holds the keys.
@@ -868,6 +900,7 @@ impl SuePaint {
             Dialog::BrushInstall(package) => brush_install::body(ui, package, theme),
             Dialog::RecoverLettering(preview) => recover_lettering::body(ui, preview, theme),
             Dialog::ImportMany(many) => crate::studio::import_many::import_many_ui(ui, many, theme),
+            Dialog::OpenExr(question) => question.show(ui, theme),
             Dialog::Text(_, lettering) => text_ui(ui, lettering, self.main, self.sub, theme),
             Dialog::Onion(onion) => onion_ui(ui, onion, theme),
             Dialog::SelectBy(kind, amount) => select_by_ui(ui, kind, amount, theme),
@@ -1027,6 +1060,7 @@ impl SuePaint {
             Dialog::BrushInstall(package) => self.brush_install_ok(cx, &package),
             Dialog::RecoverLettering(preview) => self.recover_lettering_ok(cx, &preview),
             Dialog::ImportMany(many) => self.import_many_ok(cx, &many),
+            Dialog::OpenExr(question) => self.openexr_ok(cx, &question),
             Dialog::Text(layer, lettering) => self.put_text(cx, layer, &lettering),
             Dialog::Perspective(perspective) => self.perspective_ok(cx, perspective),
             Dialog::Timelapse(dialog) => self.ask_export_timelapse(cx, dialog.export),
@@ -1114,6 +1148,7 @@ impl SuePaint {
             | Dialog::BrushInstall(_)
             | Dialog::RecoverLettering(_)
             | Dialog::ImportMany(_)
+            | Dialog::OpenExr(_)
             | Dialog::Canvas(_)
             | Dialog::Resolution(_)
             | Dialog::Text(..)

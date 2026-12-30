@@ -18,7 +18,7 @@ pub struct Pick {
     pub blank: bool,
 }
 
-fn inside([x, y]: [f32; 2], [w, h]: [u32; 2]) -> bool {
+pub(super) fn inside([x, y]: [f32; 2], [w, h]: [u32; 2]) -> bool {
     x >= 0. && y >= 0. && x < w as f32 && y < h as f32
 }
 
@@ -88,7 +88,7 @@ pub fn pick(
 }
 
 #[derive(Clone, Debug)]
-struct LayerMap {
+pub(super) struct LayerMap {
     offset: [f32; 2],
     motion: Option<SampleMap>,
     affine: [f32; 6],
@@ -105,7 +105,7 @@ fn solve([a, b, c, d]: [f32; 4], [x, y]: [f32; 2]) -> Option<[f32; 2]> {
 }
 
 impl LayerMap {
-    fn new(arena: &Arena, id: EntityId, frame: Option<&FrameView>) -> Option<Self> {
+    pub(super) fn new(arena: &Arena, id: EntityId, frame: Option<&FrameView>) -> Option<Self> {
         Some(Self {
             offset: LayerStyle::of(arena.get_by_id(id).ok()?)
                 .offset
@@ -118,19 +118,19 @@ impl LayerMap {
         })
     }
 
-    fn at(&self, point: [f32; 2]) -> [f32; 2] {
+    pub(super) fn at(&self, point: [f32; 2]) -> [f32; 2] {
         self.motion.as_ref().map_or(point, |m| m.at(point))
     }
 
-    fn local(&self, point: [f32; 2]) -> [f32; 2] {
+    pub(super) fn local(&self, point: [f32; 2]) -> [f32; 2] {
         [point[0] - self.offset[0], point[1] - self.offset[1]]
     }
 
-    fn picture(&self, point: [f32; 2]) -> [f32; 2] {
+    pub(super) fn picture(&self, point: [f32; 2]) -> [f32; 2] {
         [point[0] + self.offset[0], point[1] + self.offset[1]]
     }
 
-    fn forward(&self, [x, y]: [f32; 2]) -> Option<[f32; 2]> {
+    pub(super) fn forward(&self, [x, y]: [f32; 2]) -> Option<[f32; 2]> {
         let [a, b, c, d, tx, ty] = self.affine;
         let mut p = solve([a, b, c, d], [x - tx, y - ty])?;
         if !self.pins {

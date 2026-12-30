@@ -96,7 +96,7 @@ pub use property::{
     PROPERTY_LABEL_WIDTH, PropertyGrid, PropertyRow, property_grid, property_label,
 };
 pub use scroll::ScrollView;
-pub use slider::{RangeSlider, Scale, Slider, TallSlider, range, slider, tall_slider};
+pub use slider::{RangeSlider, Scale, Slider, TallSlider, range, slider, tall_slider, tall_track};
 pub use splitter::{SplitAxis, Splitter, splitter};
 pub use tabs::{SideOutput, SidebarTabs, Tab, TabStrip, TabsOutput, sidebar_tabs, tab_strip};
 pub use toast::{Toast, ToastEvent, ToastId, ToastRects, Toasts, Tone};

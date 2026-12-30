@@ -249,9 +249,9 @@ impl Rows {
                 at = next;
             }
         }
-        self.alpha.restore(&mut rgba);
+        self.alpha.restore(&mut rgba, &mut []);
         self.profile
-            .convert(std::iter::once(rgba.as_mut_slice()))
+            .convert(std::iter::once((rgba.as_mut_slice(), [].as_mut_slice())))
             .ok()?;
         RasterTile2D::from_bytes(width as u32, height as u32, PixelFormat::Rgba8, rgba).ok()
     }
@@ -301,6 +301,7 @@ mod tests {
             height: 8,
             layers: vec![PsdLayer::pixels("Ink", 0, 0, 16, 8, vec![0; 128 * 4])],
             merged,
+            ..Psd::default()
         };
         for big in [false, true] {
             let mut bytes = encode_psd(&doc, big).unwrap();

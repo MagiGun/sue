@@ -8,7 +8,7 @@ use super::{
 };
 use crate::studio::WarpSession;
 use crate::warp;
-use sue_core::EntityId;
+use sue_core::{Depth, EntityId};
 
 /// Coordinates of a replacement raster in the original layer.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -67,8 +67,8 @@ impl Frame {
         [x - self.origin[0] as f32, y - self.origin[1] as f32]
     }
 
-    fn pad(self, pixels: &[u8], [w, h]: [u32; 2]) -> Vec<u8> {
-        let mut out = vec![0; self.size[0] as usize * self.size[1] as usize * 4];
+    fn pad<S: Depth>(self, pixels: &[S], [w, h]: [u32; 2]) -> Vec<S> {
+        let mut out = vec![S::ZERO; self.size[0] as usize * self.size[1] as usize * 4];
         let [dx, dy] = self.origin.map(|v| (-v) as usize);
         let stride = w as usize * 4;
         for row in 0..h as usize {
@@ -83,16 +83,15 @@ impl Frame {
         cx: &mut AppletContext<'_>,
         layer: EntityId,
         offset: [i64; 2],
-        before: &[u8],
-        after: Vec<u8>,
+        before: &RasterTile2D,
+        after: Option<RasterTile2D>,
         label: &str,
     ) {
         use sue_core::txn::{Batch, ReplaceComponent, SetProperty};
         // Preview is temporary. ReplaceComponent must retain the original
         // bytes, never a snapshot of an intermediate handle drag.
         restore(cx, layer, before);
-        let [w, h] = self.size;
-        let Ok(grown) = RasterTile2D::from_bytes(w, h, sue_core::PixelFormat::Rgba8, after) else {
+        let Some(grown) = after else {
             cx.fail(tr!("transform-limit"));
             return;
         };
@@ -112,19 +111,27 @@ impl Frame {
     }
 }
 
-fn restore(cx: &mut AppletContext<'_>, layer: EntityId, before: &[u8]) {
-    if let Some(bytes) = doc::raster_mut(&mut cx.world.arena, layer)
-        .and_then(RasterTile2D::bytes_mut)
-        .filter(|bytes| bytes.len() == before.len())
-    {
-        bytes.copy_from_slice(before);
+fn restore(cx: &mut AppletContext<'_>, layer: EntityId, before: &RasterTile2D) {
+    if let Some(raster) = doc::raster_mut(&mut cx.world.arena, layer) {
+        *raster = before.clone();
     }
 }
 
+/// `samples` as the pixels of a layer of `size`.
+pub(super) fn layer_of<S: Depth>([w, h]: [u32; 2], samples: Vec<S>) -> Option<RasterTile2D> {
+    S::raster(w, h, sue_core::PixelFormat::Rgba8, samples).ok()
+}
+
 impl Part {
-    /// Only the lifted pixels are sampled. A second, layer-sized copy of
-    /// the piece would be particularly expensive on large mobile canvases.
-    pub(super) fn mesh_pixels(&self, mesh: &Lattice, frame: Frame) -> Vec<u8> {
+    /// Only the lifted pixels (`piece`) are sampled. A second, layer-sized
+    /// copy of the piece would be particularly expensive on large mobile
+    /// canvases.
+    pub(super) fn mesh_pixels<S: Depth>(
+        &self,
+        piece: &[S],
+        mesh: &Lattice,
+        frame: Frame,
+    ) -> Vec<S> {
         let [left, top, _, _] = self.picture_rect();
         let [ox, oy] = self.offset.map(|v| v as f32);
         let from: Vec<_> = mesh.from.iter().map(|[x, y]| [x - left, y - top]).collect();
@@ -134,10 +141,10 @@ impl Part {
             .map(|[x, y]| frame.point([x - ox, y - oy]))
             .collect();
         let faces = warp::lattice_faces([mesh.columns, mesh.rows], &from, &to);
-        let mut out = vec![0; frame.size[0] as usize * frame.size[1] as usize * 4];
+        let mut out = vec![S::ZERO; frame.size[0] as usize * frame.size[1] as usize * 4];
         warp::draw_bend(
             (&mut out, frame.size),
-            (&self.piece, self.piece_size()),
+            (piece, self.piece_size()),
             &faces,
             warp::Interpolation::Smooth,
             false,
@@ -177,9 +184,34 @@ impl TransformSession {
         if frame == Frame::new(part.size) {
             return false;
         }
-        let mut base = frame.pad(part.base(keep), part.size);
-        let after = if let Some(mesh) = &self.mesh {
-            let bent = part.mesh_pixels(mesh, frame);
+        let after = match part.at_depth(keep) {
+            Some((base, piece)) => layer_of(
+                frame.size,
+                self.grown(index, frame, &base, piece, interpolation),
+            ),
+            None => layer_of(
+                frame.size,
+                self.grown(index, frame, part.base(keep), &part.piece, interpolation),
+            ),
+        };
+        frame.commit(cx, part.layer, part.offset, &part.before, after, label);
+        true
+    }
+
+    /// Part `index` laid over what stays of its layer (`base`), in a
+    /// layer that covers `frame`.
+    fn grown<S: Depth>(
+        &self,
+        index: usize,
+        frame: Frame,
+        base: &[S],
+        piece: &[S],
+        interpolation: transform::Interpolation,
+    ) -> Vec<S> {
+        let part = &self.parts[index];
+        let mut base = frame.pad(base, part.size);
+        if let Some(mesh) = &self.mesh {
+            let bent = part.mesh_pixels(piece, mesh, frame);
             super::over_into(&mut base, &bent);
             base
         } else {
@@ -190,14 +222,12 @@ impl TransformSession {
                 &base,
                 frame.size[0],
                 frame.size[1],
-                &part.piece,
+                piece,
                 part.piece_size(),
                 &quad,
                 interpolation,
             )
-        };
-        frame.commit(cx, part.layer, part.offset, &part.before, after, label);
-        true
+        }
     }
 }
 
@@ -219,25 +249,17 @@ impl SuePaint {
         match extent {
             Ok(frame) if frame == Frame::new(session.size) => return false,
             Ok(frame) => {
-                let mut after = if settings.keep_original {
-                    frame.pad(&session.before, session.size)
-                } else if session.selected.is_some() {
-                    let mut rest = vec![0; session.before.len()];
-                    session.fill_base(&mut rest, false);
-                    frame.pad(&rest, session.size)
-                } else {
-                    vec![0; frame.size[0] as usize * frame.size[1] as usize * 4]
-                };
                 for (_, to) in &mut session.mesh[fixed..] {
                     *to = to.map(|p| frame.point(p));
                 }
-                warp::draw_bend(
-                    (&mut after, frame.size),
-                    (session.source(), session.size),
-                    &session.mesh[fixed..],
-                    settings.interpolation,
-                    true,
-                );
+                let after = if session.before.is_deep() {
+                    layer_of(
+                        frame.size,
+                        bent_past::<u16>(session, settings, frame, fixed),
+                    )
+                } else {
+                    layer_of(frame.size, bent_past::<u8>(session, settings, frame, fixed))
+                };
                 frame.commit(
                     cx,
                     session.layer,
@@ -258,6 +280,32 @@ impl SuePaint {
         }
         true
     }
+}
+
+/// The layer of `session` bent past its edges, in a layer that covers
+/// `frame`; its faces from `fixed` on move, and lie in that layer.
+fn bent_past<S: Depth>(
+    session: &WarpSession,
+    settings: &warp::PuppetSettings,
+    frame: Frame,
+    fixed: usize,
+) -> Vec<S> {
+    let source = S::read(session.source()).unwrap_or_default();
+    let mut after = if settings.keep_original || session.selected.is_some() {
+        let mut rest = vec![S::ZERO; source.len()];
+        session.fill_base(&mut rest, settings.keep_original);
+        frame.pad(&rest, session.size)
+    } else {
+        vec![S::ZERO; frame.size[0] as usize * frame.size[1] as usize * 4]
+    };
+    warp::draw_bend(
+        (&mut after, frame.size),
+        (&source, session.size),
+        &session.mesh[fixed..],
+        settings.interpolation,
+        true,
+    );
+    after
 }
 
 #[cfg(test)]

@@ -625,22 +625,34 @@ pub fn cropped(tile: &RasterTile2D, [x, y, width, height]: [i64; 4]) -> Option<R
     if x == 0 && y == 0 && (w, h) == (tile.width(), tile.height()) {
         return Some(tile.clone());
     }
-    let pixels = tile.bytes()?;
     let (tw, th) = (i64::from(tile.width()), i64::from(tile.height()));
-    let mut tile = RasterTile2D::new(w, h, PixelFormat::Rgba8).ok()?;
     // Intersect once and copy whole scanlines. A large overflow frame
     // otherwise costs a bounds test and a tiny copy per output pixel.
-    let (left, right) = (x.max(0), x.saturating_add(width).min(tw));
-    if left < right {
-        let out = tile.bytes_mut()?;
-        let bytes = ((right - left) * 4) as usize;
-        for sy in y.max(0)..y.saturating_add(height).min(th) {
-            let from = ((sy * tw + left) * 4) as usize;
-            let to = (((sy - y) * width + (left - x)) * 4) as usize;
-            out[to..to + bytes].copy_from_slice(&pixels[from..from + bytes]);
+    let left = x.max(0);
+    let right = x.saturating_add(width).min(tw).max(left);
+    let (top, bottom) = (y.max(0), y.saturating_add(height).min(th));
+    let samples = ((right - left) * 4) as usize;
+    let rows = (top..bottom).map(|sy| {
+        let from = ((sy * tw + left) * 4) as usize;
+        let to = (((sy - y) * width + (left - x)) * 4) as usize;
+        (to..to + samples, from..from + samples)
+    });
+    let rows = rows.filter(|_| samples > 0);
+    let mut out = RasterTile2D::new(w, h, PixelFormat::Rgba8).ok()?;
+    if tile.fine().is_some() {
+        let pixels = tile.samples16()?;
+        let mut deep = vec![0; w as usize * h as usize * 4];
+        for (to, from) in rows {
+            deep[to].copy_from_slice(&pixels[from]);
         }
+        return RasterTile2D::from_samples16(w, h, PixelFormat::Rgba8, &deep).ok();
     }
-    Some(tile)
+    let (pixels, bytes) = (tile.bytes()?, out.bytes_mut()?);
+    for (to, from) in rows {
+        bytes[to].copy_from_slice(&pixels[from]);
+    }
+    out.set_deep(tile.is_deep());
+    Some(out)
 }
 
 impl OutputFrame {

@@ -94,7 +94,7 @@ fn light_and_caster_motion_refresh_only_the_affected_camera() {
         let rect = [0, 0, 120, 120];
         let fresh =
             composite::render_view(arena, page, rect, RenderOptions::default(), Some(frame));
-        assert!(composite::view::render_layers(layers, rect) == fresh);
+        assert!(composite::view::render_layers::<u8>(layers, rect) == fresh);
         screen.set_view(Some(frame.clone()));
         screen.sync(arena);
         assert!(screen.display().0 == fresh);

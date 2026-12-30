@@ -13,6 +13,7 @@ pub(crate) mod forms;
 mod graph;
 mod lip_cues;
 pub(crate) mod menu;
+mod mixer;
 pub(crate) mod pins;
 mod playback;
 pub(crate) mod presets;
@@ -23,6 +24,10 @@ mod view;
 
 pub(crate) use bar::icon;
 pub(crate) use edit::Action;
+pub(crate) use export::{Export, Store};
+#[cfg(test)]
+pub(crate) use export::{Kind, movie_tests::two_holds_arena};
+pub(crate) use forms::archive_required;
 pub(crate) use playback::CelPeek;
 pub(crate) use playback::target::{TimingTarget, show_target};
 pub(crate) use playback::world::Preview as Preview3d;
@@ -140,6 +145,8 @@ pub(crate) const MENU: &[&str] = &[
     "anim.storyboard.add",
     "anim.storyboard.prev",
     "anim.storyboard.next",
+    "anim.storyboard.export",
+    "anim.storyboard.import",
     "anim.onion",
     "anim.onion_settings",
     "anim.light_table.previous",
@@ -163,6 +170,7 @@ pub(crate) const MENU: &[&str] = &[
     "anim.time_unit.frames",
     "anim.time_unit.seconds",
     "anim.time_unit.timecode",
+    "anim.audio.mixer",
     "anim.audio.settings",
     "anim.audio.clip_delete",
     "anim.export.audio",
@@ -309,6 +317,8 @@ pub(crate) struct AnimUi {
     pub sound_export: Option<ExportDialog>,
     /// The sound page's settings, as last kept.
     pub sound_settings: Option<SoundSettings>,
+    /// The Audio Mixer: the strip picked and its meters.
+    pub mixer: mixer::MixerUi,
     /// The audio track last picked.
     pub audio_track: Option<usize>,
     /// The audio clip chosen, and a drag of it.

@@ -25,6 +25,7 @@ fn sample() -> Psd {
         outside: 0,
         enabled: true,
         linked: true,
+        fine: Vec::new(),
     });
     layer.locked = true;
     layer.alpha_locked = true;
@@ -41,6 +42,7 @@ fn sample() -> Psd {
         outside: 0,
         enabled: false,
         linked: false,
+        fine: Vec::new(),
     });
     Psd {
         width: 4,
@@ -51,6 +53,7 @@ fn sample() -> Psd {
             layer,
             folder,
         ],
+        ..Psd::default()
     }
 }
 
@@ -265,6 +268,7 @@ fn photoshop_paint_rendered_layer_effect_matches_the_merged_appearance() {
         height: 3,
         layers: Vec::new(),
         merged: [0, 0, 0, 255].repeat(12),
+        ..Psd::default()
     };
     import(&arena, picture, None, &source)
         .unwrap()

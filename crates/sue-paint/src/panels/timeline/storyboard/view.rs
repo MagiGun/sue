@@ -511,6 +511,12 @@ impl Form {
             if button(ui, theme, "board-avi-full", &tr!("board-avi-full"), true) {
                 self.finish = Finish::FullMovie
             }
+            if button(ui, theme, "board-cut-out", &tr!("cut-export-title"), true) {
+                self.finish = Finish::ExportList
+            }
+            if button(ui, theme, "board-cut-in", &tr!("cut-import-title"), true) {
+                self.finish = Finish::ImportList
+            }
         });
         caption(ui, theme, &tr!("board-avi-hint"));
     }

@@ -316,6 +316,8 @@ pub(crate) struct NewDialog {
     pub height: u32,
     pub dpi: f64,
     pub unit: Unit,
+    /// 16 bits a channel, not 8.
+    pub deep: bool,
     pub paper: bool,
     pub paper_color: [u8; 3],
     pub size: usize,
@@ -495,6 +497,7 @@ impl NewDialog {
             height: spec.height,
             dpi: spec.dpi,
             unit: Unit::Px,
+            deep: spec.deep,
             paper: spec.paper.is_some(),
             paper_color: spec
                 .paper
@@ -568,6 +571,7 @@ impl NewDialog {
                 Color::srgb8(r, g, b)
             }),
             timelapse: self.timelapse,
+            deep: self.deep,
         }
     }
 
@@ -644,6 +648,9 @@ impl NewDialog {
             let [_, r, g, b] = color.to_be_bytes();
             self.paper_color = [r, g, b];
         }
+        if let Some(depth) = number("depth") {
+            self.deep = depth == 16;
+        }
         if let Some(timelapse) = text("timelapse") {
             self.timelapse = timelapse == "1";
         }
@@ -658,6 +665,10 @@ impl NewDialog {
             ("project".to_owned(), self.project.key().to_owned()),
             ("unit".to_owned(), self.unit.label().to_owned()),
             ("expression".to_owned(), self.expression.index().to_string()),
+            (
+                "depth".to_owned(),
+                if self.deep { "16" } else { "8" }.to_owned(),
+            ),
         ];
         if self.project == Project::Animation || self.moving {
             more.push(("fps".to_owned(), self.rate.to_string()));
@@ -888,11 +899,15 @@ fn canvas_form(ui: &mut Ui, new: &mut NewDialog, theme: &Theme) {
         }
         canvas_ui(form, new, theme);
         let [width, height] = new.canvas_size();
+        let pixel = if new.deep { 8.0 } else { 4.0 };
         let size = tr!(
             "x-px-mb-per-layer",
             width = width,
             height = height,
-            value = sue_lang::number(f64::from(width) * f64::from(height) * 4.0 / 1_048_576.0, 1)
+            value = sue_lang::number(
+                f64::from(width) * f64::from(height) * pixel / 1_048_576.0,
+                1
+            )
         );
         form.wide(|ui| note(ui, &size, theme));
         if new.project == Project::Animation {
@@ -1068,6 +1083,17 @@ fn canvas_ui(form: &mut FormGrid<'_, '_>, new: &mut NewDialog, theme: &Theme) {
                 theme,
             );
         });
+    }
+    let depths = [tr!("color-depth-8"), tr!("color-depth-16")];
+    if let Some(picked) = layout::selection(
+        form,
+        &tr!("color-depth"),
+        "sue-paint-new-depth",
+        &depths,
+        usize::from(new.deep),
+        theme,
+    ) {
+        new.deep = picked == 1;
     }
     let name = bare(tr!("paper-color"));
     form.row(&name, |ui| {

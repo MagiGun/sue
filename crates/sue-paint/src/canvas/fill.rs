@@ -300,11 +300,8 @@ impl SuePaint {
             alpha_lock,
             mask: on_mask,
         } = target;
-        match doc::rewrite(
-            &cx.world.arena,
-            id,
-            label,
-            |pixels, width, height| match color {
+        match doc::rewrite_deep(&cx.world.arena, id, label, |pixels, width, height| {
+            crate::at_depth!(pixels, pixels => match color {
                 Some(rgb) if blend != sue_model::BlendMode::Normal => fill::paint_blended(
                     pixels,
                     [width, height],
@@ -337,8 +334,8 @@ impl SuePaint {
                     sue_model::BlendMode::Normal,
                     alpha_lock,
                 ),
-            },
-        ) {
+            })
+        }) {
             Ok(Some(edit)) => {
                 if Self::apply(cx, edit) && color.is_some() && !on_mask {
                     self.recent.push(self.drawing_color());

@@ -333,6 +333,11 @@ impl Stroke {
             if format != PixelFormat::Rgba8 {
                 return Err(MergeError::Format(format));
             }
+            if raster.is_deep() {
+                let tile = [x, y, width, height];
+                patches.extend(Self::merge_deep(source, raster, key, tile, &mut coverage)?);
+                continue;
+            }
             let before =
                 RasterPatch::read(raster, x, y, width, height).ok_or(MergeError::Format(format))?;
             let after = match source {
@@ -365,10 +370,47 @@ impl Stroke {
                     height,
                     before,
                     after,
+                    fine: None,
                 });
             }
         }
         Ok(())
+    }
+
+    /// One tile of [`Self::merge_tiles`] on a layer of 16 bits a channel:
+    /// the same kernels on 16-bit samples. `None` when nothing changed.
+    fn merge_deep(
+        source: TileSource<'_>,
+        raster: &RasterTile2D,
+        key: TileKey,
+        [x, y, width, height]: [u32; 4],
+        coverage: &mut [u16],
+    ) -> Result<Option<RasterPatch>, MergeError> {
+        let wrong = || MergeError::Format(raster.format());
+        let before = raster.cut([x, y, width, height]).ok_or_else(wrong)?;
+        let mut after = before.clone();
+        let whole = [0, 0, width, height];
+        match source {
+            TileSource::Round(round, ink) => {
+                if !round.bands.tile_coverage(key, coverage) {
+                    return Ok(None);
+                }
+                let mut samples = Vec::new();
+                after.read16(whole, &mut samples);
+                let width = width as usize;
+                for (row, covers) in samples
+                    .chunks_exact_mut(width * 4)
+                    .zip(coverage.as_chunks::<{ TILE as usize }>().0)
+                {
+                    paint_row(row, &covers[..width], ink);
+                }
+                after.write16(whole, &samples);
+            }
+            TileSource::Paint(painter) => painter.merge_tile(&mut after, key)?,
+        }
+        Ok(RasterPatch::between(&before, &after, whole)
+            .filter(|patch| !patch.is_same())
+            .map(|patch| RasterPatch { x, y, ..patch }))
     }
 
     /// An inline pool prepares ordinary strokes in the same tile order
@@ -453,9 +495,7 @@ impl Stroke {
         }
         let (w, h) = ((x1 - x0) as u32, (y1 - y0) as u32);
         let format = raster.format();
-        let part = RasterPatch::read(raster, x0 as u32, y0 as u32, w, h)
-            .and_then(|bytes| RasterTile2D::from_bytes(w, h, format, bytes).ok());
-        let Some(mut part) = part else {
+        let Some(mut part) = raster.cut([x0 as u32, y0 as u32, w, h]) else {
             return Err(MergeError::Format(format));
         };
         let edit = self.commit(&mut part, [x0, y0], layer, label)?;
@@ -767,21 +807,25 @@ impl Stroke {
             let y1 = (ty + TILE - origin[1]).min(height);
             if x0 < x1 && y0 < y1 {
                 let rect = [x0 as u32, y0 as u32, (x1 - x0) as u32, (y1 - y0) as u32];
-                let Some(before) = RasterPatch::read(raster, rect[0], rect[1], rect[2], rect[3])
-                else {
+                let Some(before) = raster.cut(rect) else {
                     return Err(MergeError::Format(raster.format()));
                 };
                 rects.push((rect, before));
             }
         }
         bands.merge(raster, origin, self.live.ink())?;
-        let patches = rects
-            .into_iter()
-            .filter_map(|(rect, before)| RasterPatch::capture(raster, rect, before))
-            .filter(|patch| patch.before != patch.after)
-            .collect();
-        Ok(RasterEdit::new(layer, label, patches))
+        Ok(RasterEdit::new(layer, label, changed(raster, &rects)))
     }
+}
+
+/// The patches of the tiles of `raster` that differ from what they held
+/// before.
+fn changed(raster: &RasterTile2D, before: &[([u32; 4], RasterTile2D)]) -> Vec<RasterPatch> {
+    before
+        .iter()
+        .filter_map(|(rect, before)| RasterPatch::capture_cut(raster, *rect, before))
+        .filter(|patch| !patch.is_same())
+        .collect()
 }
 
 /// Where the worker's stroke is.

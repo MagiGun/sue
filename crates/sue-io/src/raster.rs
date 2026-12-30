@@ -4,15 +4,15 @@
 mod photo;
 
 pub use photo::PhotoInfo;
-pub(crate) use photo::{PROFILE_LIMIT, profiles_to_srgb};
+pub(crate) use photo::{Managed, PROFILE_LIMIT, ToSrgb};
 
 use image::codecs::png::{CompressionType, FilterType, PngEncoder};
 use image::{ColorType, ImageEncoder};
-use sue_core::{PixelFormat, PixelStorage, RasterTile2D};
-use zune_core::bit_depth::BitDepth;
+use sue_core::{Depth, PixelFormat, PixelStorage, RasterTile2D};
 use zune_core::bytestream::ZCursor;
 use zune_core::colorspace::ColorSpace;
 use zune_core::options::DecoderOptions;
+use zune_core::result::DecodingResult;
 
 /// Facts about a decoded raster. Dimensions reflect display orientation.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -30,12 +30,18 @@ pub struct RasterInfo {
 /// A decoded image.
 #[derive(Clone, Debug, PartialEq)]
 pub struct DecodedRaster {
-    /// `Rgba8` pixels.
+    /// `Rgba8` pixels, with their fine part from a file of 16 bits a
+    /// channel.
     pub tile: RasterTile2D,
     /// What the file said.
     pub info: RasterInfo,
     /// Physical print resolution and provenance of the color conversion.
     pub photo: PhotoInfo,
+}
+
+/// The 16-bit samples of a tile that keeps them.
+pub(crate) fn samples16(tile: &RasterTile2D) -> Option<Vec<u16>> {
+    tile.is_deep().then(|| tile.samples16())?
 }
 
 fn color_model(colorspace: ColorSpace) -> &'static str {
@@ -49,8 +55,8 @@ fn color_model(colorspace: ColorSpace) -> &'static str {
     }
 }
 
-/// Widens 1- to 4-channel 8-bit samples to RGBA.
-fn to_rgba(samples: Vec<u8>, channels: usize) -> Result<Vec<u8>, String> {
+/// Widens 1- to 4-channel samples to RGBA.
+fn to_rgba<S: Depth>(samples: Vec<S>, channels: usize) -> Result<Vec<S>, String> {
     if channels == 4 {
         return Ok(samples);
     }
@@ -60,21 +66,20 @@ fn to_rgba(samples: Vec<u8>, channels: usize) -> Result<Vec<u8>, String> {
     Ok(samples
         .chunks_exact(channels)
         .flat_map(|chunk| match *chunk {
-            [gray] => [gray, gray, gray, u8::MAX],
+            [gray] => [gray, gray, gray, S::FULL],
             [gray, alpha] => [gray, gray, gray, alpha],
-            [r, g, b] => [r, g, b, u8::MAX],
-            _ => [0; 4],
+            [r, g, b] => [r, g, b, S::FULL],
+            _ => [S::ZERO; 4],
         })
         .collect())
 }
 
-/// Decodes a PNG into `Rgba8`. 16-bit images are reduced to 8 bits.
+/// Decodes a PNG into `Rgba8`, a 16-bit one at its full depth.
 ///
 /// # Errors
 /// A message from the decoder.
 pub fn decode_png(bytes: &[u8]) -> Result<DecodedRaster, String> {
-    let options = DecoderOptions::default().png_set_strip_to_8bit(true);
-    let mut decoder = zune_png::PngDecoder::new_with_options(ZCursor::new(bytes), options);
+    let mut decoder = zune_png::PngDecoder::new(ZCursor::new(bytes));
     decoder
         .decode_headers()
         .map_err(|error| error.to_string())?;
@@ -82,17 +87,18 @@ pub fn decode_png(bytes: &[u8]) -> Result<DecodedRaster, String> {
         .dimensions()
         .ok_or_else(|| "the PNG has no header".to_owned())?;
     let colorspace = decoder.colorspace().unwrap_or(ColorSpace::RGB);
-    let bits = decoder.depth().map_or(8, |depth| match depth {
-        BitDepth::Sixteen => 16,
-        _ => 8,
-    });
-    let pixels = decoder
-        .decode()
-        .map_err(|error| error.to_string())?
-        .u8()
-        .ok_or_else(|| "the decoder did not produce 8-bit samples".to_owned())?;
-    let rgba = to_rgba(pixels, colorspace.num_components())?;
-    photo::png(bytes).finish(width, height, rgba, color_model(colorspace), bits)
+    let channels = colorspace.num_components();
+    let model = color_model(colorspace);
+    let metadata = photo::png(bytes);
+    match decoder.decode().map_err(|error| error.to_string())? {
+        DecodingResult::U8(pixels) => {
+            metadata.finish(width, height, to_rgba(pixels, channels)?, model, 8)
+        }
+        DecodingResult::U16(pixels) => {
+            metadata.finish(width, height, to_rgba(pixels, channels)?, model, 16)
+        }
+        _ => Err("the decoder gave samples of an unknown kind".to_owned()),
+    }
 }
 
 /// Decodes a baseline or progressive JPEG into `Rgba8`.
@@ -148,23 +154,34 @@ impl DecodedRaster {
             image::ImageFormat::WebP => photo::webp(bytes),
             _ => photo::Metadata::default(),
         };
-        let picture = picture.into_rgba8();
-        metadata.finish(
-            picture.width() as usize,
-            picture.height() as usize,
-            picture.into_raw(),
-            color_model,
-            u32::from(bits),
-        )
+        let (width, height) = (picture.width() as usize, picture.height() as usize);
+        let bits = u32::from(bits);
+        if bits > 8 {
+            let pixels = picture.into_rgba16().into_raw();
+            metadata.finish(width, height, pixels, color_model, bits)
+        } else {
+            let pixels = picture.into_rgba8().into_raw();
+            metadata.finish(width, height, pixels, color_model, bits)
+        }
     }
 }
 
 /// Encodes a raster as a compressed PNG (`Gray8` stays gray; everything
-/// else becomes 8-bit RGBA).
+/// else becomes RGBA), of 16 bits a channel when the raster is deep and 8
+/// otherwise.
 ///
 /// # Errors
 /// A message from the encoder.
 pub fn encode_png(tile: &RasterTile2D) -> Result<Vec<u8>, String> {
+    if let Some(samples) = samples16(tile) {
+        let color = match tile.format() {
+            PixelFormat::Gray8 => ColorType::L16,
+            _ => ColorType::Rgba16,
+        };
+        // The encoder takes samples as this computer keeps them.
+        let bytes: Vec<u8> = samples.iter().flat_map(|v| v.to_ne_bytes()).collect();
+        return encode_png_pixels(tile.width(), tile.height(), color, &bytes);
+    }
     let (colorspace, pixels): (ColorType, std::borrow::Cow<'_, [u8]>) = match tile.pixels() {
         PixelStorage::U8(bytes) if tile.format() == PixelFormat::Gray8 => {
             (ColorType::L8, bytes.into())

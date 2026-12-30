@@ -65,7 +65,7 @@ fn live_folder_tracks_child_edits_and_membership_across_undo_and_redo() {
             RenderOptions::default(),
             Some(frame),
         );
-        assert!(composite::view::render_layers(layers, [0, 0, 72, 36]) == fresh);
+        assert!(composite::view::render_layers::<u8>(layers, [0, 0, 72, 36]) == fresh);
         screen.set_view(Some(frame.clone()));
         screen.sync(arena);
         assert!(screen.display().0 == fresh);
@@ -180,7 +180,7 @@ fn moving_the_camera_folder_or_its_drawing_updates_the_mask_on_a_held_frame() {
             let rect = [0, 0, 64, 32];
             let fresh = composite::render_view(arena, page, rect, options, Some(&frame));
             let layers = cache.gather(arena, page, options, Some(&frame), None);
-            assert!(composite::view::render_layers(layers, rect) == fresh);
+            assert!(composite::view::render_layers::<u8>(layers, rect) == fresh);
             screen.sync(arena);
             assert!(screen.display().0 == fresh);
             (Arc::clone(&cache.0[&camera]), fresh)

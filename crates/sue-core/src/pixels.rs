@@ -10,6 +10,10 @@
 //! 2  blob   key        the pixels are the blob with that key in PIXL
 //! ```
 //!
+//! A raster of 16 bits a channel carries [`FINE`] as well, and lists the
+//! tiles of its fine part ([`crate::RasterTile2D::fine`]) after those of
+//! its bytes, in the same way; their blobs say `FINE` in their format.
+//!
 //! The blobs live in the `PIXL` chunk (version 1):
 //!
 //! ```text
@@ -57,6 +61,9 @@ pub const TILE_SIZE: u32 = 256;
 pub const KEY_WIDTH: u8 = 16;
 /// The bit of a raster's format byte that says "tiles by reference".
 pub const TILED: u8 = 0x80;
+/// The bit of a raster's (or blob's) format byte that says "with the fine
+/// part of 16-bit samples" (a blob: "of the fine part").
+pub const FINE: u8 = 0x40;
 /// Keys are names only; nothing says how they were made.
 pub const HASH_NONE: u8 = 0;
 /// Keys are SHA-256 of a salt, the format, the size and the pixels of a
@@ -130,11 +137,42 @@ fn tiles(width: u32, height: u32, size: u32) -> impl Iterator<Item = Rect> {
     })
 }
 
+/// Which of a raster's buffers a tile is of.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Part {
+    /// The samples (all of an 8-bit or float raster).
+    Samples,
+    /// The fine part of 16-bit samples.
+    Fine,
+}
+
+impl Part {
+    /// The format byte of a blob of this part.
+    fn code(self, format: PixelFormat) -> u8 {
+        match self {
+            Self::Samples => format.code(),
+            Self::Fine => format.code() | FINE,
+        }
+    }
+}
+
 /// Copies the pixels of `rect` out of `raster` as little-endian bytes.
-fn tile_bytes(raster: &RasterTile2D, rect: Rect, out: &mut Vec<u8>) {
+fn tile_bytes(raster: &RasterTile2D, part: Part, rect: Rect, out: &mut Vec<u8>) {
     out.clear();
     let stride = raster.width() as usize;
     let (x, w) = (rect.x as usize, rect.width as usize);
+    if part == Part::Fine {
+        let bpp = raster.format().bytes_per_pixel();
+        let Some(fine) = raster.fine() else {
+            out.resize(w * rect.height as usize * bpp, 0);
+            return;
+        };
+        for row in rect.y as usize..(rect.y + rect.height) as usize {
+            let start = (row * stride + x) * bpp;
+            out.extend(fine[start..start + w * bpp].iter().map(|part| *part as u8));
+        }
+        return;
+    }
     match raster.pixels() {
         PixelStorage::U8(bytes) => {
             let bpp = raster.format().bytes_per_pixel();
@@ -546,9 +584,13 @@ impl<'a> PixelReader<'a> {
     ) -> Result<Option<RasterTile2D>, CodecError> {
         let (width, height) = (input.u32()?, input.u32()?);
         let code = input.u8()?;
-        let Some(format) = PixelFormat::from_code(code & !TILED) else {
+        let Some(format) = PixelFormat::from_code(code & !(TILED | FINE)) else {
             return Ok(None);
         };
+        let deep = code & FINE != 0;
+        if deep && format == PixelFormat::RgbaF32 {
+            return Ok(None);
+        }
         if width == 0 || height == 0 {
             return Err(input.error("a picture has no pixels"));
         }
@@ -556,11 +598,64 @@ impl<'a> PixelReader<'a> {
         if let Some(remaining) = self.remaining.get() {
             let left = (width as usize)
                 .checked_mul(height as usize)
-                .and_then(|area| area.checked_mul(bpp))
+                .and_then(|area| area.checked_mul(bpp * if deep { 2 } else { 1 }))
                 .and_then(|bytes| remaining.checked_sub(bytes))
                 .ok_or_else(|| input.error("the decoded pixels exceed the preview limit"))?;
             self.remaining.set(Some(left));
         }
+        let Some(samples) = self.read_part(input, [width, height], format, Part::Samples)? else {
+            return Ok(None);
+        };
+        let fine = if deep {
+            match self.read_part(input, [width, height], format, Part::Fine)? {
+                Some(Some(Samples::U8(fine))) => {
+                    Some(fine.into_iter().map(|part| part as i8).collect())
+                }
+                Some(_) => None,
+                None => return Ok(None),
+            }
+        } else {
+            None
+        };
+        let raster = match samples {
+            // Nothing drawn: a blank raster, which shares its zeros with
+            // the other blank layers of its size (a comic's untouched
+            // pages).
+            None if fine.is_none() => {
+                RasterTile2D::blank(width, height, format).map(|mut raster| {
+                    raster.set_deep(deep);
+                    raster
+                })
+            }
+            None => RasterTile2D::from_parts(
+                width,
+                height,
+                format,
+                vec![0; fine.as_ref().map_or(0, Vec::len)],
+                fine,
+            ),
+            Some(Samples::U8(bytes)) if deep => {
+                RasterTile2D::from_parts(width, height, format, bytes, fine)
+            }
+            Some(Samples::U8(bytes)) => RasterTile2D::from_bytes(width, height, format, bytes),
+            Some(Samples::F32(samples)) => RasterTile2D::from_f32(width, height, samples),
+        };
+        raster
+            .map(Some)
+            .map_err(|error| input.error(error.to_string()))
+    }
+
+    /// Reads the tiles of one buffer of a raster of `format`: `None` for
+    /// something this build does not know, `Some(None)` when every tile is
+    /// empty.
+    fn read_part(
+        &self,
+        input: &mut Reader<'_>,
+        [width, height]: [u32; 2],
+        format: PixelFormat,
+        part: Part,
+    ) -> Result<Option<Option<Samples>>, CodecError> {
+        let bpp = format.bytes_per_pixel();
         let key_width = usize::from(self.header.key_width);
         let mut solids = Vec::new();
         let mut blobs = Vec::new();
@@ -573,7 +668,7 @@ impl<'a> PixelReader<'a> {
                     let blob = self.blobs.get(&key).ok_or_else(|| {
                         input.error("a tile of the picture is missing from the pixel store")
                     })?;
-                    if blob.format != format.code()
+                    if blob.format != part.code(format)
                         || blob.width != rect.width
                         || blob.height != rect.height
                     {
@@ -584,12 +679,8 @@ impl<'a> PixelReader<'a> {
                 _ => return Ok(None),
             }
         }
-        // Nothing drawn: a blank raster, which shares its zeros with the
-        // other blank layers of its size (a comic's untouched pages).
         if solids.is_empty() && blobs.is_empty() {
-            return RasterTile2D::blank(width, height, format)
-                .map(Some)
-                .map_err(|error| input.error(error.to_string()));
+            return Ok(Some(None));
         }
         let decoded = parallel_map(&blobs, |(_, blob)| decode_blob(blob, format));
         let len = (width as usize)
@@ -610,13 +701,7 @@ impl<'a> PixelReader<'a> {
                 Decoded::Unknown => return Ok(None),
             }
         }
-        let raster = match samples {
-            Samples::U8(bytes) => RasterTile2D::from_bytes(width, height, format, bytes),
-            Samples::F32(samples) => RasterTile2D::from_f32(width, height, samples),
-        };
-        raster
-            .map(Some)
-            .map_err(|error| input.error(error.to_string()))
+        Ok(Some(Some(samples)))
     }
 }
 
@@ -636,7 +721,11 @@ enum Source<'k> {
 enum Blob<'k> {
     /// A tile to encode when the save finishes, from a snapshot of its
     /// raster (a clone shares the pixels).
-    Encode { raster: RasterTile2D, rect: Rect },
+    Encode {
+        raster: RasterTile2D,
+        part: Part,
+        rect: Rect,
+    },
     /// A blob of the store this save replaces, the same pixels already
     /// encoded: written back as it is.
     Copy(BlobView<'k>),
@@ -826,7 +915,16 @@ impl<'k> PixelWriter<'k> {
         self.used = true;
         out.u32(raster.width());
         out.u32(raster.height());
-        out.u8(TILED | raster.format().code());
+        let deep = raster.is_deep();
+        out.u8(TILED | raster.format().code() | if deep { FINE } else { 0 });
+        self.write_part(raster, Part::Samples, out);
+        if deep {
+            self.write_part(raster, Part::Fine, out);
+        }
+    }
+
+    /// Writes the tiles of one buffer of `raster`.
+    fn write_part(&mut self, raster: &RasterTile2D, part: Part, out: &mut Writer) {
         let bpp = raster.format().bytes_per_pixel();
         let width = usize::from(self.header.key_width);
         // Revisions follow this build's tile grid; a store of another tile
@@ -840,24 +938,26 @@ impl<'k> PixelWriter<'k> {
                 .and_then(|revisions| revisions.get(index))
                 .map(|revision| Memo {
                     revision: *revision,
-                    format: raster.format().code(),
+                    format: part.code(raster.format()),
                     x: rect.x,
                     y: rect.y,
                     width: rect.width,
                     height: rect.height,
                 });
             let code = match memo.and_then(|memo| self.remembered(&memo)) {
+                // No fine part yet: every tile of it is empty.
+                _ if part == Part::Fine && raster.fine().is_none() => TileCode::Empty,
                 Some(code) => {
                     self.stats.remembered += 1;
                     code
                 }
                 None => {
                     let mut tile = std::mem::take(&mut self.scratch);
-                    tile_bytes(raster, rect, &mut tile);
+                    tile_bytes(raster, part, rect, &mut tile);
                     let code = match classify(&tile, bpp) {
                         Class::Empty => TileCode::Empty,
                         Class::Solid => TileCode::Solid(tile[..bpp].to_vec()),
-                        Class::Blob => TileCode::Blob(self.key_for(raster, rect, &tile)),
+                        Class::Blob => TileCode::Blob(self.key_for(raster, part, rect, &tile)),
                     };
                     self.scratch = tile;
                     code
@@ -914,8 +1014,13 @@ impl<'k> PixelWriter<'k> {
 
     /// `true` if `blob` holds the pixels `tile` of a `format` tile of
     /// `rect`'s size.
-    fn blob_holds(blob: &BlobView<'_>, format: PixelFormat, rect: Rect, tile: &[u8]) -> bool {
-        blob.format == format.code()
+    fn blob_holds(
+        blob: &BlobView<'_>,
+        (format, part): (PixelFormat, Part),
+        rect: Rect,
+        tile: &[u8],
+    ) -> bool {
+        blob.format == part.code(format)
             && blob.width == rect.width
             && blob.height == rect.height
             && matches!(
@@ -926,10 +1031,10 @@ impl<'k> PixelWriter<'k> {
 
     /// The key of a tile: its hash, salted again until the key is free or
     /// names the very same pixels.
-    fn key_for(&mut self, raster: &RasterTile2D, rect: Rect, tile: &[u8]) -> Key {
+    fn key_for(&mut self, raster: &RasterTile2D, part: Part, rect: Rect, tile: &[u8]) -> Key {
         self.stats.hashed += 1;
-        let format = raster.format();
-        let mut description = vec![format.code()];
+        let format = (raster.format(), part);
+        let mut description = vec![part.code(raster.format())];
         description.extend_from_slice(&rect.width.to_le_bytes());
         description.extend_from_slice(&rect.height.to_le_bytes());
         let width = usize::from(self.header.key_width);
@@ -952,6 +1057,7 @@ impl<'k> PixelWriter<'k> {
                                 key,
                                 blob: Blob::Encode {
                                     raster: raster.clone(),
+                                    part,
                                     rect,
                                 },
                             });
@@ -963,13 +1069,14 @@ impl<'k> PixelWriter<'k> {
                 Some(Source::New(index)) => match &self.pending[*index].blob {
                     Blob::Encode {
                         raster: earlier,
+                        part: earlier_part,
                         rect: place,
                     } => {
-                        earlier.format() == format
+                        (earlier.format(), *earlier_part) == format
                             && place.width == rect.width
                             && place.height == rect.height
                             && {
-                                tile_bytes(earlier, *place, &mut self.other);
+                                tile_bytes(earlier, *earlier_part, *place, &mut self.other);
                                 self.other == tile
                             }
                     }
@@ -999,9 +1106,9 @@ impl<'k> PixelWriter<'k> {
         }
         let level = self.level;
         let encoded = parallel_map(&self.pending, |pending| match &pending.blob {
-            Blob::Encode { raster, rect } => {
+            Blob::Encode { raster, part, rect } => {
                 let mut tile = Vec::new();
-                tile_bytes(raster, *rect, &mut tile);
+                tile_bytes(raster, *part, *rect, &mut tile);
                 Some(encode_tile(
                     &tile,
                     raster.format(),
@@ -1022,10 +1129,10 @@ impl<'k> PixelWriter<'k> {
         }
         for (pending, encoded) in self.pending.iter().zip(encoded) {
             match (&pending.blob, encoded) {
-                (Blob::Encode { raster, rect }, Some((codec, data))) => {
+                (Blob::Encode { raster, part, rect }, Some((codec, data))) => {
                     out.raw(&pending.key[..width]);
                     out.u8(codec);
-                    out.u8(raster.format().code());
+                    out.u8(part.code(raster.format()));
                     out.varint(u64::from(rect.width));
                     out.varint(u64::from(rect.height));
                     out.bytes(&data);

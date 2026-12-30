@@ -205,6 +205,10 @@ pub(crate) enum AnimDialog {
     Pins(Box<crate::panels::timeline::pins::Form>),
     /// Timeline shots, held panels and the timed animatic preview.
     Board(Box<crate::panels::timeline::storyboard::Form>),
+    /// Export Edit List: the format and the shots' files.
+    CutExport(Box<crate::panels::timeline::storyboard::cut::ExportForm>),
+    /// Import Edit List: what a revised cut changes.
+    CutReview(Box<crate::panels::timeline::storyboard::cut::Review>),
     /// A named track label: its name and range.
     TrackNote(TrackNoteForm),
     /// Assign Multiple Cels: which cels, from which frame, how long each.
@@ -236,6 +240,8 @@ impl AnimDialog {
             Self::Motion(_) => tr!("motion-presets"),
             Self::Pins(_) => tr!("anim-pins"),
             Self::Board(_) => tr!("board-title"),
+            Self::CutExport(_) => tr!("cut-export-title"),
+            Self::CutReview(_) => tr!("cut-import-title"),
             Self::TrackNote(_) => tr!("track-label"),
             Self::AssignMany(_) => tr!("assign-multiple-cels"),
         }
@@ -255,6 +261,8 @@ impl AnimDialog {
             Self::Animated(_) => 9.0,
             Self::Cels(_) => return egui::Vec2::new(row * 19.0, row * 11.0),
             Self::AudioClip(_) => return egui::Vec2::new(row * 18.0, row * 20.0),
+            Self::CutExport(_) => return egui::Vec2::new(row * 17.0, row * 12.0),
+            Self::CutReview(_) => return egui::Vec2::new(row * 19.0, row * 16.0),
             Self::Label(_) | Self::StopTimelapse(..) => 4.0,
             Self::Insert(_) | Self::TrackNote(_) => 5.5,
             Self::Repeat(_) => 6.5,
@@ -296,6 +304,11 @@ impl AnimDialog {
                     Outcome::Open
                 }
             }
+            Self::CutExport(form) => form.ui(ui, theme),
+            Self::CutReview(form) => {
+                form.ui(ui, theme);
+                Outcome::Open
+            }
             Self::TrackNote(form) => track_note_ui(ui, form, theme),
             Self::AssignMany(form) => assign_many_ui(ui, form, theme),
         }
@@ -322,6 +335,8 @@ impl SuePaint {
             AnimDialog::Motion(form) => self.motion_ok(cx, form),
             AnimDialog::Pins(form) => self.pins_ok(cx, &form),
             AnimDialog::Board(form) => self.storyboard_ok(cx, form),
+            AnimDialog::CutExport(form) => self.cut_export_ok(cx, &form),
+            AnimDialog::CutReview(form) => self.cut_review_ok(cx, &form),
             AnimDialog::TrackNote(form) => self.track_note_ok(cx, &form),
             AnimDialog::AssignMany(form) => self.assign_many_ok(cx, &form),
         }
@@ -578,18 +593,20 @@ fn movie_ui(ui: &mut Ui, form: &mut MovieForm, plan: &MoviePlan, theme: &Theme) 
             );
         });
         export_rate(grid, form.source_rate, &mut form.rate, theme);
-        grid.row(&tr!("movie-quality"), |ui| {
-            let mut chosen = sue_io::MovieQuality::ALL
-                .iter()
-                .position(|quality| *quality == form.quality)
-                .unwrap_or(1);
-            if wm_ui::dropdown("anim-movie-quality", &mut chosen, &qualities)
-                .show(ui, theme)
-                .changed()
-            {
-                form.quality = sue_io::MovieQuality::ALL[chosen];
-            }
-        });
+        if form.chosen().has_quality() {
+            grid.row(&tr!("movie-quality"), |ui| {
+                let mut chosen = sue_io::MovieQuality::ALL
+                    .iter()
+                    .position(|quality| *quality == form.quality)
+                    .unwrap_or(1);
+                if wm_ui::dropdown("anim-movie-quality", &mut chosen, &qualities)
+                    .show(ui, theme)
+                    .changed()
+                {
+                    form.quality = sue_io::MovieQuality::ALL[chosen];
+                }
+            });
+        }
         grid.row("", |ui| {
             tick(
                 ui,
@@ -639,18 +656,25 @@ fn movie_ui(ui: &mut Ui, form: &mut MovieForm, plan: &MoviePlan, theme: &Theme) 
     if output.needs_aac {
         help(ui, &tr!("movie-needs-aac"), theme);
     } else if output.sound {
-        if format == sue_io::MovieFormat::MjpegAvi {
-            help(ui, &tr!("avi-pcm-sound"), theme);
-        } else {
-            help(ui, &tr!("movie-aac-sound"), theme);
-        }
+        let sound = match format {
+            sue_io::MovieFormat::Mp4H264 => tr!("movie-aac-sound"),
+            sue_io::MovieFormat::MjpegAvi => tr!("avi-pcm-sound"),
+            sue_io::MovieFormat::ProRes422 | sue_io::MovieFormat::ProRes4444 => {
+                tr!("prores-pcm-sound")
+            }
+        };
+        help(ui, &sound, theme);
     } else if form.has_sound && form.sound {
         help(ui, &tr!("movie-range-silent"), theme);
+    }
+    if format.keeps_alpha() {
+        help(ui, &tr!("movie-without-paper"), theme);
     }
     if !form.formats.contains(&sue_io::MovieFormat::Mp4H264) {
         let reason = match sue_platform::OsFamily::current() {
             sue_platform::OsFamily::Windows => tr!("mp4-needs-the-media-feature-pack"),
             sue_platform::OsFamily::Web => tr!("movie-web-no-h264"),
+            _ if sue_platform::movie::MP4_NEEDS_FFMPEG => tr!("movie-install-ffmpeg"),
             _ => tr!("movie-device-no-h264"),
         };
         help(ui, &reason, theme);
@@ -696,6 +720,9 @@ fn sequence_ui(ui: &mut Ui, form: &mut SequenceForm, theme: &Theme) -> Outcome {
         grid.row(&tr!("file-format"), |ui| {
             wm_ui::dropdown("anim-sequence-format", &mut form.format, &formats).show(ui, theme);
         });
+        if form.extension() == "exr" {
+            sue_wm::export::openexr_rows(grid, theme, &mut form.layers, form.world.as_mut());
+        }
         grid.row("", |ui| archive_option(ui, &mut form.archive, theme));
         if form.output.is_some() {
             grid.row(&tr!("cel-export-area"), |ui| {

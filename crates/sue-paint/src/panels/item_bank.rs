@@ -146,7 +146,7 @@ impl SuePaint {
                 &tr!("item-bank-add-picture"),
             )
             .extensions(&[
-                "png", "jpg", "jpeg", "jxl", "webp", "bmp", "gif", "tif", "tiff", "qoi",
+                "png", "jpg", "jpeg", "jxl", "webp", "bmp", "gif", "tif", "tiff", "exr", "qoi",
             ]),
         ));
     }

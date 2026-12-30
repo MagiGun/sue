@@ -33,6 +33,7 @@ mod paint_canvas_chrome;
 mod paint_color;
 mod paint_comic;
 mod paint_command_bar;
+mod paint_cut;
 mod paint_dialogs;
 mod paint_dock;
 mod paint_engine;
@@ -45,6 +46,7 @@ mod paint_gradient;
 mod paint_handles;
 mod paint_jobs;
 mod paint_layers;
+mod paint_mixer;
 mod paint_modifiers;
 mod paint_palettes;
 mod paint_polish;
@@ -132,6 +134,22 @@ pub(super) fn run(tour: &mut Tour<'_>) -> Result<(), String> {
         tour.settle();
         return scanner::scenes(tour);
     }
+    // `SUE_SNAPSHOT_ONLY=mixer` runs the Audio Mixer's scenes alone.
+    if std::env::var("SUE_SNAPSHOT_ONLY").as_deref() == Ok("mixer") {
+        tour.runtime
+            .with_context(&mut tour.camera.painter, tour.camera.now, |cx| {
+                sue_paint::sample_picture(cx, 1600, 1200)
+            });
+        return paint_mixer::scenes(tour);
+    }
+    // `SUE_SNAPSHOT_ONLY=cut` runs the edit lists' scenes alone.
+    if std::env::var("SUE_SNAPSHOT_ONLY").as_deref() == Ok("cut") {
+        tour.runtime
+            .with_context(&mut tour.camera.painter, tour.camera.now, |cx| {
+                sue_paint::sample_picture(cx, 1600, 1200)
+            });
+        return paint_cut::scenes(tour);
+    }
     // `SUE_SNAPSHOT_ONLY=gpu` compares the canvas composited on the
     // graphics card with the processor's, on the README's pictures.
     if std::env::var("SUE_SNAPSHOT_ONLY").as_deref() == Ok("gpu") {
@@ -211,6 +229,18 @@ pub(super) fn run(tour: &mut Tour<'_>) -> Result<(), String> {
         p81_figures::figures(tour)?;
         return p82_figures::figures(tour);
     }
+    // `SUE_SNAPSHOT_ONLY=timeline` runs the timeline's scenes and the
+    // exports' alone, on a sample canvas.
+    if std::env::var("SUE_SNAPSHOT_ONLY").as_deref() == Ok("timeline") {
+        tour.runtime
+            .with_context(&mut tour.camera.painter, tour.camera.now, |cx| {
+                sue_paint::sample_picture(cx, 1600, 1200)
+            });
+        open_paint(tour);
+        tour.settle();
+        paint_timeline::timeline(tour)?;
+        return paint_jobs::exports(tour);
+    }
     // `SUE_SNAPSHOT_ONLY=readme` shoots the README's pictures alone, at
     // 1920 by 1080, with the sample artwork made in code.
     if std::env::var("SUE_SNAPSHOT_ONLY").as_deref() == Ok("readme") {
@@ -286,7 +316,8 @@ pub(super) fn run(tour: &mut Tour<'_>) -> Result<(), String> {
     paint_comic::frames(tour)?;
     paint_filters::dialogs(tour)?;
     paint_timeline::timeline(tour)?;
-    // 11j1 to 11j3. Exports in the background, and Export Timelapse.
+    // 11j1 to 11j4. Exports in the background, the render queue, and
+    // Export Timelapse.
     paint_jobs::exports(tour)?;
     // 11p1. The default layout with the Timeline docked under the canvas.
     paint_polish::timeline_docked(tour)?;

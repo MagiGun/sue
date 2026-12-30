@@ -140,6 +140,8 @@ impl Graph {
                         motion::CENTER_X | camera::PIVOT_X => tr!("center-of-rotation-x"),
                         motion::CENTER_Y | camera::PIVOT_Y => tr!("center-of-rotation-y"),
                         motion::OPACITY | camera::OPACITY => tr!("opacity"),
+                        mix::LEVEL => tr!("mixer-level"),
+                        mix::PAN => tr!("mixer-pan"),
                         _ => key.to_owned(),
                     }
                 };
@@ -255,7 +257,8 @@ impl Graph {
             } else if !self.group.times.is_empty() {
                 self.group_text(*source)
             } else {
-                source.entity.name().to_owned()
+                let name = || source.entity.name().to_owned();
+                self.title.clone().unwrap_or_else(name)
             };
             ui.painter().with_clip_rect(row.rect).text(
                 row.rect.left_center() + egui::Vec2::X * gap,

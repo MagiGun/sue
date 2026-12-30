@@ -13,12 +13,14 @@ fn tiny() -> Psd {
         outside: 255,
         enabled: false,
         linked: false,
+        fine: Vec::new(),
     });
     Psd {
         width: 1,
         height: 1,
         layers: vec![layer],
         merged: vec![7, 8, 9, 255],
+        ..Psd::default()
     }
 }
 

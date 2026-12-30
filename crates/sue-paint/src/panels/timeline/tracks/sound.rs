@@ -6,6 +6,7 @@ use super::super::audio::clip_sound;
 use super::super::forms::AudioClipForm;
 use super::{Kind, Row};
 use crate::anim::audio::clips::{self, Op, Place};
+use crate::anim::audio::mix::Strip;
 use crate::anim::{self, AUDIO};
 use crate::canvas::marks;
 use crate::studio::SuePaint;
@@ -325,6 +326,9 @@ impl SuePaint {
         {
             response.request_focus();
             self.anim_ui.audio_track = Some(row.track);
+            if self.mixer_strip(arena).is_some() {
+                self.pick_strip(arena, Strip::Track(row.track));
+            }
             let mut place = hit(pos).map(|(id, _)| id);
             // Another click reaches a clip that lies under the chosen one.
             if response.clicked() && !response.double_clicked() && place == chosen {
