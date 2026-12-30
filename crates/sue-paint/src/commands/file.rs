@@ -609,16 +609,13 @@ const fn c(
 pub(super) const COMMANDS: &[Command<SuePaint>] = &[
     // Not in the command palette: Sue's own "Sue START" is there.
     on("file.start_page", "back-to-the-hub", "home", start_page).with(Flags::HIDDEN),
-    on("file.new", "new-ellipsis", "file-new", new)
-        .keys("Ctrl+N")
-        .with(Flags::PALETTE),
+    on("file.new", "new-ellipsis", "file-new", new).keys("Ctrl+N"),
     on(
         "file.new_avatar",
         "avatar-new",
         "file-new",
         |paint, cx, _| paint.new_avatar(cx),
     )
-    .with(Flags::PALETTE)
     .search_as("avatar-terms"),
     c(
         "file.new_clipboard",
@@ -633,8 +630,8 @@ pub(super) const COMMANDS: &[Command<SuePaint>] = &[
         "film",
         |paint, cx, _| paint.pick_movie(cx),
     ),
-    on("file.open", "open-picture-ellipsis", "file-open", open).with(Flags::PALETTE),
-    on("file.comic_pages", "open-comic", "doc-comic", comic_pages).with(Flags::PALETTE),
+    on("file.open", "open-picture-ellipsis", "file-open", open),
+    on("file.comic_pages", "open-comic", "doc-comic", comic_pages),
     c(
         "file.recover_lettering",
         "lettering-original-title",
@@ -645,16 +642,14 @@ pub(super) const COMMANDS: &[Command<SuePaint>] = &[
                 paint.dialog = Some(Dialog::RecoverLettering(Box::new(review)));
             }
         },
-    )
-    .with(Flags::PALETTE),
+    ),
     on(
         "file.import_report",
         "open-comic-report",
         "info",
         |paint, _, _| paint.show_import_report(),
     )
-    .state(|paint, _, _| when(paint.doc().is_some() || paint.files.has_brush_report()))
-    .with(Flags::PALETTE),
+    .state(|paint, _, _| when(paint.doc().is_some() || paint.files.has_brush_report())),
     c(
         "file.recent.clear",
         "clear-recent-files",
@@ -683,8 +678,7 @@ pub(super) const COMMANDS: &[Command<SuePaint>] = &[
         "export-as-png-ellipsis",
         "export",
         export_flat,
-    )
-    .with(Flags::PALETTE),
+    ),
     c(
         "file.export.tif",
         "tif-tiff-ellipsis",
@@ -734,8 +728,7 @@ pub(super) const COMMANDS: &[Command<SuePaint>] = &[
         "place-image-ellipsis",
         "import",
         place_image,
-    )
-    .with(Flags::PALETTE),
+    ),
     c(
         "file.import.image",
         "image-ellipsis",
@@ -841,7 +834,7 @@ pub(super) const COMMANDS: &[Command<SuePaint>] = &[
         "book",
         export_book,
     ),
-    c("file.preflight", "preflight-ellipsis", "book", preflight).with(Flags::PALETTE),
+    c("file.preflight", "preflight-ellipsis", "book", preflight),
     c(
         "file.export.webtoon",
         "export-webtoon-ellipsis",
@@ -933,15 +926,13 @@ pub(super) const COMMANDS: &[Command<SuePaint>] = &[
         "manage-fonts-ellipsis",
         "tool-text",
         manage_fonts,
-    )
-    .with(Flags::PALETTE),
+    ),
     c(
         "file.import.pose_scanner",
         "pose-scanner-from-image-ellipsis",
         "material-pose",
         import_pose_scanner,
-    )
-    .with(Flags::PALETTE),
+    ),
     // Files in Sue Paint (P4-13): the formats Save Duplicate gained, the
     // timeline's sound out, Batch Convert Pictures and Show in Folder.
     c(
@@ -974,8 +965,7 @@ pub(super) const COMMANDS: &[Command<SuePaint>] = &[
         "batch-convert-pictures-ellipsis",
         "files",
         batch_convert,
-    )
-    .with(Flags::PALETTE),
+    ),
     c(
         "file.show_in_folder",
         "show-in-folder",

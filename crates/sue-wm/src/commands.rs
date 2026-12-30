@@ -21,7 +21,7 @@
 //! pub(crate) const COMMANDS: &[Command<SuePaint>] = &[
 //!     Command::new("file.save", "save", "file", SuePaint::save)
 //!         .keys("Ctrl+S")
-//!         .with(Flags::PALETTE),
+//!         .with(Flags::RECORDABLE),
 //!     Command::family("file.recent.open.", "open-recent", "file", SuePaint::open_recent),
 //! ];
 //! ```
@@ -49,15 +49,13 @@ impl Flags {
     /// The name is a prefix (`file.recent.open.`) and what follows it is
     /// the command's argument: one entry stands for a family of commands.
     pub const FAMILY: Self = Self(1);
-    /// Offered in the command palette.
-    pub const PALETTE: Self = Self(1 << 1);
     /// Auto Actions may record it.
-    pub const RECORDABLE: Self = Self(1 << 2);
+    pub const RECORDABLE: Self = Self(1 << 1);
     /// It quits, prints or opens a system dialog, so a test that runs
     /// every command on a canvas skips it.
-    pub const LEAVES_CANVAS: Self = Self(1 << 3);
+    pub const LEAVES_CANVAS: Self = Self(1 << 2);
     /// Deliberately in no menu, no shortcut list and not in the palette.
-    pub const HIDDEN: Self = Self(1 << 4);
+    pub const HIDDEN: Self = Self(1 << 3);
 
     /// Both sets of flags together.
     #[must_use]
@@ -580,19 +578,17 @@ mod tests {
         Command::new("file.save", "save", "file", save)
             .keys("Ctrl+S or F12")
             .icon("save")
-            .with(Flags::PALETTE.with(Flags::RECORDABLE)),
+            .with(Flags::RECORDABLE),
         Command::new("app.quit", "cancel", "file", nothing).with(Flags::LEAVES_CANVAS),
         Command::family("file.recent.open.", "none", "file", open).state(recent_state),
         Command::family("file.recent.open.pinned.", "none", "file", nothing),
     ];
     const VIEW: &[Command<Toy>] = &[
-        Command::new("view.grid", "none", "view", grid)
-            .state(grid_state)
-            .with(Flags::PALETTE),
+        Command::new("view.grid", "none", "view", grid).state(grid_state),
         Command::new("edit.undo", "cancel", "edit", nothing).state(undo_state),
         Command::new("debug.dump", "none", "view", nothing)
             .keys("Ctrl+Alt+D")
-            .with(Flags::HIDDEN.with(Flags::PALETTE)),
+            .with(Flags::HIDDEN),
     ];
 
     fn registry() -> CommandRegistry<Toy> {
@@ -756,11 +752,9 @@ mod tests {
     fn flags_say_what_a_command_is() {
         let registry = registry();
         let save = registry.flags("file.save");
-        assert!(save.has(Flags::PALETTE));
         assert!(save.has(Flags::RECORDABLE));
-        assert!(save.has(Flags::PALETTE | Flags::RECORDABLE));
         assert!(!save.has(Flags::LEAVES_CANVAS));
-        assert!(!save.has(Flags::PALETTE | Flags::HIDDEN));
+        assert!(!save.has(Flags::RECORDABLE | Flags::HIDDEN));
         assert!(registry.flags("app.quit").has(Flags::LEAVES_CANVAS));
         assert!(!registry.flags("app.quit").has(Flags::RECORDABLE));
         assert!(registry.flags("debug.dump").has(Flags::HIDDEN));
