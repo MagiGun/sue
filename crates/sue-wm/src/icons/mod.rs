@@ -1274,6 +1274,9 @@ icons! {
     /// Two axes meeting at the bottom left and a curve rising from low
     /// to a small square key at its top right: the graph editor.
     Graph = "graph" => video::GRAPH,
+    /// Two small boxes, one higher at the left and one lower at the right,
+    /// joined by a curved line: the nodes of a graph.
+    Nodes = "nodes" => video::NODES,
     /// A wide box with a zigzag trace across it: the video scopes.
     Scope = "scope" => video::SCOPE,
     /// Four corner marks of a frame: the frame's shape, its aspect ratio.
