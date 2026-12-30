@@ -747,6 +747,16 @@ impl Edge {
         Self::shaped(alpha, rect, width, |d| (width + 0.5 - d).clamp(0.0, 1.0))
     }
 
+    /// The Border effect of `width` round a layer, laid out like
+    /// [`Edge::build`]: it reaches half a pixel past its width, as in the
+    /// pictures Clip Studio Paint keeps of such layers.
+    #[must_use]
+    pub fn border(alpha: impl Fn(i64, i64) -> f32, rect: [u32; 4], width: f32) -> Self {
+        Self::shaped(alpha, rect, width + 1.0, |d| {
+            (width + 1.5 - d).clamp(0.0, 1.0)
+        })
+    }
+
     /// The same, fading from full at the shape to nothing `width` pixels
     /// away (the watercolor edge's darkening, from the paint's rim in).
     #[must_use]
@@ -900,6 +910,13 @@ mod tests {
         assert_eq!(edge.at(6, 12), 0.0);
         assert_eq!(edge.at(3, 12), 0.0, "past the border");
         assert_eq!(edge.at(40, 40), 0.0);
+        // The Border effect at 1.2 and 2.4 pixels, one and two and three
+        // pixels out, as measured in a picture Clip Studio Paint made.
+        let border = |width, out: u32| Edge::border(alpha, [0, 0, 30, 30], width).at(10 - out, 12);
+        assert_eq!(border(1.2, 1), 1.0);
+        assert!((border(1.2, 2) - 0.7).abs() < 0.01 && border(1.2, 3) == 0.0);
+        assert_eq!(border(2.4, 2), 1.0);
+        assert!((border(2.4, 3) - 0.9).abs() < 0.01 && border(2.4, 4) == 0.0);
         // Diagonal: round, not square.
         assert!(edge.at(7, 7) < edge.at(8, 12));
         // A part of a picture sees the layer outside it too.

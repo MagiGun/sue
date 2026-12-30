@@ -311,7 +311,7 @@ pub(super) fn prepare(layers: &mut [Layer<'_>], rect: [u32; 4]) {
         if width <= 0.0 {
             continue;
         }
-        let edge = crate::effects::Edge::build(
+        let edge = crate::effects::Edge::border(
             |x, y| {
                 if x < 0 || y < 0 {
                     0.0
