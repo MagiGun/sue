@@ -532,7 +532,8 @@ inclusive. The full timeline can be longer than this range.
 
 Drop an MP4 or MOV from the workspace to trace over it:
 `{"action":"drop","name":"Walk.mp4"}`. It becomes one layer of kind `Movie`
-in `sue_layer` that starts at the playhead. Previews and exports show the
+in `sue_layer` that starts at the playhead, with its sound on an audio
+track. Previews and exports show the
 movie's exact picture for their frame. Windows only for now.
 
 To render a shot, call `sue_file` once. Sue streams PNGs into a new ZIP.

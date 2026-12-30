@@ -1131,7 +1131,7 @@ impl SuePaint {
     }
 
     /// An MP4 or QuickTime movie as one layer that follows the timeline,
-    /// its first picture on the frame shown now. A new animation gets it
+    /// its first picture and its sound on the frame shown now. A new animation gets it
     /// under the drawings, to trace over.
     fn import_movie_layer(
         &mut self,
@@ -1147,6 +1147,7 @@ impl SuePaint {
             .and_then(|picture| cx.world.arena.get_by_id(picture).ok())
             .and_then(picture::size);
         let found = crate::movie::read(path, within)?;
+        let silent = matches!(found.sound, crate::movie::Sound::Left);
         let before = self.picture();
         if let Some(spec) = new {
             let spec = doc::NewPicture {
@@ -1173,6 +1174,9 @@ impl SuePaint {
         let (edit, layer) = crate::anim::movie::import(arena, picture, below, &name, found, frame)?;
         if Self::apply(cx, edit) {
             self.show_timeline();
+            if silent {
+                cx.notify(tr!("movie-sound-left", name = name));
+            }
             let track = crate::anim::timeline(&cx.world.arena, picture)
                 .and_then(|sequence| crate::anim::setup::track_of_layer(sequence, layer));
             if new.is_none()

@@ -1238,21 +1238,28 @@ pub fn add_audio(
     pcm: sue_core::PCMFloat1D,
     frame: u32,
 ) -> (Edit, EntityId) {
-    let duration = Time::from_samples(pcm.frames() as i64, pcm.sample_rate());
-    let sound = sue_core::Entity::new(name, pcm).with_class(sue_model::class::AUDIO);
-    let id = sound.id();
     let mut out = sequence.clone();
+    let sound = put_sound(&mut out, name, pcm, frame);
+    let id = sound.id();
+    let edit = Edit::new(tr!("import-audio", name = name))
+        .then(SpawnEntity::new(sound))
+        .then(SetExtension::set(picture, out));
+    (edit, id)
+}
+
+/// Adds an audio track named `name` that plays `pcm` from `frame` to
+/// `sequence`. Returns the sound it plays.
+fn put_sound(sequence: &mut Sequence, name: &str, pcm: sue_core::PCMFloat1D, frame: u32) -> Entity {
+    let duration = Time::from_samples(pcm.frames() as i64, pcm.sample_rate());
+    let sound = Entity::new(name, pcm).with_class(sue_model::class::AUDIO);
     let mut track = Track::new(name, AUDIO);
     track.insert(Clip::new(
-        id,
+        sound.id(),
         Time::from_frames(i64::from(frame), sequence.rate),
         duration,
     ));
-    out.tracks.push(track);
-    let edit = Edit::new(tr!("import-audio", name = name))
-        .then(sue_core::txn::SpawnEntity::new(sound))
-        .then(SetExtension::set(picture, out));
-    (edit, id)
+    sequence.tracks.push(track);
+    sound
 }
 
 /// `sequence` without track `track`.

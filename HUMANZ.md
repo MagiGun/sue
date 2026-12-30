@@ -5825,6 +5825,13 @@ for the compositor.
 - System decoders want a path. The bytes are written to
   `<cache>/movies` on the decoder's thread when first needed and removed
   with their last user.
+- A movie side under 144 pixels is decoded by the processor. A card's
+  decoder does not refuse a picture below its least size, it loses some.
+- `movie::read` also decodes the sound, cut to the pictures' length. It
+  becomes an ordinary audio entity and track (`Sound::Kept`), so it can
+  be trimmed, muted or deleted apart from the layer. Sound is kept as
+  floats, 23 MB a minute, so a movie over ten minutes leaves it out
+  (`Sound::Left`) and Sue says so.
 - `movie::take_trouble` tells once a layer why it stays empty: no
   decoder on this system, or a file that will not decode.
 

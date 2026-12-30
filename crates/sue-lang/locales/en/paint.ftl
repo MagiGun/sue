@@ -17,6 +17,7 @@ import-movie = Import Movie { $name }
 movie-layer = Movie layer
 movie-layer-empty = The movie layer { $name } stays empty: { $why }
 movie-no-decoder = Sue cannot decode MP4 and MOV movies on this system yet
+movie-sound-left = { $name } came in without its sound. Take it from the same file with File, Import, Audio.
 movie-too-large = The movie is { $size } MB. A movie layer takes files up to { $most } MB, because the file is kept in the project. Make a smaller or shorter copy first.
 not-an-animation-folder = That folder is not an animation folder
 gather-cels-into-animation-folders = Gather Cels into Animation Folders

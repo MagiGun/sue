@@ -16,12 +16,15 @@ use super::setup;
 use crate::doc::{
     Edit, MATERIAL_IMAGE, MATERIAL_IMAGE_CLASS, MATERIAL_LAYER, MEMBER, Placement, size_of,
 };
-use crate::movie::{FRAMES, Facts, Found, RATE_DENOMINATOR, RATE_NUMERATOR, Shown, of_layer};
+use crate::movie::{
+    FRAMES, Facts, Found, RATE_DENOMINATOR, RATE_NUMERATOR, Shown, Sound, of_layer,
+};
 
 /// The edit that takes the movie `found` into `picture` as one layer named
 /// `name`, above `below`, its first picture on `frame` of the timeline.
-/// The timeline grows to hold the whole movie. Without one, one is made at
-/// the movie's own rate. Returns the layer too.
+/// Its sound starts there too, on an audio track of its own. The timeline
+/// grows to hold the whole movie. Without one, one is made at the movie's
+/// own rate. Returns the layer too.
 ///
 /// # Errors
 /// If the picture is locked or has no size, or the frame is past the
@@ -45,6 +48,7 @@ pub fn import(
         movie,
         facts,
         first,
+        sound,
     } = found;
     let there = super::timeline(arena, picture);
     let rate = there.map_or(facts.rate, |sequence| sequence.rate);
@@ -103,9 +107,14 @@ pub fn import(
         clip.duration = Time::from_frames(i64::from(end), rate) - clip.start;
     }
     sequence.tracks.push(track);
-    let edit = Edit::new(tr!("import-movie", name = name))
+    let mut edit = Edit::new(tr!("import-movie", name = name))
         .then(spawn)
-        .then(SpawnEntity::new(image).with_relation(tie))
+        .then(SpawnEntity::new(image).with_relation(tie));
+    if let Sound::Kept(pcm) = sound {
+        let sound = super::put_sound(&mut sequence, name, pcm, frame);
+        edit = edit.then(SpawnEntity::new(sound));
+    }
+    let edit = edit
         .then(SetExtension::set(picture, sequence))
         .then(SetProperty::new(picture, super::LENGTH, i64::from(length)));
     Ok((edit, id))

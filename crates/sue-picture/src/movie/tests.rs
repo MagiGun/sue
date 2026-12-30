@@ -40,13 +40,31 @@ fn number(rgba: &[u8], size: [u32; 2], half: u32) -> Option<u32> {
 /// A movie of `frames` frames, `None` where the system has no encoder or
 /// no decoder.
 fn file(name: &str, size: [u32; 2], rate: (u32, u32), frames: u32) -> Option<PathBuf> {
+    file_with(name, size, rate, frames, None)
+}
+
+/// As [`file()`], with the stereo sound `pcm` at 48 kHz.
+fn file_with(
+    name: &str,
+    size: [u32; 2],
+    rate: (u32, u32),
+    frames: u32,
+    pcm: Option<&[f32]>,
+) -> Option<PathBuf> {
     use sue_io::{MovieFormat, MovieSettings};
     if !sue_platform::movie::mp4_available() || !video::available() {
         return None;
     }
     let mut settings = MovieSettings::new(size[0], size[1], 24);
     settings.rate = rate;
+    settings.sound = pcm.map(|_| sue_io::MovieSound {
+        rate: 48_000,
+        channels: 2,
+    });
     let mut sink = sue_platform::movie::open(MovieFormat::Mp4H264, settings).unwrap();
+    if let Some(pcm) = pcm {
+        sink.push_sound(pcm).unwrap();
+    }
     for n in 0..frames {
         sink.push_frame(&picture(size, n)).unwrap();
     }
@@ -319,6 +337,44 @@ fn a_movie_survives_saving_duplicating_and_rasterizing() {
 }
 
 #[test]
+fn a_movie_brings_its_sound_where_it_starts_in_the_same_step() {
+    // Silent for a second, then a tone for one.
+    let pcm: Vec<f32> = (0..96_000)
+        .flat_map(|n| {
+            let tone = (n as f32 * 440.0 * std::f32::consts::TAU / 48_000.0).sin();
+            [if n < 48_000 { 0.0 } else { tone * 0.5 }; 2]
+        })
+        .collect();
+    let Some(path) = file_with("sound", [160, 96], (24, 1), 48, Some(&pcm)) else {
+        return;
+    };
+    let found = read(&path, None).unwrap();
+    std::fs::remove_file(&path).unwrap();
+    let Sound::Kept(sound) = &found.sound else {
+        panic!("it has sound: {:?}", found.sound);
+    };
+    assert_eq!((sound.sample_rate(), sound.channels()), (48_000, 2));
+    assert_eq!(sound.frames(), 96_000, "as long as the pictures");
+
+    let mut scene = Scene::new(found, Some((Rate::FPS_24, 24)), 12);
+    let sequence = anim::timeline(&scene.arena, scene.page).unwrap();
+    let mix = anim::mix(&scene.arena, sequence).unwrap();
+    // Half a second into the timeline, the tone a second later.
+    let loud = |from: f32| {
+        let from = (from * 48_000.0) as usize * 2;
+        mix.samples()[from..from + 4_800]
+            .iter()
+            .fold(0.0_f32, |most, v| most.max(v.abs()))
+    };
+    assert!(loud(1.3) < 0.02, "{}", loud(1.3));
+    assert!(loud(1.6) > 0.3, "{}", loud(1.6));
+
+    scene.history.undo(&mut scene.arena).unwrap();
+    let left = anim::timeline(&scene.arena, scene.page).unwrap();
+    assert!(anim::mix(&scene.arena, left).is_none(), "one step to undo");
+}
+
+#[test]
 fn without_a_decoder_the_layer_is_empty_and_says_why_once() {
     // What another system wrote.
     let found = Found {
@@ -328,6 +384,7 @@ fn without_a_decoder_the_layer_is_empty_and_says_why_once() {
             frames: 24,
         },
         first: picture(SIZE, 3),
+        sound: Sound::None,
     };
     let scene = Scene::new(found, None, 0);
     video::pretend_no_decoder(true);
@@ -358,6 +415,7 @@ fn a_damaged_movie_is_empty_and_says_why_once() {
             frames: 24,
         },
         first: picture(SIZE, 3),
+        sound: Sound::None,
     };
     let scene = Scene::new(found, None, 0);
     let started = Instant::now();

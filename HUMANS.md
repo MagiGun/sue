@@ -3081,7 +3081,8 @@ see your lines better.
 - You cannot draw on the movie itself. **Rasterize** turns the picture
   shown into a normal layer.
 - It keeps its own speed when the timeline has another frame rate.
-- For its sound, go to the movie's first frame and pick the same file in
+- Its sound comes along on an audio track of its own, up to ten minutes.
+  For a longer movie go to its first frame and pick the same file in
   **File > Import > Audio**.
 
 **File > Create New from Movie** makes an animation with the movie's

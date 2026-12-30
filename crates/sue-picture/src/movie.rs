@@ -26,7 +26,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError, Weak};
 
-use sue_core::{Arena, Entity, EntityId, PixelFormat, RasterTile2D, Rate, Value};
+use sue_core::{Arena, Entity, EntityId, PCMFloat1D, PixelFormat, RasterTile2D, Rate, Value};
 use sue_model::Encoded;
 use sue_model::picture::LayerStyle;
 use sue_platform::video;
@@ -464,11 +464,31 @@ pub struct Found {
     pub facts: Facts,
     /// Its first picture, at the size the layer decodes at.
     pub first: RasterTile2D,
+    /// Its sound.
+    pub sound: Sound,
 }
 
+/// The sound of a movie as it is taken in.
+#[derive(Clone, Debug, Default)]
+pub enum Sound {
+    /// It has none.
+    #[default]
+    None,
+    /// From the movie's first picture on, no longer than the movie.
+    Kept(PCMFloat1D),
+    /// It has one that was left out: longer than [`LONGEST_SOUND`], or
+    /// one the system cannot decode.
+    Left,
+}
+
+/// The longest movie whose sound comes along, in seconds. Sound is kept
+/// decoded, 23 MB a minute, so a long movie's would weigh far more than
+/// the movie.
+const LONGEST_SOUND: f64 = 600.0;
+
 /// Reads the movie at `path`: its facts and its first picture, made
-/// smaller to fit `within` when it is larger. Takes about as long as
-/// reading the file, however long the movie runs.
+/// smaller to fit `within` when it is larger, and the sound of a short
+/// one. Takes about as long as reading the file.
 ///
 /// # Errors
 /// In words for the person: no decoder on this system, a file too large,
@@ -497,7 +517,7 @@ pub fn read(path: &Path, within: Option<[u32; 2]>) -> Result<Found, String> {
             .join()
             .unwrap_or_else(|_| Err(tr!("the-movie-has-no-frames")))
     });
-    let (facts, first) = looked?;
+    let (facts, first, sound) = looked?;
     let format = path.extension().map_or_else(
         || "mp4".to_owned(),
         |extension| extension.to_string_lossy().to_ascii_lowercase(),
@@ -506,6 +526,7 @@ pub fn read(path: &Path, within: Option<[u32; 2]>) -> Result<Found, String> {
         movie: Encoded::new(format, bytes),
         facts,
         first,
+        sound,
     })
 }
 
@@ -513,7 +534,7 @@ fn look(
     path: &Path,
     within: Option<[u32; 2]>,
     turned: bool,
-) -> Result<(Facts, RasterTile2D), String> {
+) -> Result<(Facts, RasterTile2D, Sound), String> {
     let words = |error: video::VideoError| match error {
         video::VideoError::NoStream => tr!("the-movie-has-no-frames"),
         other => other.to_string(),
@@ -543,7 +564,32 @@ fn look(
     };
     let seconds = found.duration as f64 / 10_000_000.0;
     let frames = ((seconds * rate.as_f64()).round() as i64).max(1);
-    Ok((Facts { rate, frames }, first))
+    let facts = Facts { rate, frames };
+    let sound = match found.audio {
+        None => Sound::None,
+        Some(_) if seconds > LONGEST_SOUND => Sound::Left,
+        Some(format) => sound(path, format, facts).map_or(Sound::Left, Sound::Kept),
+    };
+    Ok((facts, first, sound))
+}
+
+/// The sound of the movie at `path`, whose own rate and channels are
+/// `format`, for as long as its pictures run.
+fn sound(path: &Path, format: (u32, u16), facts: Facts) -> Option<PCMFloat1D> {
+    let mut decoder =
+        video::SoundDecoder::open(path, format.0.min(48_000), format.1.min(2)).ok()?;
+    let (rate, channels) = decoder.format();
+    let samples =
+        |seconds: f64| (seconds * f64::from(rate)).round() as usize * usize::from(channels);
+    let most = samples(facts.frames as f64 / facts.rate.as_f64());
+    let mut out = Vec::new();
+    let begins = decoder.next(&mut out).ok()??;
+    while out.len() < most && decoder.next(&mut out).ok()?.is_some() {}
+    // Sound that starts after the pictures waits as long.
+    let wait = samples(begins.max(0) as f64 / 10_000_000.0).min(most);
+    out.splice(0..0, std::iter::repeat_n(0.0, wait));
+    out.truncate(most);
+    PCMFloat1D::new(rate, channels, out).ok()
 }
 
 /// The boxes (kind and contents) one after another in a stretch of an MP4
