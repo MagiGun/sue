@@ -24,6 +24,7 @@ pub mod clock;
 pub mod codec;
 mod color;
 mod component;
+mod depth;
 mod error;
 pub mod file;
 mod format;
@@ -45,10 +46,12 @@ mod value;
 
 pub use arena::{Arena, Entity};
 pub use color::{Color, ColorSpace, Transfer};
+pub use component::deep::{join16, split16};
 pub use component::{
     ASTNode, ComponentData, ComponentKind, FLICKS_PER_SECOND, MeshBuffer3D, PCMFloat1D,
     PixelFormat, PixelStorage, RasterTile2D, StringBuffer, TimeSpan, VectorSpline2D,
 };
+pub use depth::Depth;
 pub use error::CoreError;
 pub use file::{Chunk, SueFile};
 pub use format::{Bundle, FormatError, FormatHandler, FormatInfo, FormatRegistry, InsertBundle};

@@ -10,6 +10,7 @@
 use std::fmt;
 use std::ops::Range;
 
+use crate::component::deep::heal;
 use crate::{
     Arena, AssetHandle, Component, ComponentData, ComponentKind, CoreError, Entity, EntityId,
     PixelFormat, Projection, RasterTile2D, Relation, ReversibleTransaction, StringBuffer, TxnError,
@@ -357,6 +358,12 @@ impl<T> ReversibleTransaction<T> for Batch<T> {
             }
         }
         Ok(())
+    }
+
+    fn settle(&mut self, target: &mut T) {
+        for step in &mut self.steps {
+            step.settle(target);
+        }
     }
 
     fn revert(&mut self, target: &mut T) -> Result<(), TxnError> {
@@ -828,6 +835,47 @@ impl ReplaceComponent {
         std::mem::swap(slot, &mut self.data);
         Ok(())
     }
+
+    /// Clears the fine part of the pixels whose bytes changed, when the
+    /// new raster was made from the old one by a tool that wrote bytes
+    /// alone: it still shares the old one's fine part.
+    fn heal(&self, arena: &mut Arena) {
+        let ComponentData::RasterTile2D(old) = &self.data else {
+            return;
+        };
+        let left_behind = |new: &RasterTile2D| {
+            new.shares_fine_with(old)
+                && !new.shares_pixels_with(old)
+                && new.format() == old.format()
+        };
+        let Ok(entity) = arena.get_by_id(self.id) else {
+            return;
+        };
+        if !entity
+            .component(ComponentKind::RasterTile2D)
+            .and_then(ComponentData::as_raster)
+            .is_some_and(left_behind)
+        {
+            return;
+        }
+        let Ok(entity) = arena.get_by_id_mut(self.id) else {
+            return;
+        };
+        let Some(ComponentData::RasterTile2D(new)) =
+            entity.component_mut(ComponentKind::RasterTile2D)
+        else {
+            return;
+        };
+        let whole = [0, 0, new.width(), new.height()];
+        let (Some(before), Some(after), Some(mut fine)) =
+            (old.bytes(), new.bytes(), new.read_fine(whole))
+        else {
+            return;
+        };
+        if heal(&mut fine, before, after, new.format().channels()) {
+            new.write_fine(whole, &fine);
+        }
+    }
 }
 
 impl ReversibleTransaction<Arena> for ReplaceComponent {
@@ -836,7 +884,13 @@ impl ReversibleTransaction<Arena> for ReplaceComponent {
     }
 
     fn apply(&mut self, arena: &mut Arena) -> Result<(), TxnError> {
-        self.swap(arena)
+        self.swap(arena)?;
+        self.heal(arena);
+        Ok(())
+    }
+
+    fn settle(&mut self, arena: &mut Arena) {
+        self.heal(arena);
     }
 
     fn revert(&mut self, arena: &mut Arena) -> Result<(), TxnError> {
@@ -844,7 +898,22 @@ impl ReversibleTransaction<Arena> for ReplaceComponent {
     }
 }
 
+/// The fine part of a [`RasterPatch`]: what the 16-bit samples of its
+/// rectangle hold beyond the bytes, before and after.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FinePatch {
+    /// The rectangle's fine part before the edit, row by row.
+    pub before: Vec<i8>,
+    /// The rectangle's fine part after the edit, row by row.
+    pub after: Vec<i8>,
+}
+
 /// One rectangle of an 8-bit raster, before and after an edit.
+///
+/// A tool that writes 16-bit samples gives the fine part as well. One
+/// that knows bytes alone gives none; on a raster that has a fine part the
+/// edit then adds it itself, cleared where the bytes changed, so an old
+/// tool never leaves half of a pixel behind and undo restores it exactly.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RasterPatch {
     /// Left edge, in pixels.
@@ -859,6 +928,8 @@ pub struct RasterPatch {
     pub before: Vec<u8>,
     /// The rectangle's bytes after the edit, row by row.
     pub after: Vec<u8>,
+    /// The fine part of 16-bit samples, when the tool wrote them.
+    pub fine: Option<Box<FinePatch>>,
 }
 
 impl RasterPatch {
@@ -893,7 +964,98 @@ impl RasterPatch {
             height,
             before,
             after,
+            fine: None,
         })
+    }
+
+    /// A patch of what `rect` (`[x, y, width, height]`) holds in `before`
+    /// and in `after`, two states of one raster, with the fine part when
+    /// either has one. `None` as for [`Self::read`], or when the two
+    /// differ in size or format.
+    #[must_use]
+    pub fn between(
+        before: &RasterTile2D,
+        after: &RasterTile2D,
+        [x, y, width, height]: [u32; 4],
+    ) -> Option<Self> {
+        if [before.width(), before.height()] != [after.width(), after.height()]
+            || before.format() != after.format()
+        {
+            return None;
+        }
+        let mut patch = Self {
+            x,
+            y,
+            width,
+            height,
+            before: Self::read(before, x, y, width, height)?,
+            after: Self::read(after, x, y, width, height)?,
+            fine: None,
+        };
+        // A fine part both still share was not written: the edit clears
+        // it where the bytes changed.
+        if (before.fine().is_some() || after.fine().is_some()) && !before.shares_fine_with(after) {
+            let rect = [x, y, width, height];
+            let zeros = || vec![0; patch.before.len()];
+            patch.fine = Some(Box::new(FinePatch {
+                before: before.read_fine(rect).unwrap_or_else(zeros),
+                after: after.read_fine(rect).unwrap_or_else(zeros),
+            }));
+        }
+        Some(patch)
+    }
+
+    /// A patch of `before`, what `raster` held in `rect` before a tool
+    /// that writes 16-bit samples ([`RasterTile2D::cut`]), and what it
+    /// holds there now. `None` when the sizes do not fit.
+    #[must_use]
+    pub fn capture_cut(
+        raster: &RasterTile2D,
+        rect: [u32; 4],
+        before: &RasterTile2D,
+    ) -> Option<Self> {
+        let after = raster.cut(rect)?;
+        Self::between(before, &after, [0, 0, rect[2], rect[3]]).map(|patch| Self {
+            x: rect[0],
+            y: rect[1],
+            ..patch
+        })
+    }
+
+    /// `true` if the patch changes nothing.
+    #[must_use]
+    pub fn is_same(&self) -> bool {
+        self.before == self.after
+            && self
+                .fine
+                .as_ref()
+                .is_none_or(|fine| fine.before == fine.after)
+    }
+
+    /// `[x, y, width, height]`.
+    fn rect(&self) -> [u32; 4] {
+        [self.x, self.y, self.width, self.height]
+    }
+
+    /// Adds the fine part a tool of 8 bits did not give, from what
+    /// `raster` holds, cleared where the patch changes bytes. Nothing on a
+    /// raster without one, and nothing when the patch gave it.
+    fn heal(&mut self, raster: &RasterTile2D) {
+        if self.fine.is_some() || raster.fine().is_none() || self.before.len() != self.after.len() {
+            return;
+        }
+        let Some(before) = raster.read_fine(self.rect()) else {
+            return;
+        };
+        let mut after = before.clone();
+        if heal(
+            &mut after,
+            &self.before,
+            &self.after,
+            raster.format().channels(),
+        ) {
+            self.fine = Some(Box::new(FinePatch { before, after }));
+        }
     }
 
     fn write(&self, raster: &mut RasterTile2D, after: bool) -> Result<(), TxnError> {
@@ -911,6 +1073,12 @@ impl RasterPatch {
         for line in 0..self.height as usize {
             let at = (self.y as usize + line) * stride + self.x as usize * pixel;
             bytes[at..at + row].copy_from_slice(&source[line * row..(line + 1) * row]);
+        }
+        if let Some(fine) = &self.fine {
+            let source = if after { &fine.after } else { &fine.before };
+            if !raster.write_fine(self.rect(), source) {
+                return Err(TxnError::new("the patch has the wrong size"));
+            }
         }
         Ok(())
     }
@@ -981,7 +1149,7 @@ impl RasterEdit {
         self.patches.is_empty()
     }
 
-    fn write(&self, arena: &mut Arena, after: bool) -> Result<(), TxnError> {
+    fn write(&mut self, arena: &mut Arena, after: bool) -> Result<(), TxnError> {
         let entity = arena.get_by_id_mut(self.id)?;
         let Some(ComponentData::RasterTile2D(raster)) =
             entity.component_mut(ComponentKind::RasterTile2D)
@@ -993,13 +1161,15 @@ impl RasterEdit {
             patch_layout(raster, patch.x, patch.y, patch.width, patch.height)
                 .ok_or_else(|| TxnError::new("the patch does not fit the raster"))?;
         }
-        let order: Box<dyn Iterator<Item = &RasterPatch>> = if after {
-            Box::new(self.patches.iter())
+        if after {
+            for patch in &mut self.patches {
+                patch.heal(raster);
+                patch.write(raster, true)?;
+            }
         } else {
-            Box::new(self.patches.iter().rev())
-        };
-        for patch in order {
-            patch.write(raster, after)?;
+            for patch in self.patches.iter().rev() {
+                patch.write(raster, false)?;
+            }
         }
         Ok(())
     }
@@ -1016,6 +1186,36 @@ impl ReversibleTransaction<Arena> for RasterEdit {
 
     fn revert(&mut self, arena: &mut Arena) -> Result<(), TxnError> {
         self.write(arena, false)
+    }
+
+    /// The bytes are in place already; the fine part of a pixel an 8-bit
+    /// tool changed is cleared here.
+    fn settle(&mut self, arena: &mut Arena) {
+        let fine = arena
+            .get_by_id(self.id)
+            .ok()
+            .and_then(|entity| entity.component(ComponentKind::RasterTile2D))
+            .and_then(ComponentData::as_raster)
+            .is_some_and(|raster| raster.fine().is_some());
+        if !fine || self.patches.iter().all(|patch| patch.fine.is_some()) {
+            return;
+        }
+        let Ok(entity) = arena.get_by_id_mut(self.id) else {
+            return;
+        };
+        let Some(ComponentData::RasterTile2D(raster)) =
+            entity.component_mut(ComponentKind::RasterTile2D)
+        else {
+            return;
+        };
+        for patch in &mut self.patches {
+            if patch.fine.is_none() {
+                patch.heal(raster);
+                if let Some(fine) = &patch.fine {
+                    raster.write_fine(patch.rect(), &fine.after);
+                }
+            }
+        }
     }
 }
 
@@ -1130,6 +1330,7 @@ mod tests {
             height: 1,
             before: vec![0; 16],
             after: vec![1; 16],
+            fine: None,
         };
         let mut edit = RasterEdit::new(id, "Bad", vec![wild]);
         assert!(edit.apply(&mut arena).is_err());
