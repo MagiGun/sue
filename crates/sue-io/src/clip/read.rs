@@ -804,7 +804,7 @@ fn native_in(folder: &mut ClipLayer, strokes: &Strokes<'_>, dpi: f64) {
         }
         let found = native::adjustments::correction(layer.layer_type, &layer.columns)
             .map(super::kinds::ClipContent::Correction)
-            .or_else(|| native::content_of_columns(&layer.columns))
+            .or_else(|| native::content_of_columns(&layer.columns, layer.offset))
             .or_else(|| {
                 column(&layer.columns, "VectorNormalStrokeIndex")
                     .and_then(Value::int)

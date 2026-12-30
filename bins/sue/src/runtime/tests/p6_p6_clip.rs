@@ -76,6 +76,155 @@ fn saved_by_clip_studio(width: u32, height: u32) -> Vec<u8> {
     sue_io::clip::write(&kept).unwrap()
 }
 
+/// Three lines of lettering on one text layer, as Clip Studio keeps
+/// them: the first in the layer's own columns, the others in arrays.
+fn three_lines(width: u32, height: u32) -> Vec<u8> {
+    let mut doc = ClipDocument::new(width, height, 72.0);
+    let mut layer = ClipLayer::raster("Lettering", 0, 0, ClipBitmap::empty(1, 1));
+    (layer.pixels, layer.layer_type) = (None, sue_io::clip::native::DRAWN);
+    let keys = ["TextLayerString", "TextLayerAttributes"];
+    let mut arrays = [Vec::new(), Vec::new()];
+    for (i, words) in ["Who goes there?", "It is me!", "Come in."]
+        .iter()
+        .enumerate()
+    {
+        let text = ClipText {
+            runs: vec![ClipTextRun {
+                text: (*words).to_owned(),
+                font: "Tahoma".to_owned(),
+                size: 36.0,
+                color: [0, 0, 0, 255],
+                bold: false,
+                italic: false,
+            }],
+            at: [40.0, 30.0 + 130.0 * i as f32],
+            frame: None,
+            vertical: false,
+            align: ClipAlign::Start,
+            line_spacing: 1.0,
+        };
+        let blobs = sue_io::clip::native::text_blobs(&text, 72.0);
+        for ((key, item), array) in keys
+            .iter()
+            .zip([blobs.string, blobs.attributes])
+            .zip(&mut arrays)
+        {
+            if i == 0 {
+                layer.columns.push(((*key).to_owned(), Value::Blob(item)));
+            } else {
+                array.extend((item.len() as u32).to_le_bytes());
+                array.extend(item);
+            }
+        }
+    }
+    for (key, array) in keys.iter().zip(arrays) {
+        layer
+            .columns
+            .push((format!("{key}Array"), Value::Blob(array)));
+    }
+    doc.root
+        .children
+        .push(ClipLayer::paper("Paper", [255; 3], width, height));
+    doc.root.children.push(layer);
+    sue_io::clip::write(&doc).unwrap()
+}
+
+/// Every text layer of the open picture: its id, its words and the middle
+/// of them in picture pixels.
+fn lettered(driver: &PaintDriver) -> Vec<(sue_core::EntityId, String, [f32; 2])> {
+    let picture = driver
+        .runtime
+        .applets
+        .get(&paint())
+        .and_then(|applet| applet.focus())
+        .expect("a canvas is open");
+    let arena = &driver.runtime.engine.world.arena;
+    sue_paint::doc::layers(arena, picture)
+        .into_iter()
+        .filter_map(|info| {
+            let entity = arena.get_by_id(info.id).ok()?;
+            let read = |key| {
+                let value = entity.property(key).and_then(sue_core::Value::as_str);
+                value.map(str::to_owned)
+            };
+            let words = read("text.content")?;
+            let area: Vec<f32> = read("text.box")?
+                .split(',')
+                .filter_map(|side| side.parse().ok())
+                .collect();
+            let [x0, y0, x1, y1] = area[..] else {
+                return None;
+            };
+            Some((info.id, words, [(x0 + x1) / 2.0, (y0 + y1) / 2.0]))
+        })
+        .collect()
+}
+
+#[test]
+fn p6_clip_a_click_on_a_line_of_a_layer_with_several_edits_that_line() {
+    let mut driver = PaintDriver::new("p6-clip-lines");
+    std::fs::create_dir_all(&driver.root).unwrap();
+    let path = driver.root.join("Lettering.clip");
+    let bytes = three_lines(480, 420);
+    std::fs::write(&path, &bytes).unwrap();
+    driver.runtime.request(
+        ShellRequest::Picked {
+            pick: FilePick::open(Some(paint()), "open", "Open"),
+            path: path.clone(),
+        },
+        &mut NoTextures,
+        driver.now,
+    );
+    driver.settle(20);
+    let lines = lettered(&driver);
+    let words: Vec<&str> = lines.iter().map(|(_, words, _)| words.as_str()).collect();
+    assert_eq!(words, ["Who goes there?", "It is me!", "Come in."]);
+    // The layer looks like one until its folder is opened.
+    assert!(driver.rect_of("Lettering").is_some());
+    assert!(driver.rect_of("Come in.").is_none());
+    driver.command("tool.text");
+    driver.settle(2);
+    // The canvas is fitted, so its middle is the picture's.
+    let middle = paint_middle(&driver.runtime);
+    let click = |driver: &mut PaintDriver, [x, y]: [f32; 2]| {
+        let zoom = p6_brush_engine::zoom(driver);
+        let at = middle + vec2(x - 240.0, y - 210.0) * zoom;
+        let press = |pressed| egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        driver.step(vec![egui::Event::PointerMoved(at), press(true)]);
+        driver.step(vec![press(false)]);
+        driver.settle(2);
+    };
+    click(&mut driver, lines[1].2);
+    driver.step(vec![key(egui::Key::End, egui::Modifiers::NONE)]);
+    driver.step(vec![egui::Event::Text(" Open up.".to_owned())]);
+    driver.step(vec![key(egui::Key::Escape, egui::Modifiers::NONE)]);
+    driver.settle(2);
+    let after = lettered(&driver);
+    assert_eq!(after.len(), 3);
+    assert_eq!(after[1].0, lines[1].0);
+    assert_eq!(after[1].1, "It is me! Open up.");
+    assert_eq!((&after[0], &after[2]), (&lines[0], &lines[2]));
+    driver.step(vec![key(egui::Key::S, egui::Modifiers::COMMAND)]);
+    driver.settle(6);
+    driver.click_text("Export to the .clip");
+    let [before, written] = [bytes, std::fs::read(&path).unwrap()]
+        .map(|bytes| sue_io::clip::read(&bytes).unwrap().root.children.remove(1));
+    assert!(!written.is_folder());
+    let split = |layer| sue_io::clip::native::boxes::split(layer).unwrap().lines;
+    let (before, written) = (split(&before), split(&written));
+    assert_eq!(written[0].columns, before[0].columns);
+    assert_eq!(written[2].columns, before[2].columns);
+    let Some(ClipContent::Text(text)) = &written[1].content else {
+        panic!("a text");
+    };
+    assert_eq!(text.plain(), "It is me! Open up.");
+}
+
 #[test]
 fn p6_clip_a_file_clip_studio_saved_opens_live_and_exports_back_in_its_storage() {
     let mut driver = PaintDriver::new("p6-clip");

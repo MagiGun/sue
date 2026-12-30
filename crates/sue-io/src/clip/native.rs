@@ -15,6 +15,7 @@
 //! Sue's own tables (`docs/clip-sue-tables.md`).
 
 pub(super) mod adjustments;
+pub mod boxes;
 mod text_runs;
 
 use super::container::{be32, put_string};
@@ -54,14 +55,9 @@ pub fn clip_studio_fit(content: &ClipContent) -> Option<bool> {
                 text.runs
                     .iter()
                     .filter(|run| !run.text.is_empty())
-                    .any(|run| {
-                        run.color[3] != 255
-                            || run.font != first.font
-                            || (run.size - first.size).abs() > 1e-3
-                            || run.color != first.color
-                    })
+                    .any(|run| run.color[3] != 255 || first.size <= 0.0 && run.size != first.size)
                     || text.vertical
-                    || text.align != ClipAlign::Start
+                    || text.align == ClipAlign::Justify
                     || text.frame.is_some()
                     || (text.line_spacing - 1.0).abs() > 1e-3,
             )
@@ -371,9 +367,9 @@ fn short_text(text: &str) -> Vec<u8> {
 }
 
 /// The box a text covers on the canvas, in pixels: left, top, right,
-/// bottom. Clip Studio lays the words out again itself; the box only has
-/// to be near.
-fn text_box(text: &ClipText, dpi: f64) -> [i32; 4] {
+/// bottom. Clip Studio lays the words out again itself and lines them up
+/// in this box. `room` is its measured size; without one it is a guess.
+fn text_box(text: &ClipText, room: Option<[f32; 2]>, dpi: f64) -> [i32; 4] {
     let size = text
         .runs
         .iter()
@@ -389,7 +385,7 @@ fn text_box(text: &ClipText, dpi: f64) -> [i32; 4] {
         .max()
         .unwrap_or(0)
         .max(1);
-    let (width, height) = match text.frame {
+    let (width, height) = match text.frame.or(room) {
         Some([w, h]) => (f64::from(w), f64::from(h)),
         None => (longest as f64 * size * 0.55, lines as f64 * size * 1.2),
     };
@@ -403,37 +399,155 @@ fn text_box(text: &ClipText, dpi: f64) -> [i32; 4] {
     ]
 }
 
+/// What a text layer held before an edit.
+#[derive(Default)]
+struct Before<'a> {
+    /// The full list, and the short one.
+    full: Vec<(u32, &'a [u8])>,
+    short: Vec<(u32, &'a [u8])>,
+    /// What the full list says of the old words.
+    text: Option<ClipText>,
+}
+
+fn kept<'a>(records: &[(u32, &'a [u8])], key: u32) -> Option<&'a [u8]> {
+    records
+        .iter()
+        .find(|(id, _)| *id == key)
+        .map(|(_, data)| *data)
+}
+
+/// The numbers of a record that holds just these.
+fn numbers<const N: usize>(data: &[u8]) -> Option<[i32; N]> {
+    if data.len() != 4 * N {
+        return None;
+    }
+    let mut out = [0; N];
+    for (i, value) in out.iter_mut().enumerate() {
+        *value = le32_at(data, 4 * i)?.cast_signed();
+    }
+    Some(out)
+}
+
+/// The four corners of a text's box as record 64 holds them, for a box
+/// that went from `old` to `new` in size: a turned or slanted one keeps
+/// its angles.
+fn corners(record: Option<&[u8]>, old: [i32; 2], new: [i32; 2]) -> Vec<u8> {
+    let square = |[w, h]: [i32; 2]| {
+        let (x, y) = (w.saturating_mul(100), h.saturating_mul(100));
+        [0, 0, x, 0, x, y, 0, y]
+    };
+    let Some(before) = record
+        .and_then(numbers::<8>)
+        .filter(|quad| *quad != square(old) && old[0] > 0 && old[1] > 0)
+    else {
+        return le_list(&square(new));
+    };
+    let grown = |to: usize, axis: usize, side: usize| {
+        let edge = f64::from(before[to + axis]) - f64::from(before[axis]);
+        edge * f64::from(new[side]) / f64::from(old[side])
+    };
+    let mut out = [0; 8];
+    for axis in 0..2 {
+        let from = f64::from(before[axis]);
+        let (across, down) = (grown(2, axis, 0), grown(6, axis, 1));
+        out[axis] = rounded(from);
+        out[2 + axis] = rounded(from + across);
+        out[4 + axis] = rounded(from + across + down);
+        out[6 + axis] = rounded(from + down);
+    }
+    le_list(&out)
+}
+
+/// The color in record 34.
+fn color_of(data: &[u8]) -> [u8; 3] {
+    std::array::from_fn(|i| le32_at(data, 4 * i).map_or(0, top))
+}
+
+/// The number of an alignment in record 12.
+fn align_number(align: ClipAlign) -> u8 {
+    match align {
+        ClipAlign::Start | ClipAlign::Justify => 0,
+        ClipAlign::End => 1,
+        ClipAlign::Center => 2,
+    }
+}
+
+/// How the lines of a text line up, by record 12: as most of its
+/// characters do.
+fn alignment(record: Option<&[u8]>) -> ClipAlign {
+    let mut most = [0_u32; 3];
+    let mut at = 4;
+    if let Some(data) = record.filter(|data| data.len() >= 4) {
+        while let (Some(length), Some(size)) = (le32_at(data, at + 4), le32_at(data, at + 8)) {
+            if let Some(sum) = data
+                .get(at + 12)
+                .and_then(|number| most.get_mut(usize::from(*number)))
+            {
+                *sum = sum.saturating_add(length);
+            }
+            at = at.saturating_add(12).saturating_add(size as usize);
+        }
+    }
+    match most {
+        [start, end, center] if center > start && center >= end => ClipAlign::Center,
+        [start, end, _] if end > start => ClipAlign::End,
+        _ => ClipAlign::Start,
+    }
+}
+
 /// The records of a text, in the order Clip Studio writes them. `full`
 /// gives the style runs their data (`TextLayerAttributes`); otherwise
-/// they are written short, as in `TextLayerAddAttributesV01`.
+/// they are written short, as in `TextLayerAddAttributesV01`. A record
+/// of the text before the edit stays as it was unless the edit changed
+/// what it says, whether Sue knows it or not.
 #[expect(
     clippy::too_many_lines,
     reason = "one pass from top to bottom; split up, its steps would be read out of order"
 )]
-fn text_records(text: &ClipText, dpi: f64, full: bool, source: Option<&[u8]>) -> Vec<Record> {
-    let previous = source.and_then(records_of).unwrap_or_default();
-    let kept = |key| {
-        previous
-            .iter()
-            .find(|entry| entry.0 == key)
-            .map(|entry| entry.1)
-    };
+fn text_records(
+    text: &ClipText,
+    room: Option<[f32; 2]>,
+    dpi: f64,
+    full: bool,
+    before: &Before<'_>,
+    styles: &text_runs::Written,
+    moved: text_runs::Moved,
+) -> Vec<Record> {
+    let previous = if full { &before.full } else { &before.short };
+    let old = |key| kept(previous, key);
     let word = |key, default| {
-        kept(key)
-            .filter(|data| data.len() == 4)
-            .and_then(|data| le32_at(data, 0))
-            .unwrap_or(default)
+        old(key)
+            .and_then(numbers::<1>)
+            .map_or(default, |[value]| value.cast_unsigned())
     };
     let first = text.runs.iter().find(|run| !run.text.is_empty());
     let count = u32::try_from(text.plain().encode_utf16().count()).unwrap_or(u32::MAX);
-    let family = first.map_or("", |run| run.font.as_str());
-    // A bold face here would make the regular spans bold too. Clip
-    // Studio stores synthetic emphasis on a regular face in 11 and 33.
-    let face = format!("{family} Regular");
-    let flags = first.map_or(0, text_runs::flags);
+    let face = &styles.face;
+    let flags = styles.flags;
     let [r, g, b, _] = first.map_or([0, 0, 0, 255], |run| run.color);
     let size = first.map_or(1200, |run| (f64::from(run.size) * 100.0).round() as i32);
-    let [left, top_edge, right, bottom] = text_box(text, dpi);
+    // Words that look as they did take the room they took.
+    let still = before.text.as_ref().is_some_and(|then| {
+        then.runs.len() == text.runs.len()
+            && then.runs.iter().zip(&text.runs).all(|(a, b)| {
+                (&a.font, a.size, a.bold, a.italic) == (&b.font, b.size, b.bold, b.italic)
+                    && a.text == b.text.replace("\r\n", "\n")
+            })
+    });
+    let old_box = old(42).and_then(numbers::<4>);
+    let guess = text_box(text, room, dpi);
+    let [left, top_edge, right, bottom] = match old_box {
+        Some([l, t, r, b]) if still => {
+            let (dx, dy) = (guess[0].saturating_sub(l), guess[1].saturating_sub(t));
+            [
+                guess[0],
+                guess[1],
+                r.saturating_add(dx),
+                b.saturating_add(dy),
+            ]
+        }
+        _ => guess,
+    };
     let (w, h) = (right.saturating_sub(left), bottom.saturating_sub(top_edge));
     let style = |data: &[u8]| {
         if full {
@@ -447,43 +561,27 @@ fn text_records(text: &ClipText, dpi: f64, full: bool, source: Option<&[u8]>) ->
     line_spacing.extend_from_slice(&120.0_f64.to_le_bytes());
     let mut scale = 100.0_f64.to_le_bytes().to_vec();
     scale.extend_from_slice(&100.0_f64.to_le_bytes());
-    // The first list is laid out unlike the others: its fourth number
-    // (26) is not the size of the 18 bytes after it.
     let emphasis = if full {
-        let mut out = text_runs::write(&text.runs);
-        // Keep the unknown style fields of a single native run. The
-        // start, length and emphasis belong to the edited words.
-        if let Some(old) = kept(11)
-            && out.len() == 34
-            && old.len() == 34
-            && le32_at(old, 0) == Some(1)
-            && le32_at(old, 12) == Some(26)
-        {
-            out[16] |= old[16] & !3;
-            out[17..].copy_from_slice(&old[17..]);
-        }
-        out
+        styles.runs.clone()
     } else {
-        text_runs::short(flags, kept(11))
+        text_runs::short(flags, old(11))
     };
     let mut font_47 = le_list(&[0x0032_0004]);
     font_47.extend_from_slice(&[0; 6]);
-    font_47.extend_from_slice(&short_text(&face));
+    font_47.extend_from_slice(&short_text(face));
     let font_57 = if full {
-        let mut out = 1_u16.to_le_bytes().to_vec();
-        out.extend_from_slice(&short_text(&face));
-        out.extend_from_slice(&short_text(family));
-        out
+        styles.faces.clone()
     } else {
         Vec::new()
     };
-    let (x, y) = (w.saturating_mul(100), h.saturating_mul(100));
-    let corners = le_list(&[0, 0, x, 0, x, y, 0, y]);
-    vec![
+    let old_size = old_box.map_or([0, 0], |[l, t, r, b]| {
+        [r.saturating_sub(l), b.saturating_sub(t)]
+    });
+    let fresh = vec![
         (11, emphasis),
         (26, style(&scale)),
         (17, Vec::new()),
-        (12, style(&[0, 0])),
+        (12, style(&[align_number(text.align), 0])),
         (13, style(&line_spacing)),
         (14, Vec::new()),
         (27, Vec::new()),
@@ -510,10 +608,7 @@ fn text_records(text: &ClipText, dpi: f64, full: bool, source: Option<&[u8]>) ->
         ),
         (35, le(0)),
         (37, le(0)),
-        (
-            44,
-            le(word(44, rounded(dpi.max(1.0) * 1000.0 / 72.0) as u32)),
-        ),
+        (44, le(rounded(dpi.max(1.0) * 1000.0 / 72.0) as u32)),
         (38, le(2)),
         (43, le(50)),
         (39, le_list(&[i32::try_from(count).unwrap_or(i32::MAX), 0])),
@@ -530,7 +625,7 @@ fn text_records(text: &ClipText, dpi: f64, full: bool, source: Option<&[u8]>) ->
         (54, le_list(&[0, 0, 0, 0, -1])),
         (56, le_list(&[0, 1000, 0, -1, -1, -1])),
         (49, le(1003)),
-        (50, le(word(50, 39))),
+        (50, le(39)),
         (51, le(0)),
         (57, font_57),
         (58, le(1800)),
@@ -539,7 +634,7 @@ fn text_records(text: &ClipText, dpi: f64, full: bool, source: Option<&[u8]>) ->
         (61, le(0)),
         (62, le(0)),
         (63, le_list(&[w, h])),
-        (64, corners),
+        (64, corners(old(64), old_size, [w, h])),
         (66, le(0)),
         (67, le(1000)),
         (68, le(0)),
@@ -551,7 +646,33 @@ fn text_records(text: &ClipText, dpi: f64, full: bool, source: Option<&[u8]>) ->
         (72, vec![0; 8]),
         (73, le(1)),
         (74, le(0)),
-    ]
+    ];
+    let known: Vec<u32> = fresh.iter().map(|(id, _)| *id).collect();
+    let mut records: Vec<Record> = fresh
+        .into_iter()
+        .map(|(id, data)| {
+            let Some(kept) = old(id) else {
+                return (id, data);
+            };
+            let data = match id {
+                11 | 31 | 32 | 33 | 39 | 42 | 57 => data,
+                12 if full && alignment(Some(kept)) != text.align => data,
+                12..=22 | 26..=30 | 40 | 41 | 65 if full => moved.ranges(kept).unwrap_or(data),
+                34 if color_of(kept) != [r, g, b] => data,
+                47 if old(31) != Some(face.as_bytes()) => data,
+                63 | 64 if !still => data,
+                _ => kept.to_vec(),
+            };
+            (id, data)
+        })
+        .collect();
+    records.extend(
+        previous
+            .iter()
+            .filter(|(id, _)| !known.contains(id))
+            .map(|(id, data)| (*id, data.to_vec())),
+    );
+    records
 }
 
 fn record_bytes(records: &[Record]) -> Vec<u8> {
@@ -567,15 +688,20 @@ fn record_bytes(records: &[Record]) -> Vec<u8> {
 /// The three blobs of a text layer; `dpi` is the canvas's.
 #[must_use]
 pub fn text_blobs(text: &ClipText, dpi: f64) -> TextBlobs {
-    text_blobs_from(text, dpi, &Columns::new())
+    text_blobs_from(text, None, dpi, &Columns::new())
 }
 
 /// Use the original line endings for every length, range and the
 /// string itself. Sue's own text part still uses LF.
-fn text_blobs_from(text: &ClipText, dpi: f64, columns: &Columns) -> TextBlobs {
+fn text_blobs_from(
+    text: &ClipText,
+    room: Option<[f32; 2]>,
+    dpi: f64,
+    columns: &Columns,
+) -> TextBlobs {
     let blob = |name| column(columns, name).and_then(Value::bytes);
-    let crlf =
-        blob("TextLayerString").is_some_and(|data| data.windows(2).any(|pair| pair == b"\r\n"));
+    let string = blob("TextLayerString");
+    let crlf = string.is_some_and(|data| data.windows(2).any(|pair| pair == b"\r\n"));
     let mut converted;
     let text = if crlf && text.runs.iter().any(|r| r.text.contains('\n')) {
         converted = text.clone();
@@ -586,18 +712,42 @@ fn text_blobs_from(text: &ClipText, dpi: f64, columns: &Columns) -> TextBlobs {
     } else {
         text
     };
-    let source = blob("TextLayerAttributes");
-    let extra = blob("TextLayerAddAttributesV01").and_then(short_records);
-    let attributes = record_bytes(&text_records(text, dpi, true, source));
-    let short = record_bytes(&text_records(text, dpi, false, extra));
+    let before = Before {
+        full: blob("TextLayerAttributes")
+            .and_then(records_of)
+            .unwrap_or_default(),
+        short: blob("TextLayerAddAttributesV01")
+            .and_then(short_records)
+            .and_then(records_of)
+            .unwrap_or_default(),
+        text: string
+            .zip(blob("TextLayerAttributes"))
+            .and_then(|(words, style)| text_of(words, style)),
+    };
+    let plain = text.plain();
+    let moved = text_runs::Moved::between(
+        string
+            .and_then(|words| std::str::from_utf8(words).ok())
+            .unwrap_or_default(),
+        &plain,
+    );
+    let named = |key| kept(&before.full, key).or_else(|| kept(&before.short, key));
+    let faces = text_runs::Faces::read(named(31), kept(&before.full, 57));
+    let styles = text_runs::write(&text.runs, &faces, kept(&before.full, 11), moved);
+    let list = |full| {
+        record_bytes(&text_records(
+            text, room, dpi, full, &before, &styles, moved,
+        ))
+    };
+    let short = list(false);
     let mut add = u32::try_from(short.len())
         .unwrap_or(0)
         .to_le_bytes()
         .to_vec();
     add.extend_from_slice(&short);
     TextBlobs {
-        string: text.plain().into_bytes(),
-        attributes,
+        string: plain.into_bytes(),
+        attributes: list(true),
         add,
     }
 }
@@ -608,24 +758,42 @@ fn short_records(add: &[u8]) -> Option<&[u8]> {
     (len == short.len() && len != 0).then_some(short)
 }
 
-/// The native columns for a changed text layer. Both the Paint
-/// converter and the standalone document writer preserve source style
-/// metadata without copying the old words into the new document.
+/// The native columns for a changed text layer whose `LayerOffset` is
+/// `offset`. Both the Paint converter and the standalone document writer
+/// preserve source style metadata without copying the old words into the
+/// new document. `room` is the measured size of the words, in pixels.
 #[must_use]
-pub fn text_columns(text: &ClipText, dpi: f64, original: &Columns) -> Vec<(&'static str, Value)> {
-    let blobs = text_blobs_from(text, dpi, original);
+pub fn text_columns(
+    text: &ClipText,
+    room: Option<[f32; 2]>,
+    dpi: f64,
+    original: &Columns,
+    offset: [i64; 2],
+) -> Vec<(&'static str, Value)> {
+    let mut text = text.clone();
+    // The box is counted from the layer's own place.
+    for (at, by) in text.at.iter_mut().zip(offset) {
+        *at -= by as f32;
+    }
+    let blobs = text_blobs_from(&text, room, dpi, original);
     let int = Value::Integer;
+    let kept = |name: &'static str, default| {
+        let value = column(original, name)
+            .and_then(Value::int)
+            .unwrap_or(default);
+        (name, int(value))
+    };
     vec![
         ("DrawToRenderOffscreenType", int(40)),
         ("DrawToRenderMipmapType", int(40)),
         ("MoveOffsetAndExpandType", int(50)),
         ("MaterialContentType", int(110)),
-        ("TextLayerType", int(0)),
+        kept("TextLayerType", 0),
         ("TextLayerString", Value::Blob(blobs.string)),
         ("TextLayerAttributes", Value::Blob(blobs.attributes)),
         ("TextLayerAddAttributesV01", Value::Blob(blobs.add)),
-        ("TextLayerAttributesVersion", int(1)),
-        ("TextLayerNameAutoChangeEnabled", int(0)),
+        kept("TextLayerAttributesVersion", 1),
+        kept("TextLayerNameAutoChangeEnabled", 0),
     ]
 }
 
@@ -651,70 +819,42 @@ fn short_text_at(bytes: &[u8], at: usize) -> Option<(String, usize)> {
 }
 
 /// The text a text layer's `TextLayerString` and `TextLayerAttributes`
-/// hold: its words, font family, face and run emphasis, size, color and origin.
+/// hold: its words, font family, face and run emphasis, size, color,
+/// alignment and origin, counted from the layer's own place.
 #[must_use]
 pub fn text_of(string: &[u8], attributes: &[u8]) -> Option<ClipText> {
     let text = std::str::from_utf8(string).ok()?;
     let records = records_of(attributes)?;
-    let find = |id: u32| {
-        records
-            .iter()
-            .find(|(found, _)| *found == id)
-            .map(|(_, data)| *data)
-    };
-    let (face, family) = find(57)
-        .and_then(|data| {
-            let (face, after) = short_text_at(data, 2)?;
-            let (family, _) = short_text_at(data, after)?;
-            (!family.is_empty()).then_some((face, family))
-        })
-        .or_else(|| {
-            let face = String::from_utf8_lossy(find(31)?).into_owned();
-            let family = [" Bold Italic", " Regular", " Bold", " Italic"]
-                .iter()
-                .find_map(|style| face.strip_suffix(style).map(|f| f.trim_end().to_owned()))
-                .unwrap_or_else(|| face.clone());
-            Some((face, family))
-        })
-        .unwrap_or_default();
-    // Sue writes these four face names. Do not guess styles from a
-    // family whose name happens to end with "Bold" or "Italic".
-    let (bold, italic) = match face.strip_prefix(&family) {
-        Some(" Bold Italic") => (true, true),
-        Some(" Bold") => (true, false),
-        Some(" Italic") => (false, true),
-        _ => (false, false),
-    };
+    let find = |id: u32| kept(&records, id);
+    let faces = text_runs::Faces::read(find(31), find(57));
     let size = find(32)
         .and_then(|data| le32_at(data, 0))
         .filter(|value| value.cast_signed() > 0)
         .map_or(12.0, |value| value as f32 / 100.0);
-    let color = find(34).map_or([0, 0, 0, 255], |data| {
-        let channel = |i: usize| le32_at(data, 4 * i).map_or(0, top);
-        [channel(0), channel(1), channel(2), 255]
-    });
+    let [r, g, b] = find(34).map_or([0; 3], color_of);
+    let color = [r, g, b, 255];
     let at = find(42).map_or([0.0, 0.0], |data| {
         let value = |i: usize| le32_at(data, 4 * i).map_or(0.0, |v| v as i32 as f32);
         [value(0), value(1)]
     });
-    let style = ClipTextRun {
+    let style = faces.base(ClipTextRun {
         text: String::new(),
-        font: family,
+        font: String::new(),
         size,
         color,
-        bold,
-        italic,
-    };
+        bold: false,
+        italic: false,
+    });
     let flags = find(33)
         .and_then(|data| le32_at(data, 0))
         .or_else(|| find(11).and_then(text_runs::short_flags))
         .unwrap_or(0);
     Some(ClipText {
-        runs: text_runs::read(text, style, flags, find(11)),
+        runs: text_runs::read(text, style, flags, find(11), &faces),
         at,
         frame: None,
         vertical: false,
-        align: ClipAlign::Start,
+        align: alignment(find(12)),
         line_spacing: 1.0,
     })
 }
@@ -1015,9 +1155,10 @@ pub(super) fn pen_style(graphs: [u32; 2]) -> Vec<(&'static str, Value)> {
 
 /// The content Clip Studio's own columns of a layer describe (fill,
 /// gradient or text; a vector layer's strokes are found by the reader,
-/// which has the chunks).
+/// which has the chunks). `offset` is the layer's `LayerOffset`, which a
+/// text's box is counted from.
 #[must_use]
-pub(super) fn content_of_columns(columns: &Columns) -> Option<ClipContent> {
+pub(super) fn content_of_columns(columns: &Columns, offset: [i64; 2]) -> Option<ClipContent> {
     let blob = |name: &str| column(columns, name).and_then(Value::bytes);
     if let Some(info) = blob("GradationFillInfo") {
         return gradation_of(info);
@@ -1028,7 +1169,12 @@ pub(super) fn content_of_columns(columns: &Columns) -> Option<ClipContent> {
     blob("TextLayerAttributes")
         .and_then(|bytes| text_of(string, bytes))
         .or_else(|| text_of(string, short_records(blob("TextLayerAddAttributesV01")?)?))
-        .map(ClipContent::Text)
+        .map(|mut text| {
+            for (at, by) in text.at.iter_mut().zip(offset) {
+                *at += by as f32;
+            }
+            ClipContent::Text(text)
+        })
 }
 
 /// `content` as Clip Studio's own storage gives it back: two contents

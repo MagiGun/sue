@@ -218,7 +218,7 @@ fn middle(driver: &PaintDriver) -> Pos2 {
 }
 
 /// The zoom, as the window's title carries it.
-fn zoom(driver: &PaintDriver) -> f32 {
+pub(super) fn zoom(driver: &PaintDriver) -> f32 {
     let title = driver
         .runtime
         .applets

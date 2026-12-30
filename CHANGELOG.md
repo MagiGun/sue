@@ -16,6 +16,9 @@ follow [Semantic Versioning](https://semver.org/).
 - Fit Text to Balloon wraps, centers and sizes text for the balloon or the
   closed inked area it sits on.
 
+- Every line of a Clip Studio Paint text layer that holds several can be
+  clicked and retyped, and `.clip` export joins them into that layer again.
+
 - Share a World Space light across models, cast shadows onto drawings
   and key the light as the camera moves. Skip empty regions in large
   model exports.
@@ -719,6 +722,9 @@ follow [Semantic Versioning](https://semver.org/).
   name and its control across the whole row, so it wraps less.
 
 ### Fixed
+
+- Lettering from a `.clip` keeps its bold, italic, font, size and color
+  for each word, and its alignment, on opening and on export.
 
 - Back to canvas on Sue START names the saved file, as Projects does,
   with the canvas beside it when its name differs.

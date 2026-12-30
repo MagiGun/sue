@@ -185,7 +185,7 @@ in files Clip Studio made:
 | --- | --- |
 | `fill` | a fill layer: `LayerType` 2, a white mask, the color in `GradationFillInfo` with its plain color on |
 | `gradient`, linear and holding its end colors | a gradient layer: `LayerType` 2, a white mask, the stops and the line in `GradationFillInfo` |
-| `text` | a text layer: `LayerType` 0, the words in `TextLayerString`, the font, size, color and place in `TextLayerAttributes` (one style for all the words) |
+| `text` | a text layer: `LayerType` 0, the words in `TextLayerString`, the font, size, color and place in `TextLayerAttributes`, each run of words with its own; further texts of the same layer in `TextLayerStringArray` and `TextLayerAttributesArray` |
 | `vector` | a vector layer: `LayerType` 0, a `VectorObjectList` row whose strokes (points, width, taper, color, opacity) sit in a chunk of their own, drawn with a plain pen Sue adds to the document's brush tables once |
 | `palette-color` | `LayerUsePaletteColor` and the three palette color columns |
 | `effects`, the second color of the layer color | the three `DrawColorSub` columns |

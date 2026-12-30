@@ -581,7 +581,11 @@ however they are opened (its own Open, the Sue menu's Open File, a drop on
 the window, Sue START), with folders and their blend modes,
 clipping, masks, paper, gray layers and pixels past the canvas's edges;
 recognized text and vectors can remain editable. Check mixed styles,
-substitute fonts and line breaks. What Sue cannot show is
+substitute fonts and line breaks. A text layer that holds several texts
+opens as a closed folder with a text layer for each. Export joins them
+into one text layer again and leaves the ones you did not touch as they
+were, unless you gave one an opacity, a mask or another setting of its
+own: then the folder stays a folder. What Sue cannot show is
 kept with each layer: a layer you leave alone goes back into the file
 exactly as it came, and a layer you change is written as Sue has it. The
 notice says which layers did not convert exactly. On a canvas opened
@@ -1029,8 +1033,8 @@ Once a canvas is open:
   Property sets the font (any font on your computer), size, across or in
   vertical columns, centered, letter spacing, line spacing and how lines
   line up (start, middle or end), also for words being typed. Click inside
-  a balloon and the words sit in its middle. Click the words again to type
-  into them where you clicked.
+  a balloon and the words sit in its middle. Click any words you can see to
+  type into them where you clicked; their layer becomes the current one.
 - **Fit Text to Balloon** (Story menu, and the Text tool's Tool Property):
   wraps the words to the shape of the balloon they sit on, centers them and
   makes them smaller when they do not fit. It works on Sue's balloons and
