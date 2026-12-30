@@ -651,6 +651,9 @@ fn fg_002953_fg_003024_fgv24_tips_thickness_direction_and_flips() {
     let reversed = "Flip on reversed strokes".to_owned();
     assert!(!flip(&mut driver).contains(&reversed));
     detail(&mut driver, "Brush Tip");
+    if driver.rect_of("Search tips").is_none() {
+        driver.click_text("Add brush tip");
+    }
     let field = control(&mut driver, "Search tips");
     super::paint_anim::type_into(&mut driver, field, "Heart");
     click_last(&mut driver, "Heart");
