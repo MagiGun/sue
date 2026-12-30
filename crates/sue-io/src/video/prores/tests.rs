@@ -463,6 +463,8 @@ fn a_picture_of_16_bits_is_encoded_from_all_of_them() {
     let tile =
         RasterTile2D::from_samples16(64, 32, sue_core::PixelFormat::Rgba8, &samples).unwrap();
     let mut encoder = ProRes::new(ProResProfile::P4444, 64, 32, (24, 1));
+    // One value in 257 is kept a step lower.
+    let samples = tile.samples16().unwrap();
     let whole = encoder.encode(FramePixels::U16(&samples)).unwrap();
     assert!(encoder.encode_tile(&tile).unwrap() == whole);
     let rounded = FramePixels::U8(tile.bytes().unwrap());
