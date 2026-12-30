@@ -495,6 +495,9 @@ impl Dialog {
             ),
             Dialog::ImportMany(_) => Look::new(tr!("import-pictures-title"), Form, ok()),
             Dialog::OpenExr(_) => Look::new(tr!("exr-title"), Form, ok()),
+            Dialog::Canvas(canvas) if canvas.drawn.is_some() => {
+                Look::new(tr!("change-canvas-height"), Narrow, ok())
+            }
             Dialog::Canvas(_) => Look::new(tr!("change-canvas-size"), Narrow, ok()),
             Dialog::Resolution(_) => Look::new(tr!("change-image-resolution"), Narrow, ok()),
             Dialog::Text(..) => Look::new(tr!("text"), Wide, ok()).enter_is_the_bodys(),

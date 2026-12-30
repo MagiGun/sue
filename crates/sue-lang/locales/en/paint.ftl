@@ -7474,3 +7474,9 @@ export-pages-files = { $count ->
    *[other] Writes { $count } files, { $first } to { $last }
 }
 page-cannot-be-cut = its pixels cannot be cut
+
+
+## dialogs/canvas.rs: Change Canvas Height
+change-canvas-height = Change Canvas Height
+canvas-height-cuts = The drawing reaches down to { $drawn } px. What lies below { $height } px is cut off.
+canvas-height-drag = The picture stays at the top. The lower edge can be dragged on the canvas.

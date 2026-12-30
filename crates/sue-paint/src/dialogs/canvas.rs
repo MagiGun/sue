@@ -31,6 +31,9 @@ pub(crate) struct CanvasDialog {
     /// The picture it changes: the box shows on it alone, and OK does
     /// nothing once another picture is in front.
     pub picture: Option<EntityId>,
+    /// Change Canvas Height: only the height changes, at the bottom. How
+    /// far down the drawing reaches, in pixels.
+    pub drawn: Option<u32>,
 }
 
 /// The most pixels a side of the canvas takes.
@@ -49,7 +52,24 @@ impl CanvasDialog {
             anchor: 4,
             placed: None,
             picture,
+            drawn: None,
         }
+    }
+
+    /// Change Canvas Height for `picture`, whose drawing reaches `drawn`
+    /// pixels down: it keeps to the top.
+    pub(crate) fn tall(size: [u32; 2], picture: EntityId, drawn: u32) -> Self {
+        Self {
+            anchor: 1,
+            drawn: Some(drawn),
+            ..Self::new(size, Some(picture))
+        }
+    }
+
+    /// Whether the box has a handle `index` (see [`Self::dragged`]):
+    /// only the lower edge's while the height alone changes.
+    fn has_handle(&self, index: usize) -> bool {
+        self.drawn.is_none() || index == 6
     }
 
     /// The new canvas in the old picture's pixels: left, top, right and
@@ -316,6 +336,9 @@ fn radios<T: Copy + PartialEq>(
 /// Change Canvas Size: width, height and the reference point. The old
 /// picture keeps to the reference point; the rest is new canvas.
 pub(super) fn canvas_ui(ui: &mut Ui, canvas: &mut CanvasDialog, theme: &Theme) -> Outcome {
+    if let Some(drawn) = canvas.drawn {
+        return height_ui(ui, canvas, drawn, theme);
+    }
     form_grid(ui, "sue-paint-canvas-size", theme, |form| {
         let name = bare(tr!("width"));
         form.row(&name, |ui| {
@@ -357,6 +380,34 @@ pub(super) fn canvas_ui(ui: &mut Ui, canvas: &mut CanvasDialog, theme: &Theme) -
         theme,
     );
     note(ui, &tr!("canvas-size-drag-handles"), theme);
+    Outcome::Open
+}
+
+/// Change Canvas Height: the height alone. The picture keeps to the top,
+/// and what would be cut off at the bottom is said.
+fn height_ui(ui: &mut Ui, canvas: &mut CanvasDialog, drawn: u32, theme: &Theme) -> Outcome {
+    form_grid(ui, "sue-paint-canvas-tall", theme, |form| {
+        let name = bare(tr!("height"));
+        form.row(&name, |ui| {
+            pixels(
+                ui,
+                "sue-paint-canvas-height",
+                &mut canvas.size[1],
+                &name,
+                theme,
+            );
+        });
+    });
+    let height = canvas.size[1];
+    if height < drawn {
+        ui.add(egui::Label::new(tr!("canvas-height-cuts", drawn = drawn, height = height)).wrap());
+    }
+    note(
+        ui,
+        &tr!("now-by-px", value = canvas.old[0], value2 = canvas.old[1]),
+        theme,
+    );
+    note(ui, &tr!("canvas-height-drag"), theme);
     Outcome::Open
 }
 
@@ -408,6 +459,9 @@ impl SuePaint {
             _ => None,
         };
         for (index, at) in points.iter().enumerate() {
+            if !canvas.has_handle(index) {
+                continue;
+            }
             crate::canvas::marks::handle(&painter, *at, held == Some(index), theme);
             crate::launchers::note_mark(ui.ctx(), &format!("canvas_size.{index}"), *at);
         }
@@ -438,10 +492,10 @@ impl SuePaint {
             .iter()
             .enumerate()
             .map(|(index, at)| (index, at.distance(pos)))
-            .filter(|(_, distance)| *distance <= REACH)
+            .filter(|(index, distance)| canvas.has_handle(*index) && *distance <= REACH)
             .min_by(|a, b| a.1.total_cmp(&b.1))
             .map(|(index, _)| index);
-        let inside = egui::Rect::from_points(&points[..4]).contains(pos);
+        let inside = canvas.drawn.is_none() && egui::Rect::from_points(&points[..4]).contains(pos);
         let Some(handle) = near.or(inside.then_some(8)) else {
             return false;
         };
@@ -1270,12 +1324,17 @@ impl SuePaint {
                 .and_then(|picture| cx.world.arena.get_by_id(picture).ok())
                 .and_then(sue_model::picture::size)
                 == Some(canvas.old);
-        if !same {
+        if !same || (canvas.drawn.is_some() && canvas.size == canvas.old) {
             return;
         }
         if let Some(picture) = self.picture() {
             match doc::resize_canvas(&cx.world.arena, picture, canvas.size, canvas.shift()) {
                 Ok(edit) => {
+                    let edit = if canvas.drawn.is_some() {
+                        Edit::new(tr!("change-canvas-height")).then(edit)
+                    } else {
+                        edit
+                    };
                     Self::apply(cx, edit);
                     if let Some(doc) = self.doc_mut() {
                         doc.set_selection(None);

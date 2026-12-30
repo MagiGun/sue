@@ -542,10 +542,19 @@ fn canvas_size(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
     )));
 }
 
-/// Clip Studio Paint's Change canvas height: the canvas's size, for a
-/// webtoon's length.
+/// Clip Studio Paint's Change canvas height: a webtoon made longer or
+/// shorter at its lower end.
 fn canvas_height(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
-    paint.run("edit.canvas_size", cx);
+    let Some((size, _)) = canvas_measures(paint, cx) else {
+        return;
+    };
+    let Some(picture) = paint.picture() else {
+        return;
+    };
+    let drawn = doc::drawn_height(&cx.world.arena, picture);
+    paint.dialog = Some(Dialog::Canvas(crate::dialogs::CanvasDialog::tall(
+        size, picture, drawn,
+    )));
 }
 
 fn crop(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {

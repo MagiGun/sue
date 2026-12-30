@@ -274,13 +274,7 @@ pub fn resize_canvas(
                 .then(SetProperty::new(info.id, picture::X, 0_i64))
                 .then(SetProperty::new(info.id, picture::Y, 0_i64));
         }
-        edit = shapes_moved(
-            arena,
-            info.id,
-            edit,
-            [shift[0] as f32, shift[1] as f32],
-            [1.0, 1.0],
-        );
+        edit = source_moved(arena, info.id, edit, at);
     }
     Ok(follow_canvas(
         arena,
@@ -288,6 +282,115 @@ pub fn resize_canvas(
         edit,
         Canvas::Resized { size, shift },
     ))
+}
+
+/// How far down the drawing on `picture` reaches, in pixels: the lowest
+/// row of any layer, shown or hidden, that is not flat. Rows of a single
+/// color from side to side at the bottom of a layer are its background.
+#[must_use]
+pub fn drawn_height(arena: &Arena, picture: EntityId) -> u32 {
+    let Ok([_, height]) = size_of(arena, picture) else {
+        return 0;
+    };
+    layers(arena, picture)
+        .iter()
+        .filter_map(|info| {
+            let tile = raster(arena, info.id).filter(|tile| tile.format() == PixelFormat::Rgba8)?;
+            let last = if tile.is_deep() {
+                last_drawn::<u16>(tile)
+            } else {
+                last_drawn::<u8>(tile)
+            }?;
+            let row = (last / tile.width() as usize) as i64 + 1 + info.style.offset[1];
+            Some(row.clamp(0, i64::from(height)) as u32)
+        })
+        .max()
+        .unwrap_or(0)
+}
+
+/// The last pixel of `tile` that differs from its last one, the ground.
+fn last_drawn<S: Depth>(tile: &RasterTile2D) -> Option<usize> {
+    let samples = S::read(tile)?;
+    let (pixels, _) = samples.as_chunks::<4>();
+    // Clear pixels are all alike, whatever color they keep.
+    let color = |pixel: &[S; 4]| {
+        if pixel[3] == S::ZERO {
+            [S::ZERO; 4]
+        } else {
+            *pixel
+        }
+    };
+    let ground = color(pixels.last()?);
+    pixels.iter().rposition(|pixel| color(pixel) != ground)
+}
+
+/// `edit` followed by moving what `layer`'s pixels are drawn from by `by`
+/// with them: the lines of a vector layer, the place of words, effect
+/// lines, frames and balloons. All of these are kept in the layer's own
+/// pixels, so an edit draws them again where they were.
+fn source_moved(arena: &Arena, layer: EntityId, mut edit: Edit, by: [i64; 2]) -> Edit {
+    let Ok(entity) = arena.get_by_id(layer) else {
+        return edit;
+    };
+    if by == [0, 0] {
+        return edit;
+    }
+    let shift = by.map(|value| value as f32);
+    if crate::vector::is_vector(arena, layer) {
+        let lines = crate::vector::lines(&crate::vector::geometry(arena, layer));
+        let all: Vec<usize> = (0..lines.len()).collect();
+        let lines = crate::vector::moved(&lines, &all, shift);
+        edit = edit.then(sue_core::txn::SetExtension::set(
+            layer,
+            crate::vector::to_geometry(&lines),
+        ));
+    }
+    if entity.class() == super::TEXT {
+        for (key, axis) in [("text.x", 0), ("text.y", 1)] {
+            if let Some(at) = entity.property(key).and_then(Value::as_f64) {
+                edit = edit.then(SetProperty::new(layer, key, at + by[axis] as f64));
+            }
+        }
+        for key in ["text.path", "text.box"] {
+            if let Some(points) = entity.property(key).and_then(Value::as_str) {
+                edit = edit.then(SetProperty::new(layer, key, points_moved(points, shift)));
+            }
+        }
+    }
+    if let Some(mut lines) = entity
+        .property(crate::manga::EFFECT_SPEC)
+        .and_then(Value::as_str)
+        .and_then(crate::manga::EffectLines::decode)
+    {
+        for point in [&mut lines.a, &mut lines.b] {
+            *point = [point[0] + shift[0], point[1] + shift[1]];
+        }
+        edit = edit.then(SetProperty::new(
+            layer,
+            crate::manga::EFFECT_SPEC,
+            lines.encode(),
+        ));
+    }
+    shapes_moved(arena, layer, edit, shift, [1.0, 1.0])
+}
+
+/// `points`, numbers apart by `,` and `;`, x and y in turn, moved by `by`.
+fn points_moved(points: &str, by: [f32; 2]) -> String {
+    points
+        .split(';')
+        .map(|group| {
+            group
+                .split(',')
+                .enumerate()
+                .map(|(index, number)| match number.trim().parse::<f32>() {
+                    Ok(value) => (value + by[index % 2]).to_string(),
+                    Err(_) => number.to_owned(),
+                })
+                .collect::<Vec<_>>()
+                .join(",")
+        })
+        .collect::<Vec<_>>()
+        .join(";")
 }
 
 /// `edit` followed by moving a frame's or balloon layer's shapes too.

@@ -156,3 +156,81 @@ fn p85_export_all_pages_asks_and_writes_each_page() {
     // Nothing in the book changed by exporting it.
     assert_eq!(paint.runtime.engine.history.depth(), depth + 1);
 }
+
+/// The picture in front as it looks, paper and all, from the top to row
+/// `height`.
+fn look(paint: &PaintDriver, height: u32) -> Vec<u8> {
+    let arena = &paint.runtime.engine.world.arena;
+    let options = sue_paint::composite::RenderOptions {
+        paper: true,
+        drafts: true,
+    };
+    let page = picture(paint);
+    sue_paint::composite::render(arena, page, [0, 0, 320, height], options)
+}
+
+/// Whether something on screen says `part`.
+fn says(paint: &mut PaintDriver, part: &str) -> bool {
+    paint.settle(1).iter().any(|(text, _)| text.contains(part))
+}
+
+fn canvas(paint: &PaintDriver) -> [u32; 2] {
+    let arena = &paint.runtime.engine.world.arena;
+    sue_model::picture::size(arena.get_by_id(picture(paint)).unwrap()).unwrap()
+}
+
+#[test]
+fn p85_change_canvas_height_keeps_the_picture_at_the_top() {
+    let (host, root) = runtime("p85-canvas-height");
+    last_canvas(&root, 320, 480);
+    let mut paint = PaintDriver::with(host, root);
+    paint.command("tool.pick.pen");
+    paint.settle(4);
+    line(&mut paint, 40.0);
+    let before = look(&paint, 480);
+    let depth = paint.runtime.engine.history.depth();
+
+    // Longer: the new part is paper, and it is one step.
+    paint.command("edit.canvas_height");
+    paint.settle(4);
+    super::paint_anim::fill(&mut paint, "Height", "900");
+    paint.click_text("OK");
+    paint.settle(8);
+    assert_eq!(canvas(&paint), [320, 900]);
+    assert_eq!(paint.runtime.engine.history.depth(), depth + 1);
+    let longer = look(&paint, 900);
+    assert_eq!(longer[..before.len()], before, "every pixel stays");
+    assert!(longer[before.len()..].iter().all(|value| *value == 255));
+
+    // Shorter, under the drawing: nothing is lost and nothing is said.
+    let arena = &paint.runtime.engine.world.arena;
+    let drawn = sue_paint::doc::drawn_height(arena, picture(&paint));
+    assert!((200..480).contains(&drawn), "{drawn}");
+    paint.command("edit.canvas_height");
+    paint.settle(4);
+    super::paint_anim::fill(&mut paint, "Height", &drawn.to_string());
+    paint.settle(4);
+    assert!(!says(&mut paint, "is cut off"));
+    paint.click_text("OK");
+    paint.settle(8);
+    assert_eq!(canvas(&paint), [320, drawn]);
+    assert_eq!(look(&paint, drawn), before[..(320 * 4 * drawn) as usize]);
+
+    // Through the drawing: the dialog says so, and undo brings all back.
+    paint.command("edit.canvas_height");
+    paint.settle(4);
+    super::paint_anim::fill(&mut paint, "Height", "200");
+    paint.settle(4);
+    let reaches = format!("The drawing reaches down to {drawn} px");
+    assert!(says(&mut paint, &reaches));
+    paint.click_text("OK");
+    paint.settle(8);
+    assert_eq!(canvas(&paint), [320, 200]);
+    assert_eq!(paint.runtime.engine.history.depth(), depth + 3);
+    for _ in 0..3 {
+        paint.command("edit.undo");
+        paint.settle(4);
+    }
+    assert_eq!(canvas(&paint), [320, 480]);
+    assert_eq!(look(&paint, 480), before);
+}

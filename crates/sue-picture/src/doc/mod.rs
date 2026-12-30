@@ -24,8 +24,8 @@ mod picked_tests;
 pub mod swatches;
 
 pub use convert::{
-    fitted, flip_canvas, rasterize, resample, resize_canvas, resize_rgba, resize_rgba_rows,
-    rotate_canvas, shifted, vectorize,
+    drawn_height, fitted, flip_canvas, rasterize, resample, resize_canvas, resize_rgba,
+    resize_rgba_rows, rotate_canvas, shifted, vectorize,
 };
 pub(crate) use convert::{mirrored, turned};
 pub use folders::{
