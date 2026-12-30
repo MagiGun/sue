@@ -22,7 +22,8 @@ fn shoot_dialog(tour: &mut Tour<'_>, name: &str) -> Result<(), String> {
 /// largest side. 36c. File, Batch Convert Pictures with a folder of
 /// three pictures waiting. 36d. File, Export Animation, Audio on a
 /// timeline with a sound. 36e. An OpenEXR render with light above white:
-/// its exposure. 36f. Two of them as an image sequence.
+/// its exposure. 36f. Two of them as an image sequence. 36g. File, Export
+/// Animation, Image Sequence as OpenEXR over a World Space.
 pub(super) fn scenes(tour: &mut Tour<'_>) -> Result<(), String> {
     let size = tour.camera.size;
     tour.camera.size = [1440, 900];
@@ -99,8 +100,21 @@ pub(super) fn scenes(tour: &mut Tour<'_>) -> Result<(), String> {
     tour.request(ShellRequest::Picked { pick, path: first });
     tour.settle();
     shoot_dialog(tour, "36f-sue-paint-openexr-sequence")?;
+    sequence(tour)?;
     tour.camera.size = size;
     Ok(())
+}
+
+/// The Image Sequence dialog as OpenEXR, over a World Space.
+pub(super) fn sequence(tour: &mut Tour<'_>) -> Result<(), String> {
+    super::paint_mixer::timeline(tour)?;
+    tour.paint_command("layer.new.world");
+    tour.settle();
+    tour.paint_command("file.export.sequence");
+    tour.settle();
+    super::p6_tools_b::click_text(tour, "PNG picture (.png)")?;
+    super::p6_tools_b::click_text(tour, "OpenEXR picture (.exr)")?;
+    shoot_dialog(tour, "36g-sue-paint-export-openexr-sequence")
 }
 
 /// A ball under a lamp, the way a 3D program writes it: linear light, far

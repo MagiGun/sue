@@ -137,6 +137,19 @@ pub(super) fn run(tour: &mut Tour<'_>) -> Result<(), String> {
             });
         return paint_mixer::scenes(tour);
     }
+    // `SUE_SNAPSHOT_ONLY=export` runs the export dialogs' scenes alone,
+    // `export-sequence` the Image Sequence dialog.
+    if std::env::var("SUE_SNAPSHOT_ONLY").as_deref() == Ok("export") {
+        return paint_export::scenes(tour);
+    }
+    if std::env::var("SUE_SNAPSHOT_ONLY").as_deref() == Ok("export-sequence") {
+        tour.runtime
+            .with_context(&mut tour.camera.painter, tour.camera.now, |cx| {
+                sue_paint::sample_picture(cx, 800, 600)
+            });
+        open_paint(tour);
+        return paint_export::sequence(tour);
+    }
     // `SUE_SNAPSHOT_ONLY=cut` runs the edit lists' scenes alone.
     if std::env::var("SUE_SNAPSHOT_ONLY").as_deref() == Ok("cut") {
         tour.runtime

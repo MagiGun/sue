@@ -308,13 +308,10 @@ impl SuePaint {
                     "x-px",
                     width = raster.width(),
                     height = raster.height(),
-                    format = match raster.format() {
-                        sue_core::PixelFormat::Rgba8
-                            if crate::depth::is_deep(&cx.world.arena, info.id) =>
-                        {
-                            "Rgba16".to_owned()
-                        }
-                        format => format!("{format:?}"),
+                    format = if crate::depth::is_deep(&cx.world.arena, info.id) {
+                        tr!("color-depth-16")
+                    } else {
+                        tr!("color-depth-8")
                     }
                 ),
                 theme,

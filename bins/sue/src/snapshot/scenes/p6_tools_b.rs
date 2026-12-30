@@ -28,7 +28,7 @@ fn text_rect(tour: &mut Tour<'_>, text: &str) -> Option<egui::Rect> {
 }
 
 /// Clicks `text` where it is drawn.
-fn click_text(tour: &mut Tour<'_>, text: &str) -> Result<(), String> {
+pub(super) fn click_text(tour: &mut Tour<'_>, text: &str) -> Result<(), String> {
     let rect = text_rect(tour, text).ok_or_else(|| format!("{text:?} is not on screen"))?;
     tour.camera.click(rect.center());
     tour.settle();
