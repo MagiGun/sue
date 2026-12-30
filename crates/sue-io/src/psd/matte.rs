@@ -29,7 +29,8 @@ impl Alpha {
         if self == Self::Opaque { 3 } else { 4 }
     }
 
-    pub(super) fn restore(self, pixels: &mut [u8]) {
+    /// `fine` is the finer part of 16-bit pixels, or empty.
+    pub(super) fn restore(self, pixels: &mut [u8], fine: &mut [i8]) {
         let rgba = pixels.as_chunks_mut::<4>().0;
         match self {
             Self::Opaque => {
@@ -46,6 +47,13 @@ impl Alpha {
                     .iter()
                     .any(|&[r, g, b, a]| a != 0 && r.min(g).min(b) < 255 - a)
                 {
+                    return;
+                }
+                if !fine.is_empty() {
+                    let _ = super::deep::with_samples(pixels, fine, |samples| {
+                        super::deep::off_white(samples);
+                        Ok(())
+                    });
                     return;
                 }
                 for pixel in rgba {

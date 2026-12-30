@@ -125,6 +125,7 @@ mod tests {
                 PsdLayer::pixels("Empty", 0, 0, 0, 0, Vec::new()),
             ],
             merged: Vec::new(),
+            ..Psd::default()
         };
         let bytes = encode_clip(&psd, 350.0, Some(b"SUE project")).unwrap();
         assert!(sniff(&bytes));
@@ -191,6 +192,7 @@ mod tests {
             height: 10,
             layers: vec![checker("A", 0, 0, 10, 10)],
             merged: Vec::new(),
+            ..Psd::default()
         };
         let mut bytes = encode_clip(&psd, 72.0, None).unwrap();
         let cut = bytes.len() - 40;

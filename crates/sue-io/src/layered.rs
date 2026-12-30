@@ -15,7 +15,7 @@
 //! folders, masks and the rest; this is the way for everything else.
 
 use sue_core::{
-    Arena, Bundle, CHILD, Color, ColorSpace, ComponentKind, Entity, EntityId, FormatError,
+    Arena, Bundle, CHILD, Color, ColorSpace, ComponentKind, Depth, Entity, EntityId, FormatError,
     FormatHandler, FormatInfo, OrderKey, PixelFormat, Properties, RasterTile2D, Relation, Value,
 };
 use sue_model::picture::{LayerKind, LayerStyle};
@@ -122,28 +122,46 @@ fn camel(name: &str) -> String {
 }
 
 /// A record's pixels with its mask laid into the alpha when the mask is
-/// on.
-fn masked(layer: &PsdLayer) -> Vec<u8> {
-    let mut pixels = layer.pixels.clone();
+/// on. `None` for pixels that do not fit the size.
+fn masked(layer: &PsdLayer) -> Option<RasterTile2D> {
+    fn laid<S: Depth>(layer: &PsdLayer, tile: &RasterTile2D) -> Option<RasterTile2D> {
+        let mut pixels = S::read(tile)?.into_owned();
+        lay_mask(layer, &mut pixels);
+        S::raster(tile.width(), tile.height(), tile.format(), pixels).ok()
+    }
+    let (width, height, pixels) = (layer.width, layer.height, layer.pixels.clone());
+    if layer.fine.is_empty() {
+        let tile = RasterTile2D::from_bytes(width, height, PixelFormat::Rgba8, pixels).ok()?;
+        laid::<u8>(layer, &tile)
+    } else {
+        let fine = Some(layer.fine.clone());
+        let tile =
+            RasterTile2D::from_parts(width, height, PixelFormat::Rgba8, pixels, fine).ok()?;
+        laid::<u16>(layer, &tile)
+    }
+}
+
+fn lay_mask<S: Depth>(layer: &PsdLayer, pixels: &mut [S]) {
     let Some(mask) = layer.mask.as_ref().filter(|mask| mask.enabled) else {
-        return pixels;
+        return;
     };
+    let full = u64::from(S::FULL.raw());
     let width = layer.width as usize;
     for (index, pixel) in pixels.as_chunks_mut::<4>().0.iter_mut().enumerate() {
         let x = layer.left as i64 + (index % width.max(1)) as i64 - i64::from(mask.left);
         let y = layer.top as i64 + (index / width.max(1)) as i64 - i64::from(mask.top);
         let inside = x >= 0 && y >= 0 && x < i64::from(mask.width) && y < i64::from(mask.height);
         let value = if inside {
-            mask.pixels
-                .get(y as usize * mask.width as usize + x as usize)
-                .copied()
-                .unwrap_or(mask.outside)
+            let at = y as usize * mask.width as usize + x as usize;
+            let fine = mask.fine.get(at).copied().unwrap_or(0);
+            mask.pixels.get(at).map(|byte| (*byte, fine))
         } else {
-            mask.outside
+            None
         };
-        pixel[3] = ((u16::from(pixel[3]) * u16::from(value) + 127) / 255) as u8;
+        let (byte, fine) = value.unwrap_or((mask.outside, 0));
+        let cover = u64::from(sue_core::join16(byte, fine)) * full / 65_535;
+        pixel[3] = S::of_raw(((u64::from(pixel[3].raw()) * cover + full / 2) / full) as u32);
     }
-    pixels
 }
 
 /// The layer entities of a tree, bottom first, each with what the folders
@@ -158,14 +176,12 @@ fn flatten(nodes: &[Node<'_>], visible: bool, opacity: f64, out: &mut Vec<Entity
                 out,
             ),
             Node::Layer(layer) => {
-                let (width, height) = (layer.width.max(1), layer.height.max(1));
-                let pixels = if layer.width == 0 || layer.height == 0 {
-                    vec![0; 4]
+                let tile = if layer.width == 0 || layer.height == 0 {
+                    RasterTile2D::new(1, 1, PixelFormat::Rgba8).ok()
                 } else {
                     masked(layer)
                 };
-                let Ok(tile) = RasterTile2D::from_bytes(width, height, PixelFormat::Rgba8, pixels)
-                else {
+                let Some(tile) = tile else {
                     continue;
                 };
                 out.push(
@@ -205,6 +221,10 @@ fn fingerprint(size: [u32; 2], dpi: Option<f64>, layers: &[&Entity]) -> i64 {
             eat(&raster.width().to_le_bytes());
             eat(&raster.height().to_le_bytes());
             eat(raster.bytes().unwrap_or_default());
+            if let Some(fine) = raster.fine() {
+                let fine: Vec<u8> = fine.iter().map(|part| part.cast_unsigned()).collect();
+                eat(&fine);
+            }
         }
         if let Some(color) = layer.property(picture::COLOR) {
             eat(format!("{color:?}").as_bytes());
@@ -248,6 +268,7 @@ fn srgb8(color: Color) -> [u8; 3] {
 fn records(arena: &Arena, id: EntityId, size: [u32; 2]) -> Result<Psd, FormatError> {
     let [width, height] = size;
     let area = width as usize * height as usize;
+    let deep = picture::is_deep(arena.get_by_id(id)?);
     let mut layers = Vec::new();
     let mut merged = vec![[0.0_f32; 4]; area];
     // The alpha of the layer clipped layers clip to.
@@ -258,32 +279,24 @@ fn records(arena: &Arena, id: EntityId, size: [u32; 2]) -> Result<Psd, FormatErr
         if style.draft {
             continue;
         }
-        let (record, pixels) = match LayerKind::of(entity) {
+        let record = match LayerKind::of(entity) {
             LayerKind::Raster => {
                 let Some(tile) = raster(entity) else { continue };
                 let Some(pixels) = rgba8(tile) else { continue };
                 let [x, y] = style.offset.map(|v| i32::try_from(v).unwrap_or(0));
-                (
-                    PsdLayer::pixels(
-                        entity.name(),
-                        x,
-                        y,
-                        tile.width(),
-                        tile.height(),
-                        pixels.clone(),
-                    ),
-                    pixels,
-                )
+                let mut record =
+                    PsdLayer::pixels(entity.name(), x, y, tile.width(), tile.height(), pixels);
+                if deep && tile.format() == PixelFormat::Rgba8 {
+                    record.fine = tile.fine().map(<[i8]>::to_vec).unwrap_or_default();
+                }
+                record
             }
             LayerKind::Paper => {
                 let [r, g, b] = srgb8(picture::paper_color(entity));
                 let pixels: Vec<u8> = std::iter::repeat_n([r, g, b, 255], area)
                     .flatten()
                     .collect();
-                (
-                    PsdLayer::pixels(entity.name(), 0, 0, width, height, pixels.clone()),
-                    pixels,
-                )
+                PsdLayer::pixels(entity.name(), 0, 0, width, height, pixels)
             }
             LayerKind::Other => continue,
         };
@@ -300,7 +313,7 @@ fn records(arena: &Arena, id: EntityId, size: [u32; 2]) -> Result<Psd, FormatErr
         if style.visible {
             let (left, top, w) = (record.left, record.top, record.width as usize);
             let clipped = style.clip;
-            for (index, pixel) in pixels.as_chunks::<4>().0.iter().enumerate() {
+            for (index, pixel) in record.pixels.as_chunks::<4>().0.iter().enumerate() {
                 let (x, y) = (
                     i64::from(left) + (index % w.max(1)) as i64,
                     i64::from(top) + (index / w.max(1)) as i64,
@@ -309,32 +322,39 @@ fn records(arena: &Arena, id: EntityId, size: [u32; 2]) -> Result<Psd, FormatErr
                     continue;
                 }
                 let at = y as usize * width as usize + x as usize;
-                let mut alpha = f32::from(pixel[3]) / 255.0 * style.opacity;
+                let fine = record.fine.get(index * 4..index * 4 + 4);
+                let unit = |channel: usize| match fine {
+                    Some(fine) => sue_core::join16(pixel[channel], fine[channel]).unit(),
+                    None => pixel[channel].unit(),
+                };
+                let mut alpha = unit(3) * style.opacity;
                 if clipped {
                     alpha *= base[at];
                 } else {
-                    base[at] = f32::from(pixel[3]) / 255.0 * style.opacity;
+                    base[at] = unit(3) * style.opacity;
                 }
-                let source = [
-                    f32::from(pixel[0]) / 255.0,
-                    f32::from(pixel[1]) / 255.0,
-                    f32::from(pixel[2]) / 255.0,
-                    alpha,
-                ];
+                let source = [unit(0), unit(1), unit(2), alpha];
                 merged[at] = style.blend.composite(merged[at], source);
             }
         }
         layers.push(record);
     }
-    let merged = merged
-        .iter()
-        .flat_map(|pixel| pixel.map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8))
-        .collect();
+    let (merged, merged_fine) = if deep {
+        merged
+            .iter()
+            .flat_map(|pixel| pixel.map(|v| sue_core::split16(u16::of_unit(v))))
+            .unzip()
+    } else {
+        let merged = merged.iter().flat_map(|pixel| pixel.map(u8::of_unit));
+        (merged.collect(), Vec::new())
+    };
     Ok(Psd {
         width,
         height,
         layers,
         merged,
+        deep,
+        merged_fine,
     })
 }
 
@@ -407,6 +427,9 @@ impl FormatHandler for LayeredFormat {
             .with_meta(meta::HEIGHT, psd.height.to_string());
         if let Some(dpi) = dpi {
             image = image.with_property(picture::DPI, dpi);
+        }
+        if psd.deep {
+            image = image.with_property(picture::DEPTH, 16_i64);
         }
         let orders = OrderKey::sequence(None, layers.len());
         let relations = layers
@@ -514,6 +537,7 @@ mod tests {
             outside: 255,
             enabled: true,
             linked: true,
+            fine: Vec::new(),
         });
         let mut folder = PsdLayer::folder("Hidden folder", PsdKind::FolderOpen { open: true });
         folder.visible = false;
@@ -529,6 +553,7 @@ mod tests {
                 ink,
             ],
             merged: vec![255; 8 * 6 * 4],
+            ..Psd::default()
         }
     }
 
@@ -706,6 +731,7 @@ mod tests {
                 over_hidden,
             ],
             merged: vec![0; 64],
+            ..Psd::default()
         };
         let bytes = crate::psd::encode_psd(&psd, false).unwrap();
         let format = LayeredFormat::psd();

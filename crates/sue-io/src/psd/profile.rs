@@ -1,7 +1,7 @@
 //! Photoshop image resources 1039 (embedded ICC) and 1041 (untagged).
 //! Walk headers only so the thumbnail path can skip even very large
 //! unrelated previews and metadata without loading their contents.
-use crate::raster::{PROFILE_LIMIT, profiles_to_srgb};
+use crate::raster::PROFILE_LIMIT;
 use std::io::{Read, Seek, SeekFrom};
 
 #[derive(Default)]
@@ -23,10 +23,10 @@ impl Profile {
     }
     pub fn convert<'a>(
         &self,
-        planes: impl IntoIterator<Item = &'a mut [u8]>,
+        planes: impl IntoIterator<Item = (&'a mut [u8], &'a mut [i8])>,
     ) -> Result<bool, String> {
         if let Self::Embedded(bytes) = self {
-            profiles_to_srgb(bytes, planes)
+            super::deep::to_srgb(bytes, planes)
         } else {
             Ok(false)
         }

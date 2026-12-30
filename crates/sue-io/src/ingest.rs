@@ -257,7 +257,7 @@ pub fn ingest_bytes(
                     format.name(),
                     [
                         (meta::COLOR, "RGBA".to_owned()),
-                        (meta::BITS, "8".to_owned()),
+                        (meta::BITS, decoded.info.bits_per_sample.to_string()),
                     ],
                     length,
                     elapsed(options.clock, started),

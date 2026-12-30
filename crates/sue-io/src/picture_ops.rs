@@ -8,7 +8,7 @@
 
 use std::path::Path;
 
-use sue_core::{PixelFormat, RasterTile2D};
+use sue_core::{Depth, PixelFormat, RasterTile2D};
 
 use crate::{
     JxlError, JxlPipeline, NativeJxlPipeline, PictureFormat, ProgressiveTarget, decode_jpeg,
@@ -342,15 +342,15 @@ fn resample_axis(
     out
 }
 
-/// Resizes RGBA8 pixels with `filter`, blending in premultiplied alpha so
+/// Resizes RGBA pixels with `filter`, blending in premultiplied alpha so
 /// transparent edges never turn dark.
 #[must_use]
-pub fn resize(
-    pixels: &[u8],
+pub fn resize<S: Depth>(
+    pixels: &[S],
     (width, height): (u32, u32),
     (nw, nh): (u32, u32),
     filter: Filter,
-) -> Vec<u8> {
+) -> Vec<S> {
     if (width, height) == (nw, nh) {
         return pixels.to_vec();
     }
@@ -359,11 +359,11 @@ pub fn resize(
         .0
         .iter()
         .flat_map(|pixel| {
-            let alpha = f32::from(pixel[3]) / 255.0;
+            let alpha = pixel[3].unit();
             [
-                f32::from(pixel[0]) * alpha,
-                f32::from(pixel[1]) * alpha,
-                f32::from(pixel[2]) * alpha,
+                pixel[0].level() * alpha,
+                pixel[1].level() * alpha,
+                pixel[2].level() * alpha,
                 alpha * 255.0,
             ]
         })
@@ -378,29 +378,29 @@ pub fn resize(
             let alpha = pixel[3].clamp(0.0, 255.0);
             let unpremultiply = |value: f32| {
                 if alpha <= 0.0 {
-                    0
+                    S::ZERO
                 } else {
-                    (value * 255.0 / alpha).round().clamp(0.0, 255.0) as u8
+                    S::round(value * 255.0 / alpha)
                 }
             };
             [
                 unpremultiply(pixel[0]),
                 unpremultiply(pixel[1]),
                 unpremultiply(pixel[2]),
-                alpha.round() as u8,
+                S::round(alpha),
             ]
         })
         .collect()
 }
 
-/// Turns RGBA8 pixels a quarter turn clockwise, `turns` times.
+/// Turns RGBA pixels a quarter turn clockwise, `turns` times.
 #[must_use]
-fn turn(pixels: &[u8], (width, height): (u32, u32), turns: u8) -> (Vec<u8>, (u32, u32)) {
+fn turn<S: Depth>(pixels: &[S], (width, height): (u32, u32), turns: u8) -> (Vec<S>, (u32, u32)) {
     let (w, h) = (width as usize, height as usize);
     match turns % 4 {
         0 => (pixels.to_vec(), (width, height)),
         2 => {
-            let out: Vec<u8> = pixels
+            let out: Vec<S> = pixels
                 .as_chunks::<4>()
                 .0
                 .iter()
@@ -411,7 +411,7 @@ fn turn(pixels: &[u8], (width, height): (u32, u32), turns: u8) -> (Vec<u8>, (u32
             (out, (width, height))
         }
         quarter => {
-            let mut out = vec![0_u8; pixels.len()];
+            let mut out = vec![S::ZERO; pixels.len()];
             for y in 0..h {
                 for x in 0..w {
                     let (nx, ny) = if quarter == 1 {
@@ -429,8 +429,8 @@ fn turn(pixels: &[u8], (width, height): (u32, u32), turns: u8) -> (Vec<u8>, (u32
     }
 }
 
-/// Mirrors RGBA8 pixels.
-fn flip(pixels: &mut [u8], (width, height): (u32, u32), horizontal: bool) {
+/// Mirrors RGBA pixels.
+fn flip<S: Depth>(pixels: &mut [S], (width, height): (u32, u32), horizontal: bool) {
     let (w, h) = (width as usize, height as usize);
     if horizontal {
         for row in pixels.chunks_exact_mut(w * 4) {
@@ -534,9 +534,9 @@ pub fn hue_saturation(rgb: [f32; 3], hue: f32, saturation: f32) -> [f32; 3] {
 }
 
 /// Brightness, contrast, saturation, grays and flattening, pixel by pixel.
-fn adjust(pixels: &mut [u8], options: &PictureOptions, flatten: bool) {
+fn adjust<S: Depth>(pixels: &mut [S], options: &PictureOptions, flatten: bool) {
     for pixel in pixels.as_chunks_mut::<4>().0.iter_mut() {
-        let mut rgb = [pixel[0], pixel[1], pixel[2]].map(|value| f32::from(value) / 255.0);
+        let mut rgb = [pixel[0], pixel[1], pixel[2]].map(S::unit);
         if options.brightness != 0.0 || options.contrast != 0.0 {
             rgb = brightness_contrast(rgb, options.brightness, options.contrast)
                 .map(|value| value.clamp(0.0, 1.0));
@@ -549,14 +549,14 @@ fn adjust(pixels: &mut [u8], options: &PictureOptions, flatten: bool) {
             rgb = [luma.clamp(0.0, 1.0); 3];
         }
         if flatten {
-            let alpha = f32::from(pixel[3]) / 255.0;
+            let alpha = pixel[3].unit();
             for (value, background) in rgb.iter_mut().zip(options.background) {
                 *value = *value * alpha + f32::from(background) / 255.0 * (1.0 - alpha);
             }
-            pixel[3] = 255;
+            pixel[3] = S::FULL;
         }
         for (channel, value) in pixel.iter_mut().zip(rgb) {
-            *channel = (value * 255.0).round() as u8;
+            *channel = S::round(value * 255.0);
         }
     }
 }
@@ -574,8 +574,20 @@ pub fn transform_picture(
     extension: &str,
 ) -> Result<RasterTile2D, String> {
     let tile = rgba(tile)?;
+    if tile.is_deep() {
+        transformed::<u16>(&tile, options, extension)
+    } else {
+        transformed::<u8>(&tile, options, extension)
+    }
+}
+
+fn transformed<S: Depth>(
+    tile: &RasterTile2D,
+    options: &PictureOptions,
+    extension: &str,
+) -> Result<RasterTile2D, String> {
     let mut size = (tile.width(), tile.height());
-    let mut pixels = tile.bytes().ok_or(NO_PIXELS)?.to_vec();
+    let mut pixels = S::read(tile).ok_or(NO_PIXELS)?.into_owned();
     let mut new_size = resized(size.0, size.1, options.resize);
     // Icons and the like have a largest size: fit into it.
     if let Some(max) = listed(extension).and_then(PictureFormat::max_side)
@@ -605,8 +617,7 @@ pub fn transform_picture(
     if touched {
         adjust(&mut pixels, options, flatten);
     }
-    RasterTile2D::from_bytes(size.0, size.1, PixelFormat::Rgba8, pixels)
-        .map_err(|error| error.to_string())
+    S::raster(size.0, size.1, PixelFormat::Rgba8, pixels).map_err(|error| error.to_string())
 }
 
 /// Writes a picture as a file of `extension` (any of
