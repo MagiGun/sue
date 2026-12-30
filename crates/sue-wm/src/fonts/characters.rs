@@ -180,11 +180,17 @@ pub fn characters_ui(
 ) -> Option<char> {
     let all = characters(name, bold, italic);
     let hint = tr!("font-characters-search");
-    let field = ui::search_field("sue-font-characters-search", &mut list.query)
-        .hint(&hint)
-        .label(&hint)
-        .width(ui.available_width())
-        .show(ui, theme);
+    // A field asks for its caret to be scrolled into sight. This list is
+    // over a palette or a sheet, which must not scroll away under it.
+    let field = egui::ScrollArea::neither()
+        .show(ui, |ui| {
+            ui::search_field("sue-font-characters-search", &mut list.query)
+                .hint(&hint)
+                .label(&hint)
+                .width(ui.available_width())
+                .show(ui, theme)
+        })
+        .inner;
     // On touch the keyboard waits for a tap on the field.
     if !list.shown && Density::of(ui) != Density::Touch {
         field.request_focus();
@@ -404,6 +410,36 @@ mod tests {
         assert_eq!(on, Some(egui::accesskit::Toggled::True));
         let (picked, _) = frame(vec![key(egui::Key::Enter)]);
         assert_eq!(picked, Some('\u{2192}'));
+        assert_eq!(list.marked, Some('\u{2192}'));
+    }
+
+    #[test]
+    fn typing_in_its_search_never_scrolls_what_is_behind_it() {
+        let mut bench = Bench::new();
+        let mut list = CharacterList::default();
+        // The sheet of a phone, its open list hanging below what it shows.
+        let mut frame = |events| {
+            let (top, _) = bench.frame(Density::Compact, events, |ui, theme| {
+                let sheet = egui::ScrollArea::vertical().max_height(120.0);
+                let sheet = sheet.show(ui, |ui| {
+                    let (_, page) = ui.allocate_space(egui::vec2(320.0, 2000.0));
+                    egui::Area::new(egui::Id::unique("over the sheet"))
+                        .fixed_pos(egui::pos2(0.0, 300.0))
+                        .show(ui.ctx(), |ui| {
+                            ui.set_width(320.0);
+                            characters_ui(ui, SANS, false, false, &mut list, theme)
+                        });
+                    page.top()
+                });
+                sheet.inner
+            });
+            top
+        };
+        let top = frame(Vec::new());
+        frame(vec![egui::Event::Text("U+2192".to_owned())]);
+        for _ in 0..30 {
+            assert_eq!(frame(Vec::new()), top);
+        }
         assert_eq!(list.marked, Some('\u{2192}'));
     }
 
