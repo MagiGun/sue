@@ -5,8 +5,8 @@
 use std::io::Read;
 use std::path::Path;
 
-use sue_core::EntityId;
-use sue_io::press::{MAX_PROFILE_BYTES, PressError, PressProfile};
+use sue_core::{Arena, EntityId};
+use sue_io::press::{ExactColor, MAX_PROFILE_BYTES, Plate, PressError, PressProfile, Separation};
 use sue_wm::AppletContext;
 
 use super::{Dialog, SuePaint};
@@ -20,11 +20,27 @@ pub(crate) struct LoadedPress {
 
 /// The settings dialog edits a draft. Cloning it shares the ICC data
 /// and transforms, and cancelling discards the new profile.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub(crate) struct ProofSettings {
     pub(crate) selected: usize,
     pub(crate) loaded: Option<LoadedPress>,
     pub(crate) print: bool,
+    /// Pure black and grays print in black ink alone.
+    pub(crate) black_only: bool,
+    /// The most ink a place may take, in percent.
+    pub(crate) limit: u16,
+}
+
+impl Default for ProofSettings {
+    fn default() -> Self {
+        Self {
+            selected: 0,
+            loaded: None,
+            print: false,
+            black_only: true,
+            limit: 300,
+        }
+    }
 }
 
 impl ProofSettings {
@@ -46,10 +62,25 @@ impl ProofSettings {
         }
     }
 
-    /// Printing uses an ICC profile only with separate consent. Hiding
-    /// the on-screen proof leaves this output choice unchanged.
-    pub(crate) fn output(&self) -> Option<&PressProfile> {
-        if self.print { self.active() } else { None }
+    /// How a picture with these exact colors splits into inks: what the
+    /// preview shows and the files hold.
+    pub(crate) fn separation(&self, exact: &[ExactColor]) -> Option<Separation> {
+        let press = self.active()?.clone();
+        Some(Separation::new(press, self.black_only, exact))
+    }
+
+    /// Whether files are written in CMYK. Printing uses an ICC profile
+    /// only with separate consent; hiding the on-screen proof leaves this
+    /// choice unchanged.
+    pub(crate) fn in_cmyk(&self) -> bool {
+        self.print && self.active().is_some()
+    }
+
+    /// The separation a file of `picture` is written with, if in CMYK.
+    pub(crate) fn output(&self, arena: &Arena, picture: EntityId) -> Option<Separation> {
+        self.in_cmyk()
+            .then(|| self.separation(&crate::inks::exact(arena, picture)))
+            .flatten()
     }
 
     fn load(&mut self, name: String, bytes: Vec<u8>) -> Result<(), PressError> {
@@ -60,9 +91,14 @@ impl ProofSettings {
         Ok(())
     }
 
-    fn render(&self, pixels: &[u8], display: &mut [u8]) -> Result<(), PressError> {
-        if let Some(profile) = self.active() {
-            profile.proof_into(pixels, display)
+    fn render(
+        &self,
+        press: Option<(&Separation, Plate)>,
+        pixels: &[u8],
+        display: &mut [u8],
+    ) -> Result<(), PressError> {
+        if let Some((separation, plate)) = press {
+            separation.proof_into(pixels, display, plate)
         } else if self.selected < PROFILES.len() {
             crate::proof::proof_into(pixels, display, self.selected);
             Ok(())
@@ -138,6 +174,7 @@ impl ProofCache {
         version: u64,
         pixels: &[u8],
         settings: &ProofSettings,
+        press: Option<(&Separation, Plate)>,
         changed_since: impl FnOnce(u64) -> Option<Vec<[u32; 4]>>,
     ) -> Result<(&[u8], u64), PressError> {
         let [width, height] = size.map(|n| n as usize);
@@ -174,11 +211,11 @@ impl ProofCache {
                 }
                 for y in y0..y1 {
                     let row = (y * width + x0) * 4..(y * width + x1) * 4;
-                    settings.render(&pixels[row.clone()], &mut display[row])?;
+                    settings.render(press, &pixels[row.clone()], &mut display[row])?;
                 }
             }
         } else {
-            settings.render(pixels, &mut display)?;
+            settings.render(press, pixels, &mut display)?;
         }
         let frame = self.frame.insert(ProofFrame {
             picture,
@@ -206,17 +243,17 @@ mod tests {
         let unexpected =
             |_: u64| -> Option<Vec<[u32; 4]>> { panic!("there is no previous version to compare") };
         let (bytes, key) = cache
-            .display(first, [2, 2], 2, &red, &settings, unexpected)
+            .display(first, [2, 2], 2, &red, &settings, None, unexpected)
             .unwrap();
         assert_eq!(bytes, crate::proof::proof(&red, 0));
         let (bytes, _) = cache
-            .display(second, [2, 2], 2, &blue, &settings, unexpected)
+            .display(second, [2, 2], 2, &blue, &settings, None, unexpected)
             .unwrap();
         assert_eq!(bytes, crate::proof::proof(&blue, 0));
         let buffer = bytes.as_ptr();
         blue[12..].copy_from_slice(&red[12..]);
         let (bytes, _) = cache
-            .display(second, [2, 2], 3, &blue, &settings, |seen| {
+            .display(second, [2, 2], 3, &blue, &settings, None, |seen| {
                 assert_eq!(seen, 2);
                 Some(vec![[1, 1, 2, 2]])
             })
@@ -224,12 +261,12 @@ mod tests {
         assert_eq!(bytes.as_ptr(), buffer);
         assert_eq!(bytes, crate::proof::proof(&blue, 0));
         let (again, _) = cache
-            .display(second, [2, 2], 3, &blue, &settings, unexpected)
+            .display(second, [2, 2], 3, &blue, &settings, None, unexpected)
             .unwrap();
         assert_eq!(again.as_ptr(), buffer);
         cache.invalidate();
         let (_, new_key) = cache
-            .display(second, [2, 2], 3, &blue, &settings, unexpected)
+            .display(second, [2, 2], 3, &blue, &settings, None, unexpected)
             .unwrap();
         assert_ne!(key, new_key);
     }
@@ -246,29 +283,31 @@ mod tests {
         );
         assert_eq!(settings.selected, 2);
         assert!(settings.loaded.is_none());
-        assert!(settings.output().is_none());
+        assert!(!settings.in_cmyk());
         assert!(!settings.print);
     }
 
     #[test]
-    #[ignore = "set SUE_TEST_CMYK_ICC to a local printer profile"]
     fn loaded_profile_is_preview_only_until_output_is_selected() {
-        let path = std::env::var_os("SUE_TEST_CMYK_ICC").expect("a local CMYK output ICC file");
-        let bytes = profile_bytes(Path::new(&path)).unwrap();
+        let bytes = include_bytes!("../../../sue-io/src/press/test-press.icc").to_vec();
         let mut draft = ProofSettings::default();
         draft.load("press.icc".to_owned(), bytes.clone()).unwrap();
         assert_eq!(draft.name(), "press.icc");
         assert!(draft.active().is_some());
-        assert!(draft.output().is_none());
+        assert!(!draft.in_cmyk());
         draft.print = true;
         let active = draft.clone();
-        assert_eq!(active.output().unwrap().bytes(), bytes);
+        let output = active.output(&Arena::new(), EntityId::new()).unwrap();
+        assert_eq!(output.press().bytes(), bytes);
         assert!(draft.load("bad.icc".to_owned(), Vec::new()).is_err());
         assert_eq!(draft.name(), "press.icc");
-        assert!(draft.output().is_some());
+        assert!(draft.in_cmyk());
         draft.load("other.icc".to_owned(), bytes).unwrap();
-        assert!(draft.output().is_none());
+        assert!(!draft.in_cmyk());
         assert_eq!(active.name(), "press.icc");
-        assert!(active.output().is_some());
+        assert!(active.in_cmyk());
+        draft.print = true;
+        draft.selected = 0;
+        assert!(!draft.in_cmyk(), "a simulated paper has no inks to write");
     }
 }

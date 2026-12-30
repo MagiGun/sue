@@ -50,6 +50,234 @@ fn black_only() -> &'static PressProfile {
     PROFILE.get_or_init(|| PressProfile::from_icc(test_profile().encode().unwrap()).unwrap())
 }
 
+/// Four inks with dot gain; made by `test-press.py` beside it.
+fn four_inks() -> &'static PressProfile {
+    static PROFILE: std::sync::OnceLock<PressProfile> = std::sync::OnceLock::new();
+    PROFILE
+        .get_or_init(|| PressProfile::from_icc(include_bytes!("test-press.icc").to_vec()).unwrap())
+}
+
+/// Ink amounts in percent.
+fn percent(inks: [u8; 4]) -> Inks {
+    inks.map(|ink| (u32::from(ink) * 65535 / 100) as u16)
+}
+
+fn split(press: &Separation, rgb: &[[u8; 3]]) -> Vec<[u8; 4]> {
+    let mut inks = vec![0; rgb.len() * 4];
+    press.separate_into(rgb.as_flattened(), &mut inks).unwrap();
+    inks.as_chunks::<4>().0.to_vec()
+}
+
+fn split16(press: &Separation, rgb: &[[u16; 3]]) -> Vec<Inks> {
+    let mut inks = vec![0; rgb.len() * 4];
+    press.separate_into(rgb.as_flattened(), &mut inks).unwrap();
+    inks.as_chunks::<4>().0.to_vec()
+}
+
+fn shown(rgba: &[u8], press: &Separation, plate: Plate) -> Vec<u8> {
+    let mut out = vec![0; rgba.len()];
+    press.proof_into(rgba, &mut out, plate).unwrap();
+    out
+}
+
+#[test]
+fn pure_grays_print_in_black_alone_and_only_when_asked() {
+    let press = four_inks();
+    let grays: Vec<[u8; 3]> = (0..=255).map(|v| [v; 3]).collect();
+    let black = split(&Separation::new(press.clone(), true, &[]), &grays);
+    assert!(black.iter().all(|inks| inks[..3] == [0; 3]));
+    assert_eq!((black[0][3], black[255][3]), (255, 0));
+    assert!(black.is_sorted_by(|a, b| a[3] >= b[3]));
+    // The tone holds: the print of a gray is as light as the gray, with
+    // the press's own black for black.
+    let mut print = vec![0; grays.len() * 3];
+    press
+        .develop_into(black.as_flattened(), &mut print)
+        .unwrap();
+    for (gray, print) in print.as_chunks::<3>().0.iter().enumerate().skip(128) {
+        assert!(
+            print[1].abs_diff(gray as u8) <= 8,
+            "{gray} prints {print:?}"
+        );
+    }
+    // On 16 bits the steps between those grays stay apart.
+    let fine: Vec<[u16; 3]> = (30_000..30_400).map(|v| [v; 3]).collect();
+    let fine = split16(&Separation::new(press.clone(), true, &[]), &fine);
+    assert!(fine.iter().all(|inks| inks[..3] == [0; 3]));
+    assert!(fine.is_sorted_by(|a, b| a[3] >= b[3]));
+    assert!(fine[0][3] > fine[100][3] && fine[100][3] > fine[399][3]);
+    // One level off gray is a color, and with the box off the profile
+    // splits everything, byte for byte.
+    let near = [[120, 121, 120], [1, 0, 0]];
+    let mut plain = vec![0; 8];
+    press
+        .separate_into(near.as_flattened(), &mut plain)
+        .unwrap();
+    let on = split(&Separation::new(press.clone(), true, &[]), &near);
+    assert_eq!(on.as_flattened(), plain);
+    assert!(on[1][..3].iter().any(|&ink| ink > 0));
+    let mut plain = vec![0; grays.len() * 4];
+    press
+        .separate_into(grays.as_flattened(), &mut plain)
+        .unwrap();
+    let off = split(&Separation::new(press.clone(), false, &[]), &grays);
+    assert_eq!(off.as_flattened(), plain);
+    assert!(off[0][..3].iter().any(|&ink| ink > 0));
+}
+
+#[test]
+fn sixteen_bits_split_finer_than_eight() {
+    let press = four_inks();
+    let ramp: Vec<[u16; 3]> = (0..257).map(|v| [40_000 + v, 20_000, 9_000]).collect();
+    let mut inks = vec![0_u16; ramp.len() * 4];
+    press.separate_into(ramp.as_flattened(), &mut inks).unwrap();
+    let cyan: std::collections::BTreeSet<u16> =
+        inks.as_chunks::<4>().0.iter().map(|inks| inks[0]).collect();
+    assert!(cyan.len() > 20, "{} steps in one level", cyan.len());
+    // Both depths are one conversion.
+    let colors = [[0, 0, 0], [40, 90, 200], [236, 0, 140], [255, 255, 255]];
+    let mut coarse = [0_u8; 16];
+    press
+        .separate_into(colors.as_flattened(), &mut coarse)
+        .unwrap();
+    let mut fine = [0_u16; 16];
+    press
+        .separate_into(
+            colors.map(|c| c.map(u16::of_byte)).as_flattened(),
+            &mut fine,
+        )
+        .unwrap();
+    for (coarse, fine) in coarse.iter().zip(fine) {
+        assert!(
+            (f32::from(*coarse) - fine.level()).abs() < 1.6,
+            "{coarse} {fine}"
+        );
+    }
+}
+
+#[test]
+fn an_exact_color_prints_its_numbers_and_blends_in_ink() {
+    let press = four_inks();
+    let magenta = percent([0, 100, 0, 0]);
+    let green = percent([80, 0, 90, 10]);
+    let exact = [magenta, green].map(|inks| ExactColor {
+        rgb: press.color_of(inks),
+        inks,
+    });
+    // The profile alone would not give those numbers.
+    let plain = Separation::new(press.clone(), true, &[]);
+    assert_ne!(split(&plain, &[exact[0].rgb])[0], [0, 255, 0, 0]);
+    let own = Separation::new(press.clone(), true, &exact);
+    assert_eq!(
+        split(&own, &exact.map(|color| color.rgb)),
+        [[0, 255, 0, 0], magenta_free(green)]
+    );
+    assert_eq!(own.inks_of(exact[1].rgb), green);
+    let wide = exact.map(|color| color.rgb.map(u16::of_byte));
+    assert_eq!(split16(&own, &wide), [magenta, green]);
+
+    // Edges against white, black and each other use only those inks, go
+    // from one to the other without a step back, and look like the blend
+    // on the canvas.
+    let ends = |a: [u8; 3], b: [u8; 3]| -> Vec<[u8; 3]> {
+        (0..=64_u16)
+            .map(|i| {
+                std::array::from_fn(|c| {
+                    let (a, b) = (u16::from(a[c]), u16::from(b[c]));
+                    ((a * (64 - i) + b * i + 32) / 64) as u8
+                })
+            })
+            .collect()
+    };
+    let edge = split(&own, &ends(exact[0].rgb, [255; 3]));
+    assert!(
+        edge.iter()
+            .all(|inks| [inks[0], inks[2], inks[3]] == [0; 3])
+    );
+    assert!(edge.is_sorted_by(|a, b| a[1] >= b[1]));
+    assert_eq!((edge[0][1], edge[64][1]), (255, 0));
+    let line = ends(exact[0].rgb, [0; 3]);
+    let edge = split(&own, &line);
+    assert!(edge.iter().all(|inks| [inks[0], inks[2]] == [0; 2]));
+    assert_eq!(edge[64], [0, 0, 0, 255]);
+    let line = ends(exact[0].rgb, exact[1].rgb);
+    let edge = split(&own, &line);
+    assert!(edge.is_sorted_by(|a, b| a[1] >= b[1] && a[0] <= b[0]));
+    // A color off those lines is the profile's.
+    let other = [[30, 90, 200]];
+    assert_eq!(split(&own, &other), split(&plain, &other));
+    // Without the black box, black is not one of the ends.
+    let off = Separation::new(press.clone(), false, &exact);
+    let dark = [ends(exact[0].rgb, [0; 3])[32]];
+    assert_eq!(
+        split(&off, &dark),
+        split(&Separation::new(press.clone(), false, &[]), &dark)
+    );
+}
+
+/// `inks` on 8 bits.
+fn magenta_free(inks: Inks) -> [u8; 4] {
+    assert_eq!(inks[1], 0);
+    inks.map(Depth::byte)
+}
+
+#[test]
+fn black_ink_is_painted_as_the_gray_that_prints_it() {
+    let press = four_inks();
+    let own = Separation::new(press.clone(), true, &[]);
+    assert_eq!(press.color_of(BLACK), [0; 3]);
+    assert_eq!(press.color_of([0; 4]), [255; 3]);
+    for black in 0..=100_u8 {
+        let inks = percent([0, 0, 0, black]);
+        let color = press.color_of(inks);
+        assert!(color[0] == color[1] && color[1] == color[2]);
+        assert!(own.inks_of(color)[3].abs_diff(inks[3]) < 700, "{black} %");
+    }
+}
+
+#[test]
+fn plates_show_the_inks_and_the_limit_marks_what_exceeds_it() {
+    let press = four_inks();
+    let inks = [percent([100, 100, 100, 0]), percent([100, 100, 100, 10])];
+    let exact = inks.map(|inks| ExactColor {
+        rgb: press.color_of(inks),
+        inks,
+    });
+    assert_ne!(exact[0].rgb, exact[1].rgb);
+    let own = Separation::new(press.clone(), true, &exact);
+    let picture: Vec<u8> = exact
+        .iter()
+        .flat_map(|c| [c.rgb[0], c.rgb[1], c.rgb[2], 255])
+        .chain([0, 0, 0, 255, 0, 0, 0, 0])
+        .collect();
+    let plate = |plate| shown(&picture, &own, plate);
+    assert_eq!(plate(Plate::One(0))[..8], [0, 0, 0, 255, 0, 0, 0, 255]);
+    let black = plate(Plate::One(3));
+    assert_eq!(black[..4], [255; 4]);
+    assert_eq!(black[4..8], [230, 230, 230, 255]);
+    // Black prints; a transparent pixel is bare paper.
+    assert_eq!(black[8..], [0, 0, 0, 255, 255, 255, 255, 255]);
+    const RED: [u8; 4] = [255, 0, 0, 255];
+    let marks = |limit| -> Vec<bool> {
+        let marked = plate(Plate::Over(limit));
+        marked
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|p| *p == RED)
+            .collect()
+    };
+    assert_eq!(marks(300), [false, true, false, false]);
+    assert_eq!(marks(299), [true, true, false, false]);
+    assert_eq!(marks(99), [true, true, true, false]);
+    assert_eq!(marks(400), [false; 4]);
+}
+
+/// [`black_only`] with nothing but the profile's own split.
+fn plain() -> Separation {
+    Separation::new(black_only().clone(), false, &[])
+}
+
 #[test]
 fn a_press_must_describe_both_directions() {
     let open = |bytes| PressProfile::from_icc(bytes).unwrap_err();
@@ -68,11 +296,11 @@ fn a_press_must_describe_both_directions() {
     bad_offset[136..140].copy_from_slice(&u32::MAX.to_be_bytes());
     assert_eq!(open(bad_offset), PressError::Invalid);
     assert_eq!(
-        black_only().separate_into(&[1, 2], &mut [0; 4]),
+        black_only().separate_into(&[1_u8, 2], &mut [0; 4]),
         Err(PressError::Pixels)
     );
     assert_eq!(
-        black_only().proof_into(&[0; 8], &mut [0; 4]),
+        plain().proof_into(&[0; 8], &mut [0; 4], Plate::All),
         Err(PressError::Pixels)
     );
 }
@@ -83,7 +311,9 @@ fn the_proof_preserves_alpha_and_leaves_the_original_alone() {
     assert!(!press.relative());
     let original = [255, 0, 0, 33, 0, 0, 0, 128, 255, 255, 255, 255].repeat(401);
     let mut proofed = vec![0; original.len()];
-    press.proof_into(&original, &mut proofed).unwrap();
+    plain()
+        .proof_into(&original, &mut proofed, Plate::All)
+        .unwrap();
     for row in proofed.as_chunks::<12>().0 {
         assert_eq!([row[3], row[7], row[11]], [33, 128, 255]);
         assert!(
@@ -126,7 +356,7 @@ fn a_book_embeds_the_press_once_and_stores_real_four_ink_pages() {
         ..PictureBook::default()
     };
     let rgb = picture_pdf(&book).unwrap();
-    let pdf = picture_pdf_with_profile(&book, Some(press)).unwrap();
+    let pdf = picture_pdf_with_profile(&book, &[plain()]).unwrap();
     let text = String::from_utf8_lossy(&pdf);
     assert_eq!(text.matches("/ColorSpace [/ICCBased ").count(), 2);
     assert_eq!(text.matches("/N 4 /Alternate /DeviceCMYK").count(), 1);
@@ -142,7 +372,7 @@ fn a_book_embeds_the_press_once_and_stores_real_four_ink_pages() {
         assert!(row.as_chunks::<4>().0.iter().all(|p| p[..3] == [0; 3]));
     }
     assert_eq!(book.pages[0].bytes().unwrap(), rgba);
-    assert_eq!(picture_pdf_with_profile(&book, None).unwrap(), rgb);
+    assert_eq!(picture_pdf_with_profile(&book, &[]).unwrap(), rgb);
     assert!(String::from_utf8_lossy(&rgb).contains("/ColorSpace /DeviceRGB"));
 }
 
@@ -161,7 +391,7 @@ fn borrowed_pages_match_precomposited_rgb_pdf_bytes() {
         }],
         ..PdfDocument::default()
     };
-    let borrowed = write_pdf_with_pages(&doc, &[page], None).unwrap();
+    let borrowed = write_pdf_with_pages(&doc, &[page], &[]).unwrap();
     doc.images.push(PdfImage {
         width: 3,
         height: 1,
@@ -191,45 +421,41 @@ fn multiple_pdf_output_buffers_keep_every_pixel_and_validate_the_image_size() {
         }],
         ..PdfDocument::default()
     };
-    let pdf = write_pdf_with_profile(&doc, Some(press)).unwrap();
+    let pdf = write_pdf_with_profile(&doc, &[plain()]).unwrap();
     assert!(pdf.len() > 16_384, "exercise repeated compressor writes");
     assert_eq!(pdf_stream(&pdf, b"/Subtype /Image"), expected);
     doc.images[0].width = u32::MAX;
-    assert!(write_pdf_with_profile(&doc, Some(press)).is_err());
+    assert!(write_pdf_with_profile(&doc, &[plain()]).is_err());
 }
 
 #[test]
-#[ignore = "set SUE_TEST_CMYK_ICC to a local printer profile"]
-fn local_print_profile_proves_and_separates_a_color_chart() {
-    let path = std::env::var_os("SUE_TEST_CMYK_ICC").expect("a local CMYK output ICC file");
-    let press = PressProfile::from_icc(std::fs::read(path).unwrap()).unwrap();
-    let chart = [
-        [255, 255, 255],
-        [0, 0, 0],
-        [255, 0, 0],
-        [0, 255, 0],
-        [0, 0, 255],
-    ];
-    let mut inks = [0; 20];
-    press
-        .separate_into(chart.as_flattened(), &mut inks)
-        .unwrap();
-    let coverage = |p: &[u8]| p.iter().copied().map(u32::from).sum::<u32>();
-    assert!(coverage(&inks[..4]) < coverage(&inks[4..8]));
-    assert!(
-        inks[8..]
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .all(|p| p[..3].iter().any(|&c| c > 0))
-    );
-    let rgba = chart.map(|[r, g, b]| [r, g, b, 173]);
-    let mut soft = [0; 20];
-    press.proof_into(rgba.as_flattened(), &mut soft).unwrap();
-    assert!(soft.as_chunks::<4>().0.iter().all(|p| p[3] == 173));
-    assert!(soft[0] > soft[4]);
-    assert_ne!(soft, rgba.as_flattened());
-    println!("CMYK {inks:?}, proof {soft:?}");
+fn pages_of_a_book_print_their_own_exact_colors() {
+    let press = four_inks();
+    let color = press.color_of(percent([0, 100, 0, 0]));
+    let page = RasterTile2D::from_bytes(
+        1,
+        1,
+        PixelFormat::Rgba8,
+        vec![color[0], color[1], color[2], 255],
+    )
+    .unwrap();
+    let book = PictureBook {
+        pages: vec![page.clone(), page],
+        dpi: 300.0,
+        ..PictureBook::default()
+    };
+    let exact = [ExactColor {
+        rgb: color,
+        inks: percent([0, 100, 0, 0]),
+    }];
+    let pages = [&exact[..], &[]].map(|exact| Separation::new(press.clone(), true, exact));
+    let pdf = picture_pdf_with_profile(&book, &pages).unwrap();
+    let marker = b"/Subtype /Image";
+    let first = pdf.windows(marker.len()).position(|w| w == marker).unwrap();
+    assert_eq!(pdf_stream(&pdf, marker), [0, 255, 0, 0]);
+    let second = pdf_stream(&pdf[first + marker.len()..], marker);
+    assert_eq!(second, split(&pages[1], &[color])[0]);
+    assert_ne!(second, [0, 255, 0, 0]);
 }
 
 #[test]
@@ -254,7 +480,7 @@ fn streamed_books_respect_page_boundaries_and_stop_at_the_first_failure() {
     };
     let trims = [Some([4.0, 3.0, 45.0, 91.0]), None, None];
     let mut pdf = Vec::new();
-    let size = write_pdf_from(&doc, 3, &trims, None, |i| Ok(picture(i)), &mut pdf).unwrap();
+    let size = write_pdf_from(&doc, 3, &trims, &[], |i| Ok(picture(i)), &mut pdf).unwrap();
     assert_eq!(size, pdf.len());
     let text = String::from_utf8_lossy(&pdf);
     assert!(
@@ -288,7 +514,7 @@ fn streamed_books_respect_page_boundaries_and_stop_at_the_first_failure() {
         }
     };
     assert_eq!(
-        write_pdf_from(&doc, 3, &trims, None, load, &mut Vec::new()).unwrap_err(),
+        write_pdf_from(&doc, 3, &trims, &[], load, &mut Vec::new()).unwrap_err(),
         "bad page 2"
     );
     assert_eq!(
@@ -334,7 +560,7 @@ fn a_broken_destination_does_not_fetch_more_pages() {
         &PdfDocument::default(),
         3,
         &[],
-        None,
+        &[],
         |_| panic!("input requested"),
         &mut Full,
     )

@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex};
 
 use egui::{Rect, Response, Sense, Ui};
 use sue_core::{Arena, EntityId, ReversibleTransaction, TxnError};
+use sue_io::press::Plate;
 use sue_model::BlendMode;
 use sue_wm::ui::{Radius, Space, Tip, dropdown, focus_ring, form_grid, radio, slider, text_field};
 use sue_wm::{AppletContext, Theme};
@@ -669,7 +670,7 @@ fn print_controls(
             note(ui, &tr!("print-booklet-blank", blank = blank), theme);
         }
     }
-    if proof.output().is_some() {
+    if proof.in_cmyk() {
         note(ui, &tr!("press-profile-print", name = proof.name()), theme);
     }
     if printing {
@@ -741,6 +742,28 @@ pub(super) fn proof_ui(
             theme,
         );
         note(ui, &tr!("press-profile-scope"), theme);
+        check(
+            ui,
+            "sue-paint-press-black",
+            &mut settings.black_only,
+            &tr!("press-black-only"),
+            &tr!("press-black-only-help"),
+            theme,
+        );
+        form_grid(ui, "sue-paint-press-limit", theme, |form| {
+            let name = tr!("press-ink-limit");
+            form.row(&name, |ui| {
+                let mut limit = f64::from(settings.limit);
+                let response = slider("sue-paint-press-limit", &mut limit, 100.0..=400.0)
+                    .name(&name)
+                    .suffix(" %")
+                    .show(ui, theme);
+                if response.changed() {
+                    settings.limit = limit.round() as u16;
+                }
+                tip(response, &name, &tr!("press-ink-limit-help"), theme);
+            });
+        });
     }
     Outcome::Open
 }
@@ -1286,6 +1309,10 @@ impl SuePaint {
     pub(super) fn proof_ok(&mut self, profile: ProofSettings) {
         self.proof_settings = profile;
         self.proof_cache.invalidate();
+        self.inks.reset();
+        if matches!(self.inks.plate, Plate::Over(_)) {
+            self.inks.plate = Plate::Over(self.proof_settings.limit);
+        }
         self.proof_on = true;
     }
 }

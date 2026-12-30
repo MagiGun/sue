@@ -8,7 +8,7 @@ use sue_core::RasterTile2D;
 
 use super::xml::escape;
 use crate::pdf::{PdfBookmark, PdfDocument, PdfItem, PdfPage, write_pdf_with_pages};
-use crate::press::PressProfile;
+use crate::press::Separation;
 use crate::zip::ZipWriter;
 
 /// A book of pictures.
@@ -35,17 +35,18 @@ pub struct PictureBook {
 /// # Errors
 /// If a page is not 8-bit RGBA or the PDF will not write.
 pub fn picture_pdf(book: &PictureBook) -> Result<Vec<u8>, String> {
-    picture_pdf_with_profile(book, None)
+    picture_pdf_with_profile(book, &[])
 }
 
-/// The picture book on white paper, optionally separated through a
-/// CMYK press profile, in reading order and at its original resolution.
+/// The picture book on white paper, optionally split into inks as
+/// [`write_pdf_with_pages`] does, in reading order and at its original
+/// resolution.
 ///
 /// # Errors
 /// If a page is not 8-bit RGBA or conversion or PDF writing fails.
 pub fn picture_pdf_with_profile(
     book: &PictureBook,
-    press: Option<&PressProfile>,
+    press: &[Separation],
 ) -> Result<Vec<u8>, String> {
     let points = 72.0 / book.dpi.max(1.0);
     let mut doc = PdfDocument {

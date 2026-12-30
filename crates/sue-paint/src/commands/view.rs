@@ -21,6 +21,7 @@ use super::{flag, when};
 use crate::dialogs::Dialog;
 use crate::doc;
 use crate::studio::{Readout, ReadoutOf, SuePaint};
+use sue_io::press::Plate;
 
 // ----- What the View menu shows on the canvas ------------------------------
 
@@ -327,6 +328,32 @@ fn profile_preview(paint: &mut SuePaint, _: &mut AppletContext<'_>, _: Call<'_>)
 fn profile_preview_on(paint: &SuePaint, _: &Facts<'_>, _: Call<'_>) -> ItemState {
     flag(paint.proof_on)
 }
+
+/// Defines the item of a plate: what it does and how it looks.
+macro_rules! plate {
+    ($run:ident, $state:ident, $plate:expr) => {
+        fn $run(paint: &mut SuePaint, _: &mut AppletContext<'_>, _: Call<'_>) {
+            let plate: fn(&SuePaint) -> Plate = $plate;
+            paint.show_plate(plate(paint));
+        }
+
+        fn $state(paint: &SuePaint, _: &Facts<'_>, _: Call<'_>) -> ItemState {
+            let plate: fn(&SuePaint) -> Plate = $plate;
+            if paint.proof_settings.active().is_some() {
+                flag(paint.proof_on && paint.inks.plate == plate(paint))
+            } else {
+                ItemState::off()
+            }
+        }
+    };
+}
+plate!(plate_cyan, plate_cyan_on, |_| Plate::One(0));
+plate!(plate_magenta, plate_magenta_on, |_| Plate::One(1));
+plate!(plate_yellow, plate_yellow_on, |_| Plate::One(2));
+plate!(plate_black, plate_black_on, |_| Plate::One(3));
+plate!(plate_over, plate_over_on, |paint| Plate::Over(
+    paint.proof_settings.limit
+));
 
 fn flip_h_on(paint: &SuePaint, _: &Facts<'_>, _: Call<'_>) -> ItemState {
     paint
@@ -775,6 +802,11 @@ pub(super) const COMMANDS: &[Command<SuePaint>] = &[
         "settings",
         profile_settings,
     ),
+    c("view.plate.cyan", "plate-cyan", "eye", plate_cyan).state(plate_cyan_on),
+    c("view.plate.magenta", "plate-magenta", "eye", plate_magenta).state(plate_magenta_on),
+    c("view.plate.yellow", "plate-yellow", "eye", plate_yellow).state(plate_yellow_on),
+    c("view.plate.black", "plate-black", "eye", plate_black).state(plate_black_on),
+    c("view.plate.over", "plate-over", "eye", plate_over).state(plate_over_on),
     // New in 0.0.8 (gap FGV-51 of the tutorial ledger).
     c(
         "view.safety_margin",
@@ -955,6 +987,48 @@ mod tests {
             for name in ["view.safety_margin", "view.playback_fps"] {
                 assert!(!item(paint, cx, name).enabled, "{name}");
             }
+        });
+    }
+
+    #[test]
+    fn a_plate_is_of_the_loaded_profile_and_goes_off_when_picked_again() {
+        with_picture(|paint, cx, picture| {
+            let registry = super::super::registry();
+            const BLACK: &str = "view.plate.black";
+            assert!(
+                !item(paint, cx, BLACK).enabled,
+                "a simulated paper has none"
+            );
+            crate::studio::inks::load_press(paint);
+            paint.follow_inks(&cx.world.arena);
+            assert_eq!(item(paint, cx, BLACK), ItemState::check(false));
+            registry.run(paint, cx, BLACK);
+            assert!(paint.proof_on);
+            assert_eq!(paint.inks.plate, Plate::One(3));
+            assert_eq!(item(paint, cx, BLACK), ItemState::check(true));
+            registry.run(paint, cx, "view.plate.over");
+            assert_eq!(paint.inks.plate, Plate::Over(300));
+            registry.run(paint, cx, "view.plate.over");
+            assert_eq!(paint.inks.plate, Plate::All);
+            assert!(paint.proof_on, "the print stays on show");
+
+            // The separation follows the picture's exact colors, through
+            // undo as well, and goes with the profile.
+            let color = sue_io::press::ExactColor {
+                rgb: [220, 20, 128],
+                inks: [0, u16::MAX, 0, 0],
+            };
+            let split = |paint: &SuePaint| paint.inks.separation().unwrap().inks_of(color.rgb);
+            assert_ne!(split(paint), color.inks);
+            SuePaint::apply(cx, crate::inks::remember(picture, &[color]));
+            paint.follow_inks(&cx.world.arena);
+            assert_eq!(split(paint), color.inks);
+            cx.undo(false).unwrap();
+            paint.follow_inks(&cx.world.arena);
+            assert_ne!(split(paint), color.inks);
+            paint.proof_settings.selected = 0;
+            paint.follow_inks(&cx.world.arena);
+            assert!(paint.inks.separation().is_none());
         });
     }
 

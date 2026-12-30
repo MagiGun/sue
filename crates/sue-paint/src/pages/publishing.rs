@@ -4,7 +4,7 @@
 use std::path::Path;
 use sue_core::{Arena, EntityId, RasterTile2D, Value};
 use sue_io::pdf::{PdfBookmark, PdfDocument, PdfItem, PdfPage, write_pdf_from};
-use sue_io::press::PressProfile;
+use sue_io::press::Separation;
 use sue_io::publish::{PictureBook, picture_epub_from};
 use sue_model::picture;
 use sue_wm::AppletContext;
@@ -84,7 +84,8 @@ struct Publication {
     pages: Vec<EntityId>,
     metadata: PictureBook,
     format: Format,
-    press: Option<PressProfile>,
+    /// The separation of each page, for a PDF in CMYK.
+    press: Vec<Separation>,
 }
 
 impl Publication {
@@ -115,7 +116,7 @@ impl Publication {
                 steps.go_on()?;
                 document.pages.push(self.booklet_side(settings, side)?);
             }
-            return write_pdf_from(&document, count, &[], self.press.as_ref(), render, out);
+            return write_pdf_from(&document, count, &[], &self.press, render, out);
         }
         let mut trims = Vec::with_capacity(count);
         for (index, &id) in self.pages.iter().enumerate() {
@@ -133,7 +134,7 @@ impl Publication {
                 });
             }
         }
-        write_pdf_from(&document, count, &trims, self.press.as_ref(), render, out)
+        write_pdf_from(&document, count, &trims, &self.press, render, out)
     }
 
     /// One side of a booklet's sheet: two pages beside each other, or one
@@ -210,12 +211,16 @@ impl SuePaint {
         } else {
             What::Book
         };
+        let press = ids
+            .iter()
+            .filter_map(|&page| self.proof_settings.output(arena, page))
+            .collect();
         let job = Publication {
             arena: arena.clone(),
             pages: ids,
             metadata,
             format,
-            press: self.proof_settings.output().cloned(),
+            press,
         };
         let to = path.to_owned();
         self.run_export(cx, what, path, move |steps| job.publish(&to, steps));

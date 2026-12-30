@@ -248,7 +248,7 @@ impl SuePaint {
                 purpose,
                 &if epub {
                     tr!("export-as-epub")
-                } else if self.proof_settings.output().is_some() {
+                } else if self.proof_settings.in_cmyk() {
                     tr!("press-profile-export", name = self.proof_settings.name())
                 } else {
                     tr!("export-as-pdf")

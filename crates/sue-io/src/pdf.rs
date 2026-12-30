@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 use sue_core::{PixelFormat, RasterTile2D};
 
-use crate::press::PressProfile;
+use crate::press::{Separation, on_white};
 
 /// A font to embed: the file and the face in it.
 #[derive(Clone, Debug)]
@@ -152,28 +152,13 @@ fn deflate(bytes: &[u8]) -> Vec<u8> {
     miniz_oxide::deflate::compress_to_vec_zlib(bytes, 6)
 }
 
-/// Composite straight RGBA onto white paper before separating to ink.
-fn on_white(rgba: &[u8], rgb: &mut [u8]) {
-    for (p, out) in rgba
-        .as_chunks::<4>()
-        .0
-        .iter()
-        .zip(rgb.as_chunks_mut::<3>().0)
-    {
-        let alpha = u32::from(p[3]);
-        for c in 0..3 {
-            out[c] = ((u32::from(p[c]) * alpha + 255 * (255 - alpha)) / 255) as u8;
-        }
-    }
-}
-
 /// Composite transparency and separate inks in strips so neither
 /// RGB nor CMYK output needs another page of raw pixels.
 fn compress_picture(
     size: [u32; 2],
     pixels: &[u8],
     alpha: bool,
-    press: Option<&PressProfile>,
+    press: Option<&Separation>,
 ) -> Result<Vec<u8>, String> {
     use miniz_oxide::deflate::{core::CompressorOxide, stream};
     use miniz_oxide::{MZFlush, MZStatus};
@@ -354,7 +339,7 @@ impl Objects<'_> {
         size: [u32; 2],
         pixels: &[u8],
         alpha: bool,
-        press: Option<&PressProfile>,
+        press: Option<&Separation>,
         color_space: &str,
     ) -> Result<usize, String> {
         let [width, height] = size;
@@ -391,19 +376,18 @@ fn rgb(color: [u8; 3]) -> String {
 /// # Errors
 /// If a font cannot be read.
 pub fn write_pdf(doc: &PdfDocument) -> Result<Vec<u8>, String> {
-    write_pdf_with_profile(doc, None)
+    write_pdf_with_profile(doc, &[])
 }
 
 /// Writes a PDF with its raster images optionally separated to CMYK.
-/// Every converted image references the same embedded ICC profile.
-/// Text and drawing primitives keep their original color space.
+/// `press` has the separation of each picture, all for one press; the
+/// last serves those after it, and an empty list leaves RGB. Every
+/// converted image references the same embedded ICC profile. Text and
+/// drawing primitives keep their original color space.
 ///
 /// # Errors
 /// If a font cannot be read or a page cannot be separated.
-pub fn write_pdf_with_profile(
-    doc: &PdfDocument,
-    press: Option<&PressProfile>,
-) -> Result<Vec<u8>, String> {
+pub fn write_pdf_with_profile(doc: &PdfDocument, press: &[Separation]) -> Result<Vec<u8>, String> {
     write_pdf_with_pages(doc, &[], press)
 }
 
@@ -417,7 +401,7 @@ pub fn write_pdf_with_profile(
 pub fn write_pdf_with_pages(
     doc: &PdfDocument,
     pages: &[RasterTile2D],
-    press: Option<&PressProfile>,
+    press: &[Separation],
 ) -> Result<Vec<u8>, String> {
     let mut out = Vec::new();
     write_pdf_from(
@@ -447,7 +431,7 @@ pub fn write_pdf_from(
     doc: &PdfDocument,
     count: usize,
     trims: &[Option<[f32; 4]>],
-    press: Option<&PressProfile>,
+    press: &[Separation],
     mut next: impl FnMut(usize) -> Result<RasterTile2D, String>,
     out: &mut dyn std::io::Write,
 ) -> Result<usize, String> {
@@ -579,7 +563,8 @@ pub fn write_pdf_from(
         font_ids.push(type0);
     }
     // Pictures.
-    let color_space = if let Some(press) = press {
+    let of = |index: usize| press.get(index).or(press.last());
+    let color_space = if let Some(press) = press.first().map(Separation::press) {
         let profile = objects.reserve();
         objects.stream(
             profile,
@@ -597,12 +582,12 @@ pub fn write_pdf_from(
     };
     let mut image_ids = Vec::new();
     objects.check()?;
-    for image in &doc.images {
+    for (index, image) in doc.images.iter().enumerate() {
         image_ids.push(objects.image(
             [image.width, image.height],
             &image.rgb,
             false,
-            press,
+            of(index),
             &color_space,
         )?);
     }
@@ -615,7 +600,7 @@ pub fn write_pdf_from(
             [page.width(), page.height()],
             page.bytes().ok_or("pages are 8-bit RGBA")?,
             true,
-            press,
+            of(doc.images.len() + index),
             &color_space,
         )?);
     }

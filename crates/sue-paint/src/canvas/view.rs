@@ -358,6 +358,7 @@ impl SuePaint {
                 version,
                 pixels,
                 &self.proof_settings,
+                self.inks.separation().map(|inks| (inks, self.inks.plate)),
                 changed,
             ) {
                 Ok((proofed, key)) => {
