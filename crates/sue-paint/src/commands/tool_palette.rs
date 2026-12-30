@@ -8,7 +8,7 @@
 //! tool deleted by mistake comes back whole with Add Tool from Default,
 //! its own sub tools included, for as long as Sue Paint is open.
 
-use sue_wm::{AppletContext, Call, Command, Facts, Flags, ItemState, ShellRequest};
+use sue_wm::{AppletContext, Call, Command, Facts, ItemState, ShellRequest};
 
 use super::flag;
 use crate::panels::sub_tool_detail::NamingKind;
@@ -221,8 +221,7 @@ pub(super) const COMMANDS: &[Command<SuePaint>] = &[
         |paint, _, _| paint.find_tool_setting(),
     )
     .state(|paint, _, _| super::when(paint.can_find_tool_setting()))
-    .keys("Ctrl+F")
-    .with(Flags::PALETTE),
+    .keys("Ctrl+F"),
     c(
         "sub_tool.duplicate",
         "duplicate-sub-tool-menu",

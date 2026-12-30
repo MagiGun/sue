@@ -99,7 +99,7 @@ const fn link(
     icon: &'static str,
     run: fn(&mut SuePaint, &mut AppletContext<'_>, Call<'_>),
 ) -> Command<SuePaint> {
-    c(name, label, icon, run).with(Flags::PALETTE.with(Flags::LEAVES_CANVAS))
+    c(name, label, icon, run).with(Flags::LEAVES_CANVAS)
 }
 
 pub(super) const COMMANDS: &[Command<SuePaint>] = &[
@@ -110,8 +110,7 @@ pub(super) const COMMANDS: &[Command<SuePaint>] = &[
         "keyboard",
         shortcuts,
     )
-    .keys("F1 or Alt+I")
-    .with(Flags::PALETTE),
+    .keys("F1 or Alt+I"),
     c("help.updates", "check-for-updates", "update", updates),
     c("help.about", "about-sue-paint", "info", about),
     link("help.tips", "help-basic-tips", "help", tips),

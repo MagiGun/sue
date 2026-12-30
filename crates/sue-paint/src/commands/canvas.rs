@@ -159,10 +159,9 @@ mod tests {
             .map(|command| command.name)
             .collect();
         assert_eq!(leaving, Vec::<&str>::new());
-        // In the menu, not deliberately hidden, not in the palette.
+        // In the menu, not deliberately hidden.
         for command in COMMANDS {
             assert!(!command.flags.has(Flags::HIDDEN), "{}", command.name);
-            assert!(!command.flags.has(Flags::PALETTE), "{}", command.name);
         }
     }
 }

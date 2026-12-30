@@ -7,7 +7,7 @@
 //! Project Colors uses a dedicated palette history for shared edits.
 //! Linking fills is a picture or story edit.
 
-use sue_wm::{AppletContext, Call, Command, Facts, Flags, ItemState};
+use sue_wm::{AppletContext, Call, Command, Facts, ItemState};
 
 use crate::doc;
 use crate::studio::SuePaint;
@@ -69,7 +69,6 @@ fn project_state(paint: &SuePaint, facts: &Facts<'_>, call: Call<'_>) -> ItemSta
 
 const fn project(name: &'static str, label: &'static str, icon: &'static str) -> Command<SuePaint> {
     Command::new(name, label, "color", project_color)
-        .with(Flags::PALETTE)
         .icon(icon)
         .state(project_state)
 }
@@ -116,7 +115,6 @@ pub(super) const COMMANDS: &[Command<SuePaint>] = &[
         "color",
         |paint: &mut SuePaint, _, _| paint.open_drawing_color_settings(),
     )
-    .with(Flags::PALETTE)
     .icon("palette-color-wheel"),
     // The Color Set palette's wrench has these too.
     Command::new(
@@ -125,7 +123,6 @@ pub(super) const COMMANDS: &[Command<SuePaint>] = &[
         "color",
         |paint: &mut SuePaint, _, _| paint.open_set_name(None),
     )
-    .with(Flags::PALETTE)
     .icon("plus"),
     Command::new(
         "color.edit_sets",
@@ -133,7 +130,6 @@ pub(super) const COMMANDS: &[Command<SuePaint>] = &[
         "color",
         |paint: &mut SuePaint, _, _| paint.open_edit_sets(),
     )
-    .with(Flags::PALETTE)
     .icon("palette-color-set"),
 ];
 
@@ -146,7 +142,6 @@ mod tests {
         let _english = sue_lang::scope(sue_lang::ENGLISH);
         for command in COMMANDS {
             assert!(sue_lang::has("paint", command.label), "{}", command.name);
-            assert!(command.flags.has(sue_wm::Flags::PALETTE));
             assert!(command.chords.is_empty(), "no key of its own");
             assert!(sue_wm::icons::Icon::from_name(command.icon).is_some());
         }

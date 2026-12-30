@@ -5,7 +5,7 @@
 //! none has an undo pair of its own: the setting goes back as any
 //! setting does.
 
-use sue_wm::{AppletContext, Call, Command, Facts, Flags, ItemState};
+use sue_wm::{AppletContext, Call, Command, Facts, ItemState};
 
 use crate::studio::SuePaint;
 use crate::studio_mode::{self, KeyBar};
@@ -41,9 +41,7 @@ const fn c(
     icon: &'static str,
     run: fn(&mut SuePaint, &mut AppletContext<'_>, Call<'_>),
 ) -> Command<SuePaint> {
-    Command::new(name, label, "touch", run)
-        .icon(icon)
-        .with(Flags::PALETTE)
+    Command::new(name, label, "touch", run).icon(icon)
 }
 
 pub(super) const COMMANDS: &[Command<SuePaint>] = &[
@@ -66,7 +64,11 @@ mod tests {
         for command in COMMANDS {
             assert_eq!(command.group, "touch", "{}", command.name);
             assert!(command.name.starts_with("touch."), "{}", command.name);
-            assert!(!command.flags.has(Flags::RECORDABLE), "{}", command.name);
+            assert!(
+                !command.flags.has(sue_wm::Flags::RECORDABLE),
+                "{}",
+                command.name
+            );
             assert!(
                 sue_wm::icons::Icon::from_name(command.icon).is_some(),
                 "{}: no icon called {:?}",

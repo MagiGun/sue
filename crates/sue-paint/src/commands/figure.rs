@@ -523,104 +523,91 @@ pub(super) const COMMANDS: &[Command<SuePaint>] = &[
         Icon::KeyframeAdd,
         add_figure_key,
         can_key_figure,
-    )
-    .with(Flags::PALETTE),
+    ),
     c(
         "figure.key.previous",
         "figure-key-prev",
         Icon::ChevronLeft,
         pose_action,
         available_pose_action,
-    )
-    .with(Flags::PALETTE),
+    ),
     c(
         "figure.key.next",
         "figure-key-next",
         Icon::ChevronRight,
         pose_action,
         available_pose_action,
-    )
-    .with(Flags::PALETTE),
+    ),
     c(
         "figure.key.smooth",
         "figure-key-smooth",
         Icon::PressureCurve,
         pose_action,
         available_pose_action,
-    )
-    .with(Flags::PALETTE),
+    ),
     c(
         "figure.key.linear",
         "figure-key-linear",
         Icon::Keyframes,
         pose_action,
         available_pose_action,
-    )
-    .with(Flags::PALETTE),
+    ),
     c(
         "figure.key.hold",
         "figure-key-hold",
         Icon::Keyframe,
         pose_action,
         available_pose_action,
-    )
-    .with(Flags::PALETTE),
+    ),
     c(
         "figure.key.remove",
         "figure-key-remove",
         Icon::Delete,
         pose_action,
         available_pose_action,
-    )
-    .with(Flags::PALETTE),
+    ),
     c(
         "figure.light.key",
         "light-key-add",
         Icon::KeyframeAdd,
         light_action,
         available_light_action,
-    )
-    .with(Flags::PALETTE),
+    ),
     c(
         "figure.light.reset",
         "light-key-reset",
         Icon::Reset,
         light_action,
         available_light_action,
-    )
-    .with(Flags::PALETTE),
+    ),
     c(
         "figure.light.remove",
         "light-key-remove",
         Icon::Delete,
         light_action,
         available_light_action,
-    )
-    .with(Flags::PALETTE),
+    ),
     c(
         "figure.light.smooth",
         "light-key-smooth",
         Icon::PressureCurve,
         light_action,
         available_light_action,
-    )
-    .with(Flags::PALETTE),
+    ),
     c(
         "figure.light.linear",
         "light-key-linear",
         Icon::Keyframes,
         light_action,
         available_light_action,
-    )
-    .with(Flags::PALETTE),
+    ),
     c(
         "figure.light.hold",
         "light-key-hold",
         Icon::Keyframe,
         light_action,
         available_light_action,
-    )
-    .with(Flags::PALETTE),
+    ),
     c(
         "figure.register_pose",
         "register-pose-as-material",

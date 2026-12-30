@@ -178,77 +178,63 @@ pub(super) const COMMANDS: &[Command<SuePaint>] = &[
     c("tool.pick.pen", "pen-tool", |paint, _, _| {
         paint.toolbox.pick(Tool::Pen);
     })
-    .icon("tool-pen")
-    .with(Flags::PALETTE),
+    .icon("tool-pen"),
     c("tool.pick.pencil", "pencil-tool", |paint, _, _| {
         paint.toolbox.pick(Tool::Pencil);
     })
-    .icon("tool-pencil")
-    .with(Flags::PALETTE),
+    .icon("tool-pencil"),
     c("tool.pick.brush", "brush-tool", |paint, _, _| {
         paint.toolbox.pick(Tool::Brush);
     })
-    .icon("tool-brush")
-    .with(Flags::PALETTE),
+    .icon("tool-brush"),
     c("tool.pick.airbrush", "airbrush-tool", |paint, _, _| {
         paint.toolbox.pick(Tool::Airbrush);
     })
-    .icon("tool-airbrush")
-    .with(Flags::PALETTE),
+    .icon("tool-airbrush"),
     c("tool.pick.decoration", "decoration-tool", |paint, _, _| {
         paint.toolbox.pick(Tool::Decoration);
     })
-    .icon("tool-decoration")
-    .with(Flags::PALETTE),
+    .icon("tool-decoration"),
     c("tool.pick.fill", "fill-tool", |paint, _, _| {
         paint.toolbox.pick(Tool::Fill);
     })
-    .icon("tool-fill")
-    .with(Flags::PALETTE),
+    .icon("tool-fill"),
     c("tool.pick.gradient", "gradient-tool", |paint, _, _| {
         paint.toolbox.pick(Tool::Gradient);
     })
-    .icon("tool-gradient")
-    .with(Flags::PALETTE),
+    .icon("tool-gradient"),
     c("tool.pick.figure", "figure-tool", |paint, _, _| {
         paint.toolbox.pick(Tool::Figure);
     })
-    .icon("tool-figure")
-    .with(Flags::PALETTE),
+    .icon("tool-figure"),
     c("tool.pick.frame", "frame-border-tool", |paint, _, _| {
         paint.toolbox.pick(Tool::Frame);
     })
-    .icon("tool-frame")
-    .with(Flags::PALETTE),
+    .icon("tool-frame"),
     c("tool.pick.ruler", "ruler-tool", |paint, _, _| {
         paint.toolbox.pick(Tool::Ruler);
     })
-    .icon("tool-ruler")
-    .with(Flags::PALETTE),
+    .icon("tool-ruler"),
     c("tool.pick.text", "text-tool", |paint, _, _| {
         paint.toolbox.pick(Tool::Text);
     })
-    .icon("tool-text")
-    .with(Flags::PALETTE),
+    .icon("tool-text"),
     c("tool.pick.balloon", "balloon-tool", |paint, _, _| {
         paint.toolbox.pick(Tool::Balloon);
     })
-    .icon("tool-balloon")
-    .with(Flags::PALETTE),
+    .icon("tool-balloon"),
     // The Tool palette's order, round from the last to the first: the
     // tool before, the tool after.
     c("tool.previous", "previous-tool", |paint, _, _| {
         paint.step_tool(false);
     })
     .keys("Alt+,")
-    .icon("chevron-up")
-    .with(Flags::PALETTE),
+    .icon("chevron-up"),
     c("tool.next", "next-tool", |paint, _, _| {
         paint.step_tool(true);
     })
     .keys("Alt+.")
-    .icon("chevron-down")
-    .with(Flags::PALETTE),
+    .icon("chevron-down"),
     // The sub tool list runs top to bottom: the one above, the one below.
     c("tool.previous_sub", "previous-sub-tool", |paint, _, _| {
         paint.toolbox.step_sub(false);
@@ -300,12 +286,10 @@ pub(super) const COMMANDS: &[Command<SuePaint>] = &[
     c("tool.opacity_down", "reduce-opacity", |paint, _, _| {
         paint.step_opacity(false);
     })
-    .with(Flags::PALETTE)
     .icon("minus"),
     c("tool.opacity_up", "increase-opacity", |paint, _, _| {
         paint.step_opacity(true);
     })
-    .with(Flags::PALETTE)
     .icon("plus"),
 ];
 

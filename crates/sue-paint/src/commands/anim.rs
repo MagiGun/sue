@@ -1621,49 +1621,38 @@ pub(super) const COMMANDS: &[Command<SuePaint>] = &[
         "exposure-sheet-ellipsis",
         "table",
         exposure_sheet,
-    )
-    .with(Flags::PALETTE),
-    c("anim.graph", "graph-editor", "graph", graph)
-        .state(graph_state)
-        .with(Flags::PALETTE),
+    ),
+    c("anim.graph", "graph-editor", "graph", graph).state(graph_state),
     c(
         "anim.goto",
         "go-to-frame-ellipsis",
         "palette-timeline",
         goto_frame,
     )
-    .state(on_timeline)
-    .with(Flags::PALETTE),
-    c("anim.pins", "anim-pins-open", "pin", pins)
-        .state(doc_open)
-        .with(Flags::PALETTE),
-    c("anim.storyboard", "board-open", "film", storyboard)
-        .state(on_timeline)
-        .with(Flags::PALETTE),
+    .state(on_timeline),
+    c("anim.pins", "anim-pins-open", "pin", pins).state(doc_open),
+    c("anim.storyboard", "board-open", "film", storyboard).state(on_timeline),
     c(
         "anim.storyboard.add",
         "board-add-selection",
         "plus",
         storyboard,
     )
-    .state(on_timeline)
-    .with(Flags::PALETTE),
+    .state(on_timeline),
     c(
         "anim.storyboard.prev",
         "board-previous-panel",
         "chevron-left",
         storyboard,
     )
-    .state(on_timeline)
-    .with(Flags::PALETTE),
+    .state(on_timeline),
     c(
         "anim.storyboard.next",
         "board-next-panel",
         "chevron-right",
         storyboard,
     )
-    .state(on_timeline)
-    .with(Flags::PALETTE),
+    .state(on_timeline),
     c(
         "anim.timeline.enable",
         "enable-timeline",
@@ -1689,7 +1678,6 @@ pub(super) const COMMANDS: &[Command<SuePaint>] = &[
         "tool-fill",
         |paint, cx, _| paint.open_color_pins(cx),
     )
-    .with(Flags::PALETTE)
     .search_as("auto-paint-terms"),
     c(
         "anim.between",
@@ -1697,7 +1685,6 @@ pub(super) const COMMANDS: &[Command<SuePaint>] = &[
         "keyframe-add",
         |paint, cx, _| paint.open_between(cx),
     )
-    .with(Flags::PALETTE)
     .search_as("inbetween-terms"),
     c(
         "anim.effects",
@@ -1711,7 +1698,6 @@ pub(super) const COMMANDS: &[Command<SuePaint>] = &[
         "keyframe-add",
         |paint, cx, _| paint.open_avatar(cx),
     )
-    .with(Flags::PALETTE)
     .search_as("avatar-terms"),
     c("anim.limb", "limb-open", "keyframe-add", |paint, cx, _| {
         paint.open_limb(cx)
@@ -1724,44 +1710,36 @@ pub(super) const COMMANDS: &[Command<SuePaint>] = &[
         cel_duplicate,
     )
     .state(can_duplicate),
-    c("anim.drawing.key", "cel-mark-key", "tag", mark_drawing)
-        .state(role_state)
-        .with(Flags::PALETTE),
+    c("anim.drawing.key", "cel-mark-key", "tag", mark_drawing).state(role_state),
     c(
         "anim.drawing.breakdown",
         "cel-mark-breakdown",
         "tag",
         mark_drawing,
     )
-    .state(role_state)
-    .with(Flags::PALETTE),
+    .state(role_state),
     c(
         "anim.drawing.between",
         "cel-mark-between",
         "tag",
         mark_drawing,
     )
-    .state(role_state)
-    .with(Flags::PALETTE),
-    c("anim.drawing.clear", "cel-mark-clear", "tag", mark_drawing)
-        .state(role_state)
-        .with(Flags::PALETTE),
+    .state(role_state),
+    c("anim.drawing.clear", "cel-mark-clear", "tag", mark_drawing).state(role_state),
     c(
         "anim.drawing.prev",
         "cel-previous-key-drawing",
         "chevron-left",
         go_key_drawing,
     )
-    .state(key_drawing_state)
-    .with(Flags::PALETTE),
+    .state(key_drawing_state),
     c(
         "anim.drawing.next",
         "cel-next-key-drawing",
         "chevron-right",
         go_key_drawing,
     )
-    .state(key_drawing_state)
-    .with(Flags::PALETTE),
+    .state(key_drawing_state),
     c(
         "anim.cel.assign",
         "assign-animation-cel",
@@ -1804,7 +1782,6 @@ pub(super) const COMMANDS: &[Command<SuePaint>] = &[
         trace_neighbor,
     )
     .state(can_trace)
-    .with(Flags::PALETTE)
     .search_as("shift-and-trace"),
     c(
         "anim.light_table.next",
@@ -1813,7 +1790,6 @@ pub(super) const COMMANDS: &[Command<SuePaint>] = &[
         trace_neighbor,
     )
     .state(can_trace)
-    .with(Flags::PALETTE)
     .search_as("shift-and-trace"),
     c(
         "anim.light_table.all",
@@ -1822,7 +1798,6 @@ pub(super) const COMMANDS: &[Command<SuePaint>] = &[
         trace_all,
     )
     .state(tracing_all)
-    .with(Flags::PALETTE)
     .search_as("shift-and-trace"),
     c(
         "anim.light_table.register",
@@ -1948,16 +1923,14 @@ pub(super) const COMMANDS: &[Command<SuePaint>] = &[
         "rename",
         rename_cels,
     )
-    .state(on_timeline)
-    .with(Flags::PALETTE),
+    .state(on_timeline),
     c(
         "anim.cel.rename_layer",
         "rename-in-layer-order",
         "rename",
         rename_cels,
     )
-    .state(on_timeline)
-    .with(Flags::PALETTE),
+    .state(on_timeline),
     // The Timeline palette's own (P4-7): its settings, editing the frames
     // and clips, labels, the playback range, how it looks, keys and
     // sound.
@@ -1967,8 +1940,7 @@ pub(super) const COMMANDS: &[Command<SuePaint>] = &[
         "settings",
         timeline_settings,
     )
-    .state(on_timeline)
-    .with(Flags::PALETTE),
+    .state(on_timeline),
     c(
         "anim.timeline.switch.",
         "switch-timeline",
@@ -1976,314 +1948,251 @@ pub(super) const COMMANDS: &[Command<SuePaint>] = &[
         timeline_switch,
     )
     .state(on_timeline)
-    .with(Flags::FAMILY)
-    .with(Flags::PALETTE),
-    c("anim.zoom_in", "zoom-in", "zoom-in", zoom)
-        .state(on_timeline)
-        .with(Flags::PALETTE),
-    c("anim.zoom_out", "zoom-out", "zoom-out", zoom)
-        .state(on_timeline)
-        .with(Flags::PALETTE),
-    c("anim.edit.cut", "cut-frames", "cut", edit_frames)
-        .state(on_timeline)
-        .with(Flags::PALETTE),
-    c("anim.edit.copy", "copy-frames", "copy", edit_frames)
-        .state(on_timeline)
-        .with(Flags::PALETTE),
-    c("anim.edit.paste", "paste-frames", "paste", edit_frames)
-        .state(can_paste)
-        .with(Flags::PALETTE),
+    .with(Flags::FAMILY),
+    c("anim.zoom_in", "zoom-in", "zoom-in", zoom).state(on_timeline),
+    c("anim.zoom_out", "zoom-out", "zoom-out", zoom).state(on_timeline),
+    c("anim.edit.cut", "cut-frames", "cut", edit_frames).state(on_timeline),
+    c("anim.edit.copy", "copy-frames", "copy", edit_frames).state(on_timeline),
+    c("anim.edit.paste", "paste-frames", "paste", edit_frames).state(can_paste),
     c(
         "anim.edit.paste_copies",
         "paste-copied-cels",
         "paste",
         edit_frames,
     )
-    .state(can_paste)
-    .with(Flags::PALETTE),
+    .state(can_paste),
     c(
         "anim.edit.repeat",
         "repeat-selection-ellipsis",
         "loop",
         edit_frames,
     )
-    .state(on_timeline)
-    .with(Flags::PALETTE),
+    .state(on_timeline),
     c(
         "anim.actor.timing",
         "actor-timing",
         "keyframe-add",
         |paint, cx, _| paint.ask_actor_timing(cx),
     )
-    .state(on_timeline)
-    .with(Flags::PALETTE),
+    .state(on_timeline),
     c(
         "anim.motion",
         "motion-presets-ellipsis",
         "keyframe-add",
         motion_presets,
     )
-    .state(on_timeline)
-    .with(Flags::PALETTE),
-    c("anim.edit.delete", "delete-frames", "delete", edit_frames)
-        .state(on_timeline)
-        .with(Flags::PALETTE),
-    c("anim.clip.split", "split-clip", "cut", clip)
-        .state(clip_state)
-        .with(Flags::PALETTE),
-    c("anim.clip.merge", "merge-clips", "layer-merge-down", clip)
-        .state(clip_state)
-        .with(Flags::PALETTE),
+    .state(on_timeline),
+    c("anim.edit.delete", "delete-frames", "delete", edit_frames).state(on_timeline),
+    c("anim.clip.split", "split-clip", "cut", clip).state(clip_state),
+    c("anim.clip.merge", "merge-clips", "layer-merge-down", clip).state(clip_state),
     c(
         "anim.clip.first",
         "set-as-first-displayed-frame",
         "frame-first",
         clip,
     )
-    .state(clip_state)
-    .with(Flags::PALETTE),
+    .state(clip_state),
     c(
         "anim.clip.last",
         "set-as-last-displayed-frame",
         "frame-last",
         clip,
     )
-    .state(clip_state)
-    .with(Flags::PALETTE),
-    c("anim.label", "timeline-label-ellipsis", "tag", label)
-        .state(on_timeline)
-        .with(Flags::PALETTE),
-    c("anim.track_note", "track-label-ellipsis", "tag", track_note)
-        .state(on_timeline)
-        .with(Flags::PALETTE),
+    .state(clip_state),
+    c("anim.label", "timeline-label-ellipsis", "tag", label).state(on_timeline),
+    c("anim.track_note", "track-label-ellipsis", "tag", track_note).state(on_timeline),
     c(
         "anim.track_label.inbetween",
         "track-label-inbetween",
         "tag",
         track_label,
     )
-    .state(on_timeline)
-    .with(Flags::PALETTE),
+    .state(on_timeline),
     c(
         "anim.track_label.inbetween-done",
         "track-label-inbetween-done",
         "tag",
         track_label,
     )
-    .state(on_timeline)
-    .with(Flags::PALETTE),
+    .state(on_timeline),
     c(
         "anim.track_label.reverse-sheet",
         "track-label-reverse-sheet",
         "tag",
         track_label,
     )
-    .state(on_timeline)
-    .with(Flags::PALETTE),
+    .state(on_timeline),
     c(
         "anim.track_label.none",
         "track-label-none",
         "delete",
         track_label,
     )
-    .state(on_timeline)
-    .with(Flags::PALETTE),
+    .state(on_timeline),
     c(
         "anim.play_range.start",
         "playback-starts-here",
         "frame-first",
         play_range,
     )
-    .state(on_timeline)
-    .with(Flags::PALETTE),
+    .state(on_timeline),
     c(
         "anim.play_range.end",
         "playback-ends-here",
         "frame-last",
         play_range,
     )
-    .state(on_timeline)
-    .with(Flags::PALETTE),
+    .state(on_timeline),
     c(
         "anim.play_range.clear",
         "reset-playback-range",
         "reset",
         play_range,
     )
-    .state(on_timeline)
-    .with(Flags::PALETTE),
+    .state(on_timeline),
     c(
         "anim.thumbnails.none",
         "thumbnails-none",
         "view-list",
         thumbnails,
     )
-    .state(thumbnails_state)
-    .with(Flags::PALETTE),
+    .state(thumbnails_state),
     c(
         "anim.thumbnails.smallest",
         "thumbnails-smallest",
         "view-grid-small",
         thumbnails,
     )
-    .state(thumbnails_state)
-    .with(Flags::PALETTE),
+    .state(thumbnails_state),
     c(
         "anim.thumbnails.small",
         "thumbnails-small",
         "view-grid-small",
         thumbnails,
     )
-    .state(thumbnails_state)
-    .with(Flags::PALETTE),
+    .state(thumbnails_state),
     c(
         "anim.thumbnails.medium",
         "thumbnails-medium",
         "view-grid",
         thumbnails,
     )
-    .state(thumbnails_state)
-    .with(Flags::PALETTE),
+    .state(thumbnails_state),
     c(
         "anim.thumbnails.large",
         "thumbnails-large",
         "view-grid",
         thumbnails,
     )
-    .state(thumbnails_state)
-    .with(Flags::PALETTE),
+    .state(thumbnails_state),
     c(
         "anim.thumbnails.largest",
         "thumbnails-largest",
         "view-grid",
         thumbnails,
     )
-    .state(thumbnails_state)
-    .with(Flags::PALETTE),
+    .state(thumbnails_state),
     c(
         "anim.time_unit.frames",
         "time-in-frames",
         "recent",
         time_unit,
     )
-    .state(time_unit_state)
-    .with(Flags::PALETTE),
+    .state(time_unit_state),
     c(
         "anim.time_unit.seconds",
         "time-in-seconds-and-frames",
         "recent",
         time_unit,
     )
-    .state(time_unit_state)
-    .with(Flags::PALETTE),
+    .state(time_unit_state),
     c(
         "anim.time_unit.timecode",
         "time-in-time-code",
         "recent",
         time_unit,
     )
-    .state(time_unit_state)
-    .with(Flags::PALETTE),
+    .state(time_unit_state),
     c("anim.cel.show.", "show-cel", "cel", cel_show)
         .state(cel_choice_state)
-        .with(Flags::FAMILY)
-        .with(Flags::PALETTE),
+        .with(Flags::FAMILY),
     c("anim.cel.place.", "place-layer-here", "cel", cel_place)
         .state(cel_choice_state)
-        .with(Flags::FAMILY)
-        .with(Flags::PALETTE),
-    c("anim.key.layer", "add-layer-keyframe", "plus", key_layer)
-        .state(keyframe_edit_state)
-        .with(Flags::PALETTE),
+        .with(Flags::FAMILY),
+    c("anim.key.layer", "add-layer-keyframe", "plus", key_layer).state(keyframe_edit_state),
     c(
         "anim.key.new.smooth",
         "new-keys-smooth",
         "keyframe-add",
         new_key_ease,
     )
-    .state(new_key_state)
-    .with(Flags::PALETTE),
+    .state(new_key_state),
     c(
         "anim.key.new.linear",
         "new-keys-linear",
         "keyframe-add",
         new_key_ease,
     )
-    .state(new_key_state)
-    .with(Flags::PALETTE),
+    .state(new_key_state),
     c(
         "anim.key.new.hold",
         "new-keys-hold",
         "keyframe-add",
         new_key_ease,
     )
-    .state(new_key_state)
-    .with(Flags::PALETTE),
-    c("anim.key.ease.smooth", "keyframe-smooth", "edit", key_ease)
-        .state(keyframe_edit_state)
-        .with(Flags::PALETTE),
-    c("anim.key.ease.linear", "keyframe-linear", "edit", key_ease)
-        .state(keyframe_edit_state)
-        .with(Flags::PALETTE),
-    c("anim.key.ease.hold", "keyframe-hold", "edit", key_ease)
-        .state(keyframe_edit_state)
-        .with(Flags::PALETTE),
+    .state(new_key_state),
+    c("anim.key.ease.smooth", "keyframe-smooth", "edit", key_ease).state(keyframe_edit_state),
+    c("anim.key.ease.linear", "keyframe-linear", "edit", key_ease).state(keyframe_edit_state),
+    c("anim.key.ease.hold", "keyframe-hold", "edit", key_ease).state(keyframe_edit_state),
     c(
         "anim.key.delete_all",
         "delete-all-keyframes",
         "delete",
         key_delete_all,
     )
-    .state(keyframe_edit_state)
-    .with(Flags::PALETTE),
+    .state(keyframe_edit_state),
     c(
         "anim.keyframes",
         "enable-layer-keyframes",
         "film",
         keyframes,
     )
-    .state(keyframes_state)
-    .with(Flags::PALETTE),
+    .state(keyframes_state),
     c(
         "anim.audio.settings",
         "audio-clip-settings-ellipsis",
         "audio",
         audio_settings,
     )
-    .state(has_sound)
-    .with(Flags::PALETTE),
+    .state(has_sound),
     c(
         "anim.audio.clip_delete",
         "delete-audio-clip",
         "delete",
         audio_clip_delete,
     )
-    .state(has_audio_clip)
-    .with(Flags::PALETTE),
+    .state(has_audio_clip),
     c(
         "anim.audio.mute",
         "mute-or-unmute-audio",
         "audio",
         audio_track,
     )
-    .state(has_sound)
-    .with(Flags::PALETTE),
+    .state(has_sound),
     c(
         "anim.audio.delete",
         "delete-audio-track",
         "delete",
         audio_track,
     )
-    .state(has_sound)
-    .with(Flags::PALETTE),
+    .state(has_sound),
     c(
         "anim.export.audio",
         "export-animation-audio-ellipsis",
         "export",
         export_audio,
     )
-    .state(has_sound)
-    .with(Flags::PALETTE),
+    .state(has_sound),
     c("anim.audio.scrub", "audio-scrubbing", "audio", audio_scrub).state(scrub_on),
     c(
         "anim.timeline.prev",
@@ -2326,89 +2235,73 @@ pub(super) const COMMANDS: &[Command<SuePaint>] = &[
         "palette-color-set",
         palette_clips,
     )
-    .state(palette_clips_on)
-    .with(Flags::PALETTE),
+    .state(palette_clips_on),
     c(
         "anim.key.layer_delete",
         "delete-layer-keyframe",
         "minus",
         key_layer_delete,
     )
-    .state(keyframe_edit_state)
-    .with(Flags::PALETTE),
+    .state(keyframe_edit_state),
     c(
         "anim.playback.real_time",
         "play-in-real-time",
         "play",
         playback_speed,
     )
-    .state(playback_speed_state)
-    .with(Flags::PALETTE),
+    .state(playback_speed_state),
     c(
         "anim.playback.every_frame",
         "play-every-frame-silent",
         "frame-next",
         playback_speed,
     )
-    .state(playback_speed_state)
-    .with(Flags::PALETTE),
+    .state(playback_speed_state),
     c(
         "anim.playback.camera",
         "render-2d-camera",
         "film",
         playback_camera,
     )
-    .state(render_camera_state)
-    .with(Flags::PALETTE),
+    .state(render_camera_state),
     c(
         "anim.playback.render_first",
         "render-before-playback",
         "film",
         render_first,
     )
-    .state(render_first_state)
-    .with(Flags::PALETTE),
+    .state(render_first_state),
     c(
         "anim.playback.preview_full",
         "prepared-preview-full",
         "film",
         prepared_size,
     )
-    .state(prepared_size_state)
-    .with(Flags::PALETTE),
+    .state(prepared_size_state),
     c(
         "anim.playback.preview_half",
         "prepared-preview-half",
         "film",
         prepared_size,
     )
-    .state(prepared_size_state)
-    .with(Flags::PALETTE),
+    .state(prepared_size_state),
     c(
         "anim.playback.preview_quarter",
         "prepared-preview-quarter",
         "film",
         prepared_size,
     )
-    .state(prepared_size_state)
-    .with(Flags::PALETTE),
-    c("anim.preview3d.auto", "preview-3d-auto", "film", preview_3d)
-        .state(preview_3d_state)
-        .with(Flags::PALETTE),
-    c("anim.preview3d.full", "preview-3d-full", "film", preview_3d)
-        .state(preview_3d_state)
-        .with(Flags::PALETTE),
-    c("anim.preview3d.half", "preview-3d-half", "film", preview_3d)
-        .state(preview_3d_state)
-        .with(Flags::PALETTE),
+    .state(prepared_size_state),
+    c("anim.preview3d.auto", "preview-3d-auto", "film", preview_3d).state(preview_3d_state),
+    c("anim.preview3d.full", "preview-3d-full", "film", preview_3d).state(preview_3d_state),
+    c("anim.preview3d.half", "preview-3d-half", "film", preview_3d).state(preview_3d_state),
     c(
         "anim.preview3d.draft",
         "preview-3d-draft",
         "film",
         preview_3d,
     )
-    .state(preview_3d_state)
-    .with(Flags::PALETTE),
+    .state(preview_3d_state),
     // A key button by each camera value in Tool Property: keys that value
     // alone at the frame shown, or takes its key there away.
     Command::family(
@@ -2436,24 +2329,21 @@ pub(super) const COMMANDS: &[Command<SuePaint>] = &[
         "cel-specify",
         cel_assign_many,
     )
-    .state(on_timeline)
-    .with(Flags::PALETTE),
+    .state(on_timeline),
     c(
         "anim.cel.create_supported",
         "create-all-supported-cels",
         "cel-new",
         cel_create_supported,
     )
-    .state(on_timeline)
-    .with(Flags::PALETTE),
+    .state(on_timeline),
     c(
         "anim.key.edit_keyed",
         "edit-layers-with-active-keyframes",
         "keyframes",
         key_edit_keyed,
     )
-    .state(edit_keyed_on)
-    .with(Flags::PALETTE),
+    .state(edit_keyed_on),
 ];
 
 /// The cels of the folder of the current track: its track, when it is an

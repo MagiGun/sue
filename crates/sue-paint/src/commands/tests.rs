@@ -61,7 +61,7 @@ fn every_menu_command_is_registered() {
 /// Animation Cels and light table palettes, and the 3D drawing figure's
 /// tool property, and Quick Access's palette menu. Named one by one, so a command no one can reach cannot
 /// hide behind a prefix.
-const IN_PALETTES: [&str; 87] = [
+const IN_PALETTES: [&str; 135] = [
     "anim.camera.key",
     "anim.camera.unkey",
     "anim.light_table.reverse",
@@ -149,6 +149,84 @@ const IN_PALETTES: [&str; 87] = [
     "figure.object.reset_scale",
     "figure.body.initialize",
     "figure.body.register",
+    "anim.timeline.settings",
+    "anim.zoom_in",
+    "anim.zoom_out",
+    "anim.play_range.start",
+    "anim.play_range.end",
+    "anim.play_range.clear",
+    "anim.thumbnails.none",
+    "anim.thumbnails.smallest",
+    "anim.thumbnails.small",
+    "anim.thumbnails.medium",
+    "anim.thumbnails.large",
+    "anim.thumbnails.largest",
+    "anim.time_unit.frames",
+    "anim.time_unit.seconds",
+    "anim.time_unit.timecode",
+    "anim.audio.settings",
+    "anim.audio.clip_delete",
+    "anim.audio.mute",
+    "anim.audio.delete",
+    "anim.export.audio",
+    "anim.palette_color.clips",
+    "figure.key.previous",
+    "figure.key.next",
+    "figure.key.smooth",
+    "figure.key.linear",
+    "figure.key.hold",
+    "figure.key.remove",
+    "figure.light.key",
+    "figure.light.reset",
+    "figure.light.remove",
+    "figure.light.smooth",
+    "figure.light.linear",
+    "figure.light.hold",
+    "color.project.copy",
+    "color.project.copy_set",
+    "color.project.use",
+    "color.project.edit",
+    "color.project.replace",
+    "color.project.rename",
+    "color.project.remove",
+    "color.project.undo",
+    "color.project.redo",
+    "color.project.key",
+    "color.project.unkey",
+    "color.project.previous_key",
+    "color.project.next_key",
+    "touch.finger_draws",
+    "touch.key_bar",
+];
+
+/// Commands no button runs by name: palettes pick a tool, switch a list
+/// or open the color sets' settings on their own. These are for keys,
+/// Quick Access and agents.
+const BY_NAME: [&str; 24] = [
+    "anim.timeline.switch.",
+    "anim.cel.show.",
+    "anim.cel.place.",
+    "window.interface.auto",
+    "window.interface.desktop",
+    "window.interface.tablet",
+    "window.interface.phone",
+    "tool.pick.pen",
+    "tool.pick.pencil",
+    "tool.pick.brush",
+    "tool.pick.airbrush",
+    "tool.pick.decoration",
+    "tool.pick.fill",
+    "tool.pick.gradient",
+    "tool.pick.figure",
+    "tool.pick.frame",
+    "tool.pick.ruler",
+    "tool.pick.text",
+    "tool.pick.balloon",
+    "tool.opacity_down",
+    "tool.opacity_up",
+    "color.settings",
+    "color.new_set",
+    "color.edit_sets",
 ];
 
 /// The palettes' code, which runs those commands by name: every source
@@ -174,13 +252,15 @@ fn palettes_source() -> Vec<String> {
         &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/panels"),
         &mut out,
     );
+    out.push(include_str!("../studio_mode.rs").to_owned());
+    out.push(include_str!("../studio/swatches.rs").to_owned());
     assert!(out.len() > 20, "the panels folder has its palettes");
     out
 }
 
 #[test]
 fn every_command_can_be_reached() {
-    // In a menu, in the palette, on a default key, on a palette's button,
+    // In a menu, on a default key, on a palette's button,
     // or deliberately hidden. Those reached only from a palette can still
     // be given a key in Settings.
     let menus = menu_commands();
@@ -194,10 +274,10 @@ fn every_command_can_be_reached() {
                 menus.iter().any(|item| item == name)
             };
             !(in_menu
-                || command.flags.has(Flags::PALETTE)
                 || command.flags.has(Flags::HIDDEN)
                 || !command.chords.is_empty()
-                || IN_PALETTES.contains(&name))
+                || IN_PALETTES.contains(&name)
+                || BY_NAME.contains(&name))
         })
         .map(|command| command.name)
         .collect();

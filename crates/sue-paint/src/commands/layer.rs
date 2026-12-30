@@ -1473,13 +1473,11 @@ pub(super) const COMMANDS: &[Command<SuePaint>] = &[
     c("layer.new.world", "world-model-name", |paint, cx, _| {
         paint.new_world(cx)
     })
-    .icon("cube")
-    .with(Flags::PALETTE),
+    .icon("cube"),
     c("layer.world.attach", "world-attach", |paint, cx, _| {
         paint.attach_to_world(cx)
     })
     .icon("layers")
-    .with(Flags::PALETTE)
     .state(|paint, facts, _| {
         when(
             paint
@@ -1495,7 +1493,6 @@ pub(super) const COMMANDS: &[Command<SuePaint>] = &[
         paint.enter_world(cx)
     })
     .icon("cube")
-    .with(Flags::PALETTE)
     .state(|paint, facts, _| when(paint.world_for_selection(facts.arena).is_some())),
     c("layer.new.3d", "n-3d-layer", new_3d).icon("cube"),
     c("layer.new.figure", "n-3d-drawing-figure", new_figure).icon("material-pose"),
@@ -1834,8 +1831,7 @@ mod tests {
             "layer.world.return",
             "anim.exposure_sheet",
         ] {
-            let (item, _) = registry.find(name).unwrap();
-            assert!(item.flags.has(Flags::PALETTE), "{name}");
+            assert!(registry.has(name), "{name}");
             assert!(
                 registry.label(name).is_some_and(|name| !name.is_empty()),
                 "{name}"

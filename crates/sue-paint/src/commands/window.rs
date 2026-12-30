@@ -320,7 +320,6 @@ const fn preset_command(index: usize) -> Command<SuePaint> {
         workspace_preset,
         workspace_preset_state,
     )
-    .with(Flags::PALETTE)
 }
 
 pub(super) const PRESET_COMMANDS: &[Command<SuePaint>] = &{
@@ -468,8 +467,7 @@ pub(super) const COMMANDS: &[Command<SuePaint>] = &[
                 doc_open(paint, facts, call)
             }
         },
-    )
-    .with(Flags::PALETTE),
+    ),
     c(
         "window.new",
         "new-window",
@@ -498,8 +496,7 @@ pub(super) const COMMANDS: &[Command<SuePaint>] = &[
         "settings",
         workspace_manage,
         doc_open,
-    )
-    .with(Flags::PALETTE),
+    ),
     c(
         "window.workspace.import",
         "workspace-import-ellipsis",
@@ -534,32 +531,28 @@ pub(super) const COMMANDS: &[Command<SuePaint>] = &[
         "layout-style",
         interface,
         interface_state,
-    )
-    .with(Flags::PALETTE),
+    ),
     c(
         "window.interface.desktop",
         "desktop",
         "layout-style",
         interface,
         interface_state,
-    )
-    .with(Flags::PALETTE),
+    ),
     c(
         "window.interface.tablet",
         "tablet",
         "layout-style",
         interface,
         interface_state,
-    )
-    .with(Flags::PALETTE),
+    ),
     c(
         "window.interface.phone",
         "phone",
         "layout-style",
         interface,
         interface_state,
-    )
-    .with(Flags::PALETTE),
+    ),
     c(
         "window.hide_all",
         "hide-all-palettes",
@@ -751,24 +744,21 @@ pub(super) const COMMANDS: &[Command<SuePaint>] = &[
         "undo",
         step_layout,
         step_layout_state,
-    )
-    .with(Flags::PALETTE),
+    ),
     c(
         "window.layout.redo",
         "window-dock-redo",
         "redo",
         step_layout,
         step_layout_state,
-    )
-    .with(Flags::PALETTE),
+    ),
     c(
         "window.workspace.back",
         "workspace-back",
         "reset",
         workspace_back,
         workspace_back_state,
-    )
-    .with(Flags::PALETTE),
+    ),
     family(
         crate::layout_style::COMMAND_PREFIX,
         "layout-style",
@@ -1000,20 +990,6 @@ mod tests {
             assert_eq!(
                 command.flags.has(Flags::LEAVES_CANVAS),
                 LEAVES_CANVAS.contains(&name),
-                "{name}"
-            );
-            assert_eq!(
-                command.flags.has(Flags::PALETTE),
-                name.starts_with("window.interface.")
-                    || name.starts_with("window.workspace.preset.")
-                    || matches!(
-                        name,
-                        "window.workspace.manage"
-                            | "window.workspace.back"
-                            | "window.layout.undo"
-                            | "window.layout.redo"
-                            | "window.companion"
-                    ),
                 "{name}"
             );
         }

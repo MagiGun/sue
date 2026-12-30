@@ -558,16 +558,14 @@ pub(super) const COMMANDS: &[Command<SuePaint>] = &[
         "doc-webtoon",
         webtoon,
     )
-    .state(webtoon_state)
-    .with(Flags::PALETTE),
+    .state(webtoon_state),
     c(
         "story.webtoon.left_to_right",
         "webtoon-reading-left-to-right",
         "doc-webtoon",
         webtoon,
     )
-    .state(webtoon_state)
-    .with(Flags::PALETTE),
+    .state(webtoon_state),
     // The Page Manager's last item, and File, Export Multiple Pages
     // (CT-37): the story as a bound book. It changes nothing, so Auto
     // Actions leave it out.

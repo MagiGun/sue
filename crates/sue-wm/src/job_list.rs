@@ -265,15 +265,17 @@ fn byte_size(bytes: u64) -> String {
     }
 }
 
+/// Changes a picture's straight RGBA8 pixels, given its width and height.
+pub type Treat = dyn Fn(&mut [u8], u32, u32) + Send + Sync;
+
 /// Work the host can do on each picture on its way, offered by name (Sue
 /// Paint offers its Auto Actions).
 #[derive(Clone)]
 pub struct Treatment {
     /// What people pick it by.
     pub name: String,
-    /// Changes a picture's straight RGBA8 pixels, given its width and
-    /// height. Runs on a worker.
-    pub apply: Arc<dyn Fn(&mut [u8], u32, u32) + Send + Sync>,
+    /// The work itself. Runs on a worker.
+    pub apply: Arc<Treat>,
 }
 
 impl std::fmt::Debug for Treatment {
@@ -1147,7 +1149,7 @@ mod tests {
             name: "Red".to_owned(),
             apply: Arc::new(|pixels, width, height| {
                 assert_eq!(pixels.len(), (width * height * 4) as usize);
-                for pixel in pixels.chunks_exact_mut(4) {
+                for pixel in pixels.as_chunks_mut::<4>().0 {
                     pixel.copy_from_slice(&[255, 0, 0, 255]);
                 }
             }),

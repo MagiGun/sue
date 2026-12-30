@@ -109,10 +109,13 @@ fn area(style: &[u8]) -> Option<[f64; 4]> {
     Some([x - w / 2.0, y - h / 2.0, x + w / 2.0, y + h / 2.0])
 }
 
+/// A picture and the pixel its top left corner sits at.
+type Placed = (ClipBitmap, [i64; 2]);
+
 /// The picture Clip Studio kept of all the words of `layer`, cut into one
 /// for each of `areas`: a pixel goes to the words it is nearest to. So
 /// they look as they did until someone changes them.
-fn cut(layer: &ClipLayer, areas: &[[f64; 4]]) -> Option<Vec<Option<(ClipBitmap, [i64; 2])>>> {
+fn cut(layer: &ClipLayer, areas: &[[f64; 4]]) -> Option<Vec<Option<Placed>>> {
     let pixels = layer.pixels.as_ref()?.decode().ok()?;
     if pixels.channels != 4 || areas.len() > 256 {
         return None;
