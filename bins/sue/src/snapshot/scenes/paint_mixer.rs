@@ -3,6 +3,7 @@
 
 use sue_core::txn::Batch;
 use sue_core::{Arena, EntityId, PCMFloat1D, Time};
+use sue_paint::anim::audio::effects;
 use sue_paint::anim::audio::mix::{self, Group, LEVEL, PAN, Strip};
 use sue_paint::anim::{self, motion::Ease};
 use sue_platform::{AudioSink, AudioStreamInfo, NullAudio, RealtimeStatus};
@@ -146,6 +147,44 @@ fn playing(tour: &mut Tour<'_>, name: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// The popup of `strip`, some of its effects on.
+fn effects_shown(tour: &mut Tour<'_>, name: &str) -> Result<(), String> {
+    // The button of the strip that is leftmost.
+    let button = super::paint_dialogs::texts(tour)
+        .into_iter()
+        .filter(|(text, _)| text == "Effects")
+        .map(|(_, rect)| rect.center())
+        .min_by(|a, b| a.x.total_cmp(&b.x))
+        .ok_or("no Effects button is drawn")?;
+    tour.camera.click(button);
+    tour.settle();
+    tour.shoot_entering(name, 12)?;
+    tour.camera.click(egui::pos2(4.0, 4.0));
+    tour.settle();
+    Ok(())
+}
+
+/// Effects on the first voice, on Dialogue and on Master.
+fn effects_on(tour: &mut Tour<'_>) -> Result<(), String> {
+    change(tour, |_, picture, sequence| {
+        let mut after = sequence.clone();
+        let voice = Strip::Track(anim::audio_tracks(sequence)[0]);
+        for (strip, name, value) in [
+            (voice, effects::LOW_CUT, 80.0),
+            (voice, effects::LOW, -3.0),
+            (voice, effects::HIGH, 2.5),
+            (voice, effects::COMPRESSOR, 40.0),
+            (voice, effects::REVERB, 15.0),
+            (voice, effects::SIZE, 30.0),
+            (Strip::Group(Group::Dialogue), effects::REVERB, 10.0),
+            (Strip::Master, effects::COMPRESSOR, 20.0),
+        ] {
+            strip.set_effect(&mut after, name, value);
+        }
+        anim::set(picture, after, "Effects")
+    })
+}
+
 /// `SUE_SNAPSHOT_ONLY=mixer`.
 pub(super) fn scenes(tour: &mut Tour<'_>) -> Result<(), String> {
     tour.camera.size = [1600, 1000];
@@ -158,6 +197,9 @@ pub(super) fn scenes(tour: &mut Tour<'_>) -> Result<(), String> {
     tour.runtime.shell.clear_notices();
     tour.paint_command("window.audio_mixer");
     tour.shoot_entering("mixer-1-open", 12)?;
+    effects_shown(tour, "mixer-1-effects-off")?;
+    effects_on(tour)?;
+    effects_shown(tour, "mixer-1-effects")?;
     // The strip picked shows its keys to the graph editor too.
     click(tour, "Theme")?;
     for _ in 0..24 {
@@ -213,6 +255,7 @@ pub(super) fn scenes(tour: &mut Tour<'_>) -> Result<(), String> {
         tour.settle();
         tour.paint_command("anim.audio.mixer");
         tour.shoot_entering(&format!("mixer-9-phone-{name}"), 12)?;
+        effects_shown(tour, &format!("mixer-9-phone-{name}-effects"))?;
     }
     // The same palettes as the desktop has, on a tablet and a phone.
     let mode = |name: &str| RiceValue::Text(name.to_owned());
@@ -227,6 +270,7 @@ pub(super) fn scenes(tour: &mut Tour<'_>) -> Result<(), String> {
         tour.settle();
         tour.paint_command("anim.audio.mixer");
         tour.shoot_entering(&format!("mixer-10-studio-{name}"), 12)?;
+        effects_shown(tour, &format!("mixer-10-studio-{name}-effects"))?;
     }
     Ok(())
 }

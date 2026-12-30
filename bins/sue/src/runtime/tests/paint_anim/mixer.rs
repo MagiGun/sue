@@ -3,6 +3,7 @@
 
 use super::*;
 use sue_paint::anim::audio::Mixer;
+use sue_paint::anim::audio::effects::{self, COMPRESSOR, LOW_CUT, REVERB};
 use sue_paint::anim::audio::mix::{Group, LEVEL, PAN, Strip};
 
 /// The strip under `name`, by the middle of its name.
@@ -296,6 +297,175 @@ fn sue_paint_audio_mixer_stems_and_movie_sound_are_the_mix() {
     assert_eq!(sound.len(), samples * 2);
     for (i, sample) in sound.iter().enumerate() {
         assert_eq!(*sample, (live[i] * 32767.0).round() as i16, "sample {i}");
+    }
+}
+
+/// The popup's bar beside `label`, by where its number is.
+fn bar(paint: &PaintDriver, label: &str) -> egui::Rect {
+    let row = paint
+        .texts
+        .iter()
+        .rposition(|(text, _)| text == label)
+        .unwrap_or_else(|| panic!("{label}: {:?}", paint.texts));
+    let label = paint.texts[row].1;
+    paint.texts[row + 1..]
+        .iter()
+        .find(|(_, rect)| (rect.center().y - label.center().y).abs() < 6.0)
+        .expect("its number")
+        .1
+}
+
+#[test]
+fn sue_paint_audio_mixer_effects_are_dragged_typed_and_reset_in_a_popup() {
+    let mut paint = PaintDriver::new("paint-mixer-effects");
+    walk(&mut paint);
+    let track = Strip::Track(sue_paint::anim::audio_tracks(&timeline_of(&paint))[0]);
+    let before = arena_bytes(&paint);
+    let depth = paint.runtime.engine.history.depth();
+    paint.command("anim.audio.mixer");
+    paint.settle(6);
+    let tone = column(&paint, "Tone");
+    let button = in_strip(&paint, tone, "Effects");
+    let plain = loudest(&paint);
+    let shown = |paint: &PaintDriver| paint.texts.iter().any(|(text, _)| text == "Compressor");
+    let get = |paint: &PaintDriver, name| track.effects(&timeline_of(paint)).get(name);
+    assert!(!shown(&paint));
+    click_at(&mut paint, button);
+    paint.settle(4);
+    assert!(shown(&paint), "{:?}", paint.texts);
+    assert!(arena_bytes(&paint) == before, "opening it changes nothing");
+
+    // A drag is one step, and the popup stays.
+    let low = bar(&paint, "Low").center();
+    paint.drag(
+        low,
+        low - egui::vec2(40.0, 0.0),
+        egui::PointerButton::Primary,
+    );
+    paint.settle(4);
+    let level = get(&paint, effects::LOW);
+    assert!((-12.0..-0.5).contains(&level), "{level}");
+    assert_eq!(paint.runtime.engine.history.depth(), depth + 1);
+    assert!(shown(&paint));
+    assert!(loudest(&paint)[0] < plain[0]);
+    // Every other value in turn.
+    let drag = |paint: &mut PaintDriver, name: &str, by: f32| {
+        let at = bar(paint, name).center();
+        paint.drag(at, at + egui::vec2(by, 0.0), egui::PointerButton::Primary);
+        paint.settle(4);
+    };
+    drag(&mut paint, "Low Cut", 60.0);
+    drag(&mut paint, "Mid", 30.0);
+    drag(&mut paint, "High", 30.0);
+    drag(&mut paint, "Compressor", 60.0);
+    drag(&mut paint, "Reverb", 60.0);
+    drag(&mut paint, "Size", 30.0);
+    let on = track.effects(&timeline_of(&paint));
+    assert!((40.0..=200.0).contains(&on.get(LOW_CUT)));
+    for name in [effects::MID, effects::HIGH, COMPRESSOR, REVERB] {
+        assert!(on.get(name) > 0.0, "{name}");
+    }
+    assert!(on.get(effects::SIZE) != 50.0);
+    assert_eq!(paint.runtime.engine.history.depth(), depth + 7);
+
+    // A double click sets one back, beside the number too.
+    let at = bar(&paint, "Compressor").center() - egui::vec2(40.0, 0.0);
+    let turn = |pressed| egui::Event::PointerButton {
+        pos: at,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    paint.step(vec![egui::Event::PointerMoved(at)]);
+    for pressed in [true, false, true, false] {
+        paint.step(vec![turn(pressed)]);
+    }
+    paint.settle(4);
+    assert_eq!(get(&paint, COMPRESSOR), 0.0);
+    assert!(get(&paint, REVERB) > 0.0, "the others stay");
+    assert_eq!(paint.runtime.engine.history.depth(), depth + 8);
+    assert!(shown(&paint));
+    // One click types.
+    paint.settle(40);
+    click_at(&mut paint, at);
+    paint.settle(30);
+    paint.step(vec![key(egui::Key::A, egui::Modifiers::COMMAND)]);
+    paint.step(vec![egui::Event::Text("35".to_owned())]);
+    press(&mut paint, egui::Key::Enter);
+    assert_eq!(get(&paint, COMPRESSOR), 35.0);
+
+    // A click beside it puts it away, and each step can be undone.
+    click_at(&mut paint, Pos2::new(700.0, 300.0));
+    paint.settle(4);
+    assert!(!shown(&paint));
+    while paint.runtime.engine.history.depth() > depth {
+        paint.command("edit.undo");
+        paint.settle(2);
+    }
+    assert!(arena_bytes(&paint) == before, "all of it undone");
+    assert_eq!(loudest(&paint), plain);
+}
+
+#[test]
+fn sue_paint_audio_mixer_effects_are_in_the_movie_and_the_files() {
+    let mut paint = PaintDriver::new("paint-mixer-effects-files");
+    walk(&mut paint);
+    let picture = open_picture(&paint);
+    let mut sequence = timeline_of(&paint);
+    let track = Strip::Track(sue_paint::anim::audio_tracks(&sequence)[0]);
+    let plain = mixer(&paint).end().unwrap();
+    for (strip, name, value) in [
+        (track, LOW_CUT, 120.0),
+        (track, COMPRESSOR, 60.0),
+        (Strip::Master, effects::HIGH, 4.0),
+        (Strip::Master, REVERB, 60.0),
+    ] {
+        strip.set_effect(&mut sequence, name, value);
+    }
+    let edit = sue_paint::anim::set(picture, sequence, "Effects");
+    let engine = &mut paint.runtime.engine;
+    engine
+        .history
+        .apply(&mut engine.world, sue_wm::ArenaEdit(edit))
+        .unwrap();
+    paint.settle(2);
+    let live = mixer(&paint);
+    let end = live.end().unwrap();
+    assert!(end > plain, "the reverb sounds on");
+    let mut heard = vec![0.0; end as usize * 2];
+    // As the transport asks for it, a little at a time.
+    for (index, block) in heard.chunks_mut(1_600).enumerate() {
+        live.render(index as u64 * 800, block);
+    }
+
+    paint.command("anim.export.audio");
+    paint.settle(4);
+    paint.click_text("Export");
+    let path = paint.root.join("Film.wav");
+    picked(&mut paint, "anim-sound", &path);
+    let file = wav(&path);
+    assert_eq!(file.len(), heard.len(), "with the end of the reverb");
+    // It is written in 16 bits, as the movie's sound is.
+    let bits = |heard: f32| (heard * 32_767.0).round();
+    for (i, (file, heard)) in file.iter().zip(&heard).enumerate() {
+        assert_eq!(file * 32_768.0, bits(*heard), "sample {i}");
+    }
+
+    let length = sue_paint::anim::length(&paint.runtime.engine.world.arena, picture);
+    let samples = sue_paint::anim::audio::sample_at(length, timeline_of(&paint).rate) as usize;
+    sue_platform::movie::pretend_no_mp4_encoder(true);
+    paint.command("file.export.movie");
+    sue_platform::movie::pretend_no_mp4_encoder(false);
+    paint.settle(4);
+    fill(&mut paint, "Width", "80");
+    paint.click_text("Export");
+    let movie = paint.root.join("Film.avi");
+    picked(&mut paint, "anim-movie", &movie);
+    let sound = storyboard::pcm(&std::fs::read(&movie).unwrap());
+    assert_eq!(sound.len(), samples * 2);
+    heard.resize(sound.len(), 0.0);
+    for (i, (sample, heard)) in sound.iter().zip(&heard).enumerate() {
+        assert_eq!(*sample, bits(*heard) as i16, "sample {i}");
     }
 }
 
