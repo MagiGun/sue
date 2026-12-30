@@ -335,6 +335,8 @@ pub enum ShellRequest {
     PutBack(PathBuf),
     /// List the named recovery points in this workspace.
     RecoveryPoints,
+    /// Something about a shared folder and its window.
+    Shared(crate::shared::SharedAsk),
     /// Keep this project separately, without marking any document saved.
     CreateRecoveryPoint(String),
     /// Ask where to create an independent project from this point.

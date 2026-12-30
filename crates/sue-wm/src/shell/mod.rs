@@ -41,6 +41,7 @@ mod hub;
 mod keys;
 mod quit;
 mod recovery;
+mod shared;
 mod status;
 mod sue_menu;
 mod window;
@@ -203,6 +204,10 @@ pub struct Shell {
     /// The About Sue dialog, while it is open, and which page it shows.
     about: Option<about::AboutPage>,
     recovery: Option<recovery::RecoveryDialog>,
+    /// The window of a shared folder, while it is open.
+    shared: Option<shared::SharedWindow>,
+    /// The question before a page somebody else has open is opened.
+    shared_question: Option<shared::SharedQuestion>,
     /// Where the last frame drew the cards of Sue START and their Remove.
     hub_rows: Vec<(HubRow, Rect)>,
     booted: bool,
@@ -298,6 +303,8 @@ impl Shell {
             quit_saving_all: false,
             about: None,
             recovery: None,
+            shared: None,
+            shared_question: None,
             hub_rows: Vec::new(),
             booted: false,
             scripts: (Vec::new(), String::new()),
@@ -511,15 +518,38 @@ impl Shell {
         then: ShellRequest,
     ) {
         let text = text.into();
-        let stay = self.config.message_duration.max(Duration::from_secs(10));
         self.record_error(&text);
-        let toast = crate::ui::Toast::error(&text)
-            .action(action)
-            .seconds(stay.as_secs_f32());
-        let id = self.toasts.push(toast);
+        self.push_next_step(crate::ui::Toast::error(&text), text, true, action, then);
+    }
+
+    /// Shows a warning whose notice has a button reading `action` that
+    /// asks for `then`. Nothing failed, but the person has to know, so it
+    /// shows also where routine notices do not.
+    pub fn warn_with(
+        &mut self,
+        text: impl Into<String>,
+        action: impl Into<String>,
+        then: ShellRequest,
+    ) {
+        let text = text.into();
+        self.push_next_step(crate::ui::Toast::warning(&text), text, false, action, then);
+    }
+
+    fn push_next_step(
+        &mut self,
+        toast: crate::ui::Toast,
+        text: String,
+        error: bool,
+        action: impl Into<String>,
+        then: ShellRequest,
+    ) {
+        let stay = self.config.message_duration.max(Duration::from_secs(10));
+        let id = self
+            .toasts
+            .push(toast.action(action).seconds(stay.as_secs_f32()));
         self.next_steps.retain(|(shown, _)| *shown != id);
         self.next_steps.push((id, then));
-        self.message = Some((text, true, Instant::now() + stay));
+        self.message = Some((text, error, Instant::now() + stay));
         self.message_path = None;
         self.touch();
     }
@@ -978,7 +1008,7 @@ impl Shell {
                 .filter(|path| !path.as_os_str().is_empty())
                 .collect()
         });
-        if self.recovery.is_none() {
+        if self.recovery.is_none() && self.shared_question.is_none() {
             for path in dropped {
                 io.requests.push(ShellRequest::OpenFile(path));
             }
@@ -1070,6 +1100,7 @@ impl Shell {
         self.window_ui(&ctx, window, io, &theme, now, dt);
         self.about_ui(&ctx, io, &theme);
         self.recovery_ui(&ctx, io, &theme);
+        self.shared_ui(&ctx, io, &theme);
         self.quit_ui(&ctx, io, &theme, now);
         if self.own_frame {
             crate::widgets::resize_edges(root, root.max_rect());
