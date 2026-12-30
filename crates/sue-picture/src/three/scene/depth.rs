@@ -33,9 +33,9 @@ fn fits(size: [u32; 2], count: usize, mesh: u64) -> bool {
     }
     let workers = (crate::composite::workers() as u64).clamp(1, h);
     let rows = h.div_ceil(workers * 8).max(2);
-    let samples = w * h.min(rows * workers) * 4 * 40;
+    let samples = w * h.min(rows * workers) * 4 * 44;
     let fragments = pixels * count as u64 * 8;
-    let workspace = pixels * 88 + samples + 16 * MIB;
+    let workspace = pixels * 89 + samples + 16 * MIB;
     (workspace + fragments).saturating_add(mesh) <= BUDGET && pixels * count as u64 <= 12_000_000
 }
 

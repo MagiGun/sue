@@ -271,6 +271,7 @@ mod tests {
             fog: vec![0.5, 0.0],
             floor: vec![0., 0.75],
             cover: vec![0.5, 0.0],
+            faint: Vec::new(),
             guide: Vec::new(),
             region: [0, 0, 2, 1],
         };

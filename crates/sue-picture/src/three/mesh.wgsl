@@ -24,7 +24,8 @@
 // 14  relief: on (1), its cell size, cells across, cells up
 //     or image atlas (-1), row width, unused, unused
 // 15  shading in hollows: on (1), how far it reaches
-// 16.. relief axes, or atlas entries (offset, width, height, unused)
+// 16.. relief axes, or atlas entries (offset, width, height, offset of
+//     how solid each pixel is or 0 for a picture that is solid all over)
 
 struct Seen {
     @builtin(position) at: vec4<f32>,
@@ -140,14 +141,74 @@ fn relief_slope(u: f32, v: f32) -> vec2<f32> {
 // Packed RGB atlas from gpu/atlas.rs. A map is one based, 0 means white.
 // Wrap each of the four neighbors separately at the UV seam, just as
 // Texture::at does for the software render.
-fn atlas_rgb(info: vec4<f32>, pixel: vec2<i32>) -> vec3<f32> {
+fn atlas_at(info: vec4<f32>, start: f32, pixel: vec2<i32>) -> f32 {
     let size = vec2<i32>(info.yz);
     let pos = (pixel + size) % size;
-    let offset = i32(info.x) + pos.y * size.x + pos.x;
+    let offset = i32(start) + pos.y * size.x + pos.x;
     let width = i32(params[14].y);
     let at = vec2<i32>(offset % width, offset / width);
-    let rgb = u32(textureLoad(relief_map, at, 0).r);
+    return textureLoad(relief_map, at, 0).r;
+}
+
+fn atlas_rgb(info: vec4<f32>, pixel: vec2<i32>) -> vec3<f32> {
+    let rgb = u32(atlas_at(info, info.x, pixel));
     return vec3<f32>(f32(rgb & 255u), f32((rgb >> 8u) & 255u), f32(rgb >> 16u)) / 255.0;
+}
+
+// How solid the four pixels round `uv` are and how far it lies between
+// them, as `Texture::alpha` and `Texture::solid` weigh them.
+fn solid_shares(info: vec4<f32>, uv: vec2<f32>) -> vec4<f32> {
+    let xy = fract(uv) * info.yz - vec2<f32>(0.5);
+    let start = vec2<i32>(floor(xy));
+    let t = fract(xy);
+    return vec4<f32>(
+        atlas_at(info, info.w, start) * (1.0 - t.x) * (1.0 - t.y),
+        atlas_at(info, info.w, start + vec2<i32>(1, 0)) * t.x * (1.0 - t.y),
+        atlas_at(info, info.w, start + vec2<i32>(0, 1)) * (1.0 - t.x) * t.y,
+        atlas_at(info, info.w, start + vec2<i32>(1, 1)) * t.x * t.y,
+    );
+}
+
+// The base picture of `maps` has a hole at `uv`. What is half clear is
+// one from half on: this pass keeps one surface a pixel.
+fn hole(maps: u32, uv: vec2<f32>) -> bool {
+    let limit = maps >> 18u;
+    if limit == 0u || limit == 63u {
+        return limit == 63u;
+    }
+    let id = maps & 63u;
+    if params[14].x > -0.5 || id == 0u || id > 48u {
+        return false;
+    }
+    let info = params[15u + id];
+    if info.w <= 0.0 {
+        return false;
+    }
+    let alpha = dot(solid_shares(info, uv), vec4<f32>(1.0));
+    return alpha < f32(limit - 1u) / 61.0;
+}
+
+// The base picture's color, without the color clear pixels hide where
+// it has holes.
+fn base_rgb(maps: u32, uv: vec2<f32>) -> vec3<f32> {
+    let id = maps & 63u;
+    if maps >> 18u == 0u || id == 0u || id > 48u {
+        return texture_rgb(id, uv);
+    }
+    let info = params[15u + id];
+    if info.w <= 0.0 {
+        return texture_rgb(id, uv);
+    }
+    let shares = solid_shares(info, uv);
+    let sum = dot(shares, vec4<f32>(1.0));
+    if sum <= 0.0 {
+        return texture_rgb(id, uv);
+    }
+    let start = vec2<i32>(floor(fract(uv) * info.yz - vec2<f32>(0.5)));
+    return (atlas_rgb(info, start) * shares.x
+        + atlas_rgb(info, start + vec2<i32>(1, 0)) * shares.y
+        + atlas_rgb(info, start + vec2<i32>(0, 1)) * shares.z
+        + atlas_rgb(info, start + vec2<i32>(1, 1)) * shares.w) / sum;
 }
 
 fn texture_rgb(id: u32, uv: vec2<f32>) -> vec3<f32> {
@@ -262,6 +323,9 @@ fn mesh_fragment(seen: Seen) -> SurfaceOut {
     // speckles where the light grazes the surface.
     let across = dpdx(seen.world) * 0.25;
     let down = dpdy(seen.world) * 0.25;
+    if hole(seen.maps, seen.detail.xy) {
+        discard;
+    }
     var sun = 1.0;
     if params[5].w > 0.5 {
         if params[15].z > 0.5 {
@@ -287,7 +351,7 @@ fn mesh_fragment(seen: Seen) -> SurfaceOut {
     var finish = vec3<f32>(seen.detail.zw, 1.0);
     if params[14].x < -0.5 {
         let uv = seen.detail.xy;
-        pigment *= texture_rgb(seen.maps & 63u, uv);
+        pigment *= base_rgb(seen.maps, uv);
         let mr_id = (seen.maps >> 6u) & 63u;
         let ao_id = (seen.maps >> 12u) & 63u;
         let mr = texture_rgb(mr_id, uv);
@@ -311,10 +375,12 @@ fn mesh_fragment(seen: Seen) -> SurfaceOut {
 struct Lit {
     @builtin(position) at: vec4<f32>,
     @location(0) height: f32,
+    @location(1) uv: vec2<f32>,
+    @location(2) @interpolate(flat) maps: u32,
 }
 
 @vertex
-fn shadow_vertex(@location(0) place: vec4<f32>) -> Lit {
+fn shadow_vertex(@location(0) place: vec4<f32>, @location(3) detail: vec4<f32>) -> Lit {
     let p = place.xyz;
     let cell = params[12].w;
     let side = params[13].y;
@@ -325,11 +391,15 @@ fn shadow_vertex(@location(0) place: vec4<f32>) -> Lit {
     let height = dot(p, params[12].xyz);
     let span = max(params[13].w, 1e-6);
     let z = 0.001 + 0.998 * clamp((height - params[13].z) / span, 0.0, 1.0);
-    return Lit(vec4<f32>(x / side * 2.0 - 1.0, 1.0 - y / side * 2.0, z, 1.0), height);
+    let at = vec4<f32>(x / side * 2.0 - 1.0, 1.0 - y / side * 2.0, z, 1.0);
+    return Lit(at, height, detail.xy, u32(place.w));
 }
 
 @fragment
 fn shadow_fragment(lit: Lit) -> @location(0) vec4<f32> {
+    if hole(lit.maps, lit.uv) {
+        discard;
+    }
     return vec4<f32>(lit.height, 0.0, 0.0, 0.0);
 }
 

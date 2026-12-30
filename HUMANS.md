@@ -1410,6 +1410,10 @@ Once a canvas is open:
 - **File > Import > 3D Data** accepts static FBX 7.x meshes. Embed PNG
   or JPEG textures before export. For a rigged character use GLB or VRM.
   Sue keeps the converted model inside your drawing.
+- Hair, lashes and glass on a GLB, glTF, VRM or OBJ model are see-through
+  where the model's materials say so. Their outlines and shadows follow
+  the hair, not the cards it is painted on. While you drag, a half clear
+  part shows either solid or not at all; let go for the finished look.
 - **Pose library** in Tool Property or **Layer > 3D scene** shows the
   figure before you change it. Drag the preview to turn it. Try choosing
   **Upper body** on a seated figure or selecting one hand and opening

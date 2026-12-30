@@ -48,6 +48,11 @@ pub fn layer_mesh(
         ..*view
     };
     Some(match shape_of(model, place)? {
+        // One pass keeps the nearest surface of a pixel. Pieces laid down
+        // in order need the software's quick drawing.
+        Shape::Surface(surface, _) if surface.finishes.iter().any(|f| f.clear == Clear::Pieces) => {
+            return None;
+        }
         Shape::Surface(surface, frame) => of_surface(layer, &surface, &view, size, frame),
         Shape::Flat(mesh, frame) => {
             // Flat faces: each triangle its own three points, with the
@@ -162,8 +167,11 @@ fn of_surface(
             } else {
                 [0., 0., 1. - visibility, 0.]
             };
-            (0., detail, metal, gloss)
+            (0, detail, metal, gloss)
         };
+        // With where its picture gets too clear to show: 24 bits in all,
+        // which a float holds exactly.
+        let maps = (maps | (finish.preview_limit() << 18)) as f32;
         vertices.extend_from_slice(&[
             world[0], world[1], world[2], maps, normal[0], normal[1], normal[2], detail[2],
             color[0], color[1], color[2], detail[3], detail[0], detail[1], metal, gloss,

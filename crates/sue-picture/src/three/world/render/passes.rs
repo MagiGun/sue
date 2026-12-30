@@ -12,7 +12,7 @@ use super::{
     Arena, ArtworkSampler, EntityId, FrameView, Layer, Pass, Rays, Sample, Shot, View3D, Window,
     coverage, in_bands, mapping,
 };
-use crate::three::Shape;
+use crate::three::{Finish, Shape};
 
 /// How much of the picture is drawn. Each adds one thing to the one
 /// before it.
@@ -57,7 +57,12 @@ impl Stage {
         if let Shape::Surface(surface, _) = shape {
             surface.guides.clear();
             if self == Self::Color {
-                surface.finishes = Default::default();
+                // Without gloss, but with the holes.
+                surface.finishes = if surface.finishes.iter().all(Finish::is_solid) {
+                    Default::default()
+                } else {
+                    surface.finishes.iter().map(|f| f.matte()).collect()
+                };
             }
         }
     }

@@ -126,6 +126,9 @@ fn portable_bust_reopens_in_the_vrm_humanoid_importer() {
         model3d::import(file.bytes, "Portrait", "vrm", &|_| panic!("external path")).unwrap();
     let map = model3d::humanoid(Body::of(&entity).rig).unwrap();
     assert!(map.joints.iter().all(Option::is_some));
+    // Read back, the drawings lie over each other in their own order.
+    let finish = model3d::Materials::of(&entity).unwrap().slots()[0].finish;
+    assert_eq!(finish.clear, crate::three::Clear::Pieces);
 }
 
 #[test]

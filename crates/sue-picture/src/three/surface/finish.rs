@@ -5,6 +5,21 @@ use super::{Texture, dot, normalized};
 use std::sync::Arc;
 type Color = [f32; 3];
 
+/// What the clear parts of a material's picture do.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Clear {
+    /// Nothing: the material is solid all over.
+    #[default]
+    Solid,
+    /// They are holes, wherever the picture is clearer than this.
+    Holes(f32),
+    /// What is behind them shows through, as much as they are clear.
+    Through,
+    /// As [`Self::Through`], with later triangles over earlier ones
+    /// whichever is nearer: a drawing cut into pieces that move.
+    Pieces,
+}
+
 /// A triangle's finish. Maps use linear factors in Surface::textures.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Finish {
@@ -18,6 +33,10 @@ pub struct Finish {
     pub occlusion: u32,
     /// Weight of the occlusion map in indirect light.
     pub strength: f32,
+    /// What the clear parts of the base picture do.
+    pub clear: Clear,
+    /// How solid the whole material is, from zero to one.
+    pub opacity: f32,
 }
 
 impl Default for Finish {
@@ -28,11 +47,54 @@ impl Default for Finish {
             metal_rough: u32::MAX,
             occlusion: u32::MAX,
             strength: 0.,
+            clear: Clear::Solid,
+            opacity: 1.,
         }
     }
 }
 
 impl Finish {
+    /// The same holes on a matte surface.
+    pub(crate) fn matte(self) -> Self {
+        Self {
+            clear: self.clear,
+            opacity: self.opacity,
+            ..Self::default()
+        }
+    }
+
+    /// Every point of the surface is solid.
+    #[must_use]
+    pub fn is_solid(&self) -> bool {
+        self.clear == Clear::Solid
+    }
+
+    /// How solid the surface is where its picture has `alpha`.
+    #[must_use]
+    pub fn solidity(&self, alpha: f32) -> f32 {
+        let alpha = alpha * self.opacity;
+        match self.clear {
+            Clear::Solid => 1.,
+            Clear::Holes(limit) => f32::from(u8::from(alpha >= limit)),
+            Clear::Through | Clear::Pieces => alpha,
+        }
+    }
+
+    /// For the drag preview, which has no half clear points: the alpha
+    /// of the picture from which a point shows, one based in six bits.
+    /// Zero for a solid material and 63 for one that never shows.
+    pub(crate) fn preview_limit(&self) -> u32 {
+        let limit = match self.clear {
+            Clear::Solid => return 0,
+            Clear::Holes(limit) => limit,
+            Clear::Through | Clear::Pieces => 0.5,
+        };
+        if self.opacity < limit || self.opacity <= 0. {
+            return 63;
+        }
+        1 + (limit / self.opacity * 61.).round().clamp(0., 61.) as u32
+    }
+
     /// Metalness, gloss and ambient visibility at these coordinates.
     pub(crate) fn sample(&self, textures: &[Arc<Texture>], [u, v]: [f32; 2]) -> Color {
         let sample = |id: u32| textures.get(id as usize).map_or([1.; 3], |t| t.at(u, v));

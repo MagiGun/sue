@@ -245,6 +245,7 @@ fn silhouettes_inherit_surface_depth_without_lifting_floor_shadows() {
         light: vec![1.; 5],
         fog: vec![],
         cover: vec![],
+        faint: vec![],
         guide: vec![],
         floor: vec![0., 0., 0., 1., 0.],
         color: vec![],

@@ -3395,6 +3395,20 @@ color factor, picture and point colors and its morph targets, turns an
 OBJ and its material file into one GLB, and shows a model by its
 `Look` (`model.colors`, `model.morphs`; another look is another cached
 rig); `figure.limits` is an imported figure's own limits switch.
+See-through materials are part of `three::Finish`: `Clear` says what the
+clear parts of the base picture do (`Holes` from glTF's `MASK`, `Through`
+from `BLEND`, `Pieces` for `VRM/UnlitTransparent`, whose triangles lie
+over each other in their own order) and `opacity` is the base color
+factor's alpha. A material marked see-through whose picture has no clear
+pixel is `Solid`. `Surface::solidity` answers for a point of a triangle.
+The rasterizer keeps solid points in its depth pass and lays half clear
+ones over them from far to near; `Buffers::cover` is then how much of the
+pixel the model fills and `Buffers::faint` marks pixels no outline
+follows. A shadow map leaves out what is less than half solid. The drag
+preview's one pass has no half clear points: `gpu::Atlas` keeps an alpha
+plane behind the colors, and bits 18 to 23 of a vertex's `maps` hold the
+alpha below which `mesh.wgsl` drops a pixel. A model with `Pieces` uses
+the software's quick drawing instead.
 
 **Exposure sheet, curved text, fog.** `anim::sheet` reads a folder's
 keys as cels, blanks and holds a frame each; `sheet_csv` and

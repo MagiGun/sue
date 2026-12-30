@@ -6,6 +6,8 @@ use super::{Axes, Block, EntityId, FrameView, Layer, Map, Shot};
 use crate::three::Shape;
 
 type Triangle = [[f32; 3]; 3];
+/// How solid a triangle is where its corners have these weights.
+type Solid<'a> = &'a dyn Fn([f32; 3]) -> f32;
 
 pub(super) fn triangles(
     shot: &Shot<'_>,
@@ -13,7 +15,7 @@ pub(super) fn triangles(
     layers: &[(EntityId, Layer<'_>, bool)],
     active: &[bool],
     axes: Axes,
-    mut visit: impl FnMut(u32, &Layer<'_>, Triangle),
+    mut visit: impl FnMut(u32, &Layer<'_>, Triangle, Solid<'_>),
 ) {
     for (index, (id, layer, is_model)) in layers.iter().enumerate() {
         if !is_model || !active[index] {
@@ -31,13 +33,19 @@ pub(super) fn triangles(
                 (surface.positions.as_slice(), surface.indices.as_slice())
             }
         };
-        for &[a, b, c] in indices.as_chunks::<3>().0 {
+        for (face, &[a, b, c]) in indices.as_chunks::<3>().0.iter().enumerate() {
             let [Some(&a), Some(&b), Some(&c)] = [a, b, c].map(|i| points.get(i as usize)) else {
                 continue;
             };
             let triangle = [a, b, c].map(|p| axes.project(p));
             if triangle.iter().flatten().all(|x| x.is_finite()) && area(triangle) != 0. {
-                visit(index as u32, layer, triangle);
+                // Light goes through the holes in a picture, and through
+                // what is more clear than solid.
+                let solid = |weights| match &shape {
+                    Shape::Flat(..) => 1.,
+                    Shape::Surface(surface, _) => surface.solidity(face, weights).round(),
+                };
+                visit(index as u32, layer, triangle, &solid);
             }
         }
     }
@@ -143,12 +151,14 @@ impl Map {
         layer: &Layer<'_>,
         source: u32,
         triangle: Triangle,
+        solid: Solid<'_>,
     ) {
         let caster = Caster::new(layer);
         let [across, up, toward] = self.axes.0;
         self.rasterize(source, triangle, |weights| {
-            if !caster.masked {
-                return caster.opacity;
+            let solid = solid(weights);
+            if !caster.masked || solid <= 0. {
+                return caster.opacity * solid;
             }
             let [s, t, height] = [0, 1, 2].map(|i| {
                 triangle[0][i] * weights[0]

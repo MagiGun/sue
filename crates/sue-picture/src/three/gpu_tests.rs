@@ -426,6 +426,46 @@ fn textured_metal_preview_matches_software_between_vertices() {
 }
 
 #[test]
+fn holes_in_a_picture_show_on_the_gpu() {
+    use crate::model3d::{import, sample};
+    let model = import(sample::clear_gltf("MASK"), "Holes", "gltf", &|_| None).unwrap();
+    let view = View3D {
+        yaw: 0.,
+        pitch: 0.,
+        style: 0,
+        floor: true,
+        ..View3D::default()
+    };
+    let size = [512, 384];
+    let place = Placement::default();
+    let mesh = layer_mesh(sue_core::EntityId::default(), &model, &view, size, &place).unwrap();
+    // Four colors, then how solid each of them is.
+    assert_eq!(mesh.params[16], [0., 2., 2., 4.]);
+    let (_, pixels) = mesh.relief.as_ref().unwrap();
+    assert_eq!(pixels[4..8], [0., 1., 128. / 255., 1.]);
+    let vertices = mesh.vertices.as_chunks::<16>().0;
+    assert!(vertices.iter().all(|v| v[3] == (1 + (32 << 18)) as f32));
+    check("holes", &model, &view, size);
+    // With the hole filled the same square covers more.
+    let solid = import(sample::clear_gltf("OPAQUE"), "Solid", "gltf", &|_| None).unwrap();
+    let covered = |model: &Entity| {
+        let bytes = gpu_preview(
+            model,
+            &View3D {
+                floor: false,
+                ..view
+            },
+            size,
+            false,
+        )?;
+        Some(bytes.as_chunks::<4>().0.iter().filter(|p| p[3] > 0).count())
+    };
+    if let (Some(holes), Some(solid)) = (covered(&model), covered(&solid)) {
+        assert!(holes * 10 < solid * 9, "{holes} of {solid}");
+    }
+}
+
+#[test]
 fn glossy_skinned_material_preview_matches_the_render() {
     use crate::model3d::{MATERIALS, Materials, import, sample};
     let model = import(sample::painted_gltf(true), "Gloss", "gltf", &|_| None).unwrap();

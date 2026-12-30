@@ -33,7 +33,8 @@ pub mod world;
 pub use ink::Ink3D;
 pub use quick::Quick;
 pub use surface::{
-    Finish, Relief, Surface, Texture, frame_of_points, light_of, render_surface, smooth_normals,
+    Clear, Finish, Relief, Surface, Texture, frame_of_points, light_of, render_surface,
+    smooth_normals,
 };
 
 /// The class of a 3D layer.
@@ -674,6 +675,9 @@ pub struct Buffers {
     /// How much of the pixel the surface covers, 0 to 1, so edges are
     /// soft (empty when every covered pixel is covered whole).
     pub cover: Vec<f32>,
+    /// Where nothing but a mostly clear part of the model shows: it takes
+    /// no outline (empty when the model has no see-through part).
+    pub faint: Vec<bool>,
     /// How much guide line lies on the surface at the pixel (empty when
     /// the model has none).
     pub guide: Vec<f32>,
@@ -693,6 +697,11 @@ impl Buffers {
     #[must_use]
     pub fn covered(&self, index: usize) -> bool {
         self.depth[index].is_finite()
+    }
+
+    /// `true` where the model is solid enough for lines to follow it.
+    fn firm(&self, index: usize) -> bool {
+        self.covered(index) && !self.faint.get(index).copied().unwrap_or(false)
     }
 }
 
@@ -897,6 +906,7 @@ fn framed_window(
         light: vec![0.0; w * h],
         fog: vec![0.0; w * h],
         cover: Vec::new(),
+        faint: Vec::new(),
         guide: Vec::new(),
         floor: Vec::new(),
         color: Vec::new(),
@@ -1042,17 +1052,29 @@ impl ShadowMap {
     /// The map of triangles `indices` over `worlds` (points in the world
     /// the camera orbits), seen from the light at `toward`.
     fn from_points(worlds: &[[f32; 3]], indices: &[u32], toward: [f32; 3]) -> Self {
+        Self::from_solid(worlds, indices, toward, |_, _| true)
+    }
+
+    /// [`Self::from_points`] with only the points of a triangle `solid`
+    /// says stop the light, from its number and its corners' weights.
+    fn from_solid(
+        worlds: &[[f32; 3]],
+        indices: &[u32],
+        toward: [f32; 3],
+        solid: impl Fn(usize, [f32; 3]) -> bool + Sync,
+    ) -> Self {
         let (mut map, _) = Self::frame(worlds, toward);
         let (across, up, min, cell) = (map.across, map.up, map.min, map.cell);
         map.nearest = vec![f32::NEG_INFINITY; Self::SIZE * Self::SIZE];
         let flat = |p: [f32; 3]| [dot(p, across), dot(p, up), dot(p, toward)];
         let n = Self::SIZE as f32;
         // Each triangle on the map's grid, with the cells it may cover.
-        let flats: Vec<([[f32; 3]; 3], f32, [usize; 4])> = indices
+        let flats: Vec<(usize, [[f32; 3]; 3], f32, [usize; 4])> = indices
             .as_chunks::<3>()
             .0
             .iter()
-            .filter_map(|triangle| {
+            .enumerate()
+            .filter_map(|(face, triangle)| {
                 let [a, b, c] = [0, 1, 2].map(|k| {
                     let q = flat(worlds[triangle[k] as usize]);
                     [(q[0] - min[0]) / cell, (q[1] - min[1]) / cell, q[2]]
@@ -1065,13 +1087,13 @@ impl ShadowMap {
                 let x1 = (a[0].max(b[0]).max(c[0]).ceil() + 1.0).clamp(0.0, n) as usize;
                 let y0 = a[1].min(b[1]).min(c[1]).floor().clamp(0.0, n) as usize;
                 let y1 = (a[1].max(b[1]).max(c[1]).ceil() + 1.0).clamp(0.0, n) as usize;
-                Some(([a, b, c], area, [x0, y0, x1, y1]))
+                Some((face, [a, b, c], area, [x0, y0, x1, y1]))
             })
             .collect();
         // Band by band of the map's rows on the shared workers.
         surface::in_bands(&mut map.nearest, Self::SIZE, |first, band| {
             let last = first + band.len() / Self::SIZE;
-            for ([a, b, c], area, [x0, y0, x1, y1]) in &flats {
+            for (face, [a, b, c], area, [x0, y0, x1, y1]) in &flats {
                 for y in (*y0).max(first)..(*y1).min(last) {
                     for x in *x0..*x1 {
                         let (px, py) = (x as f32, y as f32);
@@ -1083,7 +1105,9 @@ impl ShadowMap {
                         }
                         let height = wa * a[2] + wb * b[2] + wc * c[2];
                         let at = (y - first) * Self::SIZE + x;
-                        band[at] = band[at].max(height);
+                        if height > band[at] && solid(*face, [wa, wb, wc]) {
+                            band[at] = height;
+                        }
                     }
                 }
             }
@@ -1173,7 +1197,7 @@ pub fn lines(buffers: &Buffers, width: f32, crease: f32) -> Vec<f32> {
                     continue;
                 }
                 let next = ny * w + nx;
-                let (here, there) = (buffers.covered(at), buffers.covered(next));
+                let (here, there) = (buffers.firm(at), buffers.firm(next));
                 let line = match (here, there) {
                     (true, true) => {
                         let (a, b) = (buffers.depth[at], buffers.depth[next]);

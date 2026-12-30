@@ -35,6 +35,7 @@ fn smooth_receiver_uses_geometric_depth_in_a_window_with_an_off_axis_camera() {
             // Deliberately unrelated shading normals.
             normal: vec![[0., 1., 0.]; 9],
             cover: vec![1.; 9],
+            faint: vec![],
             light: Vec::new(),
             fog: Vec::new(),
             guide: Vec::new(),

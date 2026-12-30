@@ -231,7 +231,7 @@ impl Map {
         let side = if preview { PREVIEW } else { FINAL };
         let limit = shot.size[0].max(shot.size[1]).next_power_of_two() as usize;
         let mut bounds = cast::Bounds::default();
-        cast::triangles(shot, frame, layers, &active, axes, |_, _, triangle| {
+        cast::triangles(shot, frame, layers, &active, axes, |_, _, triangle, _| {
             bounds.include(triangle)
         });
         let mut sheets = Vec::new();
@@ -278,8 +278,8 @@ impl Map {
             layers,
             &active,
             axes,
-            |source, layer, triangle| {
-                map.cast(shot, layer, source, triangle);
+            |source, layer, triangle, solid| {
+                map.cast(shot, layer, source, triangle, solid);
             },
         );
         for (index, sheet) in sheets {

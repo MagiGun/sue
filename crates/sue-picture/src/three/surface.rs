@@ -5,7 +5,10 @@
 //! plain shapes keep the flat renderer in the parent module.
 
 mod finish;
-pub use finish::Finish;
+pub use finish::{Clear, Finish};
+
+#[cfg(test)]
+mod clear_tests;
 
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -107,33 +110,118 @@ impl Texture {
     /// beyond 0 to 1), blended between its nearest pixels.
     #[must_use]
     pub fn at(&self, u: f32, v: f32) -> [f32; 3] {
-        let [w, h] = self.size.map(|value| value as usize);
-        if w == 0 || h == 0 || self.rgba.len() < w * h * 4 {
+        let Some((near, [fx, fy])) = self.around(u, v) else {
             return [1.0; 3];
-        }
-        let x = (u - u.floor()) * w as f32 - 0.5;
-        let y = (v - v.floor()) * h as f32 - 0.5;
-        let (x0, y0) = (x.floor(), y.floor());
-        let (fx, fy) = (x - x0, y - y0);
-        let pixel = |x: f32, y: f32| {
-            let x = (x as i64).rem_euclid(w as i64) as usize;
-            let y = (y as i64).rem_euclid(h as i64) as usize;
-            let at = (y * w + x) * 4;
-            [0, 1, 2].map(|k| f32::from(self.rgba[at + k]) / 255.0)
         };
-        let (a, b, c, d) = (
-            pixel(x0, y0),
-            pixel(x0 + 1.0, y0),
-            pixel(x0, y0 + 1.0),
-            pixel(x0 + 1.0, y0 + 1.0),
-        );
+        let [a, b, c, d] = near.map(|at| [0, 1, 2].map(|k| f32::from(self.rgba[at + k]) / 255.0));
         [0, 1, 2].map(|k| {
             (a[k] * (1.0 - fx) + b[k] * fx) * (1.0 - fy) + (c[k] * (1.0 - fx) + d[k] * fx) * fy
         })
     }
+
+    /// How solid the picture is at `(u, v)`, from 0 for clear to 1.
+    #[must_use]
+    pub fn alpha(&self, u: f32, v: f32) -> f32 {
+        let Some((near, [fx, fy])) = self.around(u, v) else {
+            return 1.0;
+        };
+        let [a, b, c, d] = near.map(|at| f32::from(self.rgba[at + 3]) / 255.0);
+        (a * (1.0 - fx) + b * fx) * (1.0 - fy) + (c * (1.0 - fx) + d * fx) * fy
+    }
+
+    /// The color at `(u, v)` with the clear pixels left out, whatever
+    /// color they hide: the edge of cut-out hair has no dark rim.
+    #[must_use]
+    pub fn solid(&self, u: f32, v: f32) -> [f32; 3] {
+        let Some((near, [fx, fy])) = self.around(u, v) else {
+            return [1.0; 3];
+        };
+        let shares = [
+            (1.0 - fx) * (1.0 - fy),
+            fx * (1.0 - fy),
+            (1.0 - fx) * fy,
+            fx * fy,
+        ];
+        let (mut color, mut sum) = ([0.0_f32; 3], 0.0_f32);
+        for (at, share) in near.into_iter().zip(shares) {
+            let share = share * f32::from(self.rgba[at + 3]);
+            for k in 0..3 {
+                color[k] += share * f32::from(self.rgba[at + k]) / 255.0;
+            }
+            sum += share;
+        }
+        if sum <= 0.0 {
+            return self.at(u, v);
+        }
+        color.map(|value| value / sum)
+    }
+
+    /// Where the four pixels round `(u, v)` are kept, and how far it lies
+    /// between them across and down.
+    fn around(&self, u: f32, v: f32) -> Option<([usize; 4], [f32; 2])> {
+        let [w, h] = self.size.map(|value| value as usize);
+        if w == 0 || h == 0 || self.rgba.len() < w * h * 4 {
+            return None;
+        }
+        let x = (u - u.floor()) * w as f32 - 0.5;
+        let y = (v - v.floor()) * h as f32 - 0.5;
+        let (x0, y0) = (x.floor(), y.floor());
+        let pixel = |x: f32, y: f32| {
+            let x = (x as i64).rem_euclid(w as i64) as usize;
+            let y = (y as i64).rem_euclid(h as i64) as usize;
+            (y * w + x) * 4
+        };
+        Some((
+            [
+                pixel(x0, y0),
+                pixel(x0 + 1.0, y0),
+                pixel(x0, y0 + 1.0),
+                pixel(x0 + 1.0, y0 + 1.0),
+            ],
+            [x - x0, y - y0],
+        ))
+    }
 }
 
 impl Surface {
+    /// How solid triangle `face` is where its corners weigh `weights`: 0
+    /// in a hole of its picture, 1 where nothing shows through.
+    pub(crate) fn solidity(&self, face: usize, [ka, kb, kc]: [f32; 3]) -> f32 {
+        let Some(finish) = self.finishes.get(face).filter(|f| !f.is_solid()) else {
+            return 1.0;
+        };
+        let alpha = self.texture_of(face).map_or(1.0, |texture| {
+            let corners = &self.indices[face * 3..face * 3 + 3];
+            let [ua, ub, uc] = [0, 1, 2].map(|k| self.uvs[corners[k] as usize]);
+            let [u, v] = [0, 1].map(|k| ka * ua[k] + kb * ub[k] + kc * uc[k]);
+            texture.alpha(u, v)
+        });
+        finish.solidity(alpha)
+    }
+
+    /// The picture laid over triangle `face`.
+    fn texture_of(&self, face: usize) -> Option<&Texture> {
+        if self.uvs.len() != self.positions.len() {
+            return None;
+        }
+        let skin = self
+            .skins
+            .get(face)
+            .or(self.skins.is_empty().then_some(&0))?;
+        self.textures.get(*skin as usize).map(Arc::as_ref)
+    }
+
+    /// The light's view of the surface over `worlds`. Holes and what is
+    /// more clear than solid let the light through.
+    fn shadow(&self, worlds: &[[f32; 3]], light: [f32; 3]) -> ShadowMap {
+        if self.finishes.iter().all(Finish::is_solid) {
+            return ShadowMap::from_points(worlds, &self.indices, light);
+        }
+        ShadowMap::from_solid(worlds, &self.indices, light, |face, weights| {
+            self.solidity(face, weights) >= 0.5
+        })
+    }
+
     /// A surface of `positions` and `indices` with smooth normals: each
     /// point's is the mean of its triangles', larger triangles counting
     /// more.
@@ -365,6 +453,7 @@ struct Rows<'a> {
     light: &'a mut [f32],
     fog: &'a mut [f32],
     cover: &'a mut [f32],
+    faint: &'a mut [bool],
     color: &'a mut [[f32; 3]],
     guide: &'a mut [f32],
 }
@@ -378,6 +467,42 @@ struct Sample {
     light: f32,
     fog: f32,
     color: [f32; 3],
+    /// How much of the sample the surface fills.
+    cover: f32,
+}
+
+impl Sample {
+    /// `veil`, part of a see-through surface, in front of this. Depth
+    /// and normal stay with what is mostly seen.
+    fn behind(self, veil: Self) -> Self {
+        let under = self.cover * (1.0 - veil.cover);
+        let cover = veil.cover + under;
+        if cover <= 0.0 {
+            return self;
+        }
+        let (a, b) = (veil.cover / cover, under / cover);
+        let light = a * veil.light + b * self.light;
+        let seen = if self.cover <= 0.0 || veil.cover >= 0.5 {
+            veil
+        } else {
+            self
+        };
+        Self {
+            depth: seen.depth,
+            normal: seen.normal,
+            light,
+            fog: a * veil.fog + b * self.fog,
+            // The light each color sends back is what adds up.
+            color: [0, 1, 2].map(|k| {
+                if light > 1e-6 {
+                    (a * veil.color[k] * veil.light + b * self.color[k] * self.light) / light
+                } else {
+                    a * veil.color[k] + b * self.color[k]
+                }
+            }),
+            cover,
+        }
+    }
 }
 
 /// `surface` as `view` sees it on a `size` canvas, framed by `frame`:
@@ -430,6 +555,7 @@ pub(super) fn coated_window(
         light: vec![0.0; w * h],
         fog: vec![0.0; w * h],
         cover: vec![0.0; w * h],
+        faint: Vec::new(),
         guide: Vec::new(),
         floor: Vec::new(),
         color: Vec::new(),
@@ -494,7 +620,7 @@ pub(super) fn coated_window(
         if view.floor {
             let worlds: Vec<_> = seen.iter().map(|(p, _)| *p).collect();
             let low = worlds.iter().map(|p| p[1]).fold(f32::INFINITY, f32::min);
-            let shadow = ShadowMap::from_points(&worlds, &surface.indices, light);
+            let shadow = surface.shadow(&worlds, light);
             buffers.floor = floor_shadow(&lens, &shadow, low, window, &buffers);
             buffers.region = [0, 0, grid[0], grid[1]];
         }
@@ -510,6 +636,21 @@ pub(super) fn coated_window(
         // the rest is left as the system hands it out (zero, and not
         // written over the whole canvas).
         buffers.color = vec![[0.0; 3]; w * h];
+    }
+    let veiled = surface
+        .finishes
+        .iter()
+        .any(|f| matches!(f.clear, Clear::Through | Clear::Pieces));
+    let piece = |face: usize| {
+        surface
+            .finishes
+            .get(face)
+            .is_some_and(|f| f.clear == Clear::Pieces)
+    };
+    // As good as solid, a step of a picture's 255 being the least seen.
+    let whole = 254.5 / 255.0;
+    if veiled {
+        buffers.faint = vec![false; w * h];
     }
     let fine = if view.fast { 1 } else { 2 };
     let (tw, th) = ((x1 - x0) * fine, (y1 - y0) * fine);
@@ -531,8 +672,7 @@ pub(super) fn coated_window(
         (view.fog * ((fog_top - y) / (fog_top - low)).clamp(0.0, 1.0)).clamp(0.0, 1.0)
     };
     let worlds: Vec<[f32; 3]> = seen.iter().map(|(p, _)| *p).collect();
-    let shadow = (view.shadows || view.floor)
-        .then(|| ShadowMap::from_points(&worlds, &surface.indices, light));
+    let shadow = (view.shadows || view.floor).then(|| surface.shadow(&worlds, light));
     let f = fine as f32;
     // Keep barycentric and guide math relative to the original model
     // bounds. Subtracting a different tile origin in f32 changes edges.
@@ -637,6 +777,7 @@ pub(super) fn coated_window(
             * w;
         let mut colors = buffers.color.get_mut(from..to).map(|c| c.chunks_mut(per));
         let mut guides = buffers.guide.get_mut(from..to).map(|g| g.chunks_mut(per));
+        let mut faints = buffers.faint.get_mut(from..to).map(|f| f.chunks_mut(per));
         for (index, ((((depth, normal), light), fog), cover)) in buffers.depth[from..to]
             .chunks_mut(per)
             .zip(buffers.normal[from..to].chunks_mut(per))
@@ -654,6 +795,7 @@ pub(super) fn coated_window(
                 cover,
                 color: colors.as_mut().and_then(Iterator::next).unwrap_or_default(),
                 guide: guides.as_mut().and_then(Iterator::next).unwrap_or_default(),
+                faint: faints.as_mut().and_then(Iterator::next).unwrap_or_default(),
             }));
         }
     }
@@ -670,37 +812,46 @@ pub(super) fn coated_window(
             light: 0.0,
             fog: 0.0,
             color: [1.0; 3],
+            cover: 0.0,
         };
         let mut samples = vec![empty; count * fine * tw];
         let mut nearest = vec![u32::MAX; samples.len()];
+        // Half clear points: where, how far, which triangle, how solid.
+        let mut veils: Vec<(u32, f32, u32, f32)> = Vec::new();
         for (face, on) in placed.iter().enumerate() {
             let Some(on) = on else { continue };
             if on.rows[1] <= top || on.rows[0] >= last {
                 continue;
             }
+            let solid = surface.finishes.get(face).is_none_or(Finish::is_solid);
             for y in on.rows[0].max(top)..on.rows[1].min(last) {
                 for x in on.columns[0]..on.columns[1] {
-                    let Some((depth, _)) = sample(on, x, y) else {
+                    let Some((depth, weights)) = sample(on, x, y) else {
                         continue;
                     };
                     let at = (y - top) * tw + x;
                     if depth >= samples[at].depth {
                         continue;
                     }
+                    if !solid {
+                        let amount = surface.solidity(face, weights);
+                        if amount < whole || piece(face) {
+                            if amount > 1.0 - whole {
+                                veils.push((at as u32, depth, face as u32, amount));
+                            }
+                            continue;
+                        }
+                    }
                     samples[at].depth = depth;
                     nearest[at] = face as u32;
                 }
             }
         }
-        for (at, face) in nearest.iter().enumerate() {
-            let face = *face as usize;
-            let Some(Some(on)) = placed.get(face) else {
-                continue;
-            };
+        let shaded = |at: usize, face: u32, cover: f32| {
+            let face = face as usize;
+            let on = placed.get(face)?.as_ref()?;
             let (x, y) = (at % tw, top + at / tw);
-            let Some((depth, [ka, kb, kc])) = sample(on, x, y) else {
-                continue;
-            };
+            let (depth, [ka, kb, kc]) = sample(on, x, y)?;
             let [ia, ib, ic] = triangles[face].map(|i| i as usize);
             let mix = |a: [f32; 3], b: [f32; 3], c: [f32; 3]| {
                 [0, 1, 2].map(|axis| ka * a[axis] + kb * b[axis] + kc * c[axis])
@@ -730,7 +881,7 @@ pub(super) fn coated_window(
                 normal = normal.map(|value| -value);
                 facing_eye = -facing_eye;
             }
-            let sunlit = if view.shadows {
+            let sunlit = if view.shadows && !piece(face) {
                 shadow.as_ref().map_or(1.0, |shadow| shadow.lit(world))
             } else {
                 1.0
@@ -756,14 +907,12 @@ pub(super) fn coated_window(
             } else {
                 [0.; 2]
             };
-            if pictured
-                && let Some(texture) = surface
-                    .skins
-                    .get(face)
-                    .or(surface.skins.is_empty().then_some(&0))
-                    .and_then(|skin| surface.textures.get(*skin as usize))
-            {
-                let seen = texture.at(uv[0], uv[1]);
+            if pictured && let Some(texture) = surface.texture_of(face) {
+                let seen = if surface.finishes.get(face).is_none_or(Finish::is_solid) {
+                    texture.at(uv[0], uv[1])
+                } else {
+                    texture.solid(uv[0], uv[1])
+                };
                 color = [0, 1, 2].map(|k| color[k] * seen[k]);
             }
             if let Some(coats) = coats {
@@ -787,13 +936,40 @@ pub(super) fn coated_window(
                     },
                 );
             }
-            samples[at] = Sample {
+            Some(Sample {
                 depth,
                 normal,
                 light: lit.clamp(0., 1.),
                 fog: fog_at(world[1]),
                 color,
-            };
+                cover,
+            })
+        };
+        for (at, face) in nearest.iter().enumerate() {
+            if let Some(seen) = shaded(at, *face, 1.0) {
+                samples[at] = seen;
+            }
+        }
+        // What is half clear and in front, laid over from far to near.
+        veils.retain(|(at, depth, ..)| *depth < samples[*at as usize].depth);
+        veils.sort_unstable_by(|a, b| {
+            let far_first = b.1.total_cmp(&a.1);
+            a.0.cmp(&b.0).then(far_first).then(a.2.cmp(&b.2))
+        });
+        for pile in veils.chunk_by_mut(|a, b| a.0 == b.0) {
+            for pieces in pile.chunk_by_mut(|a, b| piece(a.2 as usize) && piece(b.2 as usize)) {
+                if pieces.len() > 1 {
+                    pieces.sort_unstable_by_key(|veil| veil.2);
+                }
+            }
+            // Nothing shows from behind the last solid one.
+            let first = pile.iter().rposition(|veil| veil.3 >= whole).unwrap_or(0);
+            for &(at, _, face, amount) in &pile[first..] {
+                if let Some(veil) = shaded(at as usize, face, amount) {
+                    let under = &mut samples[at as usize];
+                    *under = under.behind(veil);
+                }
+            }
         }
         // Guide lines, lying on the surface: drawn where nothing nearer
         // hides them.
@@ -840,24 +1016,28 @@ pub(super) fn coated_window(
                 let (mut depth, mut normal, mut lit, mut fog, mut hits, mut line) =
                     (f32::INFINITY, [0.0_f32; 3], 0.0, 0.0, 0.0_f32, 0.0);
                 let mut color = [0.0_f32; 3];
+                let mut firm = false;
                 for sy in 0..fine {
                     for sx in 0..fine {
                         let at = (row * fine + sy) * tw + (x - x0) * fine + sx;
                         let sample = &samples[at];
                         if sample.depth.is_finite() {
+                            let part = sample.cover;
                             depth = depth.min(sample.depth);
                             for axis in 0..3 {
-                                normal[axis] += sample.normal[axis];
+                                normal[axis] += sample.normal[axis] * part;
                             }
-                            lit += sample.light;
-                            fog += sample.fog;
+                            lit += sample.light * part;
+                            fog += sample.fog * part;
                             for k in 0..3 {
                                 // Average the reflected light, including across
                                 // edges between different finishes.
-                                color[k] +=
-                                    sample.color[k] * if finished { sample.light } else { 1. };
+                                color[k] += sample.color[k]
+                                    * if finished { sample.light } else { 1. }
+                                    * part;
                             }
-                            hits += 1.0;
+                            hits += part;
+                            firm |= part >= 0.5;
                         }
                         if guided {
                             line += guide[at];
@@ -871,6 +1051,9 @@ pub(super) fn coated_window(
                     out.light[to] = lit / hits;
                     out.fog[to] = fog / hits;
                     out.cover[to] = hits * share;
+                    if veiled {
+                        out.faint[to] = !firm;
+                    }
                     if colored {
                         let divisor = if finished { lit.max(1e-8) } else { hits };
                         out.color[to] = color.map(|value| value / divisor);

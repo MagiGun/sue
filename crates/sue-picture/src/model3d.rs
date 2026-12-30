@@ -29,7 +29,7 @@ use sue_model::{Encoded, Geometry, PrimKind};
 
 use crate::figure::human::Shaped;
 use crate::figure::{self, Joint, Kind};
-use crate::three::{Finish, Placement, Surface, Texture};
+use crate::three::{Clear, Finish, Placement, Surface, Texture};
 
 mod fbx;
 mod materials;
@@ -675,6 +675,32 @@ fn parse(gltf: &Gltf) -> Result<Parsed, String> {
             let occlusion = texture_index(ao_map);
             let amount =
                 |value: Option<f64>, default| value.map_or(default, |x| x.clamp(0., 1.) as f32);
+            // See-through materials say so. Some mark a picture that is
+            // solid all over: it is drawn as any other. A drawing cut into
+            // pieces, as Sue writes one, names the shader that lays them
+            // down in order.
+            let opacity = amount(pbr.and_then(|p| p["baseColorFactor"][3].as_f64()), 1.);
+            let marked = match material.map(|n| &gltf.json["materials"][n]) {
+                Some(m) if m["alphaMode"] == "MASK" => {
+                    Clear::Holes(amount(m["alphaCutoff"].as_f64(), 0.5))
+                }
+                Some(m) if m["alphaMode"] == "BLEND" => {
+                    let vrm = &gltf.json["extensions"]["VRM"]["materialProperties"];
+                    let shader = material.map(|n| &vrm[n]["shader"]);
+                    if shader.is_some_and(|name| name == "VRM/UnlitTransparent") {
+                        Clear::Pieces
+                    } else {
+                        Clear::Through
+                    }
+                }
+                _ => Clear::Solid,
+            };
+            let whole = opacity >= 1.
+                && picture.is_none_or(|i| {
+                    let texture = &out.textures[i as usize];
+                    texture.rgba.as_chunks::<4>().0.iter().all(|p| p[3] == 255)
+                });
+            let clear = if whole { Clear::Solid } else { marked };
             // Existing illustration assets often supply only a base
             // color. Keep those matte unless a finish was specified.
             let finish = Finish {
@@ -690,6 +716,8 @@ fn parse(gltf: &Gltf) -> Result<Parsed, String> {
                 } else {
                     0.
                 },
+                clear,
+                opacity: if clear == Clear::Solid { 1. } else { opacity },
             };
             let places = gltf
                 .numbers(&prim["attributes"][format!("TEXCOORD_{set}").as_str()])
@@ -1543,6 +1571,8 @@ fn obj_bundle(bytes: &[u8], beside: &dyn Fn(&str) -> Option<Vec<u8>>, plain: boo
         map: Option<String>,
         metallic: f32,
         roughness: f32,
+        opacity: f32,
+        clear: bool,
     }
     let plain_slot = |name: &str| ObjMaterial {
         name: name.to_owned(),
@@ -1550,6 +1580,8 @@ fn obj_bundle(bytes: &[u8], beside: &dyn Fn(&str) -> Option<Vec<u8>>, plain: boo
         map: None,
         metallic: 0.,
         roughness: 1.,
+        opacity: 1.,
+        clear: false,
     };
     let mut materials = Vec::new();
     for line in library.lines() {
@@ -1571,7 +1603,13 @@ fn obj_bundle(bytes: &[u8], beside: &dyn Fn(&str) -> Option<Vec<u8>>, plain: boo
         {
             // Options come first; the file's name is the last word.
             last.map = map.split_whitespace().last().map(str::to_owned);
-        } else if let Some((key @ ("Pm" | "Pr"), value)) = line.split_once(char::is_whitespace)
+        } else if line.starts_with("map_d ")
+            && let Some(last) = materials.last_mut()
+        {
+            // Mostly the same picture again, for its clear parts.
+            last.clear = true;
+        } else if let Some((key @ ("Pm" | "Pr" | "d" | "Tr"), value)) =
+            line.split_once(char::is_whitespace)
             && let Some(last) = materials.last_mut()
             && let Some(factor) = value
                 .split_whitespace()
@@ -1581,10 +1619,12 @@ fn obj_bundle(bytes: &[u8], beside: &dyn Fn(&str) -> Option<Vec<u8>>, plain: boo
         {
             // Explicit PBR extensions. Older diffuse-only libraries
             // retain the illustration renderer's matte appearance.
-            if key == "Pm" {
-                last.metallic = factor.clamp(0., 1.);
-            } else {
-                last.roughness = factor.clamp(0., 1.);
+            let factor = factor.clamp(0., 1.);
+            match key {
+                "Pm" => last.metallic = factor,
+                "Pr" => last.roughness = factor,
+                "d" => last.opacity = factor,
+                _ => last.opacity = 1. - factor,
             }
         }
     }
@@ -1716,12 +1756,14 @@ fn obj_bundle(bytes: &[u8], beside: &dyn Fn(&str) -> Option<Vec<u8>>, plain: boo
             map,
             metallic,
             roughness,
+            opacity,
+            clear,
         }) = material.and_then(|material| materials.get(material))
         {
             // The file's colors are as shown; a glTF's factor is linear.
             let linear = color.map(|value| value.clamp(0.0, 1.0).powf(2.2));
             let mut pbr = serde_json::json!({
-                "baseColorFactor": [linear[0], linear[1], linear[2], 1.0],
+                "baseColorFactor": [linear[0], linear[1], linear[2], opacity],
                 "metallicFactor": metallic,
                 "roughnessFactor": roughness
             });
@@ -1731,7 +1773,11 @@ fn obj_bundle(bytes: &[u8], beside: &dyn Fn(&str) -> Option<Vec<u8>>, plain: boo
                 textures.push(serde_json::json!({ "source": images.len() - 1 }));
                 pbr["baseColorTexture"] = serde_json::json!({ "index": textures.len() - 1 });
             }
-            made.push(serde_json::json!({ "name": name, "pbrMetallicRoughness": pbr }));
+            let mut slot = serde_json::json!({ "name": name, "pbrMetallicRoughness": pbr });
+            if *clear || *opacity < 1. {
+                slot["alphaMode"] = "BLEND".into();
+            }
+            made.push(slot);
             used = Some(made.len() - 1);
         }
         for (mapped, data) in indices.iter().enumerate() {
@@ -1822,13 +1868,28 @@ pub mod sample {
     /// above, blue and white below.
     #[must_use]
     pub fn four_colors_png() -> Vec<u8> {
-        let pixels = vec![
-            255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 255,
-        ];
+        four_colors([255; 4])
+    }
+
+    /// [`four_colors_png`] with how solid each of its pixels is.
+    fn four_colors([a, b, c, d]: [u8; 4]) -> Vec<u8> {
+        let pixels = vec![255, 0, 0, a, 0, 255, 0, b, 0, 0, 255, c, 255, 255, 255, d];
         sue_core::RasterTile2D::from_bytes(2, 2, sue_core::PixelFormat::Rgba8, pixels)
             .ok()
             .and_then(|tile| sue_io::encode_png(&tile).ok())
             .unwrap_or_default()
+    }
+
+    /// [`painted_gltf`] whose picture has a clear corner (its red one)
+    /// and a half clear one (its blue), under `mode`: `MASK` or `BLEND`.
+    #[must_use]
+    pub fn clear_gltf(mode: &str) -> Vec<u8> {
+        let mut json: serde_json::Value =
+            serde_json::from_slice(&painted_gltf(false)).unwrap_or_default();
+        let picture = base64(&four_colors([0, 255, 128, 255]));
+        json["images"][0]["uri"] = format!("data:image/png;base64,{picture}").into();
+        json["materials"][0]["alphaMode"] = mode.into();
+        serde_json::to_vec(&json).unwrap_or_default()
     }
 
     /// A painted square as `.gltf` text with everything inside: a
@@ -2324,6 +2385,68 @@ mod tests {
         assert_eq!(file_of(&plain).unwrap().1, "obj");
         assert!(!has_colors(&plain));
         assert!(surface_of(&plain, &Placement::default()).is_none());
+    }
+
+    #[test]
+    fn a_materials_clear_parts_are_read_and_a_solid_picture_stays_solid() {
+        use crate::three::Clear;
+        let read = |bytes: Vec<u8>, kind: &str, mtl: Option<&[u8]>| {
+            let beside = |name: &str| match name {
+                "pyramid.mtl" => mtl.map(<[u8]>::to_vec),
+                "colors.png" => Some(sample::four_colors_png()),
+                _ => None,
+            };
+            let model = import(bytes, "Clear", kind, &beside).unwrap();
+            // The file as Sue keeps it says the same.
+            let (kept, extension) = file_of(&model).unwrap();
+            let again = import(kept.to_vec(), "Clear", extension, &|_| None).unwrap();
+            let [a, b] = [model, again].map(|model| {
+                let slots = Materials::of(&model).unwrap();
+                let finish = slots.slots().last().unwrap().finish;
+                (finish.clear, finish.opacity)
+            });
+            assert_eq!(a, b);
+            a
+        };
+        let gltf = |mode: &str| read(sample::clear_gltf(mode), "gltf", None);
+        assert_eq!(gltf("MASK"), (Clear::Holes(0.5), 1.));
+        assert_eq!(gltf("BLEND"), (Clear::Through, 1.));
+        assert_eq!(gltf("OPAQUE"), (Clear::Solid, 1.));
+        let edited = |edit: &dyn Fn(&mut serde_json::Value)| {
+            let mut json: serde_json::Value =
+                serde_json::from_slice(&sample::painted_gltf(false)).unwrap();
+            edit(&mut json["materials"][0]);
+            read(serde_json::to_vec(&json).unwrap(), "gltf", None)
+        };
+        // Nothing in the picture is clear.
+        let solid = edited(&|m| m["alphaMode"] = "BLEND".into());
+        assert_eq!(solid, (Clear::Solid, 1.));
+        let glass = |m: &mut serde_json::Value| {
+            m["pbrMetallicRoughness"]["baseColorFactor"][3] = 0.25.into();
+        };
+        // An opaque material has no use for its alpha.
+        assert_eq!(edited(&glass), (Clear::Solid, 1.));
+        let through = edited(&|m| {
+            glass(m);
+            m["alphaMode"] = "BLEND".into();
+        });
+        assert_eq!(through, (Clear::Through, 0.25));
+        let holes = edited(&|m| {
+            glass(m);
+            m["alphaMode"] = "MASK".into();
+            m["alphaCutoff"] = 0.75.into();
+        });
+        assert_eq!(holes, (Clear::Holes(0.75), 0.25));
+        let (obj, mtl) = sample::painted_obj();
+        let with = |line: &str| {
+            let mtl = [&mtl[..], line.as_bytes()].concat();
+            read(obj.clone(), "obj", Some(&mtl))
+        };
+        assert_eq!(with(""), (Clear::Solid, 1.));
+        assert_eq!(with("d 0.25\n"), (Clear::Through, 0.25));
+        assert_eq!(with("Tr 0.25\n"), (Clear::Through, 0.75));
+        // The picture beside it is solid all over.
+        assert_eq!(with("map_d colors.png\n"), (Clear::Solid, 1.));
     }
 
     #[test]

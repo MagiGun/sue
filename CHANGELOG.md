@@ -43,6 +43,10 @@ Writer and Sue VE are gone. Sue is now free software under the AGPL.
 - File > Manage Fonts > Add Font keeps a TTF or OTF file in Sue, so
   comics can use their own fonts on a tablet and in the browser as well.
   A font file dropped on Sue is added the same way.
+- Hair, lashes, lace and glass on an imported 3D model are see-through
+  as their maker meant them, instead of solid cards: holes in a picture
+  are holes, outlines and shadows follow them, and what is half clear
+  shows what is behind it. Read from glTF, GLB, VRM and OBJ files.
 
 - Node Compositor (Animation > Node Compositor): join your layers with
   blur, glow, color, masks and World passes, and every export and movie
