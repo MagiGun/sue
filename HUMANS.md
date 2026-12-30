@@ -3499,3 +3499,55 @@ Click one to open it. The page changes only when you save.
 Sue keeps the last four versions and one for each of seven days before that.
 They are in the folder `.sue-shared`. Leave that folder there: it is what
 makes the folder a shared one.
+
+### Node Compositor
+
+Open **Animation > Node Compositor**. It is for the last look of a cut or a
+picture: glow only on the lights, fog that gets thicker far away, a color
+change over everything. It works on what you drew and never changes your
+layers.
+
+You see boxes joined by lines. **Canvas** is your picture. **Output** is
+what your exports show. The picture runs from left to right.
+
+**Add Node** (or a right click on the empty ground) puts in a new box. A box
+that changes the picture goes in front of the Output by itself, or after the
+box you picked, or into the line you picked.
+
+- **Layer or Folder**: one layer or folder by itself. It also works when its
+  eye is off.
+- **World Pass**: one part of a World Space camera: color, light, shadow,
+  ink or depth.
+- **Picture File**: a picture from your disk.
+- **Merge**: puts Top over Bottom with a blending mode. A picture joined to
+  Mask says where.
+- **Color**: the same corrections as in the Layer menu.
+- **Blur**, **Glow**, **Transform**.
+- **Mask**: makes a black and white mask from the depth of a World Pass
+  (between Near and Far) or from what is see through.
+
+Drag from the dot at the right of a box to the dot at the left of another to
+join them. Pull a line off a dot and let go to take it away. Click a box or
+a line and press Delete to remove it. Undo works for all of it.
+
+The small picture shows the box you picked, or the Output when none is
+picked. The wheel or two fingers make the boxes larger and smaller. Drag the
+empty ground to move them all. The Fit button shows every box.
+
+With a timeline, the small diamond in a box sets a key at the current frame.
+After that, changing a value on another frame sets a key there.
+
+**Use in exports** turns the whole thing on and off. While you draw, the
+canvas always shows your plain layers. Exports show the Output. Playback
+shows it when it is rendered first.
+
+*Glow only on the lights:* put the lights on a layer of their own. Add Layer
+or Folder and choose that layer, add Glow and join them. Add Merge, join the
+picture to Bottom and the Glow to Top, and choose Screen.
+
+*Fog in the distance:* paint a layer of fog and turn its eye off. Add it
+with Layer or Folder. Add World Pass (Depth) and Mask and join them. Add
+Merge: the picture to Bottom, the fog to Top, the Mask to Mask.
+
+If you delete a layer that a box uses, the box says so and lets the rest
+through. Choose another layer in it.

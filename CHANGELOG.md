@@ -11,7 +11,37 @@ follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+Sue is one application now, for drawing, comics and animation, from the
+first sketch to the file a studio or a printer asks for. The short
+version:
+
+- **Drawing.** Lines follow the pen without waiting, in wet paint too.
+  New pencils, chalks, oils and watercolors, eleven Decoration brushes,
+  dials for zoom and rotation, and a canvas composited on the graphics
+  card.
+- **Comics.** Text that fits its balloon, mixed styles in one text, a
+  Story Editor, booklets, and `.clip` pages that keep more of their
+  lettering.
+- **Animation.** Inbetweens, Auto Paint Frames, limbs and lip sync,
+  sound on the timeline, storyboards with transitions, and a World Space
+  to place drawings and models in front of a moving camera.
+- **For a studio.** 16 bits a channel, OpenEXR with layers and passes,
+  movies for editing programs, a Render Queue, an Audio Mixer, edit
+  lists to Premiere, Resolve and Avid and back, a Node Compositor, and
+  files for a printer in CMYK.
+- **Together.** Review notes you send as one small file, and a Shared
+  Folder several people draw in.
+
+**Before you update.** Projects of 0.0.83 open as they are. Animations
+of 0.0.82 and older do not: open and save them in 0.0.83 first. Sue
+Writer and Sue VE are gone. Sue is now free software under the AGPL.
+
 ### Added
+
+- Node Compositor (Animation > Node Compositor): join your layers with
+  blur, glow, color, masks and World passes, and every export and movie
+  shows the result. Your drawing stays as it is. Values can have keys,
+  so a light can flicker. One switch turns it off.
 
 - Review notes: Window > Review lists notes on pages and frames, with
   answers and Done. Draw marks the canvas with the normal pen, on a

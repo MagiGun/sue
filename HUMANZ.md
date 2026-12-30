@@ -6229,3 +6229,37 @@ a made-up ink model, only for tests and snapshot pictures.
   somebody else's save.
 - Nothing of this is on phones, tablets and the web, where a file has no
   folder that others see.
+
+### Node Compositor
+
+- `sue_picture::nodes` is the engine. A picture's graph is an entity of its
+  own with a `sue-model` `NodeGraph` (the picture names it), so undo, saving
+  and copying a page work as for everything else. `Nodes::of` reads it, or
+  stands in the Canvas > Output it starts as, and makes every edit. A layer,
+  a camera or a picture file is named by EntityId, and `Nodes::problem` says
+  what is missing. Its keys are the motion channels of the timeline.
+- `Plan` is the graph at one time with everything looked up, `Renderer`
+  draws it in float with the compositor, the corrections, blur and World
+  passes that are there, and `nodes::flatten` gives a finished picture with
+  the rounding and dither the compositor uses.
+- `FrameView.graph` carries the plan. `nodes::finish` puts it there for
+  everything that leaves Sue: `Frames` of the timeline export (movies,
+  sequences, GIF, WebP, EXR, the render queue), stills, the storyboard film,
+  playback that is rendered first and the MCP sequence. The canvas never
+  sets it, so drawing takes the same path as before.
+- The window is `sue-paint` `panels/nodes`: the nodes lie on an egui
+  sublayer with a transform, so the widgets in them are the usual ones.
+  `sue_wm::ui::{within, on_screen}` turn the pointer and a popup's place
+  over to such a layer.
+
+- A Merge with one of its two pictures missing gives the other one. Any
+  other node with nothing joined to it, or whose layer, camera or file is
+  gone, gives an empty picture, and so does a Mask by depth without a depth.
+  The graph never fails.
+- Without a graph, or with it off, `nodes::finish` leaves the `FrameView`
+  alone, so the exports take the path they took before. The graph's own
+  tests hold this against `render`, and `export/node_tests.rs` for every
+  format.
+- To add a kind of node: a `Kind`, its ports and values in `nodes.rs`, its
+  picture in `nodes/render.rs`, its rows in `panels/nodes/card.rs` and its
+  name in `paint.ftl`.

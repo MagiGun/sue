@@ -54,8 +54,8 @@ rows are at the end.
 | Print | 8 | 0 | 0 | 100 |
 | Preferences and settings | 7 | 0 | 1 | 88 |
 | File formats | 8 | 6 | 0 | 79 |
-| Sue's own, beyond Clip Studio | 8 | 0 | 0 | 100 |
-| **All of Sue Paint** | 378 | 31 | 7 | 95 |
+| Sue's own, beyond Clip Studio | 9 | 0 | 0 | 100 |
+| **All of Sue Paint** | 379 | 31 | 7 | 95 |
 
 A row counts 1 as `done`, half as `partial` and 0 as `missing`:
 percent = (done + partial / 2) / (done + partial + missing) x 100,
@@ -676,6 +676,7 @@ decorations. Light and heavy pressure and a flick need a tablet.
 | Send To between studios | done | Work moves by EntityId, never by exporting and importing |
 | Command button (the palette of commands) | done | On the command bar, and `Ctrl+Enter`, since Tab belongs to the palettes |
 | Review notes with drawings on pages and frames, sent as one small file | done | Window, Review |
+| Node Compositor | done | Animation > Node Compositor: Layer or Folder, World Pass, Picture File, Merge, Color, Blur, Glow, Transform and Mask nodes up to one Output, in float, with keys on the timeline. Every export and the render queue show the Output, the canvas always the layers; one switch turns it off |
 
 ## Not built on purpose
 
