@@ -43,6 +43,7 @@ pub mod correct;
 pub mod decoration;
 pub mod doc;
 pub mod effects;
+pub mod exr;
 pub mod figure;
 pub mod fill;
 pub mod filter_preview;

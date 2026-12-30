@@ -23,6 +23,14 @@ the-picture-has-no-pixels = the picture has no pixels
 float-pictures-are-not-converted-yet = float pictures are not converted yet
 jpeg-xl-writing-not-build = JPEG XL writing is not in this build
 
+## OpenEXR files (openexr/)
+
+exr-damaged = the OpenEXR file is damaged
+exr-deep = Sue cannot read deep OpenEXR files
+exr-kind = Sue cannot read this kind of OpenEXR file
+exr-large = the OpenEXR file is too large
+exr-no-pictures = the OpenEXR file has no pictures
+
 ## Brush files and the brush library (brushes/sut.rs, brushes/library.rs)
 
 not-a-clip-studio-paint-sub-tool = not a Clip Studio Paint sub tool
@@ -60,6 +68,7 @@ jpeg-xl-picture = JPEG XL picture
 jpeg-picture = JPEG picture
 webp-picture = WebP picture
 tiff-picture = TIFF picture
+openexr-picture = OpenEXR picture
 bmp-picture = BMP picture
 tga-picture = TGA picture
 gif-picture = GIF picture

@@ -8,7 +8,8 @@
 //!   resampling, color or grays, the background for transparency, the
 //!   JPEG quality and the JPEG XL effort (each shown only for its
 //!   format), and a note when the format has a largest side and the
-//!   picture is fitted into it (an icon is at most 256 pixels).
+//!   picture is fitted into it (an icon is at most 256 pixels). A canvas
+//!   as OpenEXR is for compositing: only what goes in is asked.
 //! - The sound page: the format (WAV, FLAC or AIFF), the bits, the
 //!   sample rate, the channels, and normalizing the loudest peak.
 //!
@@ -28,7 +29,9 @@ use sue_io::{PICTURE_SAVE_TYPES, PictureFormat, SampleDepth, SoundOptions};
 use sue_rice::RiceSchema;
 
 use crate::Theme;
-use crate::ui::{Answer, Dialog, checkbox, dropdown, form_grid, number_field, segmented, slider};
+use crate::ui::{
+    Answer, Dialog, FormGrid, checkbox, dropdown, form_grid, number_field, segmented, slider,
+};
 
 /// The largest width or height an output size may ask for, in pixels.
 const MOST_PIXELS: u32 = 32_768;
@@ -95,6 +98,10 @@ pub struct PictureSettings {
     /// effort, and the batch list's turn, mirror and adjustments. Its
     /// `resize` is made from the fields above by [`Self::options`].
     pub options: PictureOptions,
+    /// OpenEXR: every layer and folder by itself too.
+    pub layers: bool,
+    /// OpenEXR: the passes of a World Space camera too.
+    pub world: bool,
 }
 
 impl Default for PictureSettings {
@@ -106,6 +113,8 @@ impl Default for PictureSettings {
             width: 1920.0,
             height: 1080.0,
             options: PictureOptions::default(),
+            layers: false,
+            world: false,
         }
     }
 }
@@ -403,7 +412,6 @@ pub fn picture_page(
     settings: &mut PictureSettings,
     source: Option<(u32, u32)>,
 ) {
-    let formats: Vec<String> = (0..PICTURE_SAVE_TYPES.len()).map(format_name).collect();
     let sizes: Vec<String> = SizeMode::ALL.iter().map(|mode| mode.label()).collect();
     let filters: Vec<String> = Filter::ALL
         .iter()
@@ -411,11 +419,7 @@ pub fn picture_page(
         .collect();
     let pixels_suffix = tr!("export-px");
     form_grid(ui, "sue-export-picture", theme, |form| {
-        form.row(&tr!("export-format"), |ui| {
-            dropdown("sue-export-format", &mut settings.format, &formats)
-                .label(&tr!("export-format"))
-                .show(ui, theme);
-        });
+        format_row(form, theme, settings);
         form.row(&tr!("export-output-size"), |ui| {
             let mut mode = SizeMode::ALL
                 .iter()
@@ -554,6 +558,50 @@ pub fn picture_page(
     });
 }
 
+fn format_row(form: &mut FormGrid<'_, '_>, theme: &Theme, settings: &mut PictureSettings) {
+    let formats: Vec<String> = (0..PICTURE_SAVE_TYPES.len()).map(format_name).collect();
+    form.row(&tr!("export-format"), |ui| {
+        dropdown("sue-export-format", &mut settings.format, &formats)
+            .label(&tr!("export-format"))
+            .show(ui, theme);
+    });
+}
+
+/// Draws the page of a canvas as OpenEXR: what goes in next to the
+/// finished picture. `world` when it has a World Space camera.
+fn openexr_page(ui: &mut Ui, theme: &Theme, settings: &mut PictureSettings, world: bool) {
+    form_grid(ui, "sue-export-openexr", theme, |form| {
+        format_row(form, theme, settings);
+        let PictureSettings {
+            layers,
+            world: passes,
+            ..
+        } = settings;
+        let mut row = |id: &str, on: &mut bool, name: String, hint: String| {
+            form.row("", |ui| {
+                let ticked = checkbox(id, &name, *on).show(ui, theme);
+                if ticked.on_hover_text(hint).clicked() {
+                    *on = !*on;
+                }
+            });
+        };
+        row(
+            "sue-export-layers",
+            layers,
+            tr!("export-layers"),
+            tr!("export-layers-hint"),
+        );
+        if world {
+            row(
+                "sue-export-world",
+                passes,
+                tr!("export-world"),
+                tr!("export-world-hint"),
+            );
+        }
+    });
+}
+
 /// Draws the sound page: the format, the bits, the sample rate, the
 /// channels and normalizing.
 pub fn sound_page(ui: &mut Ui, theme: &Theme, settings: &mut SoundSettings, stems: Option<&str>) {
@@ -667,6 +715,8 @@ pub struct ExportDialog {
     pub sound: SoundSettings,
     /// The size of the picture exported, when there is one.
     pub source: Option<(u32, u32)>,
+    /// Whether that picture has a World Space camera.
+    pub world: bool,
     /// The dialog's title, e.g. the command that opened it.
     pub title: String,
     /// Offers a file for each group of the mixer, and says this about
@@ -688,6 +738,7 @@ impl ExportDialog {
             picture: settings,
             sound: SoundSettings::default(),
             source,
+            world: false,
             title: title.into(),
             stems: None,
         }
@@ -701,6 +752,7 @@ impl ExportDialog {
             picture: PictureSettings::default(),
             sound: settings,
             source: None,
+            world: false,
             title: title.into(),
             stems: None,
         }
@@ -721,11 +773,15 @@ impl ExportDialog {
     pub fn show(&mut self, ctx: &Context, theme: &Theme) -> Option<Answer> {
         let title = self.title.clone();
         let page = self.page;
+        let openexr = self.source.is_some() && self.extension() == "exr";
         Dialog::new(("sue-export", page), &title, theme)
             .resizable()
             .accept(tr!("export-accept"))
             .cancel()
             .show(ctx, |ui| match page {
+                ExportPage::Picture if openexr => {
+                    openexr_page(ui, theme, &mut self.picture, self.world);
+                }
                 ExportPage::Picture => picture_page(ui, theme, &mut self.picture, self.source),
                 ExportPage::Sound => {
                     sound_page(ui, theme, &mut self.sound, self.stems.as_deref());

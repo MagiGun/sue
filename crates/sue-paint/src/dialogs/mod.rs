@@ -113,6 +113,8 @@ pub(crate) enum Dialog {
     Frame(crate::comic::FrameSpec),
     /// Several pictures came in at once: what they become.
     ImportMany(crate::studio::import_many::ImportMany),
+    /// OpenEXR with light above white: how much of it to keep.
+    OpenExr(Box<crate::studio::OpenExrQuestion>),
     BrushInstall(Box<crate::brush_rows::share::Package>),
     MaterialPack(Box<material_pack::Review>),
     /// Review all selected files, including selections hidden by a search.
@@ -490,6 +492,7 @@ impl Dialog {
                 },
             ),
             Dialog::ImportMany(_) => Look::new(tr!("import-pictures-title"), Form, ok()),
+            Dialog::OpenExr(_) => Look::new(tr!("exr-title"), Form, ok()),
             Dialog::Canvas(_) => Look::new(tr!("change-canvas-size"), Narrow, ok()),
             Dialog::Resolution(_) => Look::new(tr!("change-image-resolution"), Narrow, ok()),
             Dialog::Text(..) => Look::new(tr!("text"), Wide, ok()).enter_is_the_bodys(),
@@ -897,6 +900,7 @@ impl SuePaint {
             Dialog::BrushInstall(package) => brush_install::body(ui, package, theme),
             Dialog::RecoverLettering(preview) => recover_lettering::body(ui, preview, theme),
             Dialog::ImportMany(many) => crate::studio::import_many::import_many_ui(ui, many, theme),
+            Dialog::OpenExr(question) => question.show(ui, theme),
             Dialog::Text(_, lettering) => text_ui(ui, lettering, self.main, self.sub, theme),
             Dialog::Onion(onion) => onion_ui(ui, onion, theme),
             Dialog::SelectBy(kind, amount) => select_by_ui(ui, kind, amount, theme),
@@ -1056,6 +1060,7 @@ impl SuePaint {
             Dialog::BrushInstall(package) => self.brush_install_ok(cx, &package),
             Dialog::RecoverLettering(preview) => self.recover_lettering_ok(cx, &preview),
             Dialog::ImportMany(many) => self.import_many_ok(cx, &many),
+            Dialog::OpenExr(question) => self.openexr_ok(cx, &question),
             Dialog::Text(layer, lettering) => self.put_text(cx, layer, &lettering),
             Dialog::Perspective(perspective) => self.perspective_ok(cx, perspective),
             Dialog::Timelapse(dialog) => self.ask_export_timelapse(cx, dialog.export),
@@ -1143,6 +1148,7 @@ impl SuePaint {
             | Dialog::BrushInstall(_)
             | Dialog::RecoverLettering(_)
             | Dialog::ImportMany(_)
+            | Dialog::OpenExr(_)
             | Dialog::Canvas(_)
             | Dialog::Resolution(_)
             | Dialog::Text(..)

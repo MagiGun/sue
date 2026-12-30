@@ -256,7 +256,7 @@ fn import_layers(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) 
             &tr!("import-image-as-separate-layers"),
         )
         .extensions(&[
-            "clip", "psd", "psb", "png", "jpg", "jpeg", "jxl", "webp", "tif", "tiff", "bmp",
+            "clip", "psd", "psb", "png", "jpg", "jpeg", "jxl", "webp", "tif", "tiff", "exr", "bmp",
         ])
         .many()
         .starting_in(start),
@@ -324,7 +324,9 @@ fn import_onto_canvas(paint: &mut SuePaint, cx: &mut AppletContext<'_>, call: Ca
         _ => (
             "import-pattern",
             tr!("pattern-from-image"),
-            &["png", "jpg", "jpeg", "jxl", "webp", "bmp", "tif", "tiff"],
+            &[
+                "png", "jpg", "jpeg", "jxl", "webp", "bmp", "tif", "tiff", "exr",
+            ],
         ),
     };
     let start = open_dir(paint, cx);
@@ -721,6 +723,12 @@ pub(super) const COMMANDS: &[Command<SuePaint>] = &[
         export_flat,
     ),
     c(
+        "file.export.exr",
+        "exr-openexr-ellipsis",
+        "export",
+        export_flat,
+    ),
+    c(
         "file.export.clip_back",
         "export-back-to-the-same-clip",
         "export",
@@ -1102,6 +1110,7 @@ mod tests {
             ("file.duplicate.qoi", ".qoi (QOI)..."),
             ("file.duplicate.ico", ".ico (Icon)..."),
             ("file.duplicate.ppm", ".ppm (Portable Pixmap)..."),
+            ("file.export.exr", ".exr (OpenEXR)..."),
             ("file.export.audio", "Audio..."),
             ("file.batch_convert", "Batch Convert Pictures..."),
             ("file.show_in_folder", "Show in Folder"),
@@ -1147,6 +1156,7 @@ mod tests {
             "file.duplicate.qoi",
             "file.duplicate.ico",
             "file.duplicate.ppm",
+            "file.export.exr",
         ] {
             assert!(duplicate.iter().any(|found| found == name), "{name}");
             assert!(single.iter().any(|found| found == name), "{name}");
@@ -1163,6 +1173,7 @@ mod tests {
             "file.export.tga",
             "file.export.webp",
             "file.export.jxl",
+            "file.export.exr",
             "file.duplicate.gif",
             "file.duplicate.qoi",
             "file.duplicate.ico",

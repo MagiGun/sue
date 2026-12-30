@@ -969,7 +969,9 @@ fn light_file(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
             "light-table-file",
             &tr!("select-and-register-file"),
         )
-        .extensions(&["png", "jpg", "jpeg", "webp", "jxl", "bmp", "tif", "tiff"])
+        .extensions(&[
+            "png", "jpg", "jpeg", "webp", "jxl", "bmp", "tif", "tiff", "exr",
+        ])
         .starting_in(start),
     ));
 }

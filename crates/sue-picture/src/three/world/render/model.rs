@@ -3,6 +3,7 @@
 
 use sue_core::{Arena, Entity, RasterTile2D};
 
+use super::passes::Stage;
 use super::{Camera, FRAME, Hit, Placement, View3D, three, warp};
 use crate::three::{Shape, Surface, Window, dot, paint, scene, surface};
 
@@ -112,14 +113,19 @@ pub(super) struct Model {
 }
 
 impl Model {
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "camera, window, source and what of it to draw"
+    )]
     pub(super) fn draw(
-        (shape, coats): Placed<'_>,
-        view: View3D,
+        (mut shape, coats): Placed<'_>,
+        mut view: View3D,
         size: [u32; 2],
         keep: Window,
         probe: Option<[f32; 2]>,
         cull: bool,
         shadows: Option<(&super::shadows::Map, u32)>,
+        stage: Stage,
     ) -> Option<Self> {
         let keep = if cull {
             crop(&shape, &view, size, keep, probe)?
@@ -127,12 +133,17 @@ impl Model {
             keep
         };
         let window = keep.padded(view.grid(size));
-        let buffers = match shape {
+        // After the crop, which has to fit the finished picture.
+        stage.prepare(&mut shape, &mut view);
+        let mut buffers = match shape {
             Shape::Flat(mesh, _) => three::framed_window(&mesh, &view, size, Some(FRAME), window),
             Shape::Surface(surface, _) => {
                 surface::coated_window(&surface, &view, size, FRAME, coats.as_ref(), window)
             }
         };
+        if stage == Stage::Color {
+            buffers.light.fill(1.);
+        }
         let color = if let Some((map, source)) = shadows {
             let camera = Camera::new(&view, size, FRAME);
             three::draw_with(&buffers, &view, |[x, y], _, color| {

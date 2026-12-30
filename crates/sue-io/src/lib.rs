@@ -27,6 +27,7 @@ mod formats;
 mod ingest;
 mod jxl;
 mod layered;
+pub mod openexr;
 pub mod pdf;
 pub mod picture_ops;
 mod pictures;
@@ -105,6 +106,7 @@ pub fn builtin_codecs() -> Vec<CodecInfo> {
         codec("JPEG XL", "lossless encode", "zune-jpegxl 0.5"),
         codec("PNG", "decode, encode", "zune-png 0.5"),
         codec("JPEG", "decode", "zune-jpeg 0.5"),
+        codec("OpenEXR", "decode, encode", "exr 1.74"),
         codec("MP3, FLAC, WAV, Ogg Vorbis, AAC", "decode", "symphonia 0.5"),
         codec("WAV", "16-bit PCM encode", "built in"),
         codec("Anything else", "hex and byte map", "built in"),

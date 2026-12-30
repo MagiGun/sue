@@ -48,6 +48,8 @@ pub struct FrameView {
     /// this frame: what each canvas point sees on them (an affine map, as
     /// for cameras).
     pub moves: Vec<(EntityId, [f32; 6])>,
+    /// How much of a World Space picture is drawn. An export takes it apart.
+    pub world_stage: crate::three::world::render::passes::Stage,
     /// Raster layers bent in their own coordinates before affine motion.
     pub pins: Vec<(EntityId, super::PinWarp)>,
     /// Layers and folders whose opacity their keyframes set at this frame

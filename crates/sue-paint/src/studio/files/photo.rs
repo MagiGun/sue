@@ -10,11 +10,19 @@ pub(super) struct Photo {
     pub metadata: sue_io::PhotoInfo,
 }
 
-pub(super) fn read(path: &Path, file: &str, bytes: &[u8]) -> Result<Photo, String> {
+pub(super) fn read(path: &Path, file: &str, bytes: &[u8], exposure: f32) -> Result<Photo, String> {
     // The registry also understands entire projects. Picking the first
     // raster in one can silently turn a layered work into a blank canvas.
     if sue_core::SueFile::sniff(bytes) || super::has_extension(path, &["sue"]) {
         return Err(tr!("project-is-not-layer"));
+    }
+    if sue_io::openexr::is_exr(bytes) {
+        let rgba = super::openexr::flat(file, bytes, exposure)?;
+        return Ok(Photo {
+            format: rgba.format(),
+            rgba,
+            metadata: sue_io::PhotoInfo::default(),
+        });
     }
     let formats = sue_io::formats(sue_model::registry());
     let mut imported = formats.import(bytes, file, &Properties::new());
@@ -76,16 +84,18 @@ mod tests {
             .repeat(3),
         )
         .unwrap();
-        for ext in ["png", "jpg", "jpeg", "jxl", "webp", "bmp", "tif", "tiff"] {
+        for ext in [
+            "png", "jpg", "jpeg", "jxl", "webp", "bmp", "tif", "tiff", "exr",
+        ] {
             let file = format!("pattern.{ext}");
             let path = Path::new(&file);
             let encoded = sue_io::encode_as(&source, ext, 95, 1).unwrap();
             let original = sue_io::picture_ops::read_picture(path, &encoded).unwrap();
-            let photo = read(path, &file, &encoded).unwrap_or_else(|e| panic!("{file}: {e}"));
+            let photo = read(path, &file, &encoded, 0.0).unwrap_or_else(|e| panic!("{file}: {e}"));
             assert!(!photo.metadata.icc_ignored);
             assert_eq!((photo.rgba.width(), photo.rgba.height()), (4, 3));
             assert_eq!(photo.rgba.bytes(), original.bytes(), "{file}");
         }
-        assert!(read(Path::new("bad.png"), "bad.png", b"not a picture").is_err());
+        assert!(read(Path::new("bad.png"), "bad.png", b"not a picture", 0.0).is_err());
     }
 }

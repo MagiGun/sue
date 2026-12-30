@@ -1508,6 +1508,8 @@ placed-pins = Pins
 placed-dismiss = Hide image controls
 transform-limit = This edit would make the layer too large. The original is unchanged. Try a smaller adjustment.
 import-picture-as-a-layer = Import Picture as a Layer
+exr-title = OpenEXR
+exr-exposure = Exposure
 import-pictures-title = Import Pictures
 import-pictures-count = { $count } pictures come in, in the order of their names. They become:
 import-pictures-as-layers = Separate layers of this canvas
@@ -3986,6 +3988,7 @@ gif-gif-ellipsis = {"."}gif (GIF)...
 qoi-qoi-ellipsis = {"."}qoi (QOI)...
 ico-icon-ellipsis = {"."}ico (Icon)...
 ppm-portable-pixmap-ellipsis = {"."}ppm (Portable Pixmap)...
+exr-openexr-ellipsis = {"."}exr (OpenEXR)...
 # 3D Tool Property: the object, camera, light, outline and body shape (P4-16)
 section-camera = Camera
 light-source = Light source
