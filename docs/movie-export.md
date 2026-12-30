@@ -9,13 +9,15 @@ here.
 
 | Stable id | Shown as | Where | Sound | Size |
 | --- | --- | --- | --- | --- |
-| `mp4-h264` | MP4 (H.264) | Windows, where Windows has an H.264 encoder | AAC-LC, 192 kbit/s, 44100 or 48000 Hz, mono or stereo; no sound track when the movie has none | even sides of 34 to 4096 pixels, at most 36864 blocks of 16 by 16 (4096 by 2304, 3840 by 2160 or any picture of that area); an odd side gains one pixel |
-| `avi-mjpeg` | AVI (Motion JPEG) | everywhere | none | 1 to 32767 pixels a side |
+| `mp4-h264` | MP4 (H.264) | Windows, where Windows has an H.264 encoder; Linux, macOS and FreeBSD with an installed ffmpeg; a browser with H.264 in WebCodecs | AAC-LC, 192 kbit/s, 44100 or 48000 Hz, mono or stereo; no sound track when the movie has none | even sides of 34 to 4096 pixels, at most 36864 blocks of 16 by 16 (4096 by 2304, 3840 by 2160 or any picture of that area); an odd side gains one pixel |
+| `avi-mjpeg` | AVI (Motion JPEG) | everywhere | 16-bit PCM | 1 to 32767 pixels a side |
+| `mov-prores-422-hq` | ProRes 422 HQ (MOV) | everywhere | 24-bit PCM | 1 to 8192 pixels a side |
+| `mov-prores-4444` | ProRes 4444 with transparency (MOV) | everywhere | 24-bit PCM | 1 to 8192 pixels a side |
 
-The ids are saved in settings and presets and never change. A dialog
-offers the formats in the order `sue_platform::movie::formats()` gives:
-MP4 first where the system can write it, then the AVI, which is always
-there.
+The ids are saved in presets and in the render queue. A dialog offers
+the formats in the order `sue_platform::movie::formats()` gives: MP4
+first where the system can write it, then what Sue writes itself, which
+is always there.
 
 ### MP4 (H.264)
 
@@ -49,12 +51,75 @@ there.
 - Where Windows has no H.264 encoder (Windows N editions without
   Microsoft's free Media Feature Pack) MP4 is not offered and opening it
   reports "this system has no MP4 (H.264) encoder"; the AVI still is.
-- Android (P7-3) and the other systems (Phase 8) have no MP4 route yet.
+- Android and iOS have no MP4 route yet.
+
+#### Linux, macOS and FreeBSD: an installed ffmpeg
+
+`crates/sue-platform/src/movie/ffmpeg.rs` looks for the `ffmpeg` program
+on PATH and in the usual folders, asks it once which H.264 encoders it
+has (libx264, then OpenH264, then macOS' own) and whether it has AAC,
+and offers MP4 when there is one. Sue ships nothing of it and links to
+nothing.
+
+- Raw NV12 frames go to its standard input, already in BT.709. A pipe
+  carries one stream, so the sound waits in a file and a second, short
+  run joins it to the finished pictures.
+- Both work in a temporary folder that goes with the movie. The picked
+  name is written only when the program ended well. A cancel, a crash of
+  the program or a full disk leaves nothing behind.
+- `movie/ffmpeg/tests.rs` runs all of it on any system with an ffmpeg on
+  PATH, Windows too.
+
+#### A browser: WebCodecs
+
+`crates/sue-platform/src/web/movie.js` holds the encoders and
+`web/movie.rs` calls it. A real picture and a real sound are encoded once
+after the page has loaded; MP4 is offered only when that worked.
+
+- The encoders answer between frames of the page, so an export is a
+  future on the page's event loop (`movie::run`) and the page goes on
+  drawing. `movie::Mp4` is the same on a desktop, where it never waits.
+- Sue puts the packets into the MP4 itself (`sue_io::Mp4Packets`), the
+  index first.
+- An AAC encoder puts some silence before the first sample and does not
+  say how much. Two short noises are encoded and decoded once to measure
+  it, and the edit list leaves it out, so sound and picture begin
+  together.
+- The timelapse stays AVI or GIF in a browser.
 
 ### AVI (Motion JPEG)
 
 Sue's own writer (`sue_io::MjpegAvi`): each frame is a whole JPEG, every
-frame a key frame, an `idx1` index at the end. It carries no sound.
+frame a key frame, an `idx1` index at the end, sound as 16-bit PCM.
+
+### ProRes in MOV
+
+Sue's own encoder (`sue_io::ProRes`), written from the public document
+SMPTE RDD 36, in a QuickTime file by `sue_io::ProResMov`.
+
+- 422 HQ: 10 bit, opaque, transparent pixels over white. 4444: 12 bit,
+  with 8 or 16 bit straight alpha and no Paper, for a compositor.
+- BT.709 matrix, primaries and curve, in the frames and in the `colr`
+  box. The exact rational rate, 24000/1001 too. Sound as 24-bit PCM.
+- Every frame stands on its own. One quantizer scale for a frame is
+  searched so the frame fits the data rate Apple publishes for the
+  profile; flat drawings stay far below it. The slices of a frame are
+  made in parallel.
+- 8-bit, 16-bit and float rows (`FramePixels`), so deeper pictures keep
+  their depth.
+- The file is written as it grows; only the index waits for the end. A
+  movie past 4 GB gets 64-bit places.
+- Apple keeps a list of licensed ProRes products. Sue's encoder is not on
+  it and names itself `sue0` in the frames.
+
+| 1920 by 1080, 16 threads | flat | gradient | line art | grain | noise |
+| --- | --- | --- | --- | --- | --- |
+| 422 HQ, ms a frame | 3.1 | 3.0 | 16.4 | 23.2 | 32.4 |
+| 4444, ms a frame | 4.0 | 3.4 | 17.7 | 24.1 | 35.2 |
+
+PSNR after ffmpeg's decoder, against the source in the format's own
+colours: flat 67 dB or more, gradient 76 dB, line art 65 to 75 dB, grain
+52 to 66 dB, noise 29 dB. Alpha comes back exact.
 
 ## Qualities
 
@@ -87,6 +152,28 @@ two times enlarged, faint streaks trail the moving lines over flat
 colour at "small" and "normal" and are hardly there at "high"; at
 normal size they do not show. On grain that changes every frame the
 encoder spends what it takes, so files grow fast with the quality.
+
+## The render queue
+
+`crates/sue-paint/src/studio/queue.rs`. Add to Queue in the export dialogs
+puts an export in line. It has a folder of its own in Sue's work folder:
+
+| File | What it is |
+| --- | --- |
+| `picture.sue` | the document as it was when the job was added |
+| `job.txt` | what to make, and how the picked file looked then; written last, so a job with this file is whole |
+| `frames-<version>` | finished frames with their checksums, for the formats whose frames stand alone (AVI, ProRes, pictures) |
+| `failed` | why it could not be made |
+| `tries` | one sign for each time it was begun; after two that never ended the job waits for Retry |
+| `lock` | held by the Sue that works on it |
+
+- One job renders at a time on a worker. Drawing goes on.
+- After a stop or a crash the frames that are whole are kept and the rest
+  is made. MP4, GIF, APNG and WebP begin again.
+- The file is put in place in one step, and only over the one that was
+  there when the job was added. A newer one is left alone and the job
+  says so.
+- Desktops only. A browser and a phone hand Sue one file at a time.
 
 ## For code: the sink
 

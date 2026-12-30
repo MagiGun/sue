@@ -20,7 +20,9 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use sue_core::JobContext;
+use sue_core::{JobContext, JobHandle};
+use sue_platform::fs::SeekWriter;
+use sue_platform::fs::project::{self, Stamp};
 use sue_wm::{AppletContext, TransferKind, TransferState};
 
 use super::SuePaint;
@@ -115,15 +117,49 @@ impl Exports {
 /// What a running export sees: its progress and whether it was asked to
 /// stop. [`Steps::NOW`] is an export made at once, on the calling thread.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct Steps<'a>(Option<&'a JobContext>);
+pub(crate) struct Steps<'a> {
+    job: Option<&'a JobContext>,
+    place: Place,
+}
+
+/// What a finished file may take the place of.
+#[derive(Clone, Copy, Debug)]
+enum Place {
+    /// Whatever is there: it was picked in Save As just now.
+    Picked,
+    /// Only what was there when the export was put in the queue, this file
+    /// or none.
+    Was(Option<Stamp>),
+}
+
+impl<'a> Steps<'a> {
+    /// An export in the background.
+    pub(crate) fn job(job: &'a JobContext) -> Self {
+        Self {
+            job: Some(job),
+            place: Place::Picked,
+        }
+    }
+
+    /// An export of the queue, whose file may only replace `was`.
+    pub(crate) fn queued(job: &'a JobContext, was: Option<Stamp>) -> Self {
+        Self {
+            job: Some(job),
+            place: Place::Was(was),
+        }
+    }
+}
 
 impl Steps<'_> {
     /// An export made at once: no progress, never stopped.
-    pub(crate) const NOW: Steps<'static> = Steps(None);
+    pub(crate) const NOW: Steps<'static> = Steps {
+        job: None,
+        place: Place::Picked,
+    };
 
     /// Says how far it is, 0 to 1.
     pub(crate) fn set(self, fraction: f32) {
-        if let Some(job) = self.0 {
+        if let Some(job) = self.job {
             job.set_progress(fraction);
         }
     }
@@ -139,7 +175,7 @@ impl Steps<'_> {
     /// # Errors
     /// When the export was cancelled.
     pub(crate) fn go_on(self) -> Result<(), String> {
-        if self.0.is_some_and(JobContext::is_cancelled) {
+        if self.job.is_some_and(JobContext::is_cancelled) {
             Err(tr!("export-was-cancelled"))
         } else {
             Ok(())
@@ -188,9 +224,14 @@ fn wait_while_held(list: &Mutex<Vec<PathBuf>>, path: &Path, steps: Steps<'_>) {
             .iter()
             .any(|kept| path.starts_with(kept))
     };
-    while steps.0.is_some() && held() && steps.go_on().is_ok() {
+    while steps.job.is_some() && held() && steps.go_on().is_ok() {
         std::thread::sleep(std::time::Duration::from_millis(2));
     }
+}
+
+/// Waits while an export to `path` may not begin yet.
+pub(crate) fn before_beginning(path: &Path, steps: Steps<'_>) {
+    wait_while_held(&HELD_AT_START, path, steps);
 }
 
 /// Waits while `path` is held, then goes on unless it was cancelled.
@@ -208,8 +249,47 @@ pub(crate) fn before_writing(path: &Path, steps: Steps<'_>) -> Result<(), String
 /// # Errors
 /// When it was cancelled or will not write.
 pub(crate) fn write_whole(path: &Path, bytes: &[u8], steps: Steps<'_>) -> Result<(), String> {
+    if matches!(steps.place, Place::Was(_)) {
+        return write_file(path, steps, |out| {
+            out.write_all(bytes).map_err(|error| error.to_string())
+        });
+    }
     before_writing(path, steps)?;
     sue_platform::write_atomic(path, bytes).map_err(|error| error.to_string())
+}
+
+/// One file, written as `fill` makes it: it stands at `path` only once
+/// all of it is made and the export was not cancelled. An export of the
+/// queue never takes the place of a file that came or changed since.
+///
+/// # Errors
+/// When `fill` fails, it was cancelled or will not write.
+pub(crate) fn write_file(
+    path: &Path,
+    steps: Steps<'_>,
+    fill: impl FnOnce(&mut dyn SeekWriter) -> Result<(), String>,
+) -> Result<(), String> {
+    let fill = |out: &mut dyn SeekWriter| {
+        fill(out)
+            .and_then(|()| before_writing(path, steps))
+            .map_err(std::io::Error::other)
+    };
+    let written = match steps.place {
+        Place::Picked => sue_platform::fs::write_atomic_seekable(path, fill),
+        // A file that was moved away leaves its name free.
+        Place::Was(was) => {
+            let was = was.filter(|_| sue_platform::fs::exists(path));
+            project::write_seekable_if_unchanged(path, was, fill)
+        }
+    };
+    written.map_err(|error| {
+        if error.kind() == std::io::ErrorKind::AlreadyExists {
+            let name = path.file_name().unwrap_or_default().to_string_lossy();
+            tr!("queue-file-changed", name = name)
+        } else {
+            error.to_string()
+        }
+    })
 }
 
 /// The files of an export that writes many: each kept under a hidden
@@ -384,17 +464,9 @@ impl SuePaint {
     ) where
         F: FnOnce(Steps<'_>) -> Result<Done, String> + Send + 'static,
     {
-        if what != What::Print
-            && let Some(dir) = path.parent()
-        {
-            self.last_dir = Some(dir.to_path_buf());
-        }
-        let name = path.file_name().map_or_else(
-            || path.display().to_string(),
-            |name| name.to_string_lossy().into_owned(),
-        );
+        let name = self.export_name(what, path);
         if AT_ONCE.with(std::cell::Cell::get) {
-            let ended = match work(Steps(None)) {
+            let ended = match work(Steps::NOW) {
                 Ok(done) => Ended::Wrote(done),
                 Err(why) => {
                     cx.transfers.failed(
@@ -417,8 +489,8 @@ impl SuePaint {
             &name,
             Some(path.to_path_buf()),
             move |job| {
-                let steps = Steps(Some(job));
-                wait_while_held(&HELD_AT_START, &starts, steps);
+                let steps = Steps::job(job);
+                before_beginning(&starts, steps);
                 steps.go_on()?;
                 let made = work(steps)?;
                 *into.lock().unwrap_or_else(PoisonError::into_inner) = Some(made);
@@ -430,6 +502,51 @@ impl SuePaint {
             what,
             path: path.to_path_buf(),
             done,
+        });
+    }
+
+    /// The name an export goes by. Its folder is where the next begins.
+    fn export_name(&mut self, what: What, path: &Path) -> String {
+        if what != What::Print
+            && let Some(dir) = path.parent()
+        {
+            self.last_dir = Some(dir.to_path_buf());
+        }
+        path.file_name().map_or_else(
+            || path.display().to_string(),
+            |name| name.to_string_lossy().into_owned(),
+        )
+    }
+
+    /// As [`Self::run_export`], for work that waits for the page of a
+    /// browser and lets it draw meanwhile.
+    pub(crate) fn run_export_between_frames<F>(
+        &mut self,
+        cx: &mut AppletContext<'_>,
+        what: What,
+        path: &Path,
+        work: F,
+    ) where
+        F: AsyncFnOnce(JobContext) -> Result<Done, String> + 'static,
+    {
+        let (job, context, tell) = JobHandle::elsewhere(self.export_name(what, path));
+        let path = path.to_path_buf();
+        let transfer = cx
+            .transfers
+            .watch(TransferKind::Export, Some(path.clone()), job);
+        cx.transfers.notice(transfer);
+        let done: Arc<Mutex<Option<Done>>> = Arc::default();
+        let into = Arc::clone(&done);
+        self.exports.running.push(Running {
+            transfer,
+            what,
+            path,
+            done,
+        });
+        sue_platform::movie::run(async move {
+            tell(work(context).await.map(|made| {
+                *into.lock().unwrap_or_else(PoisonError::into_inner) = Some(made);
+            }));
         });
     }
 
@@ -576,7 +693,7 @@ mod tests {
         let pool = sue_core::JobPool::new(1);
         let target = path.clone();
         let job = pool.spawn("held", move |job| {
-            write_whole(&target, b"GIF89a", Steps(Some(job)))
+            write_whole(&target, b"GIF89a", Steps::job(job))
         });
         std::thread::sleep(std::time::Duration::from_millis(30));
         assert!(!path.exists(), "held before it writes");

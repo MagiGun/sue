@@ -299,6 +299,7 @@ impl SuePaint {
         self.poll_scans(cx);
         self.poll_hand_scanner(cx);
         self.poll_exports(cx);
+        self.poll_queue(cx);
         self.companion_tick(ui, cx);
         // The palette is drawn after the canvas is prepared. It renews
         // its preview each pass. Closing the entire palette cancels too.
@@ -518,6 +519,7 @@ impl SuePaint {
             self.tool_palettes_frame(&ctx, cx, &theme);
             self.dialog_ui(&ctx, cx, &theme);
             self.files_ui(&ctx, cx, &theme);
+            self.queue_ui(&ctx, cx, &theme);
         }
         self.screen_pick_frame(&ctx, cx);
     }

@@ -1510,7 +1510,7 @@ fn step_34_to_36_export_an_animated_gif_with_its_settings() {
         );
     }
     fill(&mut paint, "Width", "480");
-    paint.click_text("OK");
+    paint.click_text("Export");
     paint.settle(2);
     let path = paint.root.join("Bounce.gif");
     std::fs::create_dir_all(&paint.root).unwrap();

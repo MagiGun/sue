@@ -359,7 +359,7 @@ fn showing(painted: &Painted, layout: Layout, scene: Scene) {
         (_, Scene::Menu) => &["Save As...", "Quit Sue"],
         (_, Scene::Dialog) => &["Resolution", "Paper color", "OK"],
         (_, Scene::Pencil) => &["Mechanical pencil", "Tool Property", "Brush Size"],
-        (_, Scene::Export) => &["Movie Export Settings", "Frame rate", "OK"],
+        (_, Scene::Export) => &["Movie Export Settings", "Frame rate", "Add to Queue"],
     };
     for word in words {
         assert!(

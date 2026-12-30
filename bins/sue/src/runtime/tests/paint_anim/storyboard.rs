@@ -135,7 +135,7 @@ fn sue_paint_storyboard_score_standard_movie_avi_streams_stereo_and_allows_silen
             paint.click_text("With the timeline's sound");
         }
         fill(&mut paint, "Width", "80");
-        paint.click_text("OK");
+        paint.click_text("Export");
         let path = paint.root.join("Main.avi");
         if muted {
             picked(&mut paint, "anim-movie", &path);

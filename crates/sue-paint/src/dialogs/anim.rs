@@ -659,6 +659,7 @@ fn movie_ui(ui: &mut Ui, form: &mut MovieForm, plan: &MoviePlan, theme: &Theme) 
         let reason = match sue_platform::OsFamily::current() {
             sue_platform::OsFamily::Windows => tr!("mp4-needs-the-media-feature-pack"),
             sue_platform::OsFamily::Web => tr!("movie-web-no-h264"),
+            _ if sue_platform::movie::MP4_NEEDS_FFMPEG => tr!("movie-install-ffmpeg"),
             _ => tr!("movie-device-no-h264"),
         };
         help(ui, &reason, theme);

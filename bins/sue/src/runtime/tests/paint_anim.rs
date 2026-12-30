@@ -1239,7 +1239,7 @@ fn sue_paint_exports_sequences_cels_animated_pictures_and_sound_with_their_setti
     fill(&mut paint, "Loop count", "3");
     // Tab left the keys on the next control, which Enter would press:
     // OK is clicked.
-    paint.click_text("OK");
+    paint.click_text("Export");
     picked(&mut paint, "anim-gif", &root.join("Walk.gif"));
     let gif = std::fs::read(root.join("Walk.gif")).unwrap();
     let at = gif

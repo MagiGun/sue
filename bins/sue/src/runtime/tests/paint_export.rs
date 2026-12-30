@@ -29,7 +29,11 @@ fn animation_exports_deliver_one_zip_with_the_chosen_picture_names() {
             paint.click_text("Animation folder name + number");
         }
         paint.click_text("Save as ZIP");
-        paint.click_text("OK");
+        paint.click_text(if purpose == "anim-cels" {
+            "OK"
+        } else {
+            "Export"
+        });
         let pick = paint.runtime.pending_pick().expect("a single file");
         assert_eq!(pick.purpose, purpose);
         assert!(!pick.folders);
@@ -63,10 +67,10 @@ fn a_sequence_refuses_a_folder_prefix_and_respects_existing_numbered_files() {
     paint.command("file.export.sequence");
     paint.settle(4);
     super::paint_anim::fill(&mut paint, "File name prefix", "../other/");
-    paint.click_text("OK");
+    paint.click_text("Export");
     assert!(paint.runtime.pending_pick().is_none());
     super::paint_anim::fill(&mut paint, "File name prefix", "Walk-");
-    paint.click_text("OK");
+    paint.click_text("Export");
     let folder = paint.root.join("frames");
     std::fs::create_dir(&folder).unwrap();
     let existing = folder.join("Walk-0002.png");

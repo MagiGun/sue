@@ -388,6 +388,11 @@ fn export_animation(paint: &mut SuePaint, cx: &mut AppletContext<'_>, call: Call
     paint.ask_export_animation(cx, call.name);
 }
 
+/// The exports added to the queue.
+fn render_queue(paint: &mut SuePaint, _: &mut AppletContext<'_>, _: Call<'_>) {
+    paint.queue.open = crate::studio::queue::offered();
+}
+
 /// Export each animation cel as a picture: its settings first.
 fn export_cels(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
     paint.ask_export_cels(cx);
@@ -810,6 +815,7 @@ pub(super) const COMMANDS: &[Command<SuePaint>] = &[
         "picture-list",
         export_animation,
     ),
+    c("file.export.queue", "render-queue", "film", render_queue),
     c(
         "file.export.cels",
         "animation-cels-ellipsis",

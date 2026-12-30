@@ -2,11 +2,44 @@
 
 mod world;
 
-use super::{Frames, MovieForm, MoviePlan, Range, Steps, encode_movie, scaled, write_movie};
+use super::{
+    Done, Frames, MovieForm, MoviePlan, Range, Steps, movie_error, movie_frames, movie_sound,
+    scaled, write_movie_output,
+};
 use crate::{anim, doc};
 use sue_core::{Arena, Color, EntityId, PCMFloat1D, Rate, ReversibleTransaction, SueFile, Time};
 use sue_io::MovieSettings;
 use sue_platform::time::Instant;
+
+fn write_movie(
+    target: &std::path::Path,
+    frames: &Frames,
+    form: &MovieForm,
+    steps: Steps<'_>,
+) -> Result<Done, String> {
+    write_movie_output(target, frames, form.chosen(), form.settings(), None, steps)
+        .map(|(done, _)| done)
+}
+
+/// Hands every frame of a movie to `send`, with the sound under it.
+pub(super) fn encode_movie(
+    frames: &Frames,
+    settings: MovieSettings,
+    mix: Option<&anim::audio::Mixer>,
+    paper: bool,
+    steps: Steps<'_>,
+    mut send: impl FnMut(&sue_core::RasterTile2D, &[f32]) -> Result<(), sue_io::MovieError>,
+) -> Result<usize, String> {
+    let mut sound = Vec::new();
+    let (total, pictures) = movie_frames(frames, settings, paper, 0, steps)?;
+    for picture in pictures {
+        let (at, frame, _) = picture?;
+        movie_sound(frames, settings, mix, at, &mut sound);
+        send(&frame, &sound).map_err(movie_error)?;
+    }
+    steps.go_on()?;
+    Ok(total)
+}
 
 fn movie(arena: Arena, picture: EntityId) -> Frames {
     let sequence = anim::timeline(&arena, picture).unwrap().clone();
@@ -50,6 +83,12 @@ fn two_holds(width: u32, height: u32) -> (Frames, EntityId) {
         }
     }
     (movie(arena, picture), folder)
+}
+
+/// The pictures of [`two_holds`] on their own.
+pub(crate) fn two_holds_arena(width: u32, height: u32) -> (Arena, EntityId) {
+    let frames = two_holds(width, height).0;
+    (frames.arena, frames.picture)
 }
 
 #[test]
@@ -548,7 +587,7 @@ fn sequence_area_and_paper_are_independent_and_leave_movie_defaults_alone() {
         let mut data = Vec::new();
         let mut written = 0;
         frames
-            .write_sequence(&form, "png", Steps::NOW, |i, bytes| {
+            .write_sequence(&form, "png", 0, Steps::NOW, |i, bytes| {
                 if i == 17 {
                     data.extend_from_slice(bytes);
                 }
@@ -589,7 +628,7 @@ fn sequence_writes_held_frames_and_switches_at_a_new_exposure() {
     };
     let mut written = 0;
     frames
-        .write_sequence(&form, "png", Steps::NOW, |index, bytes| {
+        .write_sequence(&form, "png", 0, Steps::NOW, |index, bytes| {
             assert_eq!(index, written);
             let tile = sue_io::decode_png(bytes).unwrap().tile;
             assert_eq!([tile.width(), tile.height()], [16, 9]);
@@ -620,7 +659,7 @@ fn sequence_numbers_a_retimed_subrange_from_its_own_start() {
         };
         let mut written = 0;
         frames
-            .write_sequence(&form, "png", Steps::NOW, |index, bytes| {
+            .write_sequence(&form, "png", 0, Steps::NOW, |index, bytes| {
                 assert_eq!(index, written);
                 let tile = sue_io::decode_png(bytes).unwrap().tile;
                 assert_eq!(tile.bytes().unwrap()[0], if index < red { 0 } else { 255 });
@@ -661,7 +700,7 @@ fn transparent_sequence_trial() {
     let canvas = sue_model::picture::size(frames.arena.get_by_id(picture).unwrap()).unwrap();
     let start = Instant::now();
     frames
-        .write_sequence(&form, "png", Steps::NOW, |index, bytes| {
+        .write_sequence(&form, "png", 0, Steps::NOW, |index, bytes| {
             if bytes != prev {
                 let tile = sue_io::decode_png(bytes).unwrap().tile;
                 assert_eq!([tile.width(), tile.height()], canvas);

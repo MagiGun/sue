@@ -504,17 +504,6 @@ impl<W: std::io::Write + std::io::Seek> MovieFile<W> {
         }
     }
 
-    /// Adds the next frame, as [`MovieSink::push_frame`].
-    ///
-    /// # Errors
-    /// A frame of another size or kind, or a failed write.
-    pub fn write_frame(&mut self, frame: &RasterTile2D) -> Result<(), MovieError> {
-        match self {
-            Self::Avi(movie) => movie.write_frame(frame),
-            Self::Mov(movie) => movie.write_frame(frame),
-        }
-    }
-
     /// Adds the next frame, as a [`FrameEncoder`] with the same format
     /// and settings made it.
     ///

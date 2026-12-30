@@ -40,6 +40,7 @@ mod media;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 pub(crate) mod movie_tests;
 pub(crate) mod proof;
+pub(crate) mod queue;
 mod rulers;
 mod saving;
 mod stroke_marks;
@@ -1161,6 +1162,8 @@ pub struct SuePaint {
     pub(crate) select_turn: Option<SelectTurn>,
     /// The exports running in the background.
     pub(crate) exports: exports::Exports,
+    /// The exports waiting in the render queue.
+    pub(crate) queue: queue::Queue,
     /// Show Edited Cel Only: the cel being drawn shows in its animation
     /// folder in place of the one the frame shows.
     pub(crate) edited_cel_only: bool,
@@ -1431,6 +1434,7 @@ impl Default for SuePaint {
             gradient_work: GradientWork::default(),
             select_turn: None,
             exports: exports::Exports::default(),
+            queue: queue::Queue::default(),
             edited_cel_only: false,
             cel_peek: None,
             brush_work: crate::brush_rows::BrushWork::default(),

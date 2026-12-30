@@ -290,6 +290,8 @@ const TITLE_ROOM: f32 = 64.0;
 #[derive(Clone, Debug, Default, PartialEq)]
 struct Footer {
     accept: Option<String>,
+    /// Another way to accept (Add to Queue).
+    alternate: Option<String>,
     cancel: Option<String>,
     extra: Option<String>,
     /// Accepting destroys something: focus starts on Cancel.
@@ -344,7 +346,10 @@ impl Footer {
     }
 
     fn is_empty(&self) -> bool {
-        self.accept.is_none() && self.cancel.is_none() && self.extra.is_none()
+        self.accept.is_none()
+            && self.alternate.is_none()
+            && self.cancel.is_none()
+            && self.extra.is_none()
     }
 }
 
@@ -542,6 +547,7 @@ impl Dialog {
                 Wide,
                 Footer {
                     accept: preview.apply_caption(),
+                    alternate: None,
                     cancel: Some(tr!("cancel")),
                     extra: preview.can_save().then(|| tr!("auto-preview-save")),
                     danger: false,
@@ -615,6 +621,13 @@ impl Dialog {
                         accept: Some(tr!("go-to-frame-go")),
                         ..Footer::ok_cancel()
                     },
+                    AnimDialog::Movie(..) | AnimDialog::Sequence(_) | AnimDialog::Animated(_) => {
+                        Footer {
+                            accept: Some(tr!("export")),
+                            alternate: crate::studio::queue::offered().then(|| tr!("add-to-queue")),
+                            ..Footer::ok_cancel()
+                        }
+                    }
                     _ => ok(),
                 },
             ),
@@ -750,6 +763,9 @@ impl SuePaint {
         if let Dialog::MaterialPack(review) = &dialog {
             host = host.accept_enabled(review.has_selection());
         }
+        if let Some(label) = &look.footer.alternate {
+            host = host.alternate(label.clone());
+        }
         if let Some(label) = &look.footer.extra {
             host = host.extra(label.clone());
         }
@@ -803,14 +819,18 @@ impl SuePaint {
         });
         let mut outcome = shown.inner;
         match shown.answer {
-            Some(Answer::Accept) if outcome == Outcome::Invalid => {}
-            Some(Answer::Accept) => outcome = Outcome::Ok,
+            Some(Answer::Accept | Answer::Alternate) if outcome == Outcome::Invalid => {}
+            Some(answer @ (Answer::Accept | Answer::Alternate)) => {
+                // Read by the export whose file is picked next.
+                self.anim_ui.pending.queue = answer == Answer::Alternate;
+                outcome = Outcome::Ok;
+            }
             Some(Answer::Cancel) => outcome = Outcome::Cancel,
             Some(Answer::Extra) => {
                 self.dialog_extra(cx, &mut dialog);
                 outcome = Outcome::Open;
             }
-            Some(Answer::Alternate) | None => {}
+            None => {}
         }
         // A dialog whose body has its own buttons still takes Enter as
         // OK when nothing holds the keys.

@@ -1547,7 +1547,7 @@ fn save_as_types(saves_clip: bool) -> Vec<FileType> {
 }
 
 /// Shows `path` selected in the system's file manager.
-fn reveal_file(cx: &mut AppletContext<'_>, path: &Path) {
+pub(super) fn reveal_file(cx: &mut AppletContext<'_>, path: &Path) {
     cx.request(ShellRequest::Command(format!(
         "reveal-file:{}",
         path.display()

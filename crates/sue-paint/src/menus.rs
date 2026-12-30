@@ -466,9 +466,8 @@ pub fn menus() -> Vec<Menu> {
                         item("file.duplicate.ppm"),
                     ],
                 ),
-                sub(
-                    &tr!("export-animation"),
-                    vec![
+                sub(&tr!("export-animation"), {
+                    let mut items = vec![
                         item("file.export.sequence"),
                         item("file.export.gif"),
                         item("file.export.apng"),
@@ -478,8 +477,12 @@ pub fn menus() -> Vec<Menu> {
                         item("file.export.cels"),
                         item("file.export.exposure_sheet"),
                         item("file.export.xdts"),
-                    ],
-                ),
+                    ];
+                    if crate::studio::queue::offered() {
+                        items.extend([SEP, item("file.export.queue")]);
+                    }
+                    items
+                }),
                 sub(
                     &tr!("export-multiple-pages"),
                     vec![

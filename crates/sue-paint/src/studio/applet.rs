@@ -836,14 +836,16 @@ impl SueApplet for SuePaint {
         // So do the exports running in the background: each says how it
         // went when it ends.
         self.poll_exports(cx);
+        let queue = self.poll_queue(cx);
         sue_wm::Tick {
             wake: (self
                 .files
                 .batch
                 .as_ref()
                 .is_some_and(sue_wm::job_list::JobList::busy)
-                || self.exports.busy())
-            .then(|| cx.view.now + std::time::Duration::from_millis(100)),
+                || self.exports.busy()
+                || queue)
+                .then(|| cx.view.now + std::time::Duration::from_millis(100)),
             ..sue_wm::Tick::default()
         }
     }
@@ -1128,6 +1130,12 @@ impl SueApplet for SuePaint {
                 if let Some(Dialog::Timelapse(dialog)) = self.dialog.as_mut() {
                     dialog.export.aspect = crate::timelapse::Aspect::Wide;
                 }
+                true
+            }
+            // Add to Queue in an export dialog (the snapshot tour).
+            "dialog/add-to-queue" => {
+                self.dialog = None;
+                self.anim_ui.pending.queue = true;
                 true
             }
             "dialog/close" => {

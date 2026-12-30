@@ -15,12 +15,14 @@ use crate::anim;
 use crate::composite::{self, RenderOptions};
 use crate::dialogs::{AnimDialog, Dialog};
 use crate::studio::SuePaint;
-use crate::studio::exports::{Done, Staged, Steps, What, write_whole};
+use crate::studio::exports::{Done, Staged, Steps, What, write_file, write_whole};
+pub(crate) use job::{Export, Kind, Store};
 
 mod cels;
 mod files;
+mod job;
 #[cfg(test)]
-mod movie_tests;
+pub(crate) mod movie_tests;
 #[cfg(test)]
 mod retained;
 #[cfg(test)]
@@ -34,6 +36,8 @@ pub(crate) struct Pending {
     pub sequence: Option<SequenceForm>,
     pub animated: Option<AnimatedForm>,
     pub cels: Option<CelsForm>,
+    /// Add to Queue was pressed, not Export.
+    pub queue: bool,
 }
 
 /// `tile` scaled to `size` (straight RGBA8), as it is when it is that size
@@ -102,10 +106,12 @@ impl Frames {
     // The crop, format and Paper choice are constant for this snapshot.
     // Reuse one encoded image only while every visual input is unchanged.
     // Each exposure still gets its own file, number and cancellation check.
+    // The pictures before `from` are there already.
     fn write_sequence(
         &self,
         form: &SequenceForm,
         extension: &str,
+        from: usize,
         steps: Steps<'_>,
         mut write: impl FnMut(usize, &[u8]) -> Result<(), String>,
     ) -> Result<(), String> {
@@ -117,7 +123,7 @@ impl Frames {
         let mut previous = None;
         let mut last_source = None;
         let mut bytes = Vec::new();
-        for (index, source) in order.enumerate() {
+        for (index, source) in order.enumerate().skip(from) {
             steps.go_on()?;
             steps.part(index, total, 0.95);
             if last_source == Some(source) {
@@ -189,16 +195,25 @@ fn movie_error(error: sue_io::MovieError) -> String {
     }
 }
 
-/// The timeline mix is read under the retimed output clock. Picture
-/// repeats reuse the scaled tile, but each audio block advances once.
-fn encode_movie(
-    frames: &Frames,
+/// A frame of a movie: its number, the picture, and whether it is another
+/// one than before. The frames of a hold share theirs.
+type MovieFrame = (usize, RasterTile2D, bool);
+
+/// How many frames a movie has, and those from output frame `from` on,
+/// each rendered when it is asked for.
+fn movie_frames<'a>(
+    frames: &'a Frames,
     settings: sue_io::MovieSettings,
-    mix: Option<&anim::audio::Mixer>,
     paper: bool,
-    steps: Steps<'_>,
-    mut send: impl FnMut(&RasterTile2D, &[f32]) -> Result<(), sue_io::MovieError>,
-) -> Result<usize, String> {
+    from: usize,
+    steps: Steps<'a>,
+) -> Result<
+    (
+        usize,
+        impl Iterator<Item = Result<MovieFrame, String>> + use<'a>,
+    ),
+    String,
+> {
     let target = Rate::new(settings.rate.0.max(1), settings.rate.1.max(1));
     let order = retimed(frames.len() as u32, frames.sequence.rate, target);
     let total = order.len();
@@ -209,68 +224,84 @@ fn encode_movie(
     }
     let mut render = frames.renderer(frames.output, paper);
     let mut last: Option<(usize, composite::FrameView, RasterTile2D)> = None;
-    let mut sound = Vec::new();
-    for (at, index) in order.enumerate() {
+    let pictures = order.enumerate().skip(from).map(move |(at, index)| {
         let index = index as usize;
         steps.go_on()?;
         steps.part(at, total, 0.95);
-        if last.as_ref().is_none_or(|(was, ..)| *was != index) {
-            let unavailable = || {
-                tr!(
-                    "movie-frame-unavailable",
-                    number = frames.first() as usize + index + 1
-                )
-            };
-            // Only the view varies within this immutable export. Compare
-            // every input to flatten, including clips, cameras, pins,
-            // motion and opacity even while a cel stays on screen.
-            let view = frames.view(index).ok_or_else(unavailable)?;
-            if let Some((was, previous, _)) = &mut last
-                && *previous == view
-            {
-                *was = index;
-            } else {
-                let frame = render(&view).ok_or_else(unavailable)?;
-                last = Some((
-                    index,
-                    view,
-                    scaled(frame, [settings.width, settings.height]),
-                ));
-            }
+        if let Some((was, _, frame)) = &last
+            && *was == index
+        {
+            return Ok((at, frame.clone(), false));
         }
-        if let Some(mix) = mix {
-            let begin = settings.sound_frames(at);
-            let count = (settings.sound_frames(at + 1) - begin) as usize;
-            sound.resize(count * 2, 0.0);
-            frames.sound_block(mix, begin, &mut sound);
+        let unavailable = || {
+            tr!(
+                "movie-frame-unavailable",
+                number = frames.first() as usize + index + 1
+            )
+        };
+        // Only the view varies within this immutable export. Compare
+        // every input to flatten, including clips, cameras, pins,
+        // motion and opacity even while a cel stays on screen.
+        let view = frames.view(index).ok_or_else(unavailable)?;
+        if let Some((was, previous, frame)) = &mut last
+            && *previous == view
+        {
+            *was = index;
+            return Ok((at, frame.clone(), false));
         }
-        if let Some((_, _, frame)) = &last {
-            send(frame, &sound).map_err(movie_error)?;
+        let frame = render(&view).ok_or_else(unavailable)?;
+        let frame = scaled(frame, [settings.width, settings.height]);
+        last = Some((index, view, frame.clone()));
+        Ok((at, frame, true))
+    });
+    Ok((total, pictures))
+}
+
+/// The timeline's sound under output frame `at`, read under the retimed
+/// output clock: each block advances once, whatever picture is held.
+fn movie_sound(
+    frames: &Frames,
+    settings: sue_io::MovieSettings,
+    mix: Option<&anim::audio::Mixer>,
+    at: usize,
+    sound: &mut Vec<f32>,
+) {
+    if let Some(mix) = mix {
+        let begin = settings.sound_frames(at);
+        let count = (settings.sound_frames(at + 1) - begin) as usize;
+        sound.resize(count * 2, 0.0);
+        frames.sound_block(mix, begin, sound);
+    }
+}
+
+/// Encodes the frames of a format Sue writes itself, from output frame
+/// `from` on. A hold is encoded once.
+fn movie_packets(
+    frames: &Frames,
+    format: sue_io::MovieFormat,
+    settings: sue_io::MovieSettings,
+    from: usize,
+    steps: Steps<'_>,
+    mut send: impl FnMut(usize, &[u8]) -> Result<(), String>,
+) -> Result<usize, String> {
+    let mut encoder = sue_io::FrameEncoder::new(format, settings).map_err(movie_error)?;
+    let mut packet = Vec::new();
+    let paper = !format.keeps_alpha();
+    let (total, pictures) = movie_frames(frames, settings, paper, from, steps)?;
+    for picture in pictures {
+        let (at, frame, fresh) = picture?;
+        if fresh {
+            packet = encoder.encode(&frame).map_err(movie_error)?;
         }
+        send(at, &packet)?;
     }
     steps.go_on()?;
     Ok(total)
 }
 
-/// AVI and ProRes write directly into the atomic temporary file,
-/// including their index. The system MP4 encoder keeps its normal byte
-/// sink. A movie that keeps transparency leaves the Paper out.
-fn write_movie(
-    target: &Path,
-    frames: &Frames,
-    form: &MovieForm,
-    steps: Steps<'_>,
-) -> Result<Done, String> {
-    write_movie_output(target, frames, form.chosen(), form.settings(), steps).map(|(done, _)| done)
-}
-
-fn write_movie_output(
-    target: &Path,
-    frames: &Frames,
-    format: sue_io::MovieFormat,
-    mut settings: sue_io::MovieSettings,
-    steps: Steps<'_>,
-) -> Result<(Done, bool), String> {
+/// The timeline's sound for a movie, unless there is none in its frames.
+/// `settings` have no sound then either.
+fn movie_mix(frames: &Frames, settings: &mut sue_io::MovieSettings) -> Option<anim::audio::Mixer> {
     let mix = settings
         .sound
         .map(|_| anim::audio::Mixer::new(&frames.arena, &frames.sequence))
@@ -278,40 +309,94 @@ fn write_movie_output(
     if mix.is_none() {
         settings.sound = None;
     }
+    mix
+}
+
+/// The system's MP4 encoder gives the whole file at the end. In a browser
+/// it works between frames of the page.
+async fn write_mp4(
+    target: &Path,
+    frames: &Frames,
+    mut settings: sue_io::MovieSettings,
+    steps: Steps<'_>,
+) -> Result<(Done, bool), String> {
+    let mix = movie_mix(frames, &mut settings);
+    let mut movie = sue_platform::movie::Mp4::begin(settings)
+        .await
+        .map_err(movie_error)?;
+    let mut sound = Vec::new();
+    let (total, pictures) = movie_frames(frames, settings, true, 0, steps)?;
+    for picture in pictures {
+        let (at, frame, _) = picture?;
+        movie_sound(frames, settings, mix.as_ref(), at, &mut sound);
+        movie.add(&frame, &sound).await.map_err(movie_error)?;
+    }
+    steps.go_on()?;
+    let bytes = movie.finish().await.map_err(movie_error)?;
+    write_whole(target, &bytes, steps)?;
+    let done = Done {
+        frames: total,
+        bytes: bytes.len(),
+        files: 1,
+    };
+    Ok((done, mix.is_some()))
+}
+
+/// AVI and ProRes write directly into the atomic temporary file,
+/// including their index. A movie that keeps transparency leaves the
+/// Paper out. With a `store` every frame goes there first, and those it
+/// has stay.
+fn write_movie_output(
+    target: &Path,
+    frames: &Frames,
+    format: sue_io::MovieFormat,
+    mut settings: sue_io::MovieSettings,
+    store: Option<&mut Store>,
+    steps: Steps<'_>,
+) -> Result<(Done, bool), String> {
+    if format == sue_io::MovieFormat::Mp4H264 {
+        return sue_platform::movie::now(write_mp4(target, frames, settings, steps))
+            .unwrap_or_else(|| Err(movie_error(sue_io::MovieError::NoEncoder)));
+    }
+    let mix = movie_mix(frames, &mut settings);
+    let mix = mix.as_ref();
     let mut done = Done {
         files: 1,
         ..Done::default()
     };
-    let (mix, paper) = (mix.as_ref(), !format.keeps_alpha());
-    if format != sue_io::MovieFormat::Mp4H264 {
-        sue_platform::fs::write_atomic_seekable(target, |out| {
-            let error = std::io::Error::other;
-            let mut movie = sue_io::MovieFile::begin(format, settings, out)
-                .map_err(movie_error)
-                .map_err(error)?;
-            done.frames = encode_movie(frames, settings, mix, paper, steps, |frame, sound| {
-                if !sound.is_empty() {
-                    movie.write_sound(sound)?;
-                }
-                movie.write_frame(frame)
-            })
-            .map_err(error)?;
-            done.bytes = movie.finish().map_err(movie_error).map_err(error)?;
-            crate::studio::exports::before_writing(target, steps).map_err(error)
-        })
-        .map_err(|error| error.to_string())?;
-    } else {
-        let mut sink = sue_platform::movie::open(format, settings).map_err(movie_error)?;
-        done.frames = encode_movie(frames, settings, mix, paper, steps, |frame, sound| {
+    let store = match store {
+        Some(store) => {
+            let from = store.len();
+            movie_packets(frames, format, settings, from, steps, |_, packet| {
+                store.push(packet)
+            })?;
+            Some(store)
+        }
+        None => None,
+    };
+    write_file(target, steps, |out| {
+        let mut movie = sue_io::MovieFile::begin(format, settings, out).map_err(movie_error)?;
+        let mut sound = Vec::new();
+        let mut add = |at: usize, packet: &[u8]| {
+            movie_sound(frames, settings, mix, at, &mut sound);
             if !sound.is_empty() {
-                sink.push_sound(sound)?;
+                movie.write_sound(&sound).map_err(movie_error)?;
             }
-            sink.push_frame(frame)
-        })?;
-        let bytes = sink.finish().map_err(movie_error)?;
-        done.bytes = bytes.len();
-        write_whole(target, &bytes, steps)?;
-    }
+            movie.write_packet(packet).map_err(movie_error)
+        };
+        done.frames = match store {
+            Some(store) => {
+                for at in 0..store.len() {
+                    steps.go_on()?;
+                    add(at, &store.read(at)?)?;
+                }
+                store.len()
+            }
+            None => movie_packets(frames, format, settings, 0, steps, add)?,
+        };
+        done.bytes = movie.finish().map_err(movie_error)?;
+        Ok(())
+    })?;
     Ok((done, mix.is_some()))
 }
 
@@ -326,8 +411,7 @@ fn write_animated(
 ) -> Result<Done, String> {
     let count = frames.len();
     let mut bytes = 0;
-    sue_platform::fs::write_atomic_seekable(target, |out| {
-        let error = std::io::Error::other;
+    write_file(target, steps, |out| {
         let mut render = frames.renderer(frames.output, true);
         let written = sue_io::write_animation(out, format, frames.sequence.rate, count, |index| {
             steps.go_on()?;
@@ -346,12 +430,10 @@ fn write_animated(
                 Some(size) => scaled(frame, size),
                 None => frame,
             })
-        })
-        .map_err(error)?;
-        bytes = usize::try_from(written).map_err(std::io::Error::other)?;
-        crate::studio::exports::before_writing(target, steps).map_err(error)
-    })
-    .map_err(|error| error.to_string())?;
+        })?;
+        bytes = usize::try_from(written).map_err(|error| error.to_string())?;
+        Ok(())
+    })?;
     Ok(Done {
         frames: count,
         bytes,
@@ -397,7 +479,7 @@ impl SuePaint {
             output: anim::setup::OutputFrame::of(arena, picture).map(|frame| frame.rect()),
             sequence: sequence.clone(),
         };
-        write_movie_output(target, &frames, format, settings, Steps::NOW)
+        write_movie_output(target, &frames, format, settings, None, Steps::NOW)
             .map(|(done, sound)| (done.frames, sound))
     }
 
@@ -587,13 +669,53 @@ impl SuePaint {
                 range: Range::All,
             }
         });
-        let Some(frames) = self.export_frames(&cx.world.arena, form.range, form.camera) else {
+        let kind = Kind::Movie(form.chosen(), form.settings());
+        self.deliver(cx, path, form.range, form.camera, kind);
+    }
+
+    /// Makes an export whose file was picked: at once in the background,
+    /// or in its turn when Add to Queue was pressed.
+    fn deliver(
+        &mut self,
+        cx: &mut AppletContext<'_>,
+        path: &Path,
+        range: Range,
+        camera: bool,
+        kind: Kind,
+    ) {
+        let queue = std::mem::take(&mut self.anim_ui.pending.queue);
+        let Some(frames) = self.export_frames(&cx.world.arena, range, camera) else {
             return;
         };
-        let target = path.to_path_buf();
-        self.run_export(cx, What::Movie, path, move |steps| {
-            write_movie(&target, &frames, &form, steps)
-        });
+        let export = Export {
+            target: path.to_path_buf(),
+            picture: frames.picture,
+            frames: frames.frames.clone(),
+            camera,
+            kind,
+        };
+        let first = match export.first(&frames) {
+            Ok(first) => first,
+            Err(error) => {
+                cx.fail(error);
+                return;
+            }
+        };
+        if queue {
+            self.add_to_queue(cx, export, &first);
+        } else if sue_platform::movie::MP4_BETWEEN_FRAMES
+            && let Kind::Movie(sue_io::MovieFormat::Mp4H264, settings) = export.kind
+        {
+            self.run_export_between_frames(cx, What::Movie, &first, async move |job| {
+                write_mp4(&export.target, &frames, settings, Steps::job(&job))
+                    .await
+                    .map(|(done, _)| done)
+            });
+        } else {
+            self.run_export(cx, export.what(), &first, move |steps| {
+                export.write(&frames, None, steps)
+            });
+        }
     }
 
     /// The frames `range` of the timeline covers, to be flattened as they
@@ -651,13 +773,9 @@ impl SuePaint {
         let (range, camera) = form
             .as_ref()
             .map_or((Range::All, true), |form| (form.range, form.camera));
-        let Some(frames) = self.export_frames(&cx.world.arena, range, camera) else {
-            return;
-        };
         let size = form.as_ref().map(|form| form.size);
         let loops = form.as_ref().map_or(0, |form| form.loops);
         let dither = form.as_ref().is_some_and(|form| form.dither);
-        let target = path.to_path_buf();
         let format = match kind {
             Animated::WebP => sue_io::AnimationFormat::WebP,
             Animated::Apng => sue_io::AnimationFormat::Apng,
@@ -666,58 +784,15 @@ impl SuePaint {
                 dither,
             },
         };
-        self.run_export(cx, What::Animation, path, move |steps| {
-            write_animated(&target, &frames, format, size, steps)
-        });
+        self.deliver(cx, path, range, camera, Kind::Animation(format, size));
     }
 
     /// Numbered pictures, one a frame. They appear together when the last
     /// is made, and none does when the export stops early.
     fn export_sequence(&mut self, cx: &mut AppletContext<'_>, path: &Path) {
         let form = self.anim_ui.pending.sequence.take().unwrap_or_default();
-        let Some(frames) = self.export_frames(&cx.world.arena, form.range, form.camera) else {
-            return;
-        };
-        let extension = path.extension().filter(|_| !form.archive).map_or_else(
-            || form.extension().to_owned(),
-            |ext| ext.to_string_lossy().to_ascii_lowercase(),
-        );
-        let stem = path
-            .file_stem()
-            .map_or_else(|| tr!("frame"), |stem| stem.to_string_lossy().into_owned());
-        let dir = path
-            .parent()
-            .filter(|_| !form.archive)
-            .unwrap_or_else(|| Path::new(""));
-        let total = match form.indices(frames.len() as u32, frames.sequence.rate) {
-            Ok(order) => order.len(),
-            Err(error) => {
-                cx.fail(error);
-                return;
-            }
-        };
-        let mut targets = Vec::with_capacity(total);
-        for index in 0..total {
-            let number = form.first_number + index as u32;
-            let name = form.file_name(&stem, number, &extension);
-            if !super::forms::valid_component(&name) {
-                cx.fail(tr!("sequence-invalid-prefix"));
-                return;
-            }
-            targets.push(dir.join(name));
-        }
-        let pictures = files::Pictures {
-            archive: form.archive.then(|| path.to_owned()),
-            targets,
-        };
-        let Some(first) = pictures.first() else {
-            return;
-        };
-        self.run_export(cx, What::Sequence, &first, move |steps| {
-            pictures.write(steps, |send| {
-                frames.write_sequence(&form, &extension, steps, send)
-            })
-        });
+        let (range, camera) = (form.range, form.camera);
+        self.deliver(cx, path, range, camera, Kind::Sequence(form));
     }
 
     /// The cels each animation folder of the timeline shows, by folder:
