@@ -338,6 +338,17 @@ fn import_onto_canvas(paint: &mut SuePaint, cx: &mut AppletContext<'_>, call: Ca
     ));
 }
 
+/// Chooses the picture of a new node in the Node Compositor.
+pub(crate) fn pick_node_picture(paint: &SuePaint, cx: &mut AppletContext<'_>) {
+    cx.request(ShellRequest::PickFile(
+        FilePick::open(Some(me_id()), "node-picture", &tr!("node-picture"))
+            .extensions(&[
+                "png", "jpg", "jpeg", "jxl", "webp", "bmp", "tif", "tiff", "exr",
+            ])
+            .starting_in(open_dir(paint, cx)),
+    ));
+}
+
 /// Import audio onto the canvas's timeline.
 fn import_audio(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
     if paint

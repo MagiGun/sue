@@ -290,7 +290,7 @@ impl SuePaint {
         cx: &mut AppletContext<'_>,
     ) -> bool {
         let focused = ctx.memory(|memory| memory.focused());
-        if self.anim_ui.graph.take_delete(focused) {
+        if self.nodes.take_delete(focused) || self.anim_ui.graph.take_delete(focused) {
             return true;
         }
         let Some((picture, sequence, _)) = self.current_timeline(&cx.world.arena) else {

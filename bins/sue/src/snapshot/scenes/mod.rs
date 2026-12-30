@@ -48,6 +48,7 @@ mod paint_jobs;
 mod paint_layers;
 mod paint_mixer;
 mod paint_modifiers;
+mod paint_nodes;
 mod paint_palettes;
 mod paint_polish;
 mod paint_redesign_b;
@@ -136,6 +137,10 @@ pub(super) fn run(tour: &mut Tour<'_>) -> Result<(), String> {
                 sue_paint::sample_picture(cx, 1600, 1200)
             });
         return paint_mixer::scenes(tour);
+    }
+    // `SUE_SNAPSHOT_ONLY=nodes` runs the Node Compositor's scenes alone.
+    if std::env::var("SUE_SNAPSHOT_ONLY").as_deref() == Ok("nodes") {
+        return paint_nodes::scenes(tour);
     }
     // `SUE_SNAPSHOT_ONLY=cut` runs the edit lists' scenes alone.
     if std::env::var("SUE_SNAPSHOT_ONLY").as_deref() == Ok("cut") {

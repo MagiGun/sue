@@ -374,6 +374,7 @@ pub(crate) const fn palette_icon_name(palette: Palette) -> &'static str {
         Palette::ToolProperty => "palette-tool-property",
         Palette::SubToolDetail => "wrench",
         Palette::Mixer => "mixer",
+        Palette::Nodes => "nodes",
         Palette::BrushSize => "palette-brush-size",
         Palette::BrushGrid => "palette-brush-grid",
         Palette::Color => "palette-color-wheel",

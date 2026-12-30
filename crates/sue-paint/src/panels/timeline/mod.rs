@@ -174,6 +174,7 @@ pub(crate) const MENU: &[&str] = &[
     "anim.audio.settings",
     "anim.audio.clip_delete",
     "anim.export.audio",
+    "anim.nodes",
 ];
 
 /// How big the cels' pictures on the timeline are, as Clip Studio Paint's

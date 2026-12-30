@@ -22,6 +22,7 @@ mod layer;
 mod layer_property;
 mod material;
 mod navigator;
+pub(crate) mod nodes;
 pub(crate) mod quick_access;
 pub(crate) mod run_button;
 mod search_layer;
@@ -370,6 +371,7 @@ impl SuePaint {
             Palette::BrushGrid => self.brush_size_grid(ui, body.shrink(pad), theme),
             Palette::SubToolDetail => self.sub_tool_detail(ui, body, cx, theme),
             Palette::Mixer => self.mixer_panel(ui, body, cx, theme),
+            Palette::Nodes => self.nodes_panel(ui, body, cx, theme),
             Palette::ColorSlider => {
                 let mut inner = child(ui, body.shrink(pad), "color-slider-palette");
                 self.color_sliders(&mut inner, theme);

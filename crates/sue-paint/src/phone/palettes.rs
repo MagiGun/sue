@@ -68,8 +68,8 @@ impl SuePaint {
             pos2(header.right() - TARGET, header.top()),
             vec2(TARGET, TARGET),
         );
-        // The Audio Mixer in Simple Mode was opened from the timeline.
-        let (from, name) = if self.bare && panel == Palette::Mixer {
+        // In Simple Mode these were opened from the timeline.
+        let (from, name) = if self.bare && matches!(panel, Palette::Mixer | Palette::Nodes) {
             (Sheet::Timeline, tr!("timeline"))
         } else {
             (Sheet::Palettes, tr!("studio-all-palettes"))

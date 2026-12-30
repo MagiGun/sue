@@ -240,6 +240,7 @@ pub(crate) const TREE: &[Entry] = &[
             Item("anim.export.audio"),
         ],
     ),
+    Item("anim.nodes"),
 ];
 
 /// Every command of `entries`, in the order the menu reads them, each
@@ -327,6 +328,7 @@ mod tests {
                 "[Thumbnail Size]",
                 "[Time Unit]",
                 "[Audio]",
+                "anim.nodes",
             ]
         );
         // The Timeline submenu as Clip Studio Paint's: Enable, New,

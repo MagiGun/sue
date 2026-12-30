@@ -1292,6 +1292,7 @@ impl SuePaint {
             "anim-sequence" => self.export_animation(cx, path, false),
             "subview" => self.add_reference(path, cx),
             "model3d" => self.import_3d(cx, path),
+            "node-picture" => self.read_node_picture(cx, path),
             "anim-audio" => self.import_audio(cx, path),
             "anim-sound" => self.write_audio(cx, path),
             "anim-motion-read" => self.import_motion(cx, path),
