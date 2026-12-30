@@ -76,6 +76,8 @@ Sliders), `color` (Color Wheel), `color_slider`, `color_set`,
 | `bar` | The workspace holds the command bar's buttons: the `bar` lines after it replace them |
 | `bar <line>` | A line of `command_bar.txt` after its first ([`paint-command-bar-files.md`](paint-command-bar-files.md)), such as `bar command view.fit`. Sue Paint 0.0.75 wrote `bar hide <command>` and `bar add <command>`, still read: Sue Paint's buttons but those hidden, then those added |
 | `quick` | The workspace holds Quick Access's sets: the `quick` lines after it replace them |
+| `tools` | The workspace keeps the order of the tools (the tick in Register Workspace): the `tools` lines after it arrange them. Left out, picking the workspace leaves the tools as they are |
+| `tools <line>` | A line of a tool layout file after its first ([`tool-layout-format.md`](tool-layout-format.md)), such as `tools sub<tab>pen<tab>G-pen` |
 | `quick <line>` | A line of `quick_access.txt` after its first, such as `quick [Set 1]` |
 
 A palette can occupy one place. If an edited layout lists duplicates, Sue
