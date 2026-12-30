@@ -22,6 +22,7 @@ pub mod brushes;
 mod bytemap;
 pub mod clip;
 pub mod cmc;
+pub mod cut;
 mod formats;
 mod ingest;
 mod jxl;
