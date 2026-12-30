@@ -288,6 +288,7 @@ const WINDOW_PALETTES: [&[(&str, Palette)]; 5] = [
         ("window.auto_actions", Palette::AutoAction),
         ("window.info", Palette::Info),
         ("window.item_bank", Palette::ItemBank),
+        ("window.review", Palette::Review),
         ("window.material", Palette::Material),
     ],
 ];

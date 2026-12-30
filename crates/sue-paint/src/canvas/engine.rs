@@ -1033,7 +1033,10 @@ impl SuePaint {
         // where it shows (Edit Layers with Active Keyframes on, or a cel in
         // a keyed folder).
         // Drawing already includes the animated layer and its folders.
-        let projection = if let Some(member) = self.extras.world.projected {
+        // On a review note only the brush counts: no plane, mask, selection,
+        // ruler or keyframe of the picture has a say.
+        let marking = self.marking();
+        let projection = if let Some(member) = self.extras.world.projected.filter(|_| !marking) {
             let Some((layer, drawing)) = &self.extras.world.ink_map else {
                 return false;
             };
@@ -1048,7 +1051,7 @@ impl SuePaint {
         } else {
             None
         };
-        self.stroke_warp = if projection.is_none() {
+        self.stroke_warp = if projection.is_none() && !marking {
             self.keyed_warp(&cx.world.arena)
         } else {
             None
@@ -1067,8 +1070,7 @@ impl SuePaint {
         // Editing the mask: the pen shows the layer, the eraser hides it,
         // in the mask's own pixels where the mask sits (a vector layer's
         // mask too: it is gray pixels like any other).
-        let mask = doc
-            .mask_edit
+        let mask = (doc.mask_edit && !marking)
             .then(|| doc::mask_of(arena, info.id))
             .flatten()
             .zip(doc::mask_offset(arena, info.id));
@@ -1124,7 +1126,7 @@ impl SuePaint {
         let start = self.layer_point(pos, viewport, size, input_offset);
         let local = plane.as_ref().map_or(start, Plane::local);
         // The picture's rulers, in the stroke's pixels.
-        let rulers = if doc.show_rulers {
+        let rulers = if doc.show_rulers && !marking {
             crate::rulers::Rulers::seen(arena, doc.picture, doc.layer)
                 .shifted([-(offset[0] as f32), -(offset[1] as f32)])
         } else {
@@ -1133,7 +1135,7 @@ impl SuePaint {
         // Snap to Special Ruler, and the picture's own switch.
         // A sub tool with Enable snapping off draws freely past every
         // ruler and the grid (full guide 00:33:16).
-        let snapping = sub.brush_rows.snapping;
+        let snapping = sub.brush_rows.snapping && !marking;
         let special =
             snapping && doc.ruler_on && crate::commands::special_snaps(arena, doc.picture);
         let mut transforms = vec![SAME];
@@ -1192,7 +1194,7 @@ impl SuePaint {
                     .retain(|(key, _)| key != sue_brush::paint::field::ALL_LAYERS);
                 // Other planes and ordinary layers have different maps.
                 // Never erase those rasters at this source's coordinates.
-                if plane.is_some() {
+                if plane.is_some() || marking {
                     Vec::new()
                 } else {
                     erasable_layers(arena, doc.picture, info.id, offset)
@@ -1211,7 +1213,7 @@ impl SuePaint {
         let overflow = sub
             .brush_rows
             .overflow
-            .filter(|_| mask.is_none() && !vector)
+            .filter(|_| mask.is_none() && !vector && !marking)
             .and_then(|o| anti_overflow(arena, doc.picture, info.id, offset, local, o));
         let fenced = overflow.is_some();
         if let Some(region) = overflow {
@@ -1224,7 +1226,7 @@ impl SuePaint {
         let clip = doc
             .selection
             .clone()
-            .filter(|_| !vector)
+            .filter(|_| !vector && !marking)
             .map(|selection| (selection, offset));
         let behaviours = vector || fenced || !brush.is_plain();
         let (lay, canvas) = if behaviours {

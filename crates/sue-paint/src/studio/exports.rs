@@ -59,13 +59,15 @@ pub(crate) enum What {
     Timelapse,
     /// A 3D model's material images, paint and UV maps in a single ZIP.
     Textures,
+    /// A copy for review: flat pictures and the notes.
+    Review,
 }
 
 impl What {
     /// What a failure says, `error` already in the reader's words.
     fn failed(self, error: &str) -> String {
         match self {
-            Self::Book | Self::Textures => cannot(error),
+            Self::Book | Self::Textures | Self::Review => cannot(error),
             Self::Print => tr!("cannot-print", error = crate::why(&error.to_owned())),
             Self::Movie => tr!(
                 "cannot-export-the-movie",
@@ -502,7 +504,7 @@ fn tell(cx: &mut AppletContext<'_>, what: What, path: &Path, how: Ended) {
                     count = done.frames,
                     size = done.bytes.div_ceil(1024)
                 ),
-                What::Sound => tr!("kib", value = done.bytes.div_ceil(1024)),
+                What::Sound | What::Review => tr!("kib", value = done.bytes.div_ceil(1024)),
                 What::Movie | What::Animation | What::Timelapse => tr!(
                     "frames-kib",
                     value = done.bytes.div_ceil(1024),
