@@ -19,7 +19,8 @@ const OWNER: &str = "sue-paint";
 /// A change to the sound that plays fades in over this many samples.
 const BLEND: u64 = 480;
 
-/// A fader or dial held in the Audio Mixer: heard before it is kept.
+/// A fader, dial or effect held in the Audio Mixer: heard before it is
+/// kept.
 pub(super) type Held = (Strip, &'static str, f64);
 
 /// What the transport plays. It is changed in place while it runs, so a
@@ -157,7 +158,11 @@ impl Preview {
             cache.held = self.held;
             return (signature, Arc::clone(&cache.mixer));
         }
-        let mixer = Arc::new(Mixer::held(arena, sequence, self.held));
+        let mut mixer = Mixer::held(arena, sequence, self.held);
+        if let Some(cache) = &self.mix {
+            mixer.keep(&cache.mixer);
+        }
+        let mixer = Arc::new(mixer);
         self.mix = Some(CachedMix {
             picture,
             revision,
@@ -565,27 +570,27 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_held_fader_is_heard_while_playing_without_a_gap_or_a_jump() {
-        use crate::anim::audio::mix::{LEVEL, gain};
-        let rate = Rate::FPS_24;
-        let tone = |at: usize| (at as f32 * 0.05).sin() * 0.5;
+    const RATE: Rate = Rate::FPS_24;
+    const SECONDS: usize = 6;
+
+    fn tone(at: usize) -> f32 {
+        (at as f32 * 0.05).sin() * 0.5
+    }
+
+    /// Plays six seconds of a tone, sixty passes a second, `act` before
+    /// each. Returns what the device played and the picture it is in.
+    fn played(
+        turns: u32,
+        mut act: impl FnMut(u32, &mut AppletContext<'_>, &mut Preview, EntityId),
+    ) -> (World, EntityId, Tape) {
         let mut world = World::default();
-        let seconds = 6;
-        let sound = Entity::new(
-            "Tone",
-            PCMFloat1D::new(
-                MIX_RATE,
-                1,
-                (0..MIX_RATE as usize * seconds).map(tone).collect(),
-            )
-            .unwrap(),
-        );
+        let samples = (0..MIX_RATE as usize * SECONDS).map(tone).collect();
+        let sound = Entity::new("Tone", PCMFloat1D::new(MIX_RATE, 1, samples).unwrap());
         let id = sound.id();
         world.arena.insert(sound);
-        let mut sequence = Sequence::new(rate, MIX_RATE);
+        let mut sequence = Sequence::new(RATE, MIX_RATE);
         let mut track = Track::new("Music", anim::AUDIO);
-        let length = Time::from_frames(24 * seconds as i64, rate);
+        let length = Time::from_frames(24 * SECONDS as i64, RATE);
         track.insert(sue_model::Clip::new(id, Time::ZERO, length));
         sequence.tracks.push(track);
         let picture = Entity::empty("Reel", sue_model::class::IMAGE).with_ext(sequence);
@@ -599,13 +604,8 @@ mod tests {
         let mut tape = Tape::new();
         let mut preview = Preview::default();
         let start = Instant::now();
-        let strip = Strip::Track(0);
-        // Sixty passes a second. The fader goes down to -20 dB over one
-        // second, is let go, and the change is undone two seconds later.
-        let pass = MIX_RATE as usize / 60;
-        let mut asked = Vec::new();
-        for turn in 0..300_u32 {
-            tape.play(pass);
+        for turn in 0..turns {
+            tape.play(PASS);
             let mut cx = AppletContext {
                 world: &mut world,
                 history: &mut history,
@@ -629,6 +629,88 @@ mod tests {
                     interactive: false,
                 },
             };
+            act(turn, &mut cx, &mut preview, picture_id);
+            let elapsed = Duration::from_secs_f64(f64::from(turn) / 60.0);
+            let cursor = Cursor::at(elapsed, 0, (0, 24 * SECONDS as u32 - 1), RATE);
+            preview.sync(
+                &mut cx,
+                (picture_id, cursor.frame),
+                Some((start, cursor)),
+                false,
+            );
+            let sink = cx.audio.as_deref_mut().unwrap();
+            cx.transport.pump(cx.world, sink, 1.0);
+        }
+        (world, picture_id, tape)
+    }
+
+    /// Frames in a pass.
+    const PASS: usize = MIX_RATE as usize / 60;
+
+    #[test]
+    fn held_effects_are_heard_while_playing_without_a_gap_or_a_jump() {
+        use crate::anim::audio::effects::{COMPRESSOR, HIGH, LOW_CUT, MID, REVERB};
+        let strip = Strip::Track(0);
+        // Each goes up over a third of a second and is let go.
+        let names = [LOW_CUT, MID, HIGH, COMPRESSOR, REVERB];
+        let (world, picture_id, tape) = played(300, |turn, cx, preview, picture_id| {
+            let Some((name, step)) = turn
+                .checked_sub(60)
+                .and_then(|turn| Some((*names.get(turn as usize / 24)?, turn % 24)))
+            else {
+                return;
+            };
+            let most = *effects_range(name).end();
+            match step {
+                0..20 => preview.held = Some((strip, name, most * f64::from(step + 1) / 20.0)),
+                20 => {
+                    let (_, _, value) = preview.held.take().unwrap();
+                    let before = anim::timeline(&cx.world.arena, picture_id).unwrap();
+                    let mut after = before.clone();
+                    strip.set_effect(&mut after, name, value);
+                    let edit = anim::set(picture_id, after, "Effects");
+                    assert!(crate::studio::SuePaint::apply(cx, edit));
+                }
+                _ => {}
+            }
+        });
+        assert_eq!(tape.empty, 0, "the device never ran dry");
+        let heard = tape.heard.as_chunks::<2>().0;
+        // At first the tone alone, at last what an export has there.
+        for (at, pair) in heard[..MIX_RATE as usize * 3 / 4].iter().enumerate() {
+            assert_eq!(pair[0], tone(at), "sample {at}");
+        }
+        let sequence = anim::timeline(&world.arena, picture_id).unwrap();
+        assert!(
+            names
+                .iter()
+                .all(|name| { strip.effects(sequence).get(name) == *effects_range(name).end() })
+        );
+        let after = heard.len() - MIX_RATE as usize / 2;
+        let mut wanted = vec![0.0; (heard.len() - after) * 2];
+        Mixer::new(&world.arena, sequence).render(after as u64, &mut wanted);
+        assert_eq!(heard[after..].as_flattened(), wanted);
+        // No click on the way: a click is a jump of the slope, far above
+        // what the tone (0.025 a sample, turning by 0.00125) does itself
+        // at the four times it can be raised to.
+        for at in 2..heard.len() {
+            let [a, b, c] = [heard[at - 2][0], heard[at - 1][0], heard[at][0]];
+            assert!((c - 2.0 * b + a).abs() < 0.02, "sample {at}: {a} {b} {c}");
+        }
+    }
+
+    fn effects_range(name: &str) -> std::ops::RangeInclusive<f64> {
+        crate::anim::audio::effects::range(name)
+    }
+
+    #[test]
+    fn a_held_fader_is_heard_while_playing_without_a_gap_or_a_jump() {
+        use crate::anim::audio::mix::{LEVEL, gain};
+        let strip = Strip::Track(0);
+        // The fader goes down to -20 dB over one second, is let go, and
+        // the change is undone two seconds later.
+        let mut asked = Vec::new();
+        let (_, _, tape) = played(300, |turn, cx, preview, picture_id| {
             let arena = &cx.world.arena;
             let sequence = anim::timeline(arena, picture_id).unwrap();
             let mut level = strip.values(arena, sequence, Time::ZERO)[0];
@@ -643,7 +725,7 @@ mod tests {
                     let edit = strip
                         .set(arena, picture_id, sequence, LEVEL, value, Time::ZERO, ease)
                         .unwrap();
-                    assert!(crate::studio::SuePaint::apply(&mut cx, edit));
+                    assert!(crate::studio::SuePaint::apply(cx, edit));
                     level = value;
                 }
                 240 => {
@@ -653,17 +735,7 @@ mod tests {
                 _ => {}
             }
             asked.push((cx.audio.as_ref().unwrap().played_frames() as usize, level));
-            let elapsed = Duration::from_secs_f64(f64::from(turn) / 60.0);
-            let cursor = Cursor::at(elapsed, 0, (0, 24 * seconds as u32 - 1), rate);
-            preview.sync(
-                &mut cx,
-                (picture_id, cursor.frame),
-                Some((start, cursor)),
-                false,
-            );
-            let sink = cx.audio.as_deref_mut().unwrap();
-            cx.transport.pump(cx.world, sink, 1.0);
-        }
+        });
         assert_eq!(tape.empty, 0, "the device never ran dry");
         let heard = tape.heard.as_chunks::<2>().0;
         assert!(heard.len() > MIX_RATE as usize * 4);

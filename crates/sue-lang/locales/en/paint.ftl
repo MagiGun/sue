@@ -7322,6 +7322,17 @@ mixer-unmute = Unmute { $name }
 mixer-solo = Solo { $name }
 mixer-send = Change Where Audio Goes
 mixer-stems-direct = Only in the full mix: { $tracks }
+mixer-effects-button = Effects
+mixer-effects-of = Low Cut, Equalizer, Compressor and Reverb for { $name }
+mixer-low-cut = Low Cut
+mixer-equalizer = Equalizer
+mixer-eq-low = Low
+mixer-eq-mid = Mid
+mixer-eq-high = High
+mixer-compressor = Compressor
+mixer-reverb = Reverb
+mixer-reverb-size = Size
+mixer-change-effect = Change { $name }
 
 # Edit lists: the storyboard to and from an editing program.
 cut-export = Export Edit List...
@@ -7351,6 +7362,7 @@ cut-from-timeline = There is no storyboard yet. The timeline is sent as it is, a
 cut-stays = Not in the list:
 cut-muted = The track “{ $name }”, which is not heard.
 cut-mixed = Levels, pans and fades. The sounds are written as they were recorded.
+cut-mixed-effects = Levels, pans, fades and effects. The sounds are written as they were recorded.
 cut-track = The sound “{ $name }”. An EDL has four sound tracks, and they are taken there.
 cut-edl-rate = An EDL cannot count { $rate } frames a second. Choose OpenTimelineIO.
 cut-file = Edit list
