@@ -70,6 +70,12 @@ pub struct FrameView {
     /// as its layer color would, the picture itself unchanged (Layer
     /// Settings, Display palette colors on canvas).
     pub palette_colors: bool,
+    /// The one layer or folder that is drawn by itself. It shows even while
+    /// its own eye, or that of a folder around it, is off.
+    pub alone: Option<EntityId>,
+    /// The picture's node compositor as it stands at this frame. Only what
+    /// leaves Sue carries it ([`crate::nodes::finish`]), never the canvas.
+    pub graph: Option<std::sync::Arc<crate::nodes::Plan>>,
 }
 
 impl FrameView {
@@ -317,7 +323,7 @@ pub(super) fn render_layers<S: Depth>(
 
 /// `layers` composited over the rectangle, each pixel's straight RGBA (0
 /// to 1) made into four values by `finish`.
-fn composite_each<T: Copy + Default + Send + Sync>(
+pub(super) fn composite_each<T: Copy + Default + Send + Sync>(
     layers: &mut [super::gather::Layer<'_>],
     [x0, y0, x1, y1]: [u32; 4],
     finish: impl Fn([f32; 4]) -> [T; 4] + Sync,
@@ -429,6 +435,9 @@ pub fn flatten_view(
 ) -> Option<RasterTile2D> {
     let [width, height] = picture::size(arena.get_by_id(picture).ok()?)?;
     let rect = [0, 0, width, height];
+    if let Some(view) = view.filter(|view| view.graph.is_some()) {
+        return crate::nodes::Renderer::new(arena, picture, options).flatten(view);
+    }
     if crate::depth::is_deep(arena, picture) {
         let pixels = render_view16(arena, picture, rect, options, view);
         return RasterTile2D::from_samples16(width, height, PixelFormat::Rgba8, &pixels).ok();

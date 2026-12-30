@@ -776,12 +776,15 @@ pub fn insert_frames(
             })
             .collect()
     });
-    for info in crate::doc::layers(arena, picture) {
-        if moved.as_ref().is_some_and(|ids| !ids.contains(&info.id)) {
+    // The node compositor is on no track. It goes with the whole timeline.
+    let nodes = crate::nodes::Nodes::of(arena, picture).id();
+    let layers = crate::doc::layers(arena, picture);
+    let layers = layers.iter().map(|info| info.id);
+    for layer in layers.chain(nodes.filter(|_| only.is_none())) {
+        if moved.as_ref().is_some_and(|ids| !ids.contains(&layer)) {
             continue;
         }
-        if let Some(shifted) =
-            super::motion::shift_edit(arena, info.id, frame, count, sequence.rate)
+        if let Some(shifted) = super::motion::shift_edit(arena, layer, frame, count, sequence.rate)
         {
             edit = edit.then(shifted);
         }

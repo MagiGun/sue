@@ -1343,7 +1343,11 @@ impl Filter {
 /// Runs `work(y, row)` over each `stride`-long row of `buffer`, the rows
 /// spread over the cores when there are many pixels. Each row is worked
 /// as it would be alone, so the result is the same however it is split.
-fn by_rows<T: Send>(buffer: &mut [T], stride: usize, work: impl Fn(usize, &mut [T]) + Sync) {
+pub(crate) fn by_rows<T: Send>(
+    buffer: &mut [T],
+    stride: usize,
+    work: impl Fn(usize, &mut [T]) + Sync,
+) {
     if stride == 0 {
         return;
     }
@@ -1775,6 +1779,11 @@ fn box_radius_of(radius: f32) -> usize {
     ((radius * radius * 4.0 / 3.0 + 1.0).sqrt() / 2.0)
         .round()
         .max(1.0) as usize
+}
+
+/// How many pixels away [`blur_pixels`] still takes something in.
+pub(crate) fn reach_of_blur(radius: f32) -> u32 {
+    3 * box_radius_of(radius) as u32
 }
 
 /// Line Extraction: where the picture is darker than its surroundings (a

@@ -37,14 +37,14 @@ mod tiles_tests;
 mod view;
 
 pub use bend::{PinWarp, SampleMap};
-pub(crate) use gather::{Artwork, ArtworkSampler, has_clipped_layer};
+pub(crate) use gather::{Artwork, ArtworkSampler, Floats, has_clipped_layer};
 pub use painted::painted_in;
 pub use prepared::PreparedFrame;
 pub use preview::{
     preview, preview_auto_paint, preview_auto_paint_at, preview_frame, preview_rows, reduced_view,
     sampled, sampled_view, signature, thumbnail,
 };
-pub(crate) use rows::shade;
+pub(crate) use rows::{checker, shade};
 pub use stroke::view_step;
 pub use stroke::{BrushLive, share_brush_pool};
 pub(crate) use tiles::each_index;

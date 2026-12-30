@@ -350,6 +350,7 @@ pub fn duplicate_page(
         let strips = crate::anim::audio::mix::entities(sequence);
         ids.extend(strips.into_iter().filter(|id| arena.get_by_id(*id).is_ok()));
     }
+    ids.extend(crate::nodes::entities(arena, page));
     let mut copy =
         sue_core::Bundle::copy_from(arena, &ids, false).map_err(|error| error.to_string())?;
     let id = copy.renew_ids()[&page];
@@ -438,7 +439,10 @@ pub fn separate(
     let half = width / 2;
     let mut fresh = Entity::empty(tr!("right", entity = entity.name()), entity.class());
     for (key, value) in entity.properties().iter() {
-        fresh = fresh.with_property(key, value.clone());
+        // The graph names the layers of the left half.
+        if key != crate::nodes::LINK {
+            fresh = fresh.with_property(key, value.clone());
+        }
     }
     let fresh = fresh
         .with_property(picture::WIDTH, i64::from(width - half))

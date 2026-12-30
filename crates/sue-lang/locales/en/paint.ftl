@@ -7361,3 +7361,36 @@ cut-markers = { $count ->
    *[other] { $count } markers.
 }
 cut-second = A second edit in the same file, “{ $name }”. Only the first one is read.
+
+# The node compositor
+node-compositor = Node Compositor
+node-canvas = Canvas
+node-layer = Layer or Folder
+node-world = World Pass
+node-picture = Picture File
+node-merge = Merge
+node-color = Color
+node-blur = Blur
+node-glow = Glow
+node-transform = Transform
+node-mask = Mask
+node-output = Output
+node-pass-color = Color
+node-pass-light = Light
+node-pass-shadow = Shadow
+node-pass-ink = Ink
+node-pass-depth = Depth
+node-no-layer = Layer missing: { $name }
+node-draft = Draft layers are left out of exports
+node-no-camera = World Space camera missing
+node-no-file = Picture missing: { $name }
+node-no-input = Nothing connected
+node-no-depth = Connect a Depth pass
+node-turn-on = Turn Node Compositor On
+node-turn-off = Turn Node Compositor Off
+node-add = Add { $name }
+node-change = Change { $name }
+node-delete = Delete { $name }
+node-connect = Connect Nodes
+node-disconnect = Disconnect Nodes
+node-loop = This connection would run in a circle

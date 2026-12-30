@@ -1,5 +1,8 @@
 //! Samples of 8 or 16 bits, so one tool works on both.
 //!
+//! Float samples of 0 to 1 are one more, for work that goes through many
+//! steps and is rounded once, at its end.
+//!
 //! A tool's arithmetic counts in levels, 0 to 255, whatever the picture
 //! holds: a [`Depth`] of 8 bits is a whole level, one of 16 bits lies
 //! between them. On 8 bits every formula therefore gives exactly the
@@ -10,7 +13,7 @@ use std::borrow::Cow;
 use crate::component::{PixelFormat, RasterTile2D};
 use crate::error::CoreError;
 
-/// One channel of one pixel, of 8 or 16 bits.
+/// One channel of one pixel, of 8 or 16 bits or float.
 pub trait Depth: Copy + Default + PartialEq + PartialOrd + Send + Sync + 'static {
     /// The largest value: opaque, or full light.
     const FULL: Self;
@@ -27,13 +30,13 @@ pub trait Depth: Copy + Default + PartialEq + PartialOrd + Send + Sync + 'static
     /// The sample of that whole number.
     fn of_raw(raw: u32) -> Self;
     /// The samples of `raster` at this depth, row by row; `None` for float
-    /// pixels.
+    /// pixels, and for bytes read as float.
     fn read(raster: &RasterTile2D) -> Option<Cow<'_, [Self]>>;
     /// A raster of `samples`, which keeps 16 bits when they have them.
     ///
     /// # Errors
-    /// [`CoreError::InvalidBuffer`] if `format` is not of 8-bit samples or
-    /// the length is wrong.
+    /// [`CoreError::InvalidBuffer`] if `format` is not of 8-bit samples (of
+    /// float ones for float) or the length is wrong.
     fn raster(
         width: u32,
         height: u32,
@@ -232,5 +235,96 @@ impl Depth for u16 {
     #[inline]
     fn byte(self) -> u8 {
         crate::split16(self).0
+    }
+}
+
+impl Depth for f32 {
+    const FULL: Self = 1.0;
+    const ZERO: Self = 0.0;
+
+    #[inline]
+    fn level(self) -> f32 {
+        self * 255.0
+    }
+
+    #[inline]
+    fn fraction(self) -> f32 {
+        self
+    }
+
+    #[inline]
+    fn raw(self) -> u32 {
+        u32::from(u16::round(self.level()))
+    }
+
+    #[inline]
+    fn of_raw(raw: u32) -> Self {
+        raw as Self / 65535.0
+    }
+
+    fn read(raster: &RasterTile2D) -> Option<Cow<'_, [Self]>> {
+        raster.f32_samples().map(Cow::Borrowed)
+    }
+
+    fn raster(
+        width: u32,
+        height: u32,
+        format: PixelFormat,
+        samples: Vec<Self>,
+    ) -> Result<RasterTile2D, CoreError> {
+        if format != PixelFormat::RgbaF32 {
+            return Err(CoreError::InvalidBuffer("bytes are not float pixels"));
+        }
+        RasterTile2D::from_f32(width, height, samples)
+    }
+
+    fn on_bytes(pixels: &mut [Self], work: impl FnOnce(&mut [u8])) {
+        let mut bytes: Vec<u8> = pixels.iter().map(|sample| sample.byte()).collect();
+        work(&mut bytes);
+        for (pixel, new) in pixels
+            .as_chunks_mut::<4>()
+            .0
+            .iter_mut()
+            .zip(bytes.as_chunks::<4>().0)
+        {
+            if pixel.map(Depth::byte) != *new {
+                *pixel = new.map(Depth::of_byte);
+            }
+        }
+    }
+
+    #[inline]
+    fn round(level: f32) -> Self {
+        (level / 255.0).clamp(0.0, 1.0)
+    }
+
+    #[inline]
+    fn near(level: f32) -> Self {
+        Self::round(level)
+    }
+
+    #[inline]
+    fn cut(level: f32) -> Self {
+        Self::round(level)
+    }
+
+    #[inline]
+    fn of_byte(byte: u8) -> Self {
+        Self::from(byte) / 255.0
+    }
+
+    #[inline]
+    fn byte(self) -> u8 {
+        u8::round(self.level())
+    }
+
+    #[inline]
+    fn unit(self) -> f32 {
+        self
+    }
+
+    #[inline]
+    fn of_unit(value: f32) -> Self {
+        value.clamp(0.0, 1.0)
     }
 }
