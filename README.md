@@ -77,6 +77,19 @@ project file and one undo history for everything you make.
   piece in Storyboard.
 - Export a movie with sound, an animated GIF or an image sequence.
 
+### Finish it for print or for the screen
+
+- Work in 16 bits a channel, and hand on TIFF, Photoshop and OpenEXR files.
+- Make a CMYK PDF with your printer's profile, a booklet or an EPUB. Letter
+  with your own fonts, and scan drawings from paper on Windows.
+- Give a cut its last look in the Node Compositor: glow, fog, blur and color
+  over your layers, which stay as you drew them.
+- Mix dialogue, music and effects in the Audio Mixer.
+- Send a movie and an edit list to Premiere, Resolve or Avid, and take the
+  changed cut back. The Render Queue makes long exports while you draw on.
+- Work with others: review notes on pages and frames, and a Shared Folder
+  that keeps both versions when two people save.
+
 ### Add depth when you want it
 
 <img src="docs/media/depth.webp" alt="The whale painting with its layers standing at different depths and casting shadows" width="100%">
