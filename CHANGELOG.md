@@ -766,8 +766,12 @@ follow [Semantic Versioning](https://semver.org/).
   heavier letters.
 
 - Black lines stay visible under Show Tone Area.
-- Lettering from a `.clip` keeps its bold, italic, font, size and color
-  for each word, and its alignment, on opening and on export.
+- Lettering from a `.clip` keeps its bold, italic, underline, strike,
+  font, size and color for each word, and its alignment, on opening and
+  on export.
+
+- Words of a text layer that was moved show where they are while you type
+  in them.
 
 - Back to canvas on Sue START names the saved file, as Projects does,
   with the canvas beside it when its name differs.

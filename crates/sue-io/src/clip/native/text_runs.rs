@@ -442,6 +442,135 @@ pub(super) fn write(
     }
 }
 
+// ----- Lines under words (record 16) and through them (record 20) ------------------
+
+/// The stretches of words a record has a line on, joined where they
+/// touch. `None` when it is laid out another way.
+pub(super) fn stretches(data: &[u8]) -> Option<Vec<(u32, u32)>> {
+    let mut out: Vec<(u32, u32)> = Vec::new();
+    if data.is_empty() {
+        return Some(out);
+    }
+    let mut at = 4;
+    for _ in 0..le32_at(data, 0)? {
+        let start = le32_at(data, at)?;
+        let end = start.checked_add(le32_at(data, at + 4)?)?;
+        let size = usize::try_from(le32_at(data, at + 8)?).ok()?;
+        let body = data.get(at + 12..(at + 12).checked_add(size)?)?;
+        at += 12 + size;
+        if end == start || body.first().is_none_or(|on| *on == 0) {
+            continue;
+        }
+        match out.last_mut() {
+            Some(last) if last.1 == start => last.1 = end,
+            Some(last) if last.1 > start => return None,
+            _ => out.push((start, end)),
+        }
+    }
+    (at == data.len()).then_some(out)
+}
+
+/// Which stretches of `runs` have a line under them, or `through` them.
+pub(super) fn lines(runs: &[ClipTextRun], through: bool) -> Vec<(u32, u32)> {
+    let mut out: Vec<(u32, u32)> = Vec::new();
+    let mut end = 0_u32;
+    for run in runs {
+        let start = end;
+        end =
+            end.saturating_add(u32::try_from(run.text.encode_utf16().count()).unwrap_or(u32::MAX));
+        if start == end || !(if through { run.strike } else { run.underline }) {
+            continue;
+        }
+        match out.last_mut() {
+            Some(last) if last.1 == start => last.1 = end,
+            _ => out.push((start, end)),
+        }
+    }
+    out
+}
+
+/// Record 16 or 20, as the full or the short list has it.
+pub(super) fn line_record(lines: &[(u32, u32)], full: bool) -> Vec<u8> {
+    let mut out = Vec::new();
+    if lines.is_empty() {
+        return out;
+    }
+    out.extend(u32::try_from(lines.len()).unwrap_or(0).to_le_bytes());
+    for (start, end) in lines {
+        if full {
+            out.extend(
+                [*start, end - start, 2]
+                    .iter()
+                    .flat_map(|v| v.to_le_bytes()),
+            );
+            out.extend([1, 0]);
+        } else {
+            out.extend([4_u32, 1].iter().flat_map(|v| v.to_le_bytes()));
+        }
+    }
+    out
+}
+
+/// `runs`, the words of `text`, with the lines under and through them
+/// that records 16 and 20 say.
+pub(super) fn lined(
+    runs: Vec<ClipTextRun>,
+    text: &str,
+    records: [Option<&[u8]>; 2],
+) -> Vec<ClipTextRun> {
+    let on = records.map(|data| data.and_then(stretches).unwrap_or_default());
+    // An untrusted list can cut words with a long face into many pieces.
+    let face = runs.iter().map(|run| run.font.len()).max().unwrap_or(0);
+    let cuts = on[0].len() + on[1].len();
+    if cuts == 0 || cuts.saturating_mul(face) > 1 << 22 {
+        return runs;
+    }
+    let mut places = [0; 2];
+    let mut offset = 0_u32;
+    let mut after_cr = false;
+    // The lines at each character the runs have: every one but the second
+    // half of a line break.
+    let mut looks = text.chars().filter_map(|ch| {
+        let look = [0, 1].map(|line| {
+            while on[line]
+                .get(places[line])
+                .is_some_and(|(_, end)| *end <= offset)
+            {
+                places[line] += 1;
+            }
+            on[line]
+                .get(places[line])
+                .is_some_and(|(start, _)| *start <= offset)
+        });
+        offset = offset.saturating_add(ch.len_utf16() as u32);
+        let second = ch == '\n' && after_cr;
+        after_cr = ch == '\r';
+        (!second).then_some(look)
+    });
+    let mut out: Vec<ClipTextRun> = Vec::new();
+    for run in runs {
+        let mut piece: Option<ClipTextRun> = None;
+        for ch in run.text.chars() {
+            let [underline, strike] = looks.next().unwrap_or_default();
+            if let Some(piece) = &mut piece
+                && (piece.underline, piece.strike) == (underline, strike)
+            {
+                piece.text.push(ch);
+                continue;
+            }
+            out.extend(piece.replace(ClipTextRun {
+                text: ch.to_string(),
+                font: run.font.clone(),
+                underline,
+                strike,
+                ..run
+            }));
+        }
+        out.extend(piece.or(Some(run)));
+    }
+    out
+}
+
 fn emphasize(style: &mut ClipTextRun, flags: u32) {
     style.bold |= flags & BOLD != 0;
     style.italic |= flags & ITALIC != 0;
@@ -550,6 +679,47 @@ mod tests {
             data.extend([0; 14]);
         }
         data
+    }
+
+    /// The bytes are those of a text Clip Studio wrote.
+    #[test]
+    fn lines_under_and_through_words_come_and_go() {
+        let struck = [&le_list(&[1, 3, 3, 2])[..], &[1, 0]].concat();
+        let under = [&le_list(&[1, 1, 2, 2])[..], &[1, 0]].concat();
+        let records = record_bytes(&[
+            (16, under.clone()),
+            (20, struck.clone()),
+            (31, b"Example Regular".to_vec()),
+        ]);
+        let mut text = text_of(b"l2-text1", &records).unwrap();
+        let looks: Vec<(&str, bool, bool)> = text
+            .runs
+            .iter()
+            .map(|run| (run.text.as_str(), run.underline, run.strike))
+            .collect();
+        assert_eq!(
+            looks,
+            [
+                ("l", false, false),
+                ("2-", true, false),
+                ("tex", false, true),
+                ("t1", false, false)
+            ]
+        );
+        // They are written as they were read, and a change is alone.
+        let written = |text: &crate::clip::ClipText| {
+            let blobs = text_blobs(text, 72.0);
+            let records = records_of(&blobs.attributes).unwrap();
+            [16, 20].map(|id| super::super::kept(&records, id).unwrap().to_vec())
+        };
+        assert_eq!(written(&text), [under, struck.clone()]);
+        text.runs[1].underline = false;
+        assert_eq!(written(&text), [Vec::new(), struck]);
+        // A line break of two characters counts as two.
+        let across = [&le_list(&[1, 3, 1, 2])[..], &[1, 0]].concat();
+        let two = text_of(b"a\r\nb", &record_bytes(&[(16, across)])).unwrap();
+        assert!(two.runs[1].underline && two.runs[1].text == "b");
+        assert!(!two.runs[0].underline && two.runs[0].text == "a\n");
     }
 
     #[test]
@@ -930,7 +1100,8 @@ mod tests {
         };
         assert_eq!(before.align, crate::clip::ClipAlign::Center);
         let mut text = before.clone();
-        text.runs[0].text = "one or two".into();
+        assert!(!text.runs[0].underline && text.runs[1].underline);
+        text.runs[0].text = "one or ".into();
         let edit = |text: &crate::clip::ClipText, room| {
             super::super::text_blobs_from(text, room, 72.0, &columns).attributes
         };

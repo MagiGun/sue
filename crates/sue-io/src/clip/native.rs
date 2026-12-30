@@ -495,6 +495,14 @@ fn alignment(record: Option<&[u8]>) -> ClipAlign {
     }
 }
 
+/// Which words the text before the edit had a line under or through
+/// (record `id`), where they are now.
+fn kept_lines(before: &Before<'_>, id: u32, moved: text_runs::Moved) -> Option<Vec<(u32, u32)>> {
+    kept(&before.full, id)
+        .and_then(|data| moved.ranges(data))
+        .and_then(|data| text_runs::stretches(&data))
+}
+
 /// The records of a text, in the order Clip Studio writes them. `full`
 /// gives the style runs their data (`TextLayerAttributes`); otherwise
 /// they are written short, as in `TextLayerAddAttributesV01`. A record
@@ -577,6 +585,7 @@ fn text_records(
     let old_size = old_box.map_or([0, 0], |[l, t, r, b]| {
         [r.saturating_sub(l), b.saturating_sub(t)]
     });
+    let lines = |id| text_runs::lines(&text.runs, id == 20);
     let fresh = vec![
         (11, emphasis),
         (26, style(&scale)),
@@ -591,8 +600,8 @@ fn text_records(
         (30, style(&[0; 4])),
         (15, Vec::new()),
         (19, Vec::new()),
-        (16, Vec::new()),
-        (20, Vec::new()),
+        (16, text_runs::line_record(&lines(16), full)),
+        (20, text_runs::line_record(&lines(20), full)),
         (18, style(&[0, 0])),
         (21, Vec::new()),
         (22, Vec::new()),
@@ -656,6 +665,9 @@ fn text_records(
             };
             let data = match id {
                 11 | 31 | 32 | 33 | 39 | 42 | 57 => data,
+                16 | 20 if kept_lines(before, id, moved).is_none_or(|kept| kept != lines(id)) => {
+                    data
+                }
                 12 if full && alignment(Some(kept)) != text.align => data,
                 12..=22 | 26..=30 | 40 | 41 | 65 if full => moved.ranges(kept).unwrap_or(data),
                 34 if color_of(kept) != [r, g, b] => data,
@@ -819,8 +831,8 @@ fn short_text_at(bytes: &[u8], at: usize) -> Option<(String, usize)> {
 }
 
 /// The text a text layer's `TextLayerString` and `TextLayerAttributes`
-/// hold: its words, font family, face and run emphasis, size, color,
-/// alignment and origin, counted from the layer's own place.
+/// hold: its words, font family, face and run emphasis, the lines under
+/// and through words, size, color, alignment and origin, counted from the layer's own place.
 #[must_use]
 pub fn text_of(string: &[u8], attributes: &[u8]) -> Option<ClipText> {
     let text = std::str::from_utf8(string).ok()?;
@@ -844,13 +856,19 @@ pub fn text_of(string: &[u8], attributes: &[u8]) -> Option<ClipText> {
         color,
         bold: false,
         italic: false,
+        underline: false,
+        strike: false,
     });
     let flags = find(33)
         .and_then(|data| le32_at(data, 0))
         .or_else(|| find(11).and_then(text_runs::short_flags))
         .unwrap_or(0);
     Some(ClipText {
-        runs: text_runs::read(text, style, flags, find(11), &faces),
+        runs: text_runs::lined(
+            text_runs::read(text, style, flags, find(11), &faces),
+            text,
+            [16, 20].map(find),
+        ),
         at,
         frame: None,
         vertical: false,
@@ -1303,6 +1321,8 @@ mod tests {
                 color: [255, 0x32, 0x64, 255],
                 bold: false,
                 italic: false,
+                underline: false,
+                strike: false,
             }],
             at: [1057.0, 354.0],
             frame: Some([66.0, 36.0]),

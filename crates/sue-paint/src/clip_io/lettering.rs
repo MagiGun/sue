@@ -177,6 +177,8 @@ mod tests {
                 color: [24, 52, 89, 255],
                 bold,
                 italic,
+                underline: false,
+                strike: false,
             }],
             at: [12.0, 7.0],
             frame: None,

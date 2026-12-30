@@ -154,7 +154,7 @@ fn font_row(ui: &mut Ui, sub: &mut SubTool, theme: &Theme) {
     let shown = if sub.font.is_empty() {
         tr!("default-font-inter")
     } else {
-        sub.font.clone()
+        sue_wm::fonts::shown(&sub.font)
     };
     let open_id = egui::Id::unique("sue-paint-text-tool-font-open");
     let mut open = ui.data(|data| data.get_temp::<bool>(open_id).unwrap_or(false));

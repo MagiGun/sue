@@ -540,6 +540,8 @@ fn two_runs(at: [f32; 2]) -> ClipText {
                 color: [0, 0, 0, 255],
                 bold: false,
                 italic: false,
+                underline: false,
+                strike: false,
             },
             ClipTextRun {
                 text: "w\u{f6}rld \u{65e5}\u{672c}".to_owned(),
@@ -548,6 +550,8 @@ fn two_runs(at: [f32; 2]) -> ClipText {
                 color: [200, 20, 40, 255],
                 bold: true,
                 italic: true,
+                underline: false,
+                strike: false,
             },
         ],
         at,
@@ -1766,6 +1770,8 @@ mod tests {
                 color: [0, 0, 0, 255],
                 bold: true,
                 italic: true,
+                underline: false,
+                strike: false,
             }],
             at: [0.0, 0.0],
             frame: None,
@@ -1778,7 +1784,7 @@ mod tests {
         // byte is the twelfth.
         assert_eq!(bytes[11], 3);
         assert_eq!(p::decode_content("text", &bytes).unwrap(), text);
-        bytes[11] = 7;
+        bytes[11] = 16;
         assert!(p::decode_content("text", &bytes).is_err());
         let rulers = every_kind(20, 10, 3)
             .all_layers()

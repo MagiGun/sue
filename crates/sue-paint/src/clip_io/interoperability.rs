@@ -215,6 +215,8 @@ fn words() -> ClipText {
             color: [10, 20, 30, 255],
             bold: true,
             italic: true,
+            underline: false,
+            strike: false,
         }],
         at: [2.0, 3.0],
         frame: None,
@@ -276,6 +278,8 @@ fn mixed_words() -> ClipText {
         text: text.into(),
         bold,
         italic,
+        underline: false,
+        strike: false,
         ..mixed.runs[0].clone()
     })
     .into();

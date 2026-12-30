@@ -235,6 +235,10 @@ pub struct ClipTextRun {
     pub bold: bool,
     /// Italic.
     pub italic: bool,
+    /// Underlined.
+    pub underline: bool,
+    /// Struck through.
+    pub strike: bool,
 }
 
 /// How lines of text line up.

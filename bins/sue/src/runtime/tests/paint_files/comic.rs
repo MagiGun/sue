@@ -40,6 +40,8 @@ fn sample(name: &str) -> Vec<u8> {
             color: [0, 0, 0, 255],
             bold: true,
             italic: false,
+            underline: false,
+            strike: false,
         }],
         at: [10., 10.],
         frame: None,

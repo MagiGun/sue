@@ -1,19 +1,22 @@
 //! Several text boxes on one text layer. Clip Studio keeps the first in
-//! the columns of an ordinary text layer and the others in three more,
-//! each a row of items with their length in front.
+//! the columns of an ordinary text layer and the others in two more, each
+//! a row of items with their length in front. The short lists of all the
+//! boxes follow each other in the one column an ordinary text has.
 //!
 //! Sue has one text to a layer. So such a layer comes in as a folder of
 //! text layers that carries the native row ([`split`]), and goes out as
 //! the one layer it was ([`join`]) while every layer in the folder is a
 //! text Clip Studio can hold that way.
 
-use super::super::ClipLayer;
+use std::iter::once;
+
 use super::super::kinds::ClipContent;
 use super::super::model::{ClipDrawColor, FOLDER};
 use super::super::schema::composite_of;
+use super::super::{ClipBitmap, ClipLayer};
 use super::{
-    Columns, DRAWN, Value, as_clip_studio_reads, clip_studio_fit, column, content_of_columns,
-    le32_at, records_of, short_records, text_columns, text_of,
+    Columns, DRAWN, Value, as_clip_studio_reads, clip_studio_fit, column, content_of_columns, kept,
+    le32_at, numbers, records_of, text_columns, text_of,
 };
 
 const STRING: &str = "TextLayerString";
@@ -21,9 +24,8 @@ const ATTRIBUTES: &str = "TextLayerAttributes";
 const SHORT: &str = "TextLayerAddAttributesV01";
 const STRINGS: &str = "TextLayerStringArray";
 const STYLES: &str = "TextLayerAttributesArray";
-const SHORTS: &str = "TextLayerAddAttributesV01Array";
 /// The columns that hold the boxes.
-const TEXT: [&str; 6] = [STRING, ATTRIBUTES, SHORT, STRINGS, STYLES, SHORTS];
+const TEXT: [&str; 5] = [STRING, ATTRIBUTES, SHORT, STRINGS, STYLES];
 /// More boxes than this on one layer is a broken file.
 const MOST: usize = 4096;
 
@@ -64,35 +66,97 @@ fn pack<'a>(items: impl Iterator<Item = &'a [u8]>) -> Vec<u8> {
     out
 }
 
-/// The short lists of the boxes after the first, each as the column of a
-/// single box has it, with the length in front. `None` for a list laid
-/// out another way. The flag says whether the length was there already.
-fn shorts(columns: &Columns, count: usize) -> Option<(Vec<Vec<u8>>, bool)> {
-    let items = unpack(blob(columns, SHORTS)?)?;
-    if items.len() != count {
-        return None;
-    }
-    if items.iter().all(|item| short_records(item).is_some()) {
-        return Some((items.into_iter().map(<[u8]>::to_vec).collect(), true));
-    }
-    items
-        .iter()
-        .all(|item| records_of(item).is_some_and(|list| !list.is_empty()))
-        .then(|| {
-            let lists = items.iter().map(|item| pack(std::iter::once(*item)));
-            (lists.collect(), false)
-        })
+/// The short lists of `count` boxes, each as the column of a single box
+/// has it, with the length in front. `None` for a list laid out another
+/// way.
+fn shorts(columns: &Columns, count: usize) -> Option<Vec<Vec<u8>>> {
+    let items = unpack(blob(columns, SHORT)?)?;
+    let read = |item: &&[u8]| records_of(item).is_some_and(|list| !list.is_empty());
+    (items.len() == count && items.iter().all(read))
+        .then(|| items.into_iter().map(|item| pack(once(item))).collect())
 }
 
-/// Whether every column about the boxes is one Sue can write again.
+/// Whether every column about the `count` boxes is one Sue can write
+/// again.
 fn understood(columns: &Columns, count: usize) -> bool {
-    (blob(columns, SHORTS).is_none() || shorts(columns, count).is_some())
+    (blob(columns, SHORT).is_none() || shorts(columns, count).is_some())
         && columns.iter().all(|(name, _)| {
             !name.starts_with("TextLayer")
                 || !name.contains("Array")
                 || TEXT.contains(&name.as_str())
                 || blob(columns, name).is_none()
         })
+}
+
+// ----- The picture of the words ----------------------------------------------------
+
+/// Where the words in the style records `style` show, from the layer's own
+/// place: the bounds of the box as it is turned and slanted (record 64),
+/// around the middle of the plain one (record 42).
+fn area(style: &[u8]) -> Option<[f64; 4]> {
+    let records = records_of(style)?;
+    let [x0, y0, x1, y1] = numbers::<4>(kept(&records, 42)?)?.map(f64::from);
+    let turned = kept(&records, 64).and_then(numbers::<8>).map(|corners| {
+        let size = |from: usize| {
+            let at = [0, 2, 4, 6].map(|corner| corners[corner + from]);
+            let (least, most) = (at.iter().min(), at.iter().max());
+            (f64::from(*most.unwrap_or(&0)) - f64::from(*least.unwrap_or(&0))) / 100.0
+        };
+        [size(0), size(1)]
+    });
+    let [w, h] = turned.unwrap_or([x1 - x0, y1 - y0]);
+    let (x, y) = (f64::midpoint(x0, x1), f64::midpoint(y0, y1));
+    Some([x - w / 2.0, y - h / 2.0, x + w / 2.0, y + h / 2.0])
+}
+
+/// The picture Clip Studio kept of all the words of `layer`, cut into one
+/// for each of `areas`: a pixel goes to the words it is nearest to. So
+/// they look as they did until someone changes them.
+fn cut(layer: &ClipLayer, areas: &[[f64; 4]]) -> Option<Vec<Option<(ClipBitmap, [i64; 2])>>> {
+    let pixels = layer.pixels.as_ref()?.decode().ok()?;
+    if pixels.channels != 4 || areas.len() > 256 {
+        return None;
+    }
+    let width = pixels.width as usize;
+    let owner = |x: usize, y: usize| {
+        let at = [x, y].map(|v| v as f64 + 0.5);
+        let at: [f64; 2] = std::array::from_fn(|i| at[i] + layer.render_offset[i] as f64);
+        let far = |area: &[f64; 4]| {
+            let out = |i: usize| (area[i] - at[i]).max(at[i] - area[i + 2]).max(0.0);
+            let middle = |i: usize| f64::midpoint(area[i], area[i + 2]) - at[i];
+            (out(0).hypot(out(1)), middle(0).hypot(middle(1)))
+        };
+        (0..areas.len()).min_by(|a, b| {
+            let (a, b) = (far(&areas[*a]), far(&areas[*b]));
+            a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1))
+        })
+    };
+    let inked = pixels.data.as_chunks::<4>().0.iter().enumerate();
+    let mut parts = vec![Vec::new(); areas.len()];
+    for (index, pixel) in inked.filter(|(_, pixel)| pixel[3] != 0) {
+        let (x, y) = (index % width, index / width);
+        parts[owner(x, y)?].push((x, y, *pixel));
+    }
+    let made = parts.into_iter().map(|part| {
+        let (x0, x1) = (
+            part.iter().map(|p| p.0).min()?,
+            part.iter().map(|p| p.0).max()?,
+        );
+        let (y0, y1) = (
+            part.iter().map(|p| p.1).min()?,
+            part.iter().map(|p| p.1).max()?,
+        );
+        let (w, h) = (x1 - x0 + 1, y1 - y0 + 1);
+        let mut data = vec![0; w * h * 4];
+        for (x, y, pixel) in part {
+            let to = ((y - y0) * w + x - x0) * 4;
+            data[to..to + 4].copy_from_slice(&pixel);
+        }
+        let bitmap = ClipBitmap::color(u32::try_from(w).ok()?, u32::try_from(h).ok()?, &data);
+        let [x, y] = layer.render_offset;
+        Some((bitmap, [x + x0 as i64, y + y0 as i64]))
+    });
+    Some(made.collect())
 }
 
 fn effect(name: &str) -> bool {
@@ -127,9 +191,10 @@ pub fn split(layer: &ClipLayer) -> Option<Boxes> {
         return None;
     }
     let first = column(columns, STRING).and_then(Value::bytes)?;
-    let extra = shorts(columns, strings.len()).map(|(lists, _)| lists);
+    let extra = shorts(columns, strings.len() + 1);
     let mut lines = Vec::new();
-    for (index, (words, style)) in std::iter::once((first, blob(columns, ATTRIBUTES)?))
+    let mut areas = Vec::new();
+    for (index, (words, style)) in once((first, blob(columns, ATTRIBUTES)?))
         .chain(strings.into_iter().zip(styles))
         .enumerate()
     {
@@ -137,10 +202,6 @@ pub fn split(layer: &ClipLayer) -> Option<Boxes> {
         if text.plain().trim().is_empty() {
             continue;
         }
-        let short = match index.checked_sub(1) {
-            None => blob(columns, SHORT),
-            Some(index) => extra.as_ref().map(|lists| lists[index].as_slice()),
-        };
         let mut row: Columns = columns
             .iter()
             .filter(|(name, _)| shared(name))
@@ -148,9 +209,10 @@ pub fn split(layer: &ClipLayer) -> Option<Boxes> {
             .collect();
         row.push((STRING.to_owned(), Value::Blob(words.to_vec())));
         row.push((ATTRIBUTES.to_owned(), Value::Blob(style.to_vec())));
-        if let Some(short) = short {
-            row.push((SHORT.to_owned(), Value::Blob(short.to_vec())));
+        if let Some(lists) = &extra {
+            row.push((SHORT.to_owned(), Value::Blob(lists[index].clone())));
         }
+        areas.push(area(style)?);
         let name = text.plain();
         let name = name.trim().lines().next().unwrap_or_default();
         lines.push(ClipLayer {
@@ -167,6 +229,12 @@ pub fn split(layer: &ClipLayer) -> Option<Boxes> {
     }
     if lines.is_empty() || lines.len() == 1 && !first.is_empty() {
         return None;
+    }
+    for (line, part) in lines.iter_mut().zip(cut(layer, &areas).unwrap_or_default()) {
+        if let Some((bitmap, at)) = part {
+            line.pixels = Some(bitmap);
+            line.render_offset = at;
+        }
     }
     let mut folder = ClipLayer {
         folder: 1,
@@ -290,7 +358,7 @@ fn joined(folder: &ClipLayer, dpi: f64) -> Option<(ClipLayer, bool)> {
             .iter()
             .zip(&boxes)
             .all(|(line, now)| blobs(line, folder.offset, dpi).as_ref() == Some(now));
-    let count = unpack(blob(&folder.columns, STRINGS)?)?.len();
+    let count = unpack(blob(&folder.columns, STRINGS)?)?.len() + 1;
     if !same && !understood(&folder.columns, count) {
         return None;
     }
@@ -313,26 +381,23 @@ fn joined(folder: &ClipLayer, dpi: f64) -> Option<(ClipLayer, bool)> {
         let mut put = |name: &str, bytes| {
             layer.columns.push((name.to_owned(), Value::Blob(bytes)));
         };
-        let [string, style, short] = &boxes[0];
+        let [string, style, _] = &boxes[0];
         put(STRING, string.clone());
         put(ATTRIBUTES, style.clone());
-        if !short.is_empty() {
-            put(SHORT, short.clone());
+        // The lists say the same as the long ones: all boxes, or none.
+        if boxes.iter().all(|[_, _, short]| !short.is_empty()) {
+            put(
+                SHORT,
+                boxes
+                    .iter()
+                    .flat_map(|[_, _, short]| short.iter().copied())
+                    .collect(),
+            );
         }
         let rest = &boxes[1..];
         if !rest.is_empty() {
             put(STRINGS, pack(rest.iter().map(|[string, _, _]| &string[..])));
             put(STYLES, pack(rest.iter().map(|[_, style, _]| &style[..])));
-            if let Some((_, headed)) = shorts(&folder.columns, count) {
-                let from = if headed { 0 } else { 4 };
-                put(
-                    SHORTS,
-                    pack(
-                        rest.iter()
-                            .map(|[_, _, short]| short.get(from..).unwrap_or_default()),
-                    ),
-                );
-            }
         }
         layer.pixels = None;
         layer.thumbnail = None;

@@ -564,13 +564,11 @@ impl SuePaint {
             && let Some(entity) = arena.get_by_id(layer).ok()
             && let Some(lettering) = Lettering::of(entity)
         {
-            let [x, y] = sue_model::picture::LayerStyle::of(entity).offset;
-            let on = pos2(p.x - x as f32, p.y - y as f32);
             if self.layer() != Some(layer) {
                 self.pick_layers(arena, &[layer], crate::select::Op::Replace);
                 self.reveal_layer_row(arena);
             }
-            self.begin_typing(cx, Some(layer), lettering, Some(on));
+            self.begin_typing(cx, Some(layer), lettering, Some(p));
             return;
         }
         let look = self.text_look();
@@ -689,6 +687,8 @@ pub(crate) struct Typing {
     pub layer: Option<EntityId>,
     /// The words as typed so far.
     pub lettering: Lettering,
+    /// How far its layer was moved. The words are placed from its corner.
+    moved: egui::Vec2,
     /// The edited layer's pixels as they were (it shows empty while its
     /// words are typed over it).
     before: Option<Vec<u8>>,
@@ -843,6 +843,7 @@ impl Typing {
 
     /// The character nearest `p` (picture pixels).
     fn index_at(&self, p: Pos2) -> usize {
+        let p = p - self.moved;
         let far = |slot: &sue_type::raster::CaretSlot| {
             pos2(
                 (slot.top[0] + slot.bottom[0]) / 2.0,
@@ -858,6 +859,7 @@ impl Typing {
 
     /// Whether `p` (picture pixels) is on the words.
     pub(crate) fn holds(&self, p: Pos2) -> bool {
+        let p = p - self.moved;
         self.area()
             .is_some_and(|[x0, y0, x1, y1]| (x0..=x1).contains(&p.x) && (y0..=y1).contains(&p.y))
     }
@@ -904,10 +906,17 @@ impl SuePaint {
             Look::of(&lettering).show(self.toolbox.current_mut());
         }
         let settings = self.text_look();
+        let moved = layer
+            .and_then(|layer| cx.world.arena.get_by_id(layer).ok())
+            .map_or(egui::Vec2::ZERO, |entity| {
+                let [x, y] = sue_model::picture::LayerStyle::of(entity).offset;
+                egui::vec2(x as f32, y as f32)
+            });
         let mut typing = Typing {
             settings,
             layer,
             lettering,
+            moved,
             before,
             picture,
             drawn: None,
@@ -1057,7 +1066,8 @@ impl SuePaint {
             // Another frame sees whether the change is over.
             ui.ctx().request_repaint();
         }
-        let screen = |[x, y]: [f32; 2]| view.to_screen(viewport, size, pos2(x, y));
+        let moved = typing.moved;
+        let screen = |[x, y]: [f32; 2]| view.to_screen(viewport, size, pos2(x, y) + moved);
         let ctx = ui.ctx().clone();
         if let Some((caret, anchor)) = typing.place.take() {
             let mut state = egui::text_edit::TextEditState::load(&ctx, id).unwrap_or_default();
@@ -1306,6 +1316,31 @@ mod tests {
         }
         assert_eq!(Lettering::of(&entity), Some(lettering));
         assert!(area_of(&entity).is_some());
+    }
+
+    #[test]
+    fn words_of_a_moved_layer_are_typed_where_they_show() {
+        crate::canvas::with_test_layers(Vec::new(), |paint, cx, _| {
+            let page = paint.picture().unwrap();
+            let size = cx.world.arena.get_by_id(page).ok();
+            let [w, h] = size.and_then(sue_model::picture::size).unwrap();
+            let mut words = Lettering::new([3.0, 4.0], [1, 2, 3]);
+            words.content = "Title".to_owned();
+            words.size = 8.0;
+            let layer = text_layer(&words, w, h).unwrap();
+            let layer = layer.with_property(sue_model::picture::X, 500_i64);
+            let title = layer.id();
+            let spawn = crate::doc::landed(&cx.world.arena, page, None, layer);
+            assert!(SuePaint::apply(cx, spawn));
+            let [x0, y0, x1, y1] = area_of(cx.world.arena.get_by_id(title).unwrap()).unwrap();
+            let middle = (y0 + y1) / 2.0;
+            // The end of the words, where they show.
+            paint.text_at(pos2(x1 + 500.0, middle), cx);
+            let typing = paint.typing.as_ref().unwrap();
+            assert_eq!((typing.layer, typing.place), (Some(title), Some((5, 5))));
+            assert!(typing.holds(pos2(x0 + 501.0, middle)));
+            assert!(!typing.holds(pos2(x0 + 1.0, middle)));
+        });
     }
 
     #[test]

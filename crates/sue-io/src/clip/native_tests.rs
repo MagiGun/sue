@@ -28,6 +28,8 @@ fn text(words: &str) -> ClipContent {
             color: [20, 30, 40, 255],
             bold: false,
             italic: false,
+            underline: false,
+            strike: false,
         }],
         at: [12.0, 30.0],
         frame: None,

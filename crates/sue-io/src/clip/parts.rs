@@ -129,7 +129,10 @@ fn text(w: &mut Writer, value: &ClipText) {
         w.str(&run.font);
         w.f32(run.size);
         rgba(w, run.color);
-        w.u8(u8::from(run.bold) | u8::from(run.italic) << 1);
+        let styles = [run.bold, run.italic, run.underline, run.strike];
+        w.u8((0..)
+            .zip(styles)
+            .fold(0, |all, (bit, on)| all | u8::from(on) << bit));
     }
     point(w, value.at);
     match value.frame {
@@ -158,7 +161,7 @@ fn read_text(r: &mut Reader<'_>) -> Result<ClipText> {
         let size = r.f32()?;
         let color = read_rgba(r)?;
         let style = r.u8()?;
-        if style > 3 {
+        if style > 15 {
             return Err(r.error("a text style is not known"));
         }
         runs.push(ClipTextRun {
@@ -168,6 +171,8 @@ fn read_text(r: &mut Reader<'_>) -> Result<ClipText> {
             color,
             bold: style & 1 != 0,
             italic: style & 2 != 0,
+            underline: style & 4 != 0,
+            strike: style & 8 != 0,
         });
     }
     let at = read_point(r)?;

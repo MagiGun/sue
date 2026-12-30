@@ -144,6 +144,12 @@ pub struct FontFace {
     pub index: u32,
     /// The family it belongs to, e.g. `Georgia`.
     pub family: String,
+    /// The family older programs know it in, of at most four faces, e.g.
+    /// `Calibri Light` for a face of `Calibri`.
+    pub group: String,
+    /// The name printers and other programs' files know it by, e.g.
+    /// `ComicSansMS-Bold`.
+    pub postscript: String,
     /// Its style name, e.g. `Bold Italic`.
     pub style: String,
     /// Its weight, 100 (thin) to 900 (black); 400 is regular, 700 bold.
@@ -319,16 +325,54 @@ pub fn families() -> Vec<String> {
     names
 }
 
-/// The installed family named `name` (any case).
+/// The installed family named `name` (any case), or the one another
+/// program's file means by it: `Calibri Light` and `Calibri-Light` for the
+/// light face of `Calibri`, `ComicSansMS` for `Comic Sans MS`.
 #[must_use]
 pub fn find(name: &str) -> Option<FontFamilyInfo> {
     let mut library = library();
     library.poll();
-    library
-        .families
+    let families = &library.families;
+    families
         .iter()
         .find(|family| family.name.eq_ignore_ascii_case(name))
         .cloned()
+        .or_else(|| known_as(families, name))
+}
+
+/// The name to show for the font `name` of a text: its family's, or
+/// `name` as it is while no installed one goes by it.
+#[must_use]
+pub fn shown(name: &str) -> String {
+    find(name).map_or_else(|| name.to_owned(), |family| family.name)
+}
+
+/// The faces of `families` that go by `name` in other programs.
+fn known_as(families: &[FontFamilyInfo], name: &str) -> Option<FontFamilyInfo> {
+    let same = |known: &str| !known.is_empty() && known.eq_ignore_ascii_case(name);
+    let faces = || families.iter().flat_map(|family| &family.faces);
+    if let Some(face) = faces()
+        .find(|face| same(&face.group))
+        .or_else(|| faces().find(|face| same(&face.postscript)))
+    {
+        // The name of a bold or italic face is that face, whatever else its
+        // family has.
+        let whole = same(&face.group) || !(face.italic || face.weight >= 600);
+        return Some(FontFamilyInfo {
+            name: if whole { &face.group } else { &face.postscript }.clone(),
+            faces: faces()
+                .filter(|other| {
+                    if whole {
+                        other.group == face.group
+                    } else {
+                        *other == face
+                    }
+                })
+                .cloned()
+                .collect(),
+        });
+    }
+    None
 }
 
 /// The first of `names` that is installed, else [`SANS`].
@@ -941,6 +985,8 @@ fn read_face(file: &mut File, path: &Path, index: u32, offset: u64) -> Option<Fo
     };
     let family = read(ttf_parser::name_id::TYPOGRAPHIC_FAMILY)
         .or_else(|| read(ttf_parser::name_id::FAMILY))?;
+    let group = read(ttf_parser::name_id::FAMILY).unwrap_or_else(|| family.clone());
+    let postscript = read(ttf_parser::name_id::POST_SCRIPT_NAME).unwrap_or_default();
     let style = read(ttf_parser::name_id::TYPOGRAPHIC_SUBFAMILY)
         .or_else(|| read(ttf_parser::name_id::SUBFAMILY))
         .unwrap_or_else(|| "Regular".to_owned());
@@ -963,6 +1009,8 @@ fn read_face(file: &mut File, path: &Path, index: u32, offset: u64) -> Option<Fo
         path: path.to_path_buf(),
         index,
         family,
+        group,
+        postscript,
         style,
         weight,
         italic,
@@ -974,6 +1022,66 @@ fn read_face(file: &mut File, path: &Path, index: u32, offset: u64) -> Option<Fo
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_family_is_found_by_the_names_other_programs_give_it() {
+        let face = |family: &str, group: &str, postscript: &str, weight, italic| FontFace {
+            path: PathBuf::new(),
+            index: 0,
+            family: family.to_owned(),
+            group: group.to_owned(),
+            postscript: postscript.to_owned(),
+            style: String::new(),
+            weight,
+            italic,
+            monospace: false,
+            ranges: 0,
+        };
+        let families = [
+            FontFamilyInfo {
+                name: "Calibri".to_owned(),
+                faces: vec![
+                    face("Calibri", "Calibri Light", "Calibri-Light", 300, false),
+                    face("Calibri", "Calibri Light", "Calibri-LightItalic", 300, true),
+                    face("Calibri", "Calibri", "Calibri", 400, false),
+                    face("Calibri", "Calibri", "Calibri-Bold", 700, false),
+                ],
+            },
+            FontFamilyInfo {
+                name: "Comic Sans MS".to_owned(),
+                faces: vec![face(
+                    "Comic Sans MS",
+                    "Comic Sans MS",
+                    "ComicSansMS",
+                    400,
+                    false,
+                )],
+            },
+        ];
+        let found = |name: &str| {
+            known_as(&families, name).map(|info| {
+                let weights = info
+                    .faces
+                    .iter()
+                    .map(|face| face.weight)
+                    .collect::<Vec<_>>();
+                (info.name, weights)
+            })
+        };
+        let light = Some(("Calibri Light".to_owned(), vec![300, 300]));
+        assert_eq!(found("calibri light"), light);
+        assert_eq!(found("Calibri-Light"), light);
+        assert_eq!(
+            found("Calibri-Bold"),
+            Some(("Calibri-Bold".to_owned(), vec![700]))
+        );
+        assert_eq!(
+            found("ComicSansMS"),
+            Some(("Comic Sans MS".to_owned(), vec![400]))
+        );
+        assert_eq!(found("Nowhere"), None);
+        assert_eq!(found(""), None);
+    }
 
     #[test]
     fn a_font_menu_leads_with_the_fonts_of_late_and_finds_by_name() {

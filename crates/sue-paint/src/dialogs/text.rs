@@ -65,7 +65,7 @@ pub(super) fn text_ui(
             let shown = if lettering.font.is_empty() {
                 default_font.clone()
             } else {
-                lettering.font.clone()
+                sue_wm::fonts::shown(&lettering.font)
             };
             // The font list in a popover under a box that looks like a
             // dropdown, as the Text tool's own font row.

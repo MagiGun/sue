@@ -12,6 +12,8 @@ fn words(text: &str, at: [f32; 2]) -> ClipText {
             color: [0, 0, 0, 255],
             bold: false,
             italic: false,
+            underline: false,
+            strike: false,
         }],
         at,
         frame: None,
@@ -27,7 +29,7 @@ fn put(columns: &mut Columns, name: &str, bytes: Vec<u8>) {
 }
 
 /// A layer whose boxes hold `texts`, each with a record nobody knows.
-fn layer(texts: &[&str], headed: bool) -> ClipLayer {
+fn layer(texts: &[&str]) -> ClipLayer {
     let boxes: Vec<[Vec<u8>; 3]> = (0_u8..)
         .zip(texts)
         .map(|(i, text)| {
@@ -57,10 +59,10 @@ fn layer(texts: &[&str], headed: bool) -> ClipLayer {
         opacity: 200,
         ..ClipLayer::folder("")
     };
-    let short = |item: &[u8]| pack(std::iter::once(item));
     put(&mut layer.columns, STRING, boxes[0][0].clone());
     put(&mut layer.columns, ATTRIBUTES, boxes[0][1].clone());
-    put(&mut layer.columns, SHORT, short(&boxes[0][2]));
+    let lists = pack(boxes.iter().map(|b| &b[2][..]));
+    put(&mut layer.columns, SHORT, lists);
     let rest = &boxes[1..];
     put(
         &mut layer.columns,
@@ -71,15 +73,6 @@ fn layer(texts: &[&str], headed: bool) -> ClipLayer {
         &mut layer.columns,
         STYLES,
         pack(rest.iter().map(|b| &b[1][..])),
-    );
-    let lists: Vec<Vec<u8>> = rest
-        .iter()
-        .map(|b| if headed { short(&b[2]) } else { b[2].clone() })
-        .collect();
-    put(
-        &mut layer.columns,
-        SHORTS,
-        pack(lists.iter().map(Vec::as_slice)),
     );
     layer.columns.push(("LayerOdd".into(), Value::Integer(5)));
     layer.content = content_of_columns(&layer.columns, [0, 0]);
@@ -109,7 +102,7 @@ fn items(layer: &ClipLayer, name: &str) -> Vec<Vec<u8>> {
 
 #[test]
 fn boxes_come_apart_and_go_back_as_they_were() {
-    let whole = layer(&["One", "Two\r\nlines", "Three"], false);
+    let whole = layer(&["One", "Two\r\nlines", "Three"]);
     let folder = folder(&whole);
     assert!(held(&folder) && !folder.is_open() && !held(&whole));
     let names: Vec<&str> = folder.children.iter().map(|l| l.name.as_str()).collect();
@@ -129,46 +122,86 @@ fn boxes_come_apart_and_go_back_as_they_were() {
 }
 
 #[test]
+fn each_box_keeps_its_part_of_the_picture() {
+    let mut whole = layer(&["One", "Two"]);
+    // The first box is at (10, 0), the second at (10, 20), 30 by 14.
+    let ink = |rows: std::ops::Range<usize>, x: std::ops::Range<usize>| {
+        move |i: usize| rows.contains(&(i / 64)) && x.contains(&(i % 64))
+    };
+    let (one, two) = (ink(2..5, 12..20), ink(18..30, 30..46));
+    let data: Vec<u8> = (0..64 * 64)
+        .flat_map(|i| match (one(i), two(i)) {
+            (true, _) => [9, 8, 7, 255],
+            (_, true) => [1, 2, 3, 200],
+            _ => [0; 4],
+        })
+        .collect();
+    whole.pixels = Some(ClipBitmap::color(64, 64, &data));
+    let folder = folder(&whole);
+    let parts: Vec<_> = folder
+        .children
+        .iter()
+        .map(|line| {
+            let pixels = line.pixels.as_ref().unwrap().decode().unwrap();
+            (
+                line.render_offset,
+                [pixels.width, pixels.height],
+                pixels.data[..4].to_vec(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        parts,
+        [
+            ([12, 2], [8, 3], vec![9, 8, 7, 255]),
+            ([30, 18], [16, 12], vec![1, 2, 3, 200])
+        ]
+    );
+    let (back, same) = join(folder, 72.0).unwrap();
+    assert!(same && back == whole);
+}
+
+#[test]
 fn an_edited_box_changes_alone() {
-    for headed in [false, true] {
-        let whole = layer(&["One", "Two", "Three"], headed);
-        let mut folder = folder(&whole);
-        retype(&mut folder.children[1], "A longer second");
-        let (back, same) = join(folder, 72.0).unwrap();
-        assert!(!same);
-        for name in [STRING, ATTRIBUTES, SHORT, "LayerOdd"] {
-            assert_eq!(column(&back.columns, name), column(&whole.columns, name));
-        }
-        let (before, after) = (items(&whole, STRINGS), items(&back, STRINGS));
-        assert_eq!(after, [b"A longer second".to_vec(), before[1].clone()]);
-        for name in [STYLES, SHORTS] {
-            let (before, after) = (items(&whole, name), items(&back, name));
-            assert_eq!(after[1], before[1], "{name}");
-            assert_ne!(after[0], before[0], "{name}");
-            let from = if name == SHORTS && headed { 4 } else { 0 };
-            let records = records_of(&after[0][from..]).unwrap();
-            assert_eq!(kept(&records, 990), Some(&[7, 8, 1][..]), "{name}");
-        }
-        // The whole file reads as the same boxes.
-        let mut doc = ClipDocument::new(64, 64, 72.0);
-        doc.root.children.push(back);
-        let read = read(&write(&doc).unwrap()).unwrap();
-        let texts: Vec<String> = split(&read.root.children[0])
-            .unwrap()
-            .lines
-            .iter()
-            .map(|line| match &line.content {
-                Some(ClipContent::Text(text)) => text.plain(),
-                _ => panic!("a text"),
-            })
-            .collect();
-        assert_eq!(texts, ["One", "A longer second", "Three"]);
+    let whole = layer(&["One", "Two", "Three"]);
+    let mut folder = folder(&whole);
+    retype(&mut folder.children[1], "A longer second");
+    let (back, same) = join(folder, 72.0).unwrap();
+    assert!(!same);
+    for name in [STRING, ATTRIBUTES, "LayerOdd"] {
+        assert_eq!(column(&back.columns, name), column(&whole.columns, name));
     }
+    let (before, after) = (items(&whole, STRINGS), items(&back, STRINGS));
+    assert_eq!(after, [b"A longer second".to_vec(), before[1].clone()]);
+    // The arrays are of the boxes after the first; the short lists
+    // are of them all.
+    for (name, at) in [(STYLES, 0), (SHORT, 1)] {
+        let (before, mut after) = (items(&whole, name), items(&back, name));
+        assert_ne!(after[at], before[at], "{name}");
+        let records = records_of(&after[at]).unwrap();
+        assert_eq!(kept(&records, 990), Some(&[7, 8, 1][..]), "{name}");
+        after[at].clone_from(&before[at]);
+        assert_eq!(after, before, "{name}");
+    }
+    // The whole file reads as the same boxes.
+    let mut doc = ClipDocument::new(64, 64, 72.0);
+    doc.root.children.push(back);
+    let read = read(&write(&doc).unwrap()).unwrap();
+    let texts: Vec<String> = split(&read.root.children[0])
+        .unwrap()
+        .lines
+        .iter()
+        .map(|line| match &line.content {
+            Some(ClipContent::Text(text)) => text.plain(),
+            _ => panic!("a text"),
+        })
+        .collect();
+    assert_eq!(texts, ["One", "A longer second", "Three"]);
 }
 
 #[test]
 fn boxes_can_go_and_come() {
-    let whole = layer(&["One", "Two", "Three"], false);
+    let whole = layer(&["One", "Two", "Three"]);
     let mut fewer = folder(&whole);
     fewer.children.remove(0);
     let (back, _) = join(fewer, 72.0).unwrap();
@@ -178,7 +211,7 @@ fn boxes_can_go_and_come() {
     one.children.truncate(1);
     let (back, _) = join(one, 72.0).unwrap();
     assert_eq!(blob(&back.columns, STRING), Some(&b"One"[..]));
-    assert!([STRINGS, STYLES, SHORTS].map(|name| blob(&back.columns, name)) == [None; 3]);
+    assert!([STRINGS, STYLES].map(|name| blob(&back.columns, name)) == [None; 2]);
     // One more, drawn in Sue, where the layer itself does not begin at
     // the corner of the canvas.
     let mut whole = whole;
@@ -204,7 +237,7 @@ fn boxes_can_go_and_come() {
 
 #[test]
 fn what_a_box_cannot_hold_stays_a_layer_of_its_own() {
-    let whole = layer(&["One", "Two"], false);
+    let whole = layer(&["One", "Two"]);
     let changes: [fn(&mut ClipLayer); 6] = [
         |line| line.opacity = 100,
         |line| line.visibility = 0,
@@ -240,7 +273,7 @@ fn what_a_box_cannot_hold_stays_a_layer_of_its_own() {
 
 #[test]
 fn boxes_that_do_not_read_stay_on_the_layer() {
-    let whole = layer(&["One", "Two"], false);
+    let whole = layer(&["One", "Two"]);
     for (name, bytes) in [
         (STRINGS, vec![9, 0, 0, 0, 1]),
         (STRINGS, vec![1, 0, 0, 0, 0xff]),

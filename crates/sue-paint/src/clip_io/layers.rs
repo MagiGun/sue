@@ -303,9 +303,7 @@ fn text_out(lettering: &Lettering, at: [f32; 2], dpi: f64) -> (ClipContent, bool
     let lost = lettering.tracking != 0.0
         || !lettering.path.is_empty()
         || !lettering.ruby.is_empty()
-        || lettering.center
-        || lettering.style.underline
-        || lettering.style.strike;
+        || lettering.center;
     let mut runs = lettering.runs();
     if runs.is_empty() {
         runs.push((
@@ -313,6 +311,8 @@ fn text_out(lettering: &Lettering, at: [f32; 2], dpi: f64) -> (ClipContent, bool
             sue_model::CharFormat {
                 bold: lettering.style.bold,
                 italic: lettering.style.italic,
+                underline: lettering.style.underline,
+                strike: lettering.style.strike,
                 ..Default::default()
             },
         ));
@@ -330,6 +330,8 @@ fn text_out(lettering: &Lettering, at: [f32; 2], dpi: f64) -> (ClipContent, bool
                     color: [r, g, b, 255],
                     bold: style.bold,
                     italic: style.italic,
+                    underline: style.underline,
+                    strike: style.strike,
                 }
             })
             .collect(),
@@ -715,6 +717,8 @@ fn text_in(
         lettering.font = run.font.clone();
         lettering.style.bold = run.bold;
         lettering.style.italic = run.italic;
+        lettering.style.underline = run.underline;
+        lettering.style.strike = run.strike;
         lettering.size = pixels(run.size, dpi);
         // Store deviations from the first style only. A plain span on
         // a bold layer is an explicit false, not a missing mark.
@@ -723,11 +727,15 @@ fn text_in(
         for item in text.runs.iter().filter(|item| !item.text.is_empty()) {
             let range = start..start + item.text.len();
             start = range.end;
-            if item.bold != run.bold {
-                marks.push(Mark::new(range.clone(), mark_kind::BOLD, item.bold));
-            }
-            if item.italic != run.italic {
-                marks.push(Mark::new(range.clone(), mark_kind::ITALIC, item.italic));
+            for (kind, on, base) in [
+                (mark_kind::BOLD, item.bold, run.bold),
+                (mark_kind::ITALIC, item.italic, run.italic),
+                (mark_kind::UNDERLINE, item.underline, run.underline),
+                (mark_kind::STRIKE, item.strike, run.strike),
+            ] {
+                if on != base {
+                    marks.push(Mark::new(range.clone(), kind, on));
+                }
             }
             if item.font != run.font {
                 marks.push(Mark::new(range.clone(), mark_kind::FONT, item.font.clone()));

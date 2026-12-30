@@ -3,6 +3,7 @@
 
 use super::{Report, encode_with_report, open};
 use crate::anim::{self, setup};
+use crate::composite::{RenderOptions, flatten};
 use crate::doc;
 use crate::effects;
 use crate::lettering::{Lettering, retext};
@@ -26,6 +27,8 @@ fn text(words: &str, y: f32) -> ClipText {
             color: [10, 20, 30, 255],
             bold: false,
             italic: false,
+            underline: false,
+            strike: false,
         }],
         at: [12.0, y],
         frame: None,
@@ -36,7 +39,8 @@ fn text(words: &str, y: f32) -> ClipText {
 }
 
 /// A layer as Clip Studio keeps one: no pixels, the first box in the
-/// columns of a text layer and the others in the arrays.
+/// columns of a text layer and the others in the arrays, the short lists
+/// one after another in the column of the first.
 fn lettering(words: &[&str]) -> ClipLayer {
     let mut layer = ClipLayer::generated(
         "Lettering",
@@ -48,11 +52,13 @@ fn lettering(words: &[&str]) -> ClipLayer {
     layer.pixels = None;
     layer.layer_type = native::DRAWN;
     layer.opacity = 128;
-    let mut arrays = [Vec::new(), Vec::new(), Vec::new()];
+    let mut arrays = [Vec::new(), Vec::new()];
+    let mut short = Vec::new();
     for (i, words) in words.iter().enumerate() {
         let blobs = native::text_blobs(&text(words, 5.0 + 30.0 * i as f32), 72.0);
-        let items = [blobs.string, blobs.attributes, blobs.add];
-        for ((key, item), array) in ["String", "Attributes", "AddAttributesV01"]
+        short.extend(blobs.add);
+        let items = [blobs.string, blobs.attributes];
+        for ((key, item), array) in ["String", "Attributes"]
             .into_iter()
             .zip(items)
             .zip(&mut arrays)
@@ -62,17 +68,15 @@ fn lettering(words: &[&str]) -> ClipLayer {
                     .columns
                     .push((format!("TextLayer{key}"), Sql::Blob(item)));
             } else {
-                // The short list has its length in front already.
-                let item = item[if key.starts_with("Add") { 4 } else { 0 }..].to_vec();
                 array.extend(u32::try_from(item.len()).unwrap().to_le_bytes());
                 array.extend(item);
             }
         }
     }
-    for (key, array) in ["String", "Attributes", "AddAttributesV01"]
-        .into_iter()
-        .zip(arrays)
-    {
+    layer
+        .columns
+        .push(("TextLayerAddAttributesV01".into(), Sql::Blob(short)));
+    for (key, array) in ["String", "Attributes"].into_iter().zip(arrays) {
         layer
             .columns
             .push((format!("TextLayer{key}Array"), Sql::Blob(array)));
@@ -325,4 +329,41 @@ fn a_line_that_is_more_than_words_makes_the_folder_a_folder() {
     let lines = texts(&again, page);
     assert_eq!(lines.len(), 2);
     assert_eq!(words(&again, lines[1]).content, "Second");
+}
+
+/// Opens the file `SUE_CLIP_LOOK` names (read only) and says what each
+/// text of it holds; writes how it looks beside `SUE_CLIP_LOOK_OUT`.
+#[test]
+#[ignore = "reads a .clip file a person names"]
+fn a_real_file_opens_with_its_texts() {
+    let Some(path) = std::env::var_os("SUE_CLIP_LOOK") else {
+        return;
+    };
+    let bytes = std::fs::read(path).unwrap();
+    let (mut edit, picture, _) = open(&bytes, "Look", "Open").unwrap();
+    let mut arena = Arena::new();
+    edit.apply(&mut arena).unwrap();
+    for id in texts(&arena, picture) {
+        let text = words(&arena, id);
+        println!(
+            "{:?} at {:?} size {} {:?} {:?} marks {}",
+            text.content,
+            text.corner(),
+            text.size,
+            text.font,
+            text.style,
+            text.runs().len()
+        );
+    }
+    let (again, _) = saved(&arena, picture);
+    let before = read(&bytes).unwrap();
+    assert_eq!(again.root.children.len(), before.root.children.len());
+    if let Some(out) = std::env::var_os("SUE_CLIP_LOOK_OUT") {
+        let options = RenderOptions {
+            paper: true,
+            drafts: false,
+        };
+        let raster = flatten(&arena, picture, options).unwrap();
+        std::fs::write(out, sue_io::encode_png(&raster).unwrap()).unwrap();
+    }
 }
