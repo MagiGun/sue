@@ -120,6 +120,7 @@ impl Frames {
         let area = if form.crop { self.output } else { None };
         let mut render = self.renderer(area, form.paper);
         let scale = u64::from(form.scale.clamp(1, 400));
+        let openexr = extension.eq_ignore_ascii_case("exr");
         let mut previous = None;
         let mut last_source = None;
         let mut bytes = Vec::new();
@@ -131,19 +132,30 @@ impl Frames {
                 continue;
             }
             let failed = || tr!("sequence-frame-failed", value = index + 1);
+            let cannot =
+                |error: String| tr!("cannot-export-frame", value = index + 1, error = error);
             let view = self.view(source as usize).ok_or_else(failed)?;
-            if previous.as_ref() != Some(&view) {
+            if openexr {
+                // It names its frame and what moves next, so a held drawing
+                // is not the same file again.
+                let export = crate::exr::Export {
+                    frame: Some(self.frames.start + source),
+                    rate: form.rate,
+                    cameras: self.camera,
+                    paper: form.paper,
+                    area,
+                    scale: form.scale.clamp(1, 400),
+                    layers: form.layers,
+                    world: form.world.unwrap_or_default(),
+                };
+                bytes = crate::exr::encode(&self.arena, self.picture, &export).map_err(cannot)?;
+            } else if previous.as_ref() != Some(&view) {
                 let frame = render(&view).ok_or_else(failed)?;
                 let size = [frame.width(), frame.height()]
                     .map(|n| (u64::from(n) * scale / 100).max(1) as u32);
                 let frame = scaled(frame, size);
-                bytes = sue_io::encode_as(&frame, extension, 90, 7).map_err(|error| {
-                    tr!(
-                        "cannot-export-frame",
-                        value = index + 1,
-                        error = crate::why(&error)
-                    )
-                })?;
+                bytes = sue_io::encode_as(&frame, extension, 90, 7)
+                    .map_err(|error| cannot(crate::why(&error)))?;
                 previous = Some(view);
             }
             last_source = Some(source);
@@ -561,6 +573,8 @@ impl SuePaint {
             form.length = length;
             form.played = played;
             form.output = anim::setup::OutputFrame::of(arena, picture);
+            form.world =
+                crate::exr::has_world(arena, picture).then(|| form.world.unwrap_or_default());
             AnimDialog::Sequence(form)
         };
         self.dialog = Some(Dialog::Anim(Box::new(dialog)));

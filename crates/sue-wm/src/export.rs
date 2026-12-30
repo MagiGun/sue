@@ -572,34 +572,42 @@ fn format_row(form: &mut FormGrid<'_, '_>, theme: &Theme, settings: &mut Picture
 fn openexr_page(ui: &mut Ui, theme: &Theme, settings: &mut PictureSettings, world: bool) {
     form_grid(ui, "sue-export-openexr", theme, |form| {
         format_row(form, theme, settings);
-        let PictureSettings {
-            layers,
-            world: passes,
-            ..
-        } = settings;
-        let mut row = |id: &str, on: &mut bool, name: String, hint: String| {
-            form.row("", |ui| {
-                let ticked = checkbox(id, &name, *on).show(ui, theme);
-                if ticked.on_hover_text(hint).clicked() {
-                    *on = !*on;
-                }
-            });
-        };
-        row(
-            "sue-export-layers",
-            layers,
-            tr!("export-layers"),
-            tr!("export-layers-hint"),
-        );
-        if world {
-            row(
-                "sue-export-world",
-                passes,
-                tr!("export-world"),
-                tr!("export-world-hint"),
-            );
-        }
+        let passes = world.then_some(&mut settings.world);
+        openexr_rows(form, theme, &mut settings.layers, passes);
     });
+}
+
+/// The rows of what goes into an OpenEXR file next to the finished
+/// picture: its layers, and the passes of its World Space cameras when it
+/// has one.
+pub fn openexr_rows(
+    form: &mut FormGrid<'_, '_>,
+    theme: &Theme,
+    layers: &mut bool,
+    world: Option<&mut bool>,
+) {
+    let mut row = |id: &str, on: &mut bool, name: String, hint: String| {
+        form.row("", |ui| {
+            let ticked = checkbox(id, &name, *on).show(ui, theme);
+            if ticked.on_hover_text(hint).clicked() {
+                *on = !*on;
+            }
+        });
+    };
+    row(
+        "sue-export-layers",
+        layers,
+        tr!("export-layers"),
+        tr!("export-layers-hint"),
+    );
+    if let Some(world) = world {
+        row(
+            "sue-export-world",
+            world,
+            tr!("export-world"),
+            tr!("export-world-hint"),
+        );
+    }
 }
 
 /// Draws the sound page: the format, the bits, the sample rate, the

@@ -51,6 +51,11 @@ fn every_kind_of_export_reads_back_as_it_was_written() {
         ),
         Kind::Sequence(sequence.clone()),
         Kind::Sequence(SequenceForm {
+            layers: true,
+            world: Some(true),
+            ..sequence.clone()
+        }),
+        Kind::Sequence(SequenceForm {
             archive: true,
             rate: None,
             ..sequence

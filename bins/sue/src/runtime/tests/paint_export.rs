@@ -384,6 +384,42 @@ fn an_openexr_export_asks_only_what_goes_in_and_opens_again() {
 }
 
 #[test]
+fn an_openexr_sequence_asks_what_goes_in_and_writes_it_into_every_frame() {
+    let mut paint = PaintDriver::new("paint-export-openexr-sequence");
+    super::paint_anim::walk(&mut paint);
+    paint.command("file.export.sequence");
+    paint.settle(4);
+    assert!(!shown(&paint, "Layers"), "a PNG has none");
+    choose(&mut paint, "PNG picture (.png)", "OpenEXR picture (.exr)");
+    assert!(shown(&paint, "Layers"));
+    assert!(!shown(&paint, "World passes"), "there is no World Space");
+    paint.click_text("Cancel");
+    paint.command("layer.new.world");
+    paint.settle(4);
+    paint.command("file.export.sequence");
+    paint.settle(4);
+    choose(&mut paint, "PNG picture (.png)", "OpenEXR picture (.exr)");
+    paint.click_text("Layers");
+    paint.click_text("World passes");
+    paint.settle(2);
+    paint.click_text("Export");
+    let folder = paint.root.join("frames");
+    std::fs::create_dir(&folder).unwrap();
+    answer(&mut paint, &folder.join("Walk.exr"));
+    paint.finish_exports();
+    let written = files_in(&folder, "exr");
+    assert!(written.len() >= 4, "{written:?}");
+    for (index, path) in written.iter().enumerate() {
+        let file = sue_io::openexr::read(&std::fs::read(path).unwrap()).unwrap();
+        assert_eq!(file.frame, Some(index as i32 + 1));
+        for name in ["R", "World Space.R", "shadow.B", "Z", "CryptoObject00.R"] {
+            let mut channels = file.parts[0].channels.iter();
+            assert!(channels.any(|channel| channel.name == name), "{name}");
+        }
+    }
+}
+
+#[test]
 fn save_as_writes_a_layered_photoshop_document() {
     // CC-10: Save As takes .psd and .psb, with the layers.
     let mut paint = PaintDriver::new("paint-export-save-as-psd");

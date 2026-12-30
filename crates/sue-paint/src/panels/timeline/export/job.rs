@@ -219,7 +219,9 @@ impl Export {
                     format!("scale={}", form.scale),
                     format!("crop={}", form.crop),
                     format!("paper={}", form.paper),
+                    format!("layers={}", form.layers),
                 ]);
+                lines.extend(form.world.map(|world| format!("world={world}")));
                 lines.extend(
                     form.rate
                         .map(|rate| format!("rate={} {}", rate.numerator(), rate.denominator())),
@@ -282,6 +284,8 @@ impl Export {
                 scale: get("scale")?.parse().ok()?,
                 crop: flag("crop")?,
                 paper: flag("paper")?,
+                layers: flag("layers")?,
+                world: flag("world"),
                 rate: rate().map(|[n, d]| Rate::new(n, d)),
                 ..SequenceForm::default()
             })

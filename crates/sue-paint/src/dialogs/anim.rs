@@ -720,6 +720,9 @@ fn sequence_ui(ui: &mut Ui, form: &mut SequenceForm, theme: &Theme) -> Outcome {
         grid.row(&tr!("file-format"), |ui| {
             wm_ui::dropdown("anim-sequence-format", &mut form.format, &formats).show(ui, theme);
         });
+        if form.extension() == "exr" {
+            sue_wm::export::openexr_rows(grid, theme, &mut form.layers, form.world.as_mut());
+        }
         grid.row("", |ui| archive_option(ui, &mut form.archive, theme));
         if form.output.is_some() {
             grid.row(&tr!("cel-export-area"), |ui| {

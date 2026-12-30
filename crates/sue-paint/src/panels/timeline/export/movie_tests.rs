@@ -641,6 +641,73 @@ fn sequence_writes_held_frames_and_switches_at_a_new_exposure() {
 }
 
 #[test]
+fn openexr_sequence_names_every_frame_and_carries_layers_and_passes() {
+    use sue_io::openexr;
+
+    let mut frames = two_holds(24, 18).0;
+    let picture = frames.picture;
+    let (mut world, camera) = crate::three::world::create(&frames.arena, picture, None).unwrap();
+    world.apply(&mut frames.arena).unwrap();
+    let mut film = movie(frames.arena, picture);
+    film.frames = 16..20;
+    film.output = Some([4, 3, 16, 12]);
+    let write = |form: &super::SequenceForm, from| {
+        let mut files = Vec::new();
+        film.write_sequence(form, "exr", from, Steps::NOW, |index, bytes| {
+            assert_eq!(index, from + files.len());
+            files.push(bytes.to_vec());
+            Ok(())
+        })
+        .unwrap();
+        files
+    };
+    let has = |file: &openexr::File, name: &str| {
+        let mut channels = file.parts[0].channels.iter();
+        channels.any(|channel| channel.name == name)
+    };
+    let layer = format!(
+        "{}.R",
+        film.arena
+            .get_by_id(camera)
+            .unwrap()
+            .name()
+            .replace('.', "_")
+    );
+    let mut form = super::SequenceForm {
+        scale: 50,
+        ..Default::default()
+    };
+    // The picture alone.
+    for bytes in write(&form, 0) {
+        let file = openexr::read(&bytes).unwrap();
+        assert_eq!(file.parts[0].channels.len(), 4);
+        assert_eq!([file.window.width, file.window.height], [8, 6]);
+    }
+    form.layers = true;
+    form.world = Some(true);
+    form.rate = Some(Rate::new(48, 1));
+    let files = write(&form, 0);
+    assert_eq!(files.len(), 8, "twice as many at twice the rate");
+    for (index, bytes) in files.iter().enumerate() {
+        let file = openexr::read(bytes).unwrap();
+        // Held drawings too say which frame they are, from 1.
+        assert_eq!(file.frame, Some(17 + index as i32 / 2));
+        assert_eq!(file.rate, Some([48, 1]));
+        assert_eq!([file.window.width, file.window.height], [8, 6]);
+        for name in ["R", "color.R", "ink.A", "Z", "motion.X", &layer] {
+            assert!(has(&file, name), "{name}");
+        }
+        // Red from frame 19 on, black before it.
+        let green = file.parts[0].channels.iter().find(|c| c.name == "G");
+        assert_eq!(green.unwrap().samples.get(0), 0.0);
+        let red = file.parts[0].channels.iter().find(|c| c.name == "R");
+        assert_eq!(red.unwrap().samples.get(0), f32::from(index >= 4));
+    }
+    // A queue that was closed goes on with the same files.
+    assert!(write(&form, 3) == files[3..]);
+}
+
+#[test]
 fn sequence_numbers_a_retimed_subrange_from_its_own_start() {
     let (mut frames, _) = two_holds(8, 8);
     let range = Range::Frames(13, 21);
