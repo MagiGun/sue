@@ -102,7 +102,7 @@ fn a_whole_motion_takes_the_place_of_the_keys_it_covers_in_one_step() {
 fn a_real_motion_goes_on_the_timeline_in_moments() {
     let files = std::env::var("SUE_FBX_SAMPLE").unwrap();
     let bytes = std::fs::read(files.split(';').next().unwrap()).unwrap();
-    let start = std::time::Instant::now();
+    let start = sue_core::clock::Instant::now();
     let clip = model::bvh::open(&bytes).unwrap();
     let read = start.elapsed();
     let (mut arena, picture) = scene();
