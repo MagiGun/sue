@@ -60,6 +60,7 @@ mod paths;
     )
 )]
 mod picks;
+pub mod scan;
 pub mod screen;
 pub mod stylus;
 #[cfg_attr(

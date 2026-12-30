@@ -7,6 +7,7 @@ mod photo;
 mod photoshop;
 mod replace;
 pub(super) mod review;
+mod scan;
 mod world_drop;
 
 use std::collections::HashMap;
@@ -46,6 +47,11 @@ pub(crate) struct Files {
     /// An encoded .clip waiting for a decision about conversion losses.
     clip_review: Option<clip_review::Review>,
     comic: Option<comic::Loading>,
+    /// File, Import, Scan while the scanner's dialog is open.
+    scan: scan::Scanning,
+    /// The file being read goes away again: a canvas made of it has no
+    /// file to be saved to.
+    loose: bool,
     import_details: bool,
     issues_only: bool,
     /// File > Import Report. Does not enqueue announcements or open windows.
@@ -1026,7 +1032,8 @@ impl SuePaint {
             }
             (None, _) => {
                 let (width, height) = (rgba.width(), rgba.height());
-                let virtual_image = sue_platform::fs::image_drop::bytes(path).is_some();
+                let virtual_image =
+                    self.files.loose || sue_platform::fs::image_drop::bytes(path).is_some();
                 let mut image = Entity::empty(name.clone(), class::IMAGE)
                     .with_property(picture::WIDTH, i64::from(width))
                     .with_property(picture::HEIGHT, i64::from(height))

@@ -598,6 +598,12 @@ Check the review before replacing an existing file.
 one layer. To bring over the source layers, choose File > Import >
 Image as Separate Layers. Open the file separately to start a new canvas.
 
+**Scan a drawing.** On Windows, File > Import > Scan opens the scan window
+of your system. Choose the scanner, color or gray, and the resolution (600
+for line art), then Scan. Each page becomes a layer, or a canvas when none
+is open. Edit > Convert Brightness to Opacity lifts the lines off the
+paper.
+
 **Prepare the book.** Save a lettering style for repeated dialogue, check
 fit, then run Preflight on the whole story. Review type, page dimensions,
 bleed and resolution before printing. The Webtoon export preview shows

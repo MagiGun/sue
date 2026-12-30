@@ -221,6 +221,15 @@ fn screen_note() -> String {
     }
 }
 
+/// Why Scan is grayed where Sue cannot reach a scanner.
+fn scan_note() -> String {
+    if sue_platform::scan::available() {
+        String::new()
+    } else {
+        tr!("scan-unavailable")
+    }
+}
+
 /// An item for `command` with a label of its own: a recent file, a
 /// workspace, or a submenu entry whose title says the rest.
 fn named(label: &str, command: &str) -> MenuItem {
@@ -531,6 +540,7 @@ pub fn menus() -> Vec<Menu> {
                         item("file.import.3d"),
                         item("figure.motion"),
                         SEP,
+                        item("file.import.scan").note(scan_note()),
                         item("file.import.pose_scanner"),
                     ],
                 ),

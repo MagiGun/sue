@@ -25,6 +25,8 @@ windows = { workspace = true, features = [
     "Win32_UI_Shell_Common",
     "Win32_Media_MediaFoundation",
     "Win32_System_Com",
+    # The module scan: Windows Image Acquisition and its scan dialog.
+    "Win32_Devices_ImageAcquisition",
     # The module screen (Obtain Screen Color): GDI's screen pixel, the
     # picker's own window and hiding Sue's windows while it waits.
     "Win32_Graphics_Gdi",

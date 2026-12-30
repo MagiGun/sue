@@ -550,6 +550,7 @@ impl SuePaint {
             self.queue_ui(&ctx, cx, &theme);
         }
         self.screen_pick_frame(&ctx, cx);
+        self.scan_frame(&ctx, cx);
     }
 
     /// The workspace belongs to the project window across form factors.

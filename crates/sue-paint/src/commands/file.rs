@@ -961,6 +961,13 @@ pub(super) const COMMANDS: &[Command<SuePaint>] = &[
         manage_fonts,
     ),
     c(
+        "file.import.scan",
+        "scan-ellipsis",
+        "document",
+        |paint, cx, _| paint.ask_scan(cx),
+    )
+    .state(|_, _, _| when(sue_platform::scan::available())),
+    c(
         "file.import.pose_scanner",
         "pose-scanner-from-image-ellipsis",
         "material-pose",

@@ -24,6 +24,8 @@
 //!   have, for the GPU canvas's page budget.
 //! - [`media`]: MP4 movies through the Media Foundation Sink Writer, with
 //!   Windows' own H.264 and AAC encoders, and reading one back.
+//! - [`scan`]: pages from a scanner, through the scan dialog Windows has,
+//!   for File, Import, Scan.
 //! - [`screen`]: the colour of a pixel on the screen, and a pick that
 //!   waits for a click anywhere, for Edit, Obtain Screen Color.
 //!
@@ -49,5 +51,7 @@ pub mod folders;
 pub mod media;
 #[cfg(target_os = "windows")]
 pub mod memory;
+#[cfg(target_os = "windows")]
+pub mod scan;
 #[cfg(target_os = "windows")]
 pub mod screen;
