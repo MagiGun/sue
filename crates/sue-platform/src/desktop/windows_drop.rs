@@ -47,6 +47,7 @@ fn picture(bytes: Vec<u8>) -> Option<Item> {
         NativeFormat::Gif => "gif",
         NativeFormat::Bmp => "bmp",
         NativeFormat::Tiff => "tiff",
+        NativeFormat::Exr => "exr",
         NativeFormat::JpegXl { .. } => "jxl",
         NativeFormat::Ico => "ico",
         _ => return None,

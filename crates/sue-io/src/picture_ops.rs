@@ -195,6 +195,8 @@ pub fn thumbnail_fits(path: &Path, bytes: &[u8], max_pixels: u64) -> bool {
         crate::probe_jxl(bytes)
             .ok()
             .and_then(|probe| probe.width.zip(probe.height))
+    } else if crate::openexr::is_exr(bytes) {
+        crate::openexr::size(bytes).map(|[width, height]| (width, height))
     } else if bytes.starts_with(&[0xff, 0xd8]) {
         let mut decoder = zune_jpeg::JpegDecoder::new(zune_core::bytestream::ZCursor::new(bytes));
         decoder

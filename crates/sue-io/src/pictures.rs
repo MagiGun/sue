@@ -1,7 +1,8 @@
 //! More picture formats, through the `image` crate: BMP, GIF (its first
 //! frame), ICO, PNM, QOI, TGA, TIFF and WebP read into `Rgba8` tiles, and
-//! the same formats written from them (WebP losslessly). PNG, JPEG and
-//! JPEG XL keep their own codecs in [`crate::raster`] and [`crate::jxl`].
+//! the same formats written from them (WebP losslessly). PNG, JPEG, JPEG XL
+//! and OpenEXR keep their own codecs in [`crate::raster`], [`crate::jxl`]
+//! and [`crate::openexr`].
 
 use std::io::{Cursor, Seek, SeekFrom, Write};
 
@@ -13,6 +14,8 @@ use sue_core::{PixelFormat, RasterTile2D, Rate};
 pub enum PictureFormat {
     /// Windows bitmap.
     Bmp,
+    /// OpenEXR, flat.
+    Exr,
     /// GIF (one frame, at most 256 colors).
     Gif,
     /// Windows icon (at most 256 by 256).
@@ -31,9 +34,10 @@ pub enum PictureFormat {
 
 impl PictureFormat {
     /// Every format, in menu order.
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::WebP,
         Self::Tiff,
+        Self::Exr,
         Self::Bmp,
         Self::Gif,
         Self::Tga,
@@ -47,6 +51,7 @@ impl PictureFormat {
     pub fn extension(self) -> &'static str {
         match self {
             Self::Bmp => "bmp",
+            Self::Exr => "exr",
             Self::Gif => "gif",
             Self::Ico => "ico",
             Self::Pnm => "ppm",
@@ -62,6 +67,7 @@ impl PictureFormat {
     pub fn name(self) -> &'static str {
         match self {
             Self::Bmp => "BMP",
+            Self::Exr => "OpenEXR",
             Self::Gif => "GIF",
             Self::Ico => "ICO",
             Self::Pnm => "PPM",
@@ -78,6 +84,7 @@ impl PictureFormat {
         let extension = extension.to_ascii_lowercase();
         match extension.as_str() {
             "bmp" | "dib" => Some(Self::Bmp),
+            "exr" => Some(Self::Exr),
             "gif" => Some(Self::Gif),
             "ico" => Some(Self::Ico),
             "ppm" | "pgm" | "pbm" | "pnm" | "pam" => Some(Self::Pnm),
@@ -109,6 +116,7 @@ impl PictureFormat {
     fn image_format(self) -> ImageFormat {
         match self {
             Self::Bmp => ImageFormat::Bmp,
+            Self::Exr => ImageFormat::OpenExr,
             Self::Gif => ImageFormat::Gif,
             Self::Ico => ImageFormat::Ico,
             Self::Pnm => ImageFormat::Pnm,
@@ -184,6 +192,13 @@ pub(crate) fn read_image(
     bytes: &[u8],
     hint: Option<PictureFormat>,
 ) -> Result<(ImageFormat, DynamicImage), String> {
+    if crate::openexr::is_exr(bytes) {
+        let tile = crate::openexr::read(bytes)?.flat(0.0)?;
+        let pixels = tile.bytes().unwrap_or_default().to_vec();
+        let picture = RgbaImage::from_raw(tile.width(), tile.height(), pixels)
+            .ok_or("the pixels do not fit the size")?;
+        return Ok((ImageFormat::OpenExr, picture.into()));
+    }
     let format = match image::guess_format(bytes) {
         Ok(format) => format,
         Err(error) => hint
@@ -216,6 +231,7 @@ pub const PICTURE_SAVE_TYPES: &[(&str, &[&str])] = &[
     ("JPEG picture", &["jpg", "jpeg"]),
     ("WebP picture", &["webp"]),
     ("TIFF picture", &["tiff", "tif"]),
+    ("OpenEXR picture", &["exr"]),
     ("BMP picture", &["bmp"]),
     ("TGA picture", &["tga"]),
     ("GIF picture", &["gif"]),
@@ -285,6 +301,9 @@ pub fn encode_picture(tile: &RasterTile2D, format: PictureFormat) -> Result<Vec<
             "{} pictures are at most {max} by {max} pixels; make it smaller first",
             format.name()
         ));
+    }
+    if format == PictureFormat::Exr {
+        return crate::openexr::encode(tile);
     }
     let bytes = tile.bytes().ok_or("the picture has no pixels")?;
     let rgba: Vec<u8> = match tile.format() {
@@ -1054,7 +1073,11 @@ mod tests {
                 panic!("{} did not decode: {error}", format.name());
             });
             assert_eq!((back.width(), back.height()), (8, 6), "{}", format.name());
-            let (a, b) = (source.bytes().unwrap(), back.bytes().unwrap());
+            let (mut a, b) = (source.bytes().unwrap().to_vec(), back.bytes().unwrap());
+            if format == PictureFormat::Exr {
+                // Color is stored times its alpha: a clear pixel has none.
+                a[..4].fill(0);
+            }
             let worst = a
                 .iter()
                 .zip(b)

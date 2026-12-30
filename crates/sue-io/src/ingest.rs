@@ -245,6 +245,7 @@ pub fn ingest_bytes(
             | NativeFormat::Gif
             | NativeFormat::Bmp
             | NativeFormat::Tiff
+            | NativeFormat::Exr
             | NativeFormat::Ico),
         ) => match DecodedRaster::decode_picture(&bytes, None) {
             Ok(decoded) => {

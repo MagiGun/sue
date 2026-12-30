@@ -9,6 +9,7 @@ repository.workspace = true
 license.workspace = true
 
 [dependencies]
+exr.workspace = true
 flacenc.workspace = true
 image.workspace = true
 jxl-oxide.workspace = true

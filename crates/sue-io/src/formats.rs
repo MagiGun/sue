@@ -1485,6 +1485,7 @@ pub fn formats(registry: ComponentRegistry) -> FormatRegistry {
     formats.register(JpegFormat);
     formats.register(PictureFileFormat::ico());
     formats.register(PictureFileFormat::ppm());
+    formats.register(crate::openexr::OpenExrFormat);
     formats.register(WavFormat);
     for format in CompressedAudioFormat::all() {
         formats.register(format);

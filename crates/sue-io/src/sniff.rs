@@ -41,6 +41,8 @@ pub enum NativeFormat {
     Bmp,
     /// TIFF.
     Tiff,
+    /// OpenEXR.
+    Exr,
     /// Photoshop document.
     Psd,
     /// Clip Studio Paint file.
@@ -91,6 +93,7 @@ impl NativeFormat {
             | Self::WebP
             | Self::Bmp
             | Self::Tiff
+            | Self::Exr
             | Self::Psd
             | Self::Clip
             | Self::Ico
@@ -219,6 +222,7 @@ impl NativeFormat {
             Self::WebP => "WebP",
             Self::Bmp => "BMP",
             Self::Tiff => "TIFF",
+            Self::Exr => "OpenEXR",
             Self::Psd => "PSD",
             Self::Clip => "CLIP",
             Self::Ico => "ICO",
@@ -318,6 +322,8 @@ fn sniff_native(bytes: &[u8]) -> Option<NativeFormat> {
         NativeFormat::Png
     } else if starts(b"GIF87a") || starts(b"GIF89a") {
         NativeFormat::Gif
+    } else if crate::openexr::is_exr(bytes) {
+        NativeFormat::Exr
     } else if starts(b"8BPS") {
         NativeFormat::Psd
     } else if starts(b"CSFCHUNK") {
