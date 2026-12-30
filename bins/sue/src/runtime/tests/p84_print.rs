@@ -301,3 +301,34 @@ fn p84_a_picture_of_16_bits_is_written_with_the_same_inks() {
         written(&mut paint, name);
     }
 }
+
+#[test]
+fn p84_save_leaves_a_tiff_written_in_cmyk_alone() {
+    let mut paint = PaintDriver::new("p84-print-save");
+    line(&mut paint, 0.0);
+    let path = written(&mut paint, "save.tif");
+    // An RGB TIFF opened from disk is what Save writes.
+    let mut other = PaintDriver::new("p84-print-saved");
+    let pick = sue_wm::FilePick::open(me(), "open", "Open");
+    picked(&mut other, pick, &path);
+    let rgb = std::fs::read(&path).unwrap();
+    let save = |paint: &mut PaintDriver| {
+        paint.command("file.save");
+        paint.settle(20);
+    };
+    line(&mut other, 60.0);
+    save(&mut other);
+    other.click_text("Save as TIF");
+    other.settle(20);
+    let saved = std::fs::read(&path).unwrap();
+    assert!(saved != rgb, "Save writes the RGB file");
+    // Written over in CMYK it is a file for the printer.
+    write_cmyk(&mut other, false);
+    let pick = sue_wm::FilePick::save(me(), "save-as", "Save As", "save.tif");
+    picked(&mut other, pick, &path);
+    let inks = std::fs::read(&path).unwrap();
+    read_tiff(&path);
+    line(&mut other, -60.0);
+    save(&mut other);
+    assert!(std::fs::read(&path).unwrap() == inks, "Save leaves it");
+}

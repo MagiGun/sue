@@ -526,7 +526,11 @@ impl SuePaint {
         bytes: &[u8],
         saving: bool,
     ) -> bool {
-        self.export_result(cx, path, bytes.len(), saving, write_atomic(path, bytes))
+        let result = write_atomic(path, bytes);
+        if result.is_ok() {
+            self.keep_inks_of(path, bytes);
+        }
+        self.export_result(cx, path, bytes.len(), saving, result)
     }
 
     /// The same notices and Show in Folder for new copies and replacements.

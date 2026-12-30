@@ -511,6 +511,14 @@ impl SuePaint {
         }
     }
 
+    /// Save writes RGB, so it no longer goes to `path` once the `bytes`
+    /// written there are a TIFF in CMYK.
+    pub(super) fn keep_inks_of(&mut self, path: &Path, bytes: &[u8]) {
+        if matches!(extension(path).as_str(), "tif" | "tiff") && tiff_holds_more(bytes, u16::MAX) {
+            self.save_targets.retain(|_, target| target.path() != path);
+        }
+    }
+
     /// The file name shown when a canvas has an explicit Save target.
     #[must_use]
     pub(crate) fn save_title(&self, picture: EntityId) -> Option<String> {
