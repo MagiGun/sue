@@ -223,6 +223,7 @@ fn verify_movie(frames: &Frames, [w, h]: [u32; 2], hashes: &[u64]) {
         frames,
         sue_io::MovieSettings::new(w, h, 60),
         None,
+        true,
         Steps::NOW,
         |tile, _| {
             let view = frames.view(i).unwrap();

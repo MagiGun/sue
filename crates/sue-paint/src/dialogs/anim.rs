@@ -578,18 +578,20 @@ fn movie_ui(ui: &mut Ui, form: &mut MovieForm, plan: &MoviePlan, theme: &Theme) 
             );
         });
         export_rate(grid, form.source_rate, &mut form.rate, theme);
-        grid.row(&tr!("movie-quality"), |ui| {
-            let mut chosen = sue_io::MovieQuality::ALL
-                .iter()
-                .position(|quality| *quality == form.quality)
-                .unwrap_or(1);
-            if wm_ui::dropdown("anim-movie-quality", &mut chosen, &qualities)
-                .show(ui, theme)
-                .changed()
-            {
-                form.quality = sue_io::MovieQuality::ALL[chosen];
-            }
-        });
+        if form.chosen().has_quality() {
+            grid.row(&tr!("movie-quality"), |ui| {
+                let mut chosen = sue_io::MovieQuality::ALL
+                    .iter()
+                    .position(|quality| *quality == form.quality)
+                    .unwrap_or(1);
+                if wm_ui::dropdown("anim-movie-quality", &mut chosen, &qualities)
+                    .show(ui, theme)
+                    .changed()
+                {
+                    form.quality = sue_io::MovieQuality::ALL[chosen];
+                }
+            });
+        }
         grid.row("", |ui| {
             tick(
                 ui,
@@ -639,13 +641,19 @@ fn movie_ui(ui: &mut Ui, form: &mut MovieForm, plan: &MoviePlan, theme: &Theme) 
     if output.needs_aac {
         help(ui, &tr!("movie-needs-aac"), theme);
     } else if output.sound {
-        if format == sue_io::MovieFormat::MjpegAvi {
-            help(ui, &tr!("avi-pcm-sound"), theme);
-        } else {
-            help(ui, &tr!("movie-aac-sound"), theme);
-        }
+        let sound = match format {
+            sue_io::MovieFormat::Mp4H264 => tr!("movie-aac-sound"),
+            sue_io::MovieFormat::MjpegAvi => tr!("avi-pcm-sound"),
+            sue_io::MovieFormat::ProRes422 | sue_io::MovieFormat::ProRes4444 => {
+                tr!("prores-pcm-sound")
+            }
+        };
+        help(ui, &sound, theme);
     } else if form.has_sound && form.sound {
         help(ui, &tr!("movie-range-silent"), theme);
+    }
+    if format.keeps_alpha() {
+        help(ui, &tr!("movie-without-paper"), theme);
     }
     if !form.formats.contains(&sue_io::MovieFormat::Mp4H264) {
         let reason = match sue_platform::OsFamily::current() {

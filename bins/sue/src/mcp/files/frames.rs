@@ -85,8 +85,12 @@ impl Session {
                 MovieFormat::MjpegAvi
             } else if lower.ends_with(".mp4") {
                 MovieFormat::Mp4H264
+            } else if lower.ends_with(".mov") && args["paper"] == false {
+                MovieFormat::ProRes4444
+            } else if lower.ends_with(".mov") {
+                MovieFormat::ProRes422
             } else {
-                return Err("Choose a new .avi or .mp4 filename for a movie.".into());
+                return Err("Choose a new .avi, .mov or .mp4 filename for a movie.".into());
             };
             Some(format)
         } else if lower.ends_with(".zip") {

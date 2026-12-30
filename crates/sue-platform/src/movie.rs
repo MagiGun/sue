@@ -6,13 +6,14 @@
 //!   `sue-windows` crate), H.264 High and AAC-LC, encoded by Windows
 //!   itself; where Windows has no encoder (Windows N without the Media
 //!   Feature Pack) only the AVI is offered.
-//! - Everywhere: "AVI (Motion JPEG)", Sue's own writer with PCM sound.
+//! - Everywhere: "AVI (Motion JPEG)" and the two kinds of ProRes in MOV,
+//!   Sue's own writers with PCM sound.
 //! - Android (P7-3 of the v0.0.8 plan) and the other systems (Phase 8)
 //!   have no MP4 route yet: they offer the AVI.
 
 #[cfg(any(target_os = "windows", test))]
 use sue_core::RasterTile2D;
-use sue_io::{MjpegAvi, MovieError, MovieFormat, MovieSettings, MovieSink};
+use sue_io::{MjpegAvi, MovieError, MovieFormat, MovieSettings, MovieSink, ProResMov};
 
 /// Whether this system can write "MP4 (H.264)" now.
 #[must_use]
@@ -41,7 +42,7 @@ pub fn mp4_sound_available() -> bool {
 }
 
 /// The movie formats this system writes, in the order a dialog offers
-/// them: MP4 first where there is an encoder, then the AVI.
+/// them: MP4 first where there is an encoder, then what Sue writes itself.
 #[must_use]
 pub fn formats() -> Vec<MovieFormat> {
     MovieFormat::ALL
@@ -72,9 +73,10 @@ pub fn open(
     settings: MovieSettings,
 ) -> Result<Box<dyn MovieSink>, MovieError> {
     settings.check(format)?;
-    match format {
-        MovieFormat::MjpegAvi => Ok(Box::new(MjpegAvi::sink(settings)?)),
-        MovieFormat::Mp4H264 => open_mp4(settings),
+    match format.prores() {
+        Some(profile) => Ok(Box::new(ProResMov::sink(profile, settings)?)),
+        None if format == MovieFormat::Mp4H264 => open_mp4(settings),
+        None => Ok(Box::new(MjpegAvi::sink(settings)?)),
     }
 }
 
@@ -270,11 +272,9 @@ mod tests {
     }
 
     #[test]
-    fn the_avi_is_always_offered_and_last() {
-        let formats = formats();
-        assert_eq!(formats.last(), Some(&MovieFormat::MjpegAvi));
+    fn what_sue_writes_itself_is_always_offered() {
         pretend_no_mp4_encoder(true);
-        assert_eq!(super::formats(), [MovieFormat::MjpegAvi]);
+        assert_eq!(formats(), MovieFormat::ALL[1..]);
         assert!(!mp4_available());
         let refused = open(MovieFormat::Mp4H264, MovieSettings::new(64, 48, 24)).err();
         pretend_no_mp4_encoder(false);
@@ -283,6 +283,10 @@ mod tests {
         let mut avi = open(MovieFormat::MjpegAvi, MovieSettings::new(8, 8, 12)).unwrap();
         avi.push_frame(&frame(8, 8, [0, 0, 0, 255])).unwrap();
         assert!(avi.finish().unwrap().starts_with(b"RIFF"));
+        let mut mov = open(MovieFormat::ProRes4444, MovieSettings::new(8, 8, 12)).unwrap();
+        assert_eq!(mov.format(), MovieFormat::ProRes4444);
+        mov.push_frame(&frame(8, 8, [0, 0, 0, 0])).unwrap();
+        assert_eq!(&mov.finish().unwrap()[4..12], b"ftypqt  ");
     }
 
     #[test]
@@ -384,7 +388,7 @@ mod tests {
         fn mp4_is_offered_first_here() {
             // The development machine runs Windows 11 Home, with encoders.
             assert!(mp4_available() && mp4_sound_available());
-            assert_eq!(formats(), [MovieFormat::Mp4H264, MovieFormat::MjpegAvi]);
+            assert_eq!(formats(), MovieFormat::ALL);
         }
 
         #[test]

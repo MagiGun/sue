@@ -118,11 +118,11 @@ fn slow_movie_sources_keep_their_duration_with_a_bounded_output() {
     frames.frames = 0..1;
     let settings = MovieSettings::new(8, 8, 24);
     frames.sequence.rate = Rate::new(1, 2);
-    let count = encode_movie(&frames, settings, None, Steps::NOW, |_, _| Ok(())).unwrap();
+    let count = encode_movie(&frames, settings, None, true, Steps::NOW, |_, _| Ok(())).unwrap();
     assert_eq!(count, 48);
     frames.sequence.rate = Rate::new(1, u32::MAX);
     assert!(
-        encode_movie(&frames, settings, None, Steps::NOW, |_, _| {
+        encode_movie(&frames, settings, None, true, Steps::NOW, |_, _| {
             panic!("an unbounded export reached the sink")
         })
         .is_err()
@@ -228,6 +228,7 @@ fn fractional_movie_cuts_align_holds_and_audio_at_both_edges() {
             &frames,
             settings,
             Some(&mixer),
+            true,
             Steps::NOW,
             |tile, sound| {
                 audio.extend_from_slice(sound);
@@ -274,6 +275,7 @@ fn held_cels_reuse_the_scaled_tile_while_audio_and_keys_advance() {
         &frames,
         settings,
         Some(&mixer),
+        true,
         Steps::NOW,
         |tile, sound| {
             sent.push(tile.clone());
@@ -316,6 +318,7 @@ fn held_cels_reuse_the_scaled_tile_while_audio_and_keys_advance() {
         &frames,
         MovieSettings::new(8, 8, 48),
         None,
+        true,
         Steps::NOW,
         |tile, _| {
             sent.push(tile.clone());
@@ -384,10 +387,17 @@ fn movie_36_frames_1080p_24fps() {
     }
     let uncached = start.elapsed();
     let start = Instant::now();
-    let count = encode_movie(&frames, form.settings(), None, Steps::NOW, |tile, _| {
-        assert_eq!([tile.width(), tile.height()], form.size);
-        Ok(())
-    })
+    let count = encode_movie(
+        &frames,
+        form.settings(),
+        None,
+        true,
+        Steps::NOW,
+        |tile, _| {
+            assert_eq!([tile.width(), tile.height()], form.size);
+            Ok(())
+        },
+    )
     .unwrap();
     let cached = start.elapsed();
     assert_eq!(count, 36);
@@ -450,6 +460,7 @@ fn movie_changes_with_a_3d_orbit_and_reuses_only_the_final_hold() {
         &frames,
         MovieSettings::new(112, 84, 24),
         None,
+        true,
         Steps::NOW,
         |pixels, _| {
             sent.push(pixels.clone());

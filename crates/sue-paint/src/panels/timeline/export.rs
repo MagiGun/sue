@@ -195,6 +195,7 @@ fn encode_movie(
     frames: &Frames,
     settings: sue_io::MovieSettings,
     mix: Option<&anim::audio::Mixer>,
+    paper: bool,
     steps: Steps<'_>,
     mut send: impl FnMut(&RasterTile2D, &[f32]) -> Result<(), sue_io::MovieError>,
 ) -> Result<usize, String> {
@@ -206,7 +207,7 @@ fn encode_movie(
     if total > anim::MAX_TIMELINE_FRAMES as usize * 240 {
         return Err(tr!("movie-output-limit"));
     }
-    let mut render = frames.renderer(frames.output, true);
+    let mut render = frames.renderer(frames.output, paper);
     let mut last: Option<(usize, composite::FrameView, RasterTile2D)> = None;
     let mut sound = Vec::new();
     for (at, index) in order.enumerate() {
@@ -251,8 +252,9 @@ fn encode_movie(
     Ok(total)
 }
 
-/// AVI writes directly into the atomic temporary file, including its
-/// seekable index. The system MP4 encoder keeps its normal byte sink.
+/// AVI and ProRes write directly into the atomic temporary file,
+/// including their index. The system MP4 encoder keeps its normal byte
+/// sink. A movie that keeps transparency leaves the Paper out.
 fn write_movie(
     target: &Path,
     frames: &Frames,
@@ -280,26 +282,27 @@ fn write_movie_output(
         files: 1,
         ..Done::default()
     };
-    if format == sue_io::MovieFormat::MjpegAvi {
+    let (mix, paper) = (mix.as_ref(), !format.keeps_alpha());
+    if format != sue_io::MovieFormat::Mp4H264 {
         sue_platform::fs::write_atomic_seekable(target, |out| {
             let error = std::io::Error::other;
-            let mut avi = sue_io::MjpegAvi::stream(settings, out)
+            let mut movie = sue_io::MovieFile::begin(format, settings, out)
                 .map_err(movie_error)
                 .map_err(error)?;
-            done.frames = encode_movie(frames, settings, mix.as_ref(), steps, |frame, sound| {
+            done.frames = encode_movie(frames, settings, mix, paper, steps, |frame, sound| {
                 if !sound.is_empty() {
-                    avi.write_sound(sound)?;
+                    movie.write_sound(sound)?;
                 }
-                avi.write_frame(frame)
+                movie.write_frame(frame)
             })
             .map_err(error)?;
-            done.bytes = avi.finish_stream().map_err(movie_error).map_err(error)?;
+            done.bytes = movie.finish().map_err(movie_error).map_err(error)?;
             crate::studio::exports::before_writing(target, steps).map_err(error)
         })
         .map_err(|error| error.to_string())?;
     } else {
         let mut sink = sue_platform::movie::open(format, settings).map_err(movie_error)?;
-        done.frames = encode_movie(frames, settings, mix.as_ref(), steps, |frame, sound| {
+        done.frames = encode_movie(frames, settings, mix, paper, steps, |frame, sound| {
             if !sound.is_empty() {
                 sink.push_sound(sound)?;
             }
