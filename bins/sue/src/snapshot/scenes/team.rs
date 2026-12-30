@@ -8,7 +8,7 @@ use egui::{Event, Modifiers, PointerButton, Pos2, pos2};
 use sue_core::SueFile;
 use sue_platform::fs::project::{Stamp, write_if_unchanged};
 use sue_wm::ShellRequest;
-use sue_wm::shared::{Claim, Me, Session, SharedAsk, SharedFolder};
+use sue_wm::shared::{Claim, Me, Saved, Session, SharedAsk, SharedFolder};
 
 use super::super::Tour;
 use super::paint_dialogs::click;
@@ -134,6 +134,8 @@ fn shared(tour: &mut Tour<'_>) -> Result<(), String> {
     for (number, who) in &people {
         let page = root.join(format!("Page {number:03}.sue"));
         let mut file = SueFile::from_bytes(&bytes).map_err(|error| error.to_string())?;
+        // A page of its own, not one made from Page 001.
+        Saved::take_out(&mut file);
         let mut session = Session::begin();
         let mut stamp = None;
         for back in [6_000, 3_000, 0] {
