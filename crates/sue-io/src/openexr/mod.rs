@@ -25,7 +25,7 @@ use exr::meta::{BlockDescription, attribute as attr};
 use exr::prelude::{Compression, IntegerBounds, SampleType, Vec2, f16};
 
 pub use format::OpenExrFormat;
-pub use picture::{Layer, ORDER, Picture, color, encode, linear};
+pub use picture::{Layer, ORDER, Picture, color, encode, linear, pixels};
 
 /// The longest side of a picture or a part.
 const MAX_SIDE: usize = 20_000;
@@ -439,6 +439,19 @@ fn run_length(data: &[u8]) -> usize {
         }
     }
     length
+}
+
+/// Whether a picture of this size with so many channels, `bytes` for each
+/// pixel in all, stays within what Sue reads again.
+///
+/// # Errors
+/// More than that.
+pub fn room(window: Window, channels: usize, bytes: usize) -> Result<(), &'static str> {
+    let sides = [window.width, window.height];
+    let fits = sides.iter().all(|side| *side as usize <= MAX_SIDE)
+        && channels <= MAX_CHANNELS
+        && window.area() as u64 * bytes as u64 <= MAX_BYTES;
+    if fits { Ok(()) } else { Err(LARGE) }
 }
 
 /// Writes a file: ZIP compressed scan lines.

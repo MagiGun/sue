@@ -172,6 +172,7 @@ fn shot_frame(view: &FrameView, ids: &HashSet<EntityId>) -> FrameView {
         blend_preview: view.blend_preview.filter(|(id, _)| include(id)),
         world_edit,
         world_guide: world_edit.is_some() && view.world_guide,
+        world_stage: view.world_stage,
         ..FrameView::default()
     }
 }

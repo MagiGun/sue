@@ -532,41 +532,51 @@ pub fn color(name: &str, pixels: &[[f32; 4]]) -> Vec<Channel> {
         .collect()
 }
 
+/// The pixels of `tile` as an OpenEXR file keeps them: linear light
+/// multiplied by its alpha.
+///
+/// # Errors
+/// A picture without pixels.
+pub fn pixels(tile: &RasterTile2D) -> Result<Vec<[f32; 4]>, String> {
+    let bytes = tile.bytes().unwrap_or_default();
+    // Each byte's light once. A picture has millions of them.
+    let light: [f32; 256] = std::array::from_fn(|value| {
+        let value = value as f32 / 255.0;
+        linear([value, value, value, 1.0])[0]
+    });
+    let light = |[r, g, b, a]: [u8; 4]| {
+        let a = f32::from(a) / 255.0;
+        let [r, g, b] = [r, g, b].map(|value| light[usize::from(value)] * a);
+        [r, g, b, a]
+    };
+    Ok(match tile.format() {
+        PixelFormat::Rgba8 => bytes
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .copied()
+            .map(light)
+            .collect(),
+        PixelFormat::Gray8 => bytes.iter().map(|&g| light([g, g, g, 255])).collect(),
+        PixelFormat::RgbaF32 => {
+            let samples = tile.f32_samples().ok_or("the picture has no pixels")?;
+            let samples = samples.as_chunks::<4>().0;
+            samples.iter().copied().map(linear).collect()
+        }
+    })
+}
+
 /// `tile` as an OpenEXR file of one layer.
 ///
 /// # Errors
 /// A picture without pixels.
 pub fn encode(tile: &RasterTile2D) -> Result<Vec<u8>, String> {
-    let byte = |value: &u8| f32::from(*value) / 255.0;
-    let bytes = tile.bytes().unwrap_or_default();
-    let pixels: Vec<[f32; 4]> = match tile.format() {
-        PixelFormat::Rgba8 => {
-            let pixels = bytes.as_chunks::<4>().0;
-            pixels
-                .iter()
-                .map(|[r, g, b, a]| linear([r, g, b, a].map(byte)))
-                .collect()
-        }
-        PixelFormat::Gray8 => bytes
-            .iter()
-            .map(|value| linear([byte(value), byte(value), byte(value), 1.0]))
-            .collect(),
-        PixelFormat::RgbaF32 => {
-            let samples = tile.f32_samples().ok_or("the picture has no pixels")?;
-            samples
-                .as_chunks::<4>()
-                .0
-                .iter()
-                .map(|pixel| linear(*pixel))
-                .collect()
-        }
-    };
     let window = Window::of(tile.width(), tile.height());
     write(&File {
         window,
         parts: vec![Part {
             window,
-            channels: color("", &pixels),
+            channels: color("", &pixels(tile)?),
             ..Part::default()
         }],
         colors: Some(REC709),
