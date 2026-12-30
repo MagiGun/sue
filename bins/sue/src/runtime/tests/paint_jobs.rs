@@ -50,7 +50,7 @@ fn ask(paint: &mut PaintDriver, command: &str, purpose: &str, path: &Path, butto
 
 /// [`start_export`] made at once, the window waiting: the synchronous
 /// export the background one is compared with.
-fn export_now(paint: &mut PaintDriver, command: &str, purpose: &str, path: &Path) {
+pub(super) fn export_now(paint: &mut PaintDriver, command: &str, purpose: &str, path: &Path) {
     sue_paint::export_at_once(true);
     start_export(paint, command, purpose, path);
     sue_paint::export_at_once(false);

@@ -27,6 +27,7 @@ pub use convert::{
     fitted, flip_canvas, rasterize, resample, resize_canvas, resize_rgba, resize_rgba_rows,
     rotate_canvas, shifted, vectorize,
 };
+pub(crate) use convert::{mirrored, turned};
 pub use folders::{
     MEMBER, OPEN, delete_folder, folder_blend, folder_of, folders_around, is_folder, is_open,
     members, new_folder, set_folder,

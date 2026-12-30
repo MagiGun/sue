@@ -2,10 +2,11 @@
 //! them is cut, widened, turned or mirrored.
 
 use sue_core::txn::{ReplaceComponent, SetProperty};
-use sue_core::{Arena, EntityId, PixelFormat, RasterTile2D, ReversibleTransaction, Value};
+use sue_core::{Arena, EntityId, RasterTile2D, ReversibleTransaction, Value};
 use sue_model::picture;
 
 use super::{Edit, NOTE, SIZE, drawn_on, scale_on, sheet_of};
+use crate::doc;
 
 /// What happens to a canvas.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -53,7 +54,7 @@ pub(crate) fn follow_canvas(
                 )
             }
             Canvas::Turned { .. } | Canvas::Flipped { .. } => {
-                let Some(raster) = crate::doc::raster(arena, sheet) else {
+                let Some(raster) = doc::raster(arena, sheet) else {
                     continue;
                 };
                 let Some(turned) = turned(raster, what) else {
@@ -90,27 +91,9 @@ pub(crate) fn follow_canvas(
 
 /// The pixels of `raster` turned or mirrored as `what` says.
 fn turned(raster: &RasterTile2D, what: Canvas) -> Option<RasterTile2D> {
-    let bytes = raster.bytes()?;
-    let (w, h) = (raster.width() as usize, raster.height() as usize);
-    let (wide, high) = match what {
-        Canvas::Turned { .. } => (h, w),
-        _ => (w, h),
-    };
-    let mut out = Vec::with_capacity(bytes.len());
-    for y in 0..high {
-        for x in 0..wide {
-            let (from_x, from_y) = match what {
-                Canvas::Turned { right: true } => (y, h - 1 - x),
-                Canvas::Turned { right: false } => (w - 1 - y, x),
-                Canvas::Flipped { across, down } => (
-                    if across { w - 1 - x } else { x },
-                    if down { h - 1 - y } else { y },
-                ),
-                Canvas::Resized { .. } => (x, y),
-            };
-            let at = (from_y * w + from_x) * 4;
-            out.extend_from_slice(bytes.get(at..at + 4)?);
-        }
+    match what {
+        Canvas::Turned { right } => doc::turned(raster, right).ok(),
+        Canvas::Flipped { across, down } => doc::mirrored(raster, across, down).ok(),
+        Canvas::Resized { .. } => None,
     }
-    RasterTile2D::from_bytes(wide as u32, high as u32, PixelFormat::Rgba8, out).ok()
 }

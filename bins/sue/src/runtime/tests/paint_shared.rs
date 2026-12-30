@@ -487,6 +487,97 @@ fn a_page_stays_shared_when_the_folder_loses_its_own_part_and_a_copy_does_not() 
     assert_eq!(sue_wm::shared::Saved::of(&file), None);
 }
 
+/// The first picture of an arena, its color depth and the layer the tests
+/// paint on.
+fn deep_layer(arena: &sue_core::Arena) -> (bool, sue_core::RasterTile2D) {
+    let picture = arena
+        .iter()
+        .map(|(_, entity)| entity)
+        .find(|entity| sue_model::picture::is_picture(entity))
+        .unwrap()
+        .id();
+    let raster = doc::layers(arena, picture)
+        .iter()
+        .find_map(|layer| doc::raster(arena, layer.id).cloned())
+        .unwrap();
+    (sue_paint::depth::is_deep(arena, picture), raster)
+}
+
+#[test]
+fn a_layer_of_16_bits_comes_back_with_all_of_them() {
+    let of = |path: &std::path::Path| {
+        let file = SueFile::from_bytes(&std::fs::read(path).unwrap()).unwrap();
+        deep_layer(&file.arena(&sue_model::registry()).unwrap())
+    };
+    let folder = Folder::new("deep");
+    let (mut ann, mut bob) = (sue("Ann"), sue("Bob"));
+    let page = begun(&folder, &mut ann);
+    // Shades between the steps of 8 bits on the whole layer.
+    let arena = &mut ann.runtime.engine.world.arena;
+    let (id, layer) = arena
+        .iter()
+        .map(|(_, entity)| entity)
+        .find(|entity| sue_model::picture::is_picture(entity))
+        .map(|entity| entity.id())
+        .and_then(|id| {
+            let layers = doc::layers(arena, id);
+            let layer = layers
+                .iter()
+                .find(|layer| doc::raster(arena, layer.id).is_some())?;
+            Some((id, layer.id))
+        })
+        .unwrap();
+    let mut deep = sue_paint::depth::convert(arena, id, true).unwrap();
+    deep.apply(arena).unwrap();
+    let old = doc::raster(arena, layer).unwrap();
+    let samples: Vec<u16> = (0..old.width() * old.height())
+        .flat_map(|at| [(at * 7 % 65_536) as u16, (at / 3) as u16, 30_001, u16::MAX])
+        .collect();
+    let fine =
+        sue_core::RasterTile2D::from_samples16(old.width(), old.height(), old.format(), &samples)
+            .unwrap();
+    assert!(fine.fine().is_some());
+    sue_core::txn::ReplaceComponent::new(layer, fine.clone(), "paint")
+        .apply(arena)
+        .unwrap();
+    save(&mut ann);
+    assert!(of(&page) == (true, fine.clone()));
+
+    // Bob opens it whole, and both draw: the page and the copy keep it.
+    open(&mut bob, &page);
+    bob.click_text("Open Anyway");
+    assert!(deep_layer(&bob.runtime.engine.world.arena) == (true, fine.clone()));
+    paint(&mut ann.runtime, 40, 100);
+    save(&mut ann);
+    paint(&mut bob.runtime, 80, 200);
+    save(&mut bob);
+    assert_eq!(folder.names(), ["Page 003", "Page 003 (Bob)"]);
+    let [hers, his] = ["Page 003", "Page 003 (Bob)"].map(|name| of(&folder.page(name)));
+    let now = |driver: &PaintDriver| deep_layer(&driver.runtime.engine.world.arena);
+    assert!(hers == now(&ann) && his == now(&bob) && hers.1 != his.1);
+    for (deep, raster) in [&hers, &his] {
+        assert!(*deep);
+        // Away from the two squares nothing changed.
+        let below = [0, 200, raster.width(), raster.height() - 200];
+        assert!(raster.cut(below) == fine.cut(below) && raster.cut(below).is_some());
+    }
+
+    // The earlier version is whole, and so is a page put in from a project.
+    let versions = SharedFolder::at(&folder.0).unwrap().earlier(&page).unwrap();
+    assert!(
+        versions
+            .iter()
+            .any(|one| of(&one.path) == (true, fine.clone()))
+    );
+    let elsewhere = Folder::new("deep-put");
+    ask(&mut ann, SharedAsk::Begin(elsewhere.0.clone()));
+    ann.click_text("Put This Project Here");
+    wait(&mut ann, 0);
+    let put = elsewhere.names();
+    assert_eq!(put.len(), 1, "{put:?}");
+    assert!(of(&elsewhere.page(&put[0])) == hers);
+}
+
 #[test]
 fn a_save_with_nothing_new_makes_no_copy() {
     let folder = Folder::new("same");

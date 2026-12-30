@@ -194,7 +194,9 @@ fn put_page(
         paper: true,
         drafts: false,
     };
-    let small = |flat: RasterTile2D| -> Result<RasterTile2D, String> {
+    let small = |mut flat: RasterTile2D| -> Result<RasterTile2D, String> {
+        // It is for looking at: 8 bits are enough, and half the file.
+        flat.set_deep(false);
         if [flat.width(), flat.height()] == size {
             return Ok(flat);
         }

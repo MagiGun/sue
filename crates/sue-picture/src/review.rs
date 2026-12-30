@@ -36,6 +36,7 @@ pub use merge::{Merged, merge};
 /// The relation from a picture to each of its notes, in order.
 pub const NOTE: &str = "sue.review.note";
 /// The relation from a note to its drawing. Also the drawing's class.
+/// Marks have 8 bits a channel, also on a picture of 16.
 pub const SHEET: &str = "sue.review.sheet";
 /// The frame a note was made on, the first being 0 (`Int`).
 pub const FRAME: &str = "review.frame";
@@ -541,15 +542,7 @@ pub fn close_sheet(arena: &Arena, id: EntityId) -> Option<Edit> {
 /// nothing is drawn.
 fn cut(raster: &RasterTile2D) -> Option<(RasterTile2D, [i64; 2])> {
     let [x0, y0, x1, y1] = ink(raster)?;
-    let bytes = raster.bytes()?;
-    let stride = raster.width() as usize * 4;
-    let (width, height) = (x1 - x0, y1 - y0);
-    let mut cut = Vec::with_capacity(width as usize * height as usize * 4);
-    for y in y0..y1 {
-        let at = y as usize * stride + x0 as usize * 4;
-        cut.extend_from_slice(&bytes[at..at + width as usize * 4]);
-    }
-    let cut = RasterTile2D::from_bytes(width, height, PixelFormat::Rgba8, cut).ok()?;
+    let cut = raster.cut([x0, y0, x1 - x0, y1 - y0])?;
     Some((cut, [i64::from(x0), i64::from(y0)]))
 }
 
@@ -581,28 +574,12 @@ fn spread(arena: &Arena, sheet: EntityId, size: [u32; 2]) -> Option<RasterTile2D
     let from = [raster.width(), raster.height()];
     let to = [0, 1].map(|axis| ((from[axis] as f32 / scale[axis]).round() as u32).max(1));
     let at = [0, 1].map(|axis| (offset[axis] as f32 / scale[axis]).round() as i64);
-    let resized;
-    let pixels = if to == from {
-        raster.bytes()?
-    } else {
-        resized = crate::doc::resize_rgba(raster.bytes()?, from, to);
-        &resized
-    };
-    let mut whole = RasterTile2D::blank(size[0], size[1], PixelFormat::Rgba8).ok()?;
-    let out = whole.bytes_mut()?;
-    for y in 0..to[1] {
-        let row = i64::from(y) + at[1];
-        let from_x = (-at[0]).clamp(0, i64::from(to[0]));
-        let to_x = (i64::from(size[0]) - at[0]).clamp(from_x, i64::from(to[0]));
-        if row < 0 || row >= i64::from(size[1]) || from_x == to_x {
-            continue;
-        }
-        let source = (y as usize * to[0] as usize + from_x as usize) * 4;
-        let target = (row as usize * size[0] as usize + (from_x + at[0]) as usize) * 4;
-        let bytes = (to_x - from_x) as usize * 4;
-        out[target..target + bytes].copy_from_slice(&pixels[source..source + bytes]);
+    if to == from {
+        return crate::doc::shifted(raster, size, at);
     }
-    Some(whole)
+    let pixels = crate::doc::resize_rgba(raster.bytes()?, from, to);
+    let resized = RasterTile2D::from_bytes(to[0], to[1], PixelFormat::Rgba8, pixels).ok()?;
+    crate::doc::shifted(&resized, size, at)
 }
 
 // ----- What a note was before -----------------------------------------------

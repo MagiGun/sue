@@ -218,6 +218,92 @@ fn a_note_is_drawn_on_with_the_pen_and_never_into_the_picture() {
     assert_eq!(notes(&driver).len(), 1);
 }
 
+/// The files every kind of export writes now, by their name in `tag`.
+fn exports(driver: &mut PaintDriver, tag: &str) -> Vec<(PathBuf, Vec<u8>)> {
+    let root = driver.root.join(tag);
+    std::fs::create_dir_all(&root).unwrap();
+    // The system's MP4 has the time in it. Sue's own movie is the same
+    // to the byte whenever it is made.
+    sue_platform::movie::pretend_no_mp4_encoder(true);
+    let movie = root.join("Walk.avi");
+    for (command, purpose, path) in [
+        ("file.export.gif", "anim-gif", root.join("Walk.gif")),
+        ("file.export.sequence", "anim-sequence", root.join("F.png")),
+        ("file.export.cels", "anim-cels", root.join("Cel.png")),
+        ("file.export.movie", "anim-movie", movie),
+    ] {
+        super::paint_jobs::export_now(driver, command, purpose, &path);
+        assert!(
+            !super::paint_anim::walk_files(&root).is_empty(),
+            "{command}: {:?}",
+            driver.runtime.shell.message()
+        );
+    }
+    sue_platform::movie::pretend_no_mp4_encoder(false);
+    for name in ["Still.png", "Still.jpg", "Still.psd"] {
+        let path = root.join(name);
+        let pick = FilePick::save(Some(paint()), "save-as", "Save As", name);
+        let now = driver.now;
+        driver.runtime.request(
+            ShellRequest::Picked {
+                pick,
+                path: path.clone(),
+            },
+            &mut NoTextures,
+            now,
+        );
+        driver.finish_exports();
+        if name == "Still.psd" {
+            // Photoshop has no animation, so Sue asks first.
+            driver.click_text("Export copy");
+            driver.finish_exports();
+        }
+        assert!(path.exists(), "{name}: {:?}", driver.texts);
+    }
+    let mut files: Vec<_> = super::paint_anim::walk_files(&root)
+        .into_iter()
+        .map(|path| {
+            let bytes = std::fs::read(&path).unwrap();
+            (path.strip_prefix(&root).unwrap().to_path_buf(), bytes)
+        })
+        .collect();
+    files.sort();
+    files
+}
+
+#[test]
+fn no_movie_and_no_picture_has_the_notes_in_it() {
+    let mut driver = PaintDriver::new("review-exports");
+    driver.command("tool.pick.pen");
+    driver.settle(2);
+    super::paint_anim::walk(&mut driver);
+    let before = exports(&mut driver, "before");
+    assert!(before.len() >= 7, "{:?}", before.len());
+
+    let note = noted(&mut driver, "Slower here");
+    driver.click_text("Draw");
+    stroke(&mut driver);
+    assert!(sheet_ink(&driver, &note) > 0);
+    // Exported while the note is on the canvas, and again put away.
+    for tag in ["drawing", "done"] {
+        if tag == "done" {
+            driver.click_text("Done Drawing");
+        }
+        let after = exports(&mut driver, tag);
+        let names = |files: &[(PathBuf, Vec<u8>)]| -> Vec<PathBuf> {
+            files.iter().map(|(name, _)| name.clone()).collect()
+        };
+        assert_eq!(names(&after), names(&before), "{tag}");
+        for ((name, was), (_, is)) in before.iter().zip(&after) {
+            assert!(was == is, "{tag}: {} is another", name.display());
+        }
+    }
+    assert!(
+        sheet_ink(&driver, &note) > 0,
+        "the note still has its marks"
+    );
+}
+
 #[test]
 fn draw_without_a_stroke_leaves_no_trace_and_undo_past_it_lets_the_pen_go() {
     let mut driver = PaintDriver::new("review-empty-sheet");

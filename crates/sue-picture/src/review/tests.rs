@@ -170,6 +170,69 @@ fn a_note_and_its_drawing_are_never_part_of_the_picture() {
     assert_eq!(screen.pixel(8, 8).unwrap(), plain);
 }
 
+/// Colors that lie between the steps of 8 bits.
+fn fine(width: u32, height: u32) -> RasterTile2D {
+    let samples: Vec<u16> = (0..width * height)
+        .flat_map(|at| [(at * 37 % 65_536) as u16, 20_000, 40_123, u16::MAX])
+        .collect();
+    RasterTile2D::from_samples16(width, height, PixelFormat::Rgba8, &samples).unwrap()
+}
+
+#[test]
+fn a_picture_of_16_bits_keeps_its_notes_out_and_is_sent_in_8() {
+    let (mut arena, picture) = still(60, 40);
+    let mut deep = crate::depth::convert(&arena, picture, true).unwrap();
+    deep.apply(&mut arena).unwrap();
+    let layer = doc::layers(&arena, picture)
+        .into_iter()
+        .rev()
+        .find(|layer| doc::raster(&arena, layer.id).is_some())
+        .unwrap()
+        .id;
+    ReplaceComponent::new(layer, fine(60, 40), "paint")
+        .apply(&mut arena)
+        .unwrap();
+    let rows = |arena: &Arena, view: Option<&FrameView>| {
+        let mut out = Vec::new();
+        let options = RenderOptions::default();
+        crate::depth::float_rows(arena, picture, None, options, view, false, |_, row| {
+            out.extend_from_slice(row);
+        })
+        .unwrap();
+        out
+    };
+    let before = flatten(&arena, picture, RenderOptions::default()).unwrap();
+    let floats = rows(&arena, None);
+    assert!(before.fine().is_some());
+
+    let id = write(&mut arena, picture, 0, "Warmer");
+    mark(&mut arena, picture, id, [5, 6, 25, 20], [255, 0, 0, 255]);
+    let sheet = sheet_of(&arena, id).unwrap();
+    assert!(!doc::raster(&arena, sheet).unwrap().is_deep());
+    // Not even the view of a canvas that shows the note brings it in.
+    let view = FrameView {
+        review: Some(sheet),
+        ..FrameView::default()
+    };
+    for view in [None, Some(&view)] {
+        let options = RenderOptions::default();
+        let after = crate::composite::flatten_view(&arena, picture, options, view).unwrap();
+        assert!(after == before);
+        assert_eq!(rows(&arena, view), floats);
+    }
+
+    // The copy is for looking at. Its notes come back to all 16 bits.
+    let mut there = sent(&arena, picture);
+    let flat = doc::layers(&there, picture)[0].id;
+    let flat = doc::raster(&there, flat).unwrap();
+    assert!(!flat.is_deep() && !crate::depth::is_deep(&there, picture));
+    assert_eq!(flat.bytes(), before.bytes());
+    write(&mut there, picture, 0, "And softer");
+    assert!(take(&mut arena, &there).new > 0);
+    assert_eq!(notes(&arena, picture).len(), 2);
+    assert!(doc::raster(&arena, layer).unwrap() == &fine(60, 40));
+}
+
 #[test]
 fn a_sheet_keeps_only_what_was_drawn_and_opens_whole_again() {
     let (mut arena, picture) = still(400, 300);

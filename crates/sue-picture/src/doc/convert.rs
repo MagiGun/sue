@@ -403,6 +403,22 @@ impl Remake for Turned {
     }
 }
 
+/// `raster` turned a quarter, to the right (`true`) or to the left.
+pub(crate) fn turned(raster: &RasterTile2D, right: bool) -> Result<RasterTile2D, String> {
+    let size = [raster.height(), raster.width()];
+    remade(raster, size, &Turned(right))
+}
+
+/// `raster` mirrored across, up and down, or both.
+pub(crate) fn mirrored(
+    raster: &RasterTile2D,
+    across: bool,
+    down: bool,
+) -> Result<RasterTile2D, String> {
+    let size = [raster.width(), raster.height()];
+    remade(raster, size, &Mirrored { across, down })
+}
+
 /// Mirrored across, up and down, or both.
 struct Mirrored {
     across: bool,
@@ -601,7 +617,7 @@ pub fn rotate_canvas(arena: &Arena, picture: EntityId, clockwise: bool) -> Resul
             return Ok((edit, offset));
         }
         let (w, h) = (raster.width(), raster.height());
-        let tile = remade(raster, [h, w], &Turned(clockwise))?;
+        let tile = turned(raster, clockwise)?;
         let [x, y] = offset;
         let moved = if clockwise {
             [i64::from(height) - (y + i64::from(h)), x]
@@ -705,11 +721,7 @@ pub fn flip_canvas(
             return Ok((edit, offset));
         }
         let (w, h) = (raster.width(), raster.height());
-        let mirrored = Mirrored {
-            across: flip_h,
-            down: flip_v,
-        };
-        let tile = remade(raster, [w, h], &mirrored)?;
+        let tile = mirrored(raster, flip_h, flip_v)?;
         let [x, y] = offset;
         let moved = [
             if flip_h {
