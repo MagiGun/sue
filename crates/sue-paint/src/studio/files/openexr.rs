@@ -70,7 +70,8 @@ impl Exposure {
             self.shown = Some((self.value, texture));
         }
         if let Some((_, texture)) = &self.shown {
-            let room = vec2(ui.available_width(), 260.0);
+            let tall = 260.0;
+            let room = vec2(ui.available_width(), tall);
             ui.vertical_centered(|ui| ui.add(Image::new(texture).max_size(room)));
         }
         let label = tr!("exr-exposure");

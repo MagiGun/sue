@@ -582,7 +582,7 @@ impl Shown<'_> {
             ui.painter()
                 .rect_filled(rect, CornerRadius::ZERO, theme.fill_selected());
         }
-        let area = rect.shrink2(vec2(gap, 0.0));
+        let area = rect.shrink2(egui::Vec2::RIGHT * gap);
         let mut top = area.top() + gap;
         let take = |top: &mut f32, height: f32| {
             let from = *top;
@@ -745,8 +745,7 @@ impl Shown<'_> {
     fn paint_meter(&self, ui: &Ui, run: Rect, track: Rect, ink: egui::Color32, theme: &Theme) {
         let painter = ui.painter();
         let y = |level: f64| egui::lerp(track.bottom()..=track.top(), height_of(level));
-        let caption = theme.text_font(TextRole::Caption);
-        let font = egui::FontId::new(caption.size * 0.82, caption.family);
+        let font = theme.text_font(TextRole::Caption);
         let bar = (run.width() * 0.07).round().max(3.0);
         let right = run.right();
         for level in [12.0, 0.0, -12.0, -24.0, -36.0, -48.0] {

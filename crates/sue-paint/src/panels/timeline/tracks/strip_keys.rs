@@ -1,7 +1,7 @@
 //! The keys of an audio track's level and pan, in a band over its clips.
 //! They are picked, dragged, copied and deleted as a layer's.
 
-use egui::{CornerRadius, Rect, Sense, Stroke, Ui, Vec2, pos2};
+use egui::{CornerRadius, Rect, Sense, Ui, Vec2, pos2};
 use sue_core::EntityId;
 use sue_model::Track;
 use sue_wm::ui::{self as wm_ui, Space};
@@ -66,7 +66,7 @@ impl SuePaint {
                 painter.rect_stroke(
                     spot.expand(pad / 4.0),
                     CornerRadius::ZERO,
-                    Stroke::new(theme.hairline().width * 2.0, theme.focus()),
+                    theme.focus_stroke(),
                     egui::StrokeKind::Inside,
                 );
                 if let Some(by) = preview.filter(|by| *by != 0) {

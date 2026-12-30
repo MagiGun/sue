@@ -416,7 +416,7 @@ fn grid(
                 continue;
             }
             for (column, card) in row.iter().enumerate() {
-                let at = line.min + vec2(column as f32 * (size.x + gap), 0.0);
+                let at = line.min + egui::Vec2::RIGHT * (column as f32 * (size.x + gap));
                 let mut cell = ui.new_child(
                     UiBuilder::new()
                         .id_salt(&card.path)

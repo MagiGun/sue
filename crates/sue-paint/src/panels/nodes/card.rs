@@ -125,7 +125,7 @@ impl Rows<'_, '_> {
                     let side = wm_ui::dial_side(Density::of(self.ui));
                     // The dial is taller than a row.
                     self.ui
-                        .allocate_space(vec2(1.0, side - rect.height() - GAP));
+                        .allocate_space(Vec2::DOWN * (side - rect.height() - GAP));
                     let dial = Rect::from_min_size(rect.min, Vec2::splat(side));
                     wm_ui::angle_dial(("node-dial", self.key), &mut value)
                         .label(&look.name)
@@ -364,9 +364,10 @@ impl SuePaint {
             }
         }
 
+        let across = width - PAD * 2.0;
         let inner = Rect::from_min_size(
             place.min + Vec2::splat(PAD),
-            vec2(width - PAD * 2.0, f32::from(u16::MAX)),
+            vec2(across, f32::from(u16::MAX)),
         );
         let mut ui = scene.new_child(
             UiBuilder::new()
@@ -528,7 +529,7 @@ impl Socket<'_> {
             Some(_) => fed.is_some(),
             None => graph.links().any(|link| link.from == self.key),
         };
-        let hit = Rect::from_center_size(self.at, Vec2::splat(reach * 2.0));
+        let hit = Rect::from_center_size(self.at, Vec2::ZERO).expand(reach);
         let id = scene.scope_id().with(("node-socket", self.key, self.input));
         let response = scene.interact(hit, id, Sense::click_and_drag());
         response.widget_info(|| {
@@ -562,7 +563,7 @@ impl Socket<'_> {
             self.at,
             if hot { 6.0 } else { 5.0 },
             fill,
-            Stroke::new(1.5, ink),
+            Stroke::new(Theme::STRONG_STROKE, ink),
         );
     }
 }

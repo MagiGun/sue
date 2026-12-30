@@ -34,6 +34,8 @@ mod tests;
 /// How wide a node is, and the room between two of them.
 const WIDTH: f32 = 216.0;
 const APART: f32 = 44.0;
+/// How tall a node is taken to be until it was drawn once.
+const TALL: f32 = 140.0;
 /// How small and how large the graph is drawn.
 const ZOOM: std::ops::RangeInclusive<f32> = 0.2..=2.0;
 /// The words in the nodes are read down to this zoom, on a desk and on a
@@ -141,7 +143,7 @@ impl NodesUi {
     }
 
     fn size(&self, key: NodeKey) -> Vec2 {
-        self.sizes.get(&key).copied().unwrap_or(vec2(WIDTH, 120.0))
+        self.sizes.get(&key).copied().unwrap_or(vec2(WIDTH, TALL))
     }
 
     /// Where a node is, with the drag that moves it.
@@ -589,7 +591,7 @@ impl SuePaint {
         });
         let shown = own.view.unwrap_or(TSTransform::IDENTITY).inverse()
             * Rect::from_min_size(Pos2::ZERO, pane.size());
-        let new = |at: Pos2| Rect::from_min_size(at, vec2(WIDTH, 140.0));
+        let new = |at: Pos2| Rect::from_min_size(at, vec2(WIDTH, TALL));
         let middle = || shown.center() - new(Pos2::ZERO).size() / 2.0;
         let mut place = at.or(beside).unwrap_or_else(middle);
         let moves = match into {
@@ -679,7 +681,8 @@ impl SuePaint {
             egui::WidgetInfo::labeled(egui::Role::Canvas, true, tr!("node-compositor"))
         });
         own.pane = Some(ground.id);
-        ui.painter().rect_filled(pane, 0.0, theme.void);
+        ui.painter()
+            .rect_filled(pane, egui::CornerRadius::ZERO, theme.void);
         if ground.has_focus() && wm_ui::focus_visible(ui.ctx()) {
             wm_ui::paint_focus_ring(ui.painter(), pane, 0.0, 1.0, theme);
         }
@@ -772,9 +775,9 @@ impl SuePaint {
                 continue;
             }
             let stroke = if own.picked == Some(me) {
-                Stroke::new(3.0, theme.border_active)
+                theme.selected_stroke()
             } else {
-                Stroke::new(2.0, theme.border_strong_on(theme.void))
+                Stroke::new(Theme::STRONG_STROKE, theme.border_strong_on(theme.void))
             };
             shapes.push(wire(from, to, stroke).into());
             if let Some(at) = pointer {
@@ -839,7 +842,7 @@ impl SuePaint {
                     End::Output(_) => (fixed, loose),
                     End::Input(..) => (loose, fixed),
                 };
-                let stroke = Stroke::new(3.0, theme.border_active);
+                let stroke = theme.selected_stroke();
                 scene.painter().add(wire(from, to, stroke));
             }
             if !ui.input(|input| input.pointer.any_down()) {

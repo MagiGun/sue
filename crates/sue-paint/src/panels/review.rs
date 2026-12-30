@@ -3,7 +3,7 @@
 //! shows its drawing over the canvas; under the picked note stand its
 //! text, its answers and Draw.
 
-use egui::{Rect, RichText, Ui, pos2, vec2};
+use egui::{Rect, RichText, Ui, pos2};
 use sue_wm::icons::Icon;
 use sue_wm::ui::{Density, EmptyState, ListRow, RowAction, Space, TextRole};
 use sue_wm::{AppletContext, Theme};
@@ -123,7 +123,7 @@ impl SuePaint {
     /// answer of one's own and its drawing.
     fn picked_note(&mut self, ui: &mut Ui, note: &Note, cx: &mut AppletContext<'_>, theme: &Theme) {
         let pad = theme.space(Space::P8);
-        ui.spacing_mut().item_spacing = vec2(0.0, theme.space(Space::P4));
+        ui.spacing_mut().item_spacing = egui::Vec2::DOWN * theme.space(Space::P4);
         ui.add_space(theme.space(Space::P4));
         let mut text = match &self.notes.text {
             Some((id, text)) if *id == note.id => text.clone(),

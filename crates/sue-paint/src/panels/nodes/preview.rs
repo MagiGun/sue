@@ -16,6 +16,7 @@ use super::Held;
 use crate::anim;
 use crate::composite::RenderOptions;
 use crate::nodes::{Kept, Nodes, Renderer};
+use crate::panels::run_button::UNTINTED;
 
 /// How long the pen has to be up before a drawing is looked at again.
 const REST: f64 = 0.25;
@@ -148,7 +149,7 @@ impl Preview {
         let fit = (room.size() / whole).min_elem();
         let place = Rect::from_center_size(room.center(), whole * fit);
         ui.painter().text(
-            place.center_bottom() + vec2(0.0, line),
+            egui::pos2(place.center().x, place.bottom() + line),
             egui::Align2::CENTER_BOTTOM,
             look.name,
             theme.text_font(TextRole::Caption),
@@ -163,7 +164,10 @@ impl Preview {
         }
         let resting = self.drawing.is_none_or(|at| now - at >= REST);
         let pixels = place.size() * ui.ctx().pixels_per_point();
-        let step = (whole / pixels.max(vec2(1.0, 1.0))).max_elem().ceil();
+        let shrunk = |whole: f32, pixels: f32| whole / pixels.max(1.0);
+        let step = shrunk(whole.x, pixels.x)
+            .max(shrunk(whole.y, pixels.y))
+            .ceil();
         let want = Want {
             revision: look.arena.revision(),
             held: look.held.cloned(),
@@ -189,10 +193,10 @@ impl Preview {
         match (&self.texture, self.shows, &self.running) {
             (Some(texture), Some(_), _) | (Some(texture), None, Some(_)) => {
                 let whole = Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
-                painter.image(texture.id(), place, whole, egui::Color32::WHITE);
+                painter.image(texture.id(), place, whole, UNTINTED);
             }
             _ => {
-                painter.rect_filled(place, 0.0, theme.void);
+                painter.rect_filled(place, egui::CornerRadius::ZERO, theme.void);
             }
         }
         let response = ui.interact(

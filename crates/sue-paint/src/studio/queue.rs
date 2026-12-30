@@ -508,7 +508,8 @@ enum Asked {
 fn queue_body(ui: &mut egui::Ui, theme: &Theme, queue: &Queue) -> Option<Asked> {
     let mut asked = None;
     if queue.jobs.is_empty() {
-        let room = egui::vec2(ui.available_width(), theme.space(Space::P48) * 3.0);
+        let tall = theme.space(Space::P48) * 3.0;
+        let room = egui::vec2(ui.available_width(), tall);
         ui.allocate_ui(room, |ui| {
             wm_ui::empty_state("sue-queue-empty", &tr!("queue-empty"))
                 .icon(Icon::Film)
