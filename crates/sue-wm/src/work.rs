@@ -745,6 +745,8 @@ impl WorkList {
                     // A cached provider document may have been refreshed
                     // from elsewhere. Only a confirmed save releases it.
                     .filter(|project| !sue_platform::fs::provider_project(project))
+                    // In a shared folder it may be somebody else who saved.
+                    .filter(|project| crate::shared::SharedFolder::of(project).is_none())
                     .and_then(|project| sue_platform::fs::metadata(project).ok())
                     .and_then(|metadata| metadata.modified())
                     .and_then(|modified| modified.duration_since(UNIX_EPOCH).ok())

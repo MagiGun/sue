@@ -53,6 +53,7 @@ mod palette;
 mod plain;
 pub mod scale;
 mod scheduler;
+pub mod shared;
 mod shell;
 pub mod shortcuts;
 pub mod start;
