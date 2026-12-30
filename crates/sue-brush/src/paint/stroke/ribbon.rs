@@ -25,7 +25,92 @@ pub(super) struct RibbonPath {
     size: f32,
 }
 
+/// How far from its ends a band `size` wide looks for a hook. A pen's
+/// hook is some pixels long whatever the band, and the correction of the
+/// line spreads it. Three times this stays within the piece of path that
+/// waits for more points ([`RibbonPath::context`]).
+fn hook(size: f32) -> f32 {
+    (size * 0.1).max(10.0).min(size * 0.6)
+}
+
+/// The cosine of how far a path may turn there and still be no hook: 25
+/// degrees.
+const TURN: f32 = 0.906;
+
+/// Straightens the end of `points` (from the end inward) that a pen
+/// bends as it lands or lifts: a hook of a pixel or two would turn the
+/// whole width of a band. The path then runs on as it came, as far as
+/// the hook went that way. Gives how many points to leave out, and the
+/// place and arc of the end. `reach` is how much of the path may hook.
+fn straight_end(points: &[RibbonPoint], reach: f32) -> Option<(usize, [f32; 2], f32)> {
+    let away = |k: usize, from: usize| (points[k].arc - points[from].arc).abs();
+    let step = |from: usize, to: usize| {
+        let (a, b) = (points[from].disc.at, points[to].disc.at);
+        [b[0] - a[0], b[1] - a[1]]
+    };
+    let dot = |a: [f32; 2], b: [f32; 2]| a[0] * b[0] + a[1] * b[1];
+    let long = |a: [f32; 2]| dot(a, a).sqrt();
+    let still = |a: [f32; 2]| long(a) < 1.0e-3;
+
+    // The way the path goes before the hook.
+    let bend = (1..points.len()).find(|&k| away(k, 0) >= reach);
+    let run = bend.and_then(|bend| {
+        let from = (bend + 1..points.len()).find(|&k| away(k, bend) >= 2.0 * reach)?;
+        let way = step(from, bend);
+        (!still(way)).then(|| (bend, [way[0] / long(way), way[1] / long(way)]))
+    });
+    if let Some((bend, way)) = run
+        && let Some(k) = (1..=bend).rev().find(|&k| {
+            let next = step(k, k - 1);
+            !still(next) && dot(next, way) < TURN * long(next)
+        })
+    {
+        let on = (0..k).map(|j| dot(step(k, j), way)).fold(0.0, f32::max);
+        // A hook that goes no further leaves the end where the path was,
+        // and the pen may have rested there.
+        let k = if on < 1.0e-3 {
+            (k..bend).find(|&k| !still(step(k + 1, k))).unwrap_or(bend)
+        } else {
+            k
+        };
+        let [x, y] = points[k].disc.at;
+        // The arc grows to one end and falls to the other.
+        let arc = points[k].arc + on * (points[0].arc - points[k].arc).signum();
+        return Some((k, [x + way[0] * on, y + way[1] * on], arc));
+    }
+    // No hook, though the pen may have rested on its last place.
+    let k = (1..points.len()).find(|&k| !still(step(k, k - 1)))? - 1;
+    (k > 0).then(|| (k, points[k].disc.at, points[k].arc))
+}
+
 impl RibbonPath {
+    /// Ends the path square whatever the pen did as it lifted.
+    fn straighten_end(&mut self) {
+        let inward: Vec<_> = self.points.iter().rev().copied().collect();
+        if let Some((drop, at, arc)) = straight_end(&inward, hook(self.size)) {
+            let kept = self.points.len() - drop;
+            self.points.truncate(kept);
+            self.ink.truncate(kept);
+            self.finish(kept - 1, at, arc);
+        }
+    }
+
+    /// Starts the path square whatever the pen did as it landed.
+    fn straighten_start(&mut self) {
+        if let Some((drop, at, arc)) = straight_end(&self.points, hook(self.size)) {
+            self.points.drain(..drop);
+            self.ink.drain(..drop);
+            self.skipped += drop as u64;
+            self.finish(0, at, arc);
+        }
+    }
+
+    /// Moves the end that is point `end`.
+    fn finish(&mut self, end: usize, at: [f32; 2], arc: f32) {
+        self.points[end].disc.at = at;
+        self.points[end].arc = arc;
+    }
+
     pub(super) fn new(size: f32) -> Self {
         Self {
             points: Vec::new(),
@@ -172,8 +257,21 @@ impl PaintStroke {
         let (Some(path), Some(image)) = (&mut self.ribbon, self.pictures.first()) else {
             return;
         };
+        // A band, longer than it is high, is wide enough to show what
+        // the pen does as it lands and lifts. A square picture's strip
+        // ends as it always did.
+        let band = image.width() > image.height();
+        let kept = (band && tail).then(|| path.clone());
         let (length, widest) = (path.points.len(), path.widest);
         path.append(points, &self.planner);
+        if band {
+            if path.laid == 0 && path.skipped == 0 && (at_end || path.ready(false) > 0) {
+                path.straighten_start();
+            }
+            if at_end {
+                path.straighten_end();
+            }
+        }
         let ready = path.ready(at_end);
         let texture = self
             .texture
@@ -239,7 +337,9 @@ impl PaintStroke {
                 }
             }
         }
-        if tail {
+        if let Some(kept) = kept {
+            *path = kept;
+        } else if tail {
             path.points.truncate(length);
             path.ink.truncate(length);
             path.widest = widest;
@@ -247,5 +347,86 @@ impl PaintStroke {
             path.laid = start;
             path.prune();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Disc, RibbonPoint, straight_end};
+
+    /// A path through `places`, from its end inward.
+    fn inward(places: &[[f32; 2]]) -> Vec<RibbonPoint> {
+        let mut arc = 0.0;
+        let mut points: Vec<_> = places
+            .iter()
+            .enumerate()
+            .map(|(k, &at)| {
+                if k > 0 {
+                    let from = places[k - 1];
+                    arc += (at[0] - from[0]).hypot(at[1] - from[1]);
+                }
+                let disc = Disc {
+                    at,
+                    radius: 20.0,
+                    strength: 1.0,
+                };
+                RibbonPoint { disc, arc }
+            })
+            .collect();
+        points.reverse();
+        points
+    }
+
+    fn straight() -> Vec<[f32; 2]> {
+        (0..=30).map(|k| [k as f32 * 2.0, 0.0]).collect()
+    }
+
+    #[test]
+    fn a_hook_at_the_end_of_a_band_is_left_out() {
+        let mut places = straight();
+        assert_eq!(straight_end(&inward(&places), 6.0), None);
+
+        // A rest on the last place.
+        places.extend([[60.0, 0.0]; 2]);
+        assert_eq!(
+            straight_end(&inward(&places), 6.0),
+            Some((2, [60.0, 0.0], 60.0))
+        );
+
+        // A hook to the side that still goes a pixel on.
+        places.extend([[60.5, 1.0], [61.0, 2.5]]);
+        let (drop, at, arc) = straight_end(&inward(&places), 6.0).unwrap();
+        assert_eq!((drop, at, arc), (2, [61.0, 0.0], 61.0));
+
+        // A hook back along the line, after a rest.
+        let mut back = straight();
+        back.extend([[60.0, 0.0], [59.0, 0.2], [58.0, 0.2]]);
+        assert_eq!(
+            straight_end(&inward(&back), 6.0),
+            Some((3, [60.0, 0.0], 60.0))
+        );
+    }
+
+    #[test]
+    fn a_band_that_bends_on_purpose_or_is_short_stays_as_drawn() {
+        // A turn further from the end than a hook.
+        let mut corner = straight();
+        corner.extend((1..=20).map(|k| [60.0, k as f32 * 2.0]));
+        assert_eq!(straight_end(&inward(&corner), 6.0), None);
+        // A curve.
+        let curve: Vec<_> = (0..=60)
+            .map(|k| {
+                let turn = k as f32 / 60.0 * std::f32::consts::PI;
+                [60.0 * turn.cos(), 60.0 * turn.sin()]
+            })
+            .collect();
+        assert_eq!(straight_end(&inward(&curve), 6.0), None);
+        // Too short to know which way it goes, and nothing at all.
+        assert_eq!(
+            straight_end(&inward(&[[0.0, 0.0], [1.0, 0.0], [1.0, 1.0]]), 6.0),
+            None
+        );
+        assert_eq!(straight_end(&inward(&[[0.0, 0.0]; 3]), 6.0), None);
+        assert_eq!(straight_end(&[], 6.0), None);
     }
 }
