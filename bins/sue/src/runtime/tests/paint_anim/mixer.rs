@@ -289,7 +289,7 @@ fn sue_paint_audio_mixer_stems_and_movie_sound_are_the_mix() {
     sue_platform::movie::pretend_no_mp4_encoder(false);
     paint.settle(4);
     fill(&mut paint, "Width", "80");
-    paint.click_text("OK");
+    paint.click_text("Export");
     let movie = paint.root.join("Film.avi");
     picked(&mut paint, "anim-movie", &movie);
     let sound = storyboard::pcm(&std::fs::read(&movie).unwrap());
