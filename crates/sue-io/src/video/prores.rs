@@ -16,6 +16,10 @@
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+use sue_core::{PixelStorage, RasterTile2D};
+
+use super::MovieError;
+
 #[cfg(test)]
 pub(super) mod tests;
 
@@ -417,6 +421,24 @@ impl ProRes {
             ProResProfile::Hq422 => 2,
             ProResProfile::P4444 => 4,
         }
+    }
+
+    /// Encodes a picture of 8-bit or float RGBA.
+    ///
+    /// # Errors
+    /// A picture of another size or kind.
+    pub fn encode_tile(&mut self, frame: &RasterTile2D) -> Result<Vec<u8>, MovieError> {
+        if (frame.width() as usize, frame.height() as usize) != (self.width, self.height) {
+            return Err(MovieError::WrongSize);
+        }
+        if frame.format().channels() != 4 {
+            return Err(MovieError::NoPixels);
+        }
+        let pixels = match frame.pixels() {
+            PixelStorage::U8(bytes) => FramePixels::U8(bytes),
+            PixelStorage::F32(samples) => FramePixels::F32(samples),
+        };
+        self.encode(pixels).ok_or(MovieError::WrongSize)
     }
 
     /// Encodes one frame, or `None` when `pixels` has another size.

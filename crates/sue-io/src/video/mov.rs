@@ -8,7 +8,7 @@ use std::io::{Cursor, Seek, SeekFrom, Write};
 
 use super::prores::{FramePixels, ProRes, ProResProfile};
 use super::{MovieError, MovieFormat, MovieSettings, MovieSink, mp4_wrap};
-use sue_core::{PixelStorage, RasterTile2D};
+use sue_core::RasterTile2D;
 
 #[cfg(test)]
 mod tests;
@@ -119,16 +119,8 @@ impl<W: Write + Seek> ProResMov<W> {
     /// # Errors
     /// A frame of another size or kind, or a failed write.
     pub fn write_frame(&mut self, frame: &RasterTile2D) -> Result<(), MovieError> {
-        if (frame.width(), frame.height()) != (self.settings.width, self.settings.height) {
-            return Err(MovieError::WrongSize);
-        }
-        if frame.format().channels() != 4 {
-            return Err(MovieError::NoPixels);
-        }
-        self.write_pixels(match frame.pixels() {
-            PixelStorage::U8(bytes) => FramePixels::U8(bytes),
-            PixelStorage::F32(samples) => FramePixels::F32(samples),
-        })
+        let packet = self.encoder.encode_tile(frame)?;
+        self.write_encoded(&packet)
     }
 
     /// Adds interleaved sound, before, between or after the frames.
@@ -227,20 +219,9 @@ impl<W: Write + Seek> ProResMov<W> {
         Ok(self.at)
     }
 
-    /// Ticks a second and ticks a frame: thousands of ticks for a whole
-    /// rate, as editors write it, and always exact.
-    fn clock(&self) -> (u32, u32) {
-        let (over, under) = self.settings.rate;
-        let times = if over < 1000 { 1000 } else { 1 };
-        match (over.checked_mul(times), under.checked_mul(times)) {
-            (Some(ticks), Some(step)) => (ticks, step),
-            _ => (over, under),
-        }
-    }
-
     /// The `moov` box.
     fn index(&self) -> Result<Vec<u8>, MovieError> {
-        let (ticks, step) = self.clock();
+        let (ticks, step) = self.settings.clock();
         let long = u64::from(step) * self.frames.len() as u64;
         let long = u32::try_from(long).map_err(|_| MovieError::BadRate)?;
         let mut body = movie_header(ticks, long, 2 + u32::from(!self.pieces.is_empty()));
@@ -254,6 +235,7 @@ impl<W: Write + Seek> ProResMov<W> {
                 description: self.picture_description(),
                 times: vec![(self.frames.len() as u32, step)],
                 sound: false,
+                mp4: None,
             },
             &self
                 .frames
@@ -276,6 +258,7 @@ impl<W: Write + Seek> ProResMov<W> {
                     description: sound_description(sound.rate, sound.channels),
                     times: vec![(count, 1)],
                     sound: true,
+                    mp4: None,
                 },
                 &self.pieces,
                 Sizes::Same(self.stride() as u32, count),
@@ -312,18 +295,31 @@ impl<W: Write + Seek> ProResMov<W> {
     }
 }
 
-fn put16(out: &mut Vec<u8>, values: &[u16]) {
+impl MovieSettings {
+    /// Ticks a second and ticks a frame: thousands of ticks for a whole
+    /// rate, as editors write it, and always exact.
+    pub(super) fn clock(&self) -> (u32, u32) {
+        let (over, under) = self.rate;
+        let times = if over < 1000 { 1000 } else { 1 };
+        match (over.checked_mul(times), under.checked_mul(times)) {
+            (Some(ticks), Some(step)) => (ticks, step),
+            _ => (over, under),
+        }
+    }
+}
+
+pub(super) fn put16(out: &mut Vec<u8>, values: &[u16]) {
     out.extend(values.iter().flat_map(|value| value.to_be_bytes()));
 }
 
-fn put32(out: &mut Vec<u8>, values: &[u32]) {
+pub(super) fn put32(out: &mut Vec<u8>, values: &[u32]) {
     out.extend(values.iter().flat_map(|value| value.to_be_bytes()));
 }
 
 /// Shown as it is: no turning, scaling or moving.
 const UPRIGHT: [u32; 9] = [1 << 16, 0, 0, 0, 1 << 16, 0, 0, 0, 1 << 30];
 
-fn movie_header(ticks: u32, long: u32, next: u32) -> Vec<u8> {
+pub(super) fn movie_header(ticks: u32, long: u32, next: u32) -> Vec<u8> {
     let mut body = Vec::new();
     // Version, two dates left out, the clock, normal speed and loudness.
     put32(&mut body, &[0, 0, 0, ticks, long, 1 << 16]);
@@ -354,34 +350,48 @@ fn sound_description(rate: u32, channels: u16) -> Vec<u8> {
     mp4_wrap(b"in24", &body)
 }
 
-struct Track {
-    number: u32,
+pub(super) struct Track {
+    pub number: u32,
     /// On the movie's clock.
-    length: u32,
-    size: (u32, u32),
+    pub length: u32,
+    pub size: (u32, u32),
     /// The track's own clock and its length on it.
-    ticks: u32,
-    media_length: u32,
-    description: Vec<u8>,
+    pub ticks: u32,
+    pub media_length: u32,
+    pub description: Vec<u8>,
     /// Runs of samples and how long each lasts.
-    times: Vec<(u32, u32)>,
-    sound: bool,
+    pub times: Vec<(u32, u32)>,
+    pub sound: bool,
+    /// Set in an MP4, whose boxes differ a little from QuickTime's.
+    pub mp4: Option<Mp4Track>,
+}
+
+/// What only the tracks of an MP4 have.
+pub(super) struct Mp4Track {
+    /// Where on its own clock the movie begins.
+    pub begin: u32,
+    /// How long after it is decoded each picture is shown, unless all are
+    /// at once.
+    pub shifts: Vec<u32>,
+    /// The numbers of the pictures that need no other.
+    pub alone: Vec<u32>,
 }
 
 /// The sizes of a track's samples.
-enum Sizes {
+pub(super) enum Sizes {
     Each(Vec<u32>),
     Same(u32, u32),
 }
 
 /// A `trak` box; `chunks` are places in the file and how many samples
 /// each holds.
-fn track(track: &Track, chunks: &[(u64, u32)], sizes: Sizes) -> Vec<u8> {
+pub(super) fn track(track: &Track, chunks: &[(u64, u32)], sizes: Sizes) -> Vec<u8> {
     let mut header = Vec::new();
-    // Used in the movie, the preview and the poster.
+    // Used in the movie, the preview and QuickTime's poster.
+    let used = if track.mp4.is_some() { 7 } else { 0xF };
     put32(
         &mut header,
-        &[0xF, 0, 0, track.number, 0, track.length, 0, 0],
+        &[used, 0, 0, track.number, 0, track.length, 0, 0],
     );
     put16(
         &mut header,
@@ -397,7 +407,11 @@ fn track(track: &Track, chunks: &[(u64, u32)], sizes: Sizes) -> Vec<u8> {
     put16(&mut clock, &[0x55C4, 0]);
     media.extend(mp4_wrap(b"mdhd", &clock));
     media.extend(handler(
-        b"mhlr",
+        if track.mp4.is_some() {
+            &[0; 4]
+        } else {
+            b"mhlr"
+        },
         if track.sound { b"soun" } else { b"vide" },
     ));
     let mut info = if track.sound {
@@ -405,11 +419,16 @@ fn track(track: &Track, chunks: &[(u64, u32)], sizes: Sizes) -> Vec<u8> {
     } else {
         mp4_wrap(b"vmhd", &[0, 0, 0, 1, 0, 0x40, 0x80, 0, 0x80, 0, 0x80, 0])
     };
-    info.extend(handler(b"dhlr", b"alis"));
+    let here = if track.mp4.is_some() {
+        b"url "
+    } else {
+        info.extend(handler(b"dhlr", b"alis"));
+        b"alis"
+    };
     // The data is in this very file.
     let mut place = Vec::new();
     put32(&mut place, &[0, 1]);
-    place.extend(mp4_wrap(b"alis", &[0, 0, 0, 1]));
+    place.extend(mp4_wrap(here, &[0, 0, 0, 1]));
     info.extend(mp4_wrap(b"dinf", &mp4_wrap(b"dref", &place)));
 
     let mut table = Vec::new();
@@ -424,6 +443,32 @@ fn track(track: &Track, chunks: &[(u64, u32)], sizes: Sizes) -> Vec<u8> {
         put32(&mut body, &[*count, *long]);
     }
     table.extend(mp4_wrap(b"stts", &body));
+
+    if let Some(mp4) = &track.mp4 {
+        for (kind, list) in [(b"ctts", &mp4.shifts), (b"stss", &mp4.alone)] {
+            if list.is_empty() {
+                continue;
+            }
+            body.clear();
+            put32(&mut body, &[0, list.len() as u32]);
+            for value in list {
+                put32(&mut body, if kind == b"ctts" { &[1] } else { &[] });
+                put32(&mut body, &[*value]);
+            }
+            table.extend(mp4_wrap(kind, &body));
+        }
+        if track.sound {
+            // A packet sounds right only after the one before it.
+            table.extend(mp4_wrap(
+                b"sgpd",
+                b"\x01\0\0\0roll\0\0\0\x02\0\0\0\x01\xff\xff",
+            ));
+            body.clear();
+            body.extend_from_slice(b"\0\0\0\0roll");
+            put32(&mut body, &[1, chunks.len() as u32, 1]);
+            table.extend(mp4_wrap(b"sbgp", &body));
+        }
+    }
 
     // Chunks with as many samples as the one before share an entry.
     let mut runs: Vec<[u32; 3]> = Vec::new();
@@ -463,6 +508,11 @@ fn track(track: &Track, chunks: &[(u64, u32)], sizes: Sizes) -> Vec<u8> {
     media.extend(mp4_wrap(b"minf", &info));
 
     let mut body = mp4_wrap(b"tkhd", &header);
+    if let Some(mp4) = track.mp4.as_ref().filter(|mp4| mp4.begin > 0) {
+        let mut edit = Vec::new();
+        put32(&mut edit, &[0, 1, track.length, mp4.begin, 1 << 16]);
+        body.extend(mp4_wrap(b"edts", &mp4_wrap(b"elst", &edit)));
+    }
     body.extend(mp4_wrap(b"mdia", &media));
     mp4_wrap(b"trak", &body)
 }

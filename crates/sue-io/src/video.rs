@@ -19,10 +19,12 @@ use sue_core::{PixelFormat, RasterTile2D, Rate};
 mod avi;
 mod cadence;
 mod mov;
+mod mp4;
 mod prores;
 pub use avi::MjpegAvi;
 pub use cadence::mp4_set_cadence;
 pub use mov::ProResMov;
+pub use mp4::{Mp4Packets, PacketHeads};
 pub use prores::{FramePixels, ProRes, ProResProfile};
 
 /// "MP4 (H.264)", the name a dialog shows for [`MovieFormat::Mp4H264`].
@@ -513,6 +515,18 @@ impl<W: std::io::Write + std::io::Seek> MovieFile<W> {
         }
     }
 
+    /// Adds the next frame, as a [`FrameEncoder`] with the same format
+    /// and settings made it.
+    ///
+    /// # Errors
+    /// A failed write, or an AVI that is full.
+    pub fn write_packet(&mut self, packet: &[u8]) -> Result<(), MovieError> {
+        match self {
+            Self::Avi(movie) => movie.push_jpeg(packet),
+            Self::Mov(movie) => movie.write_encoded(packet),
+        }
+    }
+
     /// Adds sound, as [`MovieSink::push_sound`].
     ///
     /// # Errors
@@ -534,6 +548,44 @@ impl<W: std::io::Write + std::io::Seek> MovieFile<W> {
             Self::Mov(movie) => movie
                 .finish_stream()
                 .map(|size| usize::try_from(size).unwrap_or(usize::MAX)),
+        }
+    }
+}
+
+/// Makes the frames of a [`MovieFile`], each a whole picture, so they can
+/// be kept and put into the file later.
+#[derive(Debug)]
+pub struct FrameEncoder {
+    settings: MovieSettings,
+    /// None makes JPEG.
+    prores: Option<ProRes>,
+}
+
+impl FrameEncoder {
+    /// An encoder for `format`.
+    ///
+    /// # Errors
+    /// [`MovieError::NoEncoder`] for a format the system encodes, or
+    /// settings the format refuses.
+    pub fn new(format: MovieFormat, settings: MovieSettings) -> Result<Self, MovieError> {
+        if format == MovieFormat::Mp4H264 {
+            return Err(MovieError::NoEncoder);
+        }
+        settings.check(format)?;
+        let prores = format
+            .prores()
+            .map(|profile| ProRes::new(profile, settings.width, settings.height, settings.rate));
+        Ok(Self { settings, prores })
+    }
+
+    /// The bytes of `frame`.
+    ///
+    /// # Errors
+    /// A frame of another size or kind.
+    pub fn encode(&mut self, frame: &RasterTile2D) -> Result<Vec<u8>, MovieError> {
+        match &mut self.prores {
+            Some(prores) => prores.encode_tile(frame),
+            None => avi::jpeg_frame(frame, &self.settings),
         }
     }
 }
