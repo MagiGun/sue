@@ -17,6 +17,8 @@
 //! Dragging an arm leaves a separate figure in place. Pins also turn
 //! ([`Pin::angle`]) and are picked one by one or several at once.
 
+use crate::depth::Depth;
+
 #[cfg(test)]
 mod puppet_tests;
 mod silhouette;
@@ -169,13 +171,13 @@ pub type Triangle = [[f32; 2]; 3];
 /// Puppet warp: `source` (RGBA8, `width` by `height`) bent by `pins` on a
 /// triangle mesh of its silhouette, as `settings` say; the same size.
 #[must_use]
-pub fn puppet(
-    source: &[u8],
+pub fn puppet<S: Depth>(
+    source: &[S],
     width: u32,
     height: u32,
     pins: &[Pin],
     settings: &PuppetSettings,
-) -> Vec<u8> {
+) -> Vec<S> {
     let still = pins
         .iter()
         .all(|pin| pin.from == pin.to && pin.angle == 0.0);
@@ -186,7 +188,7 @@ pub fn puppet(
     let mut out = if settings.keep_original {
         source.to_vec()
     } else {
-        vec![0; source.len()]
+        vec![S::ZERO; source.len()]
     };
     draw_bend(
         (&mut out, [width, height]),
@@ -201,12 +203,12 @@ pub fn puppet(
 /// Draws the part of `source` under triangle `from` onto `out` where
 /// triangle `to` lies, sampling backwards; laid over what is there when
 /// `over`, else in its place.
-fn draw_triangle(
-    out: &mut [u8],
+fn draw_triangle<S: Depth>(
+    out: &mut [S],
     [width, height]: [u32; 2],
     from: &Triangle,
     to: &Triangle,
-    read: &impl Fn(f32, f32) -> [u8; 4],
+    read: &impl Fn(f32, f32) -> [S; 4],
     over: bool,
 ) {
     let [a, b, c] = *to;
@@ -254,18 +256,18 @@ fn draw_triangle(
                 out[at..at + 4].copy_from_slice(&pixel);
                 continue;
             }
-            let cover = f32::from(pixel[3]) / 255.0;
+            let cover = pixel[3].level() / 255.0;
             if cover <= 0.0 {
                 continue;
             }
-            let under = f32::from(out[at + 3]) / 255.0;
+            let under = out[at + 3].level() / 255.0;
             let alpha = cover + under * (1.0 - cover);
             for channel in 0..3 {
-                let mixed = f32::from(pixel[channel]) * cover
-                    + f32::from(out[at + channel]) * under * (1.0 - cover);
-                out[at + channel] = (mixed / alpha).round().clamp(0.0, 255.0) as u8;
+                let mixed = pixel[channel].level() * cover
+                    + out[at + channel].level() * under * (1.0 - cover);
+                out[at + channel] = S::round(mixed / alpha);
             }
-            out[at + 3] = (alpha * 255.0).round() as u8;
+            out[at + 3] = S::round(alpha * 255.0);
         }
     }
 }
@@ -275,20 +277,20 @@ fn draw_triangle(
 /// triangles (Mesh Transformation with a chosen grid). What lies outside
 /// the grid stays clear.
 #[must_use]
-pub fn lattice(
-    source: &[u8],
+pub fn lattice<S: Depth>(
+    source: &[S],
     width: u32,
     height: u32,
     [columns, rows]: [usize; 2],
     from: &[[f32; 2]],
     to: &[[f32; 2]],
     interpolation: Interpolation,
-) -> Vec<u8> {
+) -> Vec<S> {
     let faces = lattice_faces([columns, rows], from, to);
     if faces.is_empty() {
         return source.to_vec();
     }
-    let mut out = vec![0; source.len()];
+    let mut out = vec![S::ZERO; source.len()];
     draw_bend(
         (&mut out, [width, height]),
         (source, [width, height]),
@@ -338,9 +340,9 @@ pub fn lattice_faces(
 /// Rasterize each triangle in source pixels onto the corresponding
 /// triangle in a possibly larger destination. No padding of the source
 /// is needed. Invalid buffer dimensions leave the destination intact.
-pub fn draw_bend(
-    (pixels, target): (&mut [u8], [u32; 2]),
-    (source, size): (&[u8], [u32; 2]),
+pub fn draw_bend<S: Depth>(
+    (pixels, target): (&mut [S], [u32; 2]),
+    (source, size): (&[S], [u32; 2]),
     faces: &[(Triangle, Triangle)],
     interpolation: Interpolation,
     over: bool,
@@ -363,7 +365,7 @@ pub fn draw_bend(
             Interpolation::Nearest => {
                 let (nx, ny) = (sx.floor(), sy.floor());
                 if nx < 0.0 || ny < 0.0 || nx >= sw as f32 || ny >= sh as f32 {
-                    [0; 4]
+                    [S::ZERO; 4]
                 } else {
                     let at = ((ny as u32 * sw + nx as u32) * 4) as usize;
                     [source[at], source[at + 1], source[at + 2], source[at + 3]]
@@ -375,11 +377,11 @@ pub fn draw_bend(
 
 /// Rasterize already checked target storage using the selected pixel
 /// filter. All samplers share one top-left rule for seam ownership.
-pub(crate) fn draw_bend_with(
-    (pixels, target): (&mut [u8], [u32; 2]),
+pub(crate) fn draw_bend_with<S: Depth>(
+    (pixels, target): (&mut [S], [u32; 2]),
     faces: &[(Triangle, Triangle)],
     over: bool,
-    read: impl Fn(f32, f32) -> [u8; 4],
+    read: impl Fn(f32, f32) -> [S; 4],
 ) {
     debug_assert_eq!(pixels.len(), target[0] as usize * target[1] as usize * 4);
     for (from, to) in faces {
@@ -457,7 +459,7 @@ pub fn forward(v: [f32; 2], pins: &[Pin]) -> [f32; 2] {
 /// `source` (RGBA8, `width` by `height`) bent by `pins`, the same size.
 /// The bend is worked out every `step` pixels and filled in between.
 #[must_use]
-pub fn warp(source: &[u8], width: u32, height: u32, pins: &[Pin], step: u32) -> Vec<u8> {
+pub fn warp<S: Depth>(source: &[S], width: u32, height: u32, pins: &[Pin], step: u32) -> Vec<S> {
     if pins.iter().all(|pin| pin.from == pin.to) || width == 0 || height == 0 {
         return source.to_vec();
     }
@@ -470,7 +472,7 @@ pub fn warp(source: &[u8], width: u32, height: u32, pins: &[Pin], step: u32) -> 
         .map(|(column, row)| deform([(column * step) as f32, (row * step) as f32], &back))
         .collect();
     let at = |column: u32, row: u32| grid[(row * columns + column) as usize];
-    let mut out = vec![0; source.len()];
+    let mut out = vec![S::ZERO; source.len()];
     for y in 0..height {
         let (row, fy) = (y / step, (y % step) as f32 / step as f32);
         for x in 0..width {
@@ -491,7 +493,7 @@ pub fn warp(source: &[u8], width: u32, height: u32, pins: &[Pin], step: u32) -> 
 
 /// The color at `[x, y]` of an RGBA8 picture (pixel corners at whole
 /// numbers), bilinear over premultiplied alpha so edges stay clean.
-pub(crate) fn sample(source: &[u8], width: u32, height: u32, x: f32, y: f32) -> [u8; 4] {
+pub(crate) fn sample<S: Depth>(source: &[S], width: u32, height: u32, x: f32, y: f32) -> [S; 4] {
     let (x, y) = (x - 0.5, y - 0.5);
     let (x0, y0) = (x.floor(), y.floor());
     let (fx, fy) = (x - x0, y - y0);
@@ -506,8 +508,8 @@ pub(crate) fn sample(source: &[u8], width: u32, height: u32, x: f32, y: f32) -> 
         let b = pixels[i + 1];
         let c = pixels[i + row];
         let d = pixels[i + row + 1];
-        if (a[3] | b[3] | c[3] | d[3]) == 0 {
-            return [0; 4];
+        if [a, b, c, d].iter().all(|tap| tap[3] == S::ZERO) {
+            return [S::ZERO; 4];
         }
         if a == b && a == c && a == d {
             return a;
@@ -520,9 +522,9 @@ pub(crate) fn sample(source: &[u8], width: u32, height: u32, x: f32, y: f32) -> 
             (c, (1. - fx) * fy),
             (d, fx * fy),
         ] {
-            let opacity = f32::from(color[3]) / 255. * weight;
+            let opacity = color[3].level() / 255. * weight;
             for (value, channel) in sum.iter_mut().zip(color) {
-                *value += f32::from(channel) * opacity;
+                *value += channel.level() * opacity;
             }
             alpha += opacity;
         }
@@ -531,13 +533,13 @@ pub(crate) fn sample(source: &[u8], width: u32, height: u32, x: f32, y: f32) -> 
     clipped_sample(source, width, height, [x0, y0], [fx, fy])
 }
 
-fn clipped_sample(
-    source: &[u8],
+fn clipped_sample<S: Depth>(
+    source: &[S],
     width: u32,
     height: u32,
     [x0, y0]: [f32; 2],
     [fx, fy]: [f32; 2],
-) -> [u8; 4] {
+) -> [S; 4] {
     let mut sum = [0.0_f32; 3];
     let mut alpha = 0.0_f32;
     for (dx, dy, weight) in [
@@ -551,35 +553,35 @@ fn clipped_sample(
             continue;
         }
         let index = ((py as u32 * width + px as u32) * 4) as usize;
-        let a = f32::from(source[index + 3]) / 255.0 * weight;
+        let a = source[index + 3].level() / 255.0 * weight;
         for (channel, value) in sum.iter_mut().zip(&source[index..index + 3]) {
-            *channel += f32::from(*value) * a;
+            *channel += value.level() * a;
         }
         alpha += a;
     }
     straight(sum, alpha)
 }
 
-fn straight(sum: [f32; 3], alpha: f32) -> [u8; 4] {
+fn straight<S: Depth>(sum: [f32; 3], alpha: f32) -> [S; 4] {
     if alpha <= 1e-6 {
-        return [0; 4];
+        return [S::ZERO; 4];
     }
     [
-        (sum[0] / alpha).round().clamp(0.0, 255.0) as u8,
-        (sum[1] / alpha).round().clamp(0.0, 255.0) as u8,
-        (sum[2] / alpha).round().clamp(0.0, 255.0) as u8,
-        (alpha * 255.0).round().clamp(0.0, 255.0) as u8,
+        S::round(sum[0] / alpha),
+        S::round(sum[1] / alpha),
+        S::round(sum[2] / alpha),
+        S::round(alpha * 255.0),
     ]
 }
 
 /// The pixels of an RGBA8 picture that are not clear, as `[x0, y0, x1,
 /// y1]` (exclusive), or `None` if it is all clear.
 #[must_use]
-pub fn bounds(source: &[u8], width: u32, height: u32) -> Option<[u32; 4]> {
+pub fn bounds<S: Depth>(source: &[S], width: u32, height: u32) -> Option<[u32; 4]> {
     let mut found: Option<[u32; 4]> = None;
     for y in 0..height {
         for x in 0..width {
-            if source[((y * width + x) * 4 + 3) as usize] == 0 {
+            if source[((y * width + x) * 4 + 3) as usize] == S::ZERO {
                 continue;
             }
             found = Some(match found {

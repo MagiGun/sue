@@ -3,6 +3,7 @@
 //! Every strip shares its horizontal edge vertices with all its neighbors.
 
 use super::{Pin, PuppetSettings, Triangle};
+use crate::depth::Depth;
 use std::collections::{BTreeMap, BinaryHeap};
 
 type Point = [f32; 2];
@@ -87,8 +88,8 @@ fn fit(rows: &[Span], y: u32, spacing: u32, out: &mut Vec<Strip>) {
 /// maximum. Merge overlapping horizontal expansions into runs. A noisy
 /// image can have millions of isolated specks. Retry at a coarser sampling
 /// pitch in that case, conservatively keeping every speck.
-fn strips(
-    source: &[u8],
+fn strips<S: Depth>(
+    source: &[S],
     [w, h]: [u32; 2],
     step: u32,
     reach: u32,
@@ -108,7 +109,7 @@ fn strips(
         while read < bottom {
             let at = read as usize * w as usize * 4;
             for (col, pixel) in last.iter_mut().zip(source[at..].as_chunks::<4>().0) {
-                if pixel[3] != 0 {
+                if pixel[3] != S::ZERO {
                     *col = read + 1;
                 }
             }
@@ -212,7 +213,13 @@ impl PuppetMesh {
     /// Tessellate the nonzero alpha of an RGBA8 image. Expansion is
     /// measured in pixels before meshing, independent of vertex spacing.
     #[must_use]
-    pub fn build(source: &[u8], width: u32, height: u32, spacing: u32, expansion: f32) -> Self {
+    pub fn build<S: Depth>(
+        source: &[S],
+        width: u32,
+        height: u32,
+        spacing: u32,
+        expansion: f32,
+    ) -> Self {
         let mut spacing = spacing.clamp(2, 1 << 20);
         let mut mesh = Self {
             spacing,

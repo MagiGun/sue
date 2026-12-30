@@ -2,19 +2,19 @@
 //! turning a layer from one kind into another (Rasterize, Convert Layer).
 
 use sue_core::txn::{Relate, SetProperty, SpawnEntity};
-use sue_core::{Arena, CHILD, Entity, EntityId, PixelFormat, RasterTile2D, Relation, Value};
+use sue_core::{Arena, CHILD, Depth, Entity, EntityId, PixelFormat, RasterTile2D, Relation, Value};
 use sue_model::picture::{self, LayerStyle};
 
 use super::{
     Edit, MAX_SIDE, MEMBER, delete, folder_of, key_above, layers, mask_of, raster, size_of,
 };
 
-/// RGBA8 pixels resized to `to`: averaged over each new pixel's area when
+/// RGBA pixels resized to `to`: averaged over each new pixel's area when
 /// smaller, bilinear when larger, premultiplied so edges stay clean.
 #[must_use]
-pub fn resize_rgba(pixels: &[u8], from: [u32; 2], to: [u32; 2]) -> Vec<u8> {
+pub fn resize_rgba<S: Depth>(pixels: &[S], from: [u32; 2], to: [u32; 2]) -> Vec<S> {
     let to = to.map(|side| side.max(1));
-    let mut out = vec![0; to[0] as usize * to[1] as usize * 4];
+    let mut out = vec![S::ZERO; to[0] as usize * to[1] as usize * 4];
     resize_into(pixels, from, to, 0, 0, &mut out);
     out
 }
@@ -26,12 +26,12 @@ pub fn resize_rgba(pixels: &[u8], from: [u32; 2], to: [u32; 2]) -> Vec<u8> {
 ///
 /// Returns false for an invalid range or buffer length.
 #[must_use]
-pub fn resize_rgba_rows(
+pub fn resize_rgba_rows<S: Depth>(
     from: [u32; 2],
     to: [u32; 2],
     top: u32,
-    out: &mut [u8],
-    read: impl FnOnce(std::ops::Range<u32>) -> Vec<u8>,
+    out: &mut [S],
+    read: impl FnOnce(std::ops::Range<u32>) -> Vec<S>,
 ) -> bool {
     let Some(stride) = (to[0] as usize).checked_mul(4) else {
         return false;
@@ -75,7 +75,14 @@ pub fn resize_rgba_rows(
     true
 }
 
-fn resize_into(pixels: &[u8], from: [u32; 2], to: [u32; 2], first: u32, top: u32, out: &mut [u8]) {
+fn resize_into<S: Depth>(
+    pixels: &[S],
+    from: [u32; 2],
+    to: [u32; 2],
+    first: u32,
+    top: u32,
+    out: &mut [S],
+) {
     let (w, h) = (from[0].max(1), from[1].max(1));
     let (nw, nh) = (to[0].max(1), to[1].max(1));
     let (sx, sy) = (w as f32 / nw as f32, h as f32 / nh as f32);
@@ -105,22 +112,22 @@ fn resize_into(pixels: &[u8], from: [u32; 2], to: [u32; 2], first: u32, top: u32
                 for py in y0..y1.max(y0 + 1) {
                     for px in x0..x1.max(x0 + 1) {
                         let at = ((py - first) as usize * w as usize + px as usize) * 4;
-                        let a = f32::from(pixels[at + 3]) / 255.0;
+                        let a = pixels[at + 3].unit();
                         for (channel, value) in sum.iter_mut().zip(&pixels[at..at + 3]) {
-                            *channel += f32::from(*value) * a;
+                            *channel += value.level() * a;
                         }
                         alpha += a;
                         count += 1.0;
                     }
                 }
                 if alpha <= 0.0 {
-                    [0; 4]
+                    [S::ZERO; 4]
                 } else {
                     [
-                        (sum[0] / alpha).round() as u8,
-                        (sum[1] / alpha).round() as u8,
-                        (sum[2] / alpha).round() as u8,
-                        (alpha / count * 255.0).round() as u8,
+                        S::round(sum[0] / alpha),
+                        S::round(sum[1] / alpha),
+                        S::round(sum[2] / alpha),
+                        S::round(alpha / count * 255.0),
                     ]
                 }
             };
@@ -129,7 +136,7 @@ fn resize_into(pixels: &[u8], from: [u32; 2], to: [u32; 2], first: u32, top: u32
     }
 }
 
-/// `tile` (straight RGBA8) made to fit inside `size` keeping its shape,
+/// `tile` (straight RGBA) made to fit inside `size` keeping its shape,
 /// never larger than it is, in the middle of a clear picture of `size`.
 #[must_use]
 pub fn fitted(tile: &RasterTile2D, size: [u32; 2]) -> Option<RasterTile2D> {
@@ -141,16 +148,26 @@ pub fn fitted(tile: &RasterTile2D, size: [u32; 2]) -> Option<RasterTile2D> {
         ((f64::from(from[0]) * scale).round() as u32).max(1),
         ((f64::from(from[1]) * scale).round() as u32).max(1),
     ];
-    let rgba = match tile.format() {
-        PixelFormat::Rgba8 => tile.bytes()?.to_vec(),
-        _ => return None,
-    };
+    if tile.format() != PixelFormat::Rgba8 {
+        return None;
+    }
+    if tile.is_deep() {
+        centered::<u16>(tile, to, size)
+    } else {
+        centered::<u8>(tile, to, size)
+    }
+}
+
+/// `tile` made `to` large, in the middle of a clear picture of `size`.
+fn centered<S: Depth>(tile: &RasterTile2D, to: [u32; 2], size: [u32; 2]) -> Option<RasterTile2D> {
+    let from = [tile.width(), tile.height()];
+    let rgba = S::read(tile)?;
     let fitted = if to == from {
-        rgba
+        rgba.into_owned()
     } else {
         resize_rgba(&rgba, from, to)
     };
-    let mut out = vec![0_u8; (size[0] * size[1] * 4) as usize];
+    let mut out = vec![S::ZERO; (size[0] * size[1] * 4) as usize];
     let (left, top) = ((size[0] - to[0]) / 2, (size[1] - to[1]) / 2);
     for y in 0..to[1] {
         let row = (y * to[0] * 4) as usize;
@@ -158,7 +175,7 @@ pub fn fitted(tile: &RasterTile2D, size: [u32; 2]) -> Option<RasterTile2D> {
         out[at..at + (to[0] * 4) as usize]
             .copy_from_slice(&fitted[row..row + (to[0] * 4) as usize]);
     }
-    RasterTile2D::from_bytes(size[0], size[1], PixelFormat::Rgba8, out).ok()
+    S::raster(size[0], size[1], PixelFormat::Rgba8, out).ok()
 }
 
 /// Text shapes (frame panels, balloons) with every number pair moved by
@@ -231,37 +248,20 @@ pub fn resize_canvas(
                 info.style.offset
             };
         edit = mask_resized(arena, info.id, edit, [0, 0], placed, |mask, at| {
-            let pixels = placed_cover(mask, [at[0] + shift[0], at[1] + shift[1]], size);
-            Some((pixels, size))
+            let at = [at[0] + shift[0], at[1] + shift[1]];
+            covered(mask.is_deep(), mask, at, size)
         })?;
         let Some(raster) = raster(arena, info.id) else {
             continue;
         };
-        let (Some(bytes), PixelFormat::Rgba8) = (raster.bytes(), raster.format()) else {
+        if raster.bytes().is_none() || raster.format() != PixelFormat::Rgba8 {
             continue;
-        };
+        }
         let at = [
             info.style.offset[0] + shift[0],
             info.style.offset[1] + shift[1],
         ];
-        let mut pixels = vec![0; (width * height * 4) as usize];
-        for y in 0..raster.height() {
-            let ty = i64::from(y) + at[1];
-            if ty < 0 || ty >= i64::from(height) {
-                continue;
-            }
-            for x in 0..raster.width() {
-                let tx = i64::from(x) + at[0];
-                if tx < 0 || tx >= i64::from(width) {
-                    continue;
-                }
-                let from = ((y * raster.width() + x) * 4) as usize;
-                let to = ((ty as u32 * width + tx as u32) * 4) as usize;
-                pixels[to..to + 4].copy_from_slice(&bytes[from..from + 4]);
-            }
-        }
-        let tile = RasterTile2D::from_bytes(width, height, PixelFormat::Rgba8, pixels)
-            .map_err(|error| error.to_string())?;
+        let tile = shifted(raster, size, at).ok_or(tr!("layer-not-8-bit"))?;
         edit = edit.then(sue_core::txn::ReplaceComponent::new(
             info.id,
             tile,
@@ -306,13 +306,154 @@ fn shapes_moved(
     edit
 }
 
-/// RGBA8 pixels resampled to `to` for Change Image Resolution, through
+/// A raster whose samples lie elsewhere than in the one it comes from.
+trait Remake {
+    /// The samples of a raster of `size`, `step` of them a pixel.
+    fn remake<T: Copy + Default>(&self, old: &[T], size: [u32; 2], step: usize) -> Vec<T>;
+}
+
+/// The pixels of `raster` in new places, in a raster of `size`: its bytes
+/// and its fine part alike, so nothing is rounded.
+fn remade(
+    raster: &RasterTile2D,
+    size: [u32; 2],
+    how: &impl Remake,
+) -> Result<RasterTile2D, String> {
+    let step = raster.format().channels();
+    let bytes = how.remake(raster.bytes().unwrap_or_default(), size, step);
+    match raster.fine() {
+        Some(fine) => {
+            let fine = how.remake(fine, size, step);
+            RasterTile2D::from_parts(size[0], size[1], raster.format(), bytes, Some(fine))
+        }
+        None => RasterTile2D::from_bytes(size[0], size[1], raster.format(), bytes),
+    }
+    .map_err(|error| error.to_string())
+}
+
+/// Moved so the old top left corner lands at `at`, cut or widened with
+/// clear pixels. The old raster is `width` wide.
+struct Moved {
+    width: u32,
+    at: [i64; 2],
+}
+
+impl Remake for Moved {
+    fn remake<T: Copy + Default>(&self, old: &[T], size: [u32; 2], step: usize) -> Vec<T> {
+        let [width, height] = size.map(i64::from);
+        let mut out = vec![T::default(); (width * height) as usize * step];
+        let stride = self.width as usize * step;
+        if stride == 0 {
+            return out;
+        }
+        // The columns of the old raster that lie in the new one.
+        let from = (-self.at[0]).max(0);
+        let to = (width - self.at[0]).min(i64::from(self.width));
+        if from >= to {
+            return out;
+        }
+        for (y, row) in old.chunks_exact(stride).enumerate() {
+            let ty = y as i64 + self.at[1];
+            if ty < 0 || ty >= height {
+                continue;
+            }
+            let at = (ty * width + from + self.at[0]) as usize * step;
+            let part = &row[from as usize * step..to as usize * step];
+            out[at..at + part.len()].copy_from_slice(part);
+        }
+        out
+    }
+}
+
+/// `raster` on a clear canvas of `size`, its top left corner at `at`, cut
+/// where it reaches past. `None` for float pixels.
+#[must_use]
+pub fn shifted(raster: &RasterTile2D, size: [u32; 2], at: [i64; 2]) -> Option<RasterTile2D> {
+    raster.bytes()?;
+    let width = raster.width();
+    remade(raster, size, &Moved { width, at }).ok()
+}
+
+/// Turned a quarter to the right (`true`) or to the left.
+struct Turned(bool);
+
+impl Remake for Turned {
+    fn remake<T: Copy + Default>(&self, old: &[T], [h, w]: [u32; 2], step: usize) -> Vec<T> {
+        let mut out = vec![T::default(); old.len()];
+        for ny in 0..w {
+            for nx in 0..h {
+                let (ox, oy) = if self.0 {
+                    (ny, h - 1 - nx)
+                } else {
+                    (w - 1 - ny, nx)
+                };
+                let from = (oy * w + ox) as usize * step;
+                let to = (ny * h + nx) as usize * step;
+                out[to..to + step].copy_from_slice(&old[from..from + step]);
+            }
+        }
+        out
+    }
+}
+
+/// Mirrored across, up and down, or both.
+struct Mirrored {
+    across: bool,
+    down: bool,
+}
+
+impl Remake for Mirrored {
+    fn remake<T: Copy + Default>(&self, old: &[T], [w, h]: [u32; 2], step: usize) -> Vec<T> {
+        let mut out = vec![T::default(); old.len()];
+        for y in 0..h {
+            let from_y = if self.down { h - 1 - y } else { y };
+            for x in 0..w {
+                let from_x = if self.across { w - 1 - x } else { x };
+                let from = (from_y * w + from_x) as usize * step;
+                let to = (y * w + x) as usize * step;
+                out[to..to + step].copy_from_slice(&old[from..from + step]);
+            }
+        }
+        out
+    }
+}
+
+/// RGBA pixels resampled to `to` for Change Image Resolution, through
 /// the shared resampler that exports use: bicubic, in premultiplied
 /// alpha, wide enough when shrinking that every source pixel counts.
-fn resampled(pixels: &[u8], from: [u32; 2], to: [u32; 2]) -> Vec<u8> {
+fn resampled<S: Depth>(pixels: &[S], from: [u32; 2], to: [u32; 2]) -> Vec<S> {
     let from = (from[0].max(1), from[1].max(1));
     let to = (to[0].max(1), to[1].max(1));
     sue_io::picture_ops::resize(pixels, from, to, sue_io::picture_ops::Filter::Bicubic)
+}
+
+/// `raster` resampled to `to`.
+fn raster_resampled<S: Depth>(raster: &RasterTile2D, to: [u32; 2]) -> Result<RasterTile2D, String> {
+    let from = [raster.width(), raster.height()];
+    let pixels = S::read(raster).unwrap_or_default();
+    S::raster(to[0], to[1], raster.format(), resampled(&pixels, from, to))
+        .map_err(|error| error.to_string())
+}
+
+/// The cover of `mask` (placed at `at`) over a picture of `from`,
+/// resampled to `to`.
+fn cover_resampled<S: Depth>(
+    mask: &RasterTile2D,
+    at: [i64; 2],
+    from: [u32; 2],
+    to: [u32; 2],
+) -> Option<RasterTile2D> {
+    let rgba: Vec<S> = placed_cover::<S>(mask, at, from)
+        .into_iter()
+        .flat_map(|cover| [S::FULL, S::FULL, S::FULL, cover])
+        .collect();
+    let cover = resampled(&rgba, from, to)
+        .iter()
+        .skip(3)
+        .step_by(4)
+        .copied()
+        .collect();
+    S::raster(to[0], to[1], PixelFormat::Gray8, cover).ok()
 }
 
 /// The edit that resamples `picture` and every layer to `size`, at
@@ -331,6 +472,7 @@ pub fn resample(
         return Err(tr!("picture-must-1-pixels-side", MAX_SIDE = MAX_SIDE));
     }
     let [old_w, old_h] = size_of(arena, picture)?;
+    let deep = crate::depth::is_deep(arena, picture);
     let scale = [width as f32 / old_w as f32, height as f32 / old_h as f32];
     let mut edit = Edit::new(tr!("change-image-resolution"))
         .then(SetProperty::new(picture, picture::WIDTH, i64::from(width)))
@@ -366,27 +508,28 @@ pub fn resample(
             _ => (([0, 0], [old_w, old_h]), ([0, 0], size), info.style.offset),
         };
         edit = mask_resized(arena, info.id, edit, into.0, placed, |mask, at| {
-            let full = placed_cover(mask, [at[0] - from.0[0], at[1] - from.0[1]], from.1);
-            let rgba: Vec<u8> = full
-                .iter()
-                .flat_map(|cover| [255, 255, 255, *cover])
-                .collect();
-            let small = resampled(&rgba, from.1, into.1);
-            Some((small.iter().skip(3).step_by(4).copied().collect(), into.1))
+            let at = [at[0] - from.0[0], at[1] - from.0[1]];
+            if deep {
+                cover_resampled::<u16>(mask, at, from.1, into.1)
+            } else {
+                cover_resampled::<u8>(mask, at, from.1, into.1)
+            }
         })?;
         let Some(raster) = raster(arena, info.id) else {
             continue;
         };
-        let (Some(bytes), PixelFormat::Rgba8) = (raster.bytes(), raster.format()) else {
+        if raster.bytes().is_none() || raster.format() != PixelFormat::Rgba8 {
             continue;
-        };
+        }
         let to = [
             ((raster.width() as f32 * scale[0]).round() as u32).max(1),
             ((raster.height() as f32 * scale[1]).round() as u32).max(1),
         ];
-        let pixels = resampled(bytes, [raster.width(), raster.height()], to);
-        let tile = RasterTile2D::from_bytes(to[0], to[1], PixelFormat::Rgba8, pixels)
-            .map_err(|error| error.to_string())?;
+        let tile = if deep {
+            raster_resampled::<u16>(raster, to)
+        } else {
+            raster_resampled::<u8>(raster, to)
+        }?;
         edit = edit.then(sue_core::txn::ReplaceComponent::new(
             info.id,
             tile,
@@ -447,28 +590,11 @@ pub fn rotate_canvas(arena: &Arena, picture: EntityId, clockwise: bool) -> Resul
         let Some(raster) = raster(arena, id) else {
             return Ok((edit, offset));
         };
-        let (Some(bytes), PixelFormat::Rgba8 | PixelFormat::Gray8) =
-            (raster.bytes(), raster.format())
-        else {
+        if raster.bytes().is_none() {
             return Ok((edit, offset));
-        };
-        let step = raster.format().bytes_per_pixel();
-        let (w, h) = (raster.width(), raster.height());
-        let mut out = vec![0_u8; bytes.len()];
-        for ny in 0..w {
-            for nx in 0..h {
-                let (ox, oy) = if clockwise {
-                    (ny, h - 1 - nx)
-                } else {
-                    (w - 1 - ny, nx)
-                };
-                let from = (oy * w + ox) as usize * step;
-                let to = (ny * h + nx) as usize * step;
-                out[to..to + step].copy_from_slice(&bytes[from..from + step]);
-            }
         }
-        let tile = RasterTile2D::from_bytes(h, w, raster.format(), out)
-            .map_err(|error| error.to_string())?;
+        let (w, h) = (raster.width(), raster.height());
+        let tile = remade(raster, [h, w], &Turned(clockwise))?;
         let [x, y] = offset;
         let moved = if clockwise {
             [i64::from(height) - (y + i64::from(h)), x]
@@ -567,25 +693,15 @@ pub fn flip_canvas(
         let Some(raster) = raster(arena, id) else {
             return Ok((edit, offset));
         };
-        let (Some(bytes), PixelFormat::Rgba8 | PixelFormat::Gray8) =
-            (raster.bytes(), raster.format())
-        else {
+        if raster.bytes().is_none() {
             return Ok((edit, offset));
-        };
-        let step = raster.format().bytes_per_pixel();
-        let (w, h) = (raster.width(), raster.height());
-        let mut out = vec![0_u8; bytes.len()];
-        for y in 0..h {
-            let from_y = if flip_v { h - 1 - y } else { y };
-            for x in 0..w {
-                let from_x = if flip_h { w - 1 - x } else { x };
-                let from = (from_y * w + from_x) as usize * step;
-                let to = (y * w + x) as usize * step;
-                out[to..to + step].copy_from_slice(&bytes[from..from + step]);
-            }
         }
-        let tile = RasterTile2D::from_bytes(w, h, raster.format(), out)
-            .map_err(|error| error.to_string())?;
+        let (w, h) = (raster.width(), raster.height());
+        let mirrored = Mirrored {
+            across: flip_h,
+            down: flip_v,
+        };
+        let tile = remade(raster, [w, h], &mirrored)?;
         let [x, y] = offset;
         let moved = [
             if flip_h {
@@ -757,21 +873,49 @@ pub fn vectorize(
 }
 
 /// The cover of `mask` (placed with its top left at picture pixel `at`)
-/// over a picture of `size`, one byte a pixel: 0 where it does not reach.
-pub(super) fn placed_cover(mask: &RasterTile2D, at: [i64; 2], size: [u32; 2]) -> Vec<u8> {
-    let mut out = vec![0_u8; (size[0] * size[1]) as usize];
+/// over a picture of `size`, one sample a pixel: 0 where it does not
+/// reach.
+fn placed_cover<S: Depth>(mask: &RasterTile2D, at: [i64; 2], size: [u32; 2]) -> Vec<S> {
+    let mut out = vec![S::ZERO; (size[0] * size[1]) as usize];
     for y in 0..size[1] {
         for x in 0..size[0] {
             let shown = super::cover(mask, i64::from(x) - at[0], i64::from(y) - at[1]);
-            out[(y * size[0] + x) as usize] = (shown * 255.0).round() as u8;
+            out[(y * size[0] + x) as usize] = S::round(shown * 255.0);
         }
     }
     out
 }
 
+/// White whose alpha is the `Gray8` raster `cover`.
+fn white_with<S: Depth>(cover: &RasterTile2D) -> Result<RasterTile2D, String> {
+    let pixels = S::read(cover)
+        .unwrap_or_default()
+        .iter()
+        .flat_map(|value| [S::FULL, S::FULL, S::FULL, *value])
+        .collect();
+    S::raster(cover.width(), cover.height(), PixelFormat::Rgba8, pixels)
+        .map_err(|error| error.to_string())
+}
+
+/// [`placed_cover`] as a `Gray8` raster, which keeps 16-bit samples when
+/// it is to be `deep`.
+pub(super) fn covered(
+    deep: bool,
+    mask: &RasterTile2D,
+    at: [i64; 2],
+    size: [u32; 2],
+) -> Option<RasterTile2D> {
+    let gray = PixelFormat::Gray8;
+    if deep {
+        u16::raster(size[0], size[1], gray, placed_cover(mask, at, size)).ok()
+    } else {
+        u8::raster(size[0], size[1], gray, placed_cover(mask, at, size)).ok()
+    }
+}
+
 /// `edit` followed by giving `layer`'s mask, if it has one, the cover
-/// `remake` makes of it (from its raster and where it sits) as a raster
-/// whose top left sits at picture pixel `corner`, in the mask's own
+/// `remake` makes of it (a `Gray8` raster, from its own and where it
+/// sits), its top left at picture pixel `corner`, in the mask's own
 /// format. `placed` is where the layer sits once the edit is done: a
 /// linked mask's place is relative to it.
 pub(super) fn mask_resized(
@@ -780,7 +924,7 @@ pub(super) fn mask_resized(
     mut edit: Edit,
     corner: [i64; 2],
     placed: [i64; 2],
-    remake: impl Fn(&RasterTile2D, [i64; 2]) -> Option<(Vec<u8>, [u32; 2])>,
+    remake: impl Fn(&RasterTile2D, [i64; 2]) -> Option<RasterTile2D>,
 ) -> Result<Edit, String> {
     let (Some(mask), Some(at)) = (mask_of(arena, layer), super::mask_offset(arena, layer)) else {
         return Ok(edit);
@@ -788,24 +932,16 @@ pub(super) fn mask_resized(
     let Some(tile) = raster(arena, mask) else {
         return Ok(edit);
     };
-    let Some((cover, size)) = remake(tile, at) else {
+    let Some(cover) = remake(tile, at) else {
         return Ok(edit);
     };
-    let pixels = if tile.format() == PixelFormat::Gray8 {
+    let fresh = if tile.format() == PixelFormat::Gray8 {
         cover
+    } else if cover.is_deep() {
+        white_with::<u16>(&cover)?
     } else {
-        cover
-            .iter()
-            .flat_map(|value| [255, 255, 255, *value])
-            .collect()
+        white_with::<u8>(&cover)?
     };
-    let format = if tile.format() == PixelFormat::Gray8 {
-        PixelFormat::Gray8
-    } else {
-        PixelFormat::Rgba8
-    };
-    let fresh = RasterTile2D::from_bytes(size[0], size[1], format, pixels)
-        .map_err(|error| error.to_string())?;
     edit = edit.then(sue_core::txn::ReplaceComponent::new(
         mask,
         fresh,

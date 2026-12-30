@@ -355,6 +355,7 @@ fn scene(size: [u32; 2], count: usize) -> Scene {
         dpi: 72.0,
         paper: Some(Color::srgb8(255, 255, 255)),
         timelapse: false,
+        deep: false,
     })
     .expect("a picture");
     edit.apply(&mut arena).expect("made");

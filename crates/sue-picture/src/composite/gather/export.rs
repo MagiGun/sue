@@ -22,7 +22,7 @@ impl FrameView {
     }
 
     /// Flatten successive views of a single picture, including arbitrary
-    /// seeks. The borrow keeps the source document fixed for the lifetime
+    /// seeks, at the picture's depth. The borrow keeps the source document fixed for the lifetime
     /// of this export. Dropping the renderer releases its camera rasters.
     pub fn export_renderer(
         arena: &Arena,
@@ -30,11 +30,18 @@ impl FrameView {
         options: RenderOptions,
     ) -> impl FnMut(&Self) -> Option<RasterTile2D> + '_ {
         let size = arena.get_by_id(picture).ok().and_then(picture::size);
-        let mut render = Self::export_region_renderer(arena, picture, options);
+        let deep = crate::depth::is_deep(arena, picture);
+        let mut gather = frames(arena, picture, options, RETAINED_BYTES);
         move |view| {
             let [w, h] = size?;
-            let pixels = render(view, [0, 0, w, h]);
-            RasterTile2D::from_bytes(w, h, PixelFormat::Rgba8, pixels).ok()
+            let rect = [0, 0, w, h];
+            if deep {
+                let pixels: Vec<u16> = render_layers(gather(view), rect);
+                RasterTile2D::from_samples16(w, h, PixelFormat::Rgba8, &pixels).ok()
+            } else {
+                let pixels = render_layers(gather(view), rect);
+                RasterTile2D::from_bytes(w, h, PixelFormat::Rgba8, pixels).ok()
+            }
         }
     }
 }
@@ -45,12 +52,12 @@ fn frames<'a>(
     options: RenderOptions,
     limit: usize,
 ) -> impl FnMut(&FrameView) -> Vec<Layer<'a>> + 'a {
-    let mut cameras = CameraRasters::default();
+    let mut cameras = CameraRasters::exact();
     move |view| {
         let layers = cameras.gather(arena, picture, options, Some(view), None);
         if remaining(&layers, limit).is_none() {
             // The current stack holds shared handles through composition.
-            cameras = CameraRasters::default();
+            cameras = CameraRasters::exact();
         }
         layers
     }

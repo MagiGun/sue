@@ -6,7 +6,9 @@ mod coverage;
 mod planes;
 
 use sue_core::txn::{Relate, SpawnEntity};
-use sue_core::{Arena, CHILD, Entity, EntityId, OrderKey, PixelFormat, RasterTile2D, Relation};
+use sue_core::{
+    Arena, CHILD, Depth, Entity, EntityId, OrderKey, PixelFormat, RasterTile2D, Relation,
+};
 use sue_io::psd::{PixelBudget, Psd, PsdFeatures, PsdKind, PsdLayer, blend_key, blend_name};
 use sue_model::BlendMode;
 use sue_model::class;
@@ -91,8 +93,8 @@ fn document(
         drafts: false,
     };
     let view = crate::anim::setup::poster_view(arena, picture, playhead);
-    let merged = flatten_view(arena, picture, options, view.as_ref())
-        .and_then(|tile| tile.bytes().map(<[u8]>::to_vec))
+    let (merged, merged_fine) = flatten_view(arena, picture, options, view.as_ref())
+        .and_then(|tile| parts(&tile))
         .ok_or_else(|| tr!("this-picture-has-no-size"))?;
     emit(
         arena,
@@ -109,9 +111,17 @@ fn document(
             height,
             layers: out.layers,
             merged,
+            deep: crate::depth::is_deep(arena, picture),
+            merged_fine,
         },
         out.features,
     ))
+}
+
+/// A raster's bytes, and what 16 bits hold beyond them (empty for none).
+fn parts(raster: &RasterTile2D) -> Option<(Vec<u8>, Vec<i8>)> {
+    let fine = raster.fine().map(<[i8]>::to_vec).unwrap_or_default();
+    Some((raster.bytes()?.to_vec(), fine))
 }
 
 /// The records of the layers whose folder is `parent`, bottom first.
@@ -224,32 +234,31 @@ fn poster_raster(
         } else if (warp.is_some() || pins || camera)
             && matches!(info.kind, LayerKind::Raster | LayerKind::Paper)
         {
-            let mut rgba = vec![0; budget.reserve(width, height, 4)?];
-            let mut mask = if doc::mask_of(arena, info.id).is_some() {
-                Some(sue_io::psd::PsdMask {
+            budget.reserve(width, height, 4)?;
+            let masked = doc::mask_of(arena, info.id).is_some();
+            if masked {
+                budget.reserve(width, height, 1)?;
+            }
+            let (rgba, mask) = if crate::depth::is_deep(arena, picture) {
+                posed::<u16>(arena, picture, info.id, frame, [width, height], masked)
+            } else {
+                posed::<u8>(arena, picture, info.id, frame, [width, height], masked)
+            }
+            .ok_or_else(failed)?;
+            let mut layer = trimmed(&info.name, &rgba, [0, 0]).ok_or_else(failed)?;
+            if let Some((pixels, fine)) = mask.as_ref().and_then(parts) {
+                layer.mask = Some(sue_io::psd::PsdMask {
                     left: 0,
                     top: 0,
                     width,
                     height,
-                    pixels: vec![0; budget.reserve(width, height, 1)?],
+                    pixels,
+                    fine,
                     outside: 0,
                     enabled: doc::mask_on(arena, info.id),
                     linked: doc::mask_linked(arena, info.id),
-                })
-            } else {
-                None
-            };
-            frame
-                .poster_planes(
-                    arena,
-                    picture,
-                    info.id,
-                    &mut rgba,
-                    mask.as_mut().map(|m| m.pixels.as_mut_slice()),
-                )
-                .ok_or_else(failed)?;
-            let mut layer = trimmed(&info.name, rgba, width, height, [0, 0]).ok_or_else(failed)?;
-            layer.mask = mask;
+                });
+            }
             return Ok(layer);
         }
     }
@@ -264,6 +273,28 @@ fn poster_raster(
     layer.left = moved(layer.left, delta[0])?;
     layer.top = moved(layer.top, delta[1])?;
     Ok(layer)
+}
+
+/// A layer where `frame` puts it, on the whole page, and its mask when it
+/// has one.
+fn posed<S: Depth>(
+    arena: &Arena,
+    picture: EntityId,
+    layer: EntityId,
+    frame: &FrameView,
+    [width, height]: [u32; 2],
+    masked: bool,
+) -> Option<(RasterTile2D, Option<RasterTile2D>)> {
+    let area = width as usize * height as usize;
+    let mut rgba = vec![S::ZERO; area * 4];
+    let mut mask = masked.then(|| vec![S::ZERO; area]);
+    frame.poster_planes(arena, picture, layer, &mut rgba, mask.as_deref_mut())?;
+    let mask = match mask {
+        Some(gray) => Some(S::raster(width, height, PixelFormat::Gray8, gray).ok()?),
+        None => None,
+    };
+    let rgba = S::raster(width, height, PixelFormat::Rgba8, rgba).ok()?;
+    Some((rgba, mask))
 }
 
 /// What `layer` of `picture`, a layer of no pixels of its own (a fill,
@@ -301,24 +332,6 @@ pub fn shown_alone(
     Some((doc::raster(&alone, id)?.clone(), at))
 }
 
-/// [`shown_alone`] as straight RGBA8 bytes, their width and height.
-fn drawn(
-    arena: &Arena,
-    picture: EntityId,
-    layer: EntityId,
-) -> Option<(Vec<u8>, u32, u32, [i64; 2])> {
-    let (raster, at) = shown_alone(arena, picture, layer)?;
-    if raster.format() != PixelFormat::Rgba8 {
-        return None;
-    }
-    Some((
-        raster.bytes()?.to_vec(),
-        raster.width(),
-        raster.height(),
-        at,
-    ))
-}
-
 /// A layer's pixels, cut to where it is not clear.
 fn pixels_of(
     arena: &Arena,
@@ -328,12 +341,16 @@ fn pixels_of(
     effects: bool,
 ) -> Option<PsdLayer> {
     let entity = arena.get_by_id(info.id).ok()?;
-    let (pixels, width, height, origin) = match info.kind {
-        LayerKind::Raster if effects => drawn(arena, picture_id, info.id)?,
+    let drawn = || {
+        shown_alone(arena, picture_id, info.id)
+            .filter(|(raster, _)| raster.format() == PixelFormat::Rgba8)
+    };
+    let (raster, origin) = match info.kind {
+        LayerKind::Raster if effects => drawn()?,
         LayerKind::Raster => {
             let raster = doc::raster(arena, info.id)?;
             let pixels = match raster.format() {
-                PixelFormat::Rgba8 => raster.bytes()?.to_vec(),
+                PixelFormat::Rgba8 => return trimmed(&info.name, raster, info.style.offset),
                 PixelFormat::Gray8 => raster
                     .bytes()?
                     .iter()
@@ -346,7 +363,9 @@ fn pixels_of(
                     .map(unit_byte)
                     .collect(),
             };
-            (pixels, raster.width(), raster.height(), info.style.offset)
+            let (width, height) = (raster.width(), raster.height());
+            let rgba = RasterTile2D::from_bytes(width, height, PixelFormat::Rgba8, pixels).ok()?;
+            (rgba, info.style.offset)
         }
         LayerKind::Paper => {
             let rgb = picture::paper_color(entity)
@@ -354,22 +373,20 @@ fn pixels_of(
                 .rgb;
             let [r, g, b] = rgb.map(unit_byte);
             let pixels = [r, g, b, 255].repeat((size[0] * size[1]) as usize);
-            (pixels, size[0], size[1], [0, 0])
+            let rgba =
+                RasterTile2D::from_bytes(size[0], size[1], PixelFormat::Rgba8, pixels).ok()?;
+            (rgba, [0, 0])
         }
         // A fill, a gradient or an image material: as it looks. A
         // correction shows nothing of its own and is left out.
-        LayerKind::Other => drawn(arena, picture_id, info.id)?,
+        LayerKind::Other => drawn()?,
     };
-    trimmed(&info.name, pixels, width, height, origin)
+    trimmed(&info.name, &raster, origin)
 }
 
-fn trimmed(
-    name: &str,
-    mut pixels: Vec<u8>,
-    width: u32,
-    height: u32,
-    [x, y]: [i64; 2],
-) -> Option<PsdLayer> {
+fn trimmed(name: &str, raster: &RasterTile2D, [x, y]: [i64; 2]) -> Option<PsdLayer> {
+    let (width, height) = (raster.width(), raster.height());
+    let pixels = raster.bytes()?;
     // Cut to the pixels that show.
     let (mut x0, mut y0, mut x1, mut y1) = (width, height, 0, 0);
     for row in 0..height {
@@ -385,22 +402,17 @@ fn trimmed(
     if x1 <= x0 || y1 <= y0 {
         return Some(PsdLayer::pixels(name, 0, 0, 0, 0, Vec::new()));
     }
-    if [x0, y0, x1, y1] != [0, 0, width, height] {
-        let mut cut = Vec::with_capacity(((x1 - x0) * (y1 - y0) * 4) as usize);
-        for row in y0..y1 {
-            let start = ((row * width + x0) * 4) as usize;
-            cut.extend_from_slice(&pixels[start..start + ((x1 - x0) * 4) as usize]);
-        }
-        pixels = cut;
-    }
-    Some(PsdLayer::pixels(
+    let (pixels, fine) = parts(&raster.cut([x0, y0, x1 - x0, y1 - y0])?)?;
+    let mut layer = PsdLayer::pixels(
         name,
         i32::try_from(x.checked_add(i64::from(x0))?).ok()?,
         i32::try_from(y.checked_add(i64::from(y0))?).ok()?,
         x1 - x0,
         y1 - y0,
         pixels,
-    ))
+    );
+    layer.fine = fine;
+    Some(layer)
 }
 
 /// The edit that adds the layers and folders of `psd` to `picture` right
@@ -424,6 +436,8 @@ pub fn import(
     if width == 0 || height == 0 {
         return Err(tr!("the-picture-has-no-size"));
     }
+    // A picture being made takes the document's depth as well.
+    let deep = arena.get_by_id(picture).map_or(psd.deep, picture::is_deep);
     // The merged-only case borrows its pixels just as each layer does.
     let background;
     let records = if psd.layers.is_empty() {
@@ -467,11 +481,12 @@ pub fn import(
             continue;
         }
         let pixels = if psd.layers.is_empty() {
-            &psd.merged
+            (&psd.merged, &psd.merged_fine)
         } else {
-            &record.pixels
+            (&record.pixels, &record.fine)
         };
-        let (entity, mask) = planes::layer_in(record, pixels, [width, height], &mut budget)?;
+        let samples = planes::Samples::new(pixels.0, pixels.1, deep);
+        let (entity, mask) = planes::layer_in(record, samples, [width, height], &mut budget)?;
         let id = entity.id();
         edit = edit.then(
             SpawnEntity::new(entity)

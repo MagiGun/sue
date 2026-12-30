@@ -7,6 +7,22 @@ use super::*;
 
 const OUTSIDE: &str = "sue.paint.psd.mask_white_outside";
 
+/// Samples as a document holds them, for a layer of 16 bits (`deep`) or
+/// of 8, which leaves the finer part out.
+#[derive(Clone, Copy)]
+pub(super) struct Samples<'a> {
+    bytes: &'a [u8],
+    fine: &'a [i8],
+    deep: bool,
+}
+
+impl<'a> Samples<'a> {
+    pub(super) fn new(bytes: &'a [u8], fine: &'a [i8], deep: bool) -> Self {
+        let fine = if deep { fine } else { &[] };
+        Self { bytes, fine, deep }
+    }
+}
+
 #[derive(Clone, Copy)]
 struct Area {
     at: [i64; 2],
@@ -39,7 +55,7 @@ impl Area {
     fn tile(
         self,
         source: Self,
-        raw: &[u8],
+        samples: Samples<'_>,
         format: PixelFormat,
         outside: u8,
         budget: &mut PixelBudget,
@@ -48,20 +64,37 @@ impl Area {
         let step = format.bytes_per_pixel();
         let length = budget.reserve(width, height, step)?;
         let [w, h] = source.size.map(|n| n as usize);
+        let raw = samples.bytes;
         if w.checked_mul(h).and_then(|area| area.checked_mul(step)) != Some(raw.len()) {
             return Err(tr!("psd-plane-size"));
         }
         let mut pixels = vec![outside; length];
+        let mut fine = (samples.fine.len() == raw.len()).then(|| vec![0; length]);
         if !raw.is_empty() {
             let x = usize::try_from(source.at[0] - self.at[0]).map_err(|_| tr!("psd-offset"))?;
             let y = usize::try_from(source.at[1] - self.at[1]).map_err(|_| tr!("psd-offset"))?;
-            let stride = width as usize;
-            for (index, row) in raw.chunks_exact(w * step).enumerate() {
-                let start = ((y + index) * stride + x) * step;
-                pixels[start..start + row.len()].copy_from_slice(row);
+            let first = (y * width as usize + x) * step;
+            let stride = width as usize * step;
+            put_rows(raw, w * step, &mut pixels, first, stride);
+            if let Some(fine) = &mut fine {
+                put_rows(samples.fine, w * step, fine, first, stride);
             }
         }
-        RasterTile2D::from_bytes(width, height, format, pixels).map_err(|error| error.to_string())
+        if samples.deep {
+            RasterTile2D::from_parts(width, height, format, pixels, fine)
+        } else {
+            RasterTile2D::from_bytes(width, height, format, pixels)
+        }
+        .map_err(|error| error.to_string())
+    }
+}
+
+/// Puts rows of `length` samples into `out`, the first at `first` and
+/// each `stride` after the one before.
+fn put_rows<T: Copy>(rows: &[T], length: usize, out: &mut [T], first: usize, stride: usize) {
+    for (index, row) in rows.chunks_exact(length).enumerate() {
+        let start = first + index * stride;
+        out[start..start + length].copy_from_slice(row);
     }
 }
 
@@ -76,7 +109,7 @@ fn placed(mut entity: Entity, at: [i64; 2]) -> Entity {
 
 pub(super) fn layer_in(
     record: &PsdLayer,
-    pixels: &[u8],
+    samples: Samples<'_>,
     canvas: [u32; 2],
     budget: &mut PixelBudget,
 ) -> Result<(Entity, Option<Entity>), String> {
@@ -92,7 +125,7 @@ pub(super) fn layer_in(
     } else {
         let source = Area::new(record.left, record.top, record.width, record.height);
         let area = base.including(source)?;
-        let tile = area.tile(source, pixels, PixelFormat::Rgba8, 0, budget)?;
+        let tile = area.tile(source, samples, PixelFormat::Rgba8, 0, budget)?;
         let name = if record.name.is_empty() {
             tr!("layer-2")
         } else {
@@ -131,14 +164,19 @@ pub(super) fn layer_in(
         layer = layer
             .with_property(doc::MASK_ON, mask.enabled)
             .with_property(doc::MASK_LINKED, mask.linked);
-        Some(mask_in(mask, area, budget)?)
+        Some(mask_in(mask, area, samples.deep, budget)?)
     } else {
         None
     };
     Ok((layer, mask))
 }
 
-fn mask_in(mask: &PsdMask, layer: Area, budget: &mut PixelBudget) -> Result<Entity, String> {
+fn mask_in(
+    mask: &PsdMask,
+    layer: Area,
+    deep: bool,
+    budget: &mut PixelBudget,
+) -> Result<Entity, String> {
     let source = Area::new(mask.left, mask.top, mask.width, mask.height);
     // Sue covers zero outside a bitmap. White-outside masks therefore
     // need their white margin over the layer too, even if disabled now.
@@ -149,7 +187,7 @@ fn mask_in(mask: &PsdMask, layer: Area, budget: &mut PixelBudget) -> Result<Enti
     };
     let gray = area.tile(
         source,
-        &mask.pixels,
+        Samples::new(&mask.pixels, &mask.fine, deep),
         PixelFormat::Gray8,
         mask.outside,
         budget,
@@ -197,6 +235,11 @@ pub(super) fn mask_out(
         }),
     }
     .ok_or_else(|| tr!("psd-plane-size"))?;
+    let fine = match (mask.format(), mask.fine()) {
+        (PixelFormat::Gray8, Some(fine)) => fine.to_vec(),
+        (PixelFormat::Rgba8, Some(fine)) => fine.iter().skip(3).step_by(4).copied().collect(),
+        _ => Vec::new(),
+    };
     let white = arena
         .get_by_id(id)
         .ok()
@@ -209,6 +252,7 @@ pub(super) fn mask_out(
         width,
         height,
         pixels,
+        fine,
         outside: if white { 255 } else { 0 },
         enabled: doc::mask_on(arena, layer),
         linked: doc::mask_linked(arena, layer),

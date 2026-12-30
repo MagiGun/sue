@@ -14,7 +14,7 @@ use super::{
     new_folder, size_of,
 };
 use crate::anim::cels::Bake;
-use crate::composite::{FrameView, RenderOptions, render_view};
+use crate::composite::{FrameView, RenderOptions, flatten_view};
 use crate::three::world;
 
 /// The camera's own raster is transparent and a linked layer is sampled
@@ -465,7 +465,6 @@ fn composite_of(
     frame: u32,
     keep: Option<EntityId>,
 ) -> Option<RasterTile2D> {
-    let [width, height] = size_of(arena, picture).ok()?;
     let shown = with_members(arena, picture, ids);
     let picked = outermost(arena, picture, ids);
     // A copy of the picture costs no pixels (they are shared): in it,
@@ -516,14 +515,7 @@ fn composite_of(
         view.fx.sort_unstable_by_key(|item| item.0);
         view
     });
-    let pixels = render_view(
-        &alone,
-        picture,
-        [0, 0, width, height],
-        RenderOptions::default(),
-        view.as_ref(),
-    );
-    RasterTile2D::from_bytes(width, height, PixelFormat::Rgba8, pixels).ok()
+    flatten_view(&alone, picture, RenderOptions::default(), view.as_ref())
 }
 
 /// The properties a raster layer made from others keeps of the one it
@@ -907,7 +899,7 @@ fn mask_over_canvas(
 ) -> Result<Edit, String> {
     let size = size_of(arena, picture)?;
     super::convert::mask_resized(arena, layer, edit, [0, 0], [0, 0], |mask, at| {
-        Some((super::convert::placed_cover(mask, at, size), size))
+        super::convert::covered(mask.is_deep(), mask, at, size)
     })
 }
 

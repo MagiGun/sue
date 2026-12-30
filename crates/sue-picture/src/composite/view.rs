@@ -11,6 +11,7 @@ use super::rows::{
     fold_picked, fold_plain_picked, pick_rows, picks_plain, pixel, rows, visible_picks,
 };
 use super::{Compositor, RenderOptions};
+use crate::depth::Depth;
 
 #[cfg(test)]
 mod tests;
@@ -237,6 +238,19 @@ pub fn render_view(
     render_layers(gather_view(arena, picture, options, view), rect)
 }
 
+/// [`render_view`] with 16 bits a channel, which holds everything a
+/// picture of 16 bits does.
+#[must_use]
+pub fn render_view16(
+    arena: &Arena,
+    picture: EntityId,
+    rect: [u32; 4],
+    options: RenderOptions,
+    view: Option<&FrameView>,
+) -> Vec<u16> {
+    render_layers(gather_view(arena, picture, options, view), rect)
+}
+
 /// Return the same straight RGBA8 pixels as [`render_view`] in request
 /// order, including duplicate points. Return `None` for a missing picture
 /// or if any coordinate is outside it. No display checker is added.
@@ -290,38 +304,51 @@ fn straight_rgba(pixel: [f32; 4]) -> [u8; 4] {
     pixel.map(|value| (value.clamp(0.0, 1.0) * 255.0).round() as u8)
 }
 
-pub(super) fn render_layers(
+/// `layers` composited over `rect` as straight RGBA samples of either
+/// depth.
+pub(super) fn render_layers<S: Depth>(
     mut layers: Vec<super::gather::Layer<'_>>,
+    rect: [u32; 4],
+) -> Vec<S> {
+    composite_each(&mut layers, rect, |color| color.map(S::of_unit))
+}
+
+/// `layers` composited over the rectangle, each pixel's straight RGBA (0
+/// to 1) made into four values by `finish`.
+fn composite_each<T: Copy + Default + Send + Sync>(
+    layers: &mut [super::gather::Layer<'_>],
     [x0, y0, x1, y1]: [u32; 4],
-) -> Vec<u8> {
+    finish: impl Fn([f32; 4]) -> [T; 4] + Sync,
+) -> Vec<T> {
     let (width, height) = (
         x1.saturating_sub(x0) as usize,
         y1.saturating_sub(y0) as usize,
     );
-    let bytes = width * height * 4;
-    if bytes == 0 {
+    let values = width * height * 4;
+    if values == 0 {
         return Vec::new();
     }
     // A shot can have hundreds of hidden drawings. Resolve each clipping
     // base once before skipping those drawings, then borrow just the rows
     // in use. Keep the same straight-alpha rounding on both paths.
-    let kept = visible_picks(&layers);
+    let kept = visible_picks(layers);
     if kept.is_empty() {
-        return vec![0; bytes];
+        return vec![T::default(); values];
     }
-    prepare(&mut layers, [x0, y0, x1, y1]);
-    let plain = picks_plain(&layers, &kept);
-    let mut out = vec![0_u8; bytes];
+    prepare(layers, [x0, y0, x1, y1]);
+    let layers = &*layers;
+    let plain = picks_plain(layers, &kept);
+    let mut out = vec![T::default(); values];
     rows(&mut out, width * 4, y0, width * height, |y, row| {
         let span = (x0..x1).zip(row.as_chunks_mut::<4>().0);
         if plain {
-            let sources = pick_rows(&layers, &kept, y);
+            let sources = pick_rows(layers, &kept, y);
             for (x, slot) in span {
-                *slot = straight_rgba(fold_plain_picked(&layers, &kept, &sources, x));
+                *slot = finish(fold_plain_picked(layers, &kept, &sources, x));
             }
         } else {
             for (x, slot) in span {
-                *slot = straight_rgba(fold_picked(&layers, &kept, x, y));
+                *slot = finish(fold_picked(layers, &kept, x, y));
             }
         }
     });
@@ -350,6 +377,45 @@ pub fn shown_pixel(
     Some(super::rows::shown(pixel(&layers, x, y), x, y))
 }
 
+/// Composites the picture (or `only` one of its layers or folders, as it
+/// is by itself: no blending, no clipping) as rows of straight RGBA, 0 to
+/// 1, given to `each` from the top. See [`crate::depth::float_rows`].
+pub(crate) fn float_rows(
+    arena: &Arena,
+    picture: EntityId,
+    only: Option<EntityId>,
+    options: RenderOptions,
+    view: Option<&FrameView>,
+    linear: bool,
+    each: &mut dyn FnMut(u32, &[f32]),
+) -> Option<[u32; 2]> {
+    // Enough rows at a time to keep the cores busy, few enough that a
+    // large picture never lies in memory as floats.
+    const BAND: u32 = 64;
+    let [width, height] = picture::size(arena.get_by_id(picture).ok()?)?;
+    let finish = |color: [f32; 4]| {
+        let [r, g, b, a] = color.map(|value| value.clamp(0.0, 1.0));
+        if linear {
+            let light = |value: f32| sue_core::Transfer::Srgb.decode(f64::from(value)) as f32;
+            [light(r), light(g), light(b), a]
+        } else {
+            [r, g, b, a]
+        }
+    };
+    let mut layers = gather_view(arena, picture, options, view);
+    if let Some(only) = only {
+        layers = super::gather::alone(arena, layers, only);
+    }
+    for top in (0..height).step_by(BAND as usize) {
+        let bottom = (top + BAND).min(height);
+        let band = composite_each(&mut layers, [0, top, width, bottom], finish);
+        for (y, row) in (top..bottom).zip(band.chunks_exact(width as usize * 4)) {
+            each(y, row);
+        }
+    }
+    Some([width, height])
+}
+
 /// As [`flatten`](super::flatten), for one animation frame's `view` of
 /// the layers.
 #[must_use]
@@ -360,7 +426,12 @@ pub fn flatten_view(
     view: Option<&FrameView>,
 ) -> Option<RasterTile2D> {
     let [width, height] = picture::size(arena.get_by_id(picture).ok()?)?;
-    let pixels = render_view(arena, picture, [0, 0, width, height], options, view);
+    let rect = [0, 0, width, height];
+    if crate::depth::is_deep(arena, picture) {
+        let pixels = render_view16(arena, picture, rect, options, view);
+        return RasterTile2D::from_samples16(width, height, PixelFormat::Rgba8, &pixels).ok();
+    }
+    let pixels = render_view(arena, picture, rect, options, view);
     RasterTile2D::from_bytes(width, height, PixelFormat::Rgba8, pixels).ok()
 }
 

@@ -12,6 +12,7 @@
 
 use sue_model::BlendMode;
 
+use crate::depth::Depth;
 use crate::gradient_map::{GradientMap, StopColor};
 use crate::select::Selection;
 
@@ -209,11 +210,11 @@ impl Default for Lay<'_> {
     }
 }
 
-/// Lays `look` from `line` (picture pixels) over a layer's straight RGBA8
+/// Lays `look` from `line` (picture pixels) over a layer's straight RGBA
 /// `pixels` of `layer_size`, whose top left sits at `offset` in the
 /// picture.
-pub fn lay(
-    pixels: &mut [u8],
+pub fn lay<S: Depth>(
+    pixels: &mut [S],
     layer_size: [u32; 2],
     offset: [i64; 2],
     line: [[f32; 2]; 2],
@@ -227,8 +228,8 @@ pub fn lay(
 
 /// Lays a color at each picture pixel `shade` gives one for (straight
 /// RGBA, 0 to 1), as [`Lay`] says.
-pub fn lay_each(
-    pixels: &mut [u8],
+pub fn lay_each<S: Depth>(
+    pixels: &mut [S],
     layer_size: [u32; 2],
     offset: [i64; 2],
     how: &Lay<'_>,
@@ -262,7 +263,7 @@ pub fn lay_each(
             let Some(pixel) = pixels.get_mut(at..at + 4) else {
                 continue;
             };
-            let old = crate::doc::unit(pixel);
+            let old = crate::doc::unit_of(pixel);
             let out = if how.clear {
                 [old[0], old[1], old[2], old[3] * (1.0 - color[3])]
             } else if how.alpha_lock {
@@ -271,7 +272,7 @@ pub fn lay_each(
             } else {
                 how.blend.composite(old, color)
             };
-            pixel.copy_from_slice(&crate::doc::bytes(out));
+            pixel.copy_from_slice(&crate::doc::samples_of(out));
         }
     }
 }

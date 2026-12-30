@@ -890,6 +890,19 @@ pub fn render(lines: &[Line], width: u32, height: u32) -> Option<RasterTile2D> {
     Some(raster)
 }
 
+/// `lines` painted onto a clear layer like `raster`: of its size, and of
+/// 16 bits a channel when it is.
+#[must_use]
+pub fn render_like(lines: &[Line], raster: &RasterTile2D) -> Option<RasterTile2D> {
+    let (width, height) = (raster.width(), raster.height());
+    let mut fresh = RasterTile2D::new(width, height, PixelFormat::Rgba8).ok()?;
+    fresh.set_deep(raster.is_deep());
+    for line in lines {
+        line.paint(&mut fresh);
+    }
+    Some(fresh)
+}
+
 /// How the eraser takes vector lines away (Clip Studio Paint's Vector
 /// eraser).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -2122,12 +2135,11 @@ pub fn relined(
     let before = lines(&old);
     let after = change(&before)?;
     let raster = crate::doc::raster_mut(arena, layer)?;
-    let (width, height) = (raster.width(), raster.height());
-    let painted = render(&after, width, height)?;
+    let painted = render_like(&after, raster)?;
     if painted.format() != raster.format() {
         return None;
     }
-    let pixels = crate::doc::diff_patch(raster.bytes()?, painted.bytes()?, width, height)
+    let pixels = crate::depth::patch(raster, &painted)
         .map(|patch| RasterEdit::new(layer, label, vec![patch]));
     *raster = painted;
     Some(keep(arena, layer, old, &after, pixels, label))

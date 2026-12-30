@@ -8,9 +8,10 @@ use sue_core::{
 use sue_model::picture::{self, LayerKind, LayerStyle};
 use sue_model::{BlendMode, class};
 
-use super::{Edit, LayerInfo, MEMBER, bytes, is_folder, landing, layers, raster, size_of, unit};
+use super::{Edit, LayerInfo, MEMBER, is_folder, landing, layers, raster, size_of};
 use crate::anim::cels::Bake;
-use crate::composite::{RenderOptions, render_view};
+use crate::composite::{RenderOptions, flatten_view};
+use crate::depth::Depth;
 
 #[cfg(test)]
 mod mergelight;
@@ -86,8 +87,9 @@ pub fn landed(
     arena: &Arena,
     picture: EntityId,
     current: Option<EntityId>,
-    layer: Entity,
+    mut layer: Entity,
 ) -> SpawnEntity {
+    crate::depth::fit(arena, picture, &mut layer);
     let (keys, folder) = landing(arena, picture, current, 1);
     let id = layer.id();
     let order = keys.into_iter().next().unwrap_or_default();
@@ -145,6 +147,7 @@ pub fn add_layer_pixels(
     if raster.width() != width || raster.height() != height {
         return Err(tr!("layer-not-pictures-size"));
     }
+    let raster = crate::depth::fitting(arena, picture, raster);
     let layer = Entity::new(name, raster).with_class(class::LAYER);
     let id = layer.id();
     Ok((landed(arena, picture, below, layer), id))
@@ -169,6 +172,7 @@ pub fn add_layers_pixels(
         if raster.width() != width || raster.height() != height {
             return Err(tr!("layer-not-pictures-size"));
         }
+        let raster = crate::depth::fitting(arena, picture, raster);
         let layer = Entity::new(name, raster).with_class(class::LAYER);
         let id = layer.id();
         spawns.push(joined(
@@ -496,7 +500,7 @@ pub fn merge_down_at(
         return finish(edit);
     }
     let upper = raster(arena, layer).ok_or(tr!("only-raster-layers-merge"))?;
-    let lower = raster(arena, below.id).ok_or(tr!("only-raster-layers-merge"))?;
+    let lower = &super::raster_to_edit(arena, below.id).ok_or(tr!("only-raster-layers-merge"))?;
     if upper.format() != PixelFormat::Rgba8 || lower.format() != PixelFormat::Rgba8 {
         return Err(tr!("only-rgba-layers-merge"));
     }
@@ -546,7 +550,7 @@ pub fn transfer_down(
     super::picked::standalone_pixels(arena, below.id)?;
     let light = merge_light(arena, &stack, index, below)?;
     let upper = raster(arena, layer).ok_or(tr!("only-raster-layers-merge"))?;
-    let lower = raster(arena, below.id).ok_or(tr!("only-raster-layers-merge"))?;
+    let lower = &super::raster_to_edit(arena, below.id).ok_or(tr!("only-raster-layers-merge"))?;
     if upper.format() != PixelFormat::Rgba8 || lower.format() != PixelFormat::Rgba8 {
         return Err(tr!("only-rgba-layers-merge"));
     }
@@ -560,15 +564,12 @@ pub fn transfer_down(
     if let Some(before) = RasterPatch::read(upper, 0, 0, width, height)
         && before.iter().skip(3).step_by(4).any(|alpha| *alpha != 0)
     {
-        let patch = RasterPatch {
-            x: 0,
-            y: 0,
-            width,
-            height,
-            after: vec![0; before.len()],
-            before,
-        };
-        edit = edit.then(RasterEdit::new(layer, tr!("clear"), vec![patch]));
+        let empty =
+            RasterTile2D::from_bytes(width, height, PixelFormat::Rgba8, vec![0; before.len()])
+                .map_err(|error| error.to_string())?;
+        if let Some(patch) = RasterPatch::between(upper, &empty, [0, 0, width, height]) {
+            edit = edit.then(RasterEdit::new(layer, tr!("clear"), vec![patch]));
+        }
     }
     // A cleared layer must no longer be found as the drawing's light.
     if let Some(light) = light {
@@ -682,78 +683,128 @@ fn merged_patch(
     lower_offset: [i64; 2],
     light: Option<&Light<'_>>,
 ) -> Option<RasterPatch> {
-    let ub = upper.bytes()?;
-    // Where the upper layer's pixels land in the lower layer.
-    let shift = [
-        style.offset[0] - lower_offset[0],
-        style.offset[1] - lower_offset[1],
-    ];
-    let mut bounds: Option<[u32; 4]> = None;
-    for y in 0..upper.height() {
-        for x in 0..upper.width() {
-            if ub[((y * upper.width() + x) * 4 + 3) as usize] == 0 {
-                continue;
-            }
-            let (lx, ly) = (i64::from(x) + shift[0], i64::from(y) + shift[1]);
-            if lx < 0 || ly < 0 || lx >= i64::from(lower.width()) || ly >= i64::from(lower.height())
-            {
-                continue;
-            }
-            let (lx, ly) = (lx as u32, ly as u32);
-            bounds = Some(match bounds {
-                Some([a, b, c, d]) => [a.min(lx), b.min(ly), c.max(lx + 1), d.max(ly + 1)],
-                None => [lx, ly, lx + 1, ly + 1],
-            });
-        }
+    let merge = Merge {
+        size: [upper.width(), upper.height()],
+        style,
+        lower_offset,
+        light,
+    };
+    let under = [lower.width(), lower.height()];
+    if lower.is_deep() {
+        let top = upper.samples16()?;
+        let rect = merge.bounds(&top, under)?;
+        let mut part = Vec::new();
+        lower.read16(rect, &mut part);
+        merge.lay(&top, &mut part, rect);
+        let mut after = lower.clone();
+        after.write16(rect, &part);
+        return RasterPatch::between(lower, &after, rect);
     }
-    let [x0, y0, x1, y1] = bounds?;
-    let (width, height) = (x1 - x0, y1 - y0);
-    let before = RasterPatch::read(lower, x0, y0, width, height)?;
+    let top = upper.bytes()?;
+    let rect = merge.bounds(top, under)?;
+    let [x, y, width, height] = rect;
+    let before = RasterPatch::read(lower, x, y, width, height)?;
     let mut after = before.clone();
-    for y in 0..height {
-        for x in 0..width {
-            let (lx, ly) = (i64::from(x0 + x), i64::from(y0 + y));
-            let (ux, uy) = (lx - shift[0], ly - shift[1]);
-            if ux < 0 || uy < 0 || ux >= i64::from(upper.width()) || uy >= i64::from(upper.height())
-            {
-                continue;
-            }
-            let at = ((uy as u32 * upper.width() + ux as u32) * 4) as usize;
-            let mut source = unit(&ub[at..at + 4]);
-            let here = ((y * width + x) * 4) as usize;
-            let mut out = unit(&after[here..here + 4]);
-            if let Some(light) = light {
-                let shown = |mask: Mask<'_>| {
-                    mask.map_or(1.0, |(tile, offset)| {
-                        super::cover(
-                            tile,
-                            lx + lower_offset[0] - offset[0],
-                            ly + lower_offset[1] - offset[1],
-                        )
-                    })
-                };
-                // The drawing keeps its own alpha, opacity and live mask.
-                // Only the light's coverage controls the change in RGB.
-                if out[3] == 0.0 || shown(light.drawing) == 0.0 {
-                    continue;
-                }
-                source[3] *= shown(light.shadow);
-                crate::composite::shade(&mut out, source, style.opacity);
-            } else {
-                source[3] *= style.opacity;
-                out = style.blend.composite(out, source);
-            }
-            after[here..here + 4].copy_from_slice(&bytes(out));
-        }
-    }
+    merge.lay(top, &mut after, rect);
     Some(RasterPatch {
-        x: x0,
-        y: y0,
+        x,
+        y,
         width,
         height,
         before,
         after,
+        fine: None,
     })
+}
+
+/// One layer about to be laid into the pixels of the one below it.
+struct Merge<'a> {
+    /// The upper layer's size.
+    size: [u32; 2],
+    style: LayerStyle,
+    lower_offset: [i64; 2],
+    light: Option<&'a Light<'a>>,
+}
+
+impl Merge<'_> {
+    /// Where the upper layer's pixels land in the lower layer.
+    fn shift(&self) -> [i64; 2] {
+        [
+            self.style.offset[0] - self.lower_offset[0],
+            self.style.offset[1] - self.lower_offset[1],
+        ]
+    }
+
+    /// The part of the lower layer (`[x, y, width, height]`, it is `size`
+    /// large) the upper one's pixels reach.
+    fn bounds<S: Depth>(&self, top: &[S], size: [u32; 2]) -> Option<[u32; 4]> {
+        let shift = self.shift();
+        let mut bounds: Option<[u32; 4]> = None;
+        for y in 0..self.size[1] {
+            for x in 0..self.size[0] {
+                if top[((y * self.size[0] + x) * 4 + 3) as usize] == S::ZERO {
+                    continue;
+                }
+                let (lx, ly) = (i64::from(x) + shift[0], i64::from(y) + shift[1]);
+                if lx < 0 || ly < 0 || lx >= i64::from(size[0]) || ly >= i64::from(size[1]) {
+                    continue;
+                }
+                let (lx, ly) = (lx as u32, ly as u32);
+                bounds = Some(match bounds {
+                    Some([a, b, c, d]) => [a.min(lx), b.min(ly), c.max(lx + 1), d.max(ly + 1)],
+                    None => [lx, ly, lx + 1, ly + 1],
+                });
+            }
+        }
+        let [x0, y0, x1, y1] = bounds?;
+        Some([x0, y0, x1 - x0, y1 - y0])
+    }
+
+    /// Lays the upper layer's pixels `top` over `after`, the lower
+    /// layer's in its rectangle `[x0, y0, width, height]`.
+    fn lay<S: Depth>(&self, top: &[S], after: &mut [S], [x0, y0, width, height]: [u32; 4]) {
+        let (style, lower_offset, light) = (self.style, self.lower_offset, self.light);
+        let shift = self.shift();
+        for y in 0..height {
+            for x in 0..width {
+                let (lx, ly) = (i64::from(x0 + x), i64::from(y0 + y));
+                let (ux, uy) = (lx - shift[0], ly - shift[1]);
+                if ux < 0
+                    || uy < 0
+                    || ux >= i64::from(self.size[0])
+                    || uy >= i64::from(self.size[1])
+                {
+                    continue;
+                }
+                let at = ((uy as u32 * self.size[0] + ux as u32) * 4) as usize;
+                let mut source = super::unit_of(&top[at..at + 4]);
+                let here = ((y * width + x) * 4) as usize;
+                let mut out = super::unit_of(&after[here..here + 4]);
+                if let Some(light) = light {
+                    let shown = |mask: Mask<'_>| {
+                        mask.map_or(1.0, |(tile, offset)| {
+                            super::cover(
+                                tile,
+                                lx + lower_offset[0] - offset[0],
+                                ly + lower_offset[1] - offset[1],
+                            )
+                        })
+                    };
+                    // The drawing keeps its own alpha, opacity and live mask.
+                    // Only the light's coverage controls the change in RGB.
+                    if out[3] == 0.0 || shown(light.drawing) == 0.0 {
+                        continue;
+                    }
+                    source[3] *= shown(light.shadow);
+                    crate::composite::shade(&mut out, source, style.opacity);
+                } else {
+                    source[3] *= style.opacity;
+                    out = style.blend.composite(out, source);
+                }
+                after[here..here + 4].copy_from_slice(&super::samples_of(out));
+            }
+        }
+    }
 }
 
 /// Replace the visible layers with one raster, keeping hidden layers
@@ -862,21 +913,14 @@ fn merge_pixels(
     flatten: bool,
     view: Option<&crate::composite::FrameView>,
 ) -> Result<(Edit, EntityId), String> {
-    let [width, height] = size_of(arena, picture)?;
+    size_of(arena, picture)?;
     let stack = layers(arena, picture);
     if flatten {
         check_cel_merge(arena, stack.iter().map(|info| info.id))
             .map_err(|why| format!("{why} → {}", tr!("merge-visible-to-new-layer")))?;
     }
-    let pixels = render_view(
-        arena,
-        picture,
-        [0, 0, width, height],
-        RenderOptions::default(),
-        view,
-    );
-    let raster = RasterTile2D::from_bytes(width, height, PixelFormat::Rgba8, pixels)
-        .map_err(|error| error.to_string())?;
+    let raster = flatten_view(arena, picture, RenderOptions::default(), view)
+        .ok_or_else(|| tr!("the-picture-has-no-size"))?;
     let name = if flatten {
         tr!("layer-number", number = 1)
     } else {

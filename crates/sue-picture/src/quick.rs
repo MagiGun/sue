@@ -4,6 +4,7 @@
 //! picture (Glow, Halftone, Outline and the like), built on Sue Paint's
 //! own filters.
 
+use crate::depth::Depth;
 use crate::filters::Filter;
 
 /// How many looks each gallery has.
@@ -39,7 +40,14 @@ pub fn name(effect: bool, index: u8) -> String {
 /// Applies look `index` to `pixels` (RGBA, `width` by `height`) at
 /// `strength` (0 keeps the picture, 1 is the whole look). Transparent
 /// pixels stay transparent.
-pub fn apply(pixels: &mut [u8], width: u32, height: u32, effect: bool, index: u8, strength: f32) {
+pub fn apply<S: Depth>(
+    pixels: &mut [S],
+    width: u32,
+    height: u32,
+    effect: bool,
+    index: u8,
+    strength: f32,
+) {
     let original = pixels.to_vec();
     if effect {
         restyle(pixels, width, height, index);
@@ -54,18 +62,23 @@ pub fn apply(pixels: &mut [u8], width: u32, height: u32, effect: bool, index: u8
         .zip(original.as_chunks::<4>().0)
     {
         for channel in 0..3 {
-            let (a, b) = (f32::from(was[channel]), f32::from(out[channel]));
-            out[channel] = (a + (b - a) * strength).round().clamp(0.0, 255.0) as u8;
+            let (a, b) = (was[channel].level(), out[channel].level());
+            out[channel] = S::round(a + (b - a) * strength);
         }
         // Effects may draw where there was nothing (a glow); the colors
         // keep the layer's own coverage.
         if !effect {
             out[3] = was[3];
         } else {
-            let (a, b) = (f32::from(was[3]), f32::from(out[3]));
-            out[3] = (a + (b - a) * strength).round() as u8;
+            let (a, b) = (was[3].level(), out[3].level());
+            out[3] = S::round(a + (b - a) * strength);
         }
     }
+}
+
+/// The larger of two samples.
+fn most<S: Depth>(a: S, b: S) -> S {
+    if b > a { b } else { a }
 }
 
 fn luma(rgb: [f32; 3]) -> f32 {
@@ -73,10 +86,10 @@ fn luma(rgb: [f32; 3]) -> f32 {
 }
 
 /// The color looks, pixel by pixel.
-fn recolor(pixels: &mut [u8], width: u32, height: u32, index: u8) {
+fn recolor<S: Depth>(pixels: &mut [S], width: u32, height: u32, index: u8) {
     let (w, h) = (width.max(1) as f32, height.max(1) as f32);
     for (at, pixel) in pixels.as_chunks_mut::<4>().0.iter_mut().enumerate() {
-        let rgb = [0, 1, 2].map(|channel| f32::from(pixel[channel]) / 255.0);
+        let rgb = [0, 1, 2].map(|channel| pixel[channel].unit());
         let gray = luma(rgb);
         let saturate = |rgb: [f32; 3], by: f32| rgb.map(|value| gray + (value - gray) * by);
         let contrast = |rgb: [f32; 3], by: f32| rgb.map(|value| 0.5 + (value - 0.5) * by);
@@ -122,15 +135,15 @@ fn recolor(pixels: &mut [u8], width: u32, height: u32, index: u8) {
             }
         };
         for channel in 0..3 {
-            pixel[channel] = (out[channel].clamp(0.0, 1.0) * 255.0).round() as u8;
+            pixel[channel] = S::of_unit(out[channel]);
         }
     }
 }
 
 /// The restyling looks, on the whole picture.
-fn restyle(pixels: &mut [u8], width: u32, height: u32, index: u8) {
+fn restyle<S: Depth>(pixels: &mut [S], width: u32, height: u32, index: u8) {
     let side = width.max(height) as f32;
-    let run = |filter: Filter, pixels: &mut [u8]| filter.apply(pixels, width, height, None, [0, 0]);
+    let run = |filter: Filter, pixels: &mut [S]| filter.apply(pixels, width, height, None, [0, 0]);
     match index {
         // Glow: a soft copy laid over in Screen.
         0 => {
@@ -148,13 +161,10 @@ fn restyle(pixels: &mut [u8], width: u32, height: u32, index: u8) {
                 .zip(soft.as_chunks::<4>().0)
             {
                 for channel in 0..3 {
-                    let (a, b) = (
-                        f32::from(pixel[channel]) / 255.0,
-                        f32::from(glow[channel]) / 255.0,
-                    );
-                    pixel[channel] = ((1.0 - (1.0 - a) * (1.0 - b * 0.8)) * 255.0).round() as u8;
+                    let (a, b) = (pixel[channel].unit(), glow[channel].unit());
+                    pixel[channel] = S::round((1.0 - (1.0 - a) * (1.0 - b * 0.8)) * 255.0);
                 }
-                pixel[3] = pixel[3].max(glow[3]);
+                pixel[3] = most(pixel[3], glow[3]);
             }
         }
         1 => halftone(pixels, width, height, (side / 120.0).max(4.0)),
@@ -178,10 +188,10 @@ fn restyle(pixels: &mut [u8], width: u32, height: u32, index: u8) {
                 pixels,
             );
             for pixel in pixels.as_chunks_mut::<4>().0 {
-                pixel[0] = pixel[0].max(70);
-                pixel[1] = pixel[1].max(70);
-                pixel[2] = pixel[2].max(76);
-                pixel[3] = (f32::from(pixel[3]) * 0.8) as u8;
+                pixel[0] = most(pixel[0], S::of_byte(70));
+                pixel[1] = most(pixel[1], S::of_byte(70));
+                pixel[2] = most(pixel[2], S::of_byte(76));
+                pixel[3] = S::cut(pixel[3].level() * 0.8);
             }
         }
         // Pixel art: big pixels in few colors.
@@ -210,7 +220,7 @@ fn restyle(pixels: &mut [u8], width: u32, height: u32, index: u8) {
                 let edge = ((x - 0.5).powi(2) + (y - 0.5).powi(2)).sqrt() * 1.41;
                 let shade = (1.0 - 0.7 * edge.powf(2.2)).clamp(0.0, 1.0);
                 for value in &mut pixel[..3] {
-                    *value = (f32::from(*value) * shade).round() as u8;
+                    *value = S::round(value.level() * shade);
                 }
             }
         }
@@ -237,7 +247,7 @@ fn restyle(pixels: &mut [u8], width: u32, height: u32, index: u8) {
 
 /// Halftone: dots on a grid `cell` pixels apart, each as large as its
 /// cell is dark.
-fn halftone(pixels: &mut [u8], width: u32, height: u32, cell: f32) {
+fn halftone<S: Depth>(pixels: &mut [S], width: u32, height: u32, cell: f32) {
     let source = pixels.to_vec();
     let at = |x: u32, y: u32| ((y.min(height - 1) * width + x.min(width - 1)) * 4) as usize;
     for y in 0..height {
@@ -247,13 +257,13 @@ fn halftone(pixels: &mut [u8], width: u32, height: u32, cell: f32) {
                 ((y as f32 / cell).floor() + 0.5) * cell,
             );
             let sample = at(cx as u32, cy as u32);
-            let rgb = [0, 1, 2].map(|channel| f32::from(source[sample + channel]) / 255.0);
+            let rgb = [0, 1, 2].map(|channel| source[sample + channel].unit());
             let dark = 1.0 - luma(rgb);
             let radius = cell * 0.7 * dark.sqrt();
             let inside =
                 ((x as f32 + 0.5 - cx).powi(2) + (y as f32 + 0.5 - cy).powi(2)).sqrt() <= radius;
             let here = at(x, y);
-            let value = if inside { 20 } else { 250 };
+            let value = S::of_byte(if inside { 20 } else { 250 });
             pixels[here..here + 3].copy_from_slice(&[value; 3]);
             pixels[here + 3] = source[here + 3];
         }
@@ -262,17 +272,16 @@ fn halftone(pixels: &mut [u8], width: u32, height: u32, cell: f32) {
 
 /// Emboss: each pixel lit by the difference from its upper left
 /// neighbour, on middle gray.
-fn emboss(pixels: &mut [u8], width: u32, height: u32) {
+fn emboss<S: Depth>(pixels: &mut [S], width: u32, height: u32) {
     let source = pixels.to_vec();
     for y in 0..height {
         for x in 0..width {
             let here = ((y * width + x) * 4) as usize;
             let near = ((y.saturating_sub(1) * width + x.saturating_sub(1)) * 4) as usize;
-            let lum =
-                |at: usize| luma([0, 1, 2].map(|channel| f32::from(source[at + channel]) / 255.0));
+            let lum = |at: usize| luma([0, 1, 2].map(|channel| source[at + channel].unit()));
             let value = (0.5 + (lum(here) - lum(near)) * 2.0).clamp(0.0, 1.0);
-            let byte = (value * 255.0).round() as u8;
-            pixels[here..here + 3].copy_from_slice(&[byte; 3]);
+            let gray = S::round(value * 255.0);
+            pixels[here..here + 3].copy_from_slice(&[gray; 3]);
         }
     }
 }

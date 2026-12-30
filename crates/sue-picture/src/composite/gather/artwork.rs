@@ -65,6 +65,7 @@ impl<'a> Artwork<'a> {
                 Gathering {
                     plane: Some(root),
                     outside: &outside,
+                    deep: false,
                     options: RenderOptions {
                         paper: false,
                         drafts,
@@ -267,7 +268,7 @@ mod tests {
             parts.push(last);
             previous = earlier;
         }
-        let mut expected = vec![0; 53 * 31 * 4];
+        let mut expected = vec![0_u8; 53 * 31 * 4];
         expected.as_chunks_mut::<4>().0[205..370].fill([200, 98, 40, 255]);
         let mut actual = expected.clone();
         full.apply(&mut expected, 53, 31);

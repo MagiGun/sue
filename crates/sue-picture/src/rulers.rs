@@ -1386,6 +1386,7 @@ mod tests {
             dpi: 72.0,
             paper: None,
             timelapse: false,
+            deep: false,
         })
         .unwrap();
         make.apply(&mut arena).unwrap();
@@ -1479,6 +1480,7 @@ mod tests {
             dpi: 72.0,
             paper: None,
             timelapse: false,
+            deep: false,
         })
         .unwrap();
         make.apply(&mut arena).unwrap();
