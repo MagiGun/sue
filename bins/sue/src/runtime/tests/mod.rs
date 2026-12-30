@@ -10,6 +10,7 @@ use sue_wm::AppletId;
 mod hub;
 mod keep_things;
 mod menus;
+mod old_profile;
 mod p6_anim;
 mod p6_brush_engine;
 mod p6_p6_assets;
