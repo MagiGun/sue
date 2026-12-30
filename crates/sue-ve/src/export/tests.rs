@@ -89,7 +89,7 @@ fn the_monitor_decoders_land_on_the_exact_frame() {
         // The counting square's shade says which frame it is.
         let want = crate::sample::frame(320, 180, target as u32);
         let at = (20 * 320 + 20) * 4;
-        let (got, expected) = (found.frame.rgba[at], want[at]);
+        let (got, expected) = (found.frame.rgba()[at], want[at]);
         assert!(
             got.abs_diff(expected) <= 8,
             "frame {target}: {got} for {expected}"

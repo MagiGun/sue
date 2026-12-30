@@ -85,9 +85,9 @@ pub mod view;
 // `crate::brush::Tip` and `sue_paint::composite::flatten` path working.
 pub use sue_picture::{
     anim, avatar, blend, brush, camera, color, colorize, composite, correct, decoration, doc,
-    effects, figure, fill, filters, gradient, gradient_map, hand_scan, manga, model3d, print,
-    proof, psd_io, quick, rulers, select, shading, story, templates, three, timelapse, tools,
-    transform, vector, warp,
+    effects, figure, fill, filters, gradient, gradient_map, hand_scan, manga, model3d, movie,
+    print, proof, psd_io, quick, rulers, select, shading, story, templates, three, timelapse,
+    tools, transform, vector, warp,
 };
 // Private in Sue Paint before the move, so private here still.
 use sue_picture::{comps, smart};

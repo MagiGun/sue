@@ -88,7 +88,7 @@ fn the_monitor_follows_camera_and_model_edits_but_reuses_unrelated_frames() {
     let mut hub = MediaHub::new(64);
     let shown = monitor(&mut hub, &arena, picture, 12);
     let start = monitor(&mut hub, &arena, picture, 0);
-    assert!(shown.rgba != start.rgba);
+    assert!(shown.rgba() != start.rgba());
     let snapshot = Arc::clone(&hub.snapshots[&picture].arena);
     let (mut unrelated, _) = doc::create(&doc::NewPicture {
         width: 8,
@@ -107,14 +107,14 @@ fn the_monitor_follows_camera_and_model_edits_but_reuses_unrelated_frames() {
     let mut change = motion::key_camera(&arena, layer, at(12), &view, motion::Ease::Linear);
     change.apply(&mut arena).unwrap();
     let moved = monitor(&mut hub, &arena, picture, 12);
-    assert!(moved.rgba != shown.rgba);
-    assert!(monitor(&mut hub, &arena, picture, 0).rgba == start.rgba);
+    assert!(moved.rgba() != shown.rgba());
+    assert!(monitor(&mut hub, &arena, picture, 0).rgba() == start.rgba());
     change.revert(&mut arena).unwrap();
-    assert!(monitor(&mut hub, &arena, picture, 12).rgba == shown.rgba);
+    assert!(monitor(&mut hub, &arena, picture, 12).rgba() == shown.rgba());
 
     let model = three::model_of(&arena, layer).unwrap();
     doc::set(model, three::OBJECT_Y, 0.75)
         .apply(&mut arena)
         .unwrap();
-    assert!(monitor(&mut hub, &arena, picture, 12).rgba != shown.rgba);
+    assert!(monitor(&mut hub, &arena, picture, 12).rgba() != shown.rgba());
 }

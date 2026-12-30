@@ -249,6 +249,7 @@ impl Sources {
                         proxy: false,
                     },
                     hardware,
+                    kept: None,
                 };
                 Some(Reader {
                     decoder,

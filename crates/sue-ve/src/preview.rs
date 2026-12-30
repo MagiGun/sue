@@ -403,12 +403,12 @@ mod tests {
     fn the_cache_keeps_its_budget() {
         let mut cache = RenderCache::new(100);
         for key in 0..5 {
-            cache.put(key, Arc::new(VideoFrame::new(1, 1, vec![0; 40], 0)));
+            cache.put(key, Arc::new(VideoFrame::new(10, 1, vec![0; 40], 0)));
         }
         assert_eq!(cache.len(), 2);
         assert!(cache.has(4) && cache.has(3) && !cache.has(0));
         assert!(cache.get(3).is_some());
-        cache.put(9, Arc::new(VideoFrame::new(1, 1, vec![0; 40], 0)));
+        cache.put(9, Arc::new(VideoFrame::new(10, 1, vec![0; 40], 0)));
         assert!(cache.has(3) && !cache.has(4));
         let generation = cache.generation;
         cache.clear();

@@ -330,7 +330,7 @@ fn draw_tracks(
         );
         let (rgba, image_size): (&[u8], (u32, u32)) = match &image {
             Some(image) => (&image.rgba, (image.width, image.height)),
-            None => (&picture.rgba, (picture.width, picture.height)),
+            None => (picture.rgba(), (picture.width, picture.height)),
         };
         // The matte this layer is cut by, in frame pixels.
         let matte = if only.is_none() {
@@ -446,7 +446,7 @@ fn process(
     if effects.is_empty() && baked.is_none() && masks.is_empty() && layer.blur <= 0.0 {
         return None;
     }
-    let mut image = Image::new(picture.width, picture.height, picture.rgba.clone());
+    let mut image = Image::new(picture.width, picture.height, picture.rgba().to_vec());
     let ctx = Ctx {
         scale,
         frame: frame_index(sequence, time),

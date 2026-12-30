@@ -150,6 +150,12 @@ fn shot_frame(view: &FrameView, ids: &HashSet<EntityId>) -> FrameView {
             .filter(|(id, _)| include(id))
             .copied()
             .collect(),
+        movies: view
+            .movies
+            .iter()
+            .filter(|movie| include(&movie.layer))
+            .cloned()
+            .collect(),
         fx: view
             .fx
             .iter()

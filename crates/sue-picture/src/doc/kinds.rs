@@ -183,6 +183,17 @@ impl Placement {
         }
     }
 
+    /// `layer` holding this placement.
+    #[must_use]
+    pub fn on(&self, layer: Entity) -> Entity {
+        layer
+            .with_property(MATERIAL_X, f64::from(self.at[0]))
+            .with_property(MATERIAL_Y, f64::from(self.at[1]))
+            .with_property(MATERIAL_SCALE, f64::from(self.scale))
+            .with_property(MATERIAL_ANGLE, f64::from(self.angle))
+            .with_property(MATERIAL_TILE, self.tile)
+    }
+
     /// Where on an image of `size` picture point `(px, py)` looks.
     #[must_use]
     pub fn look(&self, size: [u32; 2], px: f32, py: f32) -> [f32; 2] {
@@ -266,12 +277,7 @@ pub fn new_material_layer(
     image: RasterTile2D,
     placement: Placement,
 ) -> (Edit, EntityId) {
-    let layer = Entity::empty(name, MATERIAL_LAYER)
-        .with_property(MATERIAL_X, f64::from(placement.at[0]))
-        .with_property(MATERIAL_Y, f64::from(placement.at[1]))
-        .with_property(MATERIAL_SCALE, f64::from(placement.scale))
-        .with_property(MATERIAL_ANGLE, f64::from(placement.angle))
-        .with_property(MATERIAL_TILE, placement.tile);
+    let layer = placement.on(Entity::empty(name, MATERIAL_LAYER));
     let id = layer.id();
     let image = Entity::new(name, image).with_class(MATERIAL_IMAGE_CLASS);
     let image_id = image.id();

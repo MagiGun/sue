@@ -73,7 +73,7 @@ pub(super) enum Source<'a> {
     Gradient(Box<crate::doc::Gradient>),
     /// An image material layer: its image, placed.
     Material {
-        image: &'a RasterTile2D,
+        image: Cow<'a, RasterTile2D>,
         place: crate::doc::Placement,
     },
 }
@@ -91,7 +91,11 @@ fn solid(color: sue_core::Color) -> Source<'static> {
 /// A placed image uses the direct raster path at native size when its
 /// top left lies on the pixel grid. No resampling or GPU rebake is needed.
 pub(super) fn material<'a>(arena: &'a Arena, entity: &sue_core::Entity) -> Option<Source<'a>> {
-    let image = crate::doc::material_image(arena, entity.id())?;
+    crate::doc::material_image(arena, entity.id())
+        .map(|image| placed_image(Cow::Borrowed(image), entity))
+}
+
+fn placed_image<'a>(image: Cow<'a, RasterTile2D>, entity: &sue_core::Entity) -> Source<'a> {
     let place = crate::doc::Placement::of(entity);
     let corner = [
         place.at[0] - image.width() as f32 * 0.5,
@@ -104,12 +108,12 @@ pub(super) fn material<'a>(arena: &'a Arena, entity: &sue_core::Entity) -> Optio
             .iter()
             .all(|x| x.fract() == 0.0 && x.abs() <= i32::MAX as f32)
     {
-        Some(Source::Raster {
-            raster: Cow::Borrowed(image),
+        Source::Raster {
+            raster: image,
             offset: corner.map(|value| value as i64),
-        })
+        }
     } else {
-        Some(Source::Material { image, place })
+        Source::Material { image, place }
     }
 }
 
@@ -728,7 +732,18 @@ fn gather_layer<'a>(
             Source::Gradient(Box::new(crate::doc::Gradient::of(entity)))
         }
         LayerKind::Other if entity.class() == crate::doc::MATERIAL_LAYER => {
-            material(arena, entity)?
+            // A movie's picture is decoded only where it is seen.
+            let movie = style
+                .visible
+                .then(|| crate::movie::drawn(arena, entity.id(), how.view))
+                .flatten();
+            if let Some(None) = movie {
+                style.visible = false;
+            }
+            match movie.flatten() {
+                Some(picture) => placed_image(Cow::Owned(picture), entity),
+                None => material(arena, entity)?,
+            }
         }
         LayerKind::Other if entity.class() == crate::doc::CORRECTION => {
             let filter = entity

@@ -592,6 +592,8 @@ fn trimmed(sequence: &Sequence, track: usize, frame: u32, start: bool) -> Option
         if clip.start == at {
             return None;
         }
+        // The rest of a movie stays on the frames it was on.
+        clip.source_in = clip.source_time(at);
         clip.duration = clip.end() - at;
         clip.start = at;
     } else {

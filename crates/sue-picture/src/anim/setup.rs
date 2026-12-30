@@ -219,7 +219,12 @@ pub fn new_sequence(arena: &Arena, picture: EntityId, fps: u32, length: u32) -> 
     new_sequence_at_rate(arena, picture, Rate::new(fps.max(1), 1), length)
 }
 
-fn new_sequence_at_rate(arena: &Arena, picture: EntityId, rate: Rate, length: u32) -> Sequence {
+pub(super) fn new_sequence_at_rate(
+    arena: &Arena,
+    picture: EntityId,
+    rate: Rate,
+    length: u32,
+) -> Sequence {
     let length = length.clamp(1, super::MAX_TIMELINE_FRAMES);
     let mut sequence = Sequence::new(rate, MIX_RATE);
     let mut stack = crate::doc::layers(arena, picture);
@@ -831,6 +836,12 @@ pub(super) fn frame_on(
         }
     }
     let mut view = stack.expand(view);
+    view.movies = super::movie::shown(
+        arena,
+        sequence,
+        stack.layers.iter().map(|layer| layer.id),
+        time,
+    );
     let (moves, opacities) = super::motion::collect_poses(
         arena,
         stack.layers,

@@ -15,8 +15,16 @@ use sue_wm::{AppletContext, AppletId, FilePick, ShellRequest, Theme};
 use crate::studio::SuePaint;
 use crate::templates::{Make, Work};
 
-/// The movies an animation can start from.
-const MOVIES: &[&str] = &["gif", "png", "apng", "webp", "avi"];
+/// The movies Import takes: those the system decodes become one layer,
+/// the others a cel for each frame.
+pub(crate) fn movie_files() -> Vec<&'static str> {
+    let mut files = Vec::new();
+    if sue_platform::video::available() {
+        files.extend_from_slice(crate::movie::EXTENSIONS);
+    }
+    files.extend(["gif", "png", "apng", "webp", "avi"]);
+    files
+}
 
 fn me() -> AppletId {
     AppletId::new(crate::ID).expect("a valid id")
@@ -137,10 +145,7 @@ impl SuePaint {
             }
             Make::FromMovie => {
                 self.new_canvas.category = None;
-                cx.request(ShellRequest::PickFile(
-                    FilePick::open(Some(me()), "new-from-movie", &tr!("import-movie-2"))
-                        .extensions(MOVIES),
-                ));
+                self.pick_movie(cx);
             }
             Make::Custom => {
                 let category = self
@@ -206,15 +211,23 @@ impl SuePaint {
         self.dialog = Some(crate::dialogs::Dialog::New(dialog));
     }
 
-    /// A movie picked on the New canvas page becomes a new animation.
+    /// Asks for the movie a new animation is made from.
+    pub(crate) fn pick_movie(&self, cx: &mut AppletContext<'_>) {
+        cx.request(ShellRequest::PickFile(
+            FilePick::open(Some(me()), "new-from-movie", &tr!("import-movie-2"))
+                .extensions(&movie_files())
+                .starting_in(self.last_dir.clone()),
+        ));
+    }
+
+    /// The movie picked on the New canvas page or with Create New from
+    /// Movie becomes a new animation of its size, rate and length.
     pub(crate) fn new_from_movie(&mut self, path: &std::path::Path, cx: &mut AppletContext<'_>) {
         let spec = crate::doc::NewPicture {
             name: path.file_stem().map_or_else(
                 || tr!("animation"),
                 |stem| stem.to_string_lossy().into_owned(),
             ),
-            width: 1920,
-            height: 1080,
             ..crate::doc::NewPicture::default()
         };
         self.import_movie(cx, path, Some(&spec));

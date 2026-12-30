@@ -56,6 +56,10 @@ pub struct FrameView {
     /// Animated Project Colors sampled at this frame, sorted by fill id.
     /// Held drawings can share a prepared frame while the colors hold too.
     pub fill_colors: Vec<(EntityId, sue_core::Color)>,
+    /// The movie layers and the frame of its movie each shows. The canvas
+    /// takes the picture there is now ([`crate::movie::resolve`]), an
+    /// export waits for the exact one.
+    pub movies: Vec<crate::movie::Shown>,
     /// A mode under consideration in the Layer palette. Only the canvas
     /// carries this override, so exports and the layer itself stay intact.
     pub blend_preview: Option<(EntityId, sue_model::BlendMode)>,
@@ -408,8 +412,10 @@ impl Compositor {
         if self.palette_colors {
             view.get_or_insert_with(FrameView::default).palette_colors = true;
         }
-        if self.view != view {
-            self.view = view;
+        let changed = self.view != view;
+        // Kept even when equal: it may bring a movie's picture along.
+        self.view = view;
+        if changed {
             self.view_changed = true;
             self.focus = None;
         }

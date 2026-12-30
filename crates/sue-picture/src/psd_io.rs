@@ -281,6 +281,14 @@ pub fn shown_alone(
     // Rasterize refuses a locked layer; its look does not depend on it.
     let mut unlock = sue_core::txn::SetProperty::new(layer, picture::LOCKED, false);
     sue_core::ReversibleTransaction::apply(&mut unlock, &mut alone).ok()?;
+    if crate::movie::of_layer(arena, layer).is_some() {
+        // A still of it: the first picture, wherever the movie starts.
+        let mut still = sue_core::txn::SetExtension::remove(
+            picture,
+            <sue_model::Sequence as sue_core::ComponentType>::NAME,
+        );
+        sue_core::ReversibleTransaction::apply(&mut still, &mut alone).ok()?;
+    }
     let (mut edit, id) = doc::rasterize_any(&alone, picture, layer).ok()?;
     sue_core::ReversibleTransaction::apply(&mut edit, &mut alone).ok()?;
     let entity = alone.get_by_id(id).ok()?;

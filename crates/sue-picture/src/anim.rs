@@ -32,6 +32,7 @@ pub use layer_drop::{
     sibling_position,
 };
 pub mod motion;
+pub mod movie;
 pub mod setup;
 pub mod storyboard;
 

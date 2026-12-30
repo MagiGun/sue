@@ -384,7 +384,7 @@ pub fn composite(frame: (u32, u32), layers: &[Placed]) -> Vec<u8> {
             &mut out,
             frame,
             &Draw {
-                rgba: &placed.image.rgba,
+                rgba: placed.image.rgba(),
                 size: (placed.image.width, placed.image.height),
                 natural,
                 layer: &placed.layer,

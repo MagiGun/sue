@@ -177,6 +177,11 @@ impl Buffer {
                     }
                     continue;
                 }
+                // A movie's frame still being decoded: the next pass asks
+                // again.
+                if crate::movie::resolve(arena, &mut view, 8) {
+                    return true;
+                }
                 renderer.set_palette_colors(palette);
                 renderer.set_view(Some(view));
                 break;
@@ -401,6 +406,7 @@ impl SuePaint {
         };
         if buffer.inputs.is_none_or(|s| s.revision != arena.revision()) {
             self.anim_ui.buffer = None;
+            draw_live(arena, &mut doc.compositor);
             return false;
         }
         // Drawing a detached canvas temporarily makes it active. Only
@@ -421,12 +427,30 @@ impl SuePaint {
         // An edit, a changed palette or a transient overlay invalidates
         // this run. Never let stale pixels replace current work.
         self.anim_ui.buffer = None;
+        draw_live(arena, &mut doc.compositor);
         false
+    }
+}
+
+/// A buffered frame's view names its movies' frames without a picture.
+/// Drawn live after all, it takes the pictures there are instead of
+/// waiting for the exact ones.
+fn draw_live(arena: &Arena, screen: &mut Compositor) {
+    if let Some(mut view) = screen
+        .view()
+        .filter(|view| !view.movies.is_empty())
+        .cloned()
+    {
+        crate::movie::resolve(arena, &mut view, 0);
+        screen.set_view(Some(view));
     }
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod playback_probe;
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod movie_tests;
 
 #[cfg(test)]
 mod resume_tests;

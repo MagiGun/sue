@@ -317,13 +317,10 @@ fn import_onto_canvas(paint: &mut SuePaint, cx: &mut AppletContext<'_>, call: Ca
         cx.fail(tr!("open-make-canvas-first"));
         return;
     }
+    let movies = crate::mobile::movie_files();
     let (purpose, title, extensions): (&str, String, &[&str]) = match call.name {
         "file.import.vector" => ("import-vector", tr!("import-vector-2"), &["svg"]),
-        "file.import.movie" => (
-            "import-movie",
-            tr!("import-movie-2"),
-            &["gif", "png", "apng", "webp", "avi"],
-        ),
+        "file.import.movie" => ("import-movie", tr!("import-movie-2"), &movies),
         _ => (
             "import-pattern",
             tr!("pattern-from-image"),
@@ -351,7 +348,10 @@ fn import_audio(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
     let start = open_dir(paint, cx);
     cx.request(ShellRequest::PickFile(
         FilePick::open(Some(me_id()), "anim-audio", &tr!("import-audio-2"))
-            .extensions(&["wav", "flac", "mp3", "ogg", "aif", "aiff", "m4a"])
+            // A movie's sound comes in by itself.
+            .extensions(&[
+                "wav", "flac", "mp3", "ogg", "aif", "aiff", "m4a", "mp4", "mov", "m4v",
+            ])
             .starting_in(start),
     ));
 }
@@ -627,6 +627,12 @@ pub(super) const COMMANDS: &[Command<SuePaint>] = &[
         new_from_clipboard,
     )
     .state(clipboard_state),
+    on(
+        "file.new_from_movie",
+        "create-new-from-movie",
+        "film",
+        |paint, cx, _| paint.pick_movie(cx),
+    ),
     on("file.open", "open-picture-ellipsis", "file-open", open).with(Flags::PALETTE),
     on("file.comic_pages", "open-comic", "doc-comic", comic_pages).with(Flags::PALETTE),
     c(

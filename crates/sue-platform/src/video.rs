@@ -1,5 +1,5 @@
 //! Reading movies and their sound through the system's own decoders, for
-//! Sue VE.
+//! Sue Paint's movie layers and Sue VE.
 //!
 //! - Windows: Media Foundation's Source Reader (the audited `sue-windows`
 //!   crate, module `decode`): H.264, and HEVC where the system has its
@@ -65,10 +65,21 @@ pub struct DecodedFrame {
     pub duration: i64,
 }
 
+thread_local! {
+    static PRETEND_NONE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 /// `true` where this system can read movies now.
 #[must_use]
 pub fn available() -> bool {
-    cfg!(target_os = "windows")
+    cfg!(target_os = "windows") && !PRETEND_NONE.get()
+}
+
+/// Makes [`available`] answer on this thread as a system without a movie
+/// decoder does (`true`) or as it is (`false`), so tests can try that on a
+/// machine that has one.
+pub fn pretend_no_decoder(pretend: bool) {
+    PRETEND_NONE.set(pretend);
 }
 
 /// `true` where pictures can be decoded on the graphics card.

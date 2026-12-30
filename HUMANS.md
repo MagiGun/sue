@@ -3066,6 +3066,35 @@ On a tall phone, a flat preview above the footer shows the column, frame and par
 
 When an XDTS file contains several tables, the Import XDTS title shows their count. Choose one table by its number, name and duration. The other tables stay in the source file.
 
+### Trace over a movie
+
+Choose **File > Import > Movie** and pick an MP4 or MOV, or drop the file
+on the canvas. It becomes one layer on the timeline, starting at the
+frame shown, and shows the picture of the frame the playhead is on. Draw
+on a layer or an animation folder above it. Lower the movie's opacity to
+see your lines better.
+
+- Drag its clip on the timeline to change when it starts. **Set as first
+  displayed frame** and **Set as last displayed frame** cut its ends.
+- The Object tool and Layer Property move, scale and turn it. Hiding,
+  locking, masks, folders and export work as on any layer.
+- You cannot draw on the movie itself. **Rasterize** turns the picture
+  shown into a normal layer.
+- It keeps its own speed when the timeline has another frame rate.
+- For its sound, go to the movie's first frame and pick the same file in
+  **File > Import > Audio**.
+
+**File > Create New from Movie** makes an animation with the movie's
+size, frame rate and length, the movie at the bottom and an empty cel
+above it to draw on. On a phone it is on the New canvas page.
+
+While you drag the playhead the last picture stays until the right one
+is ready. An export always waits for the right one. The whole file is
+kept in your project, up to 1 GB, so the project becomes that much
+larger. Sue decodes these movies on Windows only for now: on other
+systems the layer stays empty and Sue says so. GIF, APNG, WebP and
+Motion JPEG AVI still come in as cels.
+
 ### Check a movie before saving it
 
 Choose **File > Export Animation > Movie**. Check the source frames,

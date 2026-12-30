@@ -310,7 +310,7 @@ pub fn new_layer_name(arena: &Arena, picture: EntityId) -> String {
 }
 
 /// The size of a picture.
-fn size_of(arena: &Arena, picture: EntityId) -> Result<[u32; 2], String> {
+pub(crate) fn size_of(arena: &Arena, picture: EntityId) -> Result<[u32; 2], String> {
     arena
         .get_by_id(picture)
         .ok()
