@@ -46,6 +46,11 @@ follow [Semantic Versioning](https://semver.org/).
   Cross hatching, Gauze, Rope hatching, Grass, Foliage, Vine, Clouds,
   Rain, Splatter, Braid and Zipper.
 
+- Tag several materials at once: pick them and type the tags they share.
+
+- Pattern from Image makes a layer that stays a pattern. Change its size,
+  angle and place at any time.
+
 - Pick several pictures at once in Import, Image as Separate Layers.
 
 - Keep the filled areas of an SVG drawing when importing it as vector

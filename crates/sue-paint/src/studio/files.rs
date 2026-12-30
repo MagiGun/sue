@@ -1213,14 +1213,23 @@ impl SuePaint {
                     );
                     Ok((edit, Some(id)))
                 }),
-            _ => photo::pattern(path, &bytes, size).and_then(|(raster, profile_ignored)| {
-                ignored = profile_ignored;
-                let (spawn, id) =
-                    doc::add_layer_pixels(arena, picture, below, name.clone(), raster)?;
-                Ok((
-                    doc::Edit::new(tr!("pattern-from", name = name)).then(spawn),
+            // It stays a pattern: a material layer whose size, angle and
+            // place change later.
+            _ => photo::read(path, &file_name(path), &bytes).map(|photo| {
+                ignored = photo.metadata.icc_ignored;
+                let place = doc::Placement {
+                    // From the canvas' top left corner.
+                    at: [photo.rgba.width(), photo.rgba.height()].map(|v| v as f32 * 0.5),
+                    scale: 1.0,
+                    angle: 0.0,
+                    tile: true,
+                };
+                let (edit, id) =
+                    doc::new_material_layer(arena, picture, below, &name, photo.rgba, place);
+                (
+                    doc::Edit::new(tr!("pattern-from", name = name)).then(edit),
                     Some(id),
-                ))
+                )
             }),
         };
         match made {
@@ -1510,6 +1519,40 @@ mod tests {
                 assert_eq!(sequence.rate, Rate::FPS_29_97);
                 assert_eq!(anim::length(&cx.world.arena, picture), 2);
             }
+        });
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_pattern_from_an_image_repeats_from_the_corner_and_stays_one() {
+        use crate::composite::{RenderOptions, render};
+        use crate::doc;
+        use sue_core::{EntityId, PixelFormat, RasterTile2D};
+        use sue_platform::fs;
+
+        crate::canvas::with_test_layers(vec![], |paint, cx, _| {
+            // Three by one, so its middle is between pixels' edges.
+            let pixels = [[255, 0, 0, 255], [0, 255, 0, 255], [0, 0, 255, 255]];
+            let source =
+                RasterTile2D::from_bytes(3, 1, PixelFormat::Rgba8, pixels.concat()).unwrap();
+            let path = std::env::temp_dir().join(format!("sue-pattern-{}.png", EntityId::new()));
+            fs::write(&path, sue_io::encode_as(&source, "png", 100, 1).unwrap()).unwrap();
+            paint.import_file(cx, "import-pattern", &path);
+            fs::remove_file(&path).unwrap();
+            let layer = paint.layer().unwrap();
+            let picture = paint.picture().unwrap();
+            let shown = render(
+                &cx.world.arena,
+                picture,
+                [0, 0, 7, 2],
+                RenderOptions::default(),
+            );
+            for (index, pixel) in shown.as_chunks::<4>().0.iter().enumerate() {
+                assert_eq!(*pixel, pixels[index % 7 % 3], "{index}");
+            }
+            let entity = cx.world.arena.get_by_id(layer).unwrap();
+            assert!(doc::Placement::of(entity).tile);
+            assert_eq!(doc::material_image(&cx.world.arena, layer), Some(&source));
         });
     }
 

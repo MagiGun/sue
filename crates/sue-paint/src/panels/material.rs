@@ -73,8 +73,8 @@ pub(crate) struct MaterialView {
     /// Pick materials in order by tap without a keyboard modifier.
     pub multiple: bool,
     pub export: Vec<Entry>,
-    /// The tags of the first one picked, as typed.
-    pub tags: Option<(String, String)>,
+    /// The tags the ones picked share, as typed.
+    pub tags: Option<String>,
     /// The tree's All folder is folded.
     pub tree_closed: bool,
     /// The library result to scroll to once when the palette appears.
@@ -712,51 +712,64 @@ impl SuePaint {
             }
             self.extras.material.tags = None;
         }
-        // The picked material's tags, as typed.
-        let first = self
+        // The tags the picked materials share, as typed, and beside them a
+        // button that lets go of several.
+        let chosen: Vec<_> = self
             .extras
             .material
             .picked
-            .first()
-            .and_then(|key| all.iter().find(|entry| entry.material.key() == *key))
-            .cloned();
-        let tags_row = Rect::from_min_size(bottom.min, vec2(bottom.width(), control));
-        if self.extras.material.multiple || self.extras.material.picked.len() > 1 {
-            let count = self.extras.material.picked.len();
-            let title = tr!("pack-clear", count = count);
-            if sue_wm::ui::button("material-clear-rows", &title)
-                .enabled(count > 0)
-                .show_at(ui, tags_row, theme)
+            .iter()
+            .filter_map(|key| all.iter().find(|entry| entry.material.key() == *key))
+            .cloned()
+            .collect();
+        let mut tags_row = Rect::from_min_size(bottom.min, vec2(bottom.width(), control));
+        if chosen.len() > 1 {
+            let title = tr!("pack-clear", count = chosen.len());
+            let rect = Rect::from_min_size(
+                pos2(tags_row.right() - button, tags_row.top()),
+                vec2(button, control),
+            );
+            tags_row.max.x = rect.left() - gap;
+            if sue_wm::ui::icon_button("material-clear-rows", Icon::Close, &title)
+                .show_at(ui, rect, theme)
                 .clicked()
             {
                 self.extras.material.picked.clear();
                 self.extras.material.tags = None;
             }
-        } else if let Some(entry) = &first {
-            let key = entry.material.key();
-            let typed = match self.extras.material.tags.take() {
-                Some((of, typed)) if of == key => typed,
-                _ => entry.tags.join(", "),
-            };
-            let mut typed = typed;
+        }
+        if !chosen.is_empty() {
+            let shared = crate::materials::shared_tags(chosen.iter().map(|e| e.tags.as_slice()));
+            let mut typed = self
+                .extras
+                .material
+                .tags
+                .take()
+                .unwrap_or_else(|| shared.join(", "));
             let mut inner = crate::panels::child(ui, tags_row, "material-tags");
             let label = tr!("material-tags");
             let response = sue_wm::ui::text_field("sue-paint-material-tags", &mut typed)
                 .hint(&label)
                 .label(&label)
                 .show_at(&mut inner, tags_row, theme);
-            let done = response.lost_focus();
-            if done {
-                let tags = crate::materials::tags_of(&typed);
-                if tags != entry.tags {
+            if response.lost_focus() {
+                let after = crate::materials::tags_of(&typed);
+                if after != shared {
+                    let tags: Vec<_> = chosen
+                        .iter()
+                        .map(|entry| {
+                            let tags = crate::materials::retagged(&entry.tags, &shared, &after);
+                            (entry.id, tags)
+                        })
+                        .collect();
                     let folder = crate::materials::location(cx);
                     let library = self.hub.library(&self.material_kinds, folder);
-                    if let Err(error) = library.set_tags(entry.id, &tags) {
+                    if let Err(error) = library.set_tags(&tags) {
                         cx.fail(error);
                     }
                 }
-            } else {
-                self.extras.material.tags = Some((key, typed));
+            } else if response.has_focus() || response.changed() {
+                self.extras.material.tags = Some(typed);
             }
         } else {
             ui.painter().text(
@@ -929,6 +942,15 @@ mod tests {
             crate::materials::tags_of(" sky, Sky ,, clouds "),
             ["sky", "clouds"]
         );
+        // Several picked: the tags they share are typed, their own stay.
+        let words = |text: &str| crate::materials::tags_of(text);
+        let (one, two) = (words("sky, night, blue"), words("Blue, sky, field"));
+        let shared = crate::materials::shared_tags([one.as_slice(), &two]);
+        assert_eq!(shared, ["sky", "blue"]);
+        let after = words("sky, summer");
+        let retagged = |tags: &[String]| crate::materials::retagged(tags, &shared, &after);
+        assert_eq!(retagged(&one), ["sky", "night", "summer"]);
+        assert_eq!(retagged(&two), ["sky", "field", "summer"]);
         assert_eq!(
             ThumbSize::of_command("material.size_list"),
             Some(ThumbSize::List)

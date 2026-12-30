@@ -975,7 +975,7 @@ pub fn layer(material: &Material, size: [u32; 2], color: [u8; 3]) -> Option<Rast
 pub use crate::doc::fitted;
 
 /// `tile` (straight RGBA8) repeated over a clear picture of `size` from
-/// its top left corner (File, Import, Pattern from Image).
+/// its top left corner.
 #[must_use]
 pub fn tiled(tile: &RasterTile2D, size: [u32; 2]) -> Option<RasterTile2D> {
     let (w, h) = (tile.width(), tile.height());
@@ -1266,17 +1266,20 @@ impl Library {
         )
     }
 
-    /// Tags `id` with `tags` (words, told apart by commas), and keeps
-    /// them. One step of the library's own history.
+    /// Tags each material with its words, and keeps them. One step of the
+    /// library's own history.
     ///
     /// # Errors
-    /// If it is not in the library or the library cannot be written.
-    pub fn set_tags(&mut self, id: EntityId, tags: &[String]) -> Result<(), String> {
-        self.set(id, TAGS_KEY, Value::Text(tags.join(", ")))
+    /// If one is not in the library or the library cannot be written.
+    pub fn set_tags(&mut self, tags: &[(EntityId, Vec<String>)]) -> Result<(), String> {
+        let values = tags
+            .iter()
+            .map(|(id, tags)| (*id, Value::Text(tags.join(", "))));
+        self.set_each(TAGS_KEY, values)
     }
 
     fn set(&mut self, id: EntityId, key: &str, value: Value) -> Result<(), String> {
-        self.set_many(&[id], key, value)
+        self.set_each(key, [(id, value)])
     }
 
     pub(crate) fn stale(&self) -> bool {
@@ -1289,14 +1292,22 @@ impl Library {
         key: &str,
         value: Value,
     ) -> Result<(), String> {
+        self.set_each(key, ids.iter().map(|&id| (id, value.clone())))
+    }
+
+    fn set_each(
+        &mut self,
+        key: &str,
+        values: impl IntoIterator<Item = (EntityId, Value)>,
+    ) -> Result<(), String> {
         let mut changes = sue_core::txn::Batch::new(tr!("material-pack-data-history"));
-        for &id in ids {
+        for (id, value) in values {
             let e = self
                 .arena
                 .get_by_id(id)
                 .map_err(|error| error.to_string())?;
             if e.property(key) != Some(&value) {
-                changes.push(Box::new(SetProperty::new(id, key, value.clone())));
+                changes.push(Box::new(SetProperty::new(id, key, value)));
             }
         }
         if changes.is_empty() {
@@ -1377,6 +1388,33 @@ pub fn tags_of(text: &str) -> Vec<String> {
         }
     }
     tags
+}
+
+/// The tags every one of `all` has, in the first one's order.
+pub(crate) fn shared_tags<'a>(all: impl IntoIterator<Item = &'a [String]>) -> Vec<String> {
+    let mut all = all.into_iter();
+    let mut shared = all.next().unwrap_or_default().to_vec();
+    for tags in all {
+        shared.retain(|tag| tags.iter().any(|known| known.eq_ignore_ascii_case(tag)));
+    }
+    shared
+}
+
+/// `tags` of one material once the tags it shares with the others picked
+/// went from `before` to `after`: its own stay.
+pub(crate) fn retagged(tags: &[String], before: &[String], after: &[String]) -> Vec<String> {
+    let in_list = |list: &[String], tag: &String| list.iter().any(|t| t.eq_ignore_ascii_case(tag));
+    let mut out: Vec<String> = tags
+        .iter()
+        .filter(|tag| !in_list(before, tag) || in_list(after, tag))
+        .cloned()
+        .collect();
+    for tag in after {
+        if !in_list(&out, tag) {
+            out.push(tag.clone());
+        }
+    }
+    out
 }
 
 /// Copies the picture file `from` into the materials location as a

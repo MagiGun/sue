@@ -1539,7 +1539,11 @@ Once a canvas is open:
   tips. Double-click one to put it on a new layer (tones and patterns in
   your drawing color). Edit, Register Material, Image keeps the current
   layer there for every project. Settings
-  can keep them in a folder of your choice.
+  can keep them in a folder of your choice. Type tags under the list for
+  the one you picked; with several picked, the field holds the tags they
+  share and changes them on all. File, Import, **Pattern from Image**
+  repeats a picture over the canvas on a layer whose size, angle and place
+  change later in Layer Property.
 - **Camera folder** (Animation, New Animation Layer, Camera Folder): the
   layers in it are filmed by a camera that can move, zoom and turn over the
   timeline. With the Object tool (O) on it, drag its red frame (inside to

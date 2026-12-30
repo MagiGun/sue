@@ -59,23 +59,12 @@ pub(super) fn read(path: &Path, file: &str, bytes: &[u8]) -> Result<Photo, Strin
     })
 }
 
-pub(super) fn pattern(
-    path: &Path,
-    bytes: &[u8],
-    size: [u32; 2],
-) -> Result<(RasterTile2D, bool), String> {
-    let photo = read(path, &super::file_name(path), bytes)?;
-    let tile = crate::materials::tiled(&photo.rgba, size)
-        .ok_or_else(|| tr!("the-picture-has-no-pixels"))?;
-    Ok((tile, photo.metadata.icc_ignored))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn pattern_tiles_every_picker_format_through_the_same_photo_reader() {
+    fn every_picker_format_comes_through_the_same_photo_reader() {
         let _english = sue_lang::scope(sue_lang::ENGLISH);
         let source = RasterTile2D::from_bytes(
             4,
@@ -92,19 +81,11 @@ mod tests {
             let path = Path::new(&file);
             let encoded = sue_io::encode_as(&source, ext, 95, 1).unwrap();
             let original = sue_io::picture_ops::read_picture(path, &encoded).unwrap();
-            let (tile, ignored) =
-                pattern(path, &encoded, [9, 7]).unwrap_or_else(|e| panic!("{file}: {e}"));
-            assert!(!ignored);
-            assert_eq!((tile.width(), tile.height()), (9, 7));
-            for (index, pixel) in tile.bytes().unwrap().as_chunks::<4>().0.iter().enumerate() {
-                let offset = ((index / 9 % 3) * 4 + (index % 9 % 4)) * 4;
-                assert_eq!(
-                    pixel,
-                    &original.bytes().unwrap()[offset..offset + 4],
-                    "{file}"
-                );
-            }
+            let photo = read(path, &file, &encoded).unwrap_or_else(|e| panic!("{file}: {e}"));
+            assert!(!photo.metadata.icc_ignored);
+            assert_eq!((photo.rgba.width(), photo.rgba.height()), (4, 3));
+            assert_eq!(photo.rgba.bytes(), original.bytes(), "{file}");
         }
-        assert!(pattern(Path::new("bad.png"), b"not a pattern", [10, 10]).is_err());
+        assert!(read(Path::new("bad.png"), "bad.png", b"not a picture").is_err());
     }
 }

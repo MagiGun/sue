@@ -10,7 +10,8 @@ EX only, the row says `EX`; Sue Paint aims for all of EX, and Sue's own
 rows are at the end.
 
 - **Sue**: `done`, `partial` (some of it works; the note says what is
-  missing) or `missing`.
+  missing) or `missing`; `n/a` where Sue works in a way that has no use
+  for it.
 - The **Clip Studio** column says where the feature lives there: a menu
   path, a tool or a palette.
 - Where a feature belongs to all of Sue (fonts, file dialogs, sharing),
@@ -29,32 +30,32 @@ rows are at the end.
 
 | Area | done | partial | missing | percent |
 | --- | --- | --- | --- | --- |
-| File: new, open and save | 12 | 2 | 2 | 81 |
+| File: new, open and save | 13 | 2 | 1 | 88 |
 | File: export | 17 | 1 | 1 | 92 |
-| File: import, batch and scanning | 8 | 4 | 4 | 63 |
-| Edit: undo, clipboard and fills | 9 | 5 | 0 | 82 |
-| Edit: transform and canvas size | 12 | 2 | 0 | 93 |
-| Tonal correction and color | 11 | 1 | 0 | 96 |
+| File: import, batch and scanning | 11 | 2 | 3 | 75 |
+| Edit: undo, clipboard and fills | 14 | 0 | 0 | 100 |
+| Edit: transform and canvas size | 13 | 1 | 0 | 96 |
+| Tonal correction and color | 12 | 0 | 0 | 100 |
 | Filters | 20 | 0 | 0 | 100 |
-| Layers | 22 | 5 | 0 | 91 |
-| Selection | 10 | 0 | 0 | 100 |
-| Rulers and symmetry | 7 | 1 | 0 | 94 |
-| Comics: frames, balloons and webtoons | 14 | 1 | 0 | 97 |
-| Story: multi-page works (EX) | 8 | 5 | 2 | 70 |
-| Animation | 28 | 1 | 0 | 98 |
-| Tools and drawing | 39 | 7 | 1 | 90 |
-| Text | 6 | 3 | 1 | 75 |
-| Vector | 11 | 2 | 0 | 92 |
-| 3D | 13 | 7 | 6 | 63 |
-| Colors | 9 | 0 | 1 | 90 |
-| View and navigation | 11 | 3 | 0 | 89 |
-| Window, palettes and workspaces | 28 | 1 | 1 | 95 |
-| Materials and assets | 6 | 3 | 1 | 75 |
-| Print | 0 | 2 | 2 | 25 |
-| Preferences and settings | 6 | 1 | 1 | 81 |
-| File formats | 9 | 3 | 1 | 81 |
+| Layers | 26 | 1 | 0 | 98 |
+| Selection | 11 | 0 | 0 | 100 |
+| Rulers and symmetry | 8 | 0 | 0 | 100 |
+| Comics: frames, balloons and webtoons | 15 | 0 | 0 | 100 |
+| Story: multi-page works (EX) | 13 | 0 | 1 | 93 |
+| Animation | 29 | 0 | 0 | 100 |
+| Tools and drawing | 42 | 4 | 1 | 94 |
+| Text | 9 | 1 | 0 | 95 |
+| Vector | 13 | 0 | 0 | 100 |
+| 3D | 18 | 7 | 4 | 74 |
+| Colors | 10 | 0 | 0 | 100 |
+| View and navigation | 14 | 0 | 0 | 100 |
+| Window, palettes and workspaces | 29 | 1 | 0 | 98 |
+| Materials and assets | 8 | 2 | 0 | 90 |
+| Print | 4 | 0 | 0 | 100 |
+| Preferences and settings | 7 | 0 | 1 | 88 |
+| File formats | 8 | 5 | 1 | 75 |
 | Sue's own, beyond Clip Studio | 7 | 0 | 0 | 100 |
-| **All of Sue Paint** | 324 | 60 | 24 | 87 |
+| **All of Sue Paint** | 371 | 27 | 13 | 94 |
 
 A row counts 1 as `done`, half as `partial` and 0 as `missing`:
 percent = (done + partial / 2) / (done + partial + missing) x 100,
@@ -155,7 +156,7 @@ The order of work is the plan at the end.
 | --- | --- | --- | --- |
 | Import image | File > Import > Image | done | |
 | Import image as separate layers | File > Import | done | Any number of pictures picked together, a layer each in the order of their names; a .psd or .clip with its layers |
-| Pattern from Image | File > Import > Pattern from Image | partial | The picture repeats over the canvas on a raster layer; it does not stay a pattern whose size and angle change later, and does not go into Materials by itself |
+| Pattern from Image | File > Import > Pattern from Image | done | A layer that repeats the picture over the canvas from its corner; its size, angle and place change later in Layer Property |
 | Import vector | File > Import > Vector | done | SVG: strokes as vector lines, fills on a layer under them with their holes; text, gradients and clips are left out |
 | Import audio | File > Import > Audio | done | A sound on the timeline from the frame you are on |
 | Import movie | File > Import > Movie | partial | Animated GIF, APNG, animated WebP and Motion JPEG AVI land as an animation folder with a cel for each frame; MP4 is not read |
@@ -348,7 +349,7 @@ The order of work is the plan at the end.
 | Folio and page numbers | Change Story Information | done | Size, outer corner or center, from the first page number; on the canvas and in every export |
 | 3D Preview for Binding (EX) | Page Manager, File > Export Multiple Pages | done | The book a spread at a time, bleed cut off; zoom and turn the pages |
 | Webtoon reading direction | Page Manager, Story | done | Right to left or left to right; the Page Manager stands the pages in columns |
-| Sort page file names | Page Manager | missing | |
+| Sort page file names | Page Manager | n/a | Pages are not files: they live in the one project file in their order |
 | Group work and Teamwork (EX) | Story, Page Manager | missing | |
 
 ## Animation
@@ -523,7 +524,7 @@ decorations. Light and heavy pressure and a flick need a tablet.
 | VRM import and photorealistic rendering | File > Import | partial | VRM 0 and 1 characters open and pose; no photorealistic rendering |
 | Height-based fog, Follow camera light (5.0, 5.1) | 3D settings | done | In the 3D layer's Tool Property |
 | Object position, angle and scale with resets, preset angles, Put on the ground | Object tool, Tool Property | done | Kept on the model; buttons in Tool Property move, turn and slide the object along the ground while dragged |
-| Camera buttons: turn, move, zoom | Above the model | partial | As drag buttons in Tool Property (arrow keys too); not drawn on the canvas above the model yet |
+| Camera buttons: turn, move, zoom | Above the model | done | A strip above the model with Orbit, Pan, Zoom, Reset and the camera menu, and drag buttons in Tool Property (arrow keys too) |
 | Manga Perspective | Tool Property | done | On and off with a strength; the middle keeps its size |
 | Body types, body shape chart per body part, head to body ratio following the height | Tool Property, Body shape | done | Male and female; thin to fat and less to more muscle for the full body, head, upper body, arms and legs |
 | Register body shape as material, Initialize | Tool Property | done | Body shape materials (`.body`, docs/body-shape-files.md) beside pose materials |
@@ -615,7 +616,7 @@ decorations. Light and heavy pressure and a flick need a tablet.
 | Register Material: Image and Brush Tip | Edit > Register Material | done | |
 | Materials kept in a folder of your choice | Settings | done | |
 | Recently used folder and frequency sorting (5.0) | Palette | partial | Recently used is a folder of its own, the last one first; no sorting by how often |
-| User tags and batch tag management (5.1) | Palette | missing | |
+| User tags and batch tag management (5.1) | Palette | done | Type tags for one picked material, or for several at once the tags they share; the search finds them |
 | Pose, 3D and texture material kinds | Palette | partial | Poses (every preset among them), 3D backgrounds and small 3D objects of Sue Paint's own, effect lines, balloons and templates; downloaded 3D characters and textures are not built (material downloads are left out on purpose) |
 
 ## Print

@@ -56,10 +56,12 @@ fn real_registration_survives_transfer_and_restart_without_path_or_use_history()
     source.set_favorite(image.id, true).unwrap();
     source.used(image.id, 12345).unwrap();
     source
-        .set_tags(image.id, &["Paper".into(), "grain".into()])
+        .set_tags(&[(image.id, vec!["Paper".into(), "grain".into()])])
         .unwrap();
     let pattern = entry(&source, PATTERN, "Checker");
-    source.set_tags(pattern.id, &["squares".into()]).unwrap();
+    source
+        .set_tags(&[(pattern.id, vec!["squares".into()])])
+        .unwrap();
 
     let bytes = export(&[
         entry(&source, IMAGE, &name),
@@ -181,7 +183,7 @@ fn conflict_preserves_files_and_settings_and_merges_only_missing_metadata() {
     assert!(installed.favorite);
 
     library
-        .set_tags(installed.id, &["Mine".into(), "FOG".into()])
+        .set_tags(&[(installed.id, vec!["Mine".into(), "FOG".into()])])
         .unwrap();
     library.used(installed.id, 444).unwrap();
     let reimport = inspect(&bytes, &library).unwrap();
@@ -327,7 +329,7 @@ fn a_second_window_cannot_replace_a_newer_library_or_forget_the_next_reload() {
     let mut second = crate::hub::MaterialsPlace::default();
     let library = second.library(&kinds, Some(root.clone()));
     let old = entry(library, IMAGE, "Oak");
-    first.set_tags(id, &["Wood".into()]).unwrap();
+    first.set_tags(&[(id, vec!["Wood".into()])]).unwrap();
     assert!(library.used(id, 381).is_err());
     assert!(library.stale());
     assert_eq!(entry(library, IMAGE, "Oak"), old);
@@ -359,7 +361,7 @@ fn removal_rechecks_pixels_and_retires_only_the_selected_material_and_its_settin
     props.write(&tip).unwrap();
     let mut library = scan(&root);
     let (image, brush) = (entry(&library, IMAGE, "Wave"), entry(&library, TIP, "Wave"));
-    library.set_tags(image.id, &["Sea".into()]).unwrap();
+    library.set_tags(&[(image.id, vec!["Sea".into()])]).unwrap();
     library.set_favorite(image.id, true).unwrap();
     let kinds = MaterialKinds::builtin();
     let selection = vec![entry(&library, IMAGE, "Wave")];

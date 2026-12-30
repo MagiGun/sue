@@ -154,7 +154,7 @@ impl SuePaint {
                 .map(|entry| entry.id)
                 .collect();
             for id in found {
-                if let Err(error) = library.set_tags(id, &tags) {
+                if let Err(error) = library.set_tags(&[(id, tags.clone())]) {
                     cx.fail(error);
                 }
             }
