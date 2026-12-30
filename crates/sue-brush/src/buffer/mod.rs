@@ -273,6 +273,7 @@ impl StrokeBuffer {
     ) -> Result<Vec<PixelRect>, MergeError> {
         let (width, height) = (raster.width() as i32, raster.height() as i32);
         match raster.format() {
+            PixelFormat::Rgba8 if raster.is_deep() => Ok(self.merge_deep(raster, origin, ink)),
             PixelFormat::Rgba8 => {
                 // Only the tiles the stroke covers count as changed (a
                 // save and the compositors go by that), not the layer.
@@ -305,6 +306,47 @@ impl StrokeBuffer {
             }
             other => Err(MergeError::Format(other)),
         }
+    }
+
+    /// [`Self::merge`] into a raster of 16 bits a channel, a tile at a
+    /// time.
+    fn merge_deep(&self, raster: &mut RasterTile2D, origin: [i32; 2], ink: Ink) -> Vec<PixelRect> {
+        let (width, height) = (raster.width() as i32, raster.height() as i32);
+        let mut changed = Vec::new();
+        let mut coverage = vec![0_u16; AREA];
+        let mut samples = Vec::new();
+        for (&key, tile) in &self.tiles {
+            let [tx, ty] = key.origin();
+            let x0 = (tx - origin[0]).max(0);
+            let x1 = (tx + TILE - origin[0]).min(width);
+            let y0 = (ty - origin[1]).max(0);
+            let y1 = (ty + TILE - origin[1]).min(height);
+            if x0 >= x1 || y0 >= y1 {
+                continue;
+            }
+            tile.combined(self.combine, &mut coverage);
+            let rect = [x0 as u32, y0 as u32, (x1 - x0) as u32, (y1 - y0) as u32];
+            raster.read16(rect, &mut samples);
+            let from = (x0 + origin[0] - tx) as usize;
+            let first = (y0 + origin[1] - ty) as usize;
+            for (row, cover) in samples.chunks_exact_mut((x1 - x0) as usize * 4).zip(
+                coverage
+                    .as_chunks::<{ TILE as usize }>()
+                    .0
+                    .iter()
+                    .skip(first),
+            ) {
+                paint_row(row, &cover[from..], ink);
+            }
+            raster.write16(rect, &samples);
+            changed.push(PixelRect {
+                x0: x0 + origin[0],
+                y0: y0 + origin[1],
+                x1: x1 + origin[0],
+                y1: y1 + origin[1],
+            });
+        }
+        changed
     }
 
     /// [`Self::merge`] over RGBA samples of any type.

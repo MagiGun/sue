@@ -15,7 +15,7 @@
 
 use std::sync::Arc;
 
-use sue_core::txn::{RasterEdit, RasterPatch};
+use sue_core::txn::RasterEdit;
 use sue_core::{EntityId, JobPool, PixelFormat, RasterTile2D};
 
 use crate::buffer::{MergeError, TILE, TileKey};
@@ -423,6 +423,19 @@ impl Core {
                 let len = ((x1 - x0) * 4) as usize;
                 into[dst..dst + len].copy_from_slice(&from[src..src + len]);
             }
+            if raster.is_deep() {
+                // On 16 bits a channel, so what shows is what is laid.
+                let (x0, y0) = (ox.max(0), oy.max(0));
+                let size = [
+                    ((ox + TILE).min(w) - x0) as u32,
+                    ((oy + TILE).min(h) - y0) as u32,
+                ];
+                let mut samples = Vec::new();
+                raster.read16([x0 as u32, y0 as u32, size[0], size[1]], &mut samples);
+                tile.set_deep(true);
+                let at = [(x0 - ox) as u32, (y0 - oy) as u32];
+                tile.write16([at[0], at[1], size[0], size[1]], &samples);
+            }
         }
         let before = tile.bytes()?.to_vec();
         if self.wet {
@@ -484,20 +497,18 @@ impl Core {
                     continue;
                 }
                 let rect = [x0 as u32, y0 as u32, (x1 - x0) as u32, (y1 - y0) as u32];
-                let Some(before) = RasterPatch::read(raster, rect[0], rect[1], rect[2], rect[3])
-                else {
+                let Some(before) = raster.cut(rect) else {
                     return Err(MergeError::Format(raster.format()));
                 };
                 rects.push((rect, before));
             }
         }
         self.merge(raster, origin)?;
-        let patches = rects
-            .into_iter()
-            .filter_map(|(rect, before)| RasterPatch::capture(raster, rect, before))
-            .filter(|patch| patch.before != patch.after)
-            .collect();
-        Ok(RasterEdit::new(layer, label, patches))
+        Ok(RasterEdit::new(
+            layer,
+            label,
+            super::changed(raster, &rects),
+        ))
     }
 
     /// Merges one of the tiles returned by `edit_keys`. Clip the
