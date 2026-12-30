@@ -621,7 +621,11 @@ impl SuePaint {
                 }
             }
             SliderMode::Cmyk => {
-                let mut values = cmyk_of(rgb).map(|ink| ink * 100.0);
+                // With a printer profile these are the inks it prints with.
+                let mut values = self
+                    .inks
+                    .percent(rgb)
+                    .unwrap_or_else(|| cmyk_of(rgb).map(|ink| ink * 100.0));
                 let mut changed = false;
                 let names = [
                     tr!("color-c"),
@@ -629,12 +633,14 @@ impl SuePaint {
                     tr!("color-y"),
                     tr!("color-k"),
                 ];
-                let inks = values.map(|ink| ink / 100.0);
+                let inks = values;
                 for (index, name) in names.iter().enumerate() {
                     let colors = stops(|t| {
                         let mut at = inks;
-                        at[index] = t;
-                        rgb_of_cmyk(at)
+                        at[index] = t * 100.0;
+                        self.inks
+                            .shown(at)
+                            .unwrap_or_else(|| rgb_of_cmyk(at.map(|ink| ink / 100.0)))
                     });
                     changed |= slider_row(
                         ui,
@@ -648,7 +654,11 @@ impl SuePaint {
                     );
                 }
                 if changed {
-                    next = Some(rgb_of_cmyk(values.map(|ink| ink / 100.0)));
+                    let other = if self.sub_active { self.main } else { self.sub };
+                    next = self
+                        .inks
+                        .pick(values, &[other])
+                        .or_else(|| Some(rgb_of_cmyk(values.map(|ink| ink / 100.0))));
                 }
             }
         }

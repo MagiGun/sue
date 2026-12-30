@@ -570,12 +570,10 @@ impl SueApplet for SuePaint {
                 .get(&doc.picture)
                 .is_some_and(|clean| *clean != version);
         // Clip Studio names the color profile in use; Sue Paint's one is
-        // View, Color Profile, Preview (the picture as printed).
+        // View, Color Profile, Preview (the picture as printed), and the
+        // plate of it on show.
         let profile = if self.proof_on {
-            tr!(
-                "paint-window-title-profile",
-                profile = self.proof_settings.name()
-            )
+            tr!("paint-window-title-profile", profile = self.shown_profile())
         } else {
             String::new()
         };

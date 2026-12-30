@@ -327,6 +327,7 @@ impl SuePaint {
         if shown != self.layer_palette.blend_preview {
             ui.ctx().request_repaint();
         }
+        self.keep_picked_inks(cx);
     }
 
     pub(crate) fn sync_canvas_frame(

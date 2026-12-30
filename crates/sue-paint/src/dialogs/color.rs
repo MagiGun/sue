@@ -15,6 +15,7 @@ use super::{Dialog, Outcome};
 use crate::color;
 use crate::colorsets::Standard;
 use crate::studio::SuePaint;
+use crate::studio::inks::PictureInks;
 
 /// The Color Settings dialog's size before the screen clamps it.
 const SETTINGS_SIZE: egui::Vec2 = egui::Vec2::new(680.0, 490.0);
@@ -260,7 +261,9 @@ fn number(
             .show(ui, theme);
         ui::tooltip(field, &ui::Tip::new(name), theme);
     });
-    if (wide - before).abs() > f64::EPSILON {
+    // Passing through a field reads back the whole number it shows, which
+    // is no change of the color.
+    if (wide - before).abs() > f64::EPSILON && (wide - before.round()).abs() > f64::EPSILON {
         *value = wide as f32;
         true
     } else {
@@ -370,7 +373,10 @@ impl SuePaint {
         theme: &Theme,
     ) -> Outcome {
         match dialog {
-            ColorDialog::Settings(settings) => settings_ui(ui, settings, theme),
+            ColorDialog::Settings(settings) => {
+                let used = [self.main, self.sub];
+                settings_ui(ui, settings, (&mut self.inks, used), theme)
+            }
             ColorDialog::SetName(_, name) => name_ui(ui, "sue-paint-set-name", name, theme),
             ColorDialog::ColorName(_, _, name) => name_ui(ui, "sue-paint-color-name", name, theme),
             ColorDialog::ProjectName(_, _, name) => {
@@ -766,9 +772,17 @@ fn name_ui(ui: &mut Ui, salt: &str, name: &mut String, theme: &Theme) -> Outcome
     if entered { Outcome::Ok } else { Outcome::Open }
 }
 
+/// The inks of the open picture and the two drawing colors.
+type Printed<'a> = (&'a mut PictureInks, [[u8; 3]; 2]);
+
 /// Color Settings: the wheel, the color before and now, the hex code, and
 /// the color as numbers in four models.
-fn settings_ui(ui: &mut Ui, settings: &mut ColorSettings, theme: &Theme) -> Outcome {
+fn settings_ui(
+    ui: &mut Ui,
+    settings: &mut ColorSettings,
+    printed: Printed<'_>,
+    theme: &Theme,
+) -> Outcome {
     let density = Density::of(ui);
     let gap = theme.space(Space::P16);
     let room = ui.available_width().max(1.);
@@ -860,12 +874,18 @@ fn settings_ui(ui: &mut Ui, settings: &mut ColorSettings, theme: &Theme) -> Outc
                 );
             }
         });
-        settings_numbers(ui, settings, column, theme);
+        settings_numbers(ui, settings, printed, column, theme);
     });
     Outcome::Open
 }
 
-fn settings_numbers(ui: &mut Ui, settings: &mut ColorSettings, column: f32, theme: &Theme) {
+fn settings_numbers(
+    ui: &mut Ui,
+    settings: &mut ColorSettings,
+    (inks, used): Printed<'_>,
+    column: f32,
+    theme: &Theme,
+) {
     let room = ui.available_width();
     let layout = if room + 0.5 >= 2. * column + ui.spacing().item_spacing.x {
         Layout::left_to_right(Align::Min)
@@ -877,7 +897,10 @@ fn settings_numbers(ui: &mut Ui, settings: &mut ColorSettings, column: f32, them
         let [h, s, v] = settings.wheel.hsv();
         let mut hsv = [h, s * 100.0, v * 100.0];
         let mut channels = rgb.map(f32::from);
-        let mut cmyk = cmyk_of(rgb).map(|ink| ink * 100.0);
+        // With a printer profile these are the inks it prints with.
+        let mut cmyk = inks
+            .percent(rgb)
+            .unwrap_or_else(|| cmyk_of(rgb).map(|ink| ink * 100.0));
         let mut lab = lab_of(rgb);
         let mut next = None;
         ui.vertical(|ui| {
@@ -948,7 +971,9 @@ fn settings_numbers(ui: &mut Ui, settings: &mut ColorSettings, column: f32, them
                 );
             }
             if changed {
-                next = Some(rgb_of_cmyk(cmyk.map(|ink| ink / 100.0)));
+                next = inks
+                    .pick(cmyk, &used)
+                    .or_else(|| Some(rgb_of_cmyk(cmyk.map(|ink| ink / 100.0))));
             }
             ui.add_space(theme.space(Space::P8));
             caption(ui, &tr!("color-mode-lab"), theme);

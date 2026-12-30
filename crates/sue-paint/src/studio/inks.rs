@@ -1,8 +1,10 @@
 //! The inks of the picture on show while a printer profile is loaded:
-//! its separation, which the proof draws with, and the plate looked at.
+//! its separation, which the proof draws with, the plate looked at, and
+//! the colors picked with the C, M, Y and K sliders.
 
 use sue_core::{Arena, EntityId};
-use sue_io::press::{ExactColor, Plate, Separation};
+use sue_io::press::{ExactColor, Inks, Plate, Separation};
+use sue_wm::{AppletContext, ArenaEdit};
 
 use super::SuePaint;
 
@@ -19,6 +21,15 @@ pub(crate) struct PictureInks {
     now: Option<Now>,
     /// The plate the preview shows.
     pub(crate) plate: Plate,
+    /// Colors picked by their inks that no picture has yet.
+    picked: Vec<ExactColor>,
+    /// The picture last seen and the steps its history had.
+    seen: Option<(EntityId, usize)>,
+}
+
+/// Inks of whole percents, as the sliders show them.
+fn inks_of(percent: [f32; 4]) -> Inks {
+    percent.map(|ink| (ink.round().clamp(0.0, 100.0) * 655.35).round() as u16)
 }
 
 impl PictureInks {
@@ -29,6 +40,37 @@ impl PictureInks {
 
     pub(crate) fn separation(&self) -> Option<&Separation> {
         self.now.as_ref().map(|now| &now.separation)
+    }
+
+    /// The inks `rgb` prints with, in percent; `None` without a printer
+    /// profile.
+    pub(crate) fn percent(&self, rgb: [u8; 3]) -> Option<[f32; 4]> {
+        let separation = self.separation()?;
+        let picked = || self.picked.iter().find(|color| color.rgb == rgb);
+        let inks = separation
+            .exact_of(rgb)
+            .or_else(|| picked().map(|color| color.inks))
+            .unwrap_or_else(|| separation.inks_of(rgb));
+        Some(inks.map(|ink| f32::from(ink) / 655.35))
+    }
+
+    /// How inks of `percent` print; `None` without a printer profile.
+    pub(crate) fn shown(&self, percent: [f32; 4]) -> Option<[u8; 3]> {
+        Some(self.separation()?.press().color_of(inks_of(percent)))
+    }
+
+    /// The color to draw with for inks of `percent`. Of the colors picked
+    /// before, only those in `used` keep their inks. `None` without a
+    /// printer profile.
+    pub(crate) fn pick(&mut self, percent: [f32; 4], used: &[[u8; 3]]) -> Option<[u8; 3]> {
+        let separation = &self.now.as_ref()?.separation;
+        let inks = inks_of(percent);
+        self.picked.retain(|color| used.contains(&color.rgb));
+        let rgb = separation.color_for(&self.picked, inks);
+        if self.picked.iter().all(|color| color.rgb != rgb) {
+            self.picked.push(ExactColor { rgb, inks });
+        }
+        Some(rgb)
     }
 }
 
@@ -60,6 +102,52 @@ impl SuePaint {
             });
             self.proof_cache.invalidate();
         }
+    }
+
+    /// Keeps the inks of a color picked by them on the picture once
+    /// something was drawn with it, as part of the step that did.
+    pub(crate) fn keep_picked_inks(&mut self, cx: &mut AppletContext<'_>) {
+        let Some(picture) = self.picture() else {
+            return;
+        };
+        let step = cx.history.cursor();
+        let seen = match self.inks.seen {
+            Some((at, steps)) if at == picture => steps,
+            _ => step.index(),
+        };
+        self.inks.seen = Some((picture, seen.max(step.index())));
+        if step.index() <= seen || self.inks.now.is_none() {
+            return;
+        }
+        let used = [self.main, self.sub];
+        let mut picked = self.inks.picked.clone();
+        picked.retain(|color| used.contains(&color.rgb));
+        let Some(add) = crate::inks::add(&cx.world.arena, picture, &picked) else {
+            return;
+        };
+        let Some(before) = cx.history.parent(step) else {
+            return;
+        };
+        let label = cx.history.label(step).unwrap_or_default().to_owned();
+        if cx.apply(ArenaEdit(add)).is_ok() {
+            crate::commands::fold_since(cx, before, label);
+            self.inks.seen = Some((picture, cx.history.cursor().index()));
+        }
+    }
+
+    /// The name of the profile on show, and of its plate if not all are.
+    pub(crate) fn shown_profile(&self) -> String {
+        let name = self.proof_settings.name();
+        let plate = match self.inks.plate {
+            _ if self.proof_settings.active().is_none() => return name,
+            Plate::One(0) => tr!("plate-cyan"),
+            Plate::One(1) => tr!("plate-magenta"),
+            Plate::One(2) => tr!("plate-yellow"),
+            Plate::One(_) => tr!("plate-black"),
+            Plate::Over(_) => tr!("plate-over"),
+            Plate::All => return name,
+        };
+        format!("{name}, {plate}")
     }
 
     /// Shows `plate`, or all the inks when it was on show already.
