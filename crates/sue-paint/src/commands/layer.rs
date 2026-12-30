@@ -353,9 +353,51 @@ fn new_balloon(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
     paint.add_balloon_layer(cx);
 }
 
-/// A correction layer of `filter` over the current layer, then its
-/// settings (Reverse Gradient has none).
-fn correction(paint: &mut SuePaint, cx: &mut AppletContext<'_>, filter: Filter) {
+/// Every correction as it starts, in the order of the menu. A gradient
+/// map starts with the drawing colors.
+pub(crate) fn corrections(main: [u8; 3], sub: [u8; 3]) -> [Filter; 9] {
+    [
+        Filter::BrightnessContrast {
+            brightness: 0.0,
+            contrast: 0.0,
+        },
+        Filter::Levels {
+            black: 0.0,
+            white: 1.0,
+            gamma: 1.0,
+            out_black: 0.0,
+            out_white: 1.0,
+        },
+        Filter::ToneCurve {
+            rgb: sue_model::Response::LINEAR,
+            red: sue_model::Response::LINEAR,
+            green: sue_model::Response::LINEAR,
+            blue: sue_model::Response::LINEAR,
+            channel: 0,
+        },
+        Filter::HueSaturation {
+            hue: 0.0,
+            saturation: 0.0,
+            luminosity: 0.0,
+        },
+        Filter::ColorBalance {
+            shifts: [[0.0; 3]; 3],
+            range: 1,
+        },
+        Filter::Invert,
+        Filter::Posterize { levels: 4 },
+        Filter::Binarize { threshold: 0.5 },
+        Filter::GradientMap {
+            from: main,
+            to: sub,
+        },
+    ]
+}
+
+/// A layer of the correction at `at` of [`corrections`] over the current
+/// layer, then its settings (Reverse Gradient has none).
+fn correction(paint: &mut SuePaint, cx: &mut AppletContext<'_>, at: usize) {
+    let filter = corrections(paint.main, paint.sub)[at];
     let Some(picture) = paint.picture() else {
         return;
     };
@@ -378,70 +420,39 @@ fn correction(paint: &mut SuePaint, cx: &mut AppletContext<'_>, filter: Filter) 
 }
 
 fn correction_brightness(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
-    let filter = Filter::BrightnessContrast {
-        brightness: 0.0,
-        contrast: 0.0,
-    };
-    correction(paint, cx, filter);
+    correction(paint, cx, 0);
 }
 
 fn correction_levels(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
-    let filter = Filter::Levels {
-        black: 0.0,
-        white: 1.0,
-        gamma: 1.0,
-        out_black: 0.0,
-        out_white: 1.0,
-    };
-    correction(paint, cx, filter);
+    correction(paint, cx, 1);
 }
 
 fn correction_curve(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
-    let filter = Filter::ToneCurve {
-        rgb: sue_model::Response::LINEAR,
-        red: sue_model::Response::LINEAR,
-        green: sue_model::Response::LINEAR,
-        blue: sue_model::Response::LINEAR,
-        channel: 0,
-    };
-    correction(paint, cx, filter);
+    correction(paint, cx, 2);
 }
 
 fn correction_hue(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
-    let filter = Filter::HueSaturation {
-        hue: 0.0,
-        saturation: 0.0,
-        luminosity: 0.0,
-    };
-    correction(paint, cx, filter);
+    correction(paint, cx, 3);
 }
 
 fn correction_balance(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
-    let filter = Filter::ColorBalance {
-        shifts: [[0.0; 3]; 3],
-        range: 1,
-    };
-    correction(paint, cx, filter);
+    correction(paint, cx, 4);
 }
 
 fn correction_invert(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
-    correction(paint, cx, Filter::Invert);
+    correction(paint, cx, 5);
 }
 
 fn correction_posterize(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
-    correction(paint, cx, Filter::Posterize { levels: 4 });
+    correction(paint, cx, 6);
 }
 
 fn correction_binarize(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
-    correction(paint, cx, Filter::Binarize { threshold: 0.5 });
+    correction(paint, cx, 7);
 }
 
 fn correction_gradient_map(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
-    let filter = Filter::GradientMap {
-        from: paint.main,
-        to: paint.sub,
-    };
-    correction(paint, cx, filter);
+    correction(paint, cx, 8);
 }
 
 /// Text: the text dialog, for words in the middle of the canvas.

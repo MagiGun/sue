@@ -380,6 +380,29 @@ impl SuePaint {
         filter_ui(ui, dialog, &mut self.gradients, theme)
     }
 
+    /// The settings of a correction, with the gradient sets.
+    pub(crate) fn correction_rows(
+        &mut self,
+        ui: &mut Ui,
+        filter: &mut Filter,
+        cx: &AppletContext<'_>,
+        theme: &Theme,
+    ) {
+        self.gradients.load(crate::colorsets::folder(cx));
+        let mut pad = Thumbs::default();
+        filter_params(
+            ui,
+            filter,
+            &mut Params {
+                colors: [self.main, self.sub],
+                library: Some(&mut self.gradients),
+                layer: None,
+                pad: &mut pad,
+            },
+            theme,
+        );
+    }
+
     /// A correction layer's dialog, with the gradient sets.
     pub(super) fn correction_dialog_ui(
         &mut self,
@@ -388,21 +411,8 @@ impl SuePaint {
         cx: &AppletContext<'_>,
         theme: &Theme,
     ) -> Outcome {
-        self.gradients.load(crate::colorsets::folder(cx));
-        let colors = [self.main, self.sub];
         let mut outcome = Outcome::Open;
-        let mut pad = Thumbs::default();
-        filter_params(
-            ui,
-            filter,
-            &mut Params {
-                colors,
-                library: Some(&mut self.gradients),
-                layer: None,
-                pad: &mut pad,
-            },
-            theme,
-        );
+        self.correction_rows(ui, filter, cx, theme);
         note(ui, &tr!("changes-every-layer-under-one"), theme);
         ok_cancel(ui, &mut outcome, theme);
         if outcome == Outcome::Ok
