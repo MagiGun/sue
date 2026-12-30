@@ -150,11 +150,9 @@ impl SuePaint {
             cx.fail(tr!("export-failed", error = ext));
             return;
         }
-        self.files.export = Some(ExportDialog::for_picture(
-            tr!("export-settings"),
-            settings,
-            size,
-        ));
+        let mut dialog = ExportDialog::for_picture(tr!("export-settings"), settings, size);
+        dialog.world = crate::exr::has_world(&cx.world.arena, picture);
+        self.files.export = Some(dialog);
     }
 
     /// File, Export Animation, Audio: the sound page of the export
@@ -191,16 +189,26 @@ impl SuePaint {
                 let Some(picture) = self.picture() else {
                     return;
                 };
-                let options = RenderOptions {
-                    paper: true,
-                    drafts: false,
-                };
-                let Some(flat) = self.flatten_picture_export(&cx.world.arena, picture, options)
-                else {
-                    cx.fail(tr!("this-picture-has-no-size"));
-                    return;
-                };
-                dialog.picture.export(&flat)
+                if dialog.extension() == "exr" {
+                    let export = crate::exr::Export {
+                        frame: self.export_frame(&cx.world.arena, picture),
+                        layers: dialog.picture.layers,
+                        world: dialog.picture.world,
+                        ..Default::default()
+                    };
+                    crate::exr::encode(&cx.world.arena, picture, &export)
+                } else {
+                    let options = RenderOptions {
+                        paper: true,
+                        drafts: false,
+                    };
+                    let Some(flat) = self.flatten_picture_export(&cx.world.arena, picture, options)
+                    else {
+                        cx.fail(tr!("this-picture-has-no-size"));
+                        return;
+                    };
+                    dialog.picture.export(&flat)
+                }
             }
             ExportPage::Sound => {
                 self.files.sound = Some(dialog.sound.clone());

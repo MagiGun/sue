@@ -316,6 +316,70 @@ fn save_duplicate_writes_gif_qoi_ico_and_ppm() {
 }
 
 #[test]
+fn an_openexr_export_asks_only_what_goes_in_and_opens_again() {
+    let mut paint = PaintDriver::new("paint-export-openexr");
+    paint.command("layer.new");
+    paint.settle(4);
+    paint.command("file.export.exr");
+    paint.settle(6);
+    assert!(shown(&paint, "OpenEXR picture"));
+    assert!(!shown(&paint, "Output size") && !shown(&paint, "Background"));
+    assert!(!shown(&paint, "World passes"), "there is no World Space");
+    paint.click_text("Layers");
+    paint.settle(2);
+    paint.click_text("Export");
+    paint.settle(6);
+    let written = files_in(&paint.root, "exr");
+    assert_eq!(written.len(), 1);
+    let file = sue_io::openexr::read(&std::fs::read(&written[0]).unwrap()).unwrap();
+    // The finished picture, the paper and two layers.
+    assert_eq!(file.parts[0].channels.len(), 16);
+
+    let before = paint.runtime.engine.world.arena.len();
+    let now = paint.now;
+    paint.runtime.request(
+        ShellRequest::OpenFile(written[0].clone()),
+        &mut NoTextures,
+        now,
+    );
+    paint.settle(6);
+    // A canvas and its four layers.
+    assert_eq!(paint.runtime.engine.world.arena.len(), before + 5);
+
+    // With a World Space camera there is one more choice.
+    paint.command("layer.new.world");
+    paint.settle(4);
+    paint.command("file.export.exr");
+    paint.settle(6);
+    paint.click_text("World passes");
+    paint.settle(2);
+    paint.click_text("Export");
+    paint.settle(6);
+    let written = files_in(&paint.root, "exr");
+    let names: Vec<Vec<String>> = written
+        .iter()
+        .map(|path| {
+            let file = sue_io::openexr::read(&std::fs::read(path).unwrap()).unwrap();
+            let channels = file.parts.into_iter().flat_map(|part| part.channels);
+            channels.map(|channel| channel.name).collect()
+        })
+        .collect();
+    for name in [
+        "color.R",
+        "ink.A",
+        "Z",
+        "motion.X",
+        "CryptoObject02.A",
+        "World Space.R",
+    ] {
+        let with = names
+            .iter()
+            .filter(|names| names.iter().any(|found| found == name));
+        assert_eq!(with.count(), 1, "{name}: {names:?}");
+    }
+}
+
+#[test]
 fn save_as_writes_a_layered_photoshop_document() {
     // CC-10: Save As takes .psd and .psb, with the layers.
     let mut paint = PaintDriver::new("paint-export-save-as-psd");

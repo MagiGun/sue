@@ -72,6 +72,16 @@ pub(super) fn scenes(tour: &mut Tour<'_>) -> Result<(), String> {
         dialog.show(ui.ctx(), theme);
     })?;
 
+    let mut openexr = PictureSettings::default();
+    openexr.choose_format("exr");
+    openexr.layers = true;
+    let mut dialog = ExportDialog::for_picture("Export settings", openexr, Some((1920, 1080)));
+    dialog.world = true;
+    shoot_ui(tour, "28o2-ui-export-openexr", false, |ui, theme| {
+        backdrop(ui, theme);
+        dialog.show(ui.ctx(), theme);
+    })?;
+
     let sound = SoundSettings {
         format: 1,
         depth: SampleDepth::Int24,
