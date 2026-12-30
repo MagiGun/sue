@@ -14,7 +14,7 @@ fn open_board(paint: &mut PaintDriver) {
     assert!(paint.rect_of("Storyboard").is_some(), "{:?}", paint.texts);
 }
 
-fn pcm(bytes: &[u8]) -> Vec<i16> {
+pub(super) fn pcm(bytes: &[u8]) -> Vec<i16> {
     let mut at = bytes.windows(4).position(|tag| tag == b"movi").unwrap() + 4;
     let mut samples = Vec::new();
     while &bytes[at..at + 4] != b"idx1" {

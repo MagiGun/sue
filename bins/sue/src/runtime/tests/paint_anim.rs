@@ -3,6 +3,7 @@
 use super::*;
 
 mod graph;
+mod mixer;
 mod motion_presets;
 mod pins;
 mod repeat;

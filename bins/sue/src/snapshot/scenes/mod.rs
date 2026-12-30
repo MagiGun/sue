@@ -45,6 +45,7 @@ mod paint_gradient;
 mod paint_handles;
 mod paint_jobs;
 mod paint_layers;
+mod paint_mixer;
 mod paint_modifiers;
 mod paint_palettes;
 mod paint_polish;
@@ -126,6 +127,14 @@ pub(super) fn run(tour: &mut Tour<'_>) -> Result<(), String> {
         open_paint(tour);
         tour.settle();
         return scanner::scenes(tour);
+    }
+    // `SUE_SNAPSHOT_ONLY=mixer` runs the Audio Mixer's scenes alone.
+    if std::env::var("SUE_SNAPSHOT_ONLY").as_deref() == Ok("mixer") {
+        tour.runtime
+            .with_context(&mut tour.camera.painter, tour.camera.now, |cx| {
+                sue_paint::sample_picture(cx, 1600, 1200)
+            });
+        return paint_mixer::scenes(tour);
     }
     // `SUE_SNAPSHOT_ONLY=gpu` compares the canvas composited on the
     // graphics card with the processor's, on the README's pictures.

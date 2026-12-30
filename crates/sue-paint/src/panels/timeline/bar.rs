@@ -117,9 +117,10 @@ impl SuePaint {
     /// Before a method is chosen, use the default for the active track.
     pub(crate) fn creation_ease(&self, arena: &sue_core::Arena) -> anim::motion::Ease {
         self.anim_ui.new_key_ease.unwrap_or_else(|| {
-            if self
-                .timeline_key_layer(arena)
-                .is_some_and(|layer| crate::camera::is_camera(arena, layer))
+            if self.mixer_strip(arena).is_some()
+                || self
+                    .timeline_key_layer(arena)
+                    .is_some_and(|layer| crate::camera::is_camera(arena, layer))
             {
                 anim::motion::Ease::Linear
             } else {

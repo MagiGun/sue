@@ -2068,6 +2068,7 @@ pub struct Dropdown<'a, S> {
     label: &'a str,
     enabled: bool,
     width: Option<f32>,
+    chevron: bool,
 }
 
 /// A dropdown showing `options[*chosen]`. `salt` names it among the
@@ -2093,10 +2094,18 @@ pub fn dropdown<'a, S: AsRef<str>>(
         label: "",
         enabled: true,
         width: None,
+        chevron: true,
     }
 }
 
 impl<'a, S: AsRef<str>> Dropdown<'a, S> {
+    /// Leaves the chevron out and centers the answer, for a column too
+    /// narrow for both.
+    pub fn narrow(mut self) -> Self {
+        self.chevron = false;
+        self
+    }
+
     /// When this closed list is part of a numeric entry, let Enter
     /// commit the surrounding form. Space and Alt+Down open the list,
     /// the arrows step it and Enter still picks a row while open.
@@ -2357,7 +2366,7 @@ impl<'a, S: AsRef<str>> Dropdown<'a, S> {
             density,
             shown,
             look,
-            if state.open { 1.0 } else { 0.0 },
+            self.chevron.then_some(opacity),
         );
         let (label, shown) = (self.label, shown.to_owned());
         let open = state.open;
@@ -2405,7 +2414,7 @@ pub fn picker_box(
     }
     let look = Look::of(ui, &response, enabled, open);
     let flip = if open { 1.0 } else { 0.0 };
-    paint_dropdown(ui.painter(), rect, theme, density, text, look, flip);
+    paint_dropdown(ui.painter(), rect, theme, density, text, look, Some(flip));
     let (name, shown) = (label.to_owned(), text.to_owned());
     response.widget_info(|| {
         let mut info = WidgetInfo::labeled(Role::ComboBox, enabled, &name);
@@ -2433,7 +2442,7 @@ fn step_index(index: usize, steps: i64, last: usize) -> usize {
 }
 
 /// Paints a dropdown showing `text`, in `look`, its chevron turned
-/// `flip` of the way up.
+/// `flip` of the way up, or without one.
 fn paint_dropdown(
     painter: &Painter,
     rect: Rect,
@@ -2441,29 +2450,36 @@ fn paint_dropdown(
     density: Density,
     text: &str,
     look: Look,
-    flip: f32,
+    flip: Option<f32>,
 ) {
     painter.add(body_shape(theme, rect, Body::Raised, look));
     let fill = body_fill(theme, Body::Raised, look);
-    let padding = side_padding(theme, density);
+    let font = theme.text_font(TextRole::Body);
     let square = trailing_square(rect);
-    let room = (square.left() - rect.left() - padding).max(0.0);
-    let galley = line(painter, text, theme.text_font(TextRole::Body), room);
+    let (galley, left) = if flip.is_some() {
+        let padding = side_padding(theme, density);
+        let room = (square.left() - rect.left() - padding).max(0.0);
+        (line(painter, text, font, room), rect.left() + padding)
+    } else {
+        let room = (rect.width() - theme.space(Space::P4) * 2.0).max(0.0);
+        let galley = line(painter, text, font, room);
+        let left = rect.center().x - galley.size().x / 2.0;
+        (galley, left)
+    };
     painter.galley(
-        pos2(
-            rect.left() + padding,
-            rect.center().y - galley.size().y / 2.0,
-        ),
+        pos2(left, rect.center().y - galley.size().y / 2.0),
         galley,
         field_ink(theme, look),
     );
-    paint_chevron(
-        painter,
-        square.center(),
-        density.icon() * 0.5,
-        flip,
-        quiet_ink(theme, look, fill),
-    );
+    if let Some(flip) = flip {
+        paint_chevron(
+            painter,
+            square.center(),
+            density.icon() * 0.5,
+            flip,
+            quiet_ink(theme, look, fill),
+        );
+    }
     focus::paint_focus_ring(painter, rect, field_radius(theme, rect), look.focus, theme);
 }
 
@@ -3167,7 +3183,7 @@ fn states_sheet(painter: &Painter, rect: Rect, theme: &Theme) {
                 }
                 7 => {
                     let look = if typing { Look::FOCUS } else { *look };
-                    paint_dropdown(painter, place, theme, density, "Multiply", look, 0.0);
+                    paint_dropdown(painter, place, theme, density, "Multiply", look, Some(0.0));
                 }
                 _ => {
                     let sample = Sample {
@@ -3282,7 +3298,7 @@ fn open_sheet(painter: &Painter, rect: Rect, theme: &Theme) {
             density,
             "Multiply",
             Look::ACTIVE,
-            1.0,
+            Some(1.0),
         );
         let screen = Rect::from_min_max(anchor.min, pos2(cell.right(), rect.bottom()));
         let options = &SAMPLE_OPTIONS[..6];
@@ -3337,7 +3353,7 @@ fn open_sheet(painter: &Painter, rect: Rect, theme: &Theme) {
             density,
             "Overlay",
             Look::ACTIVE,
-            1.0,
+            Some(1.0),
         );
         let room = Rect::from_min_max(
             anchor.min,

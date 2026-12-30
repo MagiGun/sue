@@ -4,7 +4,7 @@
 //! labels, the playback range, keyframes, New Timeline and Change
 //! Settings). Every change to the picture is one undo step.
 
-use sue_core::txn::SetProperty;
+use sue_core::txn::{DespawnEntity, SetProperty};
 use sue_core::{EntityId, Time};
 use sue_model::{Sequence, SequenceEdit};
 use sue_wm::AppletContext;
@@ -15,6 +15,7 @@ use super::forms::{
 };
 use crate::anim;
 use crate::anim::audio::clips::{self, Op, Place};
+use crate::anim::audio::mix::{Strip, strip_of};
 use crate::anim::editing::range::{self, Operation};
 use crate::anim::editing::{self, Selection, TrackLabel};
 use crate::anim::motion::Ease;
@@ -114,7 +115,19 @@ impl SuePaint {
             return;
         };
         match action {
+            Action::Go { track, frame } | Action::GoKey { track, frame }
+                if sequence
+                    .tracks
+                    .get(track)
+                    .is_some_and(|track| track.kind == anim::AUDIO) =>
+            {
+                let arena = &cx.world.arena;
+                self.anim_ui.clips.choose(picture, None);
+                self.go_to_frame(arena, i64::from(frame));
+                self.pick_strip(arena, Strip::Track(track));
+            }
             Action::Go { track, frame } | Action::GoKey { track, frame } => {
+                self.anim_ui.mixer.let_go();
                 self.anim_ui.clips.choose(picture, None);
                 self.pick_timing(
                     &cx.world.arena,
@@ -145,6 +158,7 @@ impl SuePaint {
                 self.pick_timing(&cx.world.arena, track, frame, false);
             }
             Action::Select(selection) => {
+                self.anim_ui.mixer.let_go();
                 self.anim_ui.clips.choose(picture, None);
                 self.anim_ui.selection_picture = Some(picture);
                 if let Some(track) = selection.tracks.first().copied()
@@ -201,9 +215,13 @@ impl SuePaint {
                 to,
                 duplicate,
             } => {
-                let Some(track) = anim::setup::track_of_layer(&sequence, layer)
-                    .or_else(|| anim::track_of(&sequence, layer))
-                else {
+                let strip = strip_of(&sequence, layer);
+                let track = match strip {
+                    Some(Strip::Track(track)) => Some(track),
+                    _ => anim::setup::track_of_layer(&sequence, layer)
+                        .or_else(|| anim::track_of(&sequence, layer)),
+                };
+                let Some(track) = track else {
                     return;
                 };
                 let keys = &self.anim_ui.picked_keys;
@@ -218,7 +236,7 @@ impl SuePaint {
                                 range::shifted_keys(keys, length, offset, duplicate)
                                     .unwrap_or_default();
                             self.anim_ui.selection = Some(Selection::dragged(vec![track], to, to));
-                            self.pick_timing(&cx.world.arena, track, to, true);
+                            self.timeline_action(cx, Action::GoKey { track, frame: to });
                         }
                     }
                     Ok(None) => {}
@@ -280,14 +298,20 @@ impl SuePaint {
             }
             Action::AudioDelete(track) => {
                 self.anim_ui.clips.choose(picture, None);
-                Self::apply(
-                    cx,
-                    anim::set(
-                        picture,
-                        anim::without_track(&sequence, track),
-                        &tr!("delete-audio-track"),
-                    ),
+                self.anim_ui.mixer.let_go();
+                let mut edit = anim::set(
+                    picture,
+                    anim::without_track(&sequence, track),
+                    &tr!("delete-audio-track"),
                 );
+                // Its level and pan go with it.
+                if let Some(strip) = Strip::Track(track)
+                    .entity(&sequence)
+                    .filter(|id| cx.world.arena.get_by_id(*id).is_ok())
+                {
+                    edit = edit.then(DespawnEntity::new(strip));
+                }
+                Self::apply(cx, edit);
             }
             Action::AudioSettings(track) => {
                 self.anim_ui.audio_track = Some(track);
@@ -933,6 +957,10 @@ impl SuePaint {
     /// Keys the current layer at the frame shown: its pose there, with the selected interpolation.
     /// Keyframes are switched on for it first when they were off.
     pub(crate) fn key_layer_here(&mut self, cx: &mut AppletContext<'_>) {
+        if let Some(strip) = self.mixer_strip(&cx.world.arena) {
+            self.key_strip_here(cx, strip);
+            return;
+        }
         let (Some(picture), Some(layer)) =
             (self.picture(), self.writable_key_layer(&cx.world.arena))
         else {

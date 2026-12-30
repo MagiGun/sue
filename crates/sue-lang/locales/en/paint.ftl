@@ -7202,3 +7202,34 @@ keep-workspaces-back = Choose Window, Workspace, Import Workspace.
 keep-settings = Settings
 keep-settings-back = Sue's own files as they were, only to look things up. A new version may not read them.
 keep-paint-folder = Workspace files
+
+## The Audio Mixer (sue-picture/src/anim/audio/mix.rs, sue-paint/src/panels/timeline/mixer.rs)
+
+audio-mixer = Audio Mixer
+mixer-dialogue = Dialogue
+mixer-music = Music
+mixer-effects = Effects
+mixer-master = Master
+mixer-level = Level
+mixer-pan = Pan
+mixer-level-of = Level of { $name }
+mixer-pan-of = Pan of { $name }
+mixer-goes-to = Where { $name } goes
+mixer-keys-of = Level and pan keys of { $name }
+mixer-center = Center
+mixer-left = L { $value }
+mixer-right = R { $value }
+mixer-mute-letter = M
+mixer-solo-letter = S
+mixer-mute-help = Mute. A muted strip is never heard.
+mixer-solo-help = Solo. Only soloed strips are heard.
+mixer-overload = The mix is too loud. Turn Master down.
+mixer-empty = Import a sound first: File, Import, Audio.
+mixer-no-keys = { $name } has no keys yet. Click Add Keyframe in the Audio Mixer.
+mixer-change-level = Change Level
+mixer-change-pan = Change Pan
+mixer-mute = Mute { $name }
+mixer-unmute = Unmute { $name }
+mixer-solo = Solo { $name }
+mixer-send = Change Where Audio Goes
+mixer-stems-direct = Only in the full mix: { $tracks }

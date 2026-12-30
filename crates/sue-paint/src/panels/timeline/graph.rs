@@ -16,6 +16,7 @@ use sue_wm::ui::{self as wm_ui, Density, Space, TextRole};
 use sue_wm::{AppletContext, Theme};
 
 use super::Edit;
+use crate::anim::audio::mix;
 use crate::anim::motion::graph::{self, Drag, Side};
 use crate::anim::motion::{self, Ease};
 use crate::studio::SuePaint;
@@ -36,6 +37,8 @@ pub(crate) struct Graph {
     pending: Option<Pending>,
     scrubbing: bool,
     cancelled: bool,
+    /// What a mixer strip is called; a layer goes by its own name.
+    title: Option<String>,
     /// The plot, which takes Delete while it has the keyboard.
     plot: Option<egui::Id>,
     erase: bool,
@@ -149,7 +152,8 @@ impl<'a> Source<'a> {
             camera: camera::is_camera(arena, layer),
             world,
             lighting: motion::light::keyed(entity).then(|| motion::light::editable(arena, layer)),
-            locked: joints::locked(arena, sequence, picture, entity, joint),
+            locked: joints::locked(arena, sequence, picture, entity, joint)
+                || mix::strip_of(sequence, layer).is_some_and(|strip| strip.locked(sequence)),
             channel,
             joint,
         })
@@ -205,6 +209,8 @@ impl<'a> Source<'a> {
         const LIT_MEMBER: [&str; 20] = lit(&MEMBER);
         if let Some(joint) = &self.joint {
             &joint.names
+        } else if mix::is_strip(self.entity) {
+            &[mix::LEVEL, mix::PAN]
         } else if self.camera {
             &camera::VALUES
         } else if self.world.is_some() {
@@ -270,7 +276,8 @@ impl<'a> Source<'a> {
             | three::AMBIENT
             | three::FOG
             | three::FOG_HEIGHT
-            | three::OBJECT_SCALE => 100.0,
+            | three::OBJECT_SCALE
+            | mix::PAN => 100.0,
             camera::ANGLE => 1.0_f64.to_degrees(),
             _ => 1.0,
         }
@@ -290,7 +297,9 @@ impl<'a> Source<'a> {
             | three::AMBIENT
             | three::FOG
             | three::FOG_HEIGHT
-            | three::OBJECT_SCALE => "%",
+            | three::OBJECT_SCALE
+            | mix::PAN => "%",
+            mix::LEVEL => "dB",
             camera::ANGLE
             | motion::ROTATION
             | three::YAW
@@ -334,6 +343,8 @@ impl<'a> Source<'a> {
             ],
             camera::SCALE => [0.01, f64::INFINITY],
             motion::SCALE => [0.001, f64::INFINITY],
+            mix::LEVEL => [mix::SILENT, mix::LOUDEST],
+            mix::PAN => [-1.0, 1.0],
             _ => [f64::NEG_INFINITY, f64::INFINITY],
         }
     }
@@ -370,6 +381,9 @@ impl<'a> Source<'a> {
         }
         if self.joint.is_some() {
             return 0.0;
+        }
+        if mix::is_strip(self.entity) {
+            return mix::still(self.entity, self.name());
         }
         if self.camera {
             return camera::values(self.arena, self.entity.id(), Some(time), self.size)
@@ -500,7 +514,11 @@ impl<'a> Source<'a> {
                     self.entity.id(),
                     time,
                     &[(self.name(), value)],
-                    Ease::Smooth,
+                    if mix::is_strip(self.entity) {
+                        Ease::Linear
+                    } else {
+                        Ease::Smooth
+                    },
                 )
             });
         }
@@ -657,6 +675,9 @@ impl SuePaint {
     /// Layer commands follow the visible curve group. Refuse an old
     /// actor selection between a member change and the next graph pass.
     pub(crate) fn timeline_key_layer(&self, arena: &Arena) -> Option<EntityId> {
+        if let Some(strip) = self.mixer_strip(arena) {
+            return strip.entity(anim::timeline(arena, self.picture()?)?);
+        }
         let primary = self.key_target_layer(arena)?;
         let graph = &self.anim_ui.graph;
         if graph.open
@@ -675,8 +696,12 @@ impl SuePaint {
     }
 
     pub(crate) fn writable_key_layer(&self, arena: &Arena) -> Option<EntityId> {
-        self.timeline_key_layer(arena)
-            .filter(|&layer| anim::editing::range::layer_editable(arena, layer))
+        let layer = self.timeline_key_layer(arena)?;
+        let writable = match self.mixer_strip(arena) {
+            Some(strip) => !strip.locked(anim::timeline(arena, self.picture()?)?),
+            None => anim::editing::range::layer_editable(arena, layer),
+        };
+        writable.then_some(layer)
     }
 
     pub(super) fn graph_ui(
@@ -694,15 +719,26 @@ impl SuePaint {
             self.anim_ui.graph.set_open(false);
             return false;
         };
-        let Some(entity) = self
-            .key_target_layer(arena)
+        // The strip picked in the Audio Mixer comes before the layer.
+        let strip = self.mixer_strip(arena);
+        let Some(entity) = strip
+            .map_or_else(
+                || self.key_target_layer(arena),
+                |strip| strip.entity(sequence),
+            )
             .and_then(|layer| arena.get_by_id(layer).ok())
         else {
             self.anim_ui.graph.cancel();
             ui.painter().text(
                 area.center(),
                 Align2::CENTER_CENTER,
-                tr!("pick-a-layer-folder-first"),
+                match strip {
+                    Some(strip) => {
+                        let name = super::mixer::strip_name(sequence, strip);
+                        tr!("mixer-no-keys", name = name)
+                    }
+                    None => tr!("pick-a-layer-folder-first"),
+                },
                 theme.text_font(TextRole::Caption),
                 theme.text_muted(),
             );
@@ -710,9 +746,11 @@ impl SuePaint {
         };
         let frame = self.doc().map_or(0, |doc| doc.frame);
         let primary = entity.id();
-        let actor = self.active_figure(arena);
+        let actor = self.active_figure(arena).filter(|_| strip.is_none());
+        let title = strip.map(|strip| super::mixer::strip_name(sequence, strip));
         let mut inner = crate::panels::child(ui, area, "timeline-graph");
         let graph = &mut self.anim_ui.graph;
+        graph.title = title;
         let rig = graph.picker.sync(arena, primary, actor, self.figure_joint);
         if let Some(rig) = &rig
             && let Some(index) = graph.picker.show(&mut inner, area, rig, theme)

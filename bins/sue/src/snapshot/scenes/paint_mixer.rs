@@ -1,0 +1,189 @@
+//! The Audio Mixer at the sizes it is used in, its keys on the timeline
+//! and in the graph editor, and the sound export that writes the groups.
+
+use sue_core::txn::Batch;
+use sue_core::{Arena, EntityId, PCMFloat1D, Time};
+use sue_paint::anim::audio::mix::{self, Group, LEVEL, PAN, Strip};
+use sue_paint::anim::{self, motion::Ease};
+use sue_rice::RiceValue;
+
+use super::Tour;
+use super::paint_dialogs::click;
+
+type Edit = Batch<Arena>;
+
+/// A tone that swells and falls away, louder on one side.
+fn tone(pitch: f32, loud: f32, seconds: f32) -> PCMFloat1D {
+    let frames = (seconds * 48_000.0) as usize;
+    let samples = (0..frames)
+        .flat_map(|index| {
+            let time = index as f32 / 48_000.0;
+            let swell = 0.55 + 0.45 * (time * 5.0).sin();
+            let sample = (time * pitch * std::f32::consts::TAU).sin() * loud * swell;
+            [sample, sample * 0.8]
+        })
+        .collect();
+    PCMFloat1D::new(48_000, 2, samples).expect("a tone")
+}
+
+/// Changes the open picture's timeline with `edit`.
+fn change(
+    tour: &mut Tour<'_>,
+    edit: impl FnOnce(&Arena, EntityId, &sue_model::Sequence) -> Edit,
+) -> Result<(), String> {
+    tour.runtime
+        .with_context(&mut tour.camera.painter, tour.camera.now, |cx| {
+            let arena = &cx.world.arena;
+            let (picture, sequence) = arena
+                .iter()
+                .find_map(|(_, entity)| Some((entity.id(), anim::timeline(arena, entity.id())?)))
+                .ok_or("no timeline")?;
+            let edit = edit(arena, picture, sequence);
+            cx.apply(sue_wm::ArenaEdit(edit))
+                .map(|_| ())
+                .map_err(|error| error.to_string())
+        })
+}
+
+pub(super) fn sounds(tour: &mut Tour<'_>) -> Result<(), String> {
+    for (name, pitch, loud, seconds, at, group) in [
+        ("Mira", 220.0, 0.5, 2.4, 6, Some(Group::Dialogue)),
+        ("Theo", 160.0, 0.4, 1.6, 40, Some(Group::Dialogue)),
+        ("Theme", 330.0, 0.45, 4.0, 0, Some(Group::Music)),
+        (
+            "Rain on the window",
+            90.0,
+            0.3,
+            3.5,
+            10,
+            Some(Group::Effects),
+        ),
+        ("Room", 60.0, 0.12, 4.0, 0, None),
+    ] {
+        change(tour, |_, picture, sequence| {
+            anim::add_audio(picture, sequence, name, tone(pitch, loud, seconds), at).0
+        })?;
+        change(tour, |_, picture, sequence| {
+            let mut after = sequence.clone();
+            let track = *anim::audio_tracks(&after).last().expect("a track");
+            mix::set_group(&mut after, track, group);
+            anim::set(picture, after, "Group")
+        })?;
+    }
+    for (strip, channel, value, frame, keyed) in [
+        (0, PAN, -0.3, 0, false),
+        (1, PAN, 0.35, 0, false),
+        (1, LEVEL, -4.5, 0, false),
+        (2, LEVEL, -9.0, 0, true),
+        (2, LEVEL, -18.0, 30, true),
+        (2, LEVEL, -6.0, 60, true),
+        (3, LEVEL, -7.5, 0, false),
+    ] {
+        change(tour, |arena, picture, sequence| {
+            let strip = Strip::Track(anim::audio_tracks(sequence)[strip]);
+            let time = Time::from_frames(frame, sequence.rate);
+            let edit = if keyed && frame == 0 {
+                strip.key_here(arena, picture, sequence, time, Ease::Linear)
+            } else {
+                strip.set(arena, picture, sequence, channel, value, time, Ease::Linear)
+            };
+            edit.expect("an edit")
+        })?;
+    }
+    Ok(())
+}
+
+/// A picture of the mixer while the timeline runs.
+fn playing(tour: &mut Tour<'_>, name: &str) -> Result<(), String> {
+    let path = tour.dir.join(format!("{name}.png"));
+    tour.camera.shoot_after(&mut tour.runtime, &path, 30)?;
+    tour.taken(path);
+    Ok(())
+}
+
+/// `SUE_SNAPSHOT_ONLY=mixer`.
+pub(super) fn scenes(tour: &mut Tour<'_>) -> Result<(), String> {
+    tour.camera.size = [1600, 1000];
+    super::open_paint(tour);
+    tour.settle();
+    timeline(tour)?;
+    sounds(tour)?;
+    tour.paint_command("view.fit");
+    tour.paint_command("anim.first");
+    tour.runtime.shell.clear_notices();
+    tour.paint_command("window.audio_mixer");
+    tour.shoot_entering("mixer-1-open", 12)?;
+    // The strip picked shows its keys to the graph editor too.
+    click(tour, "Theme")?;
+    for _ in 0..24 {
+        tour.paint_command("anim.next");
+    }
+    tour.shoot_entering("mixer-2-picked", 12)?;
+    tour.paint_command("anim.graph");
+    tour.shoot_entering("mixer-3-graph", 12)?;
+    tour.paint_command("anim.graph");
+    tour.settle();
+    tour.paint_command("anim.play");
+    playing(tour, "mixer-4-playing")?;
+    // Far too loud: the mark over Master's meter.
+    change(tour, |arena, picture, sequence| {
+        Strip::Master
+            .set(
+                arena,
+                picture,
+                sequence,
+                LEVEL,
+                12.0,
+                Time::ZERO,
+                Ease::Linear,
+            )
+            .expect("an edit")
+    })?;
+    playing(tour, "mixer-5-overload")?;
+    tour.paint_command("anim.play");
+    tour.paint_command("edit.undo");
+    tour.paint_command("anim.export.audio");
+    tour.settle();
+    click(
+        tour,
+        "Also write Dialogue, Music and Effects as files of their own",
+    )?;
+    tour.shoot_entering("mixer-6-export", 12)?;
+    tour.paint_go(&["dialog/close"]);
+    tour.settle();
+    tour.camera.size = [1024, 600];
+    tour.settle();
+    tour.shoot_entering("mixer-7-small", 12)?;
+    tour.set("display.interface", RiceValue::Text("tablet".to_owned()));
+    for (name, size) in [("wide", [1180, 820]), ("tall", [820, 1180])] {
+        tour.camera.size = size;
+        tour.settle();
+        tour.shoot_entering(&format!("mixer-8-tablet-{name}"), 12)?;
+    }
+    tour.set("display.interface", RiceValue::Text("phone".to_owned()));
+    for (name, size) in [("tall", [360, 740]), ("short", [740, 360])] {
+        tour.camera.size = size;
+        tour.paint_go(&["sheet/close"]);
+        tour.settle();
+        tour.paint_command("window.audio_mixer");
+        tour.shoot_entering(&format!("mixer-9-phone-{name}"), 12)?;
+    }
+    Ok(())
+}
+
+/// A timeline of four seconds on the sample picture.
+pub(super) fn timeline(tour: &mut Tour<'_>) -> Result<(), String> {
+    tour.runtime
+        .with_context(&mut tour.camera.painter, tour.camera.now, |cx| {
+            let arena = &cx.world.arena;
+            let picture = arena
+                .iter()
+                .find(|(_, entity)| sue_model::picture::size(entity).is_some())
+                .map(|(_, entity)| entity.id())
+                .ok_or("no picture")?;
+            let edit = anim::new_timeline(arena, picture, 24, 96);
+            cx.apply(sue_wm::ArenaEdit(edit))
+                .map(|_| ())
+                .map_err(|error| error.to_string())
+        })
+}

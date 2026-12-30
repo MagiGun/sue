@@ -278,6 +278,7 @@ const WINDOW_PALETTES: [&[(&str, Palette)]; 5] = [
         ("window.layer_property", Palette::LayerProperty),
         ("window.cels", Palette::Cels),
         ("window.timeline", Palette::Timeline),
+        ("window.audio_mixer", Palette::Mixer),
     ],
     &[
         ("window.navigator", Palette::Navigator),
@@ -841,6 +842,7 @@ pub fn menus() -> Vec<Menu> {
                         item("anim.storyboard.next"),
                     ],
                 ),
+                item("anim.audio.mixer"),
                 sub(
                     &tr!("show-animation-cels"),
                     vec![

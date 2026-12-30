@@ -13,6 +13,7 @@ pub(crate) mod forms;
 mod graph;
 mod lip_cues;
 pub(crate) mod menu;
+mod mixer;
 pub(crate) mod pins;
 mod playback;
 pub(crate) mod presets;
@@ -163,6 +164,7 @@ pub(crate) const MENU: &[&str] = &[
     "anim.time_unit.frames",
     "anim.time_unit.seconds",
     "anim.time_unit.timecode",
+    "anim.audio.mixer",
     "anim.audio.settings",
     "anim.audio.clip_delete",
     "anim.export.audio",
@@ -309,6 +311,8 @@ pub(crate) struct AnimUi {
     pub sound_export: Option<ExportDialog>,
     /// The sound page's settings, as last kept.
     pub sound_settings: Option<SoundSettings>,
+    /// The Audio Mixer: the strip picked and its meters.
+    pub mixer: mixer::MixerUi,
     /// The audio track last picked.
     pub audio_track: Option<usize>,
     /// The audio clip chosen, and a drag of it.
