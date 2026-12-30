@@ -112,3 +112,20 @@ pub use tokens::{
     set_pixels_per_point, snap, snap_line, snap_rect,
 };
 pub use tooltip::{Side, Tip, tip_beside, tooltip};
+
+/// `at` on the screen, in the points `ui` is laid out in. The two differ
+/// on a layer that is drawn larger or smaller, as a graph of nodes is.
+pub(crate) fn within(ui: &egui::Ui, at: egui::Pos2) -> egui::Pos2 {
+    match ui.ctx().layer_transform_from_global(ui.layer_id()) {
+        Some(inwards) => inwards * at,
+        None => at,
+    }
+}
+
+/// Where `rect` of `ui` is on the screen (see [`within`]).
+pub(crate) fn on_screen(ui: &egui::Ui, rect: egui::Rect) -> egui::Rect {
+    match ui.ctx().layer_transform_to_global(ui.layer_id()) {
+        Some(outwards) => outwards * rect,
+        None => rect,
+    }
+}

@@ -1227,10 +1227,9 @@ pub fn context_menu(
     let id = context_id(response.id);
     let mut shown: Shown = ctx.data(|data| data.get_temp(id)).unwrap_or_default();
     if response.secondary_clicked() {
-        shown.at = response
-            .interact_pointer_pos()
-            .or_else(|| ctx.input(|input| input.pointer.latest_pos()))
-            .unwrap_or_else(|| response.rect.left_bottom());
+        shown.at = ctx
+            .input(|input| input.pointer.interact_pos())
+            .unwrap_or_else(|| super::on_screen(ui, response.rect).left_bottom());
         shown.menu.open();
     }
     let event = shown.menu.show(

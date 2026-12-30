@@ -428,7 +428,8 @@ impl<'a> Dial<'a> {
             && let Some(at) = response.interact_pointer_pos()
         {
             let mut held: Held = ui.data(|data| data.get_temp(held_key)).unwrap_or_else(|| {
-                let from = ui.input(|input| input.pointer.press_origin()).unwrap_or(at);
+                let from = ui.input(|input| input.pointer.press_origin());
+                let from = from.map_or(at, |from| super::within(ui, from));
                 Held {
                     raw: self.raw_of(old),
                     last: from,
@@ -492,7 +493,7 @@ impl<'a> Dial<'a> {
         // right-click menu.
         let on_ring = || {
             ui.input(|input| input.pointer.interact_pos())
-                .is_some_and(|at| !in_middle(at))
+                .is_some_and(|at| !in_middle(super::within(ui, at)))
         };
         let reset = enabled
             && self.default.is_some()
@@ -539,6 +540,7 @@ impl<'a> Dial<'a> {
             ..look
         };
         let pointer = ui.input(|input| input.pointer.latest_pos());
+        let pointer = pointer.map(|at| super::within(ui, at));
         let middle_hot =
             enabled && response.hovered() && !response.dragged() && pointer.is_some_and(in_middle);
         let face_look = Face {
