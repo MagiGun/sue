@@ -14,6 +14,7 @@ use sue_wm::{AppletContext, Theme};
 
 use super::icon;
 use crate::anim;
+use crate::anim::audio::Mixer;
 use crate::anim::audio::mix::{self, Group, LEVEL, LOUDEST, PAN, SILENT, Strip};
 use crate::anim::motion;
 use crate::studio::SuePaint;
@@ -451,7 +452,7 @@ impl MixerUi {
     ) {
         let strips = Strip::all(sequence);
         self.meters.retain(|(strip, _)| strips.contains(strip));
-        let Some((mixer, now)) = sound.playing(transport) else {
+        let Some((mix, now)) = sound.playing(transport) else {
             self.read = None;
             let fall = 10_f64.powf(-FALL * f64::from(ui.input(|input| input.stable_dt)) / 20.0);
             let mut moving = false;
@@ -466,6 +467,12 @@ impl MixerUi {
             }
             return;
         };
+        self.measure(&mix, now, strips);
+        ui.ctx().request_repaint();
+    }
+
+    /// Moves the meters on to sample `now` of `mix`.
+    fn measure(&mut self, mix: &Mixer, now: u64, strips: Vec<Strip>) {
         let from = match self.read {
             Some(read) if (read..=read + STRETCH).contains(&now) => read,
             // Playback starts, or went back to its first frame.
@@ -478,7 +485,7 @@ impl MixerUi {
         self.read = Some(now);
         let passed = (now - from) as f64 / f64::from(anim::MIX_RATE);
         let fall = 10_f64.powf(-FALL * passed / 20.0) as f32;
-        let peaks = mixer.peaks(from..now);
+        let peaks = mix.peaks(from..now);
         for strip in strips {
             let mut meter = self.meter(strip);
             let peak = peaks.of(strip);
@@ -491,7 +498,6 @@ impl MixerUi {
                 None => self.meters.push((strip, meter)),
             }
         }
-        ui.ctx().request_repaint();
     }
 }
 
@@ -712,6 +718,20 @@ impl Shown<'_> {
                 let group = chosen.checked_sub(1).map(|index| Group::ALL[index]);
                 asks.push(Ask::Send(track, group));
             }
+        } else if strip == Strip::Master && self.meter.over {
+            // The mark on the meter in words.
+            let row = take(&mut top, control);
+            let mut words = egui::text::LayoutJob::simple_singleline(
+                tr!("mixer-too-loud"),
+                theme.text_font(TextRole::Caption),
+                theme.danger(),
+            );
+            words.wrap = egui::text::TextWrapping::truncate_at_width(row.width());
+            let galley = ui.painter().layout_job(words);
+            let at = Align2::CENTER_CENTER.anchor_size(row.center(), galley.size());
+            ui.painter().galley(at.min, galley, theme.danger());
+            let response = ui.interact(row, ui.scope_id().with("mixer-over-words"), Sense::hover());
+            wm_ui::tooltip(response, &wm_ui::Tip::new(&tr!("mixer-overload")), theme);
         }
     }
 

@@ -7223,6 +7223,7 @@ mixer-mute-letter = M
 mixer-solo-letter = S
 mixer-mute-help = Mute. A muted strip is never heard.
 mixer-solo-help = Solo. Only soloed strips are heard.
+mixer-too-loud = Too loud
 mixer-overload = The mix is too loud. Turn Master down.
 mixer-empty = Import a sound first: File, Import, Audio.
 mixer-no-keys = { $name } has no keys yet. Click Add Keyframe in the Audio Mixer.

@@ -5,6 +5,7 @@ use sue_core::txn::Batch;
 use sue_core::{Arena, EntityId, PCMFloat1D, Time};
 use sue_paint::anim::audio::mix::{self, Group, LEVEL, PAN, Strip};
 use sue_paint::anim::{self, motion::Ease};
+use sue_platform::{AudioSink, AudioStreamInfo, NullAudio, RealtimeStatus};
 use sue_rice::RiceValue;
 
 use super::Tour;
@@ -93,9 +94,53 @@ pub(super) fn sounds(tour: &mut Tour<'_>) -> Result<(), String> {
     Ok(())
 }
 
+/// A device that plays as much as a screen refresh takes each time it is
+/// fed, so the meters have something to show.
+struct Speakers(NullAudio);
+
+impl AudioSink for Speakers {
+    fn info(&self) -> &AudioStreamInfo {
+        self.0.info()
+    }
+    fn free_frames(&self) -> usize {
+        self.0.free_frames()
+    }
+    fn queued_frames(&self) -> usize {
+        self.0.queued_frames()
+    }
+    fn push(&mut self, samples: &[f32]) -> usize {
+        let pushed = self.0.push(samples);
+        self.0.advance(800);
+        pushed
+    }
+    fn clear(&mut self) {
+        self.0.clear();
+    }
+    fn replace(&mut self, samples: &[f32]) {
+        self.0.replace(samples);
+    }
+    fn set_playing(&mut self, playing: bool) {
+        self.0.set_playing(playing);
+    }
+    fn set_volume(&mut self, volume: f32) {
+        self.0.set_volume(volume);
+    }
+    fn played_frames(&self) -> u64 {
+        self.0.played_frames()
+    }
+    fn underruns(&self) -> u64 {
+        0
+    }
+    fn realtime(&self) -> RealtimeStatus {
+        self.0.realtime()
+    }
+}
+
 /// A picture of the mixer while the timeline runs.
 fn playing(tour: &mut Tour<'_>, name: &str) -> Result<(), String> {
     let path = tour.dir.join(format!("{name}.png"));
+    let speakers = Speakers(NullAudio::new(anim::MIX_RATE, 2, 24_000));
+    tour.runtime.engine.audio = Some(Box::new(speakers));
     tour.camera.shoot_after(&mut tour.runtime, &path, 30)?;
     tour.taken(path);
     Ok(())
@@ -149,7 +194,7 @@ pub(super) fn scenes(tour: &mut Tour<'_>) -> Result<(), String> {
         "Also write Dialogue, Music and Effects as files of their own",
     )?;
     tour.shoot_entering("mixer-6-export", 12)?;
-    tour.paint_go(&["dialog/close"]);
+    click(tour, "Cancel")?;
     tour.settle();
     tour.camera.size = [1024, 600];
     tour.settle();
@@ -158,6 +203,7 @@ pub(super) fn scenes(tour: &mut Tour<'_>) -> Result<(), String> {
     for (name, size) in [("wide", [1180, 820]), ("tall", [820, 1180])] {
         tour.camera.size = size;
         tour.settle();
+        tour.paint_command("anim.audio.mixer");
         tour.shoot_entering(&format!("mixer-8-tablet-{name}"), 12)?;
     }
     tour.set("display.interface", RiceValue::Text("phone".to_owned()));
@@ -165,7 +211,7 @@ pub(super) fn scenes(tour: &mut Tour<'_>) -> Result<(), String> {
         tour.camera.size = size;
         tour.paint_go(&["sheet/close"]);
         tour.settle();
-        tour.paint_command("window.audio_mixer");
+        tour.paint_command("anim.audio.mixer");
         tour.shoot_entering(&format!("mixer-9-phone-{name}"), 12)?;
     }
     Ok(())
