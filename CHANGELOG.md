@@ -13,6 +13,37 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Paint with 16 bits a channel. Pick 16 bit under Color depth in New, or
+  in Canvas Properties for a picture you have. Soft shades then show no
+  bands, even after strong corrections. Sue files, PSD, PSB, PNG, TIFF,
+  PPM and JPEG XL keep all of it, and a 16-bit file opens as a 16-bit
+  picture. Pictures have 8 bits unless you choose 16.
+
+- OpenEXR, for work with Nuke, After Effects, Blender and Fusion. Open a
+  file with all its layers, and write pictures and image sequences in
+  linear light, with their layers if you like. A picture with a World
+  Space camera can also give its color, light, shadow, ink, depth, object
+  masks and motion.
+
+- Movies for editing programs: Export Animation writes ProRes 422 HQ, and
+  ProRes 4444 with transparency, on every system.
+
+- MP4 movies on Linux, macOS and FreeBSD through an installed ffmpeg, and
+  in browsers that can make them.
+
+- Render Queue: press Add to Queue in an export dialog and draw on. Sue
+  makes one export after another and goes on after it was closed.
+  Computers only.
+
+- Audio Mixer: a fader, a pan dial, mute, solo and a meter for every
+  audio track, for Dialogue, Music and Effects, and for Master. Level and
+  pan can have keys. Audio export can also write Dialogue, Music and
+  Effects as files of their own.
+
+- Edit lists for Premiere, DaVinci Resolve, Avid and Hiero. Export Edit
+  List writes the storyboard as OpenTimelineIO or EDL with a movie for
+  each shot and the sounds. Import Edit List brings the revised cut back.
+
 - Save your things before an update. Sue offers to copy your projects,
   unsaved work, brushes, materials, color sets, Auto Actions and
   workspaces into a folder in Documents, Downloads or wherever you choose.
