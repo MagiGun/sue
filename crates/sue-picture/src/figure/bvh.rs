@@ -1,4 +1,5 @@
-//! Local Biovision Hierarchy motion clips for Sue's drawing figures.
+//! Local motion clips for Sue's drawing figures: Biovision Hierarchy
+//! text, and the first take of an FBX file.
 //!
 //! Parse once, then sample whichever frame the artist scrubs to. A clip
 //! owns only its hierarchy, a mapping to Sue's body and the source channel
@@ -13,11 +14,15 @@ use super::{Body, Kind, Mat3, Pose};
 mod names;
 mod reader;
 mod retarget;
+mod take;
 #[cfg(test)]
 mod tests;
 
 /// Limit a file read to this many bytes plus one to detect oversize files.
 pub const MAX_BYTES: usize = 16 * 1024 * 1024;
+
+/// Limit reading any motion file to this many bytes plus one.
+pub const MAX_FILE: usize = crate::model3d::MAX_FBX;
 
 /// Why a file could not be used. Messages never include file contents.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -37,15 +42,13 @@ pub enum Error {
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Limit(limit) => write!(f, "BVH exceeds the limit of {limit}"),
+            Self::Limit(limit) => write!(f, "The motion exceeds the limit of {limit}"),
             Self::Encoding => f.write_str("BVH must be UTF-8 or ASCII text"),
             Self::Syntax { byte, expected } => {
                 write!(f, "Invalid BVH near byte {byte}, expected {expected}")
             }
-            Self::NoBody => {
-                f.write_str("No recognized body joints with rotation channels in this BVH")
-            }
-            Self::Ambiguous => f.write_str("Conflicting body joint names in this BVH"),
+            Self::NoBody => f.write_str("No recognized body joints that turn"),
+            Self::Ambiguous => f.write_str("Conflicting body joint names"),
         }
     }
 }
@@ -98,6 +101,17 @@ impl fmt::Debug for Sequence {
 /// clips and hierarchies with no recognizable moving body part are errors.
 pub fn parse(bytes: &[u8]) -> Result<Sequence, Error> {
     reader::read(bytes).map(|clip| Sequence(Arc::new(clip)))
+}
+
+/// Read a motion file, whichever kind it is, or say why it cannot be.
+pub fn open(bytes: &[u8]) -> Result<Sequence, String> {
+    let clip = if crate::model3d::is_fbx(bytes) {
+        take::read(&crate::model3d::take(bytes)?)
+    } else {
+        reader::read(bytes)
+    };
+    clip.map(|clip| Sequence(Arc::new(clip)))
+        .map_err(|error| error.to_string())
 }
 
 impl Sequence {

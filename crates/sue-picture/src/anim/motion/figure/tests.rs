@@ -41,6 +41,100 @@ fn pose(value: &Sample, angle: f32, x: f32) -> Sample {
 }
 
 #[test]
+fn a_whole_motion_takes_the_place_of_the_keys_it_covers_in_one_step() {
+    let (mut arena, picture) = scene();
+    let layer = actor_layer(&mut arena, picture, model::new_model("Body"));
+    let base = current(&arena, layer, at(0)).unwrap();
+    for (frame, angle) in [(0, 5.), (4, 90.), (12, 40.)] {
+        key(
+            &arena,
+            layer,
+            at(frame),
+            &pose(&base, angle, 0.),
+            Ease::Smooth,
+        )
+        .unwrap()
+        .apply(&mut arena)
+        .unwrap();
+    }
+    let before = arena.get_by_id(layer).unwrap().clone();
+    let motion: Vec<_> = (2..=8)
+        .map(|frame| (at(frame), pose(&base, frame as f32 * 60., 1.)))
+        .collect();
+    let mut history = UndoStack::new();
+    let edit = key_all(&arena, layer, &motion).unwrap();
+    history.apply(&mut arena, edit).unwrap();
+    for (frame, angle) in [
+        (0, 5.),
+        (2, 120.),
+        (3, 180.),
+        (4, -120.),
+        (8, 120.),
+        (12, 40.),
+    ] {
+        let now = sample(&arena, layer, at(frame)).unwrap();
+        let off = (now.pose.0[0][2] - angle).rem_euclid(360.);
+        assert!(off.min(360. - off) < 1e-3, "{frame}: {:?}", now.pose.0[0]);
+    }
+    // What stands still has a key at either end only.
+    let animation = arena.get_by_id(layer).unwrap().ext::<Animation>().unwrap();
+    let keys = |tail: &str| {
+        let (_, curve) = animation
+            .channels()
+            .find(|(name, _)| name.ends_with(tail))
+            .unwrap();
+        curve.keys().len()
+    };
+    assert_eq!((keys("body.position.x"), keys("body.joint.0.z")), (4, 9));
+    history.undo(&mut arena).unwrap();
+    assert_eq!(*arena.get_by_id(layer).unwrap(), before);
+    // Times have to go up, and a pose has to fit.
+    assert!(key_all(&arena, layer, &[]).is_none());
+    assert!(key_all(&arena, layer, &[motion[1].clone(), motion[0].clone()]).is_none());
+    let mut short = motion;
+    short[1].1.pose.0.pop();
+    assert!(key_all(&arena, layer, &short).is_none());
+}
+
+/// The first of the files in `SUE_FBX_SAMPLE`, put on a figure whole.
+#[test]
+#[ignore = "needs a motion file"]
+fn a_real_motion_goes_on_the_timeline_in_moments() {
+    let files = std::env::var("SUE_FBX_SAMPLE").unwrap();
+    let bytes = std::fs::read(files.split(';').next().unwrap()).unwrap();
+    let start = std::time::Instant::now();
+    let clip = model::bvh::open(&bytes).unwrap();
+    let read = start.elapsed();
+    let (mut arena, picture) = scene();
+    let layer = actor_layer(&mut arena, picture, model::new_model("Body"));
+    let base = current(&arena, layer, at(0)).unwrap();
+    let body = model::Body::default();
+    let motion: Vec<_> = (0..clip.frame_count())
+        .map(|frame| {
+            let mut now = base.clone();
+            now.pose = clip.sample(frame, &base.pose, &body, false).unwrap();
+            (at(frame as i64), now)
+        })
+        .collect();
+    let posed = start.elapsed();
+    let mut edit = key_all(&arena, layer, &motion).unwrap();
+    edit.apply(&mut arena).unwrap();
+    let put = start.elapsed();
+    for frame in (0..motion.len()).step_by(7) {
+        sample(&arena, layer, at(frame as i64)).unwrap();
+    }
+    println!(
+        "{} frames, {} of its joints: read {read:?}, posed {:?}, put {:?}, {} looked at {:?}",
+        motion.len(),
+        clip.mapped_joints(),
+        posed - read,
+        put - posed,
+        motion.len().div_ceil(7),
+        start.elapsed() - put
+    );
+}
+
+#[test]
 fn figure_keys_unwrap_both_turns_out_of_order_and_preserve_other_motion() {
     let (mut arena, picture) = scene();
     let layer = actor_layer(&mut arena, picture, model::new_model("Body"));

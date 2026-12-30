@@ -1,30 +1,37 @@
-//! Static FBX 7.x. Resolve the scene once, baking each instance into
-//! measured, right-handed triangle data. Sue then stores and edits the
-//! same self-contained GLB it uses for other imported models. The reader
-//! is memory-only, including images. FBX paths are never opened.
+//! FBX 7.x: meshes, rigs and blend shapes. Resolve the scene once,
+//! baking each instance into measured, right-handed triangle data. Sue
+//! then stores and edits the same self-contained GLB it uses for other
+//! imported models. The reader is memory-only, including images. FBX
+//! paths are never opened.
 
 mod ascii;
 mod binary;
 mod glb;
 mod mesh;
+mod motion;
 mod read;
+mod rig;
 mod scene;
 #[cfg(test)]
 mod tests;
 mod transform;
 pub(super) mod triangulate;
 
+pub(crate) use motion::Take;
+
 use super::{Gltf, Parsed, Placement, Surface};
 
 const GENERATOR: &str = "Sue static FBX 1";
 const MIB: usize = 1024 * 1024;
-const MAX_FILE: usize = if cfg!(target_arch = "wasm32") {
+pub(crate) const MAX_FILE: usize = if cfg!(target_arch = "wasm32") {
     32 * MIB
 } else {
     64 * MIB
 };
 const MAX_POINTS: usize = 320_000;
 const MAX_CORNERS: usize = 750_000;
+/// Points of all blend shapes together, twelve bytes each.
+const MAX_SHAPED: usize = 6_000_000;
 const MAX_DEPTH: usize = 48;
 
 fn invalid() -> String {
@@ -40,7 +47,8 @@ fn charge(left: &mut usize, count: usize) -> Result<(), String> {
     Ok(())
 }
 
-pub(super) fn import(bytes: Vec<u8>, name: &str) -> Result<super::Entity, String> {
+/// The file as Sue keeps it, and what is in it.
+pub(super) fn open(bytes: Vec<u8>) -> Result<(Gltf, Parsed), String> {
     let gltf = read(&bytes)?;
     drop(bytes);
     let parsed = super::parse(&gltf)?;
@@ -62,10 +70,28 @@ pub(super) fn import(bytes: Vec<u8>, name: &str) -> Result<super::Entity, String
             return Err(tr!("model-fbx-texture"));
         }
     }
-    Ok(super::plain_model(name, &parsed, gltf.to_glb()))
+    Ok((gltf, parsed))
+}
+
+/// Whether `bytes` say they are an FBX file, of any version.
+pub(crate) fn is_fbx(bytes: &[u8]) -> bool {
+    let text = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes);
+    bytes.starts_with(b"Kaydara FBX Binary") || text.starts_with(b"; FBX")
+}
+
+/// How the bones of a file move.
+pub(crate) fn take(bytes: &[u8]) -> Result<Take, String> {
+    with_tree(bytes, motion::read)
 }
 
 fn read(bytes: &[u8]) -> Result<Gltf, String> {
+    with_tree(bytes, scene::convert)
+}
+
+fn with_tree<T>(
+    bytes: &[u8],
+    read: impl FnOnce(&read::Node<'_>) -> Result<T, String>,
+) -> Result<T, String> {
     if bytes.len() > MAX_FILE {
         return Err(large());
     }
@@ -75,7 +101,7 @@ fn read(bytes: &[u8]) -> Result<Gltf, String> {
     } else {
         ascii::read(bytes, &mut budget)?
     };
-    scene::convert(&tree)
+    read(&tree)
 }
 
 /// Only our converter emits this tag. Its flattened nodes already have

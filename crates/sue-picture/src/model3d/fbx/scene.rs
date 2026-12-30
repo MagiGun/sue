@@ -6,34 +6,40 @@ use std::collections::HashMap;
 use super::glb::Writer;
 use super::mesh::Mesh;
 use super::read::{Node, Value};
+use super::rig::{Rig, Shown};
 use super::transform::{Affine, Frame, World, bad};
-use super::{Gltf, MAX_DEPTH, MIB, charge, invalid, large};
+use super::{Gltf, MAX_DEPTH, MAX_FILE, charge, invalid, large};
 
-struct Object<'a> {
-    node: &'a Node<'a>,
-    // Parent Model, Material's diffuse Texture, or Texture's Video.
-    source: Option<usize>,
-    // Instances for a Geometry, material slots for a Model.
-    links: Vec<usize>,
-    world: Option<(World, usize)>,
-    geometric: Affine,
+const MAX_OBJECTS: usize = 40_000;
+
+pub(super) struct Object<'a> {
+    pub node: &'a Node<'a>,
+    // Parent Model, Material's diffuse Texture, Texture's Video, or the
+    // bone of a Cluster.
+    pub source: Option<usize>,
+    // Instances for a Geometry, material slots for a Model, the parts of
+    // a Deformer.
+    pub links: Vec<usize>,
+    // The skins and blend shapes of a Geometry.
+    pub deformers: Vec<usize>,
+    // A Material whose picture's clear parts are holes.
+    clear: bool,
+    pub world: Option<(World, usize)>,
+    pub geometric: Affine,
 }
 
 fn objects<'a>(tree: &'a Node<'a>) -> Result<Vec<Object<'a>>, String> {
     let nodes = &tree.child("Objects").ok_or_else(invalid)?.children;
-    if nodes.len() > 8192 {
+    if nodes.len() > MAX_OBJECTS {
         return Err(large());
     }
     let mut objects = Vec::with_capacity(nodes.len());
     let mut ids = HashMap::with_capacity(nodes.len());
     for node in nodes {
         match (node.key, node.string(2)) {
-            ("Model" | "NodeAttribute", Some("LimbNode" | "Limb" | "Skeleton"))
-            | ("Geometry", Some("Shape"))
-            | ("Deformer" | "AnimationCurve" | "Constraint" | "ControlSetPlug", _) => {
-                return Err(tr!("model-fbx-motion"));
-            }
-            ("Geometry", Some("Mesh")) => {}
+            // A rig's handles are curves. Without a mesh beside them the
+            // file has nothing to show, which the writer says.
+            ("Geometry", Some("Mesh" | "Shape" | "NurbsCurve" | "Line")) => {}
             ("Geometry", _) => return Err(tr!("model-fbx-mesh")),
             _ => {}
         }
@@ -45,6 +51,8 @@ fn objects<'a>(tree: &'a Node<'a>) -> Result<Vec<Object<'a>>, String> {
             node,
             source: None,
             links: Vec::new(),
+            deformers: Vec::new(),
+            clear: false,
             world: None,
             geometric: Affine::IDENTITY,
         });
@@ -72,11 +80,19 @@ fn objects<'a>(tree: &'a Node<'a>) -> Result<Vec<Object<'a>>, String> {
                 }
                 ("OO", "Geometry", "Model") => objects[from].links.push(to),
                 ("OO", "Material", "Model") => objects[to].links.push(from),
+                ("OO", "Deformer", "Geometry") => objects[to].deformers.push(from),
+                ("OO", "Deformer" | "Geometry", "Deformer") => objects[to].links.push(from),
+                ("OO", "Model", "Deformer") => objects[to].source = Some(from),
                 ("OO", "Video", "Texture") => objects[to].source = Some(from),
                 ("OP", "Texture", "Material")
                     if matches!(c.string(3), Some("DiffuseColor" | "Diffuse" | "BaseColor")) =>
                 {
                     objects[to].source.get_or_insert(from);
+                }
+                ("OP", "Texture", "Material")
+                    if matches!(c.string(3), Some("TransparentColor" | "TransparencyFactor")) =>
+                {
+                    objects[to].clear = true;
                 }
                 ("OO", "Texture", "Material") => {
                     objects[to].source.get_or_insert(from);
@@ -192,8 +208,8 @@ impl Images {
 
 fn materials(objects: &mut [Object<'_>], out: &mut Writer) -> Result<(), String> {
     let mut images = Images {
-        bytes_left: 16 * MIB,
-        pixels_left: 16 * MIB,
+        bytes_left: MAX_FILE,
+        pixels_left: MAX_FILE,
         by_video: HashMap::new(),
     };
     let mut slots = vec![None; objects.len()];
@@ -211,7 +227,10 @@ fn materials(objects: &mut [Object<'_>], out: &mut Writer) -> Result<(), String>
             .map(|tex| images.image(objects, tex, out))
             .transpose()?
             .flatten();
-        slots[at] = Some(out.material(node.label(), tint, image)?);
+        // No one ships a material nobody can see: zero is a leftover.
+        let opacity = node.scalar("Opacity", 1.)?;
+        let opacity = if opacity > 0. { opacity.min(1.) } else { 1. };
+        slots[at] = Some(out.material(node.label(), tint, image, (object.clear, opacity))?);
     }
     for model in objects.iter_mut().filter(|o| o.node.key == "Model") {
         for slot in &mut model.links {
@@ -221,34 +240,54 @@ fn materials(objects: &mut [Object<'_>], out: &mut Writer) -> Result<(), String>
     Ok(())
 }
 
-pub(super) fn convert(tree: &Node<'_>) -> Result<Gltf, String> {
-    let axes = Affine::axes(tree)?;
+/// The file's objects, each Model where it stands.
+pub(super) fn models<'a>(tree: &'a Node<'a>) -> Result<Vec<Object<'a>>, String> {
     let mut objects = objects(tree)?;
-    let mut out = Writer::new();
-    materials(&mut objects, &mut out)?;
     for i in 0..objects.len() {
         if objects[i].node.key == "Model" {
             resolve(&mut objects, i)?;
         }
     }
+    Ok(objects)
+}
+
+pub(super) fn convert(tree: &Node<'_>) -> Result<Gltf, String> {
+    let axes = Affine::axes(tree)?;
+    let mut objects = models(tree)?;
+    let mut out = Writer::new();
+    materials(&mut objects, &mut out)?;
+    let rig = Rig::read(&objects, axes)?;
     let mut instances = 1024;
-    for geometry in objects.iter().filter(|o| o.node.key == "Geometry") {
+    for geometry in objects
+        .iter()
+        .filter(|o| o.node.key == "Geometry" && o.node.string(2) == Some("Mesh"))
+    {
         charge(&mut instances, geometry.links.len().max(1))?;
         let mesh = Mesh::read(geometry.node)?;
+        let shown = Shown {
+            objects: &objects,
+            rig: &rig,
+            axes,
+            geometry,
+            count: mesh.count(),
+        };
         if geometry.links.is_empty() {
-            mesh.write(&mut out, &geometry.node.label(), Frame::new(axes)?, &[])?;
+            let body = shown.body(None, axes, &mut out.work_left)?;
+            let name = geometry.node.label();
+            mesh.write(&mut out, &name, Frame::new(axes)?, &body, &[])?;
         }
         for &index in &geometry.links {
             let model = &objects[index];
             let (world, _) = model.world.ok_or_else(bad)?;
             let pose = axes.compose(world.pose).compose(model.geometric);
-            mesh.write(
-                &mut out,
-                &model.node.label(),
-                Frame::new(pose)?,
-                &model.links,
-            )?;
+            let body = shown.body(Some(index), pose, &mut out.work_left)?;
+            let name = model.node.label();
+            mesh.write(&mut out, &name, Frame::new(pose)?, &body, &model.links)?;
+            // Bones place it, wherever it is shown.
+            if !body.frames.is_empty() {
+                break;
+            }
         }
     }
-    out.finish()
+    out.finish(&rig)
 }

@@ -14,8 +14,8 @@ pub(super) struct Budget {
 impl Budget {
     pub fn new() -> Self {
         Self {
-            nodes: 60_000,
-            properties: 240_000,
+            nodes: 240_000,
+            properties: 960_000,
             arrays: 72 * MIB,
         }
     }
@@ -158,14 +158,24 @@ impl Array<'_> {
             .ok_or_else(invalid)
     }
 
-    fn number(&self, i: usize) -> Result<f64, String> {
-        real(match self.kind {
+    fn raw(&self, i: usize) -> Result<f64, String> {
+        Ok(match self.kind {
             b'd' => f64::from_le_bytes(self.bytes(i)?),
             b'f' => f32::from_le_bytes(self.bytes(i)?) as f64,
             b'i' => i32::from_le_bytes(self.bytes(i)?) as f64,
             b'l' => i64::from_le_bytes(self.bytes(i)?) as f64,
             _ => return Err(invalid()),
         })
+    }
+
+    fn number(&self, i: usize) -> Result<f64, String> {
+        real(self.raw(i)?)
+    }
+
+    /// The time of a key, far beyond the size of any other number.
+    pub fn ticks(&self, i: usize) -> Result<f64, String> {
+        self.raw(i)
+            .and_then(|n| (n.abs() < 1.0e18).then_some(n).ok_or_else(invalid))
     }
 
     pub fn index(&self, at: usize) -> Result<i32, String> {

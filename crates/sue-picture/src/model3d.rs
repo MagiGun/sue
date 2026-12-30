@@ -34,6 +34,7 @@ use crate::three::{Clear, Finish, Placement, Surface, Texture};
 mod fbx;
 mod materials;
 mod vrm;
+pub(crate) use fbx::{MAX_FILE as MAX_FBX, Take, is_fbx, take};
 use materials::Edits;
 pub use materials::{MaterialSlot, Materials};
 pub(crate) use vrm::Humanoid;
@@ -1444,7 +1445,8 @@ pub fn import(
 ) -> Result<Entity, String> {
     use sue_core::FormatHandler as _;
     if extension.eq_ignore_ascii_case("fbx") {
-        return fbx::import(bytes, name);
+        let (gltf, parsed) = fbx::open(bytes)?;
+        return figure_or_plain(name, parsed, gltf.to_glb());
     }
     // An OBJ with a material file beside it: read with its colors and
     // pictures, and kept as one GLB that holds them.
@@ -1483,13 +1485,6 @@ pub fn import(
     if avatar && parsed.humanoid.is_none() {
         return Err(tr!("model-vrm-invalid"));
     }
-    if parsed.bones.len() > MOST_BONES {
-        return Err(tr!(
-            "model-too-many-bones",
-            count = parsed.bones.len(),
-            most = MOST_BONES
-        ));
-    }
     // Kept as one file with its buffers and pictures inside, whatever
     // it came as.
     // Even a binary glTF can name an external buffer in its JSON chunk.
@@ -1508,6 +1503,19 @@ pub fn import(
     } else {
         gltf.to_glb()
     };
+    figure_or_plain(name, parsed, kept)
+}
+
+/// What `parsed` holds, its file `kept` inside it as a GLB: a figure to
+/// pose when it has bones that can be, or a plain model.
+fn figure_or_plain(name: &str, parsed: Parsed, kept: Vec<u8>) -> Result<Entity, String> {
+    if parsed.bones.len() > MOST_BONES {
+        return Err(tr!(
+            "model-too-many-bones",
+            count = parsed.bones.len(),
+            most = MOST_BONES
+        ));
+    }
     let look = Look {
         colors: true,
         morphs: Vec::new(),
