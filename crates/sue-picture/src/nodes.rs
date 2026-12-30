@@ -12,6 +12,7 @@
 //! and [`Renderer`] draws a plan.
 
 mod render;
+mod setup;
 #[cfg(test)]
 mod tests;
 
@@ -31,6 +32,7 @@ use crate::filters::Filter;
 use crate::three::world::{self, render::passes::Stage};
 
 pub use render::{Kept, Renderer};
+pub use setup::Setup;
 
 /// The property of a picture that names the entity with its graph.
 pub const LINK: &str = "paint.nodes";

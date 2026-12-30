@@ -47,7 +47,8 @@ Writer and Sue VE are gone. Sue is now free software under the AGPL.
 - Node Compositor (Animation > Node Compositor): join your layers with
   blur, glow, color, masks and World passes, and every export and movie
   shows the result. Your drawing stays as it is. Values can have keys,
-  so a light can flicker. One switch turns it off.
+  so a light can flicker. One switch turns it off. Copy All Nodes and
+  Paste All Nodes give the next cut the same look.
 
 - Review notes: Window > Review lists notes on pages and frames, with
   answers and Done. Draw marks the canvas with the normal pen, on a

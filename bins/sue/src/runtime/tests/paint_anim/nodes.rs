@@ -431,3 +431,70 @@ fn sue_paint_node_compositor_works_with_fingers_on_a_phone() {
         "{before} {after} {wanted}"
     );
 }
+
+/// Picks `name` in the menu of a right click on the empty ground.
+fn on_ground(paint: &mut PaintDriver, name: &str) {
+    let below = [CANVAS, OUTPUT].map(|node| title(paint, node).y);
+    let at = Pos2::new(title(paint, CANVAS).x, below[0].max(below[1]) + 190.0);
+    let press = |pressed| egui::Event::PointerButton {
+        pos: at,
+        button: egui::PointerButton::Secondary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    paint.step(vec![egui::Event::PointerMoved(at)]);
+    paint.step(vec![press(true)]);
+    paint.step(vec![press(false)]);
+    paint.settle(4);
+    paint.click_text(name);
+    paint.settle(6);
+}
+
+#[test]
+fn sue_paint_node_compositor_gives_another_canvas_the_same_nodes() {
+    let mut paint = open("paint-nodes-setup");
+    let untouched = arena_bytes(&paint);
+    on_ground(&mut paint, "Paste All Nodes");
+    assert!(arena_bytes(&paint) == untouched, "nothing was copied yet");
+    paint.step(vec![key(egui::Key::Escape, egui::Modifiers::NONE)]);
+    paint.settle(4);
+    let blur = add(&mut paint, Kind::Blur);
+    let first = open_picture(&paint);
+    let through = wires(&paint);
+    on_ground(&mut paint, "Copy All Nodes");
+    let own = exported(&paint);
+
+    paint.step(vec![key(egui::Key::N, egui::Modifiers::COMMAND)]);
+    paint.step(vec![key(egui::Key::Enter, egui::Modifiers::NONE)]);
+    paint.settle(30);
+    let second = open_picture(&paint);
+    assert_ne!(first, second);
+    assert_eq!(wires(&paint), [(CANVAS, OUTPUT, "image".to_owned())]);
+    let before = arena_bytes(&paint);
+    let depth = paint.runtime.engine.history.depth();
+    on_ground(&mut paint, "Paste All Nodes");
+    assert_eq!(wires(&paint), through);
+    assert_eq!(paint.runtime.engine.history.depth(), depth + 1);
+    let radius = Kind::Blur.knobs()[0];
+    let arena = &mut paint.runtime.engine.world.arena;
+    let mut stronger = Nodes::of(arena, second).set(
+        blur,
+        &[(radius.name, 90.0)],
+        None,
+        sue_paint::anim::motion::Ease::Linear,
+    );
+    stronger.apply(arena).unwrap();
+    let options = sue_paint::composite::RenderOptions {
+        paper: true,
+        drafts: false,
+    };
+    let there = nodes::flatten(arena, first, options, None).unwrap();
+    assert!(
+        there.bytes().unwrap() == own,
+        "the first cut stays as it was"
+    );
+    stronger.revert(arena).unwrap();
+    paint.command("edit.undo");
+    paint.settle(3);
+    assert!(arena_bytes(&paint) == before, "undone exactly");
+}

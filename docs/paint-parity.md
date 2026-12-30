@@ -676,7 +676,7 @@ decorations. Light and heavy pressure and a flick need a tablet.
 | Send To between studios | done | Work moves by EntityId, never by exporting and importing |
 | Command button (the palette of commands) | done | On the command bar, and `Ctrl+Enter`, since Tab belongs to the palettes |
 | Review notes with drawings on pages and frames, sent as one small file | done | Window, Review |
-| Node Compositor | done | Animation > Node Compositor: Layer or Folder, World Pass, Picture File, Merge, Color, Blur, Glow, Transform and Mask nodes up to one Output, in float, with keys on the timeline. Every export and the render queue show the Output, the canvas always the layers; one switch turns it off |
+| Node Compositor | done | Animation > Node Compositor: Layer or Folder, World Pass, Picture File, Merge, Color, Blur, Glow, Transform and Mask nodes up to one Output, in float, with keys on the timeline. Every export and the render queue show the Output, the canvas always the layers; one switch turns it off. The whole graph can be copied to another canvas, where it finds the layers by name |
 
 ## Not built on purpose
 

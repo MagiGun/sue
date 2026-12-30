@@ -6248,6 +6248,9 @@ a made-up ink model, only for tests and snapshot pictures.
   sequences, GIF, WebP, EXR, the render queue), stills, the storyboard film,
   playback that is rendered first and the MCP sequence. The canvas never
   sets it, so drawing takes the same path as before.
+- `nodes::Setup` (`nodes/setup.rs`) is a graph with its keys and files by
+  value. `Nodes::replace` makes it the graph of another picture with new
+  EntityIds and looks its layers and cameras up by name.
 - The window is `sue-paint` `panels/nodes`: the nodes lie on an egui
   sublayer with a transform, so the widgets in them are the usual ones.
   `sue_wm::ui::{within, on_screen}` turn the pointer and a popup's place

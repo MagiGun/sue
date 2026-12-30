@@ -251,6 +251,23 @@ pub(super) fn scenes(tour: &mut Tour<'_>) -> Result<(), String> {
     tour.runtime.shell.clear_notices();
     tour.paint_command("anim.nodes");
     seen(tour, "nodes-1-street")?;
+    // The menu of the empty ground, with the graph for the next cut.
+    let bar = texts(tour)
+        .into_iter()
+        .find(|(text, _)| text == "Use in exports");
+    let ground = bar.ok_or("no bar")?.1.left_bottom() + egui::vec2(12.0, 40.0);
+    let press = |pressed| egui::Event::PointerButton {
+        pos: ground,
+        button: egui::PointerButton::Secondary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    for event in [egui::Event::PointerMoved(ground), press(true), press(false)] {
+        tour.camera.input.push(vec![event]);
+    }
+    tour.settle();
+    tour.shoot("nodes-1-ground")?;
+    click(tour, "Copy All Nodes")?;
     // What the picked node makes, and the graph larger there.
     let at = texts(tour).into_iter().find(|(text, _)| text == "Glow");
     let at = at.ok_or("no Glow")?.1.center();

@@ -795,3 +795,84 @@ fn a_copy_of_a_page_has_a_graph_of_its_own() {
         scene.flat()
     );
 }
+
+#[test]
+fn a_graph_goes_to_another_shot_and_finds_its_layers_by_name() {
+    let mut scene = Scene::new([32, 32], Some(Color::srgb8(20, 30, 60)), false);
+    let sign = scene.layer("Sign", |x, _| [1., 0.2, 0.6, if x < 9 { 1. } else { 0. }]);
+    let rain = scene.layer("Rain", |x, y| [1., 1., 1., f32::from((x + y) % 7 == 0)]);
+    let timeline = anim::new_timeline(&scene.arena, scene.picture, 10, 12);
+    scene.apply(timeline);
+    assert!(scene.nodes().setup().is_none(), "nothing to take along yet");
+
+    let lit = scene.add(Kind::Layer, Some(sign));
+    let glow = scene.add(Kind::Glow, None);
+    let wet = scene.add(Kind::Layer, Some(rain));
+    let merge = scene.add(Kind::Merge, None);
+    scene.link(lit, glow, "image");
+    scene.link(glow, merge, "bottom");
+    let picture = RasterTile2D::from_bytes(2, 1, PixelFormat::Rgba8, vec![255; 8]).unwrap();
+    let (edit, file) = scene.nodes().add_file([0.; 2], "moon.png", picture);
+    scene.apply(edit);
+    scene.link(file, merge, "top");
+    scene.show(merge);
+    let at = |frame| Time::from_frames(frame, Rate::new(10, 1));
+    let edit = scene.nodes().key_here(glow, at(2), Ease::Linear);
+    scene.apply(edit);
+    let radius = Kind::Glow.knobs()[1];
+    let edit = scene
+        .nodes()
+        .set(glow, &[(radius.name, 30.)], Some(at(6)), Ease::Linear);
+    scene.apply(edit);
+    scene.apply(Edit::new("Rename").then(sue_core::txn::Rename::new(sign, "Neon")));
+    let setup = scene.nodes().setup().unwrap();
+    let first = scene.picture;
+    let own = scene.flat();
+
+    // The other shot has the sign and no rain, and a graph to lose.
+    let (edit, second) = doc::create(&doc::NewPicture {
+        width: 32,
+        height: 32,
+        ..Default::default()
+    })
+    .unwrap();
+    scene.apply(edit);
+    scene.picture = second;
+    let neon = scene.layer("Neon", |_, y| [0.2, 1., 0.4, if y < 9 { 1. } else { 0. }]);
+    scene.add(Kind::Blur, None);
+    let stranger = RasterTile2D::from_bytes(1, 1, PixelFormat::Rgba8, vec![9; 4]).unwrap();
+    let (edit, _) = scene.nodes().add_file([0.; 2], "old.png", stranger);
+    scene.apply(edit);
+    let gone = entities(&scene.arena, second);
+    let before = scene.arena.clone();
+
+    let edit = scene.nodes().replace(&setup);
+    scene.apply(edit);
+    let nodes = scene.nodes();
+    assert_eq!(nodes.layer(lit), Some(neon));
+    assert_eq!(nodes.problem(lit), None);
+    assert_eq!(nodes.layer(wet), None);
+    assert_eq!(nodes.name(wet), "Rain");
+    assert!(nodes.problem(wet).is_some());
+    assert_eq!(nodes.problem(file), None);
+    assert_ne!(nodes.file(file), Nodes::of(&scene.arena, first).file(file));
+    assert_eq!(nodes.keys(glow), [at(2), at(6)]);
+    assert_eq!(nodes.value(glow, &radius, Some(at(6))), 30.);
+    assert!(gone.iter().all(|id| scene.arena.get_by_id(*id).is_err()));
+    assert_ne!(scene.flat(), own);
+
+    // Neither changes with the other, and one Undo brings the old one back.
+    scene.set(glow, &[("strength", 0.)]);
+    assert_eq!(flatten(&scene.arena, first, PLAIN, None).unwrap(), own);
+    scene.history.undo(&mut scene.arena).unwrap();
+    scene.history.undo(&mut scene.arena).unwrap();
+    for id in entities(&before, second) {
+        let now = scene.arena.get_by_id(id).unwrap();
+        assert_eq!(now.ext::<NodeGraph>(), before.get_by_id(id).unwrap().ext());
+    }
+
+    // It is there after the shot it came from is gone.
+    let edit = scene.nodes().replace(&setup);
+    scene.apply(edit);
+    assert_eq!(scene.nodes().problem(file), None);
+}

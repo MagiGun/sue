@@ -49,7 +49,7 @@ milestone history.
 
 | ID | Start | Outcome and acceptance check |
 | --- | --- | --- |
-| C1 | Extend | Node Compositor for cuts and pictures, shown in every export. Open: reusable effect groups and several outputs. Compare intermediate results, bypass a group, detect cycles and reopen without losing connections. |
+| C1 | Extend | Node Compositor for cuts and pictures, shown in every export. A graph can be copied to another cut, which finds its layers by name. Open: groups inside a graph and several outputs. Compare intermediate results, bypass a group, detect cycles and reopen without losing connections. |
 | C2 | Extend | OpenEXR has color, ink, light, shadow, depth and object ID passes of a World Space, and they add up to the picture. Open: the same passes for flat layers and for the Node Compositor. Isolate a single actor without repaints. |
 | C3 | Extend | Cryptomatte and motion passes come with the OpenEXR export. Open: check selections and motion direction in Nuke, After Effects or Blender, with held art, camera moves and occlusions. |
 | C4 | Extend | Use a neon street cut to control ink, skin, rim light, shadows, fog, reflections, glow, depth blur and grading independently. Reuse the setup on another shot while keeping the original editable. |

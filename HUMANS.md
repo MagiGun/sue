@@ -3565,3 +3565,10 @@ Merge: the picture to Bottom, the fog to Top, the Mask to Mask.
 
 If you delete a layer that a box uses, the box says so and lets the rest
 through. Choose another layer in it.
+
+*The same look on the next cut:* right click the empty ground (hold a finger
+on it on a tablet) and choose **Copy All Nodes**. Open the other canvas and
+choose **Paste All Nodes** there. The boxes, their values and their keys take
+the place of what was there. Layers are found by their names, so a layer
+called Lights in one cut is Lights in the next. Changing one cut leaves the
+other as it is.

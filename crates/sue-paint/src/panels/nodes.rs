@@ -42,6 +42,10 @@ const ZOOM: std::ops::RangeInclusive<f32> = 0.2..=2.0;
 /// tablet or phone. A large graph opens at it and shows a part.
 const READ: [f32; 2] = [0.5, 0.75];
 
+/// The two lines of the graph's menu that are no kind of node.
+const COPY_ALL: &str = "graph.copy";
+const PASTE_ALL: &str = "graph.paste";
+
 /// What Delete takes away and Add Node goes on from.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Picked {
@@ -120,6 +124,8 @@ pub(crate) struct NodesUi {
     /// The pane with the graph, to know when it has the keyboard.
     pane: Option<egui::Id>,
     erase: bool,
+    /// The graph that was copied, of this picture or another one.
+    copied: Option<nodes::Setup>,
     /// Where the picture that is being chosen goes.
     place: [f32; 2],
     preview: preview::Preview,
@@ -342,8 +348,11 @@ impl SuePaint {
         };
         let mut own = std::mem::take(&mut self.nodes);
         if own.picture != Some(picture) {
-            own = NodesUi::default();
-            own.picture = Some(picture);
+            own = NodesUi {
+                picture: Some(picture),
+                copied: own.copied,
+                ..NodesUi::default()
+            };
         }
         let frame = anim::timeline(&cx.world.arena, picture)
             .is_some()
@@ -805,16 +814,33 @@ impl SuePaint {
             ground.request_focus();
             own.picked = near;
         }
-        let add = wm_ui::context_menu(
+        let can_copy = world.truth.id().is_some();
+        let can_paste = own.copied.is_some();
+        let picked = wm_ui::context_menu(
             ui,
             &ground,
-            &add_items(),
-            &|word| self.can_add(world, word),
+            &graph_items(),
+            &|word| match word {
+                COPY_ALL if can_copy => ItemState::on(),
+                PASTE_ALL if can_paste => ItemState::on(),
+                COPY_ALL | PASTE_ALL => ItemState::off(),
+                _ => self.can_add(world, word),
+            },
             theme,
         );
-        if let Some(word) = add {
-            let at = ui.data(|data| data.get_temp::<Pos2>(ground.id));
-            asks.extend(self.add_node(own, world, &word, at, pane));
+        match picked.as_deref() {
+            Some(COPY_ALL) => own.copied = world.truth.setup(),
+            Some(PASTE_ALL) => {
+                let pasted = own.copied.as_ref().map(|setup| world.truth.replace(setup));
+                asks.extend(pasted.map(Ask::Keep));
+                own.picked = None;
+                own.view = None;
+            }
+            Some(word) => {
+                let at = ui.data(|data| data.get_temp::<Pos2>(ground.id));
+                asks.extend(self.add_node(own, world, word, at, pane));
+            }
+            None => {}
         }
         if ground.secondary_clicked()
             && let Some(at) = pointer
@@ -1078,6 +1104,16 @@ impl NodesUi {
         }
         best.map(|(_, end)| end)
     }
+}
+
+/// The menu of the graph itself: a node to add, and all of the graph for
+/// another picture.
+fn graph_items() -> Vec<MenuItem> {
+    let mut items = add_items();
+    items.push(MenuItem::Separator);
+    items.push(MenuItem::action(tr!("node-copy-all"), COPY_ALL));
+    items.push(MenuItem::action(tr!("node-paste-all"), PASTE_ALL));
+    items
 }
 
 /// The kinds of node there are to add. There is one Output, always.
