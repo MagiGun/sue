@@ -325,6 +325,25 @@ someone shared with you (a `.suepkg` file with its files next to it);
 while "Only signed packages" is on, such a package is refused, and the
 page says so. Nothing is ever downloaded until you press Install.
 
+### What Sue sends
+
+Your drawings, projects and settings stay on your computer. There is no
+account, and Sue counts nothing and reports nothing about you.
+
+Sue uses the internet only for these:
+
+- **A newer version.** When it starts, Sue asks GitHub which release is the
+  newest and says which version it is itself. Turn off **Check automatically**
+  in Settings, under Packages & Updates, and it asks only when you do.
+- **What you install.** An update or a package is downloaded when you press
+  the button for it.
+- **A picture dropped from a browser.** Sue asks first and then fetches that
+  one picture.
+
+A phone as a controller and a live avatar talk over your own network, and
+only while you have them open. In the browser, Sue keeps your work in that
+browser's storage.
+
 The Sue menu's **Settings** (or `Ctrl+,`) opens Settings as a dialog over
 the page (on a phone it fills the screen); `Escape`, its close button or a
 click beside it closes it. A list of categories runs down the left
@@ -358,8 +377,10 @@ Auto uses the one your screen is plugged into, Integrated the power-saving
 one and Discrete the fast one. Sue shows which card it is drawing on and
 every card it found; the choice takes effect when Sue starts, so press
 **Restart Sue** after changing it. Packages & Updates shows the version you
-have, **Check automatically** for new releases, and **Check for Updates**. **MCP** (connecting Sue to AI tools) is
-not yet available.
+have, **Check automatically** for new releases, and **Check for Updates**.
+
+An AI tool on your computer can draw with a copy of Sue of its own, without
+a window (`docs/local-mcp.md`).
 
 ### Languages
 

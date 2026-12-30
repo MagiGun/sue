@@ -641,7 +641,7 @@ decorations. Light and heavy pressure and a flick need a tablet.
 | Modifier Key Settings | File > Modifier Key Settings | done | General or per tool rows for keys on the canvas, the wheel, right and middle click; a file people share (docs/paint-modifier-keys.md); no touch rows |
 | Command Bar Settings | File > Command Bar Settings | done | Every menu command, tool and option to add; groups, separators, icons, order, and layouts as files |
 | Pen Pressure Settings | File > Pen Pressure Settings | done | |
-| Privacy Settings | File > Privacy Settings | missing | |
+| Privacy Settings | File > Privacy Settings | n/a | Sue collects and reports nothing, so there is nothing to set; the guide says when it uses the internet |
 | Shortcut list | Help, F1 | done | Alt+I lists them all as set |
 | Interface strings in many languages | (Clip Studio ships localized) | done | `sue-lang`, English first |
 
