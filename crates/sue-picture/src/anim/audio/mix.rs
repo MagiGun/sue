@@ -274,6 +274,10 @@ impl Strip {
     /// The edit that sets level or pan. With keys on it, the key at
     /// `time` changes or a new one is made there, as with a layer.
     #[must_use]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the strip in its document, and what a key needs"
+    )]
     pub fn set(
         self,
         arena: &Arena,

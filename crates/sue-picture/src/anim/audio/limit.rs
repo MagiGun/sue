@@ -17,8 +17,9 @@ const ONE: u32 = 1 << 30;
 const CHUNK: usize = 1 << 16;
 
 fn over(samples: &[f32]) -> bool {
-    // A comparison that also catches what is not a number.
-    samples.iter().any(|sample| !(sample.abs() <= 1.0))
+    samples
+        .iter()
+        .any(|sample| sample.is_nan() || sample.abs() > 1.0)
 }
 
 fn needed(frame: [f32; 2]) -> u32 {

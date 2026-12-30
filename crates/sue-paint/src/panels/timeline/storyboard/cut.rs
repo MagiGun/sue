@@ -33,7 +33,11 @@ enum Shots {
 
 impl Shots {
     fn choices() -> Vec<Self> {
-        let movies = sue_platform::movie::formats().into_iter().map(Self::Movie);
+        // A browser's own encoder answers later than the list is written.
+        let late =
+            |format: &MovieFormat| cfg!(target_arch = "wasm32") && *format == MovieFormat::Mp4H264;
+        let movies = sue_platform::movie::formats().into_iter();
+        let movies = movies.filter(|format| !late(format)).map(Self::Movie);
         movies.chain([Self::Pictures, Self::None]).collect()
     }
 
@@ -305,7 +309,10 @@ fn unavailable() -> String {
     tr!("board-render-failed")
 }
 
-/// Every shot, then every recording, into `place`. The list names them.
+/// Takes a file of the media under its name.
+type Put<'a> = &'a mut dyn FnMut(&str, &[u8]) -> Result<(), String>;
+
+/// Every shot, then every recording, through `put`. The list names them.
 fn write_media(
     arena: &Arena,
     board: &Board,
@@ -313,7 +320,7 @@ fn write_media(
     shots: Shots,
     named: &Named,
     steps: Steps<'_>,
-    put: &mut dyn FnMut(&str, &[u8]) -> Result<(), String>,
+    put: Put<'_>,
 ) -> Result<usize, String> {
     let (size, mut render) = board
         .full_renderer(arena)
