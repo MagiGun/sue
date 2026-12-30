@@ -415,12 +415,14 @@ pub fn flatten(
 fn start() -> NodeGraph {
     let mut graph = NodeGraph::new();
     let canvas = graph.add(Node::new(Kind::Canvas.word(), [0., 0.]));
-    let output = graph.add(Node::new(Kind::Output.word(), [440., 0.]));
+    let output = graph.add(Node::new(Kind::Output.word(), [260., 0.]));
     graph.link(wire(canvas, output, "image"));
     graph
 }
 
-fn wire(from: NodeKey, to: NodeKey, input: &str) -> Link {
+/// The wire from the output of `from` to `input` of `to`.
+#[must_use]
+pub fn wire(from: NodeKey, to: NodeKey, input: &str) -> Link {
     Link {
         from,
         output: OUT.to_owned(),
@@ -851,6 +853,19 @@ impl<'a> Nodes<'a> {
     /// layer or a camera), and its key.
     #[must_use]
     pub fn add(&self, kind: Kind, position: [f32; 2], what: Option<EntityId>) -> (Edit, NodeKey) {
+        self.add_and(kind, position, what, |_| Vec::new())
+    }
+
+    /// Like [`add`](Self::add), with what else happens to the graph in
+    /// the same step: the wires of the new node, room made for it.
+    #[must_use]
+    pub fn add_and(
+        &self,
+        kind: Kind,
+        position: [f32; 2],
+        what: Option<EntityId>,
+        more: impl FnOnce(NodeKey) -> Vec<GraphOp>,
+    ) -> (Edit, NodeKey) {
         let mut node = registry()
             .instantiate(kind.word(), position)
             .unwrap_or_else(|| Node::new(kind.word(), position));
@@ -866,7 +881,9 @@ impl<'a> Nodes<'a> {
         }
         let key = self.free();
         let label = tr!("node-add", name = kind.label());
-        (self.change(label, vec![GraphOp::Add(key, node)]), key)
+        let mut ops = vec![GraphOp::Add(key, node)];
+        ops.extend(more(key));
+        (self.change(label, ops), key)
     }
 
     /// The edit that adds a node with a picture that came from a file.
