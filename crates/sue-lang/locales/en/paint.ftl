@@ -209,8 +209,10 @@ press-profile-load-help = Choose an ICC or ICM output profile supplied by your p
 press-profile-pick = Choose a CMYK printer profile
 press-profile-relative = CMYK soft proof with relative colorimetric rendering
 press-profile-perceptual = CMYK soft proof with perceptual rendering
-press-profile-output = Use CMYK for Print and Export PDF
-press-profile-output-help = Convert pages to CMYK and embed the selected ICC profile in the PDF.
+press-profile-output = Use CMYK for Print, PDF, TIFF and Photoshop files
+press-profile-output-help = Pictures and pages exported as these files are in CMYK with the selected ICC profile in them. The canvas and animation frames stay RGB.
+press-profile-of-file = { $file } is in CMYK. Its printer profile is loaded in View, Color Profile, Preview Settings.
+press-tiff-note = Written in CMYK with { $name }, without transparency. Change this under View, Color Profile, Preview Settings.
 press-profile-print = Printing in CMYK with { $name }. Change this under View, Color Profile, Preview Settings.
 press-profile-export = Export as CMYK PDF with { $name }
 press-profile-scope = This output setting applies to all documents for this session, even when Preview is off.
@@ -5081,7 +5083,7 @@ mesh-dimensions = Mesh { $columns } by { $rows }
 delete-picked-pins = Delete selected pins
 transform-details = Transform settings
 
-photo-profile-ignored = Sue couldn’t apply the embedded color profile in { $file }. Colors may look different.
+photo-profile-ignored = Sue found no color profile it can use in { $file }. Colors may look different.
 
 save-flat-review = Replace { $file } with the visible canvas? Saving as { $format } flattens edits and can discard hidden artwork, transparency or photo metadata. Keep a Sue project to preserve the layers and leave the original file alone.
 

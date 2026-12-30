@@ -1,7 +1,7 @@
 //! Photoshop image resources 1039 (embedded ICC) and 1041 (untagged).
 //! Walk headers only so the thumbnail path can skip even very large
 //! unrelated previews and metadata without loading their contents.
-use crate::raster::PROFILE_LIMIT;
+use crate::press::MAX_PROFILE_BYTES;
 use std::io::{Read, Seek, SeekFrom};
 
 #[derive(Default)]
@@ -29,6 +29,12 @@ impl Profile {
             super::deep::to_srgb(bytes, planes)
         } else {
             Ok(false)
+        }
+    }
+    pub fn bytes(&self) -> Option<&[u8]> {
+        match self {
+            Self::Embedded(bytes) => Some(bytes),
+            Self::None | Self::Unsupported => None,
         }
     }
     pub fn present(&self) -> bool {
@@ -83,7 +89,8 @@ fn scan<R: Read + Seek + ?Sized>(
         }
         match id {
             1039 => {
-                if !matches!(found, Profile::None) || !(132..=PROFILE_LIMIT as u64).contains(&size)
+                if !matches!(found, Profile::None)
+                    || !(132..=MAX_PROFILE_BYTES as u64).contains(&size)
                 {
                     found = Profile::Unsupported;
                 } else {

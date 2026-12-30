@@ -40,9 +40,11 @@ pub fn merged_preview<R: Read + Seek + ?Sized>(
     let height = reader.u32().ok()?;
     let width = reader.u32().ok()?;
     let depth = reader.u16().ok()?;
-    if !(3..=56).contains(&channels)
+    let mode = reader.u16().ok()?;
+    let cmyk = mode == 4;
+    if !(3 + u16::from(cmyk)..=56).contains(&channels)
         || !matches!(depth, 8 | 16)
-        || reader.u16().ok()? != 3
+        || !matches!(mode, 3 | 4)
         || width.min(height) == 0
         || width.max(height) > PSB_MAX_SIDE
     {
@@ -51,7 +53,7 @@ pub fn merged_preview<R: Read + Seek + ?Sized>(
 
     // Inspect only enough of the layer directory to identify the
     // merged alpha plane. Broken layer data need not break a preview.
-    let mut legacy = channels == 4;
+    let mut legacy = channels == 4 && !cmyk;
     let mut profile = super::profile::Profile::default();
     for section in 0..2 {
         let mut data = [0; 4];
@@ -87,7 +89,7 @@ pub fn merged_preview<R: Read + Seek + ?Sized>(
     let mut kind = [0; 2];
     input.read_exact(&mut kind).ok()?;
     let compression = u16::from_be_bytes(kind);
-    let alpha = if channels >= 4 {
+    let alpha = if channels >= 4 + u16::from(cmyk) {
         input.seek(SeekFrom::Start(directory)).ok()?;
         let transparency = matte::inspect(
             input,
@@ -105,7 +107,7 @@ pub fn merged_preview<R: Read + Seek + ?Sized>(
         matte::Alpha::Opaque
     };
     let size = [width, height];
-    let used = usize::from(alpha.channels());
+    let used = usize::from(alpha.channels() + u16::from(cmyk));
     let bytes = usize::from(depth / 8);
     if matches!(compression, 2 | 3) {
         let decoded =
@@ -129,6 +131,7 @@ pub fn merged_preview<R: Read + Seek + ?Sized>(
         let rows = Rows {
             size,
             bytes,
+            cmyk,
             alpha,
             profile,
             count_size: 0,
@@ -159,6 +162,7 @@ pub fn merged_preview<R: Read + Seek + ?Sized>(
     let rows = Rows {
         size,
         bytes,
+        cmyk,
         alpha,
         profile,
         count_size,
@@ -172,6 +176,7 @@ pub fn merged_preview<R: Read + Seek + ?Sized>(
 struct Rows {
     size: [u32; 2],
     bytes: usize,
+    cmyk: bool,
     alpha: matte::Alpha,
     profile: super::profile::Profile,
     count_size: usize,
@@ -205,11 +210,12 @@ impl Rows {
             ((2 * i + 1) as u64 * u64::from(len) / (2 * out) as u64) as usize
         };
         let row_bytes = w as usize * self.bytes;
-        let mut rgba = vec![255; width * height * 4];
+        let step = 4 + usize::from(self.cmyk);
+        let mut rgba = vec![255; width * height * step];
         let mut buf = Vec::new();
         let mut at = self.from;
         let mut position = input.stream_position().ok()?;
-        for channel in 0..usize::from(self.alpha.channels()) {
+        for channel in 0..usize::from(self.alpha.channels()) + step - 4 {
             let mut out_y = 0;
             for y in 0..h as usize {
                 let len = self.count(channel * h as usize + y)?;
@@ -242,17 +248,22 @@ impl Rows {
                             let value = u32::from(u16::from_be_bytes([row[i], row[i + 1]]));
                             ((value * 255 + 32_767) / 65_535) as u8
                         };
-                        rgba[(out_y * width + x) * 4 + channel] = sample;
+                        rgba[(out_y * width + x) * step + channel] = sample;
                     }
                     out_y += 1;
                 }
                 at = next;
             }
         }
-        self.alpha.restore(&mut rgba, &mut []);
-        self.profile
-            .convert(std::iter::once((rgba.as_mut_slice(), [].as_mut_slice())))
-            .ok()?;
+        if self.cmyk {
+            let merged = (&mut rgba, &mut Vec::new());
+            super::inks::open(&self.profile, width as u32, &mut [], merged, self.alpha).ok()?;
+        } else {
+            self.alpha.restore(&mut rgba, &mut []);
+            self.profile
+                .convert(std::iter::once((rgba.as_mut_slice(), [].as_mut_slice())))
+                .ok()?;
+        }
         RasterTile2D::from_bytes(width as u32, height as u32, PixelFormat::Rgba8, rgba).ok()
     }
 }

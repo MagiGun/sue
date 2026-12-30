@@ -11,8 +11,11 @@ use moxcms::{
 };
 use sue_core::Depth;
 
+mod opening;
 mod separation;
 
+pub use opening::FileInks;
+pub(crate) use opening::Opening;
 pub(crate) use separation::on_white;
 pub use separation::{BLACK, ExactColor, Inks, Plate, Separation};
 
@@ -269,26 +272,81 @@ impl PressProfile {
             .ok_or(PressError::Pixels)
     }
 
+    /// The pure gray, 0 to 1, that prints with `black` ink, 0 to 1.
+    fn gray_of(&self, black: f32) -> f32 {
+        let paper = 1.0 - black;
+        let above = self.gray.partition_point(|&share| share < paper);
+        let (Some(low), Some(high)) = (self.gray.get(above.wrapping_sub(1)), self.gray.get(above))
+        else {
+            // Full ink, or none.
+            return if above == 0 { 0.0 } else { 1.0 };
+        };
+        (above as f32 - (high - paper) / (high - low)) / 255.0
+    }
+
     /// The canvas color to paint `inks` with: how they print, and for
     /// black ink alone the pure gray that prints with as much of it.
     #[must_use]
     pub fn color_of(&self, inks: Inks) -> [u8; 3] {
         if inks[..3] == [0; 3] {
-            let paper = 1.0 - inks[3].unit();
-            let above = self.gray.partition_point(|&share| share < paper);
-            let off = |gray: usize| self.gray.get(gray).map_or(2.0, |v| (v - paper).abs());
-            let below = above.saturating_sub(1);
-            let gray = if off(below) < off(above) {
-                below
-            } else {
-                above
-            };
-            return [gray.min(255) as u8; 3];
+            return [u8::of_unit(self.gray_of(inks[3].unit())); 3];
         }
         let mut rgb = [0_u16; 3];
         // One whole pixel always has the right shape.
         let _ = self.develop_into(&inks, &mut rgb);
         rgb.map(Depth::byte)
+    }
+
+    /// The color to paint `inks` with in a picture whose exact colors are
+    /// `known`: the one it already has for them, or the way they print moved
+    /// to the nearest color without inks of its own. Black ink alone stays a
+    /// pure gray while grays print in black (`black_only`); anything else
+    /// keeps off the pure grays, whose inks are not its to change.
+    #[must_use]
+    pub fn color_for(&self, black_only: bool, known: &[ExactColor], inks: Inks) -> [u8; 3] {
+        if let Some(color) = known.iter().find(|color| color.inks == inks) {
+            return color.rgb;
+        }
+        let first = self.color_of(inks);
+        let gray = black_only && inks[..3] == [0; 3];
+        let free = |rgb: [u8; 3]| {
+            let is_gray = rgb[0] == rgb[1] && rgb[1] == rgb[2];
+            is_gray == gray && known.iter().all(|color| color.rgb != rgb)
+        };
+        if free(first) {
+            return first;
+        }
+        // A picture's few colors leave room close by.
+        for reach in 1..=16_i16 {
+            let mut best: Option<(i16, [u8; 3])> = None;
+            for r in -reach..=reach {
+                for g in -reach..=reach {
+                    for b in -reach..=reach {
+                        let off = [r, g, b];
+                        if off.iter().all(|step| step.abs() < reach) {
+                            continue;
+                        }
+                        let moved: [i16; 3] = std::array::from_fn(|c| i16::from(first[c]) + off[c]);
+                        let Ok(rgb) = <[u8; 3]>::try_from(
+                            moved
+                                .iter()
+                                .filter_map(|&v| u8::try_from(v).ok())
+                                .collect::<Vec<_>>(),
+                        ) else {
+                            continue;
+                        };
+                        let far = off.iter().map(|step| step * step).sum();
+                        if best.is_none_or(|(least, _)| far < least) && free(rgb) {
+                            best = Some((far, rgb));
+                        }
+                    }
+                }
+            }
+            if let Some((_, rgb)) = best {
+                return rgb;
+            }
+        }
+        first
     }
 }
 

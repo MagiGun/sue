@@ -263,24 +263,28 @@ impl SuePaint {
         let first = dir.join(format!("{stem}-001.{extension}"));
         let start = first.clone();
         let arena = cx.world.arena.clone();
+        let press: Vec<_> = pages
+            .iter()
+            .map(|&page| self.proof_settings.for_press(&arena, page))
+            .collect();
         self.run_export(cx, What::Sequence, &first, move |steps| {
             let mut pending = Staged::default();
             if !dir.as_os_str().is_empty() {
                 pending.folder(&dir)?;
             }
-            for (index, &page) in pages.iter().enumerate() {
+            for (index, (&page, press)) in pages.iter().zip(&press).enumerate() {
                 steps.go_on()?;
                 steps.part(index, pages.len(), 0.97);
                 let flat = flatten(&arena, page, index)?;
-                let bytes =
-                    sue_io::encode_as(&flat, &extension, quality, crate::studio::JXL_EFFORT)
-                        .map_err(|error| {
-                            tr!(
-                                "cannot-export-page",
-                                value = index + 1,
-                                error = crate::why(&error)
-                            )
-                        })?;
+                let effort = crate::studio::JXL_EFFORT;
+                let bytes = sue_io::encode_for(&flat, &extension, quality, effort, press.as_ref())
+                    .map_err(|error| {
+                        tr!(
+                            "cannot-export-page",
+                            value = index + 1,
+                            error = crate::why(&error)
+                        )
+                    })?;
                 let target = dir.join(format!("{stem}-{:03}.{extension}", index + 1));
                 pending.write(&target, &bytes)?;
             }

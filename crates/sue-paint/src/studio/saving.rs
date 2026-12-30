@@ -152,6 +152,8 @@ fn tiff_holds_more(bytes: &[u8], most: u16) -> bool {
         };
         let values = values as usize;
         match tag {
+            // Saving writes RGB, and these are inks.
+            262 if word(at + 8) == Some(5) => return true,
             // BitsPerSample: short values, in the entry when they fit.
             258 => {
                 let from = if values <= 2 {

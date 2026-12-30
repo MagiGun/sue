@@ -129,6 +129,7 @@ fn photoshop_files_keep_16_bits_in_layers_masks_and_the_merged_picture() {
         merged,
         merged_fine,
         deep: true,
+        inks: None,
     };
     for big in [false, true] {
         let bytes = encode_psd(&psd, big).unwrap();
@@ -150,6 +151,7 @@ fn photoshop_files_keep_16_bits_in_layers_masks_and_the_merged_picture() {
         merged_fine: Vec::new(),
         width,
         height,
+        inks: None,
     };
     let bytes = encode_psd(&plain, false).unwrap();
     assert_eq!(&bytes[22..24], &[0, 8]);

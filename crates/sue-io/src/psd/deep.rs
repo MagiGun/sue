@@ -47,7 +47,7 @@ pub(super) fn with_samples(
     Ok(())
 }
 
-fn over_white(color: u16, alpha: u16) -> u16 {
+pub(super) fn over_white(color: u16, alpha: u16) -> u16 {
     let ink = u64::from(65_535 - color) * u64::from(alpha);
     65_535 - ((ink + 32_767) / 65_535) as u16
 }

@@ -329,6 +329,7 @@ impl SuePaint {
             .and_then(|value| u8::try_from(value).ok())
             .unwrap_or(90);
         let effort = crate::studio::JXL_EFFORT;
+        let press = self.proof_settings.for_press(&cx.world.arena, picture);
         let comps: Vec<(crate::comps::Comp, PathBuf)> =
             crate::comps::read(&cx.world.arena, picture)
                 .into_iter()
@@ -367,7 +368,7 @@ impl SuePaint {
                 let Some(flat) = flat else {
                     continue;
                 };
-                let bytes = sue_io::encode_as(&flat, &extension, quality, effort)
+                let bytes = sue_io::encode_for(&flat, &extension, quality, effort, press.as_ref())
                     .map_err(|error| cannot(&error))?;
                 staged.write(target, &bytes)?;
             }
@@ -457,6 +458,7 @@ impl SuePaint {
         let first = dir.join(format!("{stem}-{:0digits$}.{extension}", 1));
         // Shares every raster (D21): a reference count, not a copy.
         let arena = cx.world.arena.clone();
+        let press = self.proof_settings.for_press(&arena, picture);
         let held = first.clone();
         self.run_export(cx, What::Sequence, &first, move |steps| {
             let mut staged = Staged::default();
@@ -464,7 +466,8 @@ impl SuePaint {
                 steps.part(index as usize, pieces as usize, 0.95);
                 let tile = layout.render_piece(&arena, picture, index, || steps.go_on())?;
                 steps.go_on()?;
-                let bytes = sue_io::encode_as(&tile, &extension, 92, 7).map_err(|error| {
+                let bytes = sue_io::encode_for(&tile, &extension, 92, 7, press.as_ref());
+                let bytes = bytes.map_err(|error| {
                     tr!(
                         "cannot-export-piece",
                         written = index + 1,

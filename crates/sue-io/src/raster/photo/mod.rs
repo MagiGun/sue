@@ -2,7 +2,7 @@
 //! once, before the tile enters an arena or is used as a material.
 
 mod icc;
-pub(crate) use icc::{LIMIT as PROFILE_LIMIT, Managed, ToSrgb};
+pub(crate) use icc::{Managed, ToSrgb};
 mod tags;
 
 #[cfg(test)]
@@ -23,8 +23,11 @@ pub struct PhotoInfo {
     pub dpi: Option<f64>,
     /// Original ICC bytes of a photo converted to sRGB. Never an output tag.
     pub source_icc: Option<Vec<u8>>,
-    /// A broken or unsupported profile was present. Colors may differ.
+    /// A broken or unsupported profile was present, or a CMYK file had
+    /// none. Colors may differ.
     pub icc_ignored: bool,
+    /// The profile and the exact inks of a CMYK file.
+    pub inks: Option<crate::press::FileInks>,
 }
 
 impl PhotoInfo {
@@ -56,6 +59,7 @@ impl PhotoInfo {
                 _ => None,
             },
             icc_ignored: entity.remove_meta(meta::ICC_IGNORED).is_some(),
+            inks: None,
         }
     }
 }
@@ -71,6 +75,11 @@ pub(super) struct Metadata {
 }
 
 impl Metadata {
+    /// The colors went through the file's profile already, or could not.
+    pub(super) fn converted(&mut self, done: bool) {
+        self.profile = (!done).then_some(Err(()));
+    }
+
     pub(super) fn finish<S: Managed>(
         self,
         width: usize,

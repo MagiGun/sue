@@ -297,6 +297,26 @@ pub fn encode_as(
     }
 }
 
+/// Like [`encode_as`], but a TIFF is written in CMYK `for_press` when
+/// given.
+///
+/// # Errors
+/// As for [`encode_as`].
+pub fn encode_for(
+    tile: &RasterTile2D,
+    extension: &str,
+    jpeg_quality: u8,
+    jxl_effort: u8,
+    for_press: Option<&crate::ForPress>,
+) -> Result<Vec<u8>, String> {
+    match for_press {
+        Some(press) if PictureFormat::from_extension(extension) == Some(PictureFormat::Tiff) => {
+            crate::encode_press_tiff(tile, press)
+        }
+        _ => encode_as(tile, extension, jpeg_quality, jxl_effort),
+    }
+}
+
 /// Writes an `Rgba8` (or `Gray8`) tile as `format`: a deep tile with 16
 /// bits a channel as TIFF or PPM, rounded to 8 bits as the others.
 ///

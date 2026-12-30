@@ -236,6 +236,31 @@ fn black_ink_is_painted_as_the_gray_that_prints_it() {
 }
 
 #[test]
+fn every_pick_gets_a_color_of_its_own_and_keeps_off_the_grays() {
+    let press = four_inks();
+    let mut known: Vec<ExactColor> = Vec::new();
+    // Shades that look alike on the screen, and all steps of black.
+    let picks = (0..=20_u16)
+        .map(|step| [65_535, 65_535, 40_000 + step * 40, 65_535])
+        .chain((0..=100).map(|k| [0, 0, 0, (k * 65_535 / 100) as u16]));
+    for inks in picks {
+        let rgb = press.color_for(true, &known, inks);
+        assert!(known.iter().all(|color| color.rgb != rgb), "{inks:?}");
+        let gray = rgb[0] == rgb[1] && rgb[1] == rgb[2];
+        assert_eq!(gray, inks[..3] == [0; 3], "{inks:?} {rgb:?}");
+        known.push(ExactColor { rgb, inks });
+        assert_eq!(press.color_for(true, &known, inks), rgb, "picked again");
+    }
+    let own = Separation::new(press.clone(), true, &known);
+    for color in &known {
+        assert_eq!(own.inks_of(color.rgb), color.inks);
+    }
+    assert_eq!(press.color_for(true, &[], BLACK), [0; 3]);
+    // Where grays print in four inks, black alone is a color as well.
+    assert_ne!(press.color_for(false, &[], BLACK), [0; 3]);
+}
+
+#[test]
 fn plates_show_the_inks_and_the_limit_marks_what_exceeds_it() {
     let press = four_inks();
     let inks = [percent([100, 100, 100, 0]), percent([100, 100, 100, 10])];

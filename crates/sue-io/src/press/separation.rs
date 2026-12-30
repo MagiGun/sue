@@ -330,6 +330,24 @@ impl Separation {
         &self.press
     }
 
+    /// The inks the picture has for exactly this color.
+    #[must_use]
+    pub fn exact_of(&self, rgb: [u8; 3]) -> Option<Inks> {
+        self.known.as_deref()?.exactly(rgb)
+    }
+
+    /// The color to paint `inks` with, apart from the picture's exact
+    /// colors and the `taken` ones (see [`PressProfile::color_for`]).
+    #[must_use]
+    pub fn color_for(&self, taken: &[ExactColor], inks: Inks) -> [u8; 3] {
+        let mut known = self
+            .known
+            .as_ref()
+            .map_or_else(Vec::new, |known| known.exact.clone());
+        known.extend_from_slice(taken);
+        self.press.color_for(self.black_only, &known, inks)
+    }
+
     /// Splits RGB triplets into four inks a pixel.
     ///
     /// # Errors

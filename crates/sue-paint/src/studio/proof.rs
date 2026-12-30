@@ -83,6 +83,20 @@ impl ProofSettings {
             .flatten()
     }
 
+    /// How a file of `picture` other than a PDF is written, if in CMYK.
+    pub(crate) fn for_press(&self, arena: &Arena, picture: EntityId) -> Option<sue_io::ForPress> {
+        let dpi = arena
+            .get_by_id(picture)
+            .ok()
+            .and_then(|entity| entity.property(sue_model::picture::DPI))
+            .and_then(sue_core::Value::as_f64)
+            .unwrap_or(72.0);
+        Some(sue_io::ForPress {
+            inks: self.output(arena, picture)?,
+            dpi,
+        })
+    }
+
     fn load(&mut self, name: String, bytes: Vec<u8>) -> Result<(), PressError> {
         let profile = PressProfile::from_icc(bytes)?;
         self.loaded = Some(LoadedPress { name, profile });
@@ -117,6 +131,27 @@ fn profile_bytes(path: &Path) -> std::io::Result<Vec<u8>> {
 }
 
 impl SuePaint {
+    /// Loads the profile of the CMYK `file` just opened, so its inks can
+    /// be seen and written. One loaded before stays.
+    pub(crate) fn load_press_of(
+        &mut self,
+        cx: &mut AppletContext<'_>,
+        file: &str,
+        inks: &sue_io::press::FileInks,
+    ) {
+        if self.proof_on
+            || self.proof_settings.loaded.is_some()
+            || self
+                .proof_settings
+                .load(file.to_owned(), inks.profile.clone())
+                .is_err()
+        {
+            return;
+        }
+        self.inks.reset();
+        cx.notify(tr!("press-profile-of-file", file = file));
+    }
+
     pub(crate) fn pick_press_profile(&mut self, path: &Path, cx: &mut AppletContext<'_>) {
         let Some(Dialog::Proof(draft)) = self.dialog.as_mut() else {
             return;

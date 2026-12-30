@@ -47,7 +47,8 @@ impl Session {
                 (bytes, summary)
             }
             "psd" | "psb" => {
-                let (bytes, flags) = psd_io::encode_at(arena, pic, extension == "psb", frame)?;
+                let (bytes, flags) =
+                    psd_io::encode_at(arena, pic, extension == "psb", frame, None)?;
                 let converted = [
                     (flags.text, "text"),
                     (flags.effects, "effects"),
