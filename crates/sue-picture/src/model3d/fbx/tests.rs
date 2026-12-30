@@ -283,7 +283,7 @@ fn a_face_with_no_area_is_left_out_and_a_crossing_one_is_drawn() {
 }
 
 #[test]
-#[ignore = "Set SUE_FBX_SAMPLE to a local FBX 7.x file, or several with ;"]
+#[ignore = "Set SUE_FBX_SAMPLE to a local FBX, VRM or GLB file, or several with ;"]
 fn real_files() {
     for path in std::env::var("SUE_FBX_SAMPLE").unwrap().split(';') {
         real_file(std::path::Path::new(path));
@@ -294,9 +294,9 @@ fn real_file(path: &std::path::Path) {
     eprintln!("{}", path.display());
     assert!(std::fs::metadata(path).unwrap().len() <= MAX_FILE as u64);
     let bytes = std::fs::read(path).unwrap();
-    let model = import(bytes, "Reference", "fbx", &never_read).unwrap();
-    let (glb, ext) = file_of(&model).unwrap();
-    assert_eq!(ext, "glb");
+    let kind = path.extension().unwrap().to_str().unwrap();
+    let model = import(bytes, "Reference", kind, &never_read).unwrap();
+    let (glb, _) = file_of(&model).unwrap();
     let surface = drawn(&model);
     assert!(!surface.indices.is_empty());
     assert!(surface.positions.iter().flatten().all(|n| n.is_finite()));
@@ -319,9 +319,7 @@ fn real_file(path: &std::path::Path) {
         let picture = crate::three::draw(&buffers, &view).unwrap();
         let name = path.with_extension("png");
         let name = std::path::Path::new(&folder).join(name.file_name().unwrap());
-        std::fs::write(&name, sue_io::encode_png(&picture).unwrap()).unwrap();
-        let points = surface.positions.iter().map(|p| format!("{p:?}\n"));
-        std::fs::write(name.with_extension("txt"), points.collect::<String>()).unwrap();
+        std::fs::write(name, sue_io::encode_png(&picture).unwrap()).unwrap();
     }
     for slot in materials.slots() {
         eprintln!(
