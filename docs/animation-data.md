@@ -20,7 +20,7 @@ frame rate; each track has a kind (a string) and properties.
 | `sue.paint.cels` | an animation folder; each clip is a key that shows one cel from its frame until the next key | `anim.folder`: the folder entity |
 | `sue.paint.layer` | a layer or folder; it shows only inside its clips | `anim.layer`: the layer entity |
 | `sue.paint.camera` | a 2D camera folder; its keys are on the folder (below) | `anim.folder`: the camera folder |
-| `sue.paint.audio` | a sound with a source range on each clip | none |
+| `sue.paint.audio` | a sound with a source range on each clip | `mix.group`: `dialogue`, `music` or `effects`, or none for straight to Master; `mix.solo` |
 
 A key that shows nothing is a clip with the property `anim.blank` set to
 true. An audio clip may carry `audio.volume` (0 to 2, 1 when missing).
@@ -253,12 +253,15 @@ makes one undo step. Escape discards the draft. Export accepts the draft
 before opening a file chooser.
 
 The picture property `anim.storyboard` is a map with integer `version`
-(1), `rate` and `denominator`, boolean `camera` and ordered list `panels`.
+(3), `rate` and `denominator`, boolean `camera` and ordered list `panels`.
 The rate comes from the timeline where the board was started and stays
-fixed through timeline changes. Each panel map stores text `title`,
-`notes` and `timeline`, zero-based inclusive integer `first` and `last`
-and positive integer `duration`. A board holds up to 512 panels of at
-most 100,000 frames each. Removing the final card removes the board.
+fixed through timeline changes. Each panel map stores text `id` (a UUID
+of its own, which an edit list knows the panel by), `title`, `notes` and
+`timeline`, zero-based inclusive integer `first` and `last`, positive
+integer `duration`, integer `overlap` with text `transition` (`dissolve`
+or `wipe`), and integer `sound_in` and `sound_out`. A copy of a panel
+gets a new `id`. A board holds up to 512 panels of at most 100,000
+frames each. Removing the final card removes the board.
 
 A panel's `timeline` matches a UUID string in `anim.storyboard.source`,
 assigned on the first accepted reference and carried with the timeline
@@ -288,6 +291,40 @@ The preview loads at most eight seconds of stereo samples at a time.
 The sound checkbox is a session preference and leaves the board data
 unchanged. The PDF never includes audio.
 
+### Edit lists
+
+**Export Edit List** writes the storyboard for an editing program, as
+OpenTimelineIO (`.otio`) or CMX3600 (`.edl`). A picture without a
+storyboard is sent as its timeline, a shot for each label. The shots are
+movies or numbered PNG pictures that hold exactly the frames of their
+panel, and every recording that is heard is a WAV in 24 bits (32-bit
+float when it goes over full scale). They go in a new folder beside the
+list, so no earlier export is written over. Where a system hands out one
+file only, the list and its files are one ZIP.
+
+Editing programs know the rates 24, 25, 30, 48, 50 and 60 and their NTSC
+forms. A storyboard at a rate that divides one of them (12, 8, 15, 12.5)
+goes out at that one, with every frame in the movie or the pictures held
+two or more times. A list that comes back is counted down again, and only
+lengths that do not fit are rounded and said to be.
+
+The list starts at one hour. In the `.otio`, `metadata.sue` keeps the
+exact rate on the timeline as `rate`, `[numerator, denominator]`, and on
+each clip `shot` (the panel's `id`), `timeline`, `first`, `last` and
+`frames`: the part of which timeline the movie was made from. Notes are a
+marker on the clip. A dissolve reaches half of its frames back over the
+cut and half past it. The `.edl` counts without dropped frames, has the
+fade at the start of the shot it leads to, four sound tracks, and the
+panel's `id` in a comment `* SUE SHOT:`.
+
+**Import Edit List** reads either format from any program. A shot is
+known by its id, else by the name of its file, else by its title. Only
+the order, the lengths, the frames shown, the fades and the names are
+taken over, in one undo step, after a list of what changes. What has no
+place in a storyboard (gaps, new clips, effects, moved sounds, markers)
+is listed. `sue_io::cut` holds the plain model with both formats, and
+`sue_picture::anim::storyboard::exchange` turns it into a board and back.
+
 ### Mouth timing guides
 
 In Audio Clip Settings, choose an unlocked animation folder under
@@ -301,6 +338,30 @@ Existing labels take priority. OK saves ordinary ranges on the folder
 track and pending audio changes in a single edit. Undo before trying
 a different threshold on the same range. The analysis is limited to
 8,192 frames and eight million samples across channels per clip.
+
+### The Audio Mixer
+
+A strip of the mixer (a track, Dialogue, Music, Effects or Master) keeps
+its mute and solo beside its track: a track in `muted` and `mix.solo`, the
+others in the sequence properties `mix.<group>.mute`, `mix.<group>.solo`
+and `mix.master.mute`. The first time a level or a pan moves the strip
+gets an entity of the class `sue.paint.mixer_strip`, named by
+`mix.strip`, `mix.<group>.strip` or `mix.master.strip`. Its `mix.level`
+(decibels, -60 is silent, 12 the most) and `mix.pan` (-1 to 1) are
+properties, or the channels of its `Animation` when they are keyed. So
+they are keyed, eased, dragged and undone as the values of a layer are.
+
+`anim::audio::Mixer` is the one place where sound is mixed, for playback,
+movies and WAV files alike, in f32 at 48 kHz. Any stretch of it is the
+same whether it is asked for whole or in pieces. While no strip is moved
+the clips are summed as they were before there was a mixer. Pan is a
+balance: the near side stays as it is and the far side is turned down in
+a straight line, to nothing at the end of the dial. The safety limiter
+on Master looks ahead and only works where the mix goes over full scale.
+Everywhere else the samples are left as they are.
+
+Muted always wins. While anything is soloed, only what is soloed or goes
+to a soloed group is heard.
 
 ### Movie sound
 
