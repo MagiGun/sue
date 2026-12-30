@@ -81,8 +81,9 @@ impl Finish {
     }
 
     /// For the drag preview, which has no half clear points: the alpha
-    /// of the picture from which a point shows, one based in six bits.
-    /// Zero for a solid material and 63 for one that never shows.
+    /// of the picture from which a point shows. In sixtieths, so that the
+    /// usual half is exact, and one based. Zero for a solid material and
+    /// 63 for one that never shows.
     pub(crate) fn preview_limit(&self) -> u32 {
         let limit = match self.clear {
             Clear::Solid => return 0,
@@ -92,7 +93,7 @@ impl Finish {
         if self.opacity < limit || self.opacity <= 0. {
             return 63;
         }
-        1 + (limit / self.opacity * 61.).round().clamp(0., 61.) as u32
+        1 + (limit / self.opacity * 60.).round().clamp(0., 60.) as u32
     }
 
     /// Metalness, gloss and ambient visibility at these coordinates.

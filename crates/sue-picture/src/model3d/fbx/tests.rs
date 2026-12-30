@@ -1,3 +1,4 @@
+mod rig;
 mod wire;
 
 use super::*;
@@ -55,6 +56,14 @@ fn near(value: [f32; 3], expected: [f32; 3]) {
             .all(|(v, e)| (v - e).abs() < 1.0e-5),
         "{value:?} != {expected:?}"
     );
+}
+
+/// What a model, or a figure in its pose, is drawn from.
+fn drawn(model: &sue_core::Entity) -> Box<crate::three::Surface> {
+    match crate::three::shape_of(model, &Placement::default()) {
+        Some(crate::three::Shape::Surface(surface, _)) => surface,
+        _ => panic!("no surface"),
+    }
 }
 
 fn first(text: &str) -> [f32; 3] {
@@ -236,37 +245,84 @@ fn malformed_layers_graphs_numbers_and_unbounded_input_are_rejected() {
 }
 
 #[test]
-fn animated_skinned_or_non_mesh_inputs_report_the_export_option() {
-    for kind in ["Deformer", "AnimationCurve", "Constraint"] {
+fn what_only_moves_a_model_is_left_out_and_a_file_without_a_mesh_says_so() {
+    let plain = read(TRI.as_bytes()).unwrap().json;
+    for kind in ["AnimationCurve", "Constraint", "NodeAttribute"] {
         let text = TRI.replace(
             "Objects: {",
             &format!("Objects: {{ {kind}: 100,\"Name\",\"\""),
         );
-        assert_eq!(read(text.as_bytes()).err(), Some(tr!("model-fbx-motion")));
+        assert_eq!(read(text.as_bytes()).unwrap().json, plain, "{kind}");
     }
-    let curve = TRI.replacen("\"Mesh\"", "\"NurbsCurve\"", 1);
-    assert_eq!(read(curve.as_bytes()).err(), Some(tr!("model-fbx-mesh")));
+    for kind in ["NurbsCurve", "NurbsSurface"] {
+        let text = TRI.replacen("\"Mesh\"", &format!("\"{kind}\""), 1);
+        assert_eq!(read(text.as_bytes()).err(), Some(tr!("model-fbx-mesh")));
+    }
 }
 
 #[test]
-#[ignore = "Set SUE_FBX_SAMPLE to a local static mesh exported as FBX 7.x"]
-fn real_static_file() {
-    let path = std::env::var_os("SUE_FBX_SAMPLE").expect("SUE_FBX_SAMPLE path");
-    assert!(std::fs::metadata(&path).unwrap().len() <= MAX_FILE as u64);
+fn a_face_with_no_area_is_left_out_and_a_crossing_one_is_drawn() {
+    let faces = |corners: &str, count: usize| {
+        let text = TRI
+            .replace(
+                "*9 { a: 1,0,0, 0,1,0, 0,0,0 }",
+                "*12 { a: 1,0,0, 0,1,0, 0,0,0, 1,1,0 }",
+            )
+            .replace("*3 { a: 1,0,1 }", "*3 { a: 0,0,1 }")
+            .replace(
+                "NormalsIndex: *3 { a: 0,0,0 }",
+                "NormalsIndex: *4 { a: 0,0,0,0 }",
+            )
+            .replace("ByPolygonVertex", "AllSame")
+            .replace("*3 { a: 0,1,-3 }", &format!("*{count} {{ a: {corners} }}"));
+        parse(&read(text.as_bytes()).unwrap()).unwrap().tris.len() / 3
+    };
+    assert_eq!(faces("0,1,-3", 3), 1);
+    assert_eq!(faces("0,1,-3, 1,1,-3, 2,-1", 8), 1);
+    assert_eq!(faces("0,1,-3, 0,1,3,-3", 7), 3);
+}
+
+#[test]
+#[ignore = "Set SUE_FBX_SAMPLE to a local FBX 7.x file, or several with ;"]
+fn real_files() {
+    for path in std::env::var("SUE_FBX_SAMPLE").unwrap().split(';') {
+        real_file(std::path::Path::new(path));
+    }
+}
+
+fn real_file(path: &std::path::Path) {
+    eprintln!("{}", path.display());
+    assert!(std::fs::metadata(path).unwrap().len() <= MAX_FILE as u64);
     let bytes = std::fs::read(path).unwrap();
     let model = import(bytes, "Reference", "fbx", &never_read).unwrap();
     let (glb, ext) = file_of(&model).unwrap();
     assert_eq!(ext, "glb");
-    let (surface, _) = surface_of(&model, &Placement::default()).unwrap();
+    let surface = drawn(&model);
     assert!(!surface.indices.is_empty());
     assert!(surface.positions.iter().flatten().all(|n| n.is_finite()));
     let materials = Materials::of(&model).unwrap();
+    let gltf = Gltf::read(glb, &never_read).unwrap();
+    let parsed = parse(&gltf).unwrap();
     eprintln!(
-        "{} triangles, {} GLB bytes, {} textures",
+        "{} triangles, {} GLB bytes, {} textures, {} bones, {} shapes, {} by class",
         surface.indices.len() / 3,
         glb.len(),
-        surface.textures.len()
+        surface.textures.len(),
+        parsed.bones.len(),
+        parsed.morphs.len(),
+        model.class()
     );
+    if let Some(folder) = std::env::var_os("SUE_FBX_SHOTS") {
+        let view = crate::three::View3D::default();
+        let buffers =
+            crate::three::render_model(&model, &view, [900, 900], &Placement::default()).unwrap();
+        let picture = crate::three::draw(&buffers, &view).unwrap();
+        let name = path.with_extension("png");
+        let name = std::path::Path::new(&folder).join(name.file_name().unwrap());
+        std::fs::write(&name, sue_io::encode_png(&picture).unwrap()).unwrap();
+        let points = surface.positions.iter().map(|p| format!("{p:?}\n"));
+        std::fs::write(name.with_extension("txt"), points.collect::<String>()).unwrap();
+    }
     for slot in materials.slots() {
         eprintln!(
             "{}: {} faces, {} mapped, texture {:?}",

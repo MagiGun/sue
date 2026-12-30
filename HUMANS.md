@@ -1407,9 +1407,12 @@ Once a canvas is open:
   Convert to Lines and Tones makes line art from the pose to draw over;
   Convert to Vector Lines and Tones makes those lines strokes you can
   reshape with the vector tools.
-- **File > Import > 3D Data** accepts static FBX 7.x meshes. Embed PNG
-  or JPEG textures before export. For a rigged character use GLB or VRM.
-  Sue keeps the converted model inside your drawing.
+- **File > Import > 3D Data** accepts FBX 7.x models. A character with a
+  skeleton, such as one from Maya, Blender or Mixamo, opens as a figure
+  you can pose, and its blend shapes become sliders. It stands as it does
+  in the file. Its motion is left out: open it with **Pose from Motion
+  File**. Embed PNG or JPEG textures before export. Sue keeps the
+  converted model inside your drawing.
 - Hair, lashes and glass on a GLB, glTF, VRM or OBJ model are see-through
   where the model's materials say so. Their outlines and shadows follow
   the hair, not the cards it is painted on. While you drag, a half clear
@@ -1426,10 +1429,13 @@ Once a canvas is open:
   handle or the five degree steps to turn the elbow or knee around the
   limb. When several parts overlap, use Next to reach the one behind.
   On a phone these actions have a row under the drawing.
-- **File > Import > Pose from BVH motion** opens a local motion clip on
-  the selected body or compatible VRM avatar. Play it, pause or drag to
-  the frame you want, then choose the part and strength. This takes one
-  pose from the clip. It keeps the size and position of your character.
+- **File > Import > Pose from Motion File** opens a BVH or FBX motion,
+  such as motion capture or a dance from Mixamo, on the selected body or
+  compatible VRM avatar. Play it, pause or drag to the frame you want,
+  then choose the part and strength. **Apply pose** takes that one pose.
+  **Put on Timeline** keys the whole motion from the current frame on, so
+  the figure moves behind your drawings. **Move along** lets it walk,
+  jump and sink with the motion. The size of your character stays.
 - **All Sides View** lets you examine a model from four directions. Click
   a pane or press `1` to `4`, drag to orbit, Shift-drag to pan and scroll
   or pinch to zoom. Press `F` to fit, `R` to reset. **Use as Camera**

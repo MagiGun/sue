@@ -4,6 +4,7 @@
 
 use super::glb::{Batches, Vertex, Writer};
 use super::read::{Array, Node};
+use super::rig::Body;
 use super::transform::{Frame, cross, sub, unit};
 use super::{MAX_CORNERS, charge, large, triangulate};
 
@@ -138,6 +139,7 @@ pub(super) struct Mesh<'a> {
 
 #[derive(Clone, Copy)]
 struct Corner {
+    from: u32,
     point: [f32; 3],
     uv: [f32; 2],
     normal: Option<[f32; 3]>,
@@ -179,13 +181,20 @@ impl<'a> Mesh<'a> {
         slots.get(index as usize).copied().map(Some).ok_or_else(bad)
     }
 
+    pub fn count(&self) -> usize {
+        self.points.len() / 3
+    }
+
     pub fn write(
         &self,
         out: &mut Writer,
         name: &str,
-        frame: Frame,
+        whole: Frame,
+        body: &Body,
         slots: &[usize],
     ) -> Result<(), String> {
+        // Points that move apart later stay apart, wherever they are now.
+        let moving = !body.weights.is_empty() || !body.shapes.is_empty();
         charge(&mut out.work_left, self.polygons.len())?;
         let mut batches = Batches::new();
         let mut face = 0;
@@ -199,6 +208,7 @@ impl<'a> Mesh<'a> {
             let at = if raw < 0 { !raw } else { raw } as usize;
             let position = self.points.vector::<3>(at).map_err(|_| face_error())?;
             points.push(position);
+            let frame = body.frames.get(at).unwrap_or(&whole);
             let uv = if let Some(layer) = &self.uv {
                 let [u, v] = layer.values::<2>(face, i, at)?;
                 if u.abs() > 1.0e6 || v.abs() > 1.0e6 {
@@ -217,26 +227,41 @@ impl<'a> Mesh<'a> {
                 point: frame.point(position)?,
                 uv,
                 normal,
+                from: if moving { at as u32 } else { 0 },
             });
             if raw >= 0 {
                 continue;
             }
             out.reserve_face(points.len())?;
-            let triangles = triangulate::polygon(&points, &mut out.work_left)?;
-            let batch = batches.entry(self.material(face, slots)?).or_default();
+            // A face that crosses itself has no right triangles. Any do.
+            let triangles = match triangulate::polygon(&points, &mut out.work_left) {
+                Ok(triangles) => triangles,
+                Err(error) if error == large() => return Err(error),
+                Err(_) => (2..points.len()).map(|i| [0, i - 1, i]).collect(),
+            };
+            let material = self.material(face, slots)?;
             for mut triangle in triangles {
                 if frame.mirrored {
                     triangle.swap(1, 2);
                 }
-                // Verify the stored f32 positions still describe a triangle,
-                // even after a tiny object was translated very far away.
+                // One with no area shows nothing, also when it became so
+                // because a tiny object was moved very far away.
                 let [a, b, c] = triangle.map(|i| corners[i].point.map(f64::from));
-                let flat = unit(cross(sub(b, a), sub(c, a))).ok_or_else(face_error)?;
+                let Some(flat) = unit(cross(sub(b, a), sub(c, a))) else {
+                    continue;
+                };
+                let batch = batches.entry(material).or_default();
                 for i in triangle {
-                    let Corner { point, normal, uv } = corners[i];
+                    let Corner {
+                        from,
+                        point,
+                        normal,
+                        uv,
+                    } = corners[i];
                     out.push(
                         batch,
                         Vertex {
+                            from,
                             point,
                             normal: normal.unwrap_or(flat),
                             uv,
@@ -251,6 +276,6 @@ impl<'a> Mesh<'a> {
         if !points.is_empty() {
             return Err(face_error());
         }
-        out.mesh(name, batches, self.uv.is_some())
+        out.mesh(name, batches, self.uv.is_some(), &whole, body)
     }
 }

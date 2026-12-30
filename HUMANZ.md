@@ -2222,10 +2222,13 @@ the list before paging. Browsing preserves the last-opened time.
 In `sue-picture`, `doc/pattern.rs` stores repeat settings on a material
 layer with a generated tile. A selection becomes an ordinary layer mask.
 Changing the recipe and replacing its tile happen in one edit. The
-`model3d/fbx` reader handles static binary and ASCII FBX 7.x. It resolves
-the scene hierarchy, materials, embedded pictures and corner attributes
-into a single GLB. External image paths are never opened. Invalid faces,
-rigs and animation curves fail before a layer is added.
+`model3d/fbx` reader handles binary and ASCII FBX 7.x. It resolves the
+scene hierarchy, materials, embedded pictures and corner attributes into
+a single GLB. `rig` bakes each skin where its bones stand in the file and
+writes those bones as plain places, so a joint's zero is that stance. Up
+to eight weights a point are kept, blend shapes become morph targets, and
+curves are left to the motion reader. External image paths are never opened. A broken skin
+or face index fails before a layer is added.
 
 In `sue-paint`, `panels/history` derives the graph from the undo tree
 without applying edits. Its previews keep up to twelve 40 by 32 samples
@@ -4797,6 +4800,10 @@ the pose strength pass touch only written joints and resolve planted ends
 against the initial pose. The pose library never edits the arena during
 a preview. It rechecks the target, pins, body and pose before one edit.
 The local BVH reader caps the file at 16 MiB and only samples joint turns.
+`bvh::open` takes FBX files as well: `model3d/fbx/motion` samples the layer
+with the most bone curves at the file's frame rate, and each bone's turn
+since its bind pose becomes a clip of the same kind. `figure::key_all` puts
+a clip on the timeline, one key a frame, as one edit.
 VRM imports keep the original binary. Humanoid slots in the loaded rig
 map a body pose to its local turns. Both paths end in the ordinary
 `figure.pose` property and do not introduce a new document format.

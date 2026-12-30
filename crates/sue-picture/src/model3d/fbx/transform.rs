@@ -96,6 +96,13 @@ fn checked(scale: V) -> Result<V, String> {
     Ok(scale)
 }
 
+fn measured(v: V) -> Result<[f32; 3], String> {
+    if v.iter().any(|n| !n.is_finite() || n.abs() > 1.0e12) {
+        return Err(bad());
+    }
+    Ok(v.map(|n| n as f32))
+}
+
 #[derive(Clone, Copy)]
 pub(super) struct Affine {
     basis: Matrix,
@@ -143,6 +150,76 @@ impl Affine {
         })
     }
 
+    /// A matrix as FBX writes one: its columns one after the other.
+    pub fn matrix(values: &[f64; 16]) -> Self {
+        Self {
+            basis: [0, 1, 2].map(|row| [0, 1, 2].map(|column| values[column * 4 + row])),
+            offset: [0, 1, 2].map(|row| values[12 + row]),
+        }
+    }
+
+    /// The mean of `parts` by their weights, which add up to one.
+    pub fn mixed(parts: impl Iterator<Item = (f64, Self)>) -> Self {
+        let mut out = Self {
+            basis: [ZERO; 3],
+            offset: ZERO,
+        };
+        for (weight, part) in parts {
+            for i in 0..3 {
+                out.offset[i] += weight * part.offset[i];
+                for k in 0..3 {
+                    out.basis[i][k] += weight * part.basis[i][k];
+                }
+            }
+        }
+        out
+    }
+
+    pub fn inverse(self) -> Result<Self, String> {
+        let [x, y, z] = self.basis;
+        let cofactors = [cross(y, z), cross(z, x), cross(x, y)];
+        let det = dot(x, cofactors[0]);
+        if !det.is_finite() || det == 0. {
+            return Err(bad());
+        }
+        let basis = transpose(cofactors).map(|row| row.map(|n| n / det));
+        Self {
+            basis,
+            offset: direction(basis, self.offset).map(|n| -n),
+        }
+        .check()
+    }
+
+    /// Its three axes at right angles and one long, whatever its size.
+    fn turn(&self) -> Result<Matrix, String> {
+        let [x, y, z] = transpose(self.basis);
+        let unit = |v: V| {
+            let long = dot(v, v).sqrt();
+            let sound = long.is_finite() && long > 1.0e-30;
+            sound.then(|| v.map(|n| n / long)).ok_or_else(bad)
+        };
+        let x = unit(x)?;
+        let along = |v: V, axis: V| {
+            let by = dot(v, axis);
+            sub(v, axis.map(|n| n * by))
+        };
+        let y = unit(along(y, x))?;
+        let z = unit(along(along(z, x), y))?;
+        Ok(transpose([x, y, z]))
+    }
+
+    /// How it has turned since `rest`, as seen after `axes`.
+    pub fn turned_since(&self, rest: &Self, axes: &Self) -> Result<[[f32; 3]; 3], String> {
+        let axes = axes.turn()?;
+        let turned = mul(self.turn()?, transpose(rest.turn()?));
+        Ok(mul(mul(axes, turned), transpose(axes)).map(|row| row.map(|n| n as f32)))
+    }
+
+    /// Where its origin lies.
+    pub fn origin(self) -> Result<[f32; 3], String> {
+        measured(self.offset)
+    }
+
     pub fn geometric(node: &Node<'_>) -> Result<Self, String> {
         let turn = rotation(node.vector("GeometricRotation", ZERO)?, 0)?;
         let scale = checked(node.vector("GeometricScaling", ONE)?)?;
@@ -185,6 +262,50 @@ pub(super) struct World {
     local_scale: V,
 }
 
+/// How a Model is placed on its parent.
+pub(super) struct Placed {
+    translation: V,
+    angles: V,
+    scale: V,
+    /// The turns before and after its own, and the order of its own.
+    around: Option<(Matrix, Matrix, usize)>,
+    turn_pivot: V,
+    turn_offset: V,
+    scale_pivot: V,
+    scale_offset: V,
+    inherit: usize,
+}
+
+impl Placed {
+    pub fn read(node: &Node<'_>) -> Result<Self, String> {
+        let around = if node.scalar("RotationActive", 1.)? != 0. {
+            Some((
+                rotation(node.vector("PreRotation", ZERO)?, 0)?,
+                transpose(rotation(node.vector("PostRotation", ZERO)?, 0)?),
+                code(node, "RotationOrder", 0)?,
+            ))
+        } else {
+            None
+        };
+        Ok(Self {
+            translation: node.vector("Lcl Translation", ZERO)?,
+            angles: node.vector("Lcl Rotation", ZERO)?,
+            scale: node.vector("Lcl Scaling", ONE)?,
+            around,
+            turn_pivot: node.vector("RotationPivot", ZERO)?,
+            turn_offset: node.vector("RotationOffset", ZERO)?,
+            scale_pivot: node.vector("ScalingPivot", ZERO)?,
+            scale_offset: node.vector("ScalingOffset", ZERO)?,
+            inherit: code(node, "InheritType", 0)?,
+        })
+    }
+
+    /// Its place, turn and size, for a curve to change.
+    pub fn moving(&mut self) -> [&mut V; 3] {
+        [&mut self.translation, &mut self.angles, &mut self.scale]
+    }
+}
+
 impl World {
     pub const ROOT: Self = Self {
         pose: Affine::IDENTITY,
@@ -193,31 +314,27 @@ impl World {
     };
 
     pub fn child(self, node: &Node<'_>) -> Result<Self, String> {
-        let translation = node.vector("Lcl Translation", ZERO)?;
-        let angles = node.vector("Lcl Rotation", ZERO)?;
-        let scale = checked(node.vector("Lcl Scaling", ONE)?)?;
-        let local = if node.scalar("RotationActive", 1.)? != 0. {
-            let pre = rotation(node.vector("PreRotation", ZERO)?, 0)?;
-            let post = rotation(node.vector("PostRotation", ZERO)?, 0)?;
-            let angles = rotation(angles, code(node, "RotationOrder", 0)?)?;
-            mul(mul(pre, angles), transpose(post))
-        } else {
-            rotation(angles, 0)?
+        self.placed(&Placed::read(node)?)
+    }
+
+    pub fn placed(self, at: &Placed) -> Result<Self, String> {
+        let scale = checked(at.scale)?;
+        let local = match at.around {
+            Some((before, after, order)) => mul(mul(before, rotation(at.angles, order)?), after),
+            None => rotation(at.angles, 0)?,
         };
-        let rp = node.vector("RotationPivot", ZERO)?;
-        let sp = node.vector("ScalingPivot", ZERO)?;
+        let (rp, sp) = (at.turn_pivot, at.scale_pivot);
         // T Roff Rp PreR R PostR^-1 Rp^-1 Soff Sp S Sp^-1.
         let from_scale = add(
-            node.vector("ScalingOffset", ZERO)?,
+            at.scale_offset,
             sub(sp, [0, 1, 2].map(|i| sp[i] * scale[i])),
         );
         let shifted = add(rp, direction(local, sub(from_scale, rp)));
-        let offset = self.pose.apply(add(
-            add(translation, node.vector("RotationOffset", ZERO)?),
-            shifted,
-        ));
+        let offset = self
+            .pose
+            .apply(add(add(at.translation, at.turn_offset), shifted));
         let rotation = mul(self.rotation, local);
-        let basis = match code(node, "InheritType", 0)? {
+        let basis = match at.inherit {
             1 => mul(self.pose.basis, local), // RSrs
             inherit @ (0 | 2) => {
                 let mut stretch = mul(transpose(self.rotation), self.pose.basis);
@@ -265,11 +382,12 @@ impl Frame {
     }
 
     pub fn point(&self, v: V) -> Result<[f32; 3], String> {
-        let v = self.pose.apply(v);
-        if v.iter().any(|n| !n.is_finite() || n.abs() > 1.0e12) {
-            return Err(bad());
-        }
-        Ok(v.map(|n| n as f32))
+        measured(self.pose.apply(v))
+    }
+
+    /// How far a point here moves when it is moved by `v` in the mesh.
+    pub fn along(&self, v: V) -> Result<[f32; 3], String> {
+        measured(direction(self.pose.basis, v))
     }
 
     pub fn normal(&self, v: V) -> Result<[f32; 3], String> {

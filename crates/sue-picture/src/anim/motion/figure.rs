@@ -28,6 +28,20 @@ pub struct Sample {
     pub place: Placement,
 }
 
+impl Sample {
+    /// Every number of it, as [`Layout::visit`] names them.
+    fn values(&self) -> impl Iterator<Item = f32> + Clone + '_ {
+        self.pose
+            .0
+            .iter()
+            .flatten()
+            .copied()
+            .chain(self.place.position)
+            .chain(self.place.turn)
+            .chain([self.place.scale])
+    }
+}
+
 struct Layout {
     stem: String,
     joints: usize,
@@ -299,6 +313,62 @@ pub fn key(arena: &Arena, layer: EntityId, time: Time, value: &Sample, ease: Eas
     Some(edit)
 }
 
+/// Key a whole motion, whose times go up, as one undoable change. It
+/// takes the place of the keys between its first and last.
+#[must_use]
+pub fn key_all(arena: &Arena, layer: EntityId, motion: &[(Time, Sample)]) -> Option<Edit> {
+    let entity = arena.get_by_id(layer).ok()?;
+    let source = actor(arena, layer)?;
+    let layout = Layout::of(source)?;
+    let (first, last) = (motion.first()?.0, motion.last()?.0);
+    let sound = motion.windows(2).all(|pair| pair[0].0 < pair[1].0)
+        && motion.iter().all(|(_, sample)| {
+            sample.pose.0.len() == layout.joints
+                && Placement::SCALES.contains(&sample.place.scale)
+                && sample.values().all(f32::is_finite)
+        });
+    if picture::is_locked(entity) || picture::is_locked(source) || !sound {
+        return None;
+    }
+    let mut tracks = graph::Tracks::new(arena, layer);
+    let mut fields: Vec<_> = motion
+        .iter()
+        .map(|(time, sample)| (*time, sample.values()))
+        .collect();
+    layout.visit(|name| {
+        let values = fields
+            .iter_mut()
+            .map(|(time, field)| Some((*time, field.next()?)))
+            .collect::<Option<Vec<_>>>()?;
+        tracks.update(name, |channel| {
+            let old: Vec<Time> = channel
+                .curve
+                .keys()
+                .iter()
+                .map(|key| key.time)
+                .filter(|time| (first..=last).contains(time))
+                .collect();
+            for time in old {
+                channel.curve.remove(time);
+            }
+            for (i, &(time, value)) in values.iter().enumerate() {
+                // What stands still needs only its two ends.
+                let still = |other: Option<&(Time, f32)>| other.is_some_and(|o| o.1 == value);
+                if !(still(values.get(i + 1)) && i > 0 && still(values.get(i - 1))) {
+                    channel.put(time, f64::from(value), Ease::Linear);
+                }
+            }
+            true
+        });
+        Some(())
+    })?;
+    let mut edit = tracks.finish(arena, layer, tr!("key-motion"));
+    if !keyframes_on(entity) {
+        edit = edit.then(SetProperty::new(layer, KEYFRAMES, true));
+    }
+    Some(edit)
+}
+
 // A general layer key includes the figure and camera or World placement.
 // Both parts must use one curve batch so the second preserves the first.
 pub(super) fn write_pose(
@@ -319,15 +389,7 @@ pub(super) fn write_pose(
     {
         return None;
     }
-    let mut fields = value
-        .pose
-        .0
-        .iter()
-        .flatten()
-        .copied()
-        .chain(value.place.position)
-        .chain(value.place.turn)
-        .chain([value.place.scale]);
+    let mut fields = value.values();
     if !fields.clone().all(f32::is_finite) {
         return None;
     }
@@ -377,15 +439,7 @@ pub(super) fn complete_partial(arena: &Arena, layer: EntityId, animation: &mut A
     let Some(base) = current(arena, layer, time) else {
         return;
     };
-    let mut fields = base
-        .pose
-        .0
-        .iter()
-        .flatten()
-        .copied()
-        .chain(base.place.position)
-        .chain(base.place.turn)
-        .chain([base.place.scale]);
+    let mut fields = base.values();
     let _ = layout.visit(|name| {
         let value = f64::from(fields.next()?);
         if animation

@@ -161,7 +161,7 @@ The order of work is the plan at the end.
 | Import audio | File > Import > Audio | done | A sound on the timeline from the frame you are on |
 | Import movie | File > Import > Movie | done | MP4 and MOV as one movie layer on the timeline (Windows only for now); animated GIF, APNG, animated WebP and Motion JPEG AVI as an animation folder with a cel for each frame |
 | Import 3D data (glTF, GLB, OBJ) | File > Import > 3D Data, or drop the file on the canvas | done | The file is kept inside the picture and among the 3D object materials; a skinned glTF is posed by its bones |
-| FBX import (5.1) | File > Import | partial | static FBX 7.x meshes with embedded pictures; rigs, skins and animation are refused with a message, convert those to GLB or VRM |
+| FBX import (5.1) | File > Import | done | FBX 7.x meshes with embedded pictures, rigs with their skins, and blend shapes; a rigged character opens as a figure to pose. Its motion opens with Pose from Motion File |
 | 3D pose from Posemaniacs | File > Import > 3D pose | missing | |
 | Pose Scanner (image to pose) | File > Import > Pose Scanner | done | Tool Property of a 3D drawing figure; MoveNet finds the body, limbs toward the camera guessed from how short they look |
 | Create file object | Layer > New Layer > File Object | done | A layer shows a picture file kept outside the canvas (its pixels kept too); Update File Object reads the file again; Rasterize makes it a layer to draw on. Pictures only: a `.clip` as a file object is not built |
@@ -517,7 +517,7 @@ decorations. Light and heavy pressure and a flick need a tablet.
 | 3D head models (5.1) | 3D | done | A realistic head (neck, skull, jaw and eyes pose) with seven presets; Face shapes the head, face, eyes, nose, mouth and ears, with Age, Face age and a Drawn style toward an anime head; five expressions and their mixes; eyes with irises and a gaze control. Sue's Drawn style is a mix of realistic targets, not a separately modeled anime head as Clip Studio's |
 | Joints that keep their volume | 3D | partial | Dual quaternion skinning, twist spread along the limbs, a helper at the hip and the point of a folded elbow or knee pushed out. Weaker than Clip Studio: no sculpted corrective shapes, so a shoulder raised right up and a deeply folded hip are plainer than a modeled one |
 | Imported models: materials, textures, morph targets | File > Import > 3D Data | partial | glTF base color factor, picture and point colors, OBJ diffuse color and picture, shown shaded with a tick for plain gray; morph targets as sliders; joint angle limits per model, off by default; up to 65535 bones; metal, roughness and occlusion maps; see-through materials (cut out and half clear) for hair, lashes and glass. No normal or emissive maps |
-| FBX import | File > Import > 3D Data | partial | `sue-picture`'s own `model3d/fbx` reader: static FBX 7.x meshes with embedded pictures; rigs, skins and animation are refused with a message, convert those to GLB or VRM |
+| FBX import | File > Import > 3D Data | done | `sue-picture`'s own `model3d/fbx` reader: FBX 7.x meshes with embedded pictures, rigs with their skins, and blend shapes; a rigged character opens as a figure to pose. Its motion opens with Pose from Motion File |
 | 3D hand models and Hand Scanner posing (5.0) | 3D, Materials | done | A detailed hand of sixteen joints, left or right, with knuckles, tendons, veins and nails (Veins, Vein pattern and Tendon and knuckle prominence sliders), sixteen poses, and the Hand Scanner |
 | Hand Scanner from the live camera (5.0) | 3D | partial | Hand scanner (camera) in Tool Property: the camera's picture with the hand boxed, a camera chooser, Pause Capture, OK and Cancel; the hand follows live, also one hand of a drawing figure; Windows only so far; its models are the optional package Hand tracking |
 | Painting directly on 3D (5.0, 5.1) | 3D | done | Brush strokes on the canvas go into the texture of an imported model, across its seams, with one undo step a stroke |
@@ -533,7 +533,7 @@ decorations. Light and heavy pressure and a flick need a tablet.
 | Hand pose on the figure itself, poses dragged onto the model, the 3D object launcher | 3D | done | A pose dragged from the Material palette poses the figure of its kind under the pointer, whichever layer is current, and makes a new figure where none is; a hand pose dropped on one hand of a body figure poses that hand, elsewhere on the body both. The strip above a figure mirrors the pose, lets it go, puts the figure on the ground, pins a joint and opens the pose library |
 | Characters with physics, 3D backgrounds, motion materials | Materials | partial | 3D backgrounds (room, street, corridor, stairs, rooftop) and small 3D objects of Sue Paint's own, each a 3D layer; characters with physics and motion materials are downloaded materials in Clip Studio Paint and are left out (risk R6: Sue's own materials only) |
 | Batch texture export (EX) | File > Export | done | File, Special Export, Batch Export Textures writes every texture of the picked model |
-| FBX import (5.1) | File > Import | partial | static FBX 7.x meshes with embedded pictures; rigs, skins and animation are refused with a message, convert those to GLB or VRM |
+| FBX import (5.1) | File > Import | done | FBX 7.x meshes with embedded pictures, rigs with their skins, and blend shapes; a rigged character opens as a figure to pose. Its motion opens with Pose from Motion File |
 
 ## Colors
 
@@ -662,7 +662,7 @@ decorations. Light and heavy pressure and a flick need a tablet.
 | Animated GIF, MP4 | Export animation | done | |
 | APNG, Animated WebP | Export animation | done | |
 | OBJ (3D import) | File > Import > 3D Data | done | |
-| FBX (5.1) | File > Import | partial | static FBX 7.x meshes with embedded pictures; rigs, skins and animation are refused with a message, convert those to GLB or VRM |
+| FBX (5.1) | File > Import | done | FBX 7.x meshes with embedded pictures, rigs with their skins, and blend shapes; a rigged character opens as a figure to pose. Its motion opens with Pose from Motion File |
 
 ## Sue's own, beyond Clip Studio
 

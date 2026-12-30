@@ -185,7 +185,8 @@ fn hole(maps: u32, uv: vec2<f32>) -> bool {
         return false;
     }
     let alpha = dot(solid_shares(info, uv), vec4<f32>(1.0));
-    return alpha < f32(limit - 1u) / 61.0;
+    // The shares of a solid place can add up to a hair less than one.
+    return alpha < f32(limit - 1u) / 60.0 - 0.001;
 }
 
 // The base picture's color, without the color clear pixels hide where

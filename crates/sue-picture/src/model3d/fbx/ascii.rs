@@ -3,7 +3,7 @@
 
 use std::borrow::Cow;
 
-use super::read::{Array, Budget, Node, Value, real};
+use super::read::{Array, Budget, Node, Value};
 use super::{MAX_DEPTH, charge, invalid, large};
 
 pub(super) fn read<'a>(bytes: &'a [u8], budget: &mut Budget) -> Result<Node<'a>, String> {
@@ -181,7 +181,11 @@ impl<'a> Reader<'a> {
                 return Err(invalid());
             }
             self.space();
-            let x = real(self.word()?.parse().map_err(|_| invalid())?)?;
+            // Times of keys are larger than any size: checked when used.
+            let x: f64 = self.word()?.parse().map_err(|_| invalid())?;
+            if !x.is_finite() {
+                return Err(invalid());
+            }
             bytes.extend_from_slice(&x.to_le_bytes());
         }
         self.space();

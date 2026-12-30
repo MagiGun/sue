@@ -109,6 +109,69 @@ fn a_scrubbed_motion_commits_the_displayed_frame_and_ignores_a_late_reply() {
 }
 
 #[test]
+fn a_whole_motion_goes_on_the_timeline_in_one_step() {
+    use sue_core::Time;
+    use sue_paint::anim::{self, motion::figure as actor};
+    let (mut paint, layer) = new_figure("pose-motion-timeline");
+    let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../crates/sue-picture/tests/fixtures/gesture.bvh");
+    let clip = sue_paint::figure::bvh::open(&sue_platform::fs::read(&file).unwrap()).unwrap();
+    // Without a timeline there is nowhere to put it.
+    let open = |paint: &mut PaintDriver| {
+        paint.command("figure.motion");
+        paint.settle(3);
+        assert!(paint.runtime.answer_pick(&file, &mut NoTextures, paint.now));
+        wait(paint, "Put on Timeline");
+    };
+    open(&mut paint);
+    let before = arena_bytes(&paint);
+    tap(&mut paint, "mark.poses.put");
+    paint.settle(3);
+    assert!(arena_bytes(&paint) == before);
+    paint.click_text("Cancel");
+    paint.settle(3);
+    paint.new_timeline();
+    paint.settle(3);
+
+    let base = Pose::of(model(&paint, layer));
+    let body = Body::of(model(&paint, layer));
+    let depth = paint.runtime.engine.history.depth();
+    let before = arena_bytes(&paint);
+    open(&mut paint);
+    tap(&mut paint, "mark.poses.put");
+    paint.settle(5);
+    assert!(paint.rect_of("Put on Timeline").is_none(), "it closes");
+    assert_eq!(paint.runtime.engine.history.depth(), depth + 1);
+    let arena = &paint.runtime.engine.world.arena;
+    let picture = super::super::paint_anim::open_picture(&paint);
+    let rate = anim::timeline(arena, picture).unwrap().rate;
+    let last = (0..anim::length(arena, picture))
+        .take_while(|frame| Time::from_frames(i64::from(*frame), rate).seconds() < clip.duration())
+        .last()
+        .unwrap();
+    assert!(last > 4, "{last}");
+    for frame in [0, last / 2, last] {
+        let time = Time::from_frames(i64::from(frame), rate);
+        let now = actor::sample(arena, layer, time).unwrap();
+        let wanted = clip.frame_at(time.seconds());
+        // As Apply pose has it, but for whole turns.
+        let pose = clip.sample(wanted, &base, &body, false).unwrap();
+        for (now, pose) in now.pose.0.iter().flatten().zip(pose.0.iter().flatten()) {
+            let off = (now - pose).rem_euclid(360.);
+            assert!(off.min(360. - off) < 0.6, "frame {frame}: {now} {pose}");
+        }
+        let by = clip.root_delta(wanted, &body).unwrap_or_default();
+        for i in 0..3 {
+            let off = now.place.position[i] - body.place.position[i] - by[i];
+            assert!(off.abs() < 1e-3, "frame {frame}: {off}");
+        }
+    }
+    paint.command("edit.undo");
+    paint.settle(4);
+    assert!(arena_bytes(&paint) == before);
+}
+
+#[test]
 fn all_sides_view_browses_without_writes_then_records_exactly_one_camera() {
     let (mut paint, layer) = new_figure("pose-views");
     let original = arena_bytes(&paint);
