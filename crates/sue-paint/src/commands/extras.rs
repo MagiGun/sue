@@ -305,6 +305,19 @@ fn material_size(paint: &mut SuePaint, _: &mut AppletContext<'_>, call: Call<'_>
     }
 }
 
+fn material_sort(paint: &mut SuePaint, cx: &mut AppletContext<'_>, call: Call<'_>) {
+    if let Some(sorting) = crate::panels::MaterialSorting::of_command(call.name) {
+        paint.sort_materials(sorting, cx);
+    }
+}
+
+fn material_sort_on(paint: &SuePaint, _: &Facts<'_>, call: Call<'_>) -> ItemState {
+    flag(
+        crate::panels::MaterialSorting::of_command(call.name)
+            == Some(paint.extras.material.sorting),
+    )
+}
+
 fn material_picked(paint: &SuePaint, _: &Facts<'_>, _: Call<'_>) -> ItemState {
     when(!paint.extras.material.picked.is_empty() && paint.doc().is_some())
 }
@@ -551,6 +564,34 @@ pub(super) const COMMANDS: &[Command<SuePaint>] = &[
         material_size,
     )
     .state(material_size_on),
+    c(
+        "material.sort_name",
+        "material-sort-name",
+        "sort-down",
+        material_sort,
+    )
+    .state(material_sort_on),
+    c(
+        "material.sort_added",
+        "material-sort-added",
+        "sort-down",
+        material_sort,
+    )
+    .state(material_sort_on),
+    c(
+        "material.sort_frequency",
+        "material-sort-frequency",
+        "sort-down",
+        material_sort,
+    )
+    .state(material_sort_on),
+    c(
+        "material.sort_folder",
+        "material-sort-folder",
+        "sort-down",
+        material_sort,
+    )
+    .state(material_sort_on),
 ];
 
 #[cfg(test)]
@@ -567,6 +608,7 @@ mod tests {
             .chain(crate::panels::ITEM_BANK_COMMANDS.iter())
             .chain(crate::panels::AUTO_ACTION_COMMANDS.iter())
             .chain(crate::panels::MATERIAL_COMMANDS.iter())
+            .chain(crate::panels::MATERIAL_SORT_COMMANDS.iter())
         {
             assert!(registry.has(name), "{name}");
         }

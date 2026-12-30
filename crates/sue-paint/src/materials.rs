@@ -1084,6 +1084,8 @@ pub const SOURCE_KEY: &str = "sue_paint.material.source";
 pub const FAVORITE_KEY: &str = "sue_paint.material.favorite";
 /// When it was last used, in seconds since 1970.
 pub const USED_KEY: &str = "sue_paint.material.used";
+/// How many times it was used.
+pub const USES_KEY: &str = "sue_paint.material.uses";
 /// When it was added, in seconds since 1970 (0 for Sue Paint's own).
 pub const ADDED_KEY: &str = "sue_paint.material.added";
 /// The words people tagged it with, separated by commas.
@@ -1116,6 +1118,8 @@ pub struct Entry {
     pub favorite: bool,
     /// When it was last used (0: never).
     pub used: i64,
+    /// How many times it was used. One used before Sue counted has one.
+    pub uses: i64,
     /// When it was added (0 for Sue Paint's own).
     pub added: i64,
     /// The words people tagged it with.
@@ -1218,6 +1222,7 @@ impl Library {
             .filter_map(|(id, material)| {
                 let entity = self.arena.get_by_id(*id).ok()?;
                 let int = |key: &str| entity.property(key).and_then(Value::as_i64).unwrap_or(0);
+                let used = int(USED_KEY);
                 Some(Entry {
                     id: *id,
                     material: material.clone(),
@@ -1225,7 +1230,8 @@ impl Library {
                         .property(FAVORITE_KEY)
                         .and_then(Value::as_bool)
                         .unwrap_or(false),
-                    used: int(USED_KEY),
+                    used,
+                    uses: int(USES_KEY).max(i64::from(used > 0)),
                     added: int(ADDED_KEY),
                     tags: entity
                         .property(TAGS_KEY)
@@ -1254,16 +1260,26 @@ impl Library {
         self.set(id, FAVORITE_KEY, Value::Bool(on))
     }
 
-    /// Notes that `id` was used at `now` (seconds since 1970).
+    /// Notes that `id` was used at `now` (seconds since 1970), and counts
+    /// it. One step of the library's own history.
     ///
     /// # Errors
     /// If it is not in the library or the library cannot be written.
     pub fn used(&mut self, id: EntityId, now: u64) -> Result<(), String> {
-        self.set(
-            id,
-            USED_KEY,
-            Value::Int(i64::try_from(now).unwrap_or(i64::MAX)),
-        )
+        let entity = self
+            .arena
+            .get_by_id(id)
+            .map_err(|error| error.to_string())?;
+        let int = |key: &str| entity.property(key).and_then(Value::as_i64).unwrap_or(0);
+        let uses = int(USES_KEY).max(i64::from(int(USED_KEY) > 0));
+        self.change([
+            (
+                id,
+                USED_KEY,
+                Value::Int(i64::try_from(now).unwrap_or(i64::MAX)),
+            ),
+            (id, USES_KEY, Value::Int(uses.saturating_add(1))),
+        ])
     }
 
     /// Tags each material with its words, and keeps them. One step of the
@@ -1300,8 +1316,15 @@ impl Library {
         key: &str,
         values: impl IntoIterator<Item = (EntityId, Value)>,
     ) -> Result<(), String> {
+        self.change(values.into_iter().map(|(id, value)| (id, key, value)))
+    }
+
+    fn change<'a>(
+        &mut self,
+        values: impl IntoIterator<Item = (EntityId, &'a str, Value)>,
+    ) -> Result<(), String> {
         let mut changes = sue_core::txn::Batch::new(tr!("material-pack-data-history"));
-        for (id, value) in values {
+        for (id, key, value) in values {
             let e = self
                 .arena
                 .get_by_id(id)
@@ -1711,6 +1734,7 @@ mod tests {
             0
         );
         assert!(library.undo(true).unwrap());
+        library.used(mine.id, 1_000).unwrap();
         let again = Library::scan(&kinds, Some(&folder));
         let back = again
             .entries()
@@ -1720,6 +1744,22 @@ mod tests {
         assert_eq!(back.id, mine.id, "the entity keeps its id");
         assert!(back.favorite);
         assert_eq!(back.used, 1_000);
+        assert_eq!(back.uses, 2, "both uses count, in one second too");
+        // One step of the history takes back the time and the count.
+        let mut again = again;
+        again.used(mine.id, 2_000).unwrap();
+        assert!(again.undo(false).unwrap());
+        let of = |library: &Library| {
+            let entries = library.entries();
+            let entry = entries.iter().find(|entry| entry.id == mine.id).unwrap();
+            (entry.used, entry.uses)
+        };
+        assert_eq!(of(&again), (1_000, 2));
+        // A library of before the counting: used at some time counts once.
+        again.set(mine.id, USES_KEY, Value::Int(0)).unwrap();
+        assert_eq!(of(&again), (1_000, 1));
+        again.used(mine.id, 3_000).unwrap();
+        assert_eq!(of(&again), (3_000, 2));
 
         // A PNG copies in under a free name; anything else does not.
         let copied = add_file(&folder, TIP, &folder.join("materials").join("Mine.png")).unwrap();

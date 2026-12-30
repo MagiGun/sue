@@ -1066,14 +1066,8 @@ impl SuePaint {
     /// Palette". Where it goes runs as [`PLACE`] and a word.
     fn palette_menu_items(&self, palette: Palette, embedded: bool) -> Vec<MenuItem> {
         let registry = crate::commands::registry();
-        // The Timeline palette's menu has submenus, as Clip Studio Paint's.
-        let mut items: Vec<MenuItem> = if palette == Palette::Timeline {
-            crate::panels::timeline::menu::items(crate::panels::timeline::menu::TREE, &|command| {
-                self.keys_of(command)
-            })
-        } else {
-            palette
-                .menu_commands()
+        let commands = |names: &[&str]| -> Vec<MenuItem> {
+            names
                 .iter()
                 .map(|command| {
                     let label = registry
@@ -1083,6 +1077,20 @@ impl SuePaint {
                 })
                 .collect()
         };
+        // The Timeline palette's menu has submenus, as Clip Studio Paint's.
+        let mut items: Vec<MenuItem> = if palette == Palette::Timeline {
+            crate::panels::timeline::menu::items(crate::panels::timeline::menu::TREE, &|command| {
+                self.keys_of(command)
+            })
+        } else {
+            commands(palette.menu_commands())
+        };
+        if palette == Palette::Material {
+            items.push(MenuItem::sub(
+                tr!("material-sorting"),
+                commands(&crate::panels::MATERIAL_SORT_COMMANDS),
+            ));
+        }
         if !items.is_empty() {
             items.push(MenuItem::Separator);
         }

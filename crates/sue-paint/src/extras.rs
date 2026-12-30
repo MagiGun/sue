@@ -283,6 +283,10 @@ impl SuePaint {
         self.extras.info = read(folder.as_deref(), crate::panels::InfoOptions::FILE)
             .map(|text| crate::panels::InfoOptions::from_text(&text))
             .unwrap_or_default();
+        self.extras.material.sorting =
+            read(folder.as_deref(), crate::panels::MaterialSorting::FILE)
+                .and_then(|text| crate::panels::MaterialSorting::of_word(text.trim()))
+                .unwrap_or_default();
         self.extras.pictures = crate::panels::bank_pictures(folder.as_deref());
         self.canvas_presets = read(folder.as_deref(), "canvas_presets.txt")
             .map(|text| {

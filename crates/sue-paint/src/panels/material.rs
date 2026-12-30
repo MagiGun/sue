@@ -10,6 +10,7 @@
 //! material's tags are typed under the list. Favorites, tags and use are
 //! the material library's own. The finder opens the exact library entry.
 
+use std::cmp::Reverse;
 use std::hash::{Hash, Hasher};
 
 use egui::{Id, Modifiers, Pos2, Rect, Sense, StrokeKind, Ui, pos2, vec2};
@@ -59,6 +60,85 @@ impl ThumbSize {
     }
 }
 
+/// The commands of the menu's Sorting, one per order.
+pub(crate) const SORT_COMMANDS: [&str; 4] = [
+    "material.sort_name",
+    "material.sort_added",
+    "material.sort_frequency",
+    "material.sort_folder",
+];
+
+/// The order the materials show in.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Sorting {
+    /// By name, whatever the kind.
+    Name,
+    /// The last one added first; Sue Paint's own come last.
+    Added,
+    /// The one used most first.
+    Frequency,
+    /// Folder by folder, each as the library lists it.
+    #[default]
+    Folder,
+}
+
+impl Sorting {
+    /// The file in Sue Paint's data folder that keeps it.
+    pub(crate) const FILE: &'static str = "material_sorting.txt";
+
+    /// The order a `material.sort_<word>` command picks.
+    pub(crate) fn of_command(command: &str) -> Option<Self> {
+        Self::of_word(command.strip_prefix("material.sort_")?)
+    }
+
+    /// The order called `word` in a command and in the file.
+    pub(crate) fn of_word(word: &str) -> Option<Self> {
+        [Self::Name, Self::Added, Self::Frequency, Self::Folder]
+            .into_iter()
+            .find(|sorting| sorting.word() == word)
+    }
+
+    const fn word(self) -> &'static str {
+        match self {
+            Self::Name => "name",
+            Self::Added => "added",
+            Self::Frequency => "frequency",
+            Self::Folder => "folder",
+        }
+    }
+
+    /// Puts `shown`, in the library's order, into this one. Equal ones
+    /// stay in the library's order.
+    fn sort(self, shown: &mut [&Entry]) {
+        match self {
+            Self::Name => {
+                shown.sort_by_cached_key(|entry| {
+                    Natural(crate::localize(&entry.material.name).to_lowercase())
+                });
+            }
+            Self::Added => shown.sort_by_key(|entry| Reverse(entry.added)),
+            Self::Frequency => shown.sort_by_key(|entry| Reverse((entry.uses, entry.used))),
+            Self::Folder => {}
+        }
+    }
+}
+
+/// A name that sorts as people count: 2 before 10.
+#[derive(PartialEq, Eq)]
+struct Natural(String);
+
+impl Ord for Natural {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        crate::studio::import_many::natural(&self.0, &other.0)
+    }
+}
+
+impl PartialOrd for Natural {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
 /// What the Material palette shows and has picked.
 #[derive(Debug, Default)]
 pub(crate) struct MaterialView {
@@ -68,6 +148,8 @@ pub(crate) struct MaterialView {
     pub search: String,
     /// How big the materials show.
     pub size: ThumbSize,
+    /// The order they show in.
+    pub sorting: Sorting,
     /// The materials picked, by library key, in the order picked.
     pub picked: Vec<String>,
     /// Pick materials in order by tap without a keyboard modifier.
@@ -313,6 +395,18 @@ impl SuePaint {
         }
     }
 
+    /// Shows the materials in the order `sorting`, and keeps the choice.
+    pub(crate) fn sort_materials(&mut self, sorting: Sorting, cx: &mut AppletContext<'_>) {
+        self.extras.material.sorting = sorting;
+        let folder = crate::colorsets::folder(cx);
+        if let Err(error) = crate::extras::write(folder.as_deref(), Sorting::FILE, sorting.word()) {
+            cx.fail(tr!(
+                "cannot-keep-the-palettes-settings",
+                error = crate::why(&error)
+            ));
+        }
+    }
+
     /// Deletes the picked materials people added (their files).
     pub(crate) fn delete_reviewed_materials(
         &mut self,
@@ -520,7 +614,9 @@ impl SuePaint {
             })
             .collect();
         if self.extras.material.folder == Node::Recent {
-            shown.sort_by_key(|entry| std::cmp::Reverse(entry.used));
+            shown.sort_by_key(|entry| Reverse(entry.used));
+        } else {
+            self.extras.material.sorting.sort(&mut shown);
         }
         let mut paste = None;
         let mut clicked: Option<(String, Modifiers)> = None;
@@ -955,10 +1051,55 @@ mod tests {
             ThumbSize::of_command("material.size_list"),
             Some(ThumbSize::List)
         );
+        for command in SORT_COMMANDS {
+            let sorting = Sorting::of_command(command).expect("a sort command");
+            assert_eq!(Sorting::of_word(sorting.word()), Some(sorting));
+        }
         // Every kind Sue Paint has shows an icon of its own.
         let icons: Vec<Icon> = kinds.iter().map(|kind| kind_icon(&kind.id)).collect();
         for (index, icon) in icons.iter().enumerate() {
             assert!(!icons[..index].contains(icon), "{icon:?} twice");
         }
+    }
+
+    #[test]
+    fn materials_sort_by_name_date_and_use() {
+        let kinds = crate::materials::MaterialKinds::builtin();
+        let own = crate::materials::Library::scan(&kinds, None).entries()[0].clone();
+        let made = |name: &str, added: i64, used: i64, uses: i64| {
+            let mut entry = own.clone();
+            entry.material.name = name.to_owned();
+            (entry.added, entry.used, entry.uses) = (added, used, uses);
+            entry
+        };
+        let all = [
+            made("sky 10", 0, 0, 0),
+            made("Sky 2", 50, 900, 3),
+            made("brick", 70, 400, 9),
+            made("Cloud", 60, 950, 3),
+            made("aster", 0, 0, 0),
+        ];
+        let sorted = |sorting: Sorting| -> Vec<&str> {
+            let mut shown: Vec<&Entry> = all.iter().collect();
+            sorting.sort(&mut shown);
+            shown.iter().map(|e| e.material.name.as_str()).collect()
+        };
+        assert_eq!(
+            sorted(Sorting::Folder),
+            ["sky 10", "Sky 2", "brick", "Cloud", "aster"]
+        );
+        assert_eq!(
+            sorted(Sorting::Name),
+            ["aster", "brick", "Cloud", "Sky 2", "sky 10"]
+        );
+        assert_eq!(
+            sorted(Sorting::Added),
+            ["brick", "Cloud", "Sky 2", "sky 10", "aster"]
+        );
+        // As often: the one used last comes first. Never used: as listed.
+        assert_eq!(
+            sorted(Sorting::Frequency),
+            ["brick", "Cloud", "Sky 2", "sky 10", "aster"]
+        );
     }
 }
