@@ -7,8 +7,10 @@
 //! What lies beyond the layers comes back while the canvas keeps its size.
 
 use sue_core::{Arena, ComponentKind, Entity, EntityId, PixelFormat, RasterTile2D};
+use sue_io::clip::native::{boxes, text_columns};
 use sue_io::clip::{
-    ClipAlign, ClipBitmap, ClipContent, ClipDocument, ClipLayer, ClipLayerPath, ClipMask, RASTER,
+    ClipAlign, ClipBitmap, ClipContent, ClipDocument, ClipLayer, ClipLayerPath, ClipMask, Columns,
+    RASTER,
 };
 use sue_model::picture::{self, LayerKind};
 use sue_model::{BlendMode, Foreign, class};
@@ -144,9 +146,44 @@ fn unchanged_mask(original: &ClipLayer, raster: &RasterTile2D, at: [i64; 2]) -> 
     })
 }
 
+/// Gives a text layer the columns Clip Studio reads, from what its row
+/// held before. `room` is the size of the words as Sue drew them.
+fn put_text(layer: &mut ClipLayer, original: &Columns, room: Option<[f32; 2]>, dpi: f64) {
+    let Some(ClipContent::Text(text)) = &layer.content else {
+        return;
+    };
+    if text.runs.iter().all(|run| run.text.is_empty()) {
+        return;
+    }
+    let columns = text_columns(text, room, dpi, original, layer.offset);
+    layer.layer_type = sue_io::clip::native::DRAWN;
+    layer.columns.extend(
+        columns
+            .into_iter()
+            .map(|(name, value)| (name.to_owned(), value)),
+    );
+}
+
 /// Transfer independent native fields. Preserve the primary text
 /// records across unrelated changes, but never reuse stale render ids.
-fn preserve_details(layer: &mut ClipLayer, original: ClipLayer, dpi: f64) -> bool {
+fn preserve_details(
+    layer: &mut ClipLayer,
+    original: ClipLayer,
+    room: Option<[f32; 2]>,
+    dpi: f64,
+) -> bool {
+    // The row of a layer with several texts stays on their folder, whose
+    // own effects would be the layer's.
+    if boxes::held(&original) && layer.is_folder() {
+        if layer.effects.is_none() && !layer.draw_color.enabled() {
+            layer.id = original.id;
+            layer.uuid = original.uuid;
+            layer.effects = original.effects;
+            layer.draw_color = original.draw_color;
+            layer.columns = original.columns;
+        }
+        return false;
+    }
     // A brush mark needs fresh tiles, but the timeline targets the row.
     if original.layer_type == RASTER && layer.layer_type == RASTER {
         layer.id = original.id;
@@ -169,18 +206,13 @@ fn preserve_details(layer: &mut ClipLayer, original: ClipLayer, dpi: f64) -> boo
             after.align = before.align;
         }
         approximate = after.frame.is_some() || after.align == ClipAlign::Justify;
-        same_text = before == after;
+        same_text = before == after && layer.offset == original.offset;
         if same_text {
             layer.layer_type = original.layer_type;
-        } else if after.runs.iter().any(|run| !run.text.is_empty()) {
+        } else {
             // Rebuild the primary records now so the document contains
             // only the visible language even before its bytes are written.
-            layer.layer_type = sue_io::clip::native::DRAWN;
-            layer.columns.extend(
-                sue_io::clip::native::text_columns(after, dpi, &original.columns)
-                    .into_iter()
-                    .map(|(name, value)| (name.to_owned(), value)),
-            );
+            put_text(layer, &original.columns, room, dpi);
         }
     }
     let same_effects = layer.effects == original.effects;
@@ -203,6 +235,25 @@ fn preserve_details(layer: &mut ClipLayer, original: ClipLayer, dpi: f64) -> boo
     approximate
 }
 
+/// `ink` over `under`, both straight RGBA.
+fn over(under: &mut [u8], ink: &[u8]) {
+    let (a, b) = (u32::from(ink[3]), u32::from(under[3]));
+    if a == 0 {
+        return;
+    }
+    if a == 255 || b == 0 {
+        under.copy_from_slice(ink);
+        return;
+    }
+    let rest = b * (255 - a);
+    let all = a * 255 + rest;
+    for i in 0..3 {
+        let mixed = u32::from(ink[i]) * a * 255 + u32::from(under[i]) * rest;
+        under[i] = ((mixed + all / 2) / all) as u8;
+    }
+    under[3] = ((all + 127) / 255) as u8;
+}
+
 struct Writing<'a> {
     arena: &'a Arena,
     picture: EntityId,
@@ -217,7 +268,71 @@ struct Writing<'a> {
     remade: Vec<ClipLayerPath>,
 }
 
+/// A layer that is nothing but words, which a text layer of Clip Studio
+/// can hold beside others.
+fn only_words(arena: &Arena, id: EntityId) -> bool {
+    arena.get_by_id(id).is_ok_and(|entity| {
+        entity.class() == doc::TEXT && entity.ext::<sue_model::Animation>().is_none()
+    })
+}
+
 impl Writing<'_> {
+    /// `folder`, whose row was that of a text layer with several boxes,
+    /// as that layer again, or as an ordinary folder when something in
+    /// it is more than words. `since` is how many layers were written
+    /// before the ones in it.
+    fn gathered(&mut self, folder: ClipLayer, since: [usize; 2]) -> ClipLayer {
+        if !boxes::held(&folder) {
+            return folder;
+        }
+        let inside: Vec<EntityId> = self.paths[since[0]..].iter().map(|(id, _)| *id).collect();
+        let words = inside
+            .iter()
+            .all(|id| only_words(self.arena, *id) && !extras::timed(self.arena, self.picture, *id));
+        let joined = if words {
+            boxes::join(folder, self.dpi)
+        } else {
+            Err(Box::new(boxes::apart(folder)))
+        };
+        match joined {
+            Ok((mut layer, same)) => {
+                self.paths.truncate(since[0]);
+                self.remade.truncate(since[1]);
+                if !same && let Some(pixels) = self.words_drawn(&inside) {
+                    let [width, height] = self.size;
+                    layer.pixels = Some(ClipBitmap::color(width, height, &pixels));
+                    layer.render_offset = layer.offset.map(|at| -at);
+                }
+                self.all_kept &= same;
+                layer
+            }
+            Err(folder) => {
+                self.all_kept = false;
+                *folder
+            }
+        }
+    }
+
+    /// The words of `layers`, bottom first, over the whole canvas.
+    fn words_drawn(&self, layers: &[EntityId]) -> Option<Vec<u8>> {
+        let [width, height] = self.size.map(i64::from);
+        let mut out = vec![0_u8; usize::try_from(width * height * 4).ok()?];
+        for id in layers {
+            let entity = self.arena.get_by_id(*id).ok()?;
+            let raster = doc::raster(self.arena, *id)?;
+            let [x, y] = picture::LayerStyle::of(entity).offset;
+            let (bytes, w) = (raster.bytes()?, i64::from(raster.width()));
+            for row in y.max(0)..(y + i64::from(raster.height())).min(height) {
+                for column in x.max(0)..(x + w).min(width) {
+                    let from = (((row - y) * w + column - x) * 4) as usize;
+                    let to = ((row * width + column) * 4) as usize;
+                    over(&mut out[to..to + 4], &bytes[from..from + 4]);
+                }
+            }
+        }
+        Some(out)
+    }
+
     /// The layers whose folder is `parent` (at `at` in the file's tree),
     /// bottom first.
     fn layers(
@@ -235,6 +350,7 @@ impl Writing<'_> {
                 continue;
             };
             at.push(u32::try_from(out.len()).unwrap_or(u32::MAX));
+            let since = [self.paths.len(), self.remade.len()];
             let folder = doc::is_folder(self.arena, info.id);
             let children = if folder {
                 self.layers(stack, Some(info.id), at)
@@ -280,6 +396,7 @@ impl Writing<'_> {
                         self.all_kept = false;
                     }
                     layer.children = children;
+                    layer = self.gathered(layer, since);
                     self.report
                         .lines
                         .push(Line::new(info.name.clone(), Outcome::Exact));
@@ -330,8 +447,12 @@ impl Writing<'_> {
                 layer.mask = Some(mask);
                 layer.set_mask_enabled(doc::mask_on(self.arena, info.id));
             }
+            let room = crate::lettering::area_of(entity).map(|[x0, y0, x1, y1]| [x1 - x0, y1 - y0]);
             if let Some(original) = original {
-                approximated |= preserve_details(&mut layer, original, self.dpi);
+                approximated |= preserve_details(&mut layer, original, room, self.dpi);
+                layer = self.gathered(layer, since);
+            } else {
+                put_text(&mut layer, &Columns::new(), room, self.dpi);
             }
             self.report
                 .lines

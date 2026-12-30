@@ -510,10 +510,45 @@ pub(crate) fn area_of(entity: &sue_core::Entity) -> Option<[f32; 4]> {
 }
 
 impl SuePaint {
+    /// The text layer whose words are at `p` (picture pixels): the
+    /// current one, else the topmost that shows and can be changed.
+    fn text_under(&self, arena: &sue_core::Arena, p: Pos2) -> Option<EntityId> {
+        let on = |id: EntityId, room: f32| {
+            let entity = arena.get_by_id(id).ok().filter(|e| e.class() == TEXT)?;
+            let [x0, y0, x1, y1] = area_of(entity)?;
+            let [x, y] = sue_model::picture::LayerStyle::of(entity).offset;
+            let (x, y) = (p.x - x as f32, p.y - y as f32);
+            ((x0 - room..=x1 + room).contains(&x) && (y0 - room..=y1 + room).contains(&y))
+                .then_some(id)
+        };
+        let doc = self.doc()?;
+        if let Some(current) = doc.layer.and_then(|id| on(id, 8.0)) {
+            return Some(current);
+        }
+        let view = self.frame_view(arena);
+        let shows = |id: EntityId| {
+            arena
+                .get_by_id(id)
+                .is_ok_and(|entity| sue_model::picture::LayerStyle::of(entity).visible)
+                && view.as_ref().is_none_or(|view| !view.hidden.contains(&id))
+        };
+        crate::doc::layers(arena, doc.picture)
+            .into_iter()
+            .rev()
+            .filter_map(|info| on(info.id, 0.0))
+            .find(|id| {
+                shows(*id)
+                    && crate::doc::folders_around(arena, *id)
+                        .into_iter()
+                        .all(shows)
+                    && !locked(arena, *id)
+            })
+    }
+
     /// A Text tool click at `p` (picture pixels), as in Clip Studio Paint:
-    /// types into the current text layer when clicked on its words,
-    /// centers new words in a balloon clicked inside, else starts new
-    /// words there, typed right on the canvas.
+    /// types into the text layer whose words it is on, centers new words
+    /// in a balloon clicked inside, else starts new words there, typed
+    /// right on the canvas.
     pub(crate) fn text_at(&mut self, p: Pos2, cx: &mut AppletContext<'_>) {
         // A click on the words being typed moves the caret there.
         if let Some(typing) = self.typing.as_mut()
@@ -525,19 +560,17 @@ impl SuePaint {
         }
         self.finish_typing(cx);
         let arena = &cx.world.arena;
-        let current = self
-            .doc()
-            .and_then(|doc| doc.layer)
-            .and_then(|layer| arena.get_by_id(layer).ok())
-            .filter(|entity| entity.class() == TEXT);
-        if let Some(entity) = current
-            && let Some([x0, y0, x1, y1]) = area_of(entity)
-            && (x0 - 8.0..=x1 + 8.0).contains(&p.x)
-            && (y0 - 8.0..=y1 + 8.0).contains(&p.y)
+        if let Some(layer) = self.text_under(arena, p)
+            && let Some(entity) = arena.get_by_id(layer).ok()
             && let Some(lettering) = Lettering::of(entity)
         {
-            let layer = entity.id();
-            self.begin_typing(cx, Some(layer), lettering, Some(p));
+            let [x, y] = sue_model::picture::LayerStyle::of(entity).offset;
+            let on = pos2(p.x - x as f32, p.y - y as f32);
+            if self.layer() != Some(layer) {
+                self.pick_layers(arena, &[layer], crate::select::Op::Replace);
+                self.reveal_layer_row(arena);
+            }
+            self.begin_typing(cx, Some(layer), lettering, Some(on));
             return;
         }
         let look = self.text_look();

@@ -3742,7 +3742,18 @@ is); a changed layer is written from the model and loses only its own
 kept data. Both directions fill a `Report` (exact, approximated, kept,
 flattened, left out) that a notice says in one line. A `.clip`
 always opens from its layers; a hidden `SueProject` copy is neither
-written nor read. Save in
+written nor read. A Clip Studio text layer can hold several texts: the
+first in its own columns, the others in the `TextLayer...Array` columns.
+`clip/native/boxes.rs` splits such a row into a closed folder, which
+keeps the whole row in its `clip.foreign`, and one ordinary text layer
+per text, which keeps its own records. So the Text tool, the Story
+Editor, Fit Text to Balloon and the local tools need nothing of their own
+for them. `to_clip` joins the folder into one row again: an untouched
+folder gives back the row byte for byte, an edited one keeps the records
+of the texts that did not change, the ids Sue does not know and every
+other column. A folder whose texts have settings one layer cannot hold
+(opacity, mask, blend mode, cels, a track) is written as a folder. Arrays
+that do not read as such leave the layer whole. Save in
 Sue Paint (`studio/saving.rs`) writes the project unless the canvas was
 opened from a `.clip` (asks once: export back or a project beside it) or
 from a flat picture Sue writes (writes it back, asks once before merging

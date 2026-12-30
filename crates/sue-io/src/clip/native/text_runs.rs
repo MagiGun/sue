@@ -1,9 +1,21 @@
-//! Clip Studio can apply emphasis to a regular face. Record 33 has
-//! the layer default and record 11 has the individual character ranges.
+//! The styles inside the words of a text layer: the face, size, color
+//! and emphasis of each stretch of characters (record 11), the faces by
+//! name (31 and 57), and how a list that counts characters follows an
+//! edit of the words.
+//!
+//! Clip Studio can apply emphasis to a regular face. Record 33 has the
+//! layer default and record 11 the stretches.
 
-use super::{ClipTextRun, le32_at};
+use super::{ClipTextRun, le32_at, short_text, short_text_at};
 
-pub(super) fn flags(run: &ClipTextRun) -> u32 {
+const BOLD: u32 = 1;
+const ITALIC: u32 = 2;
+/// Bits of the byte after the emphasis: a stretch has its own color, its
+/// own size.
+const OWN_COLOR: u8 = 1;
+const OWN_SIZE: u8 = 2;
+
+fn flags(run: &ClipTextRun) -> u32 {
     u32::from(run.bold) | (u32::from(run.italic) << 1)
 }
 
@@ -29,44 +41,422 @@ pub(super) fn short(flags: u32, original: Option<&[u8]>) -> Vec<u8> {
     data
 }
 
-/// Full record 11. Offsets count UTF-16 code units in TextLayerString,
-/// including both surrogates and every line break. Only split where the
-/// emphasis changes. Other style differences stay in Sue's text part.
-pub(super) fn write(runs: &[ClipTextRun]) -> Vec<u8> {
+// ----- Faces -----------------------------------------------------------------------
+
+/// The faces a text names. Record 31 is the face of the words that name
+/// none of their own, record 57 lists each face with its family.
+#[derive(Clone, Debug, Default)]
+pub(super) struct Faces {
+    base: String,
+    pairs: Vec<(String, String)>,
+    /// What record 57 holds after its list.
+    rest: Vec<u8>,
+}
+
+/// Bold and italic, from what `face` says beyond its family.
+fn emphasis(face: &str, family: &str) -> u32 {
+    let plain = |text: &str| {
+        text.chars()
+            .filter(|c| c.is_alphanumeric())
+            .flat_map(char::to_lowercase)
+            .collect::<String>()
+    };
+    let is = |style: &str, names: &[&str]| names.iter().any(|name| style.contains(name));
+    let bold = ["bold", "black", "heavy", "demi"];
+    let italic = ["italic", "oblique"];
+    // A family can end with Bold itself: only what follows it counts.
+    // One written another way than its face (in another script, say)
+    // leaves the style words at the end of the face.
+    let style = plain(face).strip_prefix(&plain(family)).map_or_else(
+        || {
+            face.split([' ', '-'])
+                .rev()
+                .map(plain)
+                .take_while(|word| is(word, &bold) || is(word, &italic))
+                .collect()
+        },
+        str::to_owned,
+    );
+    (if is(&style, &bold) { BOLD } else { 0 }) | (if is(&style, &italic) { ITALIC } else { 0 })
+}
+
+impl Faces {
+    pub(super) fn read(face: Option<&[u8]>, list: Option<&[u8]>) -> Self {
+        let mut pairs = Vec::new();
+        let mut rest = Vec::new();
+        if let Some(data) = list.filter(|data| data.len() >= 2) {
+            let mut at = 2;
+            for _ in 0..u16::from_le_bytes([data[0], data[1]]) {
+                let Some((name, after)) = short_text_at(data, at) else {
+                    break;
+                };
+                let Some((family, after)) = short_text_at(data, after) else {
+                    break;
+                };
+                at = after;
+                if !family.is_empty() {
+                    pairs.push((name, family));
+                }
+            }
+            rest = data[at..].to_vec();
+        }
+        let face = face.map(|data| String::from_utf8_lossy(data).into_owned());
+        let base = match (face, pairs.first()) {
+            (Some(face), first) if first.is_none() || pairs.iter().any(|(f, _)| *f == face) => face,
+            (_, Some((first, _))) => first.clone(),
+            (face, None) => face.unwrap_or_default(),
+        };
+        Self { base, pairs, rest }
+    }
+
+    /// The family and the emphasis of `face`.
+    fn named(&self, face: &str) -> (String, u32) {
+        if let Some((_, family)) = self.pairs.iter().find(|(name, _)| name == face) {
+            return (family.clone(), emphasis(face, family));
+        }
+        let family = [
+            " Bold Italic",
+            " Bold Oblique",
+            " Regular",
+            " Bold",
+            " Italic",
+            " Oblique",
+        ]
+        .iter()
+        .find_map(|style| face.strip_suffix(style))
+        .unwrap_or(face)
+        .trim_end();
+        (family.to_owned(), emphasis(face, family))
+    }
+
+    /// `style` in the face of the words that name none of their own.
+    pub(super) fn base(&self, mut style: ClipTextRun) -> ClipTextRun {
+        let (family, flags) = self.named(&self.base);
+        style.font = family;
+        emphasize(&mut style, flags);
+        style
+    }
+
+    /// The face of the layer for words of `family` with the emphasis
+    /// `flags`, and what of it the face has already: the one it has while
+    /// that one fits.
+    fn pick_base(&self, family: &str, flags: u32) -> (String, u32) {
+        let (of, own) = self.named(&self.base);
+        if of == family && own & !flags == 0 {
+            (self.base.clone(), own)
+        } else {
+            self.pick(family, flags)
+        }
+    }
+
+    /// A face of `family` for words of the emphasis `flags`. A face the
+    /// file names is taken before a regular one with the emphasis put on
+    /// it, but never a bolder one.
+    fn pick(&self, family: &str, flags: u32) -> (String, u32) {
+        self.pairs
+            .iter()
+            .filter(|(_, of)| of == family)
+            .map(|(face, _)| (face, emphasis(face, family)))
+            .filter(|(_, own)| own & !flags == 0)
+            .max_by_key(|(_, own)| own.count_ones())
+            .map_or_else(
+                || (format!("{family} Regular"), 0),
+                |(face, own)| (face.clone(), own),
+            )
+    }
+
+    /// Record 57 with `more` in its list too.
+    fn list(&self, more: &[(String, String)]) -> Vec<u8> {
+        let mut pairs: Vec<&(String, String)> = self.pairs.iter().collect();
+        for pair in more {
+            if !pairs.iter().any(|(face, _)| *face == pair.0) {
+                pairs.push(pair);
+            }
+        }
+        // The face of the layer comes first.
+        if let Some(at) = more
+            .first()
+            .and_then(|first| pairs.iter().position(|(face, _)| *face == first.0))
+        {
+            pairs[..=at].rotate_right(1);
+        }
+        let mut out = u16::try_from(pairs.len())
+            .unwrap_or(u16::MAX)
+            .to_le_bytes()
+            .to_vec();
+        for (face, family) in pairs {
+            out.extend(short_text(face));
+            out.extend(short_text(family));
+        }
+        out.extend(&self.rest);
+        out
+    }
+}
+
+// ----- An edit of the words --------------------------------------------------------
+
+/// Where the characters of a text went in an edit, in UTF-16 units.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Moved {
+    /// How many at the start stayed.
+    head: u32,
+    /// Where the ones that stayed at the end began.
+    tail: u32,
+    old: u32,
+    new: u32,
+}
+
+impl Moved {
+    pub(super) fn between(old: &str, new: &str) -> Self {
+        let units = |c: char| c.len_utf16() as u32;
+        let head: Vec<char> = old
+            .chars()
+            .zip(new.chars())
+            .take_while(|(a, b)| a == b)
+            .map(|(a, _)| a)
+            .collect();
+        let bytes: usize = head.iter().map(|c| c.len_utf8()).sum();
+        let end: u32 = old[bytes..]
+            .chars()
+            .rev()
+            .zip(new[bytes..].chars().rev())
+            .take_while(|(a, b)| a == b)
+            .map(|(a, _)| units(a))
+            .sum();
+        let count = |text: &str| text.chars().map(units).sum();
+        let whole: u32 = count(old);
+        Self {
+            head: head.into_iter().map(units).sum(),
+            tail: whole - end,
+            old: whole,
+            new: count(new),
+        }
+    }
+
+    /// Where the border before character `at` is now. New characters
+    /// belong to the stretch before them, as in typing.
+    fn border(self, at: u32) -> u32 {
+        if at == 0 {
+            0
+        } else if at >= self.tail {
+            self.new.saturating_sub(self.old.saturating_sub(at))
+        } else {
+            at.min(self.head)
+        }
+    }
+
+    /// A list of stretches (a count, then for each its first character,
+    /// its length, the size of its data and the data) over the new words.
+    /// `None` when it is laid out another way.
+    pub(super) fn ranges(self, data: &[u8]) -> Option<Vec<u8>> {
+        if self.head == self.old && self.old == self.new || data.is_empty() {
+            return Some(data.to_vec());
+        }
+        let mut out = vec![0; 4];
+        let mut count = 0_u32;
+        let mut at = 4;
+        for _ in 0..le32_at(data, 0)? {
+            let start = le32_at(data, at)?;
+            let end = start.checked_add(le32_at(data, at + 4)?)?;
+            let size = usize::try_from(le32_at(data, at + 8)?).ok()?;
+            let body = data.get(at + 12..(at + 12).checked_add(size)?)?;
+            at += 12 + size;
+            let [start, end] = [start, end].map(|border| self.border(border));
+            if end > start {
+                out.extend(start.to_le_bytes());
+                out.extend((end - start).to_le_bytes());
+                out.extend(u32::try_from(size).ok()?.to_le_bytes());
+                out.extend(body);
+                count += 1;
+            }
+        }
+        out[..4].copy_from_slice(&count.to_le_bytes());
+        (at == data.len()).then_some(out)
+    }
+}
+
+// ----- Record 11 -------------------------------------------------------------------
+
+/// A stretch of characters in one style.
+struct Span {
+    start: u32,
+    end: u32,
+    flags: u8,
+    fields: u8,
+    color: [u8; 3],
+    /// Percent of the layer's size.
+    scale: f64,
+    /// Empty: the layer's.
+    face: String,
+}
+
+/// Record 11: a count, then for each stretch its first character, its
+/// length, a number 8 more than the size of the data after it, and the
+/// data: the emphasis, which of the next two count, the color in three
+/// 16-bit channels, the size, and the face in UTF-16 with its length in
+/// front.
+fn spans(data: &[u8]) -> Option<Vec<Span>> {
+    let count = le32_at(data, 0)?;
+    if count == 0 || count > 65_536 {
+        return None;
+    }
+    let mut out = Vec::new();
+    let mut at = 4;
+    for _ in 0..count {
+        let start = le32_at(data, at)?;
+        let end = start.checked_add(le32_at(data, at + 4)?)?;
+        let size = usize::try_from(le32_at(data, at + 8)?)
+            .ok()?
+            .checked_sub(8)?;
+        let body = data.get(at + 12..(at + 12).checked_add(size)?)?;
+        let units = usize::from(u16::from_le_bytes(body.get(16..18)?.try_into().ok()?));
+        let face: Vec<u16> = body
+            .get(18..18 + 2 * units)?
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|unit| u16::from_le_bytes(*unit))
+            .collect();
+        out.push(Span {
+            start,
+            end,
+            flags: body[0],
+            fields: body[1],
+            color: [body[3], body[5], body[7]],
+            scale: f64::from_le_bytes(body[8..16].try_into().ok()?),
+            face: String::from_utf16_lossy(&face),
+        });
+        at += 12 + size;
+    }
+    (at == data.len()).then_some(out)
+}
+
+/// The styles of a text as records.
+pub(super) struct Written {
+    /// Record 11.
+    pub(super) runs: Vec<u8>,
+    /// Record 31.
+    pub(super) face: String,
+    /// Record 57.
+    pub(super) faces: Vec<u8>,
+    /// The emphasis of the first words that their face does not have.
+    pub(super) flags: u32,
+}
+
+/// Record 11 and the faces. Offsets count UTF-16 code units in
+/// `TextLayerString`, including both surrogates and every line break.
+/// The first words give the layer its face, size and color, and the
+/// others say where they differ. `old` is the record before the edit
+/// `moved`, whose bits nobody knows stay on the words they were on.
+pub(super) fn write(
+    runs: &[ClipTextRun],
+    faces: &Faces,
+    old: Option<&[u8]>,
+    moved: Moved,
+) -> Written {
+    let used: Vec<&ClipTextRun> = runs.iter().filter(|run| !run.text.is_empty()).collect();
+    let Some(first) = used.first() else {
+        return Written {
+            runs: Vec::new(),
+            face: " Regular".to_owned(),
+            faces: faces.list(&[]),
+            flags: 0,
+        };
+    };
+    // A bold face for the layer would make its regular words bold too.
+    let common = used
+        .iter()
+        .filter(|run| run.font == first.font)
+        .fold(BOLD | ITALIC, |all, run| all & flags(run));
+    let (face, own) = faces.pick_base(&first.font, common);
+    let mut named = vec![(face.clone(), first.font.clone())];
+    let unknown: Vec<(u32, u32, [u8; 2])> = old
+        .and_then(spans)
+        .unwrap_or_default()
+        .iter()
+        .map(|span| {
+            (
+                moved.border(span.start),
+                moved.border(span.end),
+                [
+                    span.flags & !(BOLD | ITALIC) as u8,
+                    span.fields & !(OWN_COLOR | OWN_SIZE),
+                ],
+            )
+        })
+        .collect();
+    let alike = |a: &ClipTextRun, b: &ClipTextRun| {
+        flags(a) == flags(b) && a.font == b.font && a.size == b.size && a.color == b.color
+    };
     let mut data = vec![0; 4];
-    let mut start = 0_u32;
-    let mut end = 0_u32;
-    let mut spans = runs.iter().filter(|run| !run.text.is_empty()).peekable();
-    while let Some(run) = spans.next() {
+    let (mut count, mut start, mut end) = (0_u32, 0_u32, 0_u32);
+    for (index, run) in used.iter().enumerate() {
         let length = u32::try_from(run.text.encode_utf16().count()).unwrap_or(u32::MAX);
         end = end.saturating_add(length);
-        if spans.peek().is_some_and(|next| flags(next) == flags(run)) {
+        if used.get(index + 1).is_some_and(|next| alike(next, run)) {
             continue;
+        }
+        let (own_face, has) = if run.font == first.font {
+            (String::new(), own)
+        } else {
+            let (face, has) = faces.pick(&run.font, flags(run));
+            named.push((face.clone(), run.font.clone()));
+            (face, has)
+        };
+        let units: Vec<u16> = own_face.encode_utf16().collect();
+        let [style, mut fields] = unknown
+            .iter()
+            .find(|(from, to, _)| (*from..*to).contains(&start))
+            .map_or([0; 2], |(_, _, bits)| *bits);
+        let mut color = [0_u8; 6];
+        if run.color[..3] != first.color[..3] {
+            fields |= OWN_COLOR;
+            color = std::array::from_fn(|i| run.color[i / 2]);
+        }
+        let mut scale = 0.0_f64;
+        if run.size != first.size && first.size > 0.0 {
+            fields |= OWN_SIZE;
+            scale = f64::from(run.size) / f64::from(first.size) * 100.0;
         }
         data.extend(start.to_le_bytes());
         data.extend((end - start).to_le_bytes());
-        data.extend(26_u32.to_le_bytes());
-        data.extend(flags(run).to_le_bytes());
-        data.extend([0; 14]);
+        data.extend(
+            u32::try_from(26 + 2 * units.len())
+                .unwrap_or(u32::MAX)
+                .to_le_bytes(),
+        );
+        data.extend([style | (flags(run) & !has) as u8, fields]);
+        data.extend(color);
+        data.extend(scale.to_le_bytes());
+        data.extend(u16::try_from(units.len()).unwrap_or(0).to_le_bytes());
+        data.extend(units.iter().flat_map(|unit| unit.to_le_bytes()));
+        count += 1;
         start = end;
     }
-    let count = u32::try_from((data.len() - 4) / 30).unwrap_or(u32::MAX);
     data[..4].copy_from_slice(&count.to_le_bytes());
-    data
+    Written {
+        runs: data,
+        face,
+        faces: faces.list(&named),
+        flags: flags(first) & !own,
+    }
 }
 
 fn emphasize(style: &mut ClipTextRun, flags: u32) {
-    style.bold |= flags & 1 != 0;
-    style.italic |= flags & 2 != 0;
+    style.bold |= flags & BOLD != 0;
+    style.italic |= flags & ITALIC != 0;
 }
 
+/// The words of a text in their styles. `style` is the layer's own look
+/// and `flags` its emphasis.
 pub(super) fn read(
     text: &str,
     mut style: ClipTextRun,
     flags: u32,
     ranges: Option<&[u8]>,
+    faces: &Faces,
 ) -> Vec<ClipTextRun> {
-    if let Some(runs) = ranges.and_then(|data| styled(text, &style, flags, data)) {
+    if let Some(runs) = ranges.and_then(|data| styled(text, &style, flags, data, faces)) {
         return runs;
     }
     // A short or unfamiliar list must not cost the layer its words.
@@ -75,43 +465,49 @@ pub(super) fn read(
     vec![style]
 }
 
-/// Each entry of the observed full list has a UTF-16 start and length,
-/// the tag 26, then 18 bytes. Only accept a complete, contiguous list.
-/// Walk the original text once so neither non-BMP characters nor CRLF
-/// normalization displace the following range.
-fn styled(text: &str, style: &ClipTextRun, flags: u32, data: &[u8]) -> Option<Vec<ClipTextRun>> {
-    let count = usize::try_from(le32_at(data, 0)?).ok()?;
-    let (entries, tail) = data.get(4..)?.as_chunks::<30>();
-    // Bound both the number of styles and the family bytes cloned into
-    // them. An untrusted layer can pair a long name with tiny spans.
-    if !tail.is_empty()
-        || entries.len() != count
-        || count == 0
-        || count > 65_536
-        || count.saturating_mul(style.font.len()) > 1 << 22
-    {
+/// Only accept a complete, contiguous list. Walk the original text once
+/// so neither non-BMP characters nor CRLF normalization displace the
+/// following range.
+fn styled(
+    text: &str,
+    style: &ClipTextRun,
+    flags: u32,
+    data: &[u8],
+    faces: &Faces,
+) -> Option<Vec<ClipTextRun>> {
+    let spans = spans(data)?;
+    // Bound the family bytes cloned into the styles. An untrusted layer
+    // can pair a long name with tiny spans.
+    if spans.len().saturating_mul(style.font.len()) > 1 << 22 {
         return None;
     }
     let mut runs = Vec::<ClipTextRun>::new();
     let mut chars = text.chars();
     let mut offset = 0_u32;
     let mut after_cr = false;
-    for entry in entries {
-        if le32_at(entry, 0)? != offset || le32_at(entry, 8)? != 26 {
-            return None;
-        }
-        let end = offset.checked_add(le32_at(entry, 4)?)?;
-        if end == offset {
+    for span in &spans {
+        if span.start != offset || span.end == offset {
             return None;
         }
         let mut run = style.clone();
+        if !span.face.is_empty() {
+            let (family, own) = faces.named(&span.face);
+            run.font = family;
+            (run.bold, run.italic) = (own & BOLD != 0, own & ITALIC != 0);
+        }
+        if span.fields & OWN_COLOR != 0 {
+            run.color[..3].copy_from_slice(&span.color);
+        }
+        if span.fields & OWN_SIZE != 0 && span.scale.is_finite() && span.scale > 0.0 {
+            run.size = (f64::from(style.size) * span.scale / 100.0) as f32;
+        }
         // For mixed text, a regular span can override a bold default.
-        let default = if count == 1 { flags } else { 0 };
-        emphasize(&mut run, default | le32_at(entry, 12)?);
-        while offset < end {
+        let default = if spans.len() == 1 { flags } else { 0 };
+        emphasize(&mut run, default | u32::from(span.flags));
+        while offset < span.end {
             let ch = chars.next()?;
             offset = offset.checked_add(ch.len_utf16() as u32)?;
-            if offset > end {
+            if offset > span.end {
                 return None;
             }
             if ch != '\n' || !after_cr {
@@ -119,11 +515,15 @@ fn styled(text: &str, style: &ClipTextRun, flags: u32, data: &[u8]) -> Option<Ve
             }
             after_cr = ch == '\r';
         }
+        if run.text.is_empty() {
+            continue;
+        }
         if let Some(last) = runs.last_mut()
-            && (last.bold, last.italic) == (run.bold, run.italic)
+            && (last.bold, last.italic, &last.font, last.size, last.color)
+                == (run.bold, run.italic, &run.font, run.size, run.color)
         {
             last.text.push_str(&run.text);
-        } else if !run.text.is_empty() {
+        } else {
             runs.push(run);
         }
     }
@@ -342,13 +742,13 @@ mod tests {
             ("TextLayerAttributes".to_owned(), Value::Blob(vec![0, 1])),
             ("TextLayerAddAttributesV01".to_owned(), Value::Blob(add)),
         ];
-        let Some(ClipContent::Text(text)) = content_of_columns(&columns) else {
+        let Some(ClipContent::Text(text)) = content_of_columns(&columns, [0; 2]) else {
             panic!("expected the fallback text layer");
         };
         assert_eq!(text.runs[0].font, "Example");
         assert!(text.runs[0].bold);
         columns[2].1 = Value::Blob(le(100));
-        assert!(content_of_columns(&columns).is_none());
+        assert!(content_of_columns(&columns, [0; 2]).is_none());
     }
 
     #[test]
@@ -377,6 +777,196 @@ mod tests {
             Some(attributes.as_slice())
         );
         assert_eq!(layer.content, doc.root.children[0].content);
+    }
+
+    /// A stretch of record 11 in a color, a size and a face of its own.
+    fn own(start: u32, len: u32, color: [u8; 3], scale: f64, face: &str) -> Vec<u8> {
+        let units: Vec<u16> = face.encode_utf16().collect();
+        let mut data = [start, len, 26 + 2 * units.len() as u32]
+            .map(u32::to_le_bytes)
+            .concat();
+        data.extend([0, 3]);
+        data.extend(color.iter().flat_map(|c| [*c, *c]));
+        data.extend(scale.to_le_bytes());
+        data.extend((units.len() as u16).to_le_bytes());
+        data.extend(units.iter().flat_map(|unit| unit.to_le_bytes()));
+        data
+    }
+
+    fn list_57(pairs: &[(&str, &str)]) -> Vec<u8> {
+        let mut data = (pairs.len() as u16).to_le_bytes().to_vec();
+        for (face, family) in pairs {
+            data.extend(super::short_text(face));
+            data.extend(super::short_text(family));
+        }
+        data
+    }
+
+    #[test]
+    fn a_stretch_has_its_own_color_size_and_face() {
+        let mut spans = le(3);
+        spans.extend(own(0, 2, [0, 0, 0], 100.0, ""));
+        spans.extend(own(2, 1, [200, 10, 20], 150.0, "Impact Regular"));
+        spans.extend(own(3, 2, [0, 0, 255], 50.0, "Tahoma Bold"));
+        let mut faces = list_57(&[
+            ("Tahoma Regular", "Tahoma"),
+            ("Impact Regular", "Impact"),
+            ("Tahoma Bold", "Tahoma"),
+        ]);
+        faces.extend([9, 9, 9, 9]);
+        let attributes = record_bytes(&[
+            (11, spans),
+            (31, b"Tahoma Regular".to_vec()),
+            (32, le(2000)),
+            (57, faces.clone()),
+        ]);
+        let text = text_of(b"abcde", &attributes).unwrap();
+        let looks: Vec<_> = text
+            .runs
+            .iter()
+            .map(|r| (r.text.as_str(), r.font.as_str(), r.size, r.color, r.bold))
+            .collect();
+        assert_eq!(
+            looks,
+            [
+                ("ab", "Tahoma", 20.0, [0, 0, 0, 255], false),
+                ("c", "Impact", 30.0, [200, 10, 20, 255], false),
+                ("de", "Tahoma", 10.0, [0, 0, 255, 255], true),
+            ]
+        );
+        assert_eq!(
+            super::super::clip_studio_fit(&ClipContent::Text(text.clone())),
+            Some(false)
+        );
+        let blobs = text_blobs(&text, 72.0);
+        assert_eq!(text_of(&blobs.string, &blobs.attributes), Some(text));
+    }
+
+    #[test]
+    fn a_bold_face_reads_as_bold() {
+        let read = |face: &str, family: &str| {
+            let attributes = record_bytes(&[
+                (31, face.as_bytes().to_vec()),
+                (57, list_57(&[("Other Bold", "Other"), (face, family)])),
+            ]);
+            let run = text_of(b"x", &attributes).unwrap().runs.remove(0);
+            assert_eq!(run.font, family);
+            (run.bold, run.italic)
+        };
+        assert_eq!(read("Tahoma Bold", "Tahoma"), (true, false));
+        assert_eq!(read("Anime Ace Semi-Bold", "Anime Ace"), (true, false));
+        assert_eq!(read("Wild Words BoldItalic", "WildWords"), (true, true));
+        assert_eq!(read("Komika Title Heavy", "Komika Title"), (true, false));
+        assert_eq!(read("Lato Oblique", "Lato"), (false, true));
+        assert_eq!(
+            read("Meiryo Bold", "\u{30e1}\u{30a4}\u{30ea}\u{30aa}"),
+            (true, false)
+        );
+        assert_eq!(read("Cooper Bold", "Cooper Bold"), (false, false));
+        assert_eq!(read("Boldini Regular", "Boldini"), (false, false));
+    }
+
+    #[test]
+    fn a_face_stays_while_its_emphasis_does() {
+        let columns: crate::clip::Columns = vec![
+            ("TextLayerString".into(), Value::Blob(b"Title".to_vec())),
+            (
+                "TextLayerAttributes".into(),
+                Value::Blob(record_bytes(&[
+                    (31, b"Tahoma Bold".to_vec()),
+                    (57, list_57(&[("Tahoma Bold", "Tahoma")])),
+                ])),
+            ),
+        ];
+        let Some(ClipContent::Text(mut text)) = content_of_columns(&columns, [0; 2]) else {
+            panic!("a text");
+        };
+        assert!(text.runs[0].bold);
+        for (bold, face, flags) in [(true, "Tahoma Bold", 0), (false, "Tahoma Regular", 0)] {
+            text.runs[0].text = "New title".into();
+            text.runs[0].bold = bold;
+            let blobs = super::super::text_blobs_from(&text, None, 72.0, &columns);
+            assert_eq!(record(&blobs.attributes, 31), face.as_bytes());
+            assert_eq!(record(&blobs.attributes, 33), le(flags));
+            assert_eq!(
+                text_of(&blobs.string, &blobs.attributes),
+                Some(text.clone())
+            );
+        }
+    }
+
+    #[test]
+    fn an_edit_keeps_the_records_it_does_not_change() {
+        let list = |spans: &[(u32, u32, u8)]| {
+            let mut data = le(spans.len() as u32);
+            for &(start, len, value) in spans {
+                data.extend([start, len, 2].map(u32::to_le_bytes).concat());
+                data.extend([value, 9]);
+            }
+            data
+        };
+        let turned = le_list(&[50, 0, 2050, 200, 2000, 1200, 0, 1000]);
+        let columns: crate::clip::Columns = vec![
+            ("TextLayerString".into(), Value::Blob(b"one two".to_vec())),
+            (
+                "TextLayerAttributes".into(),
+                Value::Blob(record_bytes(&[
+                    (12, list(&[(0, 7, 2)])),
+                    (16, list(&[(4, 3, 1)])),
+                    (30, vec![1, 2, 3]),
+                    (31, b"Tahoma Regular".to_vec()),
+                    (32, le(1200)),
+                    (34, vec![1, 2, 3, 4, 0, 0, 0, 5, 0, 0, 0, 6]),
+                    (42, le_list(&[10, 20, 30, 30])),
+                    (54, vec![4; 20]),
+                    (59, le(1200)),
+                    (64, turned.clone()),
+                    (990, vec![5, 5]),
+                ])),
+            ),
+        ];
+        let Some(ClipContent::Text(before)) = content_of_columns(&columns, [0; 2]) else {
+            panic!("a text");
+        };
+        assert_eq!(before.align, crate::clip::ClipAlign::Center);
+        let mut text = before.clone();
+        text.runs[0].text = "one or two".into();
+        let edit = |text: &crate::clip::ClipText, room| {
+            super::super::text_blobs_from(text, room, 72.0, &columns).attributes
+        };
+        let data = edit(&text, Some([40.0, 10.0]));
+        assert_eq!(record(&data, 12), list(&[(0, 10, 2)]));
+        assert_eq!(record(&data, 16), list(&[(7, 3, 1)]));
+        assert_eq!(record(&data, 34), [1, 2, 3, 4, 0, 0, 0, 5, 0, 0, 0, 6]);
+        assert_eq!(record(&data, 42), le_list(&[10, 20, 50, 30]));
+        assert_eq!(record(&data, 54), [4; 20]);
+        assert_eq!(record(&data, 59), le(1200));
+        assert_eq!(
+            record(&data, 64),
+            le_list(&[50, 0, 4050, 400, 4000, 1400, 0, 1000])
+        );
+        assert_eq!(record(&data, 990), [5, 5]);
+        // Moved only: the box keeps its size, the corners their angles.
+        let mut moved = before;
+        moved.at = [15.0, 18.0];
+        let data = edit(&moved, Some([99.0, 99.0]));
+        assert_eq!(record(&data, 42), le_list(&[15, 18, 35, 28]));
+        assert_eq!(record(&data, 64), turned);
+    }
+
+    #[test]
+    fn stretches_follow_the_words() {
+        use super::Moved;
+        let moved = |old, new| Moved::between(old, new);
+        // Typed at a border: the new words join the ones before them.
+        let typed = moved("abcd", "abXcd");
+        assert_eq!([0, 2, 3, 4].map(|at| typed.border(at)), [0, 3, 4, 5]);
+        let start = moved("abcd", "Xabcd");
+        assert_eq!([0, 1, 4].map(|at| start.border(at)), [0, 2, 5]);
+        let gone = moved("abcd", "ad");
+        assert_eq!([0, 1, 2, 3, 4].map(|at| gone.border(at)), [0, 1, 1, 1, 2]);
+        let all = moved("abcd", "\u{1f642}");
+        assert_eq!([0, 2, 4].map(|at| all.border(at)), [0, 0, 2]);
     }
 
     #[test]

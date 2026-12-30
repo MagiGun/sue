@@ -28,6 +28,8 @@ mod to_clip;
 mod to_sue;
 
 #[cfg(test)]
+mod boxes_tests;
+#[cfg(test)]
 mod interoperability;
 #[cfg(test)]
 mod kinds_tests;

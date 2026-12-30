@@ -55,6 +55,9 @@ follow [Semantic Versioning](https://semver.org/).
 - Cut a recording on its Timeline track: move, trim, split, fade and
   overlap its clips, and export exactly what you hear.
 
+- Every line of a Clip Studio Paint text layer that holds several can be
+  clicked and retyped, and `.clip` export joins them into that layer again.
+
 - Share a World Space light across models, cast shadows onto drawings
   and key the light as the camera moves. Skip empty regions in large
   model exports.
@@ -763,6 +766,8 @@ follow [Semantic Versioning](https://semver.org/).
   heavier letters.
 
 - Black lines stay visible under Show Tone Area.
+- Lettering from a `.clip` keeps its bold, italic, font, size and color
+  for each word, and its alignment, on opening and on export.
 
 - Back to canvas on Sue START names the saved file, as Projects does,
   with the canvas beside it when its name differs.

@@ -184,7 +184,7 @@ mod tests {
             align: ClipAlign::Start,
             line_spacing: 1.0,
         };
-        layer.columns = native::text_columns(&text, 72.0, &layer.columns)
+        layer.columns = native::text_columns(&text, None, 72.0, &layer.columns, layer.offset)
             .into_iter()
             .map(|(key, value)| (key.to_owned(), value))
             .collect();
@@ -316,7 +316,7 @@ mod tests {
             bold: true,
             ..source.runs[0].clone()
         });
-        mixed.columns = native::text_columns(&source, 72.0, &mixed.columns)
+        mixed.columns = native::text_columns(&source, None, 72.0, &mixed.columns, mixed.offset)
             .into_iter()
             .map(|(key, value)| (key.to_owned(), value))
             .collect();

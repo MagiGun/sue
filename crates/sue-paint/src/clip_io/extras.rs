@@ -347,6 +347,24 @@ fn keys_out(curve: &Curve, rate: Rate) -> (Vec<ClipKey>, bool) {
     (keys, lost)
 }
 
+/// Whether `track`, a layer's, only says that it shows from the first
+/// frame to the last, as every layer has one beside a timeline.
+fn shows_throughout(track: &Track, rate: Rate, length: u32) -> bool {
+    let (keys, lost) = shown_keys(track, rate, length);
+    keys.is_empty() && !lost && !track.clips().is_empty()
+}
+
+/// Whether the timeline of `picture` does more to `layer` than show it
+/// from its first frame to its last.
+pub(super) fn timed(arena: &Arena, picture: EntityId, layer: EntityId) -> bool {
+    anim::timeline(arena, picture).is_some_and(|sequence| {
+        setup::track_of_layer(sequence, layer).is_some_and(|track| {
+            let length = anim::length(arena, picture);
+            !shows_throughout(&sequence.tracks[track], sequence.rate, length)
+        })
+    })
+}
+
 /// A layer shows at a frame if any of its clips covers the frame's start.
 /// Merge overlaps before emitting hold keys. An inner clip ending must not
 /// cut off a longer one, and a fractional start belongs on the next frame.
@@ -456,7 +474,7 @@ fn timeline_out(
             }
             setup::LAYER => {
                 let Some(path) = setup::track_layer(track).and_then(|id| path_of.get(&id)) else {
-                    lost = true;
+                    lost |= !shows_throughout(track, rate, length);
                     continue;
                 };
                 let (keys, cuts_lost) = shown_keys(track, rate, length);

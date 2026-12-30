@@ -543,7 +543,7 @@ impl Writer<'_> {
         };
         let dpi = self.doc.dpi;
         let reads = native::as_clip_studio_reads(content, dpi);
-        let kept = native::content_of_columns(&layer.columns).or_else(|| {
+        let kept = native::content_of_columns(&layer.columns, layer.offset).or_else(|| {
             stroke
                 .and_then(|index| kept_strokes(self.doc, index))
                 .map(ClipContent::Vector)
@@ -593,8 +593,13 @@ impl Writer<'_> {
             }
             ClipContent::Text(text) => {
                 out.typed.push(("LayerType", int(native::DRAWN)));
-                out.typed
-                    .extend(native::text_columns(text, dpi, &layer.columns));
+                out.typed.extend(native::text_columns(
+                    text,
+                    None,
+                    dpi,
+                    &layer.columns,
+                    layer.offset,
+                ));
             }
             ClipContent::Vector(vector) => {
                 let main = self.vectors.next;

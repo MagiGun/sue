@@ -6,8 +6,10 @@
 
 use sue_core::txn::{Relate, SpawnEntity};
 use sue_core::{CHILD, Color, Entity, EntityId, OrderKey, PixelFormat, RasterTile2D, Relation};
+use sue_io::clip::native::boxes;
 use sue_io::clip::{
-    ClipBitmap, ClipContent, ClipDocument, ClipLayer, ClipLayerPath, Columns, RASTER, column,
+    ClipBitmap, ClipContent, ClipDocument, ClipDrawColor, ClipLayer, ClipLayerPath, Columns,
+    RASTER, column,
 };
 use sue_io::sqlite::Value;
 use sue_model::picture;
@@ -87,6 +89,10 @@ impl Making<'_> {
                 self.edit = edit;
                 self.paths.push((path, id));
                 ids.push(id);
+            } else if let Some(found) = boxes::split(layer) {
+                let id = self.boxes(&found, at)?;
+                self.paths.push((path, id));
+                ids.push(id);
             } else {
                 let (entity, mask) = self.layer(layer, &path, &ids)?;
                 let id = self.spawn(entity, mask);
@@ -96,6 +102,36 @@ impl Making<'_> {
             at.pop();
         }
         Ok(ids)
+    }
+
+    /// A text layer with several boxes: a closed folder in its place that
+    /// looks as it did, with a text layer for each box.
+    fn boxes(&mut self, found: &boxes::Boxes, at: &mut Vec<u32>) -> Result<EntityId, String> {
+        let mut members = Vec::with_capacity(found.lines.len());
+        for (index, line) in (0_u32..).zip(&found.lines) {
+            at.push(index);
+            let path = ClipLayerPath(at.clone());
+            at.pop();
+            let (entity, mask) = self.layer(line, &path, &[])?;
+            let entity = keeping(entity, mask.as_ref(), line);
+            let id = self.spawn(entity, mask);
+            self.paths.push((path, id));
+            members.push(id);
+        }
+        // The effects are on the words, where they are drawn.
+        let folder = ClipLayer {
+            effects: None,
+            draw_color: ClipDrawColor::default(),
+            ..found.folder.clone()
+        };
+        let (entity, mask) = self.folder(&folder)?;
+        let id = self.spawn(keeping(entity, mask.as_ref(), &found.folder), mask);
+        let mut edit = std::mem::replace(&mut self.edit, Edit::new(""));
+        for member in members {
+            edit = edit.then(Relate::new(Relation::new(id, MEMBER, member)));
+        }
+        self.edit = edit;
+        Ok(id)
     }
 
     /// A folder and its mask.
@@ -331,24 +367,18 @@ impl Making<'_> {
             entity = entity.with_property(doc::MASK_ON, layer.mask_enabled());
         }
         if !self.defer_originals {
-            let fingerprint = print::layer(&entity, mask.as_ref());
-            entity = entity.with_ext(Foreign::new(
-                FORMAT,
-                "layer",
-                fingerprint,
-                keep::layer_bytes(layer),
-            ));
+            entity = keeping(entity, mask.as_ref(), layer);
         }
         // Native adjustments can differ in color math and edge coverage.
-        // Additional text boxes stay on the original row but are not
-        // individually editable.
+        // Text boxes that do not read as such stay on the original row.
         let lost = lost
             || column(&layer.columns, "LayerEffectAttached")
                 .and_then(Value::int)
                 .is_some_and(|value| value != 0)
-            || column(&layer.columns, "TextLayerStringArray")
-                .and_then(Value::bytes)
-                .is_some_and(|bytes| !bytes.is_empty())
+            || (!layer.is_folder()
+                && column(&layer.columns, "TextLayerStringArray")
+                    .and_then(Value::bytes)
+                    .is_some_and(|bytes| !bytes.is_empty()))
             || (matches!(layer.content, Some(ClipContent::Correction(_)))
                 && column(&layer.columns, "FilterLayerInfo")
                     .and_then(Value::bytes)
@@ -358,6 +388,17 @@ impl Making<'_> {
             .push(Line::new(layer.name.clone(), outcome).lost(lost));
         (entity, mask)
     }
+}
+
+/// `entity` with what `layer` held in the file, and its fingerprint.
+fn keeping(entity: Entity, mask: Option<&Entity>, layer: &ClipLayer) -> Entity {
+    let fingerprint = print::layer(&entity, mask);
+    entity.with_ext(Foreign::new(
+        FORMAT,
+        "layer",
+        fingerprint,
+        keep::layer_bytes(layer),
+    ))
 }
 
 /// Whether Clip Studio draws this layer from settings Sue cannot redo yet
@@ -475,8 +516,12 @@ pub fn new_picture(
     let mut made = sue_core::Arena::new();
     sue_core::ReversibleTransaction::apply(&mut edit, &mut made)
         .map_err(|error| error.to_string())?;
-    let written: Vec<(EntityId, ClipLayerPath)> =
-        paths.iter().map(|(path, id)| (*id, path.clone())).collect();
+    // The boxes of a text layer have no place of their own in the file.
+    let written: Vec<(EntityId, ClipLayerPath)> = paths
+        .iter()
+        .filter(|(path, _)| doc.layer_at(path).is_some())
+        .map(|(path, id)| (*id, path.clone()))
+        .collect();
     let parts = extras::parts(doc, &made, picture, &written).print();
     // Fingerprint each layer once after assigning all the tracks.
     // layer_bytes ignores children and picture_bytes ignores the layer
@@ -485,6 +530,8 @@ pub fn new_picture(
         let Some(layer) = doc.layer_at(path) else {
             continue;
         };
+        let found = boxes::split(layer).filter(|_| !layer.is_folder());
+        let layer = found.as_ref().map_or(layer, |found| &found.folder);
         let mask = doc::mask_of(&made, *id).and_then(|mask| made.get_by_id(mask).ok());
         let Ok(entity) = made.get_by_id(*id) else {
             continue;
@@ -518,6 +565,8 @@ pub fn new_picture(
         });
         let kind = if live.is_some_and(|e| e.class() == doc::TEXT) {
             "text"
+        } else if live.is_some_and(|e| e.class() == class::FOLDER) {
+            "folder"
         } else if text {
             "pixels"
         } else if source.is_none() {
