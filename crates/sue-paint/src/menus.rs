@@ -415,6 +415,7 @@ pub fn menus() -> Vec<Menu> {
             vec![
                 item("file.new"),
                 item("file.new_clipboard"),
+                item("file.new_from_movie"),
                 item("file.new_avatar"),
                 named(&tr!("open-ellipsis"), "file.open"),
                 item("file.comic_pages"),

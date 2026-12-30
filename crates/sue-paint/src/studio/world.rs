@@ -23,9 +23,9 @@ use sue_wm::ui::{self, Density, Space};
 use sue_wm::{AppletContext, Theme};
 
 impl SuePaint {
-    /// Raster exports of a keyed camera use the playhead. Build the clean
-    /// view from the timeline, never from an isolated plane, a drag preview
-    /// or the guide currently shown by the canvas.
+    /// Raster exports of a keyed camera or a movie use the playhead. Build
+    /// the clean view from the timeline, never from an isolated plane, a
+    /// drag preview or the guide currently shown by the canvas.
     pub(super) fn flatten_picture_export(
         &self,
         arena: &Arena,
@@ -48,7 +48,9 @@ impl SuePaint {
         let keyed = crate::anim::timeline(arena, picture).is_some()
             && sue_model::picture::layers(arena, picture)
                 .into_iter()
-                .any(|id| crate::three::is_3d(arena, id));
+                .any(|id| {
+                    crate::three::is_3d(arena, id) || crate::movie::of_layer(arena, id).is_some()
+                });
         let view = if keyed {
             Some(crate::anim::frame_view(
                 arena,

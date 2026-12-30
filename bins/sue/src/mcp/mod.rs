@@ -556,7 +556,9 @@ pub fn cli(args: &[String]) -> ExitCode {
         cpu,
         session: None,
     };
-    if let Err(e) = protocol::serve(io::stdin().lock(), io::stdout().lock(), &mut server) {
+    let served = protocol::serve(io::stdin().lock(), io::stdout().lock(), &mut server);
+    sue_paint::movie::close();
+    if let Err(e) = served {
         eprintln!("{e}");
         return ExitCode::FAILURE;
     }

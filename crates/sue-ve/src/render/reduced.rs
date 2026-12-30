@@ -68,7 +68,7 @@ fn check(arena: &Arena, id: EntityId, frame: u32, max: u32) {
     let (expected, size) = reference(arena, id, frame, max);
     assert_eq!(got.index, i64::from(frame));
     assert_eq!([got.width, got.height], size);
-    assert!(got.rgba == expected, "Frame {frame}, max {max}");
+    assert!(got.rgba() == expected, "Frame {frame}, max {max}");
 }
 
 #[test]
@@ -209,7 +209,7 @@ fn a_moving_camera_sees_both_world_cels_at_video_and_thumbnail_sizes() {
     let center_red = |frame| {
         let tile = picture(&arena, id, Time::from_frames(frame, rate), 30).unwrap();
         let center = (tile.height / 2 * tile.width + tile.width / 2) as usize;
-        tile.rgba[center * 4]
+        tile.rgba()[center * 4]
     };
     assert!(center_red(3) > center_red(4));
     for frame in [0, 3, 4, 8] {
@@ -244,7 +244,7 @@ fn measure_picture_reduction() {
                 let bytes = if variant == 0 {
                     reference(src, source, frame, max).0
                 } else {
-                    picture(src, source, time, max).unwrap().rgba
+                    picture(src, source, time, max).unwrap().rgba().to_vec()
                 };
                 elapsed[variant] += start.elapsed().as_secs_f64() * 250.;
                 black_box(bytes);

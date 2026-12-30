@@ -630,6 +630,7 @@ impl SuePaint {
         match canvas_import(path) {
             Some(CanvasImport::Model) => self.import_3d(cx, path),
             Some(CanvasImport::Vector) => self.import_file(cx, "import-vector", path),
+            Some(CanvasImport::Movie) if self.picture().is_none() => self.new_from_movie(path, cx),
             Some(CanvasImport::Movie) => self.import_file(cx, "import-movie", path),
             Some(CanvasImport::Actions) => {
                 self.auto_picked("auto-import", path, cx);
@@ -1096,18 +1097,24 @@ impl SuePaint {
         Ok(None)
     }
 
+    /// What an import from `path` is called. The next file dialog starts
+    /// in its folder.
+    fn import_name(&mut self, path: &Path) -> String {
+        if let Some(dir) = path.parent() {
+            self.last_dir = Some(dir.to_path_buf());
+        }
+        path.file_stem().map_or_else(
+            || tr!("imported"),
+            |stem| stem.to_string_lossy().into_owned(),
+        )
+    }
+
     fn read_import(
         &mut self,
         cx: &mut AppletContext<'_>,
         path: &Path,
     ) -> Option<(String, Vec<u8>)> {
-        if let Some(dir) = path.parent() {
-            self.last_dir = Some(dir.to_path_buf());
-        }
-        let name = path.file_stem().map_or_else(
-            || tr!("imported"),
-            |stem| stem.to_string_lossy().into_owned(),
-        );
+        let name = self.import_name(path);
         match sue_platform::fs::read(path) {
             Ok(bytes) => Some((name, bytes)),
             Err(error) => {
@@ -1121,6 +1128,64 @@ impl SuePaint {
         }
     }
 
+    /// An MP4 or QuickTime movie as one layer that follows the timeline,
+    /// its first picture on the frame shown now. A new animation gets it
+    /// under the drawings, to trace over.
+    fn import_movie_layer(
+        &mut self,
+        cx: &mut AppletContext<'_>,
+        path: &Path,
+        new: Option<&doc::NewPicture>,
+    ) -> Result<(), String> {
+        let name = self.import_name(path);
+        // On a canvas there is no use for more pixels than it has.
+        let within = self
+            .picture()
+            .filter(|_| new.is_none())
+            .and_then(|picture| cx.world.arena.get_by_id(picture).ok())
+            .and_then(picture::size);
+        let found = crate::movie::read(path, within)?;
+        let before = self.picture();
+        if let Some(spec) = new {
+            let spec = doc::NewPicture {
+                width: found.first.width(),
+                height: found.first.height(),
+                ..spec.clone()
+            };
+            let rate = found.facts.rate;
+            self.make_animation(cx, &spec, found.facts.length_at(rate), rate);
+        }
+        let Some(picture) = self
+            .picture()
+            .filter(|id| new.is_none() || Some(*id) != before)
+        else {
+            return Ok(());
+        };
+        let arena = &cx.world.arena;
+        let below = if new.is_some() {
+            doc::layers(arena, picture).first().map(|info| info.id)
+        } else {
+            self.layer()
+        };
+        let frame = self.doc().map_or(0, |doc| doc.frame);
+        let (edit, layer) = crate::anim::movie::import(arena, picture, below, &name, found, frame)?;
+        if Self::apply(cx, edit) {
+            self.panels.timeline = true;
+            self.timeline_on = true;
+            let track = crate::anim::timeline(&cx.world.arena, picture)
+                .and_then(|sequence| crate::anim::setup::track_of_layer(sequence, layer));
+            if new.is_none()
+                && let Some(doc) = self.doc_mut()
+            {
+                doc.track = track.unwrap_or(doc.track);
+                doc.layer = Some(layer);
+                doc.picked.clear();
+                doc.mask_edit = false;
+            }
+        }
+        Ok(())
+    }
+
     /// Decode before creating a canvas. New from Movie starts at the
     /// source rate and length, even when the clip is under 24 frames.
     pub(crate) fn import_movie(
@@ -1132,13 +1197,27 @@ impl SuePaint {
         if new.is_none() && !self.sequence_import_editable(&cx.world.arena) {
             return cx.fail(tr!("timeline-import-locked"));
         }
+        if crate::movie::is_movie(path) {
+            if let Err(error) = self.import_movie_layer(cx, path, new) {
+                cx.fail(tr!(
+                    "cannot-import",
+                    name = self.import_name(path),
+                    error = error
+                ));
+            }
+            return;
+        }
         let Some((name, bytes)) = self.read_import(cx, path) else {
             return;
         };
         let result = sue_io::decode_frames_at_rate(&bytes).and_then(|(frames, rate)| {
             let before = self.picture();
             if let Some(spec) = new {
-                self.make_animation(cx, spec, frames.len() as u32, rate);
+                let mut spec = spec.clone();
+                if let Some(first) = frames.first() {
+                    (spec.width, spec.height) = (first.width(), first.height());
+                }
+                self.make_animation(cx, &spec, frames.len() as u32, rate);
             }
             let Some(picture) = self
                 .picture()

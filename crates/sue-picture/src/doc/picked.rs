@@ -196,6 +196,7 @@ pub fn duplicate_layers(
         edit = edit.then(duplicate);
         if let Some(sequence) = &mut timeline {
             copy_tracks(sequence, &block, &map);
+            crate::anim::movie::copy_tracks(arena, sequence, &block, &map);
         }
         copies.push(map[&top]);
     }
@@ -492,7 +493,10 @@ fn composite_of(
     // A surviving lower layer still owns its effect channels after merging.
     let view = crate::anim::timeline(arena, picture).map(|timeline| {
         let at = sue_core::Time::from_frames(i64::from(frame), timeline.rate);
-        let mut view = FrameView::default();
+        let mut view = FrameView {
+            movies: crate::anim::movie::shown(arena, timeline, shown.iter().copied(), at),
+            ..Default::default()
+        };
         for &id in &shown {
             let Ok(entity) = arena.get_by_id(id) else {
                 continue;

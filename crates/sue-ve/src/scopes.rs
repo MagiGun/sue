@@ -79,7 +79,7 @@ pub fn compute(scope: Scope, frame: &VideoFrame) -> VideoFrame {
         for y in (0..h).step_by(step) {
             for x in (0..w).step_by(step) {
                 let at = (y * w + x) * 4;
-                if let Some(p) = frame.rgba.get(at..at + 4) {
+                if let Some(p) = frame.rgba().get(at..at + 4) {
                     each(x, p);
                 }
             }
@@ -301,7 +301,7 @@ mod tests {
     fn lit_rows(picture: &VideoFrame) -> Vec<usize> {
         let w = picture.width as usize;
         (0..picture.height as usize)
-            .filter(|y| (0..w).any(|x| picture.rgba[(y * w + x) * 4 + 3] > 0))
+            .filter(|y| (0..w).any(|x| picture.rgba()[(y * w + x) * 4 + 3] > 0))
             .collect()
     }
 
@@ -320,7 +320,7 @@ mod tests {
     fn gray_sits_in_the_middle_of_the_vectorscope_and_red_does_not() {
         let middle = compute(Scope::Vectorscope, &frame([128, 128, 128, 255]));
         let lit: Vec<usize> = middle
-            .rgba
+            .rgba()
             .chunks(4)
             .enumerate()
             .filter(|(_, p)| p[3] > 0)
@@ -330,7 +330,7 @@ mod tests {
         let (x, y) = (lit[0] % 256, lit[0] / 256);
         assert!((x as i32 - 128).abs() <= 1 && (y as i32 - 128).abs() <= 1);
         let red = compute(Scope::Vectorscope, &frame([220, 20, 20, 255]));
-        let at = red.rgba.chunks(4).position(|p| p[3] > 0).unwrap();
+        let at = red.rgba().chunks(4).position(|p| p[3] > 0).unwrap();
         assert!(at / 256 < 100, "red sits up (high Cr)");
     }
 
@@ -338,7 +338,7 @@ mod tests {
     fn the_histogram_counts_each_channel_and_the_worker_answers() {
         let picture = compute(Scope::Histogram, &frame([255, 0, 128, 255]));
         assert_eq!(picture.height, 128);
-        let column_lit = |x: usize| picture.rgba[(127 * 256 + x) * 4 + 3] > 0;
+        let column_lit = |x: usize| picture.rgba()[(127 * 256 + x) * 4 + 3] > 0;
         assert!(column_lit(255) && column_lit(0) && column_lit(128));
         assert!(!column_lit(60));
         let mut scopes = Scopes::default();

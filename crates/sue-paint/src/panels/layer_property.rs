@@ -185,6 +185,9 @@ impl SuePaint {
                         {
                             tr!("linked-artwork")
                         }
+                        _ if crate::movie::of_layer(&cx.world.arena, info.id).is_some() => {
+                            tr!("movie-layer")
+                        }
                         _ if material => tr!("linked-embedded"),
                         _ if three => tr!("search-kind-3d"),
                         _ if cx

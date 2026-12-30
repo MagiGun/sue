@@ -203,18 +203,38 @@ impl SuePaint {
 
     /// Compare the camera maps before replacing the view so a change of
     /// framing alone can repaint a saved picture without marking it dirty.
-    fn set_animation_view(&mut self, view: Option<crate::composite::FrameView>) -> bool {
+    /// So can a movie's picture that was still being decoded.
+    fn set_animation_view(
+        &mut self,
+        cx: &mut AppletContext<'_>,
+        ctx: &egui::Context,
+        mut view: Option<crate::composite::FrameView>,
+    ) -> bool {
+        // A frame rendered ahead has its movies' pictures already.
+        let ahead = self.buffered_step().is_some();
+        if let Some(view) = view.as_mut().filter(|view| !view.movies.is_empty())
+            && !ahead
+        {
+            let playing = self.doc().is_some_and(|doc| doc.playing.is_some());
+            let next = if playing { 8 } else { 2 };
+            if crate::movie::resolve(&cx.world.arena, view, next) {
+                ctx.request_repaint_after(std::time::Duration::from_millis(15));
+            }
+            for trouble in crate::movie::take_trouble() {
+                cx.fail(trouble);
+            }
+        }
         let Some(doc) = self.doc_mut() else {
             return false;
         };
         let before = doc
             .compositor
             .view()
-            .map(|v| v.cameras.as_slice())
+            .map(|v| (v.cameras.as_slice(), v.movies.as_slice()))
             .unwrap_or_default();
         let after = view
             .as_ref()
-            .map(|v| v.cameras.as_slice())
+            .map(|v| (v.cameras.as_slice(), v.movies.as_slice()))
             .unwrap_or_default();
         let reframed = before != after;
         doc.compositor.set_view(view);
@@ -253,7 +273,7 @@ impl SuePaint {
         // and every cel, layer and camera key untouched until acceptance.
         if let Some(view) = self.timeline_fx_preview(&cx.world.arena) {
             self.anim_ui.sound.reset(cx);
-            return self.set_animation_view(Some(view));
+            return self.set_animation_view(cx, ctx, Some(view));
         }
         // An older project's cels go into their animation folders once a
         // session (undo takes that back and it stays back).
@@ -289,7 +309,7 @@ impl SuePaint {
             self.anim_ui.peaks.clear();
             self.anim_ui.buffer = None;
             self.anim_ui.every = None;
-            return self.set_animation_view(still);
+            return self.set_animation_view(cx, ctx, still);
         };
         let looping = self.looping;
         let onion = self.onion;
@@ -480,7 +500,7 @@ impl SuePaint {
                 frame: shown,
                 hidden: view.hidden.clone(),
             });
-            reframed = self.set_animation_view(Some(view));
+            reframed = self.set_animation_view(cx, ctx, Some(view));
         }
         if let Some(doc) = self.doc() {
             let current = (doc.picture, doc.frame);

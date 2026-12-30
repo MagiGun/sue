@@ -283,6 +283,7 @@ fn kind(arena: &Arena, id: EntityId, class: &str, base: picture::LayerKind) -> &
         doc::CORRECTION => "Correction",
         doc::FILL_LAYER => "Fill",
         doc::GRADIENT_LAYER => "Gradient",
+        doc::MATERIAL_LAYER if sue_paint::movie::of_layer(arena, id).is_some() => "Movie",
         doc::MATERIAL_LAYER => "Material",
         manga::FRAME => "Frame",
         manga::BALLOON => "Balloon",

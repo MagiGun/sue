@@ -24,6 +24,7 @@ impl SuePaint {
         let place = doc::Placement::of(entity);
         let generated = doc::pattern::is_pattern(entity);
         let settings = doc::pattern::Pattern::of(entity);
+        let movie = crate::movie::of_layer(arena, id).is_some();
         let source = doc::linked::source(arena, id);
         let can_relink = self.copied_source(arena).is_some();
         if let Some(from) = source {
@@ -94,6 +95,9 @@ impl SuePaint {
                 (1.0, "°"),
                 theme,
             );
+            if movie {
+                return;
+            }
             Self::effect_switch(ui, cx, id, doc::MATERIAL_TILE, false, &tr!("tile"), theme);
             if generated {
                 if let Some(pattern) = settings

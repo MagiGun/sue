@@ -37,6 +37,8 @@ pub(crate) mod import_many;
 mod layers;
 mod materials;
 mod media;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+pub(crate) mod movie_tests;
 pub(crate) mod proof;
 mod rulers;
 mod saving;
@@ -104,7 +106,7 @@ fn canvas_import(path: &Path) -> Option<CanvasImport> {
         Some(CanvasImport::Model)
     } else if has_extension(path, &["svg"]) {
         Some(CanvasImport::Vector)
-    } else if has_extension(path, &["avi", "apng"]) {
+    } else if has_extension(path, &["avi", "apng"]) || crate::movie::is_movie(path) {
         Some(CanvasImport::Movie)
     } else if has_extension(path, SOUNDS) {
         Some(CanvasImport::Audio)

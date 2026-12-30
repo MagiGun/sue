@@ -782,6 +782,7 @@ impl Runtime {
         self.wait_jobs();
         self.autosave();
         self.wait_jobs();
+        sue_paint::movie::close();
     }
 
     /// A suspended app may get no further frames before its process ends.

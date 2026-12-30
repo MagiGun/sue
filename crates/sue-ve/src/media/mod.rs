@@ -226,6 +226,7 @@ impl MediaHub {
                 proxy: from_proxy,
             },
             hardware: self.hardware,
+            kept: None,
         })
     }
 

@@ -5780,6 +5780,33 @@ the drawing selection. Previous can resolve a continuation. Next skips
 to the following start. The editor protects dirty text and displays
 the source row separately from per-frame camera values.
 
+### Movie layers
+
+An MP4 or MOV on the timeline is an image material layer whose image
+entity also carries the file (`Encoded`) and its facts
+(`movie.rate_numerator`, `movie.rate_denominator`, `movie.frames`). The
+image is the movie's first picture. Placement, masks, copies, saving and
+Rasterize are those of a material layer. The layer's clip says where the
+movie starts: `anim::movie` turns the clip's source time into a movie
+frame at the movie's own rate, and `FrameView::movies` names that frame
+for the compositor.
+
+`sue_picture::movie` decodes. Sue VE uses the same cache and workers.
+
+- The canvas calls `movie::resolve` before it sets its view. It never
+  waits: a worker per movie decodes the frame and a few after it into
+  one cache of 128 MB, and until it is there the view carries the
+  nearest picture. Two views are equal when they show the same picture,
+  so a late one repaints the canvas and never marks the file changed.
+- A view left unresolved (an export, a flattened copy, Rasterize) makes
+  the compositor wait for the exact frame from a decoder of its own.
+  Frames rendered ahead of playback resolve first and wait a pass.
+- System decoders want a path. The bytes are written to
+  `<cache>/movies` on the decoder's thread when first needed and removed
+  with their last user.
+- `movie::take_trouble` tells once a layer why it stays empty: no
+  decoder on this system, or a file that will not decode.
+
 ### Movie range review
 
 The movie dialog keeps one snapshot of the enabled audio clips.

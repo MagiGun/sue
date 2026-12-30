@@ -13,6 +13,13 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Import an MP4 or MOV as one movie layer on the timeline and trace over
+  it. It starts at the frame shown, plays and scrubs along, and can be
+  moved, faded, masked, hidden and exported like any layer. The movie is
+  kept in the project. Create New from Movie in the File menu makes an
+  animation of the movie's size, frame rate and length. Import, Audio
+  takes the sound of the same file. Windows only for now.
+
 - Find every menu command by typing its name (Ctrl+Enter). Each result
   says which menu it is in, and one that cannot run right now is gray.
 

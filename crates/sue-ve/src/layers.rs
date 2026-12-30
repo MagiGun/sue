@@ -445,10 +445,10 @@ mod tests {
         let at = |x: u32, y: u32| {
             let i = ((y * 64 + x) * 4) as usize;
             [
-                picture.rgba[i],
-                picture.rgba[i + 1],
-                picture.rgba[i + 2],
-                picture.rgba[i + 3],
+                picture.rgba()[i],
+                picture.rgba()[i + 1],
+                picture.rgba()[i + 2],
+                picture.rgba()[i + 3],
             ]
         };
         assert_eq!(at(32, 18), [255, 255, 255, 255], "filled white");
@@ -469,7 +469,7 @@ mod tests {
             per_letter: true,
             softness: 0.0,
         };
-        let lit = |frame: &VideoFrame| frame.rgba.chunks(4).filter(|p| p[3] > 128).count();
+        let lit = |frame: &VideoFrame| frame.rgba().chunks(4).filter(|p| p[3] > 128).count();
         let none = animated_title(&arena, id, (320, 180), 1.0, &typing, 0.0).unwrap();
         let half = animated_title(&arena, id, (320, 180), 1.0, &typing, 50.0).unwrap();
         let all = animated_title(&arena, id, (320, 180), 1.0, &typing, 100.0).unwrap();
