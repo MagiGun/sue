@@ -168,7 +168,7 @@ The order of work is the plan at the end.
 | Batch import (EX) | File > Import > Batch import | done | Every picture in a folder, by name, one a page |
 | Scan, Continuous Scan, Select Scan Device | File > Import > Scan | done | Windows's own scan dialog (`sue_platform::scan`) chooses the scanner, its settings and one page or the whole feeder; each page is a layer, or a canvas when none is open. Windows only |
 | Exposure sheet import | File > Import > Exposure sheet | done | CSV, cels found by layer name |
-| Batch process (EX) | File > Batch process | partial | Batch Convert Pictures changes the format, size and quality of many files at once, turns, mirrors and adjusts them, and runs an Auto Action made of tonal corrections and filters on each; actions that need a canvas or layers are not offered |
+| Batch process (EX) | File > Batch process | done | Batch Convert Pictures changes the format, size and quality of many files at once, turns, mirrors and adjusts them, and plays an Auto Action on each, on a canvas of its own beside the open ones. Not offered: actions with recorded strokes, the clipboard, the timeline or other files, and steps set to ask |
 | Batch convert pictures | none (Sue's own) | done | File > Batch Convert Pictures: picture files to another type in the background, next to each file or into one folder, with a name pattern, and turn, mirror, brightness, contrast and saturation for every picture |
 
 ## Edit: undo, clipboard and fills

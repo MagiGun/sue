@@ -245,7 +245,7 @@ impl SuePaint {
     /// File, Batch Convert Pictures: its dialog, with the list as it was
     /// left (a run may still be going).
     pub(crate) fn batch_convert(&mut self, cx: &AppletContext<'_>) {
-        let actions = self.auto.picture_actions();
+        let actions = self.auto.picture_actions(self.main, self.sub);
         self.files
             .batch
             .get_or_insert_with(|| JobList::from_rice(cx.rice()))

@@ -1,4 +1,4 @@
-use sue_core::{ReversibleTransaction, UndoStack};
+use sue_core::{PixelFormat, RasterTile2D, ReversibleTransaction, UndoStack};
 
 use super::*;
 use crate::panels::auto_action::AutoActions;
@@ -315,19 +315,27 @@ fn auto_preview_detail_uses_native_pixels_at_the_requested_edge() {
     assert_eq!(sample.pixels[sample.pixels.len() - 4], 255);
 }
 
+/// The actions Batch Convert offers of `auto`, painting in red.
+fn offered(auto: &AutoActions) -> Vec<sue_wm::Treatment> {
+    auto.picture_actions([200, 0, 0], [255; 3])
+}
+
+fn tile(width: u32, height: u32, pixels: Vec<u8>) -> RasterTile2D {
+    RasterTile2D::from_bytes(width, height, PixelFormat::Rgba8, pixels).unwrap()
+}
+
 #[test]
-fn batch_convert_is_offered_the_actions_that_only_change_pixels() {
+fn batch_convert_is_offered_every_action_that_changes_a_picture() {
     let _english = sue_lang::scope(sue_lang::ENGLISH);
     let mut auto = AutoActions::default();
     auto.load(None);
-    // Of the built-in ones, only the gray copy is all filters.
     let names = |auto: &AutoActions| -> Vec<String> {
-        auto.picture_actions()
-            .into_iter()
-            .map(|one| one.name)
-            .collect()
+        offered(auto).into_iter().map(|one| one.name).collect()
     };
-    assert_eq!(names(&auto).len(), 1, "{:?}", names(&auto));
+    // All of Sue Paint's own but Reset the View, which is not in a file.
+    assert_eq!(names(&auto).len(), auto.sets.len() - 1);
+    assert!(!names(&auto).contains(&tr!("auto-reset-the-view")));
+    let count = names(&auto).len();
     let mut own = AutoAction::new("Scan", &["filter.brightness", "filter.invert"]);
     own.set_settings(0, "filter:brightness:0.5,0");
     auto.sets.push(own.clone());
@@ -335,17 +343,22 @@ fn batch_convert_is_offered_the_actions_that_only_change_pixels() {
     asks.name = "Asks".into();
     asks.set_dialog(0, true);
     auto.sets.push(asks);
-    auto.sets.push(AutoAction::new(
-        "Canvas",
-        &["canvas.flip_h", "filter.invert"],
-    ));
+    // The clipboard, the timeline and other files are not a picture's.
+    for (name, step) in [
+        ("Clipboard", "edit.copy"),
+        ("Timeline", "anim.timeline.new"),
+        ("File", "file.save"),
+    ] {
+        auto.sets
+            .push(AutoAction::new(name, &["filter.invert", step]));
+    }
     own.name = "Off".into();
     own.off = true;
     auto.sets.push(own);
     assert_eq!(names(&auto).last().map(String::as_str), Some("Scan"));
-    assert_eq!(names(&auto).len(), 2);
+    assert_eq!(names(&auto).len(), count + 1);
     // It does to a picture what its steps do to a layer.
-    let mut pixels = vec![40_u8, 80, 120, 255];
+    let pixels = vec![40_u8, 80, 120, 255];
     let mut wanted = pixels.clone();
     let brighter = crate::filters::Filter::BrightnessContrast {
         brightness: 0.5,
@@ -354,11 +367,43 @@ fn batch_convert_is_offered_the_actions_that_only_change_pixels() {
     for filter in [brighter, crate::filters::Filter::Invert] {
         filter.apply(&mut wanted, 1, 1, None, [0, 0]);
     }
-    (auto.picture_actions()[1].apply)(&mut pixels, 1, 1);
-    assert_eq!(pixels, wanted);
+    let made = (offered(&auto).last().unwrap().apply)(tile(1, 1, pixels)).unwrap();
+    assert_eq!(made.bytes().unwrap(), wanted);
     assert_ne!(
-        pixels,
+        made.bytes().unwrap(),
         [215, 175, 135, 255],
         "brightened before it was turned over"
     );
+}
+
+#[test]
+fn an_action_turns_fills_and_layers_a_picture_file() {
+    let _english = sue_lang::scope(sue_lang::ENGLISH);
+    let play = |steps: &[&str], picture: RasterTile2D| {
+        let mut auto = AutoActions::default();
+        auto.load(None);
+        auto.sets.push(AutoAction::new("Last", steps));
+        (offered(&auto).last().unwrap().apply)(picture)
+    };
+    let (a, b) = ([10, 20, 30, 255], [40, 50, 60, 255]);
+    // Turned, the picture has another size.
+    let made = play(&["canvas.rotate_right"], tile(2, 1, [a, b].concat())).unwrap();
+    assert_eq!([made.width(), made.height()], [1, 2]);
+    assert_eq!(made.bytes().unwrap(), [a, b].concat());
+    // A new layer, filled in the drawing color under the art and merged.
+    let clear = [0_u8; 4];
+    let made = play(
+        &[
+            "layer.new",
+            "edit.fill",
+            "layer.move_by.-1",
+            "layer.flatten",
+        ],
+        tile(2, 1, [a, clear].concat()),
+    )
+    .unwrap();
+    assert_eq!(made.bytes().unwrap(), [a, [200, 0, 0, 255]].concat());
+    // A step that cannot run says why, and the file is not written.
+    let why = play(&["layer.delete", "filter.invert"], tile(1, 1, a.to_vec()));
+    assert!(why.is_err(), "{why:?}");
 }

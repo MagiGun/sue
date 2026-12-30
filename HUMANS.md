@@ -865,9 +865,10 @@ Once a canvas is open:
   lines. It remembers its settings.
 - **Work on many pictures at once:** File, Batch Convert Pictures takes a
   folder or a pile of files and gives each a new format, size or turn. It
-  can also run one of your **Auto Actions** on every one, such as cleaning
-  up a stack of scans, as long as the action is made of tonal corrections
-  and filters.
+  can also play one of your **Auto Actions** on every one, such as cleaning
+  up, turning and flattening a stack of scans. Your open canvases stay as
+  they are. Actions with recorded strokes, copied parts or a step set to
+  ask are not offered.
 - **Align a layer:** Edit, Align/Distribute lines the layer's drawing up
   with the canvas's left, right, top or bottom edge, or its middle.
 - **Arrange the palettes your way:** drag a palette by its title bar (or

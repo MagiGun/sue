@@ -265,8 +265,8 @@ fn byte_size(bytes: u64) -> String {
     }
 }
 
-/// Changes a picture's straight RGBA8 pixels, given its width and height.
-pub type Treat = dyn Fn(&mut [u8], u32, u32) + Send + Sync;
+/// Makes a new picture of one, of straight RGBA8 pixels both.
+pub type Treat = dyn Fn(RasterTile2D) -> Result<RasterTile2D, String> + Send + Sync;
 
 /// Work the host can do on each picture on its way, offered by name (Sue
 /// Paint offers its Auto Actions).
@@ -295,11 +295,7 @@ fn convert(
     let bytes = sue_platform::fs::read(source).map_err(|error| error.to_string())?;
     let mut picture = read_picture(source, &bytes)?;
     if let Some(treatment) = treatment {
-        let (width, height) = (picture.width(), picture.height());
-        let mut pixels = picture.bytes().unwrap_or_default().to_vec();
-        (treatment.apply)(&mut pixels, width, height);
-        picture = RasterTile2D::from_bytes(width, height, picture.format(), pixels)
-            .map_err(|error| error.to_string())?;
+        picture = (treatment.apply)(picture)?;
     }
     let written = settings.export(&picture, None)?;
     let (width, height) = settings.output_size(picture.width(), picture.height());
@@ -1147,11 +1143,15 @@ mod tests {
         let mut list = JobList::default().with_pool(JobPool::new(1));
         list.offer(vec![Treatment {
             name: "Red".to_owned(),
-            apply: Arc::new(|pixels, width, height| {
-                assert_eq!(pixels.len(), (width * height * 4) as usize);
-                for pixel in pixels.as_chunks_mut::<4>().0 {
-                    pixel.copy_from_slice(&[255, 0, 0, 255]);
-                }
+            apply: Arc::new(|picture| {
+                let pixels = [255, 0, 0, 255].repeat((picture.width() * picture.height()) as usize);
+                RasterTile2D::from_bytes(
+                    picture.width(),
+                    picture.height(),
+                    picture.format(),
+                    pixels,
+                )
+                .map_err(|error| error.to_string())
             }),
         }]);
         list.treat_with(Some("Red"));

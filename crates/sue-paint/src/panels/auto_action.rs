@@ -34,6 +34,7 @@ use sue_wm::{AppletContext, AppletId, FilePick, ShellRequest, Theme};
 
 use crate::studio::SuePaint;
 
+mod on_file;
 pub(crate) mod preview;
 
 /// The first line of an Auto Action file.
@@ -517,14 +518,15 @@ impl AutoActions {
         Self::write_sets(&self.all_sets(), self.in_use)
     }
 
-    /// The actions a flat picture can have done to it, for Batch Convert:
-    /// the ones that are on, of every set, made only of tonal corrections
-    /// and filters. One whose name was used already says its set.
-    pub(crate) fn picture_actions(&self) -> Vec<sue_wm::Treatment> {
+    /// The actions a picture file can have done to it, for Batch Convert:
+    /// the ones that are on, of every set, with only steps that change a
+    /// picture. One whose name was used already says its set.
+    pub(crate) fn picture_actions(&self, main: [u8; 3], sub: [u8; 3]) -> Vec<sue_wm::Treatment> {
+        let paints = on_file::Paints { main, sub };
         let mut out: Vec<sue_wm::Treatment> = Vec::new();
         for set in self.all_sets() {
             for action in set.actions.iter().filter(|action| !action.off) {
-                let Some(filters) = preview::plan::over_a_picture(&action.playing_steps()) else {
+                let Some(steps) = on_file::steps_of(&action.playing_steps()) else {
                     continue;
                 };
                 let name = if out.iter().any(|one| one.name == action.name) {
@@ -534,10 +536,8 @@ impl AutoActions {
                 };
                 out.push(sue_wm::Treatment {
                     name,
-                    apply: std::sync::Arc::new(move |pixels, width, height| {
-                        for filter in &filters {
-                            filter.apply(pixels, width, height, None, [0, 0]);
-                        }
+                    apply: std::sync::Arc::new(move |picture| {
+                        on_file::play(&steps, paints, picture)
                     }),
                 });
             }

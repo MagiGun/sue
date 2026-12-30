@@ -713,6 +713,9 @@ Writer and Sue VE are gone. Sue is now free software under the AGPL.
 
 ### Changed
 
+- Batch Convert Pictures plays any Auto Action that changes a picture on
+  every file, also one that turns the canvas, fills, selects or makes and
+  merges layers. Before, only actions made of filters were offered.
 - A hand pose dropped on one hand of a drawing figure poses that hand
   only. Dropped elsewhere on the body it still poses both.
 
