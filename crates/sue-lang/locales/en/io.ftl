@@ -82,8 +82,8 @@ aiff-sound = AIFF sound
 
 movie-format-mp4-h264 = MP4 (H.264)
 movie-format-avi-mjpeg = AVI (Motion JPEG)
-movie-format-prores-422 = ProRes 422 HQ (MOV)
-movie-format-prores-4444 = ProRes 4444 with transparency (MOV)
+movie-format-prores-422 = MOV for editing (422 HQ)
+movie-format-prores-4444 = MOV for editing, transparent (4444)
 movie-quality-small = Small file
 movie-quality-normal = Normal
 movie-quality-high = High quality

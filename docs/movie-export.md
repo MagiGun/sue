@@ -11,8 +11,8 @@ here.
 | --- | --- | --- | --- | --- |
 | `mp4-h264` | MP4 (H.264) | Windows, where Windows has an H.264 encoder; Linux, macOS and FreeBSD with an installed ffmpeg; a browser with H.264 in WebCodecs | AAC-LC, 192 kbit/s, 44100 or 48000 Hz, mono or stereo; no sound track when the movie has none | even sides of 34 to 4096 pixels, at most 36864 blocks of 16 by 16 (4096 by 2304, 3840 by 2160 or any picture of that area); an odd side gains one pixel |
 | `avi-mjpeg` | AVI (Motion JPEG) | everywhere | 16-bit PCM | 1 to 32767 pixels a side |
-| `mov-prores-422-hq` | ProRes 422 HQ (MOV) | everywhere | 24-bit PCM | 1 to 8192 pixels a side |
-| `mov-prores-4444` | ProRes 4444 with transparency (MOV) | everywhere | 24-bit PCM | 1 to 8192 pixels a side |
+| `mov-prores-422-hq` | MOV for editing (422 HQ) | everywhere | 24-bit PCM | 1 to 8192 pixels a side |
+| `mov-prores-4444` | MOV for editing, transparent (4444) | everywhere | 24-bit PCM | 1 to 8192 pixels a side |
 
 The ids are saved in presets and in the render queue. A dialog offers
 the formats in the order `sue_platform::movie::formats()` gives: MP4
@@ -92,7 +92,7 @@ after the page has loaded; MP4 is offered only when that worked.
 Sue's own writer (`sue_io::MjpegAvi`): each frame is a whole JPEG, every
 frame a key frame, an `idx1` index at the end, sound as 16-bit PCM.
 
-### ProRes in MOV
+### MOV for editing
 
 Sue's own encoder (`sue_io::ProRes`), written from the public document
 SMPTE RDD 36, in a QuickTime file by `sue_io::ProResMov`.
@@ -109,8 +109,11 @@ SMPTE RDD 36, in a QuickTime file by `sue_io::ProResMov`.
   their depth.
 - The file is written as it grows; only the index waits for the end. A
   movie past 4 GB gets 64-bit places.
-- Apple keeps a list of licensed ProRes products. Sue's encoder is not on
-  it and names itself `sue0` in the frames.
+- Editing programs open these files as Apple ProRes. ProRes is a
+  trademark of Apple Inc., which keeps a list of licensed products. Sue is
+  not on it, and Apple has not tested or approved Sue's encoder. So Sue
+  calls the formats MOV for editing, names itself `sue0` in the frames and
+  says "Sue 422 HQ" or "Sue 4444" where a file names its encoder.
 
 | 1920 by 1080, 16 threads | flat | gradient | line art | grain | noise |
 | --- | --- | --- | --- | --- | --- |

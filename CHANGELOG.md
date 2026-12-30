@@ -25,8 +25,9 @@ follow [Semantic Versioning](https://semver.org/).
   Space camera can also give its color, light, shadow, ink, depth, object
   masks and motion.
 
-- Movies for editing programs: Export Animation writes ProRes 422 HQ, and
-  ProRes 4444 with transparency, on every system.
+- Movies for editing programs: Export Animation writes MOV for editing,
+  with transparency if you like, on every system. Premiere, Resolve,
+  After Effects and Final Cut open it as Apple ProRes 422 HQ or 4444.
 
 - MP4 movies on Linux, macOS and FreeBSD through an installed ffmpeg, and
   in browsers that can make them.

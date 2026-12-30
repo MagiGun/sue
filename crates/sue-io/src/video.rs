@@ -32,8 +32,8 @@ const MP4_NAME: &str = "MP4 (H.264)";
 /// "AVI (Motion JPEG)", the name for [`MovieFormat::MjpegAvi`].
 const AVI_NAME: &str = "AVI (Motion JPEG)";
 /// The names of the two kinds of ProRes.
-const PRORES_422_NAME: &str = "ProRes 422 HQ (MOV)";
-const PRORES_4444_NAME: &str = "ProRes 4444 with transparency (MOV)";
+const PRORES_422_NAME: &str = "MOV for editing (422 HQ)";
+const PRORES_4444_NAME: &str = "MOV for editing, transparent (4444)";
 /// The names of the three qualities.
 const SMALL_NAME: &str = "Small file";
 const NORMAL_NAME: &str = "Normal";

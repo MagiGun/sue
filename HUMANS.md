@@ -3313,11 +3313,12 @@ The Eyedropper picks an 8-bit color.
 
 - **MP4 (H.264)**: to send, post and watch. On Linux, macOS and FreeBSD
   install ffmpeg and it appears in the list.
-- **ProRes 422 HQ (MOV)**: to go on in Premiere, Resolve, After Effects or
-  Final Cut. Large files, hardly any loss, no transparency.
-- **ProRes 4444 with transparency (MOV)**: the same with a see-through
-  background. The Paper is left out, so you can lay the animation over
-  another picture.
+- **MOV for editing (422 HQ)**: to go on in Premiere, Resolve, After
+  Effects or Final Cut, which open it as Apple ProRes 422 HQ. Large files,
+  hardly any loss, no transparency.
+- **MOV for editing, transparent (4444)**: the same with a see-through
+  background, as Apple ProRes 4444. The Paper is left out, so you can lay
+  the animation over another picture.
 - **AVI (Motion JPEG)**: for old programs.
 
 ### Render Queue

@@ -43,8 +43,8 @@ impl ProResProfile {
 
     pub(super) fn name(self) -> &'static str {
         match self {
-            Self::Hq422 => "ProRes 422 HQ",
-            Self::P4444 => "ProRes 4444",
+            Self::Hq422 => "Sue 422 HQ",
+            Self::P4444 => "Sue 4444",
         }
     }
 
