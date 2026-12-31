@@ -1321,6 +1321,7 @@ impl SuePaint {
                 }
             }
             "endless-view" => self.endless_export_picked(cx, path),
+            "endless-movie" => self.zoom_movie_picked(cx, path),
             "save-as"
                 if pick
                     .project_document

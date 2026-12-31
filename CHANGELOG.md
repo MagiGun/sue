@@ -45,12 +45,13 @@ Writer and Sue VE are gone. Sue is now free software under the AGPL.
   house, zoom into its window and draw a flower there, zoom into the
   flower and go on: every line stays sharp, whatever the depth, and is
   still there when you come back out. Places keeps a view under a name
-  and takes you back to it. The pens, brushes, erasers,
-  figures, Lasso fill and the Eyedropper work there, with layers and
-  undo. The Object tool picks lines with a click or a loop around them,
-  then moves, scales and turns them, and a copy can be pasted at any
-  other depth. It saves as a Sue project, and Export View makes a PNG of what
-  you see at 1, 2 or 4 times its size.
+  and takes you back to it, and Zoom Movie makes a movie of the flight
+  from one place to another. The pens, brushes, erasers, figures, Lasso
+  fill and the Eyedropper work there, with layers and undo. The Object
+  tool picks lines with a click or a loop around them, then moves,
+  scales and turns them, and a copy can be pasted at any other depth. It
+  saves as a Sue project, and Export View makes a PNG of what you see at
+  1, 2 or 4 times its size.
 - Four more canvas sizes in New and on Sue START: Profile Picture
   (1000 x 1000), Banner (1500 x 500), Wallpaper (3840 x 2160) and Phone
   Wallpaper (1440 x 3200).

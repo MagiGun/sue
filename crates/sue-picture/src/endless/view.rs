@@ -53,6 +53,68 @@ struct Sight {
     exact: bool,
 }
 
+impl Pixels {
+    /// What `shown` looks like, or `None` when `stop` says that nobody
+    /// waits for it any more.
+    fn of(shown: Shown, stop: &dyn Fn() -> bool) -> Option<Self> {
+        let tile = shown.paint(None, stop)?;
+        Some(match tile.flat() {
+            Some([r, g, b, a]) => {
+                let share = f32::from(a) / 255.0;
+                let [r, g, b] = [r, g, b].map(|v| f32::from(v) * share);
+                Self::Flat([r, g, b, f32::from(a)])
+            }
+            None => Self::Some(tile.pixels(WHOLE)),
+        })
+    }
+}
+
+/// Paints pictures that follow each other, each a little further on: what
+/// one has of the tiles of the one before is not painted again.
+#[derive(Default)]
+pub struct Reel {
+    tiles: HashMap<Cell, Pixels>,
+}
+
+impl Reel {
+    /// The next picture, with the paper. `None` when `stop` says that
+    /// nobody waits for it any more, or it cannot be that large.
+    #[must_use]
+    pub fn paint(
+        &mut self,
+        frame: &Frame,
+        world: &World,
+        stop: &(dyn Fn() -> bool + Sync),
+    ) -> Option<RasterTile2D> {
+        let [width, height] = frame.size.map(|v| v as usize);
+        // Not moved to whole pixels, which would tremble.
+        let sight = frame.sight(false)?;
+        let mut out = RasterTile2D::new(frame.size[0], frame.size[1], PixelFormat::Rgba8).ok()?;
+        let mut tiles = HashMap::new();
+        let mut new = Vec::new();
+        for at in sight.tiles(width, [0, height]) {
+            match self.tiles.remove(&sight.first.beside(at)) {
+                Some(pixels) => {
+                    tiles.insert(at, pixels);
+                }
+                None => new.push(at),
+            }
+        }
+        let made = split(&new, |at| {
+            Pixels::of(Shown::of(world, &sight.first.beside(*at)), stop)
+        });
+        for (at, pixels) in new.into_iter().zip(made) {
+            tiles.insert(at, pixels?);
+        }
+        sight.rows(&tiles, 0, width, out.bytes_mut()?);
+        self.tiles = tiles
+            .into_iter()
+            .map(|(at, pixels)| (sight.first.beside(at), pixels))
+            .collect();
+        Some(out)
+    }
+}
+
 impl Frame {
     /// All of `extent` in a picture of `size`, some room around it.
     #[must_use]
@@ -99,7 +161,7 @@ impl Frame {
         shown: impl Fn(&Cell) -> Shown + Sync,
     ) -> Option<RasterTile2D> {
         let [width, height] = self.size.map(|v| v as usize);
-        let sight = self.sight()?;
+        let sight = self.sight(true)?;
         let mut out = RasterTile2D::new(self.size[0], self.size[1], PixelFormat::Rgba8).ok()?;
         let bytes = out.bytes_mut()?;
         // As many rows at a time as a tile is high, so that few tiles are
@@ -121,36 +183,26 @@ impl Frame {
                 .collect();
             let halt = || stop(top as f32 / height as f32);
             let made = split(&new, |at| {
-                let shown = shown(&sight.first.beside(*at));
-                shown.paint(None, &halt).map(|tile| match tile.flat() {
-                    Some([r, g, b, a]) => {
-                        let share = f32::from(a) / 255.0;
-                        let [r, g, b] = [r, g, b].map(|v| f32::from(v) * share);
-                        Pixels::Flat([r, g, b, f32::from(a)])
-                    }
-                    None => Pixels::Some(tile.pixels(WHOLE)),
-                })
+                Pixels::of(shown(&sight.first.beside(*at)), &halt)
             });
             for (at, pixels) in new.into_iter().zip(made) {
                 tiles.insert(at, pixels?);
             }
-            let lines: Vec<usize> = (0..count).collect();
-            let painted = split(&lines, |line| sight.row(&tiles, top + line, width));
-            for (row, painted) in part.chunks_mut(width * 4).zip(painted) {
-                row.copy_from_slice(&painted);
-            }
+            sight.rows(&tiles, top, width, part);
         }
         Some(out)
     }
 
-    /// Which level is painted for it, and where it lies there.
-    fn sight(&self) -> Option<Sight> {
+    /// Which level is painted for it, and where it lies there: with
+    /// `still`, on the pixels of the tiles themselves where it can.
+    fn sight(&self, still: bool) -> Option<Sight> {
         let unit = self.right[0].hypot(self.right[1]);
         if !unit.is_finite() || unit <= 0.0 || self.size.contains(&0) {
             return None;
         }
         let whole = (-unit.log2()).round();
-        let exact = (-unit.log2() - whole).abs() < 1e-4
+        let exact = still
+            && (-unit.log2() - whole).abs() < 1e-4
             && self.right[0] > 0.0
             && self.right[1].abs() < unit * 1e-6
             && self.down[0].abs() < unit * 1e-6
@@ -211,6 +263,15 @@ impl Sight {
             .flat_map(|y| span(0).map(move |x| [x, y]))
             .filter(|at| near(*at))
             .collect()
+    }
+
+    /// The rows from `top` on that `out` has room for.
+    fn rows(&self, tiles: &HashMap<[i64; 2], Pixels>, top: usize, width: usize, out: &mut [u8]) {
+        let lines: Vec<usize> = (0..out.len() / (width * 4)).collect();
+        let painted = split(&lines, |line| self.row(tiles, top + line, width));
+        for (row, painted) in out.chunks_mut(width * 4).zip(painted) {
+            row.copy_from_slice(&painted);
+        }
     }
 
     /// One row of the picture.

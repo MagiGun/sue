@@ -211,6 +211,9 @@ pub(crate) enum Dialog {
     Views(Box<views::Inspector>),
     /// Export the view of an endless canvas: how large.
     ViewExport(crate::canvas::endless::export::ViewExport),
+    /// A movie of the flight from one place of an endless canvas to
+    /// another.
+    ZoomMovie(crate::canvas::endless::movie::ZoomMovie),
     /// View, Grid Settings: the picture and its grid as set so far.
     Grid(EntityId, crate::grid::Grid),
     /// Layer, Ruler/Frame, Divide Frame Border Equally.
@@ -617,6 +620,14 @@ impl Dialog {
                     ..ok()
                 },
             ),
+            Dialog::ZoomMovie(_) => Look::new(
+                tr!("zoom-movie"),
+                Narrow,
+                Footer {
+                    accept: Some(tr!("export")),
+                    ..ok()
+                },
+            ),
             Dialog::Grid(..) => Look::new(tr!("grid-settings"), Narrow, ok()),
             // These draw their own buttons.
             Dialog::DivideFrame(_) => {
@@ -962,6 +973,7 @@ impl SuePaint {
             Dialog::Views(inspector) => inspector.show(ui, theme),
             Dialog::SceneSnapshot(review) => review.show(ui, theme),
             Dialog::ViewExport(export) => export.show(ui, theme),
+            Dialog::ZoomMovie(movie) => movie.show(ui, theme),
             Dialog::Grid(_, grid) => grid_ui(ui, grid, theme),
             Dialog::Message(_, paragraphs) => message_ui(ui, paragraphs, room, theme),
             Dialog::Gamut(tolerance, all) => gamut_ui(ui, tolerance, all, theme),
@@ -1137,6 +1149,7 @@ impl SuePaint {
             Dialog::Views(inspector) => self.use_3d_camera(cx, *inspector),
             Dialog::SceneSnapshot(review) => self.place_scene_snapshot(cx, review),
             Dialog::ViewExport(export) => self.endless_export_ok(cx, &export),
+            Dialog::ZoomMovie(movie) => self.zoom_movie_ok(cx, &movie),
             Dialog::Grid(picture, grid) => Self::grid_ok(cx, picture, grid),
             Dialog::Webtoon(form) => self.accept_webtoon(cx, form),
             Dialog::ExportPages(form) => self.export_pages_ok(cx, *form),
@@ -1238,6 +1251,7 @@ impl SuePaint {
             | Dialog::Poses(_)
             | Dialog::SceneSnapshot(_)
             | Dialog::ViewExport(_)
+            | Dialog::ZoomMovie(_)
             | Dialog::Grid(..)
             | Dialog::Shortcuts
             | Dialog::Fonts(_)

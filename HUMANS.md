@@ -1060,6 +1060,9 @@ Once a canvas is open:
     There, takes you back to it. Places are saved with the drawing.
   - **Saving:** Save makes a Sue project. File, Export, PNG saves what
     the canvas shows now, at 1, 2 or 4 times its size on the screen.
+  - **Zoom Movie:** keep two places or more, then Places, Zoom Movie. It
+    flies from one to the other at a steady pace and saves it as a movie:
+    wide, tall (for phones) or square, as long as you say.
 - **Object** (O): click a vector line to pick it (Shift picks more), drag
   to move it, Delete to remove it. **Select layer** picks the layer under
   the pointer.

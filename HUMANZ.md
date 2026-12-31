@@ -3013,6 +3013,12 @@ engine is `sue_picture::endless`, its canvas `sue-paint`'s
   (`endless::places`): the middle of the view in its cell, zoom, turn
   and flips, so a window of another size shows the same middle. To one
   far off, `Place::way` goes out until both show, then in.
+- *Zoom Movie.* `movie::Flight` says where the view is at each moment
+  (as many levels each second, but for a soft start and end), and
+  `endless::view::Reel` paints the pictures one after the other. It keeps
+  the tiles two of them share, so most of a picture is read and not
+  painted. The writer is the one of the other movies
+  (`sue_platform::movie`), in the background, as `run_export` does it.
 - *The pen.* `Live` draws only what is new of the line, tells which runs
   of 16 pixels look different, and those alone are laid over the layers
   again. The line stays there until every tile that shows it has it.

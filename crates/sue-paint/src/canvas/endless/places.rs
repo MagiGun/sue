@@ -47,6 +47,7 @@ impl SuePaint {
         dialog.chosen = dialog.chosen.filter(|chosen| *chosen < spots.len());
         let mut go = None;
         let mut change = None;
+        let mut movie = false;
         let height = ListRow::height(theme, Density::of(ui), false);
         egui::ScrollArea::vertical()
             .id_salt("sue-paint-places-list")
@@ -113,7 +114,19 @@ impl SuePaint {
                 typed.clone_into(&mut spot.name);
                 change = Some((label, None));
             }
+            // From one place to another there have to be two.
+            if button("sue-paint-place-movie", &tr!("zoom-movie-ellipsis"))
+                .enabled(spots.len() > 1)
+                .show(ui, theme)
+                .clicked()
+            {
+                movie = true;
+            }
         });
+        if movie {
+            self.zoom_movie(spots);
+            return Outcome::Cancel;
+        }
         if let Some((label, gone)) = change {
             if let Some(gone) = gone {
                 spots.remove(gone);

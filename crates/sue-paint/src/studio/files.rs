@@ -66,6 +66,8 @@ pub(crate) struct Files {
     pub(crate) export: Option<ExportDialog>,
     /// The view of an endless canvas whose file is being picked.
     pub(crate) view_export: Option<sue_picture::endless::view::Frame>,
+    /// The Zoom Movie whose file is being picked.
+    pub(crate) zoom_movie: Option<crate::canvas::endless::movie::Flight>,
     /// The picture page as the last export left it, so the next one
     /// starts there (this run).
     picture: Option<PictureSettings>,

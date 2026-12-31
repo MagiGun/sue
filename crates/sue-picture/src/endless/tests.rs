@@ -928,3 +928,52 @@ fn a_line_that_only_passes_by_a_tile_leaves_it_alone() {
     }
     assert!(live.on(&cell.beside([1, 0])).is_none());
 }
+
+/// A movie's pictures are what each of them is alone, though they keep
+/// tiles from one to the next, and move by less than a pixel at a time.
+#[test]
+fn pictures_that_follow_each_other_are_right_on_their_own() {
+    use super::view::{Frame, Reel};
+    let mut page = Page::new();
+    let home = Cell::new(0, 0, 0);
+    let deep = home.below(3).beside([4, 4]);
+    let ways = [[60.0, 80.0], [440.0, 420.0], [6.0, 9.0]];
+    page.put(&home, line([0.0; 3], straight(ways[0], ways[1], 14.0)));
+    page.put(
+        &deep,
+        line([0.8, 0.2, 0.1], straight(ways[1], ways[2], 9.0)),
+    );
+    let frame = |step: u32| {
+        let unit = 0.5_f64.powf(f64::from(step) / 7.0);
+        let (sin, cos) = (f64::from(step) * 0.02).sin_cos();
+        Frame {
+            size: [240, 160],
+            cell: home.clone(),
+            corner: [256.0 - 120.0 * unit, 256.0 - 80.0 * unit],
+            right: [cos * unit, sin * unit],
+            down: [-sin * unit, cos * unit],
+        }
+    };
+    let go_on = || false;
+    let mut reel = Reel::default();
+    let mut before: Option<Vec<u8>> = None;
+    for step in 0..24 {
+        let next = reel.paint(&frame(step), &page.world, &go_on).unwrap();
+        let alone = Reel::default().paint(&frame(step), &page.world, &go_on);
+        let next = next.bytes().unwrap().to_vec();
+        assert!(next == alone.unwrap().bytes().unwrap(), "picture {step}");
+        assert!(before.as_ref() != Some(&next), "picture {step} moved on");
+        before = Some(next);
+    }
+    // It is the picture an export of the view makes.
+    let turned = frame(5);
+    let other = turned.paint(&page.world, true, &|_| false).unwrap();
+    let again = reel.paint(&turned, &page.world, &go_on).unwrap();
+    assert!(other.bytes().unwrap() == again.bytes().unwrap());
+    // One that nobody waits for is not made.
+    assert!(
+        Reel::default()
+            .paint(&frame(0), &page.world, &|| true)
+            .is_none()
+    );
+}

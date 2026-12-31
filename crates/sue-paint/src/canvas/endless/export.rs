@@ -80,7 +80,7 @@ impl ViewExport {
 
 /// What `place` shows in `viewport`, a pixel of the screen being one of
 /// the picture.
-fn seen(place: &Place, viewport: egui::Rect, pixels_per_point: f32) -> Frame {
+pub(super) fn seen(place: &Place, viewport: egui::Rect, pixels_per_point: f32) -> Frame {
     let size = (viewport.size() * pixels_per_point).round();
     let at = |x: f32, y: f32| {
         let at = place.view.to_picture(viewport, SIZE, pos2(x, y));

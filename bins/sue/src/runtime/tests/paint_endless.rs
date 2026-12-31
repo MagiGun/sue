@@ -822,6 +822,64 @@ fn a_kept_place_is_found_again() {
         .step(vec![key(egui::Key::Escape, egui::Modifiers::NONE)]);
 }
 
+/// Zoom Movie flies from one kept place to another and writes a movie of
+/// it, which shows at its start and end what the two views show.
+#[test]
+fn a_flight_between_two_places_is_written_as_a_movie() {
+    let _english = sue_lang::scope(sue_lang::ENGLISH);
+    let mut eye = Eye::new("endless-movie");
+    let folder = eye.driver.root.join("exports");
+    std::fs::create_dir_all(&folder).unwrap();
+    let engine = &mut eye.driver.runtime.engine;
+    let there = sue_wm::RiceEdit(sue_rice::SetRiceValue::new(
+        "io.convert_dir",
+        sue_rice::RiceValue::Text(folder.display().to_string()),
+    ));
+    engine.history.apply(&mut engine.world, there).unwrap();
+    let middle = eye.middle;
+    let keep = |eye: &mut Eye| {
+        eye.driver.command("view.places");
+        eye.driver.settle(4);
+        eye.driver.click_text("Keep This View");
+        eye.driver.settle(3);
+        eye.driver
+            .step(vec![key(egui::Key::Escape, egui::Modifiers::NONE)]);
+        eye.driver.settle(3);
+    };
+    eye.stroke(&wave(middle, 500.0));
+    keep(&mut eye);
+    eye.zoom(middle + vec2(-60.0, 10.0), 2.0, 6);
+    eye.stroke(&wave(middle, 300.0));
+    keep(&mut eye);
+    let steps = eye.driver.runtime.engine.history.depth();
+
+    eye.driver.command("view.places");
+    eye.driver.settle(4);
+    eye.driver.click_text("Zoom Movie...");
+    let texts = eye.driver.settle(4);
+    for text in ["Zoom Movie", "Place 1", "Place 2", "Export"] {
+        assert!(texts.iter().any(|(there, _)| there == text), "{text}");
+    }
+    eye.driver.click_text("Export");
+    eye.driver.settle(2);
+    eye.driver.finish_exports();
+    let made: Vec<_> = std::fs::read_dir(&folder)
+        .unwrap()
+        .map(|file| file.unwrap().path())
+        .collect();
+    let [path] = made.as_slice() else {
+        panic!("one movie: {made:?}");
+    };
+    assert_eq!(path.file_stem().unwrap(), "Endless Canvas");
+    let bytes = std::fs::metadata(path).unwrap().len();
+    assert!(bytes > 20_000, "{bytes} bytes");
+    assert_eq!(eye.driver.runtime.engine.history.depth(), steps);
+    if let Some(dir) = std::env::var_os("SUE_SHOT_DIR") {
+        let to = std::path::Path::new(&dir).join("zoom");
+        std::fs::copy(path, to.with_extension(path.extension().unwrap())).unwrap();
+    }
+}
+
 /// Two fingers on the glass zoom about the place between them, also while
 /// a line was begun by the first of them.
 #[test]

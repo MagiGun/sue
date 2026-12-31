@@ -29,6 +29,7 @@ use tiles::{Look, Shared, Tiles};
 pub(crate) mod export;
 pub(crate) mod gate;
 mod image;
+pub(crate) mod movie;
 pub(crate) mod pen;
 pub(crate) mod pick;
 pub(crate) mod place;

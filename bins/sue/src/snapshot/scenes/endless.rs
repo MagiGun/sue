@@ -533,6 +533,9 @@ pub(super) fn scenes(tour: &mut Tour<'_>) -> Result<(), String> {
     rest(tour);
     click_text(tour, "Ladybug")?;
     tour.shoot("endless-7-places")?;
+    click_text(tour, "Zoom Movie...")?;
+    rest(tour);
+    tour.shoot("endless-7-zoom-movie")?;
     tour.paint_go(&["dialog/close", "dialog/new"]);
     rest(tour);
     click_text(tour, "Endless")?;
