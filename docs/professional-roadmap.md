@@ -68,7 +68,7 @@ milestone history.
 
 | ID | Start | Outcome and acceptance check |
 | --- | --- | --- |
-| E1 | Build | Organize episodes, sequences, scenes, cuts, versions, retakes and production stages. Reorder cuts, switch takes, trace edits to the original scene and conform timing across a revision. |
+| E1 | Extend | The Cut List shows the cuts of an episode with their length, stage and retake, and reorders, renames, adds and exports them. Open: scenes and sequences above the cuts, takes and versions of a cut side by side, tracing an edit back to the original scene, and conforming timing across a revision. |
 | E2 | Extend | Export full-size animatics beyond the current 640 by 360 and 48 MiB preview path, with transitions, overlapping shots and independent picture and sound cuts. Keep quick review exports. |
 | E3 | Extend | Select, move, split, trim, fade, overlap, scrub and sync individual audio clips on one track. Show correct waveforms and lip cues. Check a dialogue line starting before a cut and effects continuing after it. |
 | E4 | Extend | Audio Mixer with Dialogue, Music, Effects and Master, level and pan keys, meters, a limiter, and stems. Low Cut, Equalizer, Compressor and Reverb on every strip. Open: plug-ins and keys on effects. |
@@ -80,7 +80,7 @@ milestone history.
 | --- | --- | --- |
 | R1 | Protect | Verify transparent PNG sequences, animated GIF, Motion JPEG AVI and available MP4 H.264 exports. Preserve source cadence, frame range, audio where supported and deterministic results after save. |
 | R2 | Extend | MP4 with sound through Windows, an installed ffmpeg or the browser, and ProRes 422 HQ and 4444 everywhere. Open: DNxHR, HDR, and runs on real Linux and macOS computers. Validate color tags, alpha, rate and audio sync independently. |
-| R3 | Extend | The Render Queue makes exports one after another, goes on after a restart and leaves changed files alone. Open: jobs that wait for each other, several at once, and whole episodes. |
+| R3 | Extend | The Render Queue makes exports one after another, goes on after a restart and leaves changed files alone. The Cut List sends a whole episode to it, a file for each cut. Open: jobs that wait for each other, several at once, and one movie of the whole episode. |
 | R4 | Build | Distribute rendering across authorized machines. Verify assets, fonts, configuration and versions, recover failed work, assemble ordered frames and compare results against a local render. |
 | R5 | Check | Benchmark preparation time, cache size, GPU upload, presentation, sound latency, dropped frames, responsiveness and RAM. Cover 4K, hundreds of layers, long cuts, many characters, moving backgrounds, complex lighting and sustained 60 fps. Separate unloaded and stressed runs, real time and every-frame review, proxies and full export. |
 | R6 | Check | Repeat on physical tablets and phones as well as Windows, web, Linux and macOS where available. Measure touch response, thermal slowdown, persistence and memory pressure. Label simulations and compile checks separately. |
@@ -99,7 +99,7 @@ milestone history.
 | ID | Start | Outcome and acceptance check |
 | --- | --- | --- |
 | T1 | Extend | A comic or film can live in a shared folder: a file for each page, who has it open, both kept when two people save, and earlier versions. Open: a check with two real computers and with cloud folders, and the same on tablets, phones and the web. Test two accounts editing related cuts. |
-| T2 | Build | Assign artists and responsibilities. Track status, deadlines, approvals, changes and retakes for scenes and shots on a production dashboard. |
+| T2 | Extend | The Cut List gives each cut an artist, a stage, a retake and its open notes, filters by them, and carries them through a shared folder. Open: deadlines, approvals, a history of who changed what, and one list over all cuts of a shared folder. |
 | T3 | Extend | Review notes with drawings, answers and a done mark sit on their page or frame, stay with their drawing when frames are retimed, and go to others as one small file. Open: a way for people without Sue to answer. |
 | T4 | Build | Version reusable assets across episodes. Track dependencies, show affected shots, pin approved assets, preview changes and roll back a shared model, background or color script. |
 

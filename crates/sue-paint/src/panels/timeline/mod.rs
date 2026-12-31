@@ -24,7 +24,7 @@ mod view;
 
 pub(crate) use bar::icon;
 pub(crate) use edit::Action;
-pub(crate) use export::{Export, Store};
+pub(crate) use export::{CutsExport, CutsJobs, Export, Store};
 #[cfg(test)]
 pub(crate) use export::{Kind, movie_tests::two_holds_arena};
 pub(crate) use forms::archive_required;
@@ -175,6 +175,7 @@ pub(crate) const MENU: &[&str] = &[
     "anim.audio.clip_delete",
     "anim.export.audio",
     "anim.nodes",
+    "anim.cuts",
 ];
 
 /// How big the cels' pictures on the timeline are, as Clip Studio Paint's

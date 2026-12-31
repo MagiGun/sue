@@ -38,6 +38,11 @@ Writer and Sue VE are gone. Sue is now free software under the AGPL.
 
 ### Added
 
+- Cut List (Animation, Cut List): every page of a story as a cut of an
+  episode, with its length, stage, retake, artist and open notes. Change
+  several at once, drag them into another order, and send them to the
+  Render Queue together, a file for each cut.
+
 - Export All Pages now asks: the format (also PSD and PSB), which pages,
   the size, up to the trim line or with the bleed, two pages combined as
   one file or two, and layer comps, each in a folder of its own.

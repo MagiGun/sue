@@ -17,9 +17,11 @@ use crate::depth;
 use crate::dialogs::{AnimDialog, Dialog};
 use crate::studio::SuePaint;
 use crate::studio::exports::{Done, Staged, Steps, What, write_file, write_whole};
+pub(crate) use cuts::{CutsExport, CutsJobs};
 pub(crate) use job::{Export, Kind, Store};
 
 mod cels;
+mod cuts;
 mod files;
 mod job;
 #[cfg(test)]
@@ -39,6 +41,8 @@ pub(crate) struct Pending {
     pub sequence: Option<SequenceForm>,
     pub animated: Option<AnimatedForm>,
     pub cels: Option<CelsForm>,
+    /// The cuts for the queue, whose folder is picked next.
+    pub cuts: Option<CutsExport>,
     /// Add to Queue was pressed, not Export.
     pub queue: bool,
 }
@@ -430,6 +434,19 @@ fn write_movie_output(
     Ok((done, mix.is_some()))
 }
 
+/// An animated picture's format with the settings its dialog has: how
+/// often it plays (0 for ever) and whether its colors are dithered.
+fn animation_format(kind: Animated, loops: u32, dither: bool) -> sue_io::AnimationFormat {
+    match kind {
+        Animated::WebP => sue_io::AnimationFormat::WebP,
+        Animated::Apng => sue_io::AnimationFormat::Apng,
+        Animated::Gif => sue_io::AnimationFormat::Gif {
+            loops: u16::try_from(loops).ok().filter(|loops| *loops > 0),
+            dither,
+        },
+    }
+}
+
 /// Stream each frame to the atomic temporary file. A failed frame
 /// cancels the export instead of shortening the shot or shifting timing.
 fn write_animated(
@@ -516,9 +533,12 @@ impl SuePaint {
     /// The size an export starts from: the output frame's, else the
     /// canvas's.
     pub(crate) fn export_size(&self, arena: &sue_core::Arena) -> [u32; 2] {
-        let Some(picture) = self.picture() else {
-            return [1, 1];
-        };
+        self.picture()
+            .map_or([1, 1], |picture| Self::export_size_of(arena, picture))
+    }
+
+    /// [`Self::export_size`] of `picture`.
+    pub(crate) fn export_size_of(arena: &sue_core::Arena, picture: EntityId) -> [u32; 2] {
         anim::setup::OutputFrame::of(arena, picture).map_or_else(
             || {
                 arena
@@ -534,12 +554,27 @@ impl SuePaint {
     /// Asks for an animation export's settings: a movie, an animated GIF,
     /// PNG or WebP or a picture sequence.
     pub(crate) fn ask_export_animation(&mut self, cx: &mut AppletContext<'_>, command: &str) {
-        let Some((picture, sequence, length)) = self.timeline_here(&cx.world.arena) else {
-            cx.fail(tr!("make-timeline-first-animation-timeline-new"));
-            return;
-        };
         let arena = &cx.world.arena;
-        let size = self.export_size(arena);
+        let dialog = self
+            .picture()
+            .and_then(|picture| self.export_dialog(arena, picture, command));
+        match dialog {
+            Some(dialog) => self.dialog = Some(Dialog::Anim(Box::new(dialog))),
+            None => cx.fail(tr!("make-timeline-first-animation-timeline-new")),
+        }
+    }
+
+    /// The dialog the export `command` asks with for `picture`, if it has
+    /// a timeline.
+    fn export_dialog(
+        &self,
+        arena: &sue_core::Arena,
+        picture: EntityId,
+        command: &str,
+    ) -> Option<AnimDialog> {
+        let sequence = anim::timeline(arena, picture)?;
+        let length = anim::length(arena, picture);
+        let size = Self::export_size_of(arena, picture);
         let rate = sequence.rate;
         let played = anim::setup::Settings::of(arena, picture).range(length);
         let range = if played == (0, length.saturating_sub(1)) {
@@ -547,8 +582,8 @@ impl SuePaint {
         } else {
             Range::Played
         };
-        let dialog = if command == "file.export.movie" {
-            let mix = anim::audio::Mixer::new(arena, &sequence);
+        Some(if command == "file.export.movie" {
+            let mix = anim::audio::Mixer::new(arena, sequence);
             let formats = sue_platform::movie::formats();
             let has_sound = mix.intersects(0..anim::audio::sample_at(length, rate));
             let aac = has_sound
@@ -594,8 +629,7 @@ impl SuePaint {
             form.world =
                 crate::exr::has_world(arena, picture).then(|| form.world.unwrap_or_default());
             AnimDialog::Sequence(form)
-        };
-        self.dialog = Some(Dialog::Anim(Box::new(dialog)));
+        })
     }
 
     /// The file pick of an animation export, named for the picture.
@@ -806,16 +840,10 @@ impl SuePaint {
             .as_ref()
             .map_or((Range::All, true), |form| (form.range, form.camera));
         let size = form.as_ref().map(|form| form.size);
-        let loops = form.as_ref().map_or(0, |form| form.loops);
-        let dither = form.as_ref().is_some_and(|form| form.dither);
-        let format = match kind {
-            Animated::WebP => sue_io::AnimationFormat::WebP,
-            Animated::Apng => sue_io::AnimationFormat::Apng,
-            Animated::Gif => sue_io::AnimationFormat::Gif {
-                loops: u16::try_from(loops).ok().filter(|loops| *loops > 0),
-                dither,
-            },
-        };
+        let (loops, dither) = form
+            .as_ref()
+            .map_or((0, false), |form| (form.loops, form.dither));
+        let format = animation_format(kind, loops, dither);
         self.deliver(cx, path, range, camera, Kind::Animation(format, size));
     }
 

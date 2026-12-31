@@ -36,6 +36,7 @@ mod paint_comic;
 mod paint_comics;
 mod paint_command_bar;
 mod paint_cut;
+mod paint_cuts;
 mod paint_dialogs;
 mod paint_dock;
 mod paint_engine;
@@ -171,6 +172,10 @@ pub(super) fn run(tour: &mut Tour<'_>) -> Result<(), String> {
                 sue_paint::sample_picture(cx, 1600, 1200)
             });
         return conveniences::scenes(tour);
+    }
+    // `SUE_SNAPSHOT_ONLY=cuts` runs the Cut List's scenes alone.
+    if std::env::var("SUE_SNAPSHOT_ONLY").as_deref() == Ok("cuts") {
+        return paint_cuts::scenes(tour);
     }
     // `SUE_SNAPSHOT_ONLY=cut` runs the edit lists' scenes alone.
     if std::env::var("SUE_SNAPSHOT_ONLY").as_deref() == Ok("cut") {

@@ -885,6 +885,8 @@ pub struct SuePaint {
     pub(crate) anim_ui: crate::panels::timeline::AnimUi,
     /// What the Node Compositor keeps while it is open.
     pub(crate) nodes: crate::panels::nodes::NodesUi,
+    /// The Cut List's picks and what it has read.
+    pub(crate) cuts: crate::panels::cuts::CutsUi,
     /// A 3D layer's view being changed in Tool Property, and its view and
     /// pixels from before.
     pub(crate) view3d_before: Option<(EntityId, crate::three::View3D, Vec<u8>)>,
@@ -1307,6 +1309,7 @@ impl Default for SuePaint {
             timeline_view: crate::panels::timeline::TimelineView::default(),
             anim_ui: crate::panels::timeline::AnimUi::default(),
             nodes: crate::panels::nodes::NodesUi::default(),
+            cuts: crate::panels::cuts::CutsUi::default(),
             camera_pending: None,
             camera_value: None,
             edit_keyed: false,

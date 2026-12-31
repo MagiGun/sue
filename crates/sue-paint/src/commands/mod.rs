@@ -28,7 +28,7 @@ mod filter;
 mod help;
 pub(crate) mod layer;
 mod select;
-mod story;
+pub(crate) mod story;
 pub(crate) mod subtool;
 mod tool;
 mod tool_palette;

@@ -289,6 +289,7 @@ const WINDOW_PALETTES: [&[(&str, Palette)]; 5] = [
         ("window.timeline", Palette::Timeline),
         ("window.audio_mixer", Palette::Mixer),
         ("window.nodes", Palette::Nodes),
+        ("window.cuts", Palette::Cuts),
     ],
     &[
         ("window.navigator", Palette::Navigator),
@@ -864,6 +865,7 @@ pub fn menus() -> Vec<Menu> {
                         item("anim.storyboard.import"),
                     ],
                 ),
+                item("anim.cuts"),
                 item("anim.audio.mixer"),
                 item("anim.nodes"),
                 sub(

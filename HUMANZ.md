@@ -6339,3 +6339,19 @@ a made-up ink model, only for tests and snapshot pictures.
 - `sue_picture::doc::resize_canvas` moves vector lines, words and effect
   lines with their pixels.
 - No stored format changed and no new stored values.
+
+### The Cut List
+
+- `sue_picture::cuts` reads a story as cuts. A cut is a page; it keeps
+  `paint.cut.stage` (`layout`, `keys`, `inbetweens`, `color`, `composite`,
+  `done`), `paint.cut.retake` and `paint.cut.artist` on the picture itself,
+  each absent when empty. A stage of a later version reads as none and stays
+  in the file until it is changed. No format version.
+- `panels/cuts.rs` is the palette (`cut_list`). It keeps the list it read
+  until the project's revision changes, lays out only the rows on screen, and
+  has the small pictures made by a worker (`cuts/thumbs.rs`).
+- `panels/timeline/export/cuts.rs` sends several cuts to the Render Queue. It
+  wraps the export dialog a single picture has. Size and frame rate are kept
+  for each cut unless they were changed in the dialog; then every cut changes
+  by as much. `Queue::add` stores for each of them only that page and the
+  pages its linked layers take their picture from (`cuts::alone`).

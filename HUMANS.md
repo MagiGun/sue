@@ -3396,6 +3396,36 @@ now, so you can draw on, even in the same picture.
 
 The queue is there on Windows, macOS, Linux and FreeBSD.
 
+### Cut List
+
+**Animation, Cut List** shows an episode: each page of the story is a cut,
+with a small picture, its number, name, length, stage, retake, artist and
+how many review notes are still open. A length of `3+12` is three seconds
+and twelve frames. The line above counts the cuts, those that are done, and
+the whole length.
+
+- **New Cut** puts a blank cut after the picked one, with the same size,
+  paper, frame rate and length. In a picture that is in no story yet it
+  begins one.
+- Click a row to pick it, Shift or Ctrl for several. Stage, Retake and
+  Artist then change all of them, as one undo step. On a touch screen, tap
+  the number to pick one more.
+- Double click a row to open its cut. Click its name once more to type over
+  it. Drag a row to move the cut; on a touch screen, drag it by its number.
+- **Show** lists only the retakes, one stage or one artist.
+- **Add to Queue...** makes a movie, an image sequence or an animated
+  picture of every cut in the list, or of the picked ones when there are
+  several. You choose the settings and the folder once. The files have the
+  names of the cuts. A cut without a timeline is left out.
+- The button beside it copies the list as a table for a spreadsheet.
+
+A copy of a page starts without a stage and without a retake, since nobody
+has drawn on it yet. The artist stays.
+
+In a shared folder every cut is a file of its own. Its stage, artist and
+retake go with it, and two people can change two cuts at the same time. The
+list then shows the cut you have open, not the whole folder.
+
 ### Audio Mixer
 
 Open it with **Animation > Audio Mixer** or from an audio track's menu.

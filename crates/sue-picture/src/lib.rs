@@ -40,6 +40,7 @@ pub mod colorize;
 pub mod composite;
 pub mod comps;
 pub mod correct;
+pub mod cuts;
 pub mod decoration;
 pub mod depth;
 pub mod doc;

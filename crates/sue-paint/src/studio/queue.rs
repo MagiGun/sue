@@ -19,6 +19,7 @@
 
 use std::fs::{File, TryLockError};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Duration;
 
 use sue_core::pixels::PixelOptions;
@@ -254,13 +255,18 @@ impl Queue {
         self.jobs.extend(dirs.into_iter().filter_map(Job::adopt));
     }
 
+    /// Adds `export` with the pictures of `arena`. With `alone` its folder
+    /// gets only the page it is made of, so an episode is not written
+    /// down once for each of its cuts.
     fn add(
         &mut self,
         root: &Path,
-        arena: Arena,
+        arena: impl Into<Arc<Arena>>,
         export: Export,
         first: &Path,
+        alone: bool,
     ) -> Result<(), String> {
+        let arena = arena.into();
         let place = Destination::capture(&export.target).map_err(|error| error.to_string())?;
         let now = sue_platform::time::system_now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -286,7 +292,9 @@ impl Queue {
                 .fingerprint(&export.target, || Ok(()))
                 .map_err(|error| error.to_string())?;
             let mut file = SueFile::default();
-            file.set_arena_with(&arena, &|_| true, &PixelOptions::AUTOSAVE);
+            let page = alone.then(|| crate::cuts::alone(&arena, export.picture));
+            let kept = page.as_ref().unwrap_or(&arena);
+            file.set_arena_with(kept, &|_| true, &PixelOptions::AUTOSAVE);
             fs::write_atomic_with(&into.join("picture.sue"), |mut out| file.write_to(&mut out))
                 .map_err(|error| error.to_string())?;
             let order = Order { export, was };
@@ -432,9 +440,32 @@ impl SuePaint {
         if let Some(dir) = first.parent() {
             self.last_dir = Some(dir.to_path_buf());
         }
-        if let Err(error) = self.queue.add(&root, cx.world.arena.clone(), export, first) {
+        let arena = cx.world.arena.clone();
+        if let Err(error) = self.queue.add(&root, arena, export, first, false) {
             cx.fail(super::exports::cannot(&error));
         }
+    }
+
+    /// Puts the export of one of several cuts in the queue, with nothing
+    /// but that cut of `arena`. `false` when it could not.
+    pub(crate) fn add_cut_to_queue(
+        &mut self,
+        cx: &mut AppletContext<'_>,
+        arena: &Arc<Arena>,
+        export: Export,
+        first: &Path,
+    ) -> bool {
+        let Some(root) = root(cx) else {
+            cx.fail(tr!("queue-no-folder"));
+            return false;
+        };
+        let added = self
+            .queue
+            .add(&root, Arc::clone(arena), export, first, true);
+        if let Err(error) = &added {
+            cx.fail(super::exports::cannot(error));
+        }
+        added.is_ok()
     }
 
     /// Goes on with the queue. Returns whether it has work to do.
