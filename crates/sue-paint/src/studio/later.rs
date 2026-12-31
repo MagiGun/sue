@@ -42,9 +42,9 @@ pub enum Patience {
     Moment,
     /// What comes next waits as long as it takes.
     NextStep,
-    /// The very next frame does (tests and pictures, where a step is to be
-    /// there at once however slow the machine).
-    NextFrame,
+    /// Everything does: each edit is worked out at once (tests and
+    /// pictures, the same however few cores the machine has).
+    AtOnce,
 }
 
 thread_local! {
@@ -72,9 +72,9 @@ pub(crate) fn hurried() -> bool {
     PATIENCE.get() != Patience::Moment
 }
 
-/// Whether every frame finds what the one before it began done.
-pub(crate) fn each_frame() -> bool {
-    PATIENCE.get() == Patience::NextFrame
+/// Whether nothing is to be worked out beside this thread's interface.
+pub(crate) fn at_once() -> bool {
+    PATIENCE.get() == Patience::AtOnce
 }
 
 /// Told whether the work is not wanted any more.
@@ -184,7 +184,7 @@ impl SuePaint {
         work: impl Fn(&Arena, Stop<'_>) -> Result<Done, String> + Send + Sync + 'static,
     ) {
         self.settle_later(cx);
-        if !long && DRAG_OUT.get().is_none() {
+        if at_once() || !long && DRAG_OUT.get().is_none() {
             let made = work(&cx.world.arena, &|| false);
             self.done_later(back, made, cx);
             return;
@@ -238,10 +238,6 @@ impl SuePaint {
         let Some(later) = &mut self.later else {
             return;
         };
-        if each_frame() {
-            self.settle_later(cx);
-            return;
-        }
         if !later.job.is_finished() {
             return;
         }

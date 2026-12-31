@@ -363,8 +363,7 @@ impl SuePaint {
     /// Ends a transform whose OK was pressed once its pieces are ready.
     fn transform_ended(&mut self, cx: &mut AppletContext<'_>) {
         let ready = self.transform.as_mut().is_some_and(|session| {
-            let done =
-                |p: &mut Pending| crate::studio::later::each_frame() || p.work.0.is_finished();
+            let done = |p: &mut Pending| crate::studio::later::at_once() || p.work.0.is_finished();
             session.ending.is_some() && session.pending.as_mut().is_none_or(done)
         });
         if ready {

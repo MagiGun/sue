@@ -2636,7 +2636,7 @@ commands and tools, a press on the canvas, and Undo and Redo through
 before it steps the history. What settles it waits for 0.4 s at most
 (`Patience::Moment`): then a window names the edit, keys and presses are not
 heard, and its Cancel or `Esc` gives the edit up, so no frame waits longer.
-Tests and pictures wait for the edit itself (`wait_for_edits`), and an agent's
+Tests and pictures do each edit at once (`Patience::AtOnce`), and an agent's
 tool ends with `Runtime::finish_edits`. What reads what such an edit made
 (a dialog on the new layer, the next step of an Auto Action, the track of
 a new layer) belongs in what the edit leaves to do or in

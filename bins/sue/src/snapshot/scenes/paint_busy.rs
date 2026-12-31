@@ -69,6 +69,6 @@ pub(super) fn scenes(tour: &mut Tour<'_>) -> Result<(), String> {
     tour.camera.input.push(key(egui::Key::Escape));
     std::thread::sleep(Duration::from_millis(50));
     tour.shoot("busy-canceled")?;
-    sue_paint::wait_for_edits(Patience::NextFrame);
+    sue_paint::wait_for_edits(Patience::AtOnce);
     Ok(())
 }

@@ -652,7 +652,7 @@ fn tour_with(
     };
     let id = |text: &str| AppletId::new(text).map_err(|error| error.to_string());
     // A step is there in the next picture, however large the canvas.
-    sue_paint::wait_for_edits(sue_paint::Patience::NextFrame);
+    sue_paint::wait_for_edits(sue_paint::Patience::AtOnce);
     let mut tour = Tour {
         runtime,
         camera,

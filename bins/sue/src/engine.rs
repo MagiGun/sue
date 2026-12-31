@@ -907,7 +907,7 @@ pub(crate) mod tests {
     pub(crate) fn temp_host(tag: &str) -> (HeadlessHost, PathBuf) {
         // A step finds the one before it done, however slow the machine
         // and however few its cores.
-        sue_paint::wait_for_edits(sue_paint::Patience::NextFrame);
+        sue_paint::wait_for_edits(sue_paint::Patience::AtOnce);
         HELD.with(|held| {
             let mut held = held.borrow_mut();
             if held.is_none() {
