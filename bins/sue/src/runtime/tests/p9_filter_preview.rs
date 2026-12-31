@@ -101,7 +101,11 @@ fn studio(tag: &str, on_gpu: bool) -> Option<(PaintDriver, sue_core::EntityId, O
                     .is_ok()
             });
         }
-        assert!(key.is_some(), "the GPU shows the picture");
+        assert!(
+            key.is_some(),
+            "the GPU shows the picture: {}",
+            sue_paint::canvas_compositing()
+        );
         paint.settle(2);
     }
     Some((paint, layer, key))

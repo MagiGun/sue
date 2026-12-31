@@ -116,7 +116,8 @@ fn big_figure_on_gpu(tag: &str) -> Option<(PaintDriver, sue_core::EntityId, u64)
         }
         assert!(
             started.elapsed().as_secs() < 240,
-            "the GPU shows the picture"
+            "the GPU shows the picture: {}",
+            sue_paint::canvas_compositing()
         );
         std::thread::sleep(std::time::Duration::from_millis(5));
     };
