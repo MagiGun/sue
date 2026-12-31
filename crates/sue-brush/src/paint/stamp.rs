@@ -444,6 +444,7 @@ mod tests {
             distance: 4.5,
             pressure: 0.6,
             lean: 0.,
+            by: 1.,
         };
         let strip = |hairs: Bristles, rotate: bool| {
             let mut p = planned([false; 2]);

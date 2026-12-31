@@ -40,7 +40,7 @@ fn proportional_range_and_blur_keep_the_reference_and_bound_large_tips() {
     for size in [f32::NAN, -1.0, 0.0, f32::MAX, f32::INFINITY] {
         let edge = b.effective_watercolor(size).unwrap();
         assert!((0.0..=48.0).contains(&edge.range) && (0.0..=12.0).contains(&edge.blur));
-        assert!(edge.pooling_apron(true) < TILE);
+        assert!(edge.pooling_apron(true, 1) < TILE);
     }
     b.edge_follows_size = false;
     assert_eq!(b.effective_watercolor(3.0), Some(original));

@@ -151,7 +151,7 @@ impl<'a> Dab<'a> {
         let (scale, _) = self.picture_scale(image);
         let tx = ux / scale + image.width() as f32 * 0.5;
         let ty = uy / (scale * self.aspect) + image.height() as f32 * 0.5;
-        [tx, ty, 1.0 / (scale * self.aspect)]
+        [tx, ty, image.blunt() / (scale * self.aspect)]
     }
 
     pub(crate) fn colored_picture(&self) -> Option<(&'a TipImage, f32)> {
@@ -185,7 +185,7 @@ impl Shape for Dab<'_> {
                 let (scale, [hx, hy]) = self.picture_scale(image);
                 // Bilinear reading spreads half a texel; a level up the
                 // pyramid up to two pixels.
-                [hx, hy, 2.0 + scale]
+                [hx, hy, 2.0 * image.blunt() + scale]
             }
         };
         let [ex, ey] = self.turn.extent(hx, hy);

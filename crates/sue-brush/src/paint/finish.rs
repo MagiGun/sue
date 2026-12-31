@@ -320,6 +320,9 @@ pub struct Finish<'a> {
     pub pooling: f32,
     /// The halftone.
     pub tone: Option<Tone>,
+    /// How many times as large as it was drawn the stroke is painted, 0
+    /// and 1 for as it was: how far the edge reaches and is softened.
+    pub by: u16,
 }
 
 impl Finish<'_> {
@@ -334,11 +337,12 @@ impl Finish<'_> {
     pub fn apron(&self) -> i32 {
         self.watercolor.map_or(0, |edge| {
             if self.masks_rim() {
-                return edge.pooling_apron(self.edge_follows_size);
+                return edge.pooling_apron(self.edge_follows_size, self.by);
             }
+            let by = f32::from(self.by.max(1));
             let reach = |v: f32| {
                 if v.is_finite() {
-                    v.clamp(0.0, 200.0)
+                    v.clamp(0.0, 200.0) * by
                 } else {
                     0.0
                 }
@@ -422,6 +426,7 @@ impl Finish<'_> {
                     [rect.x0, rect.y0],
                     style,
                     self.edge_follows_size,
+                    self.by,
                 );
             }
             if let Some(vivid) = self.vivid {
@@ -440,7 +445,7 @@ impl Finish<'_> {
                     *dark *= darkness;
                 }
             } else {
-                watercolor(field, &edge);
+                watercolor(field, &edge, self.by);
             }
         }
         if let Some(tone) = self.tone {
@@ -472,10 +477,11 @@ pub fn dual_mix(mode: DualMode, a: f32, d: f32) -> f32 {
 }
 
 impl WatercolorEdge {
-    fn pooling_radii(self, follow: bool) -> (usize, usize) {
+    fn pooling_radii(self, follow: bool, by: u16) -> (usize, usize) {
+        let by = f32::from(by.max(1));
         let radius = |value: f32, max: f32| {
             if value.is_finite() {
-                value.clamp(0.0, max).round() as usize
+                (value.clamp(0.0, max) * by).round() as usize
             } else {
                 0
             }
@@ -490,8 +496,8 @@ impl WatercolorEdge {
         (range, radius(self.blur, 50.0))
     }
 
-    pub(super) fn pooling_apron(self, follow: bool) -> i32 {
-        let (range, blur) = self.pooling_radii(follow);
+    pub(super) fn pooling_apron(self, follow: bool, by: u16) -> i32 {
+        let (range, blur) = self.pooling_radii(follow, by);
         // The pressure limit reads a neighbour of the smoothed coverage.
         (range + blur.max(usize::from(follow))) as i32
     }
@@ -516,8 +522,9 @@ pub(super) fn rim(
     origin: [i32; 2],
     style: Rim,
     follow: bool,
+    by: u16,
 ) -> Vec<f32> {
-    let (range, blur) = edge.pooling_radii(follow);
+    let (range, blur) = edge.pooling_radii(follow, by);
     let mut mask = vec![0.0; alpha.len()];
     if range == 0 || width == 0 {
         return mask;
@@ -571,7 +578,8 @@ pub(super) fn rim(
         if *value > 0.0 && alpha[i] > 0.0 {
             let x = origin[0] + (i % width) as i32;
             let y = origin[1] + (i / width) as i32;
-            let tide = tooth(x, y, 16) * 0.75 + tooth(x, y, 4) * 0.34;
+            let by = i32::from(by.max(1));
+            let tide = tooth(x, y, 16 * by) * 0.75 + tooth(x, y, 4 * by) * 0.34;
             let spread = *value * (1.0 - *value);
             *value = unit(*value * (0.94 + 0.18 * tide) + spread * tide * 0.82);
         }
@@ -689,13 +697,14 @@ pub(super) fn concentrate(rgb: [f32; 3], amount: f32) -> [f32; 3] {
 /// The watercolor edge on `field`: the rim keeps its paint and darkens,
 /// the inside lightens to the edge's opacity, and the result is
 /// softened by the edge's blur.
-fn watercolor(field: &mut Field, edge: &WatercolorEdge) {
+fn watercolor(field: &mut Field, edge: &WatercolorEdge, by: u16) {
+    let by = f32::from(by.max(1));
     let width = field.width();
     if width == 0 {
         return;
     }
     let range = if edge.range.is_finite() {
-        edge.range.clamp(0.0, 200.0)
+        edge.range.clamp(0.0, 200.0) * by
     } else {
         0.0
     };
@@ -718,7 +727,7 @@ fn watercolor(field: &mut Field, edge: &WatercolorEdge) {
         *dark = darkness * rim;
     }
     let blur = if edge.blur.is_finite() {
-        edge.blur.clamp(0.0, 50.0).round() as usize
+        (edge.blur.clamp(0.0, 50.0) * by).round() as usize
     } else {
         0
     };

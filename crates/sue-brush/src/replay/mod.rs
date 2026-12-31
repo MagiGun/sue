@@ -43,15 +43,17 @@
 //! that name it.
 
 mod paint;
+mod reach;
 mod record;
 mod stroke;
 mod tiles;
 
 pub use paint::{ReplayError, paint, painted};
 pub(crate) use paint::{strongest, through};
+pub use reach::reach;
 pub use record::Recorder;
 pub use stroke::{FORMAT, StoredStroke};
-pub use tiles::{Dry, Picture, dry, mixes, wet};
+pub use tiles::{Dry, Picture, dry, larger, mixes, wet};
 
 /// The version of the engine this build paints with. Version 0 is the
 /// legacy engine of Sue 0.0.75 and before (which lives in the picture

@@ -47,7 +47,7 @@ pub use brush::BrushPreset;
 pub use curve::{Animation, Curve, Interpolation, Key, Response};
 pub use encoded::Encoded;
 pub use foreign::Foreign;
-pub use geometry::{AttributeData, Domain, Geometry, Prim, PrimKind, Transform};
+pub use geometry::{AttributeData, Domain, Geometry, Prim, PrimKind, Run, Transform};
 pub use graph::{GraphEdit, GraphOp, Link, Node, NodeGraph, NodeKey, NodeRegistry, NodeType, Port};
 pub use layout::{
     FIELDS, Frame, PAGE_SIZES, Page, PageFields, PageLayout, Rect, Running, RunningPiece,

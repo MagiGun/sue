@@ -117,6 +117,9 @@ fn shrink(values: impl Iterator<Item = f32>, from: usize, to: usize) -> Vec<f32>
 pub struct TipImage {
     levels: Arc<[Level]>,
     rgb: Option<Arc<[Vec<Level>; 3]>>,
+    /// How many pixels wide it is filtered over: 1, but for a stroke
+    /// painted larger than it was drawn ([`Self::blunted`]).
+    blunt: f32,
 }
 
 impl TipImage {
@@ -165,7 +168,22 @@ impl TipImage {
         Self {
             levels: Arc::clone(&self.levels),
             rgb: None,
+            blunt: self.blunt,
         }
+    }
+
+    /// The same picture stamped as if a pixel were `pixels` wide, so it
+    /// shows no more than it does on a canvas that much coarser.
+    pub(crate) fn blunted(&self, pixels: f32) -> Self {
+        Self {
+            blunt: pixels.max(1.0),
+            ..self.clone()
+        }
+    }
+
+    /// How many pixels wide it is filtered over when it is stamped.
+    pub(super) const fn blunt(&self) -> f32 {
+        self.blunt
     }
 
     /// As [`Self::from_coverage`], from coverage 0 to 1 (held to that
@@ -188,6 +206,7 @@ impl TipImage {
         Some(Self {
             levels: Self::pyramid(width, height, texels).into(),
             rgb: None,
+            blunt: 1.0,
         })
     }
 

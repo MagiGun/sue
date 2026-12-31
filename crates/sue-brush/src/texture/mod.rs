@@ -200,6 +200,7 @@ pub struct StrokeTexture {
     origin: [f32; 2],
     surface: Surface,
     strength: Option<Box<strength::Strength>>,
+    by: f32,
 }
 
 impl StrokeTexture {
@@ -257,7 +258,14 @@ impl StrokeTexture {
             origin,
             surface,
             strength: None,
+            by: 1.0,
         }
+    }
+
+    /// Reads the paper for a stroke painted `by` times as large as it
+    /// was drawn: the same grain, larger.
+    pub(crate) fn enlarge(&mut self, by: f32) {
+        self.by = by;
     }
 
     pub(crate) fn enable_driver(&mut self, diameter: f32) {
@@ -287,6 +295,7 @@ impl StrokeTexture {
             strength: self.strength.as_deref(),
             grain,
             wash,
+            pixel: 1.0 / self.by,
             ..Texture::new(&self.paper, self.settings)
         }
     }
@@ -306,6 +315,9 @@ pub struct Texture<'a> {
     wash: Option<&'a Wash>,
     strength: Option<&'a strength::Strength>,
     gain: f32,
+    /// How many layer pixels wide a painted pixel is: 1, or less for a
+    /// stroke painted larger than it was drawn.
+    pixel: f32,
 }
 
 impl<'a> Texture<'a> {
@@ -341,6 +353,7 @@ impl<'a> Texture<'a> {
             wash: None,
             strength: None,
             gain,
+            pixel: 1.0,
         }
     }
 
@@ -407,7 +420,7 @@ impl<'a> Texture<'a> {
     #[must_use]
     pub fn apply(&self, coverage: f32, p: [f32; 2]) -> f32 {
         let strength = self.strength.map_or(self.settings.strength, |field| {
-            field.at(p, self.settings.strength)
+            field.at(p.map(|v| v * self.pixel), self.settings.strength)
         });
         self.apply_with(coverage, p, strength)
     }
@@ -427,7 +440,7 @@ impl<'a> Texture<'a> {
         if s == 0.0 {
             return c;
         }
-        let mut t = self.height(p);
+        let mut t = self.height(p.map(|v| v * self.pixel));
         if let Some(deposit) = self.grain.and_then(|grain| grain.deposit) {
             t = deposit.contact(self.settings.mode, t, c);
         }

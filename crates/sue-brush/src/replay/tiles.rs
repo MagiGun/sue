@@ -64,16 +64,7 @@ pub fn dry(
     resources: &Resources,
     only: Option<&TileSet>,
 ) -> Result<Dry, ReplayError> {
-    let one = |copy| painted_in(stroke, preset, resources.clone(), copy, None, only);
-    let copies: Vec<PaintStroke> = if stroke.copies.is_empty() {
-        vec![one(None)?]
-    } else {
-        stroke
-            .copies
-            .iter()
-            .map(|copy| one(Some(copy)))
-            .collect::<Result<_, _>>()?
-    };
+    let copies = copies_of(stroke, preset, resources, only, 1)?;
     let mut keys = Vec::new();
     let mut whole = None;
     let by_tile = copies.iter().all(|copy| copy.extend_edit_keys(&mut keys));
@@ -106,6 +97,72 @@ pub fn dry(
     if let Some(only) = only {
         keys.retain(|key| only.has(*key));
     }
+    Ok(Dry {
+        lay: copies.first().map(PaintStroke::lay),
+        copies,
+        whole,
+        keys,
+    })
+}
+
+/// The copies of `stroke`, painted `by` times as large in `only`.
+fn copies_of(
+    stroke: &StoredStroke,
+    preset: &BrushPreset,
+    resources: &Resources,
+    only: Option<&TileSet>,
+    by: u16,
+) -> Result<Vec<PaintStroke>, ReplayError> {
+    let one = |copy| painted_in(stroke, preset, resources.clone(), copy, None, only, by);
+    if stroke.copies.is_empty() {
+        return Ok(vec![one(None)?]);
+    }
+    stroke.copies.iter().map(|copy| one(Some(copy))).collect()
+}
+
+/// [`dry`] on a canvas `by` times as wide and as high, for a view closer
+/// than the picture's pixels: the same dabs in the same places with the
+/// same chance and grain, their rims as crisp as the larger canvas can
+/// show. `only` and the tiles of what it answers are the larger
+/// canvas's.
+///
+/// # Errors
+/// [`ReplayError::Engine`] for a stroke of another engine version.
+pub fn larger(
+    stroke: &StoredStroke,
+    preset: &BrushPreset,
+    resources: &Resources,
+    only: &TileSet,
+    by: u16,
+) -> Result<Dry, ReplayError> {
+    let copies = copies_of(stroke, preset, resources, Some(only), by)?;
+    let mut keys = Vec::new();
+    for copy in &copies {
+        copy.extend_all_keys(&mut keys);
+    }
+    keys.sort_unstable();
+    keys.dedup();
+    keys.retain(|key| only.has(*key));
+    // An edge reads far around a tile here: once for all of them.
+    let whole = if copies.iter().any(PaintStroke::reads_around) {
+        let tiles = TileSet::new(keys.iter().copied()).rect();
+        let fields: Vec<Field> = copies
+            .iter()
+            .filter_map(|copy| {
+                let bounds = copy.bounds()?;
+                let cut = PixelRect {
+                    x0: bounds.x0.max(tiles.x0),
+                    y0: bounds.y0.max(tiles.y0),
+                    x1: bounds.x1.min(tiles.x1),
+                    y1: bounds.y1.min(tiles.y1),
+                };
+                (!cut.is_empty()).then(|| copy.field(cut, false))?
+            })
+            .collect();
+        strongest(&fields)
+    } else {
+        None
+    };
     Ok(Dry {
         lay: copies.first().map(PaintStroke::lay),
         copies,
@@ -190,6 +247,7 @@ pub fn wet(
             copy,
             Some(&reading),
             None,
+            1,
         )?;
         let mut keys = Vec::new();
         done.extend_all_keys(&mut keys);

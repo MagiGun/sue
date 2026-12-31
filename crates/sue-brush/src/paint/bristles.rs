@@ -16,6 +16,8 @@ pub struct Bristles {
     pub(super) pressure: f32,
     pub(super) lean: f32,
     pub(super) amount: f32,
+    /// How many times as large as it was drawn the dab is painted.
+    pub(super) by: f32,
 }
 
 const BINS: usize = 64;
@@ -34,7 +36,7 @@ pub(super) struct Fan {
 
 impl Bristles {
     pub(super) fn fan(self, radius: f32) -> Option<Fan> {
-        let split = self.amount * smoothstep(1.8, 12.0, radius);
+        let split = self.amount * smoothstep(1.8, 12.0, radius / self.by);
         if split <= 0.0 || !radius.is_finite() {
             return None;
         }

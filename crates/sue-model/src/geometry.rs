@@ -184,6 +184,12 @@ impl Run {
         &self.geometry
     }
 
+    /// What [`Self::note`] worked out, if it did.
+    #[must_use]
+    pub fn noted<T: Any + Send + Sync>(&self) -> Option<Arc<T>> {
+        Arc::clone(self.note.0.get()?).downcast().ok()
+    }
+
     /// What `make` works out about this run, worked out once: a run never
     /// changes, an edit puts another in its place.
     pub fn note<T: Any + Send + Sync>(&self, make: impl FnOnce(&Geometry) -> T) -> Arc<T> {
@@ -538,6 +544,14 @@ impl Geometry {
             AttributeData::Text(values) => values.first_mut(),
             _ => None,
         }
+    }
+
+    /// The names of the attributes of the whole ([`Domain::Detail`]).
+    pub fn detail_names(&self) -> impl Iterator<Item = &str> {
+        self.attributes
+            .keys()
+            .filter(|(domain, _)| *domain == Domain::Detail)
+            .map(|(_, name)| name.as_str())
     }
 
     /// Another handle to an attribute of the whole.

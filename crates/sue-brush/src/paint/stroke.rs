@@ -24,7 +24,7 @@ use super::finish::{Field, Finish};
 use super::lay::{EraseTarget, Lay, lay_field};
 use super::overflow::Region;
 use super::plan::{PlanSettings, Planned, Planner, edge_of};
-use super::settings::{Behaviours, DualBrush, TipOrder};
+use super::settings::{Behaviours, DualBrush, TipOrder, Tone};
 use super::stamp::{Tips, join_flat, stamp_coverage, stamp_coverage_shared};
 use super::wet::{Backdrop, MixingSpace, SharedTips, SplitLoad, Wet, WetCanvas, blender};
 use crate::buffer::{Combine, MergeError, StrokeBuffer, TILE, TileKey, TileSet};
@@ -118,6 +118,9 @@ pub struct PaintStroke {
     /// A buffer big dabs' coverage is worked out in, kept from dab to
     /// dab.
     cover: Vec<f32>,
+    /// How many times as large as it was drawn it is painted
+    /// ([`Self::enlarge`]).
+    by: u16,
 }
 
 impl PaintStroke {
@@ -366,6 +369,44 @@ impl PaintStroke {
             failed: None,
             runs: 1,
             cover: Vec::new(),
+            by: 1,
+        }
+    }
+
+    /// Paints the stroke `by` times as large as it is drawn: the same
+    /// dabs in the same places with the same chance, laid on a canvas
+    /// `by` times as wide and as high, so its rims are as crisp there as
+    /// a stroke drawn at that size. Everything it lays is in that
+    /// canvas's pixels from then on. Before its first point, and not for
+    /// a mixing stroke.
+    ///
+    /// With `close`, its dabs lie so close that each pixel keeps the
+    /// strongest of many. The finer a picture is stamped then, the
+    /// stronger that is, so its pictures show only a little more than
+    /// they do as drawn and the stroke stays as dark as it is.
+    pub(crate) fn enlarge(&mut self, by: u16, close: bool) {
+        /// How much finer.
+        const FINER: f32 = 2.0;
+        self.by = by.max(1);
+        if close {
+            let pixels = f32::from(self.by) / FINER;
+            self.pictures = self
+                .pictures
+                .iter()
+                .map(|picture| picture.blunted(pixels))
+                .collect();
+        }
+        if let Some(texture) = &mut self.texture {
+            texture.enlarge(f32::from(self.by));
+        }
+    }
+
+    /// `dabs` as large as the stroke is painted.
+    fn at_size(&self, dabs: &mut [Planned]) {
+        if self.by != 1 {
+            for dab in dabs {
+                dab.larger(f32::from(self.by));
+            }
         }
     }
 
@@ -396,7 +437,8 @@ impl PaintStroke {
     pub(crate) fn keep_to(&mut self, only: &TileSet) {
         let finish = self.finishing(false);
         let apron = finish.apron();
-        if apron != 0 && !finish.masks_rim() {
+        // Larger, it is not to match other pixels to the last bit.
+        if apron != 0 && !finish.masks_rim() && self.by == 1 {
             return;
         }
         let only = Some(Arc::new(only.grown(apron)));
@@ -462,6 +504,7 @@ impl PaintStroke {
         let mut out = std::mem::take(&mut self.scratch);
         out.clear();
         self.planner.push_all(points, &mut out);
+        self.at_size(&mut out);
         self.stamp(false, &out, backdrop);
         self.scratch = out;
         self.dual_commit(points);
@@ -473,6 +516,11 @@ impl PaintStroke {
             for p in points {
                 dual.planner
                     .push(&Self::dual_point(&dual.settings, p), &mut marks);
+            }
+            if self.by != 1 {
+                for mark in &mut marks {
+                    mark.larger(f32::from(self.by));
+                }
             }
             stamp_coverage(
                 &mut dual.buffer.committed(),
@@ -764,6 +812,7 @@ impl PaintStroke {
         let mut out = Vec::new();
         self.planner.hold(now, &mut out);
         if !out.is_empty() {
+            self.at_size(&mut out);
             self.stamp(false, &out, backdrop);
         }
     }
@@ -824,7 +873,11 @@ impl PaintStroke {
             } else {
                 self.behaviours.pooling
             },
-            tone: self.behaviours.tone,
+            tone: self.behaviours.tone.map(|tone| Tone {
+                cell: tone.cell * f32::from(self.by),
+                ..tone
+            }),
+            by: self.by,
         }
     }
 
@@ -967,6 +1020,12 @@ impl PaintStroke {
             Target::Color(buffer) => keys.extend(buffer.keys()),
         }
         true
+    }
+
+    /// Whether what it lays in a pixel depends on the paint around it (a
+    /// watercolor edge).
+    pub(crate) fn reads_around(&self) -> bool {
+        self.finishing(false).apron() != 0
     }
 
     /// Every tile the finished stroke may lay a pixel in, those its
