@@ -242,6 +242,108 @@ fn p85_change_canvas_height_keeps_the_picture_at_the_top() {
     assert_eq!(look(&paint, 480), before);
 }
 
+/// Where the canvas mark `id` was drawn last.
+fn canvas_mark(paint: &PaintDriver, id: &str) -> egui::Pos2 {
+    let name = format!("mark.{id}");
+    sue_paint::shown_buttons(&paint.ctx)
+        .into_iter()
+        .find(|(found, _)| *found == name)
+        .map(|(_, area)| area.center())
+        .unwrap()
+}
+
+/// The second number of "What lies between ... px and ... px".
+fn says_line(paint: &mut PaintDriver) -> u32 {
+    let shown = paint.settle(1);
+    let (words, _) = shown
+        .iter()
+        .find(|(text, _)| text.starts_with("What lies between"))
+        .unwrap();
+    let mut numbers = words.split(' ').filter_map(|word| word.parse().ok());
+    numbers.nth(1).unwrap()
+}
+
+#[test]
+fn p85_change_canvas_height_puts_room_in_at_a_line() {
+    let (host, root) = runtime("p85-canvas-line");
+    last_canvas(&root, 320, 480);
+    let mut paint = PaintDriver::with(host, root);
+    paint.command("tool.pick.pen");
+    paint.settle(4);
+    line(&mut paint, -80.0);
+    line(&mut paint, 80.0);
+    let before = look(&paint, 480);
+    let depth = paint.runtime.engine.history.depth();
+    let row = 320 * 4;
+
+    // Room between the two strokes: the lower one goes down.
+    paint.command("edit.canvas_height");
+    paint.settle(4);
+    paint.click_text("A line");
+    paint.settle(4);
+    assert!(says(&mut paint, "What lies below the line moves"));
+    super::paint_anim::fill(&mut paint, "Line", "240");
+    super::paint_anim::fill(&mut paint, "Height", "600");
+    paint.click_text("OK");
+    paint.settle(8);
+    assert_eq!(canvas(&paint), [320, 600]);
+    assert_eq!(paint.runtime.engine.history.depth(), depth + 1);
+    let longer = look(&paint, 600);
+    assert_eq!(longer[..240 * row], before[..240 * row]);
+    assert!(
+        longer[240 * row..360 * row]
+            .iter()
+            .all(|value| *value == 255)
+    );
+    assert_eq!(longer[360 * row..], before[240 * row..]);
+
+    // The same room out again, above a line at its lower edge.
+    paint.command("edit.canvas_height");
+    paint.settle(4);
+    paint.click_text("A line");
+    paint.settle(4);
+    super::paint_anim::fill(&mut paint, "Line", "360");
+    super::paint_anim::fill(&mut paint, "Height", "480");
+    assert!(says(&mut paint, "between 240 px and 360 px is taken out"));
+    paint.click_text("OK");
+    paint.settle(8);
+    assert_eq!(canvas(&paint), [320, 480]);
+    assert_eq!(look(&paint, 480), before);
+
+    // The line's edge dragged up on the canvas takes out what is above.
+    paint.command("edit.canvas_height");
+    paint.settle(4);
+    paint.click_text("A line");
+    paint.settle(4);
+    let edge = canvas_mark(&paint, "canvas_size.6");
+    paint.drag(
+        edge,
+        edge - egui::vec2(0.0, 40.0),
+        egui::PointerButton::Primary,
+    );
+    paint.settle(4);
+    assert!(says(&mut paint, "is taken out"));
+    // The line itself, held away from its handle, goes down with it.
+    let line = says_line(&mut paint);
+    let handle = canvas_mark(&paint, "canvas_size.8") + egui::vec2(12.0, 0.0);
+    paint.drag(
+        handle,
+        handle + egui::vec2(0.0, 30.0),
+        egui::PointerButton::Primary,
+    );
+    paint.settle(4);
+    assert!(says_line(&mut paint) > line);
+    paint.click_text("OK");
+    paint.settle(8);
+    assert!(canvas(&paint)[1] < 480);
+    for _ in 0..3 {
+        paint.command("edit.undo");
+        paint.settle(4);
+    }
+    assert_eq!(canvas(&paint), [320, 480]);
+    assert_eq!(look(&paint, 480), before);
+}
+
 fn stack(paint: &PaintDriver) -> Vec<EntityId> {
     let arena = &paint.runtime.engine.world.arena;
     sue_paint::doc::layers(arena, picture(paint))

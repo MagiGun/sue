@@ -552,8 +552,13 @@ fn canvas_height(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) 
         return;
     };
     let drawn = doc::drawn_height(&cx.world.arena, picture);
+    let middle = paint.doc().map_or(size[1] / 2, |doc| {
+        let viewport = paint.viewport;
+        let at = doc.view.to_picture(viewport, size, viewport.center());
+        at.y.max(0.0).round() as u32
+    });
     paint.dialog = Some(Dialog::Canvas(crate::dialogs::CanvasDialog::tall(
-        size, picture, drawn,
+        size, picture, drawn, middle,
     )));
 }
 

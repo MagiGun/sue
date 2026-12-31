@@ -4,7 +4,7 @@
 //! with the pixels, so an edit draws them again where they were.
 
 use sue_core::txn::{SetExtension, SetProperty};
-use sue_core::{Arena, EntityId, Value};
+use sue_core::{Arena, Entity, EntityId, Value};
 
 use super::convert::move_shapes;
 use super::{Edit, TEXT, raster};
@@ -84,11 +84,7 @@ pub(super) fn source_carried(
     }
     for key in [manga::PANELS, manga::SHAPES] {
         if let Some(shapes) = text(key) {
-            edit = edit.then(SetProperty::new(
-                layer,
-                key,
-                move_shapes(shapes, shift, scale),
-            ));
+            edit = edit.then(SetProperty::new(layer, key, move_shapes(shapes, place)));
         }
     }
     if (wide - 1.0).abs() < f32::EPSILON {
@@ -113,6 +109,98 @@ pub(super) fn source_carried(
     }
     for (key, value) in crate::effects::scaled(entity, f64::from(wide)) {
         edit = edit.then(SetProperty::new(layer, key, value));
+    }
+    edit
+}
+
+/// The middle of the words of text layer `entity`, in its own pixels.
+pub(super) fn middle_of_words(entity: &Entity) -> Option<[f32; 2]> {
+    if entity.class() != TEXT {
+        return None;
+    }
+    let area: Vec<f32> = entity
+        .property("text.box")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .split(',')
+        .filter_map(|number| number.trim().parse().ok())
+        .collect();
+    if let [x0, y0, x1, y1] = area[..] {
+        return Some([(x0 + x1) / 2.0, (y0 + y1) / 2.0]);
+    }
+    let number = |key: &str| entity.property(key).and_then(Value::as_f64);
+    Some([number("text.x")? as f32, number("text.y")? as f32])
+}
+
+/// `edit` followed by turning or mirroring what else `layer` is drawn
+/// from, as `point` turns or mirrors the layer's own pixels. Words are
+/// drawn upright: they keep their middle.
+pub(super) fn source_turned(
+    arena: &Arena,
+    layer: EntityId,
+    mut edit: Edit,
+    point: impl Fn([f32; 2]) -> [f32; 2],
+) -> Edit {
+    let Ok(entity) = arena.get_by_id(layer) else {
+        return edit;
+    };
+    let text = |key: &str| entity.property(key).and_then(Value::as_str);
+    if let Some(mut lines) = text(manga::EFFECT_SPEC).and_then(EffectLines::decode) {
+        (lines.a, lines.b) = (point(lines.a), point(lines.b));
+        edit = edit.then(SetProperty::new(layer, manga::EFFECT_SPEC, lines.encode()));
+    }
+    if let Some(panels) = text(manga::PANELS) {
+        let mut panels = manga::decode_panels(panels);
+        for corner in panels.iter_mut().flatten() {
+            *corner = point(*corner);
+        }
+        edit = edit.then(SetProperty::new(
+            layer,
+            manga::PANELS,
+            manga::encode_panels(&panels),
+        ));
+    }
+    if let Some(shapes) = text(manga::SHAPES) {
+        let shapes: Vec<_> = manga::decode_shapes(shapes)
+            .iter()
+            .map(|shape| shape.mapped(&point))
+            .collect();
+        edit = edit.then(SetProperty::new(
+            layer,
+            manga::SHAPES,
+            manga::encode_shapes(&shapes),
+        ));
+    }
+    if entity.class() != TEXT {
+        return edit;
+    }
+    if let Some(path) = text("text.path").filter(|path| !path.is_empty()) {
+        let numbers: Vec<f32> = path
+            .split([',', ';'])
+            .filter_map(|number| number.trim().parse().ok())
+            .collect();
+        let points: Vec<String> = numbers
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|at| point(*at))
+            .map(|[x, y]| format!("{x},{y}"))
+            .collect();
+        edit = edit.then(SetProperty::new(layer, "text.path", points.join(";")));
+    }
+    let Some(middle) = middle_of_words(entity) else {
+        return edit;
+    };
+    let to = point(middle);
+    let by = [to[0] - middle[0], to[1] - middle[1]];
+    for (key, axis) in [("text.x", 0), ("text.y", 1)] {
+        if let Some(at) = entity.property(key).and_then(Value::as_f64) {
+            edit = edit.then(SetProperty::new(layer, key, at + f64::from(by[axis])));
+        }
+    }
+    if let Some(area) = text("text.box") {
+        let area = numbers_with(area, |value, axis| value + by[axis % 2]);
+        edit = edit.then(SetProperty::new(layer, "text.box", area));
     }
     edit
 }

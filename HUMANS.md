@@ -3511,6 +3511,13 @@ canvas. The picture stays at the top. If something drawn lies below the new
 edge, the dialog says how far down the drawing reaches. Undo brings it all
 back in one step.
 
+For more or less room between two panels, set **Change at** to **A line**. The
+line starts in the middle of what you see; drag it to the place, then drag its
+edge down for more room or up to take room out, or type both numbers. All that
+lies below moves on every layer. Words and balloons on the line stay whole and
+go up or down with their middle, a panel on it grows or shrinks, and rulers
+and notes go along.
+
 ### Tones of the same settings
 
 Select an area and choose Layer, New Layer, Tone. With "Add to the layer with

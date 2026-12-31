@@ -13,6 +13,8 @@ use crate::doc;
 pub(crate) enum Canvas {
     /// It becomes `size` large, its old corner lying at `shift`.
     Resized { size: [u32; 2], shift: [i64; 2] },
+    /// It becomes `size` large by a band put in or taken out.
+    Banded { size: [u32; 2], band: doc::Band },
     /// It turns a quarter, to the right or to the left.
     Turned { right: bool },
     /// It is mirrored across, up and down, or both.
@@ -53,6 +55,15 @@ pub(crate) fn follow_canvas(
                     [on(size[0] as f32, 0) as u32, on(size[1] as f32, 1) as u32],
                 )
             }
+            // A drawing stays in one piece.
+            Canvas::Banded { size, band } => {
+                let scale = scale_on(entity, old);
+                let high = doc::raster(arena, sheet).map_or(0, RasterTile2D::height);
+                let middle = (y as f32 + high as f32 / 2.0) / scale[1];
+                let by = band.whole(middle) as f32 * scale[1];
+                let on = |value: u32, axis: usize| (value as f32 * scale[axis]).round() as u32;
+                ([x, y + by.round() as i64], [on(size[0], 0), on(size[1], 1)])
+            }
             Canvas::Turned { .. } | Canvas::Flipped { .. } => {
                 let Some(raster) = doc::raster(arena, sheet) else {
                     continue;
@@ -73,7 +84,7 @@ pub(crate) fn follow_canvas(
                         ],
                         drawn,
                     ),
-                    Canvas::Resized { .. } => continue,
+                    Canvas::Resized { .. } | Canvas::Banded { .. } => continue,
                 }
             }
         };
@@ -94,6 +105,6 @@ fn turned(raster: &RasterTile2D, what: Canvas) -> Option<RasterTile2D> {
     match what {
         Canvas::Turned { right } => doc::turned(raster, right).ok(),
         Canvas::Flipped { across, down } => doc::mirrored(raster, across, down).ok(),
-        Canvas::Resized { .. } => None,
+        Canvas::Resized { .. } | Canvas::Banded { .. } => None,
     }
 }

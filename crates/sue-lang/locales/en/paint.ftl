@@ -7525,6 +7525,12 @@ page-cannot-be-cut = its pixels cannot be cut
 change-canvas-height = Change Canvas Height
 canvas-height-cuts = The drawing reaches down to { $drawn } px. What lies below { $height } px is cut off.
 canvas-height-drag = The picture stays at the top. The lower edge can be dragged on the canvas.
+canvas-height-where = Change at
+canvas-height-bottom = Lower edge
+canvas-height-line = A line
+canvas-height-line-at = Line
+canvas-height-out = What lies between { $top } px and { $bottom } px is taken out.
+canvas-height-line-drag = What lies below the line moves. Both can be dragged on the canvas: the line and its edge.
 
 ## Tones of the same settings in one layer
 simple-tone-into = Add to the layer with the same tone

@@ -43,7 +43,9 @@ Writer and Sue VE are gone. Sue is now free software under the AGPL.
   one file or two, and layer comps, each in a folder of its own.
 - Change Canvas Height has its own small dialog. The picture stays at
   the top, the lower edge can be dragged on the canvas, and it says when
-  drawing would be cut off.
+  drawing would be cut off. It can also put room in at a line, between
+  two panels of a webtoon, or take it out: what lies below moves, and
+  words, balloons and whole lines stay in one piece.
 - A new tone can go into the layer that has the same tone already
   (Simple Tone Settings, with a selection). Merge Down keeps two layers
   of the same tone as one tone you can still change, when the picture
@@ -959,7 +961,7 @@ Writer and Sue VE are gone. Sue is now free software under the AGPL.
   lines, words, frame borders, effect lines and border effects. Editing
   them afterwards drew them at their old size. Vector lines also keep
   their brush's angle and their symmetry when the canvas is turned or
-  flipped.
+  flipped, and frame borders, balloons and effect lines their shapes.
 
 - Undo in a new or opened canvas stops where it started. One step too
   many used to close it.

@@ -1212,6 +1212,215 @@ fn vector_lines_draw_the_same_after_the_canvas_changes() {
 }
 
 #[test]
+fn room_at_a_line_moves_what_lies_below_it_in_one_piece() {
+    use crate::manga::{self, Shape};
+    let (mut arena, picture, mut history, first) = picture_of(60, 100);
+    let mut add = |arena: &mut Arena, entity: sue_core::Entity| {
+        let id = entity.id();
+        let spawn = landed(arena, picture, None, entity);
+        history.apply(arena, spawn).unwrap();
+        id
+    };
+    let solid = |color: [u8; 4]| {
+        let bytes = color.repeat(60 * 100);
+        RasterTile2D::from_bytes(60, 100, PixelFormat::Rgba8, bytes).unwrap()
+    };
+    let clear = raster(&arena, first).unwrap().clone();
+    // A painted layer, one pixel to the right and two down.
+    let paint = add(
+        &mut arena,
+        sue_core::Entity::new("Paint", solid([200, 0, 0, 255]))
+            .with_property(picture::X, 1_i64)
+            .with_property(picture::Y, 2_i64),
+    );
+    // Words whose middle lies above the line though they cross it, and
+    // some in a balloon that goes down.
+    let text = |area: &str, y: f64| {
+        sue_core::Entity::new("Words", clear.clone())
+            .with_class(TEXT)
+            .with_property("text.x", 5.0)
+            .with_property("text.y", y)
+            .with_property("text.box", area)
+    };
+    let stays = add(&mut arena, text("38,30,58,48", 44.0));
+    let goes = add(&mut arena, text("10,34,30,42", 40.0));
+    let balloons = [
+        Shape::Ellipse([5.0, 30.0, 35.0, 60.0]),
+        Shape::Tail([[18.0, 56.0], [24.0, 56.0], [22.0, 70.0]]),
+        Shape::Rounded([40.0, 2.0, 58.0, 20.0]),
+    ];
+    let drawn = manga::render_balloons(&balloons, 60, 100, 2.0);
+    let drawn = RasterTile2D::from_bytes(60, 100, PixelFormat::Rgba8, drawn).unwrap();
+    let balloon = add(
+        &mut arena,
+        sue_core::Entity::new("Balloons", drawn)
+            .with_class(manga::BALLOON)
+            .with_property(manga::SHAPES, manga::encode_shapes(&balloons))
+            .with_property(manga::LINE, 2.0),
+    );
+    let panels = vec![
+        manga::rectangle([4.0, 4.0], [56.0, 30.0]),
+        manga::rectangle([4.0, 36.0], [56.0, 96.0]),
+    ];
+    let drawn = manga::render_frames(&panels, 60, 100, 2.0, [255; 3]);
+    let drawn = RasterTile2D::from_bytes(60, 100, PixelFormat::Rgba8, drawn).unwrap();
+    let frames = add(
+        &mut arena,
+        sue_core::Entity::new("Frames", drawn)
+            .with_class(manga::FRAME)
+            .with_property(manga::PANELS, manga::encode_panels(&panels))
+            .with_property(manga::BORDER, 2.0),
+    );
+    let tip = crate::brush::Tip {
+        size: 4.0,
+        ..Default::default()
+    };
+    let stroke =
+        |a: [f32; 2], b: [f32; 2]| crate::vector::figure_line(&[a, b], tip, [[0.0; 3]; 2], true);
+    let strokes = [
+        stroke([10.0, 10.0], [50.0, 20.0]),
+        stroke([30.0, 30.0], [30.0, 80.0]),
+        stroke([10.0, 60.0], [50.0, 70.0]),
+    ];
+    let (spawn, lines) =
+        add_vector_lines(&arena, picture, None, "Ink".to_owned(), &strokes).unwrap();
+    history.apply(&mut arena, spawn).unwrap();
+
+    let read = |arena: &Arena, id: EntityId, key: &str| {
+        let entity = arena.get_by_id(id).unwrap();
+        entity
+            .property(key)
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+    };
+    let red = |arena: &Arena| -> Vec<bool> {
+        let tile = raster(arena, paint).unwrap();
+        let (pixels, _) = tile.bytes().unwrap().as_chunks::<4>();
+        (0..tile.height() as usize)
+            .map(|y| pixels[y * 60 + 30][3] > 0)
+            .collect()
+    };
+
+    // Twenty rows in at row 40.
+    let edit = change_height(&arena, picture, Band { at: 40, by: 20 }).unwrap();
+    undo_pair(&mut arena, &mut history, edit);
+    assert_eq!(size_of(&arena, picture), Ok([60, 120]));
+    let rows = red(&arena);
+    assert_eq!(rows.len(), 120);
+    for (y, shown) in rows.iter().enumerate() {
+        assert_eq!(*shown, (2..40).contains(&y) || y >= 60, "row {y}");
+    }
+    assert_eq!(read(&arena, stays, "text.box").unwrap(), "38,30,58,48");
+    assert_eq!(read(&arena, goes, "text.box").unwrap(), "10,54,30,62");
+    let shapes = manga::decode_shapes(&read(&arena, balloon, manga::SHAPES).unwrap());
+    assert_eq!(shapes[0], balloons[0].moved([0.0, 20.0]));
+    assert_eq!(shapes[1], balloons[1].moved([0.0, 20.0]));
+    assert_eq!(shapes[2], balloons[2]);
+    let drawn = manga::render_balloons(&shapes, 60, 120, 2.0);
+    assert_eq!(raster(&arena, balloon).unwrap().bytes().unwrap(), drawn);
+    let taller = manga::decode_panels(&read(&arena, frames, manga::PANELS).unwrap());
+    assert_eq!(taller[0], panels[0]);
+    assert_eq!(taller[1], manga::rectangle([4.0, 36.0], [56.0, 116.0]));
+    let drawn = manga::render_frames(&taller, 60, 120, 2.0, [255; 3]);
+    assert_eq!(raster(&arena, frames).unwrap().bytes().unwrap(), drawn);
+    let kept = crate::vector::layer_lines(&arena, lines);
+    let ends = |index: usize| {
+        let samples = &kept[index].samples;
+        [samples[0].at[1], samples[samples.len() - 1].at[1]]
+    };
+    assert_eq!(
+        [ends(0), ends(1), ends(2)],
+        [[10., 20.], [30., 100.], [80., 90.]]
+    );
+    let (shown, drawn) = shown_and_drawn(&arena, lines);
+    assert_eq!(shown, drawn);
+
+    // The same rows out again: as it was, where nothing was in them.
+    let edit = change_height(&arena, picture, Band { at: 40, by: -20 }).unwrap();
+    undo_pair(&mut arena, &mut history, edit);
+    assert_eq!(size_of(&arena, picture), Ok([60, 100]));
+    assert!(red(&arena)[2..].iter().all(|shown| *shown));
+    let back = manga::decode_panels(&read(&arena, frames, manga::PANELS).unwrap());
+    assert_eq!(back, panels);
+    // A line in what is taken out goes with it.
+    let edit = change_height(&arena, picture, Band { at: 55, by: -30 }).unwrap();
+    undo_pair(&mut arena, &mut history, edit);
+    assert_eq!(crate::vector::layer_lines(&arena, lines).len(), 2);
+    assert!(change_height(&arena, picture, Band { at: 0, by: -70 }).is_err());
+}
+
+#[test]
+fn frames_balloons_and_words_turn_with_the_canvas() {
+    use crate::manga::{self, Shape};
+    let (mut arena, picture, mut history, first) = picture_of(60, 40);
+    let clear = raster(&arena, first).unwrap().clone();
+    let mut add = |entity: sue_core::Entity| {
+        let id = entity.id();
+        let spawn = landed(&arena, picture, None, entity);
+        history.apply(&mut arena, spawn).unwrap();
+        id
+    };
+    let panels = vec![
+        manga::rectangle([4.0, 4.0], [30.0, 36.0]),
+        vec![[34.0, 4.0], [56.0, 4.0], [56.0, 36.0], [40.0, 36.0]],
+    ];
+    let drawn = manga::render_frames(&panels, 60, 40, 2.0, [255; 3]);
+    let drawn = RasterTile2D::from_bytes(60, 40, PixelFormat::Rgba8, drawn).unwrap();
+    let frames = add(sue_core::Entity::new("Frames", drawn)
+        .with_class(manga::FRAME)
+        .with_property(manga::PANELS, manga::encode_panels(&panels)));
+    let balloons = [
+        Shape::Ellipse([5.0, 6.0, 35.0, 22.0]),
+        Shape::Tail([[18.0, 20.0], [24.0, 20.0], [22.0, 36.0]]),
+    ];
+    let drawn = manga::render_balloons(&balloons, 60, 40, 2.0);
+    let drawn = RasterTile2D::from_bytes(60, 40, PixelFormat::Rgba8, drawn).unwrap();
+    let balloon = add(sue_core::Entity::new("Balloons", drawn)
+        .with_class(manga::BALLOON)
+        .with_property(manga::SHAPES, manga::encode_shapes(&balloons)));
+    let words = add(sue_core::Entity::new("Words", clear)
+        .with_class(TEXT)
+        .with_property("text.x", 10.0)
+        .with_property("text.y", 16.0)
+        .with_property("text.box", "10,10,30,18"));
+    let read = |arena: &Arena, id: EntityId, key: &str| {
+        let entity = arena.get_by_id(id).unwrap();
+        let text = entity.property(key).and_then(Value::as_str);
+        text.unwrap().to_owned()
+    };
+    // What they keep draws what they show.
+    let same = |arena: &Arena, step: &str| {
+        let near = |id: EntityId, drawn: Vec<u8>| {
+            let shown = raster(arena, id).unwrap().bytes().unwrap();
+            let apart = shown
+                .iter()
+                .zip(&drawn)
+                .filter(|(a, b)| a.abs_diff(**b) > 60);
+            assert!(apart.count() < 24, "{step}");
+        };
+        let [w, h] = size_of(arena, picture).unwrap();
+        let panels = manga::decode_panels(&read(arena, frames, manga::PANELS));
+        near(frames, manga::render_frames(&panels, w, h, 2.0, [255; 3]));
+        let shapes = manga::decode_shapes(&read(arena, balloon, manga::SHAPES));
+        near(balloon, manga::render_balloons(&shapes, w, h, 2.0));
+    };
+    same(&arena, "as drawn");
+    let edit = rotate_canvas(&arena, picture, true).unwrap();
+    undo_pair(&mut arena, &mut history, edit);
+    same(&arena, "turned right");
+    // Their middle was at 20, 14: 26 from the right after the turn.
+    assert_eq!(read(&arena, words, "text.box"), "16,16,36,24");
+    let edit = flip_canvas(&arena, picture, true, false, "Flip").unwrap();
+    undo_pair(&mut arena, &mut history, edit);
+    same(&arena, "mirrored");
+    let edit = rotate_canvas(&arena, picture, true).unwrap();
+    undo_pair(&mut arena, &mut history, edit);
+    let edit = flip_canvas(&arena, picture, false, true, "Flip").unwrap();
+    undo_pair(&mut arena, &mut history, edit);
+    same(&arena, "turned and mirrored");
+}
+
+#[test]
 fn a_new_resolution_scales_words_borders_and_effect_lines() {
     let (mut arena, picture, mut history, first) = picture_of(40, 30);
     let lines = crate::manga::EffectLines {

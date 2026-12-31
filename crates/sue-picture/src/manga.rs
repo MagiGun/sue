@@ -11,7 +11,7 @@
 //! one outline. Both draw again from their shapes after
 //! every edit, so edits stay sharp.
 
-use sue_core::{PixelFormat, RasterTile2D};
+use sue_core::{Arena, EntityId, PixelFormat, RasterTile2D, Value};
 
 /// The class of a frame border layer.
 pub const FRAME: &str = "sue.paint.frame";
@@ -244,6 +244,44 @@ pub fn render_frames(
     out
 }
 
+/// A folder made by the Frame Border tool for one frame (`Bool`): its
+/// mask follows the panels of the frame border layer in it. Saved data.
+pub const FRAME_FOLDER: &str = "frame.folder";
+
+/// `true` if `folder` is a frame folder ([`FRAME_FOLDER`]).
+#[must_use]
+pub fn is_frame_folder(arena: &Arena, folder: EntityId) -> bool {
+    arena.get_by_id(folder).is_ok_and(|entity| {
+        entity
+            .property(FRAME_FOLDER)
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
+    })
+}
+
+/// How much of each pixel of a `size` picture the panels cover, 0 to
+/// 255: a frame folder's mask.
+#[must_use]
+pub fn panel_cover(panels: &[Panel], [width, height]: [u32; 2]) -> Vec<u8> {
+    let mut out = vec![0_u8; (width * height) as usize];
+    for panel in panels {
+        let [x0, y0, x1, y1] = panel.iter().fold(
+            [f32::MAX, f32::MAX, f32::MIN, f32::MIN],
+            |[x0, y0, x1, y1], p| [x0.min(p[0]), y0.min(p[1]), x1.max(p[0]), y1.max(p[1])],
+        );
+        let clamp = |value: f32, top: u32| (value.max(0.0) as u32).min(top);
+        for y in clamp(y0 - 1.0, height)..clamp(y1 + 2.0, height) {
+            for x in clamp(x0 - 1.0, width)..clamp(x1 + 2.0, width) {
+                let d = outside(panel, [x as f32 + 0.5, y as f32 + 0.5]);
+                let cover = ((0.5 - d).clamp(0.0, 1.0) * 255.0).round() as u8;
+                let at = &mut out[(y * width + x) as usize];
+                *at = (*at).max(cover);
+            }
+        }
+    }
+    out
+}
+
 /// Panels as text: each panel's points as `x,y`, panels apart by `;`.
 #[must_use]
 pub fn encode_panels(panels: &[Panel]) -> String {
@@ -392,8 +430,31 @@ impl Shape {
         }
     }
 
+    /// It moved by `by`.
+    #[must_use]
+    pub fn moved(&self, by: [f32; 2]) -> Self {
+        self.mapped(&|p: [f32; 2]| [p[0] + by[0], p[1] + by[1]])
+    }
+
+    /// It where `point` puts it: moved, turned by quarters or mirrored.
+    pub(crate) fn mapped(&self, point: &impl Fn([f32; 2]) -> [f32; 2]) -> Self {
+        let area = |[x0, y0, x1, y1]: [f32; 4]| {
+            let (a, b) = (point([x0, y0]), point([x1, y1]));
+            let (low, high) = (|i: usize| a[i].min(b[i]), |i: usize| a[i].max(b[i]));
+            [low(0), low(1), high(0), high(1)]
+        };
+        match self {
+            Self::Ellipse(rect) => Self::Ellipse(area(*rect)),
+            Self::Rounded(rect) => Self::Rounded(area(*rect)),
+            Self::Cloud(rect) => Self::Cloud(area(*rect)),
+            Self::Flash(rect) => Self::Flash(area(*rect)),
+            Self::Tail(points) => Self::Tail(points.map(point)),
+            Self::Drawn(points) => Self::Drawn(points.iter().copied().map(point).collect()),
+        }
+    }
+
     /// Its box, `[x0, y0, x1, y1]`.
-    fn bounds(&self) -> [f32; 4] {
+    pub(crate) fn bounds(&self) -> [f32; 4] {
         let around = |points: &[[f32; 2]]| {
             points.iter().fold(
                 [f32::MAX, f32::MAX, f32::MIN, f32::MIN],

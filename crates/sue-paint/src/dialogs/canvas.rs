@@ -33,13 +33,22 @@ pub(crate) struct CanvasDialog {
     /// The picture it changes: the box shows on it alone, and OK does
     /// nothing once another picture is in front.
     pub picture: Option<EntityId>,
-    /// Change Canvas Height: only the height changes, at the bottom. How
-    /// far down the drawing reaches, in pixels.
+    /// Change Canvas Height: only the height changes. How far down the
+    /// drawing reaches, in pixels.
     pub drawn: Option<u32>,
+    /// Change Canvas Height at a line, this many pixels from the top:
+    /// what lies below it moves. `None` while the lower edge moves.
+    pub line: Option<u32>,
+    /// Where the line is first put: the middle of what is in sight.
+    pub middle: u32,
 }
 
 /// The most pixels a side of the canvas takes.
 const MOST: i64 = 30_000;
+
+/// How far from the middle of the canvas the handles of Change Canvas
+/// Height's line stand at least, as a part of the view's width.
+const BESIDE: f32 = 0.42;
 
 /// How near the pointer must come to one of the canvas box's handles, in
 /// screen points, to grab it.
@@ -55,23 +64,56 @@ impl CanvasDialog {
             placed: None,
             picture,
             drawn: None,
+            line: None,
+            middle: size[1] / 2,
         }
     }
 
     /// Change Canvas Height for `picture`, whose drawing reaches `drawn`
-    /// pixels down: it keeps to the top.
-    pub(crate) fn tall(size: [u32; 2], picture: EntityId, drawn: u32) -> Self {
+    /// pixels down: it keeps to the top. Row `middle` is in the middle of
+    /// what is in sight.
+    pub(crate) fn tall(size: [u32; 2], picture: EntityId, drawn: u32, middle: u32) -> Self {
         Self {
             anchor: 1,
             drawn: Some(drawn),
+            middle: middle.clamp(1, size[1].max(2) - 1),
             ..Self::new(size, Some(picture))
         }
     }
 
     /// Whether the box has a handle `index` (see [`Self::dragged`]):
-    /// only the lower edge's while the height alone changes.
+    /// only the lower edge's while the height alone changes, or the
+    /// line's and its edge's.
     fn has_handle(&self, index: usize) -> bool {
-        self.drawn.is_none() || index == 6
+        match (self.drawn, self.line) {
+            (None, _) => index < 8,
+            (Some(_), None) => index == 6,
+            (Some(_), Some(_)) => index == 6 || index == 8,
+        }
+    }
+
+    /// How many rows are added, or taken away when less than 0.
+    fn grows(&self) -> i64 {
+        i64::from(self.size[1]) - i64::from(self.old[1])
+    }
+
+    /// The rows put in below the line, or taken out above it.
+    pub(crate) fn band(&self) -> Option<doc::Band> {
+        let line = i64::from(self.line?);
+        let by = self.grows();
+        Some(doc::Band {
+            at: (line + by.min(0)).max(0) as u32,
+            by,
+        })
+    }
+
+    /// Height and line as near to what they are as they can be: no more
+    /// goes out than lies above the line.
+    fn settle(&mut self) {
+        if let Some(line) = &mut self.line {
+            *line = (*line).min(self.old[1]);
+            self.size[1] = self.size[1].max((self.old[1] - *line).max(1));
+        }
     }
 
     /// The new canvas in the old picture's pixels: left, top, right and
@@ -91,6 +133,18 @@ impl CanvasDialog {
     /// `by` picture pixels from this box: the new size and place.
     #[must_use]
     pub(crate) fn dragged(&self, handle: usize, by: [i64; 2]) -> Self {
+        if let Some(line) = self.line {
+            let mut next = *self;
+            if handle == 8 {
+                let least = (-self.grows()).max(0);
+                let line = (i64::from(line) + by[1]).clamp(least, i64::from(self.old[1]));
+                next.line = Some(line as u32);
+            } else {
+                next.size[1] = (i64::from(self.size[1]) + by[1]).clamp(1, MOST) as u32;
+            }
+            next.settle();
+            return next;
+        }
         let [mut left, mut top, mut right, mut bottom] = self.rect();
         let (moves_left, moves_top, moves_right, moves_bottom) = match handle {
             0 => (true, true, false, false),
@@ -390,6 +444,30 @@ pub(super) fn canvas_ui(ui: &mut Ui, canvas: &mut CanvasDialog, theme: &Theme) -
 fn height_ui(ui: &mut Ui, canvas: &mut CanvasDialog, drawn: u32, theme: &Theme) -> Outcome {
     let mut typed = None;
     form_grid(ui, "sue-paint-canvas-tall", theme, |form| {
+        let name = tr!("canvas-height-where");
+        form.row(&name, |ui| {
+            let places = [tr!("canvas-height-bottom"), tr!("canvas-height-line")];
+            let now = usize::from(canvas.line.is_some());
+            let strip = sue_wm::ui::segmented("sue-paint-canvas-where", &places, Some(now));
+            match strip.show(ui, theme).picked {
+                Some(0) => canvas.line = None,
+                Some(_) if now == 0 => canvas.line = Some(canvas.middle),
+                _ => {}
+            }
+        });
+        if let Some(line) = &mut canvas.line {
+            let name = tr!("canvas-height-line-at");
+            form.row(&name, |ui| {
+                let mut at = f64::from(*line);
+                let field = number_field("sue-paint-canvas-line", &mut at)
+                    .range(0.0..=f64::from(canvas.old[1]))
+                    .suffix(&tr!("px"))
+                    .label(&name)
+                    .show(ui, theme);
+                tip(field, &name, "", theme);
+                *line = at.round() as u32;
+            });
+        }
         let name = bare(tr!("height"));
         form.row(&name, |ui| {
             let mut height = f64::from(canvas.size[1]);
@@ -403,6 +481,7 @@ fn height_ui(ui: &mut Ui, canvas: &mut CanvasDialog, drawn: u32, theme: &Theme) 
             canvas.size[1] = height.round() as u32;
         });
     });
+    canvas.settle();
     note(
         ui,
         &tr!("now-by-px", value = canvas.old[0], value2 = canvas.old[1]),
@@ -412,7 +491,15 @@ fn height_ui(ui: &mut Ui, canvas: &mut CanvasDialog, drawn: u32, theme: &Theme) 
     // time to read it. It takes the place of the hint, so the dialog
     // keeps its size.
     let height = typed.map_or(canvas.size[1], |typed| typed.round() as u32);
-    if height < drawn {
+    if let Some(line) = canvas.line {
+        let out = canvas.old[1].saturating_sub(height).min(line);
+        if out > 0 {
+            let words = tr!("canvas-height-out", top = line - out, bottom = line);
+            ui.add(egui::Label::new(words).wrap());
+        } else {
+            note(ui, &tr!("canvas-height-line-drag"), theme);
+        }
+    } else if height < drawn {
         ui.add(egui::Label::new(tr!("canvas-height-cuts", drawn = drawn, height = height)).wrap());
     } else {
         note(ui, &tr!("canvas-height-drag"), theme);
@@ -435,12 +522,18 @@ impl SuePaint {
             return;
         };
         let painter = ui.painter().with_clip_rect(viewport);
-        let points = canvas_size_points(canvas, |p| {
+        let points = canvas_size_points(canvas, viewport.width() * BESIDE / view.zoom, |p| {
             view.to_screen(viewport, size, egui::pos2(p[0], p[1]))
         });
         // What the new canvas leaves out of the old picture, dimmed.
         let [left, top, right, bottom] = canvas.rect().map(|value| value as f32);
         let (w, h) = (size[0] as f32, size[1] as f32);
+        // At a line, what goes out lies between it and its edge.
+        let out = canvas.band().map(|band| {
+            let at = band.at as f32;
+            [0.0, at, w, at - band.by.min(0) as f32]
+        });
+        let bottom = if out.is_some() { h } else { bottom };
         let screen = |x: f32, y: f32| view.to_screen(viewport, size, egui::pos2(x, y));
         let shade = theme.scrim();
         for [x0, y0, x1, y1] in [
@@ -448,6 +541,7 @@ impl SuePaint {
             [0.0, bottom.min(h), w, h],
             [0.0, top.max(0.0), left.max(0.0), bottom.min(h)],
             [right.min(w), top.max(0.0), w, bottom.min(h)],
+            out.unwrap_or_default(),
         ] {
             if x1 > x0 && y1 > y0 {
                 painter.add(egui::Shape::convex_polygon(
@@ -494,16 +588,31 @@ impl SuePaint {
         let Some(view) = self.doc().map(|doc| doc.view) else {
             return false;
         };
-        let points = canvas_size_points(canvas, |p| {
+        let points = canvas_size_points(canvas, viewport.width() * BESIDE / view.zoom, |p| {
             view.to_screen(viewport, size, egui::pos2(p[0], p[1]))
         });
+        // The line and its edge are held anywhere along them.
+        let along = |from: egui::Pos2, to: egui::Pos2| {
+            let way = to - from;
+            let part = (pos - from).dot(way) / way.length_sq().max(f32::EPSILON);
+            pos.distance(from + way * part.clamp(0.0, 1.0))
+        };
         let near = points
             .iter()
             .enumerate()
-            .map(|(index, at)| (index, at.distance(pos)))
-            .filter(|(index, distance)| canvas.has_handle(*index) && *distance <= REACH)
-            .min_by(|a, b| a.1.total_cmp(&b.1))
-            .map(|(index, _)| index);
+            .filter(|(index, _)| canvas.has_handle(*index))
+            .map(|(index, at)| {
+                let apart = at.distance(pos);
+                let reach = match index {
+                    8 => along(points[0], points[1]),
+                    6 if canvas.line.is_some() => along(points[3], points[2]),
+                    _ => apart,
+                };
+                (index, reach, apart)
+            })
+            .filter(|(_, reach, _)| *reach <= REACH)
+            .min_by(|a, b| (a.1.round().total_cmp(&b.1.round())).then(a.2.total_cmp(&b.2)))
+            .map(|(index, ..)| index);
         let inside = canvas.drawn.is_none() && egui::Rect::from_points(&points[..4]).contains(pos);
         let Some(handle) = near.or(inside.then_some(8)) else {
             return false;
@@ -543,13 +652,34 @@ impl SuePaint {
 }
 
 /// The screen points of `canvas`'s box handles: its four corners from
-/// the top left clockwise, then the middles of its sides from the top.
+/// the top left clockwise, then the middles of its sides from the top,
+/// then the line of Change Canvas Height. At a line the box is what is
+/// put in or taken out there: the line's handle is at the left, its
+/// edge's at the right, both at least `beside` picture pixels from the
+/// middle, clear of the dialog there on a narrow page too.
 fn canvas_size_points(
     canvas: &CanvasDialog,
+    beside: f32,
     screen: impl Fn([f32; 2]) -> egui::Pos2,
-) -> [egui::Pos2; 8] {
+) -> [egui::Pos2; 9] {
     let [left, top, right, bottom] = canvas.rect().map(|value| value as f32);
     let (mx, my) = ((left + right) / 2.0, (top + bottom) / 2.0);
+    if let Some(line) = canvas.line {
+        let (line, edge) = (line as f32, line as f32 + canvas.grows() as f32);
+        let (left, right) = (left.min(mx - beside), right.max(mx + beside));
+        return [
+            [left, line],
+            [right, line],
+            [right, edge],
+            [left, edge],
+            [mx, line],
+            [right, line],
+            [right, edge],
+            [left, line],
+            [left, line],
+        ]
+        .map(screen);
+    }
     [
         [left, top],
         [right, top],
@@ -559,6 +689,7 @@ fn canvas_size_points(
         [right, my],
         [mx, bottom],
         [left, my],
+        [mx, my],
     ]
     .map(screen)
 }
@@ -1337,9 +1468,14 @@ impl SuePaint {
             return;
         }
         if let Some(picture) = self.picture() {
-            match doc::resize_canvas(&cx.world.arena, picture, canvas.size, canvas.shift()) {
+            let arena = &cx.world.arena;
+            let changed = match canvas.band() {
+                Some(band) => doc::change_height(arena, picture, band),
+                None => doc::resize_canvas(arena, picture, canvas.size, canvas.shift()),
+            };
+            match changed {
                 Ok(edit) => {
-                    let edit = if canvas.drawn.is_some() {
+                    let edit = if canvas.drawn.is_some() && canvas.line.is_none() {
                         Edit::new(tr!("change-canvas-height")).then(edit)
                     } else {
                         edit

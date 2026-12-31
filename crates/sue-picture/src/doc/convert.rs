@@ -5,7 +5,8 @@ use sue_core::txn::{Relate, SetProperty, SpawnEntity};
 use sue_core::{Arena, CHILD, Depth, Entity, EntityId, PixelFormat, RasterTile2D, Relation, Value};
 use sue_model::picture::{self, LayerStyle};
 
-use super::source::{lines_carried, source_carried};
+use super::band::Band;
+use super::source::{lines_carried, source_carried, source_turned};
 use super::{
     Edit, MAX_SIDE, MEMBER, delete, folder_of, key_above, layers, mask_of, raster, size_of,
 };
@@ -182,9 +183,9 @@ fn centered<S: Depth>(tile: &RasterTile2D, to: [u32; 2], size: [u32; 2]) -> Opti
     S::raster(size[0], size[1], PixelFormat::Rgba8, out).ok()
 }
 
-/// Text shapes (frame panels, balloons) with every number pair moved by
-/// `shift` and then scaled by `scale`.
-pub(super) fn move_shapes(text: &str, shift: [f32; 2], scale: [f32; 2]) -> String {
+/// Text shapes (frame panels, balloons) with every number put where
+/// `place` says for it and its axis, x and y in turn.
+pub(super) fn move_shapes(text: &str, place: impl Fn(f32, usize) -> f32) -> String {
     let mut out = String::with_capacity(text.len());
     let mut axis = 0;
     let mut number = String::new();
@@ -193,8 +194,7 @@ pub(super) fn move_shapes(text: &str, shift: [f32; 2], scale: [f32; 2]) -> Strin
             return;
         }
         let value: f32 = number.parse().unwrap_or(0.0);
-        let moved = (value + shift[*axis % 2]) * scale[*axis % 2];
-        out.push_str(&moved.round().to_string());
+        out.push_str(&place(value, *axis).round().to_string());
         *axis += 1;
         number.clear();
     };
@@ -356,10 +356,12 @@ fn remade(
 }
 
 /// Moved so the old top left corner lands at `at`, cut or widened with
-/// clear pixels. The old raster is `width` wide.
+/// clear pixels, and then with a band put in or taken out. The old raster
+/// is `width` wide.
 struct Moved {
     width: u32,
     at: [i64; 2],
+    band: Option<Band>,
 }
 
 impl Remake for Moved {
@@ -378,6 +380,9 @@ impl Remake for Moved {
         }
         for (y, row) in old.chunks_exact(stride).enumerate() {
             let ty = y as i64 + self.at[1];
+            let Some(ty) = self.band.map_or(Some(ty), |band| band.index(ty)) else {
+                continue;
+            };
             if ty < 0 || ty >= height {
                 continue;
             }
@@ -395,7 +400,28 @@ impl Remake for Moved {
 pub fn shifted(raster: &RasterTile2D, size: [u32; 2], at: [i64; 2]) -> Option<RasterTile2D> {
     raster.bytes()?;
     let width = raster.width();
-    remade(raster, size, &Moved { width, at }).ok()
+    let how = Moved {
+        width,
+        at,
+        band: None,
+    };
+    remade(raster, size, &how).ok()
+}
+
+/// [`shifted`] with `band` put in or taken out of the canvas after it.
+pub(super) fn banded(
+    raster: &RasterTile2D,
+    size: [u32; 2],
+    at: [i64; 2],
+    band: Band,
+) -> Option<RasterTile2D> {
+    raster.bytes()?;
+    let how = Moved {
+        width: raster.width(),
+        at,
+        band: Some(band),
+    };
+    remade(raster, size, &how).ok()
 }
 
 /// Turned a quarter to the right (`true`) or to the left.
@@ -693,9 +719,9 @@ pub fn rotate_canvas(arena: &Arena, picture: EntityId, clockwise: bool) -> Resul
         // Lines are kept in the layer's own pixels.
         if let Some(pixels) = raster(arena, info.id) {
             let [w, h] = [pixels.width() as f32, pixels.height() as f32];
-            edit = lines_carried(arena, info.id, edit, |[x, y]| {
-                if clockwise { [h - y, x] } else { [y, w - x] }
-            });
+            let point = |[x, y]: [f32; 2]| if clockwise { [h - y, x] } else { [y, w - x] };
+            edit = lines_carried(arena, info.id, edit, point);
+            edit = source_turned(arena, info.id, edit, point);
         }
     }
     let map = Map::turned([width, height], clockwise);
@@ -797,12 +823,14 @@ pub fn flip_canvas(
         // layer, whose place moved above.
         if let Some(pixels) = raster(arena, info.id) {
             let [w, h] = [pixels.width() as f32, pixels.height() as f32];
-            edit = lines_carried(arena, info.id, edit, |[x, y]| {
+            let point = |[x, y]: [f32; 2]| {
                 [
                     if flip_h { w - x } else { x },
                     if flip_v { h - y } else { y },
                 ]
-            });
+            };
+            edit = lines_carried(arena, info.id, edit, point);
+            edit = source_turned(arena, info.id, edit, point);
         }
     }
     let map = Map::flipped([width, height], flip_h, flip_v);
@@ -999,7 +1027,7 @@ pub(super) fn mask_resized(
 
 /// `edit` followed by moving a gradient's line or an image material's
 /// place by `shift`, then scaling them by `scale`.
-fn live_moved(
+pub(super) fn live_moved(
     arena: &Arena,
     layer: EntityId,
     mut edit: Edit,

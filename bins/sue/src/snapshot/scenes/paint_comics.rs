@@ -73,6 +73,9 @@ pub(super) fn scenes(tour: &mut Tour<'_>) -> Result<(), String> {
     tour.camera.input.push(vec![height]);
     tour.settle();
     tour.shoot("comics-height")?;
+    click(tour, "A line")?;
+    tour.settle();
+    tour.shoot("comics-height-line")?;
     tour.paint_go(&["dialog/close"]);
     tour.settle();
     // A tone in a selection.

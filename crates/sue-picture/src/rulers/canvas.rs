@@ -6,7 +6,7 @@ use sue_core::{Arena, EntityId};
 use sue_model::picture::LayerStyle;
 
 use super::{ALL, ANCHOR, GuideLine, MORE, Path, Perspective, Rulers, Special};
-use crate::doc::Edit;
+use crate::doc::{Band, Edit};
 
 /// Where the pixels of a canvas go.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -17,6 +17,8 @@ pub(crate) struct Map {
     down: [f32; 2],
     /// Where the top left corner goes.
     at: [f32; 2],
+    /// Rows put in or taken out after that.
+    band: Option<Band>,
 }
 
 impl Map {
@@ -26,6 +28,15 @@ impl Map {
             across: [1.0, 0.0],
             down: [0.0, 1.0],
             at: by,
+            band: None,
+        }
+    }
+
+    /// Room is put in between two parts of it, or taken out.
+    pub const fn banded(band: Band) -> Self {
+        Self {
+            band: Some(band),
+            ..Self::moved([0.0, 0.0])
         }
     }
 
@@ -36,12 +47,14 @@ impl Map {
                 across: [0.0, 1.0],
                 down: [-1.0, 0.0],
                 at: [height as f32, 0.0],
+                band: None,
             }
         } else {
             Self {
                 across: [0.0, -1.0],
                 down: [1.0, 0.0],
                 at: [0.0, width as f32],
+                band: None,
             }
         }
     }
@@ -55,6 +68,7 @@ impl Map {
                 if across { width as f32 } else { 0.0 },
                 if down { height as f32 } else { 0.0 },
             ],
+            band: None,
         }
     }
 
@@ -64,6 +78,7 @@ impl Map {
             across: [scale[0], 0.0],
             down: [0.0, scale[1]],
             at: [0.0, 0.0],
+            band: None,
         }
     }
 
@@ -73,11 +88,12 @@ impl Map {
 
     fn point(&self, p: [f32; 2]) -> [f32; 2] {
         let [x, y] = self.direction(p);
-        [x + self.at[0], y + self.at[1]]
+        let [x, y] = [x + self.at[0], y + self.at[1]];
+        [x, self.band.map_or(y, |band| band.row(y))]
     }
 
     fn angle(&self, angle: f32) -> f32 {
-        if *self == Self::moved(self.at) {
+        if self.across == [1.0, 0.0] && self.down == [0.0, 1.0] {
             return angle;
         }
         let (sin, cos) = angle.sin_cos();

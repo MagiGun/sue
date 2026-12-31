@@ -425,39 +425,6 @@ pub(crate) fn snap_to_border(p: [f32; 2], border: [f32; 4], reach: f32) -> [f32;
     ]
 }
 
-/// A folder made by the Frame Border tool for one frame (`Bool`): its
-/// mask follows the panels of the frame border layer in it. Saved data.
-pub(crate) const FRAME_FOLDER: &str = "frame.folder";
-
-/// `true` if `folder` is a frame folder ([`FRAME_FOLDER`]).
-pub(crate) fn is_frame_folder(arena: &sue_core::Arena, folder: EntityId) -> bool {
-    arena.get_by_id(folder).is_ok_and(|entity| {
-        entity
-            .property(FRAME_FOLDER)
-            .and_then(Value::as_bool)
-            .unwrap_or(false)
-    })
-}
-
-/// How much of each pixel of a `size` picture the panels cover, 0 to
-/// 255: a frame folder's mask.
-fn panel_cover(panels: &[Panel], [width, height]: [u32; 2]) -> Vec<u8> {
-    let mut out = vec![0_u8; (width * height) as usize];
-    for panel in panels {
-        let [x0, y0, x1, y1] = bounds(panel);
-        let clamp = |value: f32, top: u32| (value.max(0.0) as u32).min(top);
-        for y in clamp(y0 - 1.0, height)..clamp(y1 + 2.0, height) {
-            for x in clamp(x0 - 1.0, width)..clamp(x1 + 2.0, width) {
-                let d = manga::outside(panel, [x as f32 + 0.5, y as f32 + 0.5]);
-                let cover = ((0.5 - d).clamp(0.0, 1.0) * 255.0).round() as u8;
-                let at = &mut out[(y * width + x) as usize];
-                *at = (*at).max(cover);
-            }
-        }
-    }
-    out
-}
-
 impl Default for FrameSpec {
     fn default() -> Self {
         Self {
@@ -625,13 +592,13 @@ impl SuePaint {
             && let Some(mask) = self
                 .picture()
                 .and_then(|_| doc::folder_of(&cx.world.arena, layer))
-                .filter(|folder| is_frame_folder(&cx.world.arena, *folder))
+                .filter(|folder| manga::is_frame_folder(&cx.world.arena, *folder))
                 .and_then(|folder| doc::mask_of(&cx.world.arena, folder))
             && let Ok(cover) = RasterTile2D::from_bytes(
                 width,
                 height,
                 PixelFormat::Gray8,
-                panel_cover(&manga::decode_panels(&text), [width, height]),
+                manga::panel_cover(&manga::decode_panels(&text), [width, height]),
             )
         {
             edit = edit.then(ReplaceComponent::new(mask, cover, label));
@@ -1018,7 +985,7 @@ impl SuePaint {
                 .get_by_id(layer)
                 .is_ok_and(|entity| entity.class() == manga::FRAME)
                 && !doc::folder_of(arena, layer)
-                    .is_some_and(|folder| is_frame_folder(arena, folder))
+                    .is_some_and(|folder| manga::is_frame_folder(arena, folder))
         });
         if sub.new_layer && !on_layout {
             self.add_frame_folder(cx, panel, sub, border, label);
@@ -1078,7 +1045,7 @@ impl SuePaint {
             doc::folder_of(arena, current)
         };
         folder
-            .filter(|folder| is_frame_folder(arena, *folder))
+            .filter(|folder| manga::is_frame_folder(arena, *folder))
             .and_then(|folder| {
                 doc::members(arena, picture, folder)
                     .into_iter()
@@ -1111,7 +1078,7 @@ impl SuePaint {
         let in_frame = current.and_then(|layer| {
             std::iter::once(layer)
                 .chain(doc::folders_around(arena, layer))
-                .find(|id| is_frame_folder(arena, *id))
+                .find(|id| manga::is_frame_folder(arena, *id))
         });
         let (keys, outer) = match in_frame {
             Some(folder) => (
@@ -1124,7 +1091,7 @@ impl SuePaint {
             <[_; 4]>::try_from(keys).ok().unwrap_or_default();
         let count = doc::layers(arena, picture)
             .iter()
-            .filter(|info| is_frame_folder(arena, info.id))
+            .filter(|info| manga::is_frame_folder(arena, info.id))
             .count();
         let folder = Entity::empty(
             tr!("frame-folder-name", value = count + 1),
@@ -1132,13 +1099,13 @@ impl SuePaint {
         )
         .with_property(doc::OPEN, true)
         .with_property(doc::MASK_ON, true)
-        .with_property(FRAME_FOLDER, true);
+        .with_property(manga::FRAME_FOLDER, true);
         let folder_id = folder.id();
         let Ok(mask_raster) = RasterTile2D::from_bytes(
             width,
             height,
             PixelFormat::Gray8,
-            panel_cover(std::slice::from_ref(&panel), [width, height]),
+            manga::panel_cover(std::slice::from_ref(&panel), [width, height]),
         ) else {
             return;
         };

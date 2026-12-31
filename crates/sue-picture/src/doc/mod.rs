@@ -8,6 +8,7 @@
 //! [`Relate`], [`RasterEdit`]) by entity id; the studio applies it
 //! through the global undo history.
 
+mod band;
 mod convert;
 mod folders;
 mod kinds;
@@ -25,6 +26,7 @@ mod source;
 pub mod swatches;
 mod tones;
 
+pub use band::{Band, change_height};
 pub use convert::{
     drawn_height, fitted, flip_canvas, rasterize, resample, resize_canvas, resize_rgba,
     resize_rgba_rows, rotate_canvas, shifted, vectorize,
@@ -807,7 +809,9 @@ mod tests {
             Some([20, 10])
         );
         assert_eq!(
-            move_shapes("10,20 30,40;e:1,2,3,4", [5.0, -5.0], [2.0, 2.0]),
+            move_shapes("10,20 30,40;e:1,2,3,4", |value, axis| {
+                (value + [5.0, -5.0][axis % 2]) * 2.0
+            }),
             "30,30 70,70;e:12,-6,16,-2"
         );
     }

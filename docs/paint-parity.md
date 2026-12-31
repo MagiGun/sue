@@ -34,7 +34,7 @@ rows are at the end.
 | File: export | 19 | 0 | 0 | 100 |
 | File: import, batch and scanning | 15 | 0 | 1 | 94 |
 | Edit: undo, clipboard and fills | 14 | 0 | 0 | 100 |
-| Edit: transform and canvas size | 13 | 1 | 0 | 96 |
+| Edit: transform and canvas size | 14 | 0 | 0 | 100 |
 | Tonal correction and color | 12 | 0 | 0 | 100 |
 | Filters | 20 | 0 | 0 | 100 |
 | Layers | 27 | 0 | 0 | 100 |
@@ -55,7 +55,7 @@ rows are at the end.
 | Preferences and settings | 7 | 0 | 0 | 100 |
 | File formats | 9 | 5 | 0 | 82 |
 | Sue's own, beyond Clip Studio | 9 | 0 | 0 | 100 |
-| **All of Sue Paint** | 393 | 20 | 3 | 97 |
+| **All of Sue Paint** | 394 | 19 | 3 | 97 |
 
 A row counts 1 as `done`, half as `partial` and 0 as `missing`:
 percent = (done + partial / 2) / (done + partial + missing) x 100,
@@ -204,7 +204,7 @@ The order of work is the plan at the end.
 | Flip Horizontal, Flip Vertical, Rotate 180 (the layer) | Edit > Transform | done | |
 | Change Image Resolution | Edit > Change Image Resolution | done | Bicubic, through the resampler every export uses |
 | Change Canvas Size | Edit > Change Canvas Size | done | Around a reference point, or by the handles of its box on the canvas |
-| Change Canvas Height (webtoons) | Edit > Change Canvas Height | partial | A dialog of its own that extends and cuts at the bottom, by number or by dragging the edge; Clip Studio Paint can also add or take out a band in the middle |
+| Change Canvas Height (webtoons) | Edit > Change Canvas Height | done | A dialog of its own that extends and cuts at the bottom, or at a line in the picture, by number or by dragging on the canvas |
 | Crop | Edit > Crop | done | To the selection |
 | Canvas Properties | Edit > Canvas Properties | done | Name, resolution and paper with its color |
 | Align/Distribute a layer's drawing | Edit > Align/Distribute | done | To the canvas edges and middle |
