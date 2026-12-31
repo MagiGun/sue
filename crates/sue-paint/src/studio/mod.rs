@@ -181,6 +181,9 @@ pub(crate) struct Doc {
     /// The path this tab took, independent of the launch-wide graphics
     /// preference. No pixels or GPU handles here.
     pub canvas_report: crate::canvas::gpu::CanvasReport,
+    /// Its vector lines as sharp as the screen (see
+    /// [`crate::canvas::crisp`]).
+    pub sharp: crate::canvas::crisp::Tiles,
 }
 
 impl Doc {
@@ -211,6 +214,7 @@ impl Doc {
             window: None,
             gpu_key: crate::canvas::gpu::next_key(),
             canvas_report: Default::default(),
+            sharp: Default::default(),
         }
     }
 

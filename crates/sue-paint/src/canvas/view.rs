@@ -10,6 +10,7 @@ use sue_model::picture;
 use sue_wm::ui::{Density, Radius, Space, TextRole};
 use sue_wm::{AppletContext, Theme};
 
+use super::crisp::Drawn;
 use crate::doc;
 use crate::studio::{SuePaint, texture_key};
 
@@ -339,6 +340,7 @@ impl SuePaint {
             && let Some(texture) = self.gpu_texture(self.active, true, cx)
         {
             painter.add(picture_quad(texture, corners, self.cover));
+            painter.extend(self.sharp_lines(ui, viewport, size, &Drawn::whole(texture), cx));
             painter.add(Shape::closed_line(
                 corners.to_vec(),
                 Stroke::new(1.0, theme.border.gamma_multiply(self.cover)),
@@ -395,6 +397,7 @@ impl SuePaint {
         match texture {
             Some(texture) => {
                 painter.add(picture_quad(texture, corners, self.cover));
+                painter.extend(self.sharp_lines(ui, viewport, size, &Drawn::whole(texture), cx));
             }
             None => {
                 painter.add(Shape::convex_polygon(

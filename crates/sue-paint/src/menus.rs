@@ -1180,6 +1180,7 @@ pub fn menus() -> Vec<Menu> {
                 item("view.webtoon_display"),
                 item("view.paper"),
                 item("view.tone_area"),
+                item("view.sharp_lines"),
                 sub(
                     &tr!("show-vector-paths"),
                     vec![

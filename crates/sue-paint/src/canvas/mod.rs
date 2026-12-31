@@ -24,6 +24,7 @@ use view::{SCROLLBAR, scrollbar};
 pub(crate) use window::Chrome;
 
 mod camera_frame;
+pub(crate) mod crisp;
 pub(crate) mod engine;
 mod fill;
 #[cfg(test)]
