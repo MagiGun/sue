@@ -298,6 +298,12 @@ fn every_built_in_brush_paints_through_the_engine_and_ends_no_wider_than_its_bod
                     (body + body / 6 + 1).max(most.ceil() as usize + 1)
                 } else if bristled {
                     body + body / 6 + 1
+                } else if ["Building", "Texture"].contains(&preset.group.as_str()) {
+                    // A fence has a post where another place has a few
+                    // wires, so a column tells what the picture holds.
+                    // An end is as high as the brush, a little more where
+                    // the stroke slopes.
+                    body.max((tip * 1.1).ceil() as usize) + 1
                 } else {
                     body + 1
                 };

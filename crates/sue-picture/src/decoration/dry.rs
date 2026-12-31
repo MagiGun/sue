@@ -193,6 +193,7 @@ pub(super) fn tip(name: &str) -> Option<TipShape> {
     Some(TipShape {
         name: name.to_owned(),
         side: SIDE,
+        long: 1,
         cover,
         colors: None,
         opaque_rgba: None,

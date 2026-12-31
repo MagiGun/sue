@@ -51,7 +51,7 @@ Sue's built-in brushes are written by hand in
 | `pencil` (the Sketch tool) | Pencil, Pastel |
 | `brush` | Watercolor, Thick paint, Ink |
 | `airbrush` | Airbrush |
-| `decoration` | Effect, Flower, Clothing, Lines |
+| `decoration` | Effect, Flower, Hatching, Nature, Clothing, Lines, Building, Texture |
 | `eraser` | Eraser |
 
 `presets.rs` stores one field of its own on a preset:
@@ -151,7 +151,8 @@ What each `Variant` column becomes:
 | `FlickerReduction`, `FlickerReductionBySpeed` | stabilization and its loosening with speed |
 | `BrushUseRevision`, `BrushRevision` | post correction, a tenth of the number |
 | `BrushUseIn`, `BrushInLength`, `BrushInRatio`, `BrushUseOut`, ... `BrushInOutType`, `BrushInOutBySpeed` | starting and ending: by length (type 0), by percent (1) or fading (2) |
-| `BrushUsePatternImage`, `BrushPatternImageArray`, `BrushPatternOrderType`, `BrushChangePatternColor`, `BrushRibbon`, flips, `BrushBlendPatternByDarken` | the tip's pictures, as the materials the array names; how they are taken; whether they keep their colors; the ribbon |
+| `BrushUsePatternImage`, `BrushPatternImageArray`, `BrushPatternOrderType`, `BrushChangePatternColor`, `BrushRibbon`, `BrushBlendPatternByDarken` | the tip's pictures, as the materials the array names; how they are taken; whether they keep their colors; the ribbon |
+| `BrushPatternReverseHorizontal`, `BrushPatternReverseVertical` | the tip's flips: 0 off, 1 always, 2 random, 3 on reversed strokes. Sue wrote 1 for all three before 0.0.9; `sut.flips` in the embedded preset marks the files that tell them apart, and in the others a 1 is the flip the embedded preset has |
 | `TextureImage`, `TextureScale`, `TextureScale2`, `TextureRotate`, `TextureDensity`, `TextureBrightness`, `TextureContrast`, `TextureReverseDensity`, `TextureStressDensity`, `TextureForPlot` | the paper |
 | `BrushUseWaterColor`, `BrushMixColor`, `BrushMixAlpha`, `BrushMixColorExtension`, `BrushBlur` | mixing: amount of paint, density of paint, color stretch, blur |
 | `BrushUseSpray`, `BrushSpraySize`, `BrushSpraySizeSyncBrushSize`, `BrushSprayDensity`, `BrushSprayBias`, `BrushRotationEffectorInSpray` | the spraying effect |

@@ -42,6 +42,7 @@ pub(super) fn tip() -> TipShape {
     TipShape {
         name: sue_brush::presets::GRAPHITE.to_owned(),
         side: SIDE,
+        long: 1,
         cover,
         colors: None,
         opaque_rgba: None,

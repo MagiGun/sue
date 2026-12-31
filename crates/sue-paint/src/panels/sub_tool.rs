@@ -806,7 +806,11 @@ impl SuePaint {
         };
         let mut raster =
             sue_core::RasterTile2D::new(width, height, sue_core::PixelFormat::Rgba8).ok()?;
-        let (center, swing) = if colored { (0.50, 0.045) } else { (0.42, 0.20) };
+        let (center, swing) = if colored || crate::decoration::fine(sub.tip.shape) {
+            (0.50, 0.045)
+        } else {
+            (0.42, 0.20)
+        };
         let points: Vec<[f32; 2]> = (0..=48)
             .map(|step| {
                 let t = step as f32 / 48.0;

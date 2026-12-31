@@ -887,6 +887,67 @@ fn a_sparse_preparation_clips_edges_and_merges_overlapping_copies_once() {
     }
 }
 
+/// A pen bends its line by a pixel or two as it lands and lifts, and
+/// rests on its last place. A band (a picture longer than it is high)
+/// still starts and ends square, in the live stroke as in the layer.
+#[test]
+fn a_band_ends_square_though_the_pen_hooks() {
+    use sue_brush::raster::TipImage;
+    use sue_brush::worker::Canvas;
+    use sue_model::brush::{EngineKind, Pick, PictureRef, TipSource};
+
+    let mut preset = BrushPreset::new("Band");
+    preset.engine = EngineKind::Ribbon;
+    preset.set(param::SIZE, 40.0);
+    preset.input.stabilization = 0;
+    preset.tip = TipSource::Images {
+        pictures: vec![PictureRef::Hash([1; 32])],
+        pick: Pick::Random,
+        keep_colors: false,
+    };
+    let mut brush = Brush::new(preset, [0.0; 3]);
+    brush.resources.pictures = vec![TipImage::from_coverage(16, 8, &[255; 128]).unwrap()].into();
+
+    let mut places = vec![[40.0, 46.8], [39.2, 48.4]];
+    places.extend((0..=40).map(|k| [40.0 + k as f32 * 4.0, 48.0]));
+    places.extend([[200.6, 49.4], [199.8, 50.6], [199.8, 50.6]]);
+    let base = white(240, 96);
+    let mut stroke = Stroke::on(
+        &brush,
+        Settings::new(Device::Pen),
+        1,
+        Canvas {
+            snapshot: Some(base.clone()),
+            ..Canvas::default()
+        },
+    );
+    let live = stroke.live();
+    let last = places.len() - 1;
+    for (index, at) in places.into_iter().enumerate() {
+        let kind = match index {
+            0 => Kind::Down,
+            _ if index == last => Kind::Up,
+            _ => Kind::Move,
+        };
+        let sample = Sample::new(kind, at, index as f64 * 0.01).pressing(0.8);
+        stroke.update(&mut [sample].into(), None, None).unwrap();
+        if index == last - 1 {
+            assert_eq!(live.pixel(204, 48).unwrap_or([255; 4]), [255; 4]);
+            assert_eq!(live.pixel(196, 36), Some([0, 0, 0, 255]));
+            assert_eq!(live.pixel(196, 60), Some([0, 0, 0, 255]));
+        }
+    }
+    let mut arena = Arena::new();
+    let layer = arena.spawn("layer", base);
+    commit(&mut arena, layer, &stroke, [0, 0]);
+    let drawn = layer_bytes(&arena, layer);
+    let ink = |x: usize, y: usize| 255 - drawn[(y * 240 + x) * 4];
+    for y in 35..62 {
+        assert_eq!([ink(43, y), ink(196, y)], [255; 2], "row {y}");
+        assert_eq!([ink(36, y), ink(204, y)], [0; 2], "row {y}");
+    }
+}
+
 #[test]
 fn ribbon_preview_commit_replay_and_history_match_for_grayscale_and_wet_color() {
     use sue_brush::paint::{Behaviours, Colors, PaperChoice, TextureChoice};

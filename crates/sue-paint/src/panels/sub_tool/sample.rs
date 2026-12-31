@@ -108,10 +108,19 @@ impl Sample {
             None
         };
         let colored = inks.is_some();
-        let mut draw = if across || colored {
+        let fine = crate::decoration::fine(sub.tip.shape);
+        let mut draw = if across || colored || fine {
             let mut draw = sub.clone();
-            // Give the picture enough height to read the individual stamps.
-            let cap = size[1] as f32 * if colored { 0.83 } else { 0.4 };
+            // Give the picture enough height to read the individual
+            // stamps, and the lines of a wall all there is.
+            let cap = size[1] as f32
+                * if colored {
+                    0.83
+                } else if fine {
+                    0.9
+                } else {
+                    0.4
+                };
             draw.tip.size = (sub.tip.size * scale).clamp(scale.min(cap), cap);
             draw.tip.eraser = false;
             draw
@@ -139,7 +148,13 @@ impl Sample {
             draw.tip.keep_colors = false;
             draw.tip.mix = 0.0;
         }
-        let pixels = SuePaint::render_stroke(&draw, size, across, inks)?;
+        let mut pixels = SuePaint::render_stroke(&draw, size, across, inks)?;
+        if fine && !colored {
+            // Pen lines this small are a haze: more ink, so they read.
+            for value in &mut pixels {
+                *value = (f32::from(*value) * 255.0).sqrt().round() as u8;
+            }
+        }
         let mut hasher = DefaultHasher::new();
         size.hash(&mut hasher);
         pixels.hash(&mut hasher);

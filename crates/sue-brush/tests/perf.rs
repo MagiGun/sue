@@ -387,6 +387,81 @@ fn long_heavy_strokes_benchmark() {
     }
 }
 
+/// Strips from a vine to a wall: how wide each is and how many times as
+/// long as high its picture is.
+const STRIPS: [(f32, usize); 6] = [
+    (24.0, 1),
+    (46.0, 1),
+    (100.0, 2),
+    (160.0, 2),
+    (240.0, 3),
+    (500.0, 2),
+];
+
+/// A strip `size` pixels wide with a grid of lines for its picture.
+fn strip(size: f32, long: usize) -> Brush {
+    let mut preset = BrushPreset::new("Strip");
+    preset.set(param::SIZE, size);
+    strip_of(
+        Heavy {
+            name: "strip",
+            preset,
+        },
+        long,
+    )
+}
+
+/// `heavy` drawn as a strip of a grid of lines.
+fn strip_of(heavy: Heavy, long: usize) -> Brush {
+    use sue_brush::raster::TipImage;
+    use sue_model::brush::{Pick, PictureRef, TipSource};
+
+    let mut brush = heavy.brush();
+    let preset = &mut brush.preset;
+    preset.engine = EngineKind::Ribbon;
+    preset.tip = TipSource::Images {
+        pictures: vec![PictureRef::Hash([1; 32])],
+        pick: Pick::Random,
+        keep_colors: false,
+    };
+    let (wide, high) = (320 * long, 320);
+    let line = |at: usize| at % wide % 40 < 6 || at / wide % 40 < 6;
+    let lines: Vec<u8> = (0..wide * high)
+        .map(|at| u8::from(line(at)) * 255)
+        .collect();
+    let picture = TipImage::from_coverage(wide, high, &lines).expect("a picture");
+    brush.resources.pictures = vec![picture].into();
+    brush
+}
+
+/// What a frame of a strip costs while the pen is down.
+/// `SUE_PERF_SECONDS` sets how long each stroke is (3).
+#[test]
+#[ignore = "a benchmark: prints what strips of several sizes cost"]
+fn strips_benchmark() {
+    let seconds: f64 = std::env::var("SUE_PERF_SECONDS")
+        .ok()
+        .and_then(|text| text.parse().ok())
+        .unwrap_or(3.0);
+    let pool = Arc::new(JobPool::for_this_machine());
+    let base = layer(2600, 2600);
+    let samples = scribble(seconds, [1300.0, 1300.0], 700.0);
+    println!(
+        "{:<8} {:>11} {:>10} {:>9}",
+        "size", "median ms", "worst ms", "close ms"
+    );
+    for (size, long) in STRIPS {
+        let mut raster = base.clone();
+        let cost = measure(&strip(size, long), &samples, &mut raster, &pool);
+        println!(
+            "{size:<8} {:>11.2} {:>10.2} {:>9.2}",
+            median(&cost.frames) * 1e3,
+            cost.worst() * 1e3,
+            cost.close * 1e3
+        );
+    }
+}
+
 /// Where a stroke's time goes, stage by stage: the stroke driven as the
 /// worker's painter drives it, each stage timed.
 #[test]
@@ -409,11 +484,13 @@ fn where_the_time_goes() {
         "{:<22} {:>8} {:>8} {:>8} {:>8} {:>8} {:>8} {:>8} {:>7} {:>7}",
         "brush", "push", "p.tail", "commit", "hold", "s.tail", "dirty", "laid", "points", "tiles"
     );
-    for heavy in heavies(1.0) {
-        if !only.is_empty() && !heavy.name.contains(&only) {
+    let strips = STRIPS.map(|(size, long)| (format!("strip {size}"), strip(size, long)));
+    let heavy = heavies(1.0).into_iter();
+    let heavy = heavy.map(|heavy| (heavy.name.to_owned(), heavy.brush()));
+    for (name, brush) in heavy.chain(strips) {
+        if !only.is_empty() && !name.contains(&only) {
             continue;
         }
-        let brush = heavy.brush();
         let preset = &brush.preset;
         let mut pipeline = Pipeline::new(preset, &sue_brush::paint::registry(), settings());
         let mut stroke = PaintStroke::new(
@@ -495,7 +572,7 @@ fn where_the_time_goes() {
         }
         println!(
             "{:<22} {:>8.2} {:>8.2} {:>8.2} {:>8.2} {:>8.2} {:>8.2} {:>8.2} {:>7} {:>7}",
-            heavy.name, t[0], t[1], t[2], t[3], t[4], t[5], t[6], done, tiles
+            name, t[0], t[1], t[2], t[3], t[4], t[5], t[6], done, tiles
         );
     }
 }
@@ -634,6 +711,70 @@ fn fresh_pastel_and_wet_grain_is_identical_on_one_and_four_workers() {
                     heavy.name
                 );
             }
+        }
+    }
+}
+
+/// What strips painted before each pixel looked only at the near part of
+/// its path, and before big pieces were shared out.
+const STRIPS_AS_EVER: &[(&str, u64)] = &[
+    ("vine 30", 0xb6e6_1bfb_d446_cf7c),
+    ("wall 160", 0x6a4e_8070_def8_9a0e),
+    ("paper 150", 0x808a_c721_7e3b_d4d1),
+    ("oil 90", 0x249d_ee93_69dc_a403),
+];
+
+#[test]
+fn strips_lay_the_bytes_they_always_did_on_any_number_of_threads() {
+    let (base, _, samples) = small(0.3, 1.0);
+    let print = std::env::var("SUE_PERF_HASHES").is_ok();
+    let cases = [
+        ("vine 30", strip(30.0, 1)),
+        ("wall 160", strip(160.0, 2)),
+        (
+            "paper 150",
+            strip_of(Heavy::of("", "sue.pencil.pastel", 150.0), 1),
+        ),
+        (
+            "oil 90",
+            strip_of(Heavy::of("", "sue.brush.oil_paint", 90.0), 1),
+        ),
+    ];
+    for (name, brush) in cases {
+        for threads in [0, 1, 6] {
+            let pool = (threads > 0).then(|| Arc::new(JobPool::new(threads)));
+            let mut raster = base.clone();
+            let mut stroke = Stroke::on(&brush, settings(), threads.max(1), canvas_of(&raster));
+            if let Some(pool) = &pool {
+                stroke.share(Arc::clone(pool));
+            }
+            let mut queue = VecDeque::new();
+            for chunk in samples.chunks(FRAME) {
+                queue.extend(chunk.iter().copied());
+                stroke
+                    .update(&mut queue, None, pool.as_deref())
+                    .expect("laid");
+            }
+            queue.push_back(lift(&samples));
+            stroke
+                .update(&mut queue, None, pool.as_deref())
+                .expect("laid");
+            stroke.let_go_of_layer();
+            stroke
+                .commit(&mut raster, [0, 0], EntityId::from_u128(7), "Stroke")
+                .expect("merged");
+            let hash = fnv(raster.bytes().expect("bytes"));
+            assert_ne!(hash, fnv(base.bytes().expect("bytes")), "{name}");
+            if print {
+                println!("    (\"{name}\", 0x{hash:016x}), // {threads}");
+                continue;
+            }
+            let expected = STRIPS_AS_EVER.iter().find(|(known, _)| *known == name);
+            assert_eq!(
+                expected.map(|(_, hash)| *hash),
+                Some(hash),
+                "{name} on {threads} threads: the bytes changed"
+            );
         }
     }
 }

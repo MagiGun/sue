@@ -9,6 +9,7 @@
 //! after every picture (`Tour::shoot`), and Sue Paint's palettes are put
 //! at rest ([`paint_at_rest`]) where a run of scenes moved them.
 
+mod brushes;
 mod canvas_feedback;
 mod conveniences;
 mod dials;
@@ -111,6 +112,9 @@ pub(super) fn run(tour: &mut Tour<'_>) -> Result<(), String> {
     }
     if std::env::var("SUE_SNAPSHOT_ONLY").as_deref() == Ok("gauntlet-touch") {
         return paint_touch::inspection(tour);
+    }
+    if std::env::var("SUE_SNAPSHOT_ONLY").as_deref() == Ok("brushes") {
+        return brushes::run(tour);
     }
     if std::env::var("SUE_SNAPSHOT_ONLY").as_deref() == Ok("gauntlet-stamps") {
         return stamps::run(tour);

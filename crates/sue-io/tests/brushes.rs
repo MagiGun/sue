@@ -9,6 +9,8 @@ use sue_io::sqlite::{self, NewTable, Value};
 use sue_model::BrushPreset;
 use sue_model::brush::{AntiAlias, Binding, PictureRef, TipSource, input, param};
 
+#[path = "brushes/flips.rs"]
+mod flips;
 #[path = "brushes/material_identity.rs"]
 mod material_identity;
 #[path = "brushes/retained.rs"]
@@ -1045,7 +1047,7 @@ fn the_standard_library_holds_every_built_in_brush_under_stable_ids() {
     assert_eq!(
         groups,
         [
-            "Effect", "Flower", "Hatching", "Nature", "Clothing", "Lines"
+            "Effect", "Flower", "Hatching", "Nature", "Clothing", "Lines", "Building", "Texture"
         ]
     );
 
