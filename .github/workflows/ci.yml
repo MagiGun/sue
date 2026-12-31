@@ -207,3 +207,115 @@ jobs:
         with:
           name: flatpak
           path: dist/*.flatpak
+
+  # The packages only a release makes otherwise, built the way it builds
+  # them, when this is started by hand: a day or two before a release, so
+  # that its own day holds no surprise.
+  windows-packages:
+    name: Windows packages (${{ matrix.arch }})
+    if: github.event_name == 'workflow_dispatch'
+    needs: version
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            target: x86_64-pc-windows-msvc
+          - arch: x86
+            target: i686-pc-windows-msvc
+          - arch: arm64
+            target: aarch64-pc-windows-msvc
+    env:
+      SUE_VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Toolchain (from rust-toolchain.toml)
+        run: |
+          rustup toolchain install
+          rustup target add ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+      - name: WiX, for the installers
+        run: |
+          dotnet tool install --global wix --version 5.0.2
+          wix extension add -g WixToolset.UI.wixext/5.0.2
+          wix extension add -g WixToolset.BootstrapperApplications.wixext/5.0.2
+      - run: powershell -File packaging/windows/build.ps1 -Arch ${{ matrix.arch }}
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows-packages-${{ matrix.arch }}
+          path: |
+            dist/*.zip
+            dist/*.msi
+            dist/*.exe
+
+  macos-packages:
+    name: macOS packages
+    if: github.event_name == 'workflow_dispatch'
+    needs: version
+    runs-on: macos-latest
+    env:
+      SUE_VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Toolchain and targets
+        run: |
+          rustup toolchain install
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin
+      - uses: Swatinem/rust-cache@v2
+      - run: packaging/macos/build.sh
+      - uses: actions/upload-artifact@v7
+        with:
+          name: macos-packages
+          path: |
+            dist/*.dmg
+            dist/*.zip
+
+  linux-arm-packages:
+    name: Linux packages (ARM)
+    if: github.event_name == 'workflow_dispatch'
+    needs: version
+    runs-on: ubuntu-22.04-arm
+    env:
+      SUE_VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Libraries and packaging tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential pkg-config libasound2-dev libudev-dev libxkbcommon-dev libwayland-dev libx11-dev libxcursor-dev libxi-dev libxrandr-dev libgl1-mesa-dev libgtk-3-dev rpm file desktop-file-utils appstream
+      - name: Toolchain (from rust-toolchain.toml)
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - run: packaging/linux/build.sh
+      - uses: actions/upload-artifact@v7
+        with:
+          name: linux-arm-packages
+          path: dist/*
+
+  freebsd-package:
+    name: FreeBSD package
+    if: github.event_name == 'workflow_dispatch'
+    needs: version
+    runs-on: ubuntu-24.04
+    env:
+      SUE_VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: vmactions/freebsd-vm@v1
+        with:
+          envs: SUE_VERSION
+          usesh: true
+          prepare: |
+            pkg install -y curl pkgconf alsa-lib
+            curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none
+          run: |
+            . "$HOME/.cargo/env"
+            rustup toolchain install
+            packaging/freebsd/build.sh
+      - uses: actions/upload-artifact@v7
+        with:
+          name: freebsd-package
+          path: dist/*.tar.gz

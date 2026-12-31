@@ -138,7 +138,10 @@ version. Every package lands in `dist/`. The version comes from
 `SUE_VERSION` when it is set (the workflow sets it from the version typed
 or the tag), else from `Cargo.toml`; Sue reports the same one. The CI
 workflow's builds between releases are named after the latest release and
-the commits since it, such as `0.0.1+dev.4`.
+the commits since it, such as `0.0.1+dev.4`. Started by hand (Actions, CI,
+Run workflow) it also builds what only a release makes otherwise: the
+Windows installers, the macOS packages, FreeBSD's and Linux's for ARM. Do
+that a day or two before a release.
 
 To make a release: in `CHANGELOG.md`, turn Unreleased into the new
 version's section (`## [0.0.4] - <date>`, with a fresh empty Unreleased
