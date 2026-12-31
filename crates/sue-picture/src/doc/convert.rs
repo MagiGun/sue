@@ -10,6 +10,7 @@ use super::{
 };
 
 use crate::review::{Canvas, follow_canvas};
+use crate::rulers::canvas::{Map, follow};
 
 /// RGBA pixels resized to `to`: averaged over each new pixel's area when
 /// smaller, bilinear when larger, premultiplied so edges stay clean.
@@ -276,6 +277,8 @@ pub fn resize_canvas(
         }
         edit = source_moved(arena, info.id, edit, at);
     }
+    let map = Map::moved(shift.map(|value| value as f32));
+    edit = follow(arena, picture, edit, &map, true);
     Ok(follow_canvas(
         arena,
         picture,
@@ -676,7 +679,7 @@ pub fn resample(
         }
         edit = shapes_moved(arena, info.id, edit, [0.0, 0.0], scale);
     }
-    Ok(edit)
+    Ok(follow(arena, picture, edit, &Map::scaled(scale), false))
 }
 
 /// The edit that turns `layer` into a raster layer in its place
@@ -771,14 +774,17 @@ pub fn rotate_canvas(arena: &Arena, picture: EntityId, clockwise: bool) -> Resul
             edit = place(mask, own, turned);
         }
         if crate::vector::is_vector(arena, info.id) {
+            // Lines are kept in the layer's own pixels.
+            let [lw, lh] = raster(arena, info.id)
+                .map_or([width, height], |pixels| [pixels.width(), pixels.height()]);
             let mut lines = crate::vector::lines(&crate::vector::geometry(arena, info.id));
             for line in &mut lines {
                 for sample in &mut line.samples {
                     let [x, y] = sample.at;
                     sample.at = if clockwise {
-                        [height as f32 - y, x]
+                        [lh as f32 - y, x]
                     } else {
-                        [y, width as f32 - x]
+                        [y, lw as f32 - x]
                     };
                 }
             }
@@ -788,6 +794,8 @@ pub fn rotate_canvas(arena: &Arena, picture: EntityId, clockwise: bool) -> Resul
             ));
         }
     }
+    let map = Map::turned([width, height], clockwise);
+    edit = follow(arena, picture, edit, &map, false);
     let turned = Canvas::Turned { right: clockwise };
     Ok(follow_canvas(arena, picture, edit, turned))
 }
@@ -902,6 +910,8 @@ pub fn flip_canvas(
             ));
         }
     }
+    let map = Map::flipped([width, height], flip_h, flip_v);
+    edit = follow(arena, picture, edit, &map, false);
     let flipped = Canvas::Flipped {
         across: flip_h,
         down: flip_v,

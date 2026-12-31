@@ -14,6 +14,8 @@ use sue_core::{Arena, EntityId, Value};
 
 use crate::doc::Edit;
 
+pub(crate) mod canvas;
+
 /// The linear ruler: its two ends, `x0,y0,x1,y1` in picture pixels.
 pub const LINEAR: &str = "ruler.linear";
 /// The special ruler ([`Special::to_text`]).
@@ -320,14 +322,6 @@ impl Special {
             _ => None,
         }
     }
-
-    fn shifted(self, [dx, dy]: [f32; 2]) -> Self {
-        match self {
-            Self::Parallel(angle) => Self::Parallel(angle),
-            Self::Radial([x, y]) => Self::Radial([x + dx, y + dy]),
-            Self::Concentric([x, y]) => Self::Concentric([x + dx, y + dy]),
-        }
-    }
 }
 
 /// The perspective ruler: one to three vanishing points (picture pixels).
@@ -583,34 +577,7 @@ impl Rulers {
     /// The same rulers moved by `by` (into a layer's own pixels).
     #[must_use]
     pub fn shifted(&self, by: [f32; 2]) -> Self {
-        let move_point = |[x, y]: [f32; 2]| [x + by[0], y + by[1]];
-        Self {
-            linear: self.linear.map(|ends| ends.map(move_point)),
-            special: self.special.map(|special| special.shifted(by)),
-            perspective: self.perspective.as_ref().map(|perspective| Perspective {
-                points: perspective.points.iter().copied().map(move_point).collect(),
-            }),
-            symmetry: self
-                .symmetry
-                .map(|(center, angle)| (move_point(center), angle)),
-            paths: self
-                .paths
-                .iter()
-                .map(|path| Path {
-                    points: path.points.iter().copied().map(move_point).collect(),
-                    closed: path.closed,
-                })
-                .collect(),
-            guides: self
-                .guides
-                .iter()
-                .map(|guide| GuideLine {
-                    at: guide.at + if guide.upright { by[0] } else { by[1] },
-                    ..*guide
-                })
-                .collect(),
-            linear_scale: self.linear_scale,
-        }
+        self.mapped(&canvas::Map::moved(by))
     }
 
     /// The point a perspective ruler's eye level is moved by, the one on it

@@ -953,6 +953,8 @@ Writer and Sue VE are gone. Sue is now free software under the AGPL.
   the right.
 - Changing the canvas size keeps vector lines, words and effect lines in
   place when they are edited again after the layer was moved.
+- Rulers and guides go with the picture when the canvas is cut, widened,
+  turned, flipped or scaled. They stayed where they were.
 
 - Undo in a new or opened canvas stops where it started. One step too
   many used to close it.
