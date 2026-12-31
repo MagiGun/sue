@@ -46,8 +46,7 @@ use std::{collections::VecDeque, sync::Mutex};
         target_os = "freebsd",
         target_os = "openbsd",
         target_os = "netbsd",
-        target_os = "dragonfly",
-        test
+        target_os = "dragonfly"
     )),
     allow(unused_imports)
 )]
@@ -60,8 +59,7 @@ pub(crate) use clock::DeviceClock;
         target_os = "freebsd",
         target_os = "openbsd",
         target_os = "netbsd",
-        target_os = "dragonfly",
-        test
+        target_os = "dragonfly"
     )),
     allow(unused_imports)
 )]

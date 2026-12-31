@@ -97,8 +97,7 @@ const POINTERS_KEPT: usize = 4096;
         target_os = "freebsd",
         target_os = "openbsd",
         target_os = "netbsd",
-        target_os = "dragonfly",
-        test
+        target_os = "dragonfly"
     )),
     allow(dead_code)
 )]
