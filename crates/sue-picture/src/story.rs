@@ -356,6 +356,7 @@ pub fn duplicate_page(
     let id = copy.renew_ids()[&page];
     if let Some(front) = copy.entities.iter_mut().find(|entity| entity.id() == id) {
         front.set_name(tr!("copy", source = front.name()));
+        crate::cuts::as_new(front);
     }
     let index = pages(arena, story)
         .iter()
@@ -626,14 +627,25 @@ pub fn delete_page(arena: &Arena, page: EntityId) -> Edit {
 /// was: what a page is in a folder several people draw a comic in.
 #[must_use]
 pub fn alone(arena: &Arena, page: EntityId) -> Arena {
+    alone_with(arena, page, &[])
+}
+
+/// [`alone`], but the pages of `kept` stay in too. `page` keeps its number.
+#[must_use]
+pub fn alone_with(arena: &Arena, page: EntityId, kept: &[EntityId]) -> Arena {
     let mut alone = arena.clone();
     let Some(story) = story_of(arena, page) else {
         return alone;
     };
     let mut number = Folio::of(arena, story).first;
+    let (mut before, mut found) = (0, false);
     for (index, other) in pages(arena, story).into_iter().enumerate() {
         if other == page {
             number += index as i64;
+            found = true;
+        } else if kept.contains(&other) {
+            // One in front counts before `page`.
+            before += i64::from(!found);
         } else if let Err(error) =
             sue_core::ReversibleTransaction::apply(&mut delete_page(&alone, other), &mut alone)
         {
@@ -644,7 +656,7 @@ pub fn alone(arena: &Arena, page: EntityId) -> Arena {
     if let Ok(entity) = alone.get_by_id_mut(story) {
         entity
             .properties_mut()
-            .set(FIRST_NUMBER, Value::from(number));
+            .set(FIRST_NUMBER, Value::from(number - before));
     }
     alone
 }

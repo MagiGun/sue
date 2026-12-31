@@ -7339,6 +7339,65 @@ mixer-reverb = Reverb
 mixer-reverb-size = Size
 mixer-change-effect = Change { $name }
 
+## The Cut List (sue-picture/src/cuts.rs, sue-paint/src/panels/cuts.rs)
+cuts-title = Cut List
+cuts-stage-layout = Layout
+cuts-stage-keys = Keys
+cuts-stage-inbetweens = Inbetweens
+cuts-stage-color = Color
+cuts-stage-composite = Composite
+cuts-stage-done = Done
+cuts-column-picture = Picture
+cuts-column-number = No.
+cuts-column-name = Name
+cuts-column-length = Length
+cuts-column-stage = Stage
+cuts-column-retake = Retake
+cuts-column-artist = Artist
+cuts-column-notes = Notes
+cuts-set-stage = Change Stage
+cuts-set-retake = Change Retake
+cuts-set-artist = Change Artist
+cuts-rename = Rename Cut
+cuts-new = New Cut
+cuts-copy = Copy as Table
+cuts-queue = Add to Queue...
+cuts-queue-help = Exports the cuts below, or the picked ones when there are several, one file for each cut.
+cuts-queue-count =
+    { $count ->
+        [one] One cut, one file.
+       *[other] { $count } cuts, one file for each.
+    }
+cuts-queue-shown = The numbers are those of { $name }. Every other cut keeps its own size, frame rate and length, changed as you change them here.
+cuts-queue-left-out = Left out, because they have no timeline: { $names }.
+cuts-queue-none = None of these cuts has a timeline to export.
+cuts-queue-folder = Folder for the Cuts
+cuts-queue-replace-title = Replace Files
+cuts-queue-replace = Replace
+cuts-queue-taken =
+    { $count ->
+        [one] This file is in the folder already and will be replaced: { $names }.
+       *[other] These { $count } files are in the folder already and will be replaced: { $names }.
+    }
+cuts-and-more = { $names } and { $count } more
+cuts-file = Cut
+cuts-show = Show
+cuts-show-all = All
+cuts-show-retakes = Retakes
+cuts-count =
+    { $count ->
+        [one] 1 cut
+       *[other] { $count } cuts
+    }
+cuts-count-of = { $shown } of { $count } cuts
+cuts-done = { $count } done
+cuts-length = length { $length }
+cuts-open = Open
+cuts-pick-all = Select All
+cuts-open-notes = Open Notes
+cuts-empty = Open a picture to list its cuts.
+cuts-none = No cuts to show.
+
 # Edit lists: the storyboard to and from an editing program.
 cut-export = Export Edit List...
 cut-import = Import Edit List...

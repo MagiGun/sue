@@ -118,6 +118,17 @@ pub fn notes(arena: &Arena, picture: EntityId) -> Vec<Note> {
     notes
 }
 
+/// How many notes on `picture` are not done.
+#[must_use]
+pub fn open_notes(arena: &Arena, picture: EntityId) -> usize {
+    arena
+        .relations()
+        .targets(picture, NOTE)
+        .into_iter()
+        .filter(|id| comments::thread(arena, *id).is_some_and(|thread| !thread.resolved))
+        .count()
+}
+
 /// The picture note `id` is on.
 #[must_use]
 pub fn picture_of(arena: &Arena, id: EntityId) -> Option<EntityId> {
