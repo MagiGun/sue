@@ -652,6 +652,13 @@ pub(super) const COMMANDS: &[Command<SuePaint>] = &[
         palette_state,
     ),
     c(
+        "window.shading_ramp",
+        "shading-ramp",
+        "palette-shading-ramp",
+        palette,
+        palette_state,
+    ),
+    c(
         "window.navigator",
         "navigator",
         "palette-navigator",
@@ -1111,7 +1118,7 @@ mod tests {
     }
 
     /// Every palette command of the Window menu.
-    const PALETTE_COMMANDS: [&str; 28] = [
+    const PALETTE_COMMANDS: [&str; 29] = [
         "window.command_bar",
         "window.quick_access",
         "window.tool",
@@ -1124,6 +1131,7 @@ mod tests {
         "window.color_set",
         "window.intermediate",
         "window.approximate",
+        "window.shading_ramp",
         "window.color_history",
         "window.layer",
         "window.layer_property",

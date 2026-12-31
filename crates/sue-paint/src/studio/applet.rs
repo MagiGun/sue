@@ -1076,6 +1076,7 @@ impl SueApplet for SuePaint {
                     ("color", 1) => Some(Palette::ColorSlider),
                     ("color", 2) => Some(Palette::Intermediate),
                     ("color", 3) => Some(Palette::Approximate),
+                    ("color", 4) => Some(Palette::Ramp),
                     _ => None,
                 };
                 if let Some(own) = own.filter(|_| self.sheet.is_none()) {

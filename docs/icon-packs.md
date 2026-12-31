@@ -442,6 +442,7 @@ own files are. A twin marked "yes" also has a `<name>.solid.svg`.
 | `palette-color-set` |  | Three color cards fanned out from one rivet: a set of colors to pick from. |
 | `palette-intermediate` |  | A strip cut into three cells, the middle one solid: a color that lies between the colors on either side of it. |
 | `palette-approximate` |  | A square cut into three by three cells, the middle one solid: colors close to the current one. |
+| `palette-shading-ramp` |  | A ball with a solid crescent at its lower right: the colors that shade a form. |
 | `palette-color-history` |  | An arrow pointing back to the left over a row of three color chips, the first one solid: the colors used before. |
 | `palette-navigator` |  | A frame with a smaller frame inside it, up and to the right: the part of the picture the view shows. |
 | `palette-sub-view` |  | A picture with a push pin through its top: a picture kept beside the canvas to look at. |

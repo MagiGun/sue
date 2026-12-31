@@ -90,6 +90,8 @@ pub(crate) enum Palette {
     Intermediate,
     /// Approximate Color, torn off the color wheel's tabs.
     Approximate,
+    /// Shading Ramp: the colors to shade one color with.
+    Ramp,
     /// Color History, torn off the color set's tabs.
     ColorHistory,
     /// Sub Tool Detail: every setting of the picked sub tool.
@@ -113,6 +115,7 @@ pub(crate) const STRIP_PALETTES: [Palette; 4] = [
 ];
 
 /// The six color palettes, tabs of one group in the "Clip Studio" style.
+/// Shading Ramp joins them when it is asked for.
 pub(crate) const COLOR_PALETTES: [Palette; 6] = [
     Palette::Color,
     Palette::ColorSlider,
@@ -195,7 +198,7 @@ pub(crate) fn classic_layout() -> Dock {
 pub(crate) const TIMELINE_HEIGHT: f32 = 250.0;
 
 /// Every palette.
-const PALETTES: [Palette; 29] = [
+const PALETTES: [Palette; 30] = [
     Palette::CommandBar,
     Palette::QuickAccess,
     Palette::Tools,
@@ -220,6 +223,7 @@ const PALETTES: [Palette; 29] = [
     Palette::ColorSlider,
     Palette::Intermediate,
     Palette::Approximate,
+    Palette::Ramp,
     Palette::ColorHistory,
     Palette::SubToolDetail,
     Palette::Mixer,
@@ -228,7 +232,7 @@ const PALETTES: [Palette; 29] = [
 ];
 
 /// The Window menu's commands that show each palette.
-const WINDOW_COMMANDS: [(&str, Palette); 29] = [
+const WINDOW_COMMANDS: [(&str, Palette); 30] = [
     ("window.command_bar", Palette::CommandBar),
     ("window.quick_access", Palette::QuickAccess),
     ("window.tool", Palette::Tools),
@@ -244,6 +248,7 @@ const WINDOW_COMMANDS: [(&str, Palette); 29] = [
     ("window.color_slider", Palette::ColorSlider),
     ("window.intermediate", Palette::Intermediate),
     ("window.approximate", Palette::Approximate),
+    ("window.shading_ramp", Palette::Ramp),
     ("window.color_history", Palette::ColorHistory),
     ("window.sub_tool_detail", Palette::SubToolDetail),
     ("window.material", Palette::Material),
@@ -288,6 +293,7 @@ impl Palette {
             Self::ColorSlider => tr!("color-slider"),
             Self::Intermediate => tr!("intermediate-color"),
             Self::Approximate => tr!("approximate-color"),
+            Self::Ramp => tr!("shading-ramp"),
             Self::ColorHistory => tr!("color-history"),
             Self::SubToolDetail => tr!("sub-tool-detail"),
             Self::Mixer => tr!("audio-mixer"),
@@ -419,6 +425,7 @@ impl DockPanel for Palette {
             Self::ColorSlider => "color_slider",
             Self::Intermediate => "intermediate_color",
             Self::Approximate => "approximate_color",
+            Self::Ramp => "shading_ramp",
             Self::ColorHistory => "color_history",
             Self::SubToolDetail => "sub_tool_detail",
             Self::Mixer => "audio_mixer",
@@ -446,11 +453,16 @@ impl DockPanel for Palette {
     /// Sub Tool Detail, the Audio Mixer, the Node Compositor, the Cut List
     /// and Review are nowhere until they are opened (Tool Property's
     /// wrench, the Animation menu, Window), and then float beside the
-    /// palettes.
+    /// palettes. Shading Ramp is too, and joins the color palettes.
     fn optional(self) -> bool {
         matches!(
             self,
-            Self::SubToolDetail | Self::Mixer | Self::Nodes | Self::Cuts | Self::Review
+            Self::SubToolDetail
+                | Self::Mixer
+                | Self::Nodes
+                | Self::Cuts
+                | Self::Review
+                | Self::Ramp
         )
     }
 
@@ -950,7 +962,7 @@ impl SuePaint {
             Palette::Tools => self.tool_strip(ui, rect, cx, theme),
             Palette::SubTool => self.tool_panel(ui, rect, cx, theme),
             Palette::BrushSize => self.size_column(ui, rect, theme),
-            Palette::Color => self.color_panel(ui, rect, theme),
+            Palette::Color => self.color_panel(ui, rect, cx, theme),
             Palette::ColorSet => self.color_set_panel(ui, rect, cx, theme),
             Palette::Navigator => self.navigator(ui, rect, cx, theme),
             Palette::Layer => self.layer_panel(ui, rect, cx, theme),
@@ -1490,10 +1502,15 @@ impl SuePaint {
     /// it: as a tab of a palette its group there shares, else in a column
     /// on the same side, the same row, floating where it floats, or as an
     /// icon; a palette the style does not place floats over the canvas.
+    /// Shading Ramp goes with the color palettes, as Approximate Color does.
     fn place_as_style(&mut self, palette: Palette) {
         let model = self.style_layout();
         self.dock.remove(palette);
-        let mates: Vec<Palette> = match model.find(palette) {
+        let like = match palette {
+            Palette::Ramp if model.find(palette).is_none() => Palette::Approximate,
+            _ => palette,
+        };
+        let mates: Vec<Palette> = match model.find(like) {
             Some((holder, index)) => {
                 let groups = match holder {
                     Holder::Column(side, column) => {
@@ -1527,7 +1544,7 @@ impl SuePaint {
             );
             return;
         }
-        match model.find(palette) {
+        match model.find(like) {
             Some((Holder::Column(side, _), _)) => self.dock.dock(palette, side),
             Some((Holder::Top, _)) => self.dock.put(palette, Target::Top),
             Some((Holder::Bottom, _)) => self.dock.put(palette, Target::Bottom),

@@ -1239,6 +1239,7 @@ fn step_00_17_33_transparent_color_and_the_color_palettes() {
         ("window.color_set", "Color Set"),
         ("window.intermediate", "Intermediate Color"),
         ("window.approximate", "Approximate Color"),
+        ("window.shading_ramp", "Shading Ramp"),
     ] {
         label_of(command);
         if paint.rect_of(name).is_none() {

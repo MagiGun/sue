@@ -55,6 +55,7 @@ const ALONE: &[&str] = &[
     "color_set",
     "intermediate_color",
     "approximate_color",
+    "shading_ramp",
     "color_history",
     "sub_view",
     "info",
