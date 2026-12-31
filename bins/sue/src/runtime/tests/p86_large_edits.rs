@@ -299,10 +299,13 @@ fn a_key_during_a_long_filter_is_answered_and_does_not_wait() {
     driver.step(vec![key(egui::Key::Z, Modifiers::COMMAND)]);
     assert!(start.elapsed() < Duration::from_secs(3), "it did not wait");
     driver.settle(2);
+    // The canvas shows the filter's preview still: what is kept for after
+    // a crash waits until there is a step for it.
+    assert!(driver.runtime.applets.holds_preview());
     assert!(working(&driver), "{:?}", driver.texts);
     driver.step(vec![key(egui::Key::Escape, Modifiers::NONE)]);
     driver.settle(2);
-    assert!(!working(&driver));
+    assert!(!working(&driver) && !driver.runtime.applets.holds_preview());
     assert_eq!(depth(&driver), steps + 1);
     assert_eq!(pixels(&driver, *stack(&driver).last().unwrap()), &before);
 

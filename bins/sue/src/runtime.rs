@@ -815,6 +815,7 @@ impl Runtime {
 
     /// Waits for an edit an applet still works out beside the interface,
     /// before an agent reads or changes the document.
+    #[cfg(any(test, not(target_arch = "wasm32")))]
     pub(crate) fn finish_edits(&mut self) {
         let mut textures = sue_platform::NoTextures;
         let textures = &mut textures;

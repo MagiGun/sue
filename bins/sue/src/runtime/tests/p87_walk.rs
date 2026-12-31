@@ -3,7 +3,10 @@
 //! was when that step was made, bit by bit, and a project saved and opened
 //! again is the same. By hand, in parts:
 //! `SUE_PART=0/8 SUE_SECONDS=60 cargo test -p sue --lib long_sessions --
-//! --ignored --nocapture`; `SUE_SEED=17` repeats one session.
+//! --ignored --nocapture`; `SUE_SEED=17` repeats one session. With
+//! `SUE_SLOW=1` every edit is worked out beside the interface and takes up
+//! to 0.7 s, as on a slow computer with a huge canvas, and what is done
+//! next does not wait for it to end.
 
 use std::collections::{BTreeMap, HashMap};
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -193,9 +196,15 @@ impl Session {
 fn session(seed: u64, commands: &[&'static str]) -> Result<[usize; 3], String> {
     let mut paint = PaintDriver::new(&format!("walk-{seed}"));
     paint.settle(3);
+    let mut dice = Dice(seed);
+    if std::env::var_os("SUE_SLOW").is_some() {
+        sue_paint::wait_for_edits(sue_paint::Patience::Moment);
+        let least = Duration::from_millis([0, 5, 30, 200, 700][dice.up_to(5)]);
+        sue_paint::drag_edits_out(Some(least));
+    }
     let mut session = Session {
         paint,
-        dice: Dice(seed),
+        dice,
         log: Vec::new(),
         seen: HashMap::new(),
         again: 0,
@@ -212,6 +221,8 @@ fn session(seed: u64, commands: &[&'static str]) -> Result<[usize; 3], String> {
         }
         session.same().map_err(|wrong| told(&session, wrong))?;
     }
+    session.paint.runtime.finish_edits();
+    session.paint.settle(4);
     let made = [session.log.len(), session.seen.len(), session.again];
     let path = session.paint.root.join("walk.sue");
     std::fs::create_dir_all(&session.paint.root).unwrap();

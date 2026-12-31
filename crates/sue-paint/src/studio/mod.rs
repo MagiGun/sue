@@ -1858,7 +1858,7 @@ pub(crate) use crate::commands::shortcut_table;
 pub use exports::{export_at_once, hold_export_starts, hold_exports_to};
 pub(crate) use files::export_dir;
 pub(crate) use files::openexr::Question as OpenExrQuestion;
-pub use later::{Patience, wait_for_edits};
+pub use later::{Patience, drag_edits_out, wait_for_edits};
 
 /// Sue Paint's applet id.
 pub(crate) fn me_id() -> AppletId {

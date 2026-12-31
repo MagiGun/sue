@@ -885,6 +885,7 @@ impl SueApplet for SuePaint {
         self.dragging_3d()
             || self.quick_shown.is_some()
             || self.gpu_preview.is_some()
+            || self.later_shows_preview()
             || matches!(
                 &self.dialog,
                 Some(crate::dialogs::Dialog::Filter(filter)) if filter.dirty

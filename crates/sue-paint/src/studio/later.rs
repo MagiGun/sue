@@ -49,6 +49,15 @@ pub enum Patience {
 
 thread_local! {
     static PATIENCE: Cell<Patience> = const { Cell::new(Patience::Moment) };
+    static DRAG_OUT: Cell<Option<Duration>> = const { Cell::new(None) };
+}
+
+/// Has every edit of this thread's interface that could take long, however
+/// small, worked out beside it and take at least this long from now on: a
+/// rehearsal of a slow computer with a huge canvas, on a small one.
+#[doc(hidden)]
+pub fn drag_edits_out(least: Option<Duration>) {
+    DRAG_OUT.set(least);
 }
 
 /// How long this thread's interface waits for edits from now on.
@@ -117,11 +126,16 @@ pub(crate) fn picture_pixels(arena: &Arena, picture: sue_core::EntityId) -> u64 
 }
 
 fn start(label: &str, work: &Arc<Work>, arena: &Arena) -> JobHandle<Result<Done, String>> {
+    let least = DRAG_OUT.get().unwrap_or_default();
     let (work, arena) = (Arc::clone(work), arena.clone());
     // What it names is in the language read here.
     let language = sue_lang::current();
     worker().spawn(label, move |job| {
         let _language = sue_lang::scope(&language);
+        let begun = Instant::now();
+        while begun.elapsed() < least && !job.is_cancelled() {
+            std::thread::sleep(Duration::from_millis(1));
+        }
         let made = work(&arena, &|| job.is_cancelled());
         // The layers are this thread's no more: they can be written.
         drop(arena);
@@ -155,7 +169,7 @@ impl SuePaint {
         work: impl Fn(&Arena, Stop<'_>) -> Result<Done, String> + Send + Sync + 'static,
     ) {
         self.settle_later(cx);
-        if !long {
+        if !long && DRAG_OUT.get().is_none() {
             let made = work(&cx.world.arena, &|| false);
             self.done_later(back, made, cx);
             return;
@@ -311,6 +325,12 @@ impl SuePaint {
         if (self.later.as_ref()).is_some_and(|later| later.begun.elapsed() > NOTICED) {
             ctx.set_cursor_icon(egui::CursorIcon::Progress);
         }
+    }
+
+    /// Whether the document shows what is still being worked out, before
+    /// there is a step for it.
+    pub(super) fn later_shows_preview(&self) -> bool {
+        (self.later.as_ref()).is_some_and(|later| later.back.is_some())
     }
 
     /// Whether an edit is still being worked out.
