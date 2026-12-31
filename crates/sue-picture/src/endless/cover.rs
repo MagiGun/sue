@@ -171,21 +171,26 @@ impl Cover {
                 let wide = ends.map(|knot| knot.radius).fold(0.0, f64::max) * map.scale * 2.0;
                 1.0 - (1.0 - wide).max(0.0) / (long * map.scale + 1.0)
             };
-            let disc = |knot: &Knot| {
-                let disc = Disc::of(&knot.mapped(map));
-                Disc {
-                    s: disc.s * share,
-                    ..disc
-                }
+            let small = |knot: Knot| {
+                let mut knot = knot.mapped(map);
+                knot.strength *= share as f32;
+                knot
             };
-            // Small: a stretch a pixel long is as near as one can look.
-            let mut last = disc(&line.knots[0]);
+            // Of what is straight at this size a stretch a pixel long is as
+            // near as one can look.
+            let mut last = Disc::of(&small(line.knots[0]));
             chain.to(last, &mut draw);
-            let end = line.knots.len() - 1;
-            for (at, knot) in line.knots.iter().enumerate().skip(2).step_by(2) {
-                let next = disc(knot);
+            let end = line.knots.len() / 2;
+            for (at, piece) in line.pieces().enumerate() {
+                let piece = piece.map(small);
+                let next = Disc::of(&piece[2]);
+                if bend(&piece) > FLAT {
+                    along(&piece, 0, &mut chain, &mut draw);
+                    last = next;
+                    continue;
+                }
                 let far = (next.x - last.x).hypot(next.y - last.y);
-                if at == end || far >= 0.75 {
+                if at + 1 == end || far >= 0.75 {
                     if near(&[last, next]) {
                         chain.to(next, &mut draw);
                     } else {

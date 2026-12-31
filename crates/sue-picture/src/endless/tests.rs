@@ -317,6 +317,121 @@ fn a_line_is_as_wide_and_strong_as_it_was_drawn() {
     assert!(ink(&cell.above(12)) < 0.01);
 }
 
+/// From further out a line shows what it shows near by, smaller: long
+/// curves stay curves, also those of a figure or a wide sweep.
+#[test]
+fn a_curve_keeps_its_shape_from_further_out() {
+    let round = |at: [f64; 2], [wide, high]: [f64; 2], radius: f64| -> Vec<Knot> {
+        // Four curves, as few as there can be.
+        let [x, y] = at;
+        let side = [[1.0, 0.0], [0.0, 1.0], [-1.0, 0.0], [0.0, -1.0], [1.0, 0.0]];
+        let corner = [[1.0, 1.0], [-1.0, 1.0], [-1.0, -1.0], [1.0, -1.0]];
+        let knot = |[dx, dy]: [f64; 2]| Knot::new([x + dx * wide, y + dy * high], radius);
+        let mut knots = vec![knot(side[0])];
+        for (by, to) in corner.into_iter().zip(side.into_iter().skip(1)) {
+            knots.extend([knot(by), knot(to)]);
+        }
+        knots
+    };
+    let sweep = [
+        ([60.0, 40.0], 14.0),
+        ([64.0, 200.0], 20.0),
+        ([200.0, 240.0], 26.0),
+        ([420.0, 300.0], 32.0),
+        ([250.0, 460.0], 38.0),
+    ];
+    let drawn: Vec<Knot> = (0..=300)
+        .map(|at| f64::from(at) / 300.0)
+        .map(|t| Knot::new([40.0 + t * 430.0, 250.0 + 180.0 * (t * 8.0).sin()], 3.0))
+        .collect();
+    let ways = [
+        (
+            "sweep",
+            sweep.map(|(at, radius)| Knot::new(at, radius)).to_vec(),
+        ),
+        ("round", round([256.0, 250.0], [220.0, 140.0], 4.0)),
+        ("wide", round([256.0, 250.0], [150.0, 170.0], 50.0)),
+        ("drawn", fitted(&drawn)),
+    ];
+    for (name, knots) in ways {
+        let mut page = Page::new();
+        let home = Cell::new(0, 0, 0);
+        page.put(&home, line(BLACK, knots));
+        let near = page.pixels(&home);
+        for up in 1..=4_u32 {
+            let far = page.pixels(&home.above(up));
+            shot(&format!("curve-{name}-{up}"), &far);
+            let (side, mut worst) = (1_usize << up, 0.0_f64);
+            for y in 0..CELL as usize / side {
+                for x in 0..CELL as usize / side {
+                    let part = (0..side * side).map(|at| {
+                        let (dx, dy) = (at % side, at / side);
+                        f64::from(near[((y * side + dy + 1) * SIDE + x * side + dx + 1) * 4])
+                    });
+                    let average = part.sum::<f64>() / (side * side) as f64;
+                    let there = f64::from(far[((y + 1) * SIDE + x + 1) * 4]);
+                    worst = worst.max((average - there).abs());
+                }
+            }
+            // A line far thinner than a pixel is spread a little wider.
+            let most = if name == "drawn" && up == 4 {
+                50.0
+            } else {
+                30.0
+            };
+            assert!(worst < most, "{name} from {up} levels out: {worst} of 255");
+        }
+    }
+}
+
+/// A click finds the fill it is on, also close to the rim of one that is
+/// thousands of screens large.
+#[test]
+fn a_click_finds_a_fill_just_where_it_shows() {
+    let mut page = Page::new();
+    let home = Cell::new(0, 0, 0);
+    // A hill: one long curve up and one down.
+    let ways = [
+        [20.0, 480.0],
+        [60.0, 90.0],
+        [260.0, 80.0],
+        [450.0, 70.0],
+        [500.0, 480.0],
+    ];
+    let hill = Line {
+        kind: Kind::Shape,
+        ..line(BLACK, ways.map(|at| Knot::new(at, 0.0)).to_vec())
+    };
+    let (rim, order) = (
+        super::line::along(&[hill.knots[0], hill.knots[1], hill.knots[2]], 0.37),
+        page.put(&home, hill),
+    );
+    for deep in [0, 3, 7, 12] {
+        // The cell so deep the crest goes through.
+        let times = 2.0_f64.powi(deep);
+        let at = rim.at.map(|v| (v * times / CELL).floor() as i64);
+        let cell = home.below(deep as u32).beside(at);
+        let pixels = page.pixels(&cell);
+        let (mut on, mut off) = (0, 0);
+        for y in (4..CELL as usize - 4).step_by(23) {
+            for x in (4..CELL as usize - 4).step_by(23) {
+                let near = |dx: usize, dy: usize| pixels[((y + dy - 1) * SIDE + x + dx - 1) * 4];
+                let around = [near(0, 0), near(4, 0), near(0, 4), near(4, 4), near(2, 2)];
+                let there = [x as f64 + 0.5, y as f64 + 0.5];
+                let found = page.world.line_at(page.layer, &cell, there, 0.0);
+                if around == [0; 5] {
+                    assert_eq!(found, Some(order), "{deep} levels in at {there:?}");
+                    on += 1;
+                } else if around == [255; 5] {
+                    assert_eq!(found, None, "{deep} levels in at {there:?}");
+                    off += 1;
+                }
+            }
+        }
+        assert!(on > 8 && off > 8, "{deep} levels in: {on} on, {off} off");
+    }
+}
+
 /// How much two tiles beside each other differ where they show the same:
 /// the rim of one is the edge of the other.
 fn seam(page: &Page, cell: &Cell) -> u8 {

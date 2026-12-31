@@ -147,7 +147,11 @@ impl Deep {
         let parts: Vec<Field> = if line.kind.is_filled() {
             let v = corners.map(|map| {
                 let far = nearest(line, &map);
-                if inside(line, &map) { far } else { -far }
+                if inside(line, |knot| knot.mapped(&map)) {
+                    far
+                } else {
+                    -far
+                }
             });
             Field::rim(v, 1.0).into_iter().collect()
         } else {
@@ -284,8 +288,9 @@ fn nearest(line: &Line, map: &Map) -> f64 {
     best
 }
 
-/// Whether the middle of `map` is inside the outline `line`.
-pub(super) fn inside(line: &Line, map: &Map) -> bool {
+/// Whether the place 0, 0 is inside the outline `line`, its knots placed
+/// by `place`.
+pub(super) fn inside(line: &Line, place: impl Fn(&Knot) -> Knot) -> bool {
     /// How often the way to the right crosses `piece`, down less up.
     fn crossed(piece: &Piece, depth: u32) -> i32 {
         let bare = piece.map(|knot| Knot {
@@ -316,7 +321,7 @@ pub(super) fn inside(line: &Line, map: &Map) -> bool {
         }
     }
     line.pieces()
-        .map(|piece| crossed(&piece.map(|knot| knot.mapped(map)), 0))
+        .map(|piece| crossed(&piece.map(|knot| place(&knot)), 0))
         .sum::<i32>()
         != 0
 }
@@ -334,7 +339,8 @@ pub(super) fn covers(line: &Line, map: &Map) -> Option<f32> {
         ..*map
     };
     if line.kind.is_filled() {
-        return (nearest(line, &middle) >= ACROSS && inside(line, &middle)).then_some(1.0);
+        return (nearest(line, &middle) >= ACROSS && inside(line, |knot| knot.mapped(&middle)))
+            .then_some(1.0);
     }
     let first = line.knots[0].strength;
     if line.knots.iter().any(|knot| knot.strength != first) {

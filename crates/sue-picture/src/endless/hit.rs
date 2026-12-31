@@ -6,6 +6,7 @@ use sue_core::EntityId;
 
 use super::CELL;
 use super::cell::Cell;
+use super::field::inside;
 use super::index::World;
 use super::line::{Knot, Line, Piece, around, bend, halves};
 
@@ -129,23 +130,8 @@ fn apart(a: [[f64; 2]; 2], b: [[f64; 2]; 2]) -> f64 {
 /// Whether `at` is inside the outline of `line`, its knots placed by
 /// `place`.
 fn holds(line: &Line, place: impl Fn(&Knot) -> [f64; 2], at: [f64; 2]) -> bool {
-    const STEPS: usize = 8;
-    let mut turns = 0;
-    for piece in line.pieces() {
-        let way: Vec<[f64; 2]> = (0..=STEPS)
-            .map(|step| super::line::along(&piece, step as f64 / STEPS as f64))
-            .map(|knot| place(&knot))
-            .collect();
-        for pair in way.windows(2) {
-            let ([x0, y0], [x1, y1]) = (pair[0], pair[1]);
-            if (y0 <= at[1]) == (y1 <= at[1]) {
-                continue;
-            }
-            let x = x0 + (at[1] - y0) / (y1 - y0) * (x1 - x0);
-            if x > at[0] {
-                turns += if y1 > y0 { 1 } else { -1 };
-            }
-        }
-    }
-    turns != 0
+    inside(line, |knot| {
+        let [x, y] = place(knot);
+        Knot::new([x - at[0], y - at[1]], 0.0)
+    })
 }
