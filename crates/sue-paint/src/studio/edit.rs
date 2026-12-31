@@ -123,7 +123,11 @@ impl SuePaint {
             cx.notify(tr!("nothing-to-transform-here"));
             return;
         }
+        let Some(picture) = self.picture() else {
+            return;
+        };
         self.warp = Some(WarpSession {
+            picture,
             layer: info.id,
             size,
             before,

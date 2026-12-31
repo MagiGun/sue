@@ -164,6 +164,8 @@ pub(crate) type Shown = (Quad, Option<Vec<[f32; 2]>>, bool, transform::Interpola
 /// A transform in progress.
 #[derive(Debug)]
 pub(crate) struct TransformSession {
+    /// The picture it is on.
+    pub picture: EntityId,
     /// Every layer it changes; the first is the current one.
     pub parts: Vec<Part>,
     /// A vector session keeps the original editable paths and a shared
@@ -208,6 +210,11 @@ pub(crate) struct TransformSession {
 }
 
 impl TransformSession {
+    /// Whether it moves vector lines, not pixels.
+    pub(crate) fn holds_lines(&self) -> bool {
+        self.vector.is_some()
+    }
+
     /// The Object tool and both sizes of transform controls share this setting.
     pub(crate) fn vector_width(&mut self) -> Option<&mut bool> {
         self.vector.as_mut().map(|edit| &mut edit.thicken)
@@ -480,7 +487,11 @@ impl SuePaint {
             ];
         }
         let [columns, rows] = self.transform_prefs.mesh;
+        let Some(picture) = self.picture() else {
+            return;
+        };
         let mut session = TransformSession {
+            picture,
             parts,
             selected: selection.is_some() && vector.is_none(),
             vector,
@@ -1634,6 +1645,7 @@ mod tests {
 
     fn session(mode: Mode) -> TransformSession {
         let mut session = TransformSession {
+            picture: EntityId::NIL,
             parts: Vec::new(),
             vector: None,
             rect: [10.0, 10.0, 30.0, 20.0],

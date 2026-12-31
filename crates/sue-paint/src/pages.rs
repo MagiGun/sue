@@ -117,6 +117,7 @@ impl SuePaint {
             && story::story_of(&cx.world.arena, current) == story::story_of(&cx.world.arena, page)
         {
             self.closed.insert(current);
+            self.replaced.insert(page, current);
             self.docs.retain(|doc| doc.picture != current);
             self.leave_trace();
         }

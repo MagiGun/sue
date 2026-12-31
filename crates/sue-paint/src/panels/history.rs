@@ -112,6 +112,7 @@ impl SuePaint {
         if let Some(node) = go {
             picking = false;
             if node != history.cursor() {
+                self.step_open(cx, false);
                 cx.typing.flush(cx.history);
                 if let Err(error) = cx.history.checkout(cx.world, node) {
                     cx.fail(tr!("undo-failed", error = crate::why(&error)));

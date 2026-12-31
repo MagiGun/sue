@@ -31,6 +31,7 @@ impl SuePaint {
             .collect();
         let current = self.picture();
         let shown = self.docs.get(self.active).map(|doc| doc.picture);
+        self.show_replaced(&pictures);
         let before = self.docs.len();
         self.docs.retain(|doc| pictures.contains(&doc.picture));
         let kept_index = (self.docs.len() == before && shown == current).then_some(self.active);
@@ -103,6 +104,35 @@ impl SuePaint {
         }
     }
 
+    /// Undo can take away the page on the canvas (Add Page shows the new
+    /// one in place of the one before): that one is shown again, so there
+    /// is a canvas to go on with and to redo on.
+    fn show_replaced(&mut self, pictures: &[EntityId]) {
+        for index in 0..self.docs.len() {
+            let gone = self.docs[index].picture;
+            if self.docs[index].secondary || pictures.contains(&gone) {
+                continue;
+            }
+            // Pages flipped back and forth name each other: no longer
+            // round than there are.
+            let mut back = self.replaced.get(&gone).copied();
+            for _ in 0..self.replaced.len() {
+                match back {
+                    Some(id) if !pictures.contains(&id) => {
+                        back = self.replaced.get(&id).copied();
+                    }
+                    _ => break,
+                }
+            }
+            if let Some(id) = back.filter(|id| pictures.contains(id))
+                && !self.docs.iter().any(|doc| doc.picture == id)
+            {
+                self.closed.remove(&id);
+                self.docs[index] = Doc::new(id);
+            }
+        }
+    }
+
     /// A new canvas or built-in example is safe to recreate until edited.
     /// An imported file without a saved baseline must keep its own policy.
     pub(crate) fn activate_new_drawing(&mut self, arena: &Arena, picture: EntityId) {
@@ -171,6 +201,8 @@ impl SuePaint {
         // A stroke of the new brush engine ends where the pen last was.
         self.engine_settle(cx);
         self.settle_later(cx);
+        // A transform or a warp still open: kept.
+        self.keep_open_box(cx);
         // What was typed in a review note is in it.
         self.keep_note_text(cx);
         // A 3D layer being dragged: drawn finely and kept.
@@ -331,6 +363,8 @@ impl SuePaint {
             self.shown = true;
         }
         self.sync_docs(&cx.world.arena);
+        // Another page of the same story came to the front.
+        self.keep_left_behind(cx);
         self.follow_inks(&cx.world.arena);
         self.poll_scans(cx);
         self.poll_hand_scanner(cx);

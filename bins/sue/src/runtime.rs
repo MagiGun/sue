@@ -422,19 +422,46 @@ impl Runtime {
     /// document, or Sue's own on the Hub; typing still open goes to the
     /// history it was typed in first.
     pub fn follow_history(&mut self) {
+        self.engine.return_history();
+        let arena = &self.engine.world.arena;
+        let applet = self.shell.page().and_then(|page| self.applets.get(page));
+        let scope = applet.and_then(|applet| applet.history_scope(arena));
+        let same = matches!(&self.engine.history_key,
+            crate::engine::HistoryKey::Applet(id, _) if self.shell.page() == Some(id));
+        if same && scope.is_some_and(|document| arena.get_by_id(document).is_err()) {
+            // The document shown was just undone. What shows instead is
+            // known once the page has drawn; until then Redo is here.
+            self.engine.history_mark = self.engine.history.cursor();
+            return;
+        }
         let key = match self.shell.page() {
-            Some(page) => crate::engine::HistoryKey::Applet(
-                page.clone(),
-                self.applets
-                    .get(page)
-                    .and_then(|applet| applet.history_scope(&self.engine.world.arena)),
-            ),
+            Some(page) => crate::engine::HistoryKey::Applet(page.clone(), scope),
             None => crate::engine::HistoryKey::Sue,
         };
-        if key != self.engine.history_key {
-            self.typing.flush(&mut self.engine.history);
+        if key == self.engine.history_key {
+            self.engine.use_history(key, Vec::new());
+            return;
         }
-        self.engine.use_history(key);
+        let goes_on = matches!(&self.engine.history_key,
+        crate::engine::HistoryKey::Applet(_, Some(before))
+            if same && applet.is_some_and(|applet| {
+                applet.history_scope_of(arena, *before) == scope
+            }));
+        self.typing.flush(&mut self.engine.history);
+        if goes_on {
+            self.engine.continue_history(key.clone());
+        }
+        // The steps that made a new document are that document's; what was
+        // open on the one before is not.
+        let made = self.engine.made(&key);
+        if let crate::engine::HistoryKey::Applet(was, _) = &self.engine.history_key {
+            let was = was.clone();
+            let mut textures = sue_platform::NoTextures;
+            let textures = &mut textures;
+            let mut io = shell_io!(self, textures);
+            self.shell.leave_history(&was, &mut io, Instant::now());
+        }
+        self.engine.use_history(key, made);
     }
 
     pub fn ui(&mut self, ui: &mut egui::Ui, textures: &mut dyn TextureUpload, now: Instant) {
@@ -1590,6 +1617,9 @@ impl Runtime {
         if !choose && self.nothing_to_share() {
             return;
         }
+        // What is still open on the canvas (a transform) is kept first, so
+        // the file holds finished work.
+        self.settle_applets();
         let path = match (&self.project, choose) {
             // Old recovery notes have no baseline. Save As obtains a new
             // approval without guessing from the time of an autosave.

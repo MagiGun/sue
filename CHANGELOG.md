@@ -1014,6 +1014,14 @@ Writer and Sue VE are gone. Sue is now free software under the AGPL.
 
 ### Fixed
 
+- Whatever you do while a transform box or a Puppet Warp is open, the
+  drawing stays whole. Undo takes back the transform and nothing else.
+  Any command that changes the picture (Cut, Fill, Delete Layer, a
+  filter), saving, or showing another canvas keeps the transform first,
+  as Enter does. Before, Undo could leave pixels behind.
+- Undo and Redo run through Add Page and New Cut. Undone, the page you
+  came from is on the canvas again, and Redo works. Before, there was no
+  canvas left and nothing to redo.
 - A correction layer clipped to the layer below changes only that layer.
   It used to change everything under it.
 - Brushes from Clip Studio Paint (.sut) keep the flip they have. Sue
