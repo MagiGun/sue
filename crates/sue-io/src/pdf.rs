@@ -14,6 +14,9 @@ use sue_core::{PixelFormat, RasterTile2D};
 use crate::press::{Separation, on_white};
 use crate::printing::Ink;
 
+mod unseen;
+pub use unseen::PdfWords;
+
 /// A font to embed: the file and the face in it.
 #[derive(Clone, Debug)]
 pub struct PdfFont {
@@ -86,6 +89,8 @@ pub enum PdfItem {
         /// The address.
         uri: String,
     },
+    /// Words a picture shows there already, to find, copy and read aloud.
+    Unseen(PdfWords),
 }
 
 /// One page.
@@ -589,6 +594,7 @@ pub fn write_pdf_from(
         );
         font_ids.push(type0);
     }
+    let unseen = unseen::Unseen::new(&doc.pages, &mut objects);
     // Pictures.
     let of = |index: usize| press.get(index).or(press.last());
     let color_space = if let Some(press) = press.first().map(Separation::press) {
@@ -688,6 +694,7 @@ pub fn write_pdf_from(
                     }
                 }
                 PdfItem::Link { rect, uri } => links.push((*rect, uri.clone())),
+                PdfItem::Unseen(words) => content.push_str(&unseen.show(words, height)),
                 PdfItem::Text {
                     font,
                     size,
@@ -771,6 +778,7 @@ pub fn write_pdf_from(
         for (index, id) in font_ids.iter().enumerate() {
             let _ = write!(fonts, " /F{index} {id} 0 R");
         }
+        fonts.push_str(&unseen.resources());
         let mut xobjects = String::new();
         // Only the pictures this page draws belong in its resources.
         for index in used_images {

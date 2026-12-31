@@ -17,6 +17,7 @@ use sue_type::raster::{Justify, TextSpec, caret_slots_runs};
 mod fit;
 mod follow;
 pub mod native;
+pub(crate) mod places;
 mod spans;
 mod words;
 

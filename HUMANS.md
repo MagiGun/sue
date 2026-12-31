@@ -1570,6 +1570,10 @@ Once a canvas is open:
   shading into screentone, each on a layer of its own.
 - **PDF and EPUB:** File, Export as PDF or Export as EPUB makes a book of
   every page of your comic (manga read right to left), or of one picture.
+  Words on text layers can be searched and copied in the PDF, and an e-book
+  reader can read them aloud. Hand-drawn letters are only a picture. When
+  a printer's profile is in use, the PDF is for a printer and has no such
+  words.
 - **More color palettes:** **Intermediate Color** blends four colors you set
   at its corners, and **Approximate Color** shows the shades near your
   color, as in Clip Studio Paint.

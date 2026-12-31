@@ -121,3 +121,64 @@ fn a_missing_page_preserves_the_previous_destination_on_failure() {
     std::fs::remove_file(path).unwrap();
     std::fs::remove_dir(dir).unwrap();
 }
+
+#[test]
+fn lettering_can_be_searched_in_a_pdf_and_read_aloud_in_an_e_book() {
+    let mut job = book();
+    let page = job.pages[0];
+    let mut order = job.arena.relations().next_order(page, sue_core::CHILD);
+    // Lower words first, a layer that is hidden and a draft.
+    for (words, y, hide) in [
+        ("See you!", 300.0, None),
+        ("Good\nmorning", 20.0, None),
+        ("secret", 200.0, Some((picture::VISIBLE, false))),
+        ("later", 250.0, Some((picture::DRAFT, true))),
+    ] {
+        let mut lettering = crate::lettering::Lettering::new([30.0, y], [0, 0, 0]);
+        lettering.content = words.to_owned();
+        let layer = crate::lettering::text_layer(&lettering, 288, 432).unwrap();
+        let id = layer.id();
+        sue_core::txn::SpawnEntity::new(layer)
+            .with_relation(
+                sue_core::Relation::new(page, sue_core::CHILD, id).ordered(order.clone()),
+            )
+            .apply(&mut job.arena)
+            .unwrap();
+        order = sue_core::OrderKey::between(Some(&order), None);
+        if let Some((key, value)) = hide {
+            SetProperty::new(id, key, value)
+                .apply(&mut job.arena)
+                .unwrap();
+        }
+    }
+    let words = job.words(page);
+    let said: Vec<Vec<&str>> = words
+        .iter()
+        .map(|text| text.iter().map(|line| line.text.as_str()).collect())
+        .collect();
+    assert_eq!(said, [vec!["Good", "morning"], vec!["See you!"]]);
+
+    let write = |job: &Publication| {
+        let mut bytes = Vec::new();
+        job.write(&mut bytes, Steps::NOW).unwrap();
+        bytes
+    };
+    let raw = write(&job);
+    assert!(String::from_utf8_lossy(&raw).contains("/Subtype /Type3"));
+    if let Some(folder) = std::env::var_os("SUE_WORDS_OUT") {
+        std::fs::write(Path::new(&folder).join("words.pdf"), &raw).unwrap();
+    }
+
+    job.format = Format::Epub;
+    let files = sue_io::zip::read_zip(&write(&job)).unwrap();
+    let file = |name: &str| {
+        let (_, bytes) = files.iter().find(|(own, _)| own == name).unwrap();
+        String::from_utf8_lossy(bytes).into_owned()
+    };
+    assert!(file("OEBPS/page-0001.xhtml").contains("alt=\"Page 1: Good morning See you!\""));
+    assert!(file("OEBPS/page-0002.xhtml").contains("alt=\"Page 2\""));
+
+    // On paper nobody searches.
+    job.format = Format::Print(PrintSettings::default());
+    assert!(!String::from_utf8_lossy(&write(&job)).contains("Type3"));
+}

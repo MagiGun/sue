@@ -2901,7 +2901,12 @@ step. Export as PDF and Export as EPUB write every page of a story, or the
 picture alone, through `sue_io::publish::PictureBook`: a PDF page a
 picture at its size on paper with a bookmark each, or a fixed-layout EPUB 3
 (`rendition:layout` pre-paginated, a JPEG and an XHTML page each, the spine
-right to left for manga).
+right to left for manga). `lettering::places::of_page` gives the lines of
+the text layers that show, from the caret places, in reading order. A PDF
+in RGB gets them as `PdfItem::Unseen`: text in render mode 3 over the
+picture, stretched to the line, in Type 3 fonts of one empty glyph with a
+map to Unicode, so no font file is embedded. An EPUB page has them in its
+picture's `alt`.
 
 **Colors and layers.** The color palette has Clip Studio Paint's
 Intermediate Color (a grid blending four corner colors, each set to the

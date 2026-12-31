@@ -110,7 +110,7 @@ milestone history.
 | I1 | Extend | Preserve SVG fills, curves, editable text, gradients, patterns, transforms, masks and clipping. Compare rendered and editable imports against representative originals. |
 | I2 | Extend | Improve CLIP editing and round trips. Preserve unfamiliar data as far as possible, including after editing known fields, and show an accurate loss report. Check multiple text boxes on a single layer. |
 | I3 | Extend | Fit lettering to hand-drawn balloons, respect margins and flow, and keep text boxes individually editable through story revisions. |
-| I4 | Extend | Export Paint books with searchable, selectable lettering and retained vector artwork in PDF. Keep ICC print options, check fonts, and improve fixed-layout EPUB where raster pages lose useful information. |
+| I4 | Extend | The lettering of a book can be searched and copied in its PDF, and an EPUB reads it aloud. Open: vector artwork kept as such in PDF. Keep ICC print options, check fonts, and improve fixed-layout EPUB where raster pages lose useful information. |
 | I5 | Protect | Keep Classic layout usable alongside CSP EX v5 tutorials. Verify menu paths, shortcuts, discoverability and imported presets across desktop and touch Studio. Preserve saved layouts, Simple mode and quiet defaults. |
 
 ## How to verify each delivery

@@ -28,6 +28,9 @@ pub struct PictureBook {
     pub right_to_left: bool,
     /// The pages' resolution, for their size on paper.
     pub dpi: f32,
+    /// What each page says, in reading order, for an e-book read aloud;
+    /// may be shorter than the pages.
+    pub words: Vec<String>,
 }
 
 /// The book as a PDF: a page a picture, at its size on paper.
@@ -118,10 +121,14 @@ pub fn picture_epub_from(
         zip.add(&format!("OEBPS/images/page-{number:04}.jpg"), &jpeg, true);
         zip.drain_to(out)?;
         let (w, h) = (page.width(), page.height());
+        let said = match book.words.get(index) {
+            Some(words) if !words.is_empty() => format!(": {}", escape(words)),
+            _ => String::new(),
+        };
         zip.add_text(
             &format!("OEBPS/page-{number:04}.xhtml"),
             &format!(
-                "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE html>\n<html xmlns=\"http://www.w3.org/1999/xhtml\" xmlns:epub=\"http://www.idpf.org/2007/ops\"><head><title>Page {number}</title><meta name=\"viewport\" content=\"width={w}, height={h}\"/><style>html,body{{margin:0;padding:0}}img{{display:block;width:{w}px;height:{h}px}}</style></head><body><img src=\"images/page-{number:04}.jpg\" alt=\"Page {number}\"/></body></html>"
+                "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE html>\n<html xmlns=\"http://www.w3.org/1999/xhtml\" xmlns:epub=\"http://www.idpf.org/2007/ops\"><head><title>Page {number}</title><meta name=\"viewport\" content=\"width={w}, height={h}\"/><style>html,body{{margin:0;padding:0}}img{{display:block;width:{w}px;height:{h}px}}</style></head><body><img src=\"images/page-{number:04}.jpg\" alt=\"Page {number}{said}\"/></body></html>"
             ),
         );
         let _ = write!(
@@ -183,6 +190,7 @@ mod tests {
             pages: vec![page(250), page(20)],
             right_to_left: true,
             dpi: 72.0,
+            words: vec!["Go \"home\" & rest".to_owned()],
         }
     }
 
@@ -231,7 +239,16 @@ mod tests {
             .iter()
             .find(|(name, _)| name == "OEBPS/page-0001.xhtml")
             .unwrap();
-        assert!(String::from_utf8_lossy(&page.1).contains("width=30, height=40"));
+        let page = String::from_utf8_lossy(&page.1);
+        assert!(page.contains("width=30, height=40"));
+        assert!(
+            page.contains("alt=\"Page 1: Go &quot;home&quot; &amp; rest\""),
+            "{page}"
+        );
+        let bare = files
+            .iter()
+            .find(|(name, _)| name == "OEBPS/page-0002.xhtml");
+        assert!(String::from_utf8_lossy(&bare.unwrap().1).contains("alt=\"Page 2\""));
         let image = files
             .iter()
             .find(|(name, _)| name == "OEBPS/images/page-0002.jpg")

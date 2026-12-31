@@ -3,13 +3,14 @@
 
 use std::path::Path;
 use sue_core::{Arena, EntityId, RasterTile2D, Value};
-use sue_io::pdf::{PdfBookmark, PdfDocument, PdfItem, PdfPage, write_pdf_from};
+use sue_io::pdf::{PdfBookmark, PdfDocument, PdfItem, PdfPage, PdfWords, write_pdf_from};
 use sue_io::press::Separation;
 use sue_io::publish::{PictureBook, picture_epub_from};
 use sue_model::picture;
 use sue_wm::AppletContext;
 
 use crate::composite::RenderOptions;
+use crate::lettering::places;
 use crate::print::{self, PrintSettings};
 use crate::story;
 use crate::studio::SuePaint;
@@ -105,7 +106,20 @@ impl Publication {
             Ok(flat)
         };
         let settings = match &self.format {
-            Format::Epub => return picture_epub_from(&self.metadata, 90, count, render, out),
+            Format::Epub => {
+                let said = |page: &EntityId| {
+                    let texts = self.words(*page).into_iter().map(|lines| {
+                        let lines: Vec<String> = lines.into_iter().map(|line| line.text).collect();
+                        lines.join(" ")
+                    });
+                    texts.collect::<Vec<_>>().join(" ")
+                };
+                let book = PictureBook {
+                    words: self.pages.iter().map(said).collect(),
+                    ..self.metadata.clone()
+                };
+                return picture_epub_from(&book, 90, count, render, out);
+            }
             Format::Pdf => None,
             Format::Print(settings) => Some(settings),
         };
@@ -126,7 +140,22 @@ impl Publication {
         for (index, &id) in self.pages.iter().enumerate() {
             steps.go_on()?;
             let spec = PageSpec::read(&self.arena, id).ok_or_else(|| missing(index))?;
-            let (page, trim) = spec.lay_out(settings, index);
+            let (mut page, trim) = spec.lay_out(settings, index);
+            // A printer's file stays without them: its checks ask about
+            // every font.
+            if settings.is_none() && self.press.is_empty() {
+                let points = 72.0 / spec.dpi;
+                let place = |at: [f32; 2]| at.map(|value| value * points);
+                let lines = self.words(id).into_iter().flatten();
+                page.items.extend(lines.map(|line| {
+                    PdfItem::Unseen(PdfWords {
+                        text: line.text,
+                        from: place(line.from),
+                        to: place(line.to),
+                        size: line.size * points,
+                    })
+                }));
+            }
             document.pages.push(page);
             trims.push(trim);
             if settings.is_none() {
@@ -142,6 +171,11 @@ impl Publication {
             }
         }
         write_pdf_from(&document, count, &trims, &self.press, render, out)
+    }
+
+    /// The lettering of `page` in reading order.
+    fn words(&self, page: EntityId) -> Vec<Vec<places::Line>> {
+        places::of_page(&self.arena, page, self.metadata.right_to_left)
     }
 
     /// One side of a booklet's sheet: two pages beside each other, or one

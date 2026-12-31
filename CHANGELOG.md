@@ -48,6 +48,9 @@ Writer and Sue VE are gone. Sue is now free software under the AGPL.
   (Simple Tone Settings, with a selection). Merge Down keeps two layers
   of the same tone as one tone you can still change, when the picture
   looks the same.
+- The words of a comic can be searched, marked and copied in the PDF that
+  Export as PDF writes, in reading order, and a page looks the same. In
+  an EPUB they are read aloud. Files for a printer stay without them.
 - File, Export Multiple Pages, Fanzine Printing Data: every page at one
   finish size with bleed, resolution and color, as one PDF or numbered
   PNG or TIFF files, with a list of what a printer may send back.
