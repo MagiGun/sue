@@ -66,6 +66,12 @@ pub fn wait_for_edits(patience: Patience) {
     PATIENCE.set(patience);
 }
 
+/// Whether this thread's interface is a test's or a picture's: whatever is
+/// worked out beside it is there in the same frame.
+pub(crate) fn hurried() -> bool {
+    PATIENCE.get() != Patience::Moment
+}
+
 /// Told whether the work is not wanted any more.
 pub(crate) type Stop<'a> = &'a dyn Fn() -> bool;
 

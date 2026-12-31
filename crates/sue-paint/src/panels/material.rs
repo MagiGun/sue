@@ -10,6 +10,8 @@
 //! material's tags are typed under the list. Favorites, tags and use are
 //! the material library's own. The finder opens the exact library entry.
 
+pub(crate) mod thumbs;
+
 use std::cmp::Reverse;
 use std::hash::{Hash, Hasher};
 
@@ -199,30 +201,6 @@ pub(crate) fn matches(entry: &Entry, folder: &Node, search: &str) -> bool {
 
 pub(super) fn search_words(entry: &Entry, title: &str) -> String {
     format!("{title} {} {}", entry.material.name, entry.tags.join(" ")).to_lowercase()
-}
-
-/// A material's thumbnail, `side` square, over white.
-pub(crate) fn material_thumb(material: &crate::materials::Material, side: u32) -> Vec<u8> {
-    let tile = match material.placement {
-        crate::materials::Placement::Fit => crate::materials::layer(material, [side, side], [0; 3]),
-        crate::materials::Placement::Cover
-        | crate::materials::Placement::Pose
-        | crate::materials::Placement::Layers
-        | crate::materials::Placement::Model => {
-            crate::materials::picture(material, [side, side], [0; 3])
-        }
-    };
-    let mut out = vec![255_u8; (side * side * 4) as usize];
-    if let Some(bytes) = tile.as_ref().and_then(|tile| tile.bytes()) {
-        for (into, from) in out.chunks_mut(4).zip(bytes.chunks(4)) {
-            let alpha = u32::from(from[3]);
-            for channel in 0..3 {
-                into[channel] =
-                    ((u32::from(from[channel]) * alpha + 255 * (255 - alpha)) / 255) as u8;
-            }
-        }
-    }
-    out
 }
 
 /// The cache key of `material`'s thumbnail.
@@ -632,6 +610,8 @@ impl SuePaint {
                 ThumbSize::Large => (button * 2.6).round(),
                 ThumbSize::List => button,
             };
+            // As many pixels as the screen has there.
+            let dots = (side * inner.ctx().pixels_per_point()).round() as u32;
             let multiple = self.extras.material.multiple;
             let picked = self.extras.material.picked.clone();
             let picture = self.picture();
@@ -682,17 +662,19 @@ impl SuePaint {
                                     let material = &entry.material;
                                     let key = material.key();
                                     let name = crate::localize(&material.name);
-                                    let thumb = thumbs
-                                        .entry(thumb_key(material) ^ side as u64)
-                                        .or_insert_with(|| material_thumb(material, side as u32));
-                                    let texture = cx.textures.texture(
-                                        thumb_key(material) ^ 0x4d41_5445 ^ side as u64,
-                                        1,
-                                        [side as u32; 2],
-                                        4,
-                                        thumb,
-                                        false,
-                                    );
+                                    let hash = thumb_key(material) ^ u64::from(dots);
+                                    let texture = thumbs
+                                        .get(hash, material, dots, ui.ctx())
+                                        .and_then(|thumb| {
+                                            cx.textures.texture(
+                                                hash ^ 0x4d41_5445,
+                                                1,
+                                                [dots; 2],
+                                                4,
+                                                thumb,
+                                                false,
+                                            )
+                                        });
                                     let is_picked = picked.contains(&key);
                                     let id = Id::unique(("sue-paint-material", &key));
                                     let response =

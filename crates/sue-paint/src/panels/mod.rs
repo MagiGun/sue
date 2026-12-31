@@ -21,7 +21,7 @@ mod info;
 pub(crate) mod item_bank;
 mod layer;
 mod layer_property;
-mod material;
+pub(crate) mod material;
 mod navigator;
 pub(crate) mod nodes;
 pub(crate) mod quick_access;

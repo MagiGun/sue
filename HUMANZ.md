@@ -3126,7 +3126,9 @@ and the brush tips made from pictures (`tips/`). The kinds are not a fixed
 list: each registers in `sue_paint::materials::MaterialKinds` with an id
 under `sue_paint.`, a name, a glyph, a placement (`Cover` or `Fit`) and a
 scan that finds its materials, and the palette's tabs and Sue START's
-Materials place's tree come from the registry. The materials location is
+Materials place's tree come from the registry. The palette's thumbnails are
+drawn on workers of their own (`panels/material/thumbs.rs`). The materials
+location is
 `sue_paint.materials_dir`, or Sue Paint's folder when empty. Double-clicking
 one, or Paste to Canvas, puts it on a new layer above the current one:
 tones and patterns cover the canvas in the drawing color, pictures sit in

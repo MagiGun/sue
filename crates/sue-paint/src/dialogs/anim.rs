@@ -1159,13 +1159,12 @@ fn stop_timelapse_ui(ui: &mut Ui, delete: &mut bool, frames: usize, theme: &Them
     help(ui, &tr!("a-kept-timelapse-can-be-exported"), theme);
     ui.add_space(theme.space(wm_ui::Space::P12));
     crate::dialogs::button_row(ui, |ui| {
-        if wm_ui::button("anim-timelapse-keep", &tr!("keep-the-recording"))
-            .primary()
+        if wm_ui::button("anim-timelapse-cancel", &tr!("cancel"))
+            .ghost()
             .show(ui, theme)
             .clicked()
         {
-            *delete = false;
-            outcome = Outcome::Ok;
+            outcome = Outcome::Cancel;
         }
         if wm_ui::button("anim-timelapse-delete", &tr!("delete-the-recording"))
             .danger()
@@ -1175,12 +1174,13 @@ fn stop_timelapse_ui(ui: &mut Ui, delete: &mut bool, frames: usize, theme: &Them
             *delete = true;
             outcome = Outcome::Ok;
         }
-        if wm_ui::button("anim-timelapse-cancel", &tr!("cancel"))
-            .ghost()
+        if wm_ui::button("anim-timelapse-keep", &tr!("keep-the-recording"))
+            .primary()
             .show(ui, theme)
             .clicked()
         {
-            outcome = Outcome::Cancel;
+            *delete = false;
+            outcome = Outcome::Ok;
         }
     });
     outcome

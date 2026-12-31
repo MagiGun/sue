@@ -1319,12 +1319,6 @@ pub fn menus() -> Vec<Menu> {
                 SEP,
                 item("help.updates"),
                 SEP,
-                item("help.tips"),
-                item("help.online_guide"),
-                item("help.faq"),
-                item("help.contact"),
-                item("help.feedback"),
-                SEP,
                 item("help.about"),
             ],
         ),
@@ -1387,6 +1381,32 @@ mod tests {
             labels(&menu.items, &menu.title, &mut out);
         }
         out
+    }
+
+    #[test]
+    fn no_menu_says_a_thing_twice() {
+        fn twice(items: &[MenuItem], path: &str, out: &mut Vec<String>) {
+            let mut seen = std::collections::HashSet::new();
+            for item in items {
+                match item {
+                    MenuItem::Action { label, .. } if !seen.insert(label.clone()) => {
+                        out.push(format!("{path} > {label}"));
+                    }
+                    MenuItem::Sub { label, items } => {
+                        if !seen.insert(label.clone()) {
+                            out.push(format!("{path} > {label}"));
+                        }
+                        twice(items, &format!("{path} > {label}"), out);
+                    }
+                    _ => {}
+                }
+            }
+        }
+        let mut found = Vec::new();
+        for menu in menus() {
+            twice(&menu.items, &menu.title, &mut found);
+        }
+        assert!(found.is_empty(), "{found:#?}");
     }
 
     /// Words Title Case keeps small inside a label.

@@ -1014,9 +1014,17 @@ pub fn register(folder: &Path, name: &str, tile: &RasterTile2D) -> Result<PathBu
 /// # Errors
 /// If it is not RGBA8, is empty, or will not encode.
 pub fn cut_png(tile: &RasterTile2D) -> Result<Vec<u8>, String> {
-    let bytes = tile
-        .bytes()
-        .ok_or(tr!("only-rgba-layers-register-as-materials"))?;
+    if tile.bytes().is_none() {
+        return Err(tr!("only-rgba-layers-register-as-materials"));
+    }
+    let (_, [w, h], pixels) = cut(tile).ok_or(tr!("layer-empty-draw-something-register-first"))?;
+    sue_io::encode_png_rgba(w, h, &pixels)
+}
+
+/// What `tile` (RGBA8) covers: its corner, its size and its pixels, or
+/// nothing when all of it is clear.
+pub(crate) fn cut(tile: &RasterTile2D) -> Option<([u32; 2], [u32; 2], Vec<u8>)> {
+    let bytes = tile.bytes()?;
     let (w, h) = (tile.width(), tile.height());
     let (mut min, mut max) = ([u32::MAX; 2], [0_u32; 2]);
     for y in 0..h {
@@ -1028,7 +1036,7 @@ pub fn cut_png(tile: &RasterTile2D) -> Result<Vec<u8>, String> {
         }
     }
     if min[0] > max[0] {
-        return Err(tr!("layer-empty-draw-something-register-first"));
+        return None;
     }
     let (cw, ch) = (max[0] - min[0] + 1, max[1] - min[1] + 1);
     let mut cut = Vec::with_capacity((cw * ch * 4) as usize);
@@ -1036,7 +1044,7 @@ pub fn cut_png(tile: &RasterTile2D) -> Result<Vec<u8>, String> {
         let at = ((y * w + min[0]) * 4) as usize;
         cut.extend_from_slice(&bytes[at..at + (cw * 4) as usize]);
     }
-    sue_io::encode_png_rgba(cw, ch, &cut)
+    Some((min, [cw, ch], cut))
 }
 
 /// `tile` (straight RGBA8) made to fit inside `size` keeping its shape,

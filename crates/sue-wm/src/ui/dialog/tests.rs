@@ -406,6 +406,46 @@ fn the_close_button_cancels_and_can_be_left_out() {
 }
 
 #[test]
+fn a_dialog_is_as_wide_as_its_body_needs_and_no_wider() {
+    let mut bench = Bench::new();
+    let mut draw = |room: f32| {
+        bench.frames(6, |ui, theme| {
+            let dialog = Dialog::new(("wide", room as u32), "Wide", theme).width(300.0);
+            let close = dialog.close_id();
+            let shown = dialog.show(ui.ctx(), |ui| {
+                ui.allocate_space(vec2(room, 20.0));
+            });
+            let close = ui.ctx().read_response(close).expect("drawn").rect;
+            (shown.rect.width(), shown.rect.right() - close.right())
+        })
+    };
+    let (width, beside) = draw(100.0);
+    assert!((width - 300.0).abs() < 1.5, "{width}");
+    let (wide, still_beside) = draw(420.0);
+    assert!((wide - 454.0).abs() < 4.0, "{wide}");
+    assert!(
+        (beside - still_beside).abs() < 1.5,
+        "the title bar spans it"
+    );
+}
+
+#[test]
+fn enter_belongs_to_a_body_with_buttons_of_its_own() {
+    fn plain(theme: &Theme) -> Dialog<'_> {
+        Dialog::new("own", "Own buttons", theme)
+    }
+    let mut bench = Bench::new();
+    bench.frames(3, |ui, theme| show(ui, plain(theme).own_buttons()));
+    let close = plain(&bench.theme).close_id();
+    assert!(bench.ctx.read_response(close).is_some(), "it can be closed");
+    assert_eq!(bench.ctx.memory(|memory| memory.focused()), None);
+    // One without any buttons: the keyboard starts on what there is.
+    let mut bench = Bench::new();
+    bench.frames(3, |ui, theme| show(ui, plain(theme)));
+    assert_eq!(bench.ctx.memory(|memory| memory.focused()), Some(close));
+}
+
+#[test]
 fn focus_stays_inside_a_modal_dialog() {
     let mut bench = Bench::new();
     let mut clicked_behind = false;

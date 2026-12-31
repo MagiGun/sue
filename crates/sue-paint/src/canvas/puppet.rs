@@ -320,12 +320,10 @@ impl SuePaint {
             let step = warp.silhouette.as_ref().map_or(8., |s| s.spacing as f32);
             let gap = screen([0., 0.]).distance(screen([step, 0.]));
             let opacity = (gap / 22.).clamp(0.16, 0.72);
-            for &(_, face) in &warp.mesh {
-                let points = face.map(screen);
-                if Rect::from_points(&points).intersects(viewport) {
-                    super::marks::mesh(&painter, points.to_vec(), theme, opacity);
-                }
-            }
+            let faces = (warp.mesh.iter())
+                .map(|&(from, to)| (from, to.map(screen)))
+                .filter(|(_, at)| Rect::from_points(at).intersects(viewport));
+            super::marks::mesh(&painter, faces, theme, opacity);
         }
         let drag = match &self.gesture {
             Some(Gesture::Pin { drag, .. }) => Some(drag.clone()),

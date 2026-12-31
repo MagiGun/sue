@@ -1592,13 +1592,14 @@ fn gradient_sets_ui(
         library.picked = None;
     }
     // The gradients of the set, each as a strip of its own colors.
-    let strip = vec2(ui.available_width(), Density::of(ui).control_height());
     let mut picked = None;
     let list = Density::of(ui).control_height() * 6.0;
     egui::ScrollArea::vertical()
         .id_salt("sue-paint-gradient-list")
         .max_height(list)
         .show(ui, |ui| {
+            // Beside the scrollbar.
+            let strip = vec2(ui.available_width(), Density::of(ui).control_height());
             if let Some((_, current)) = library.current() {
                 for (index, gradient) in current.gradients.iter().enumerate() {
                     let (rect, response) = ui.allocate_exact_size(strip, Sense::click());

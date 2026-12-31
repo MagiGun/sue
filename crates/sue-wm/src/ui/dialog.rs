@@ -129,6 +129,7 @@ pub struct Dialog<'a> {
     extra: Option<String>,
     danger: bool,
     close_button: bool,
+    own_buttons: bool,
     modal: bool,
     scrim_cancels: bool,
     enter_accepts: bool,
@@ -179,6 +180,7 @@ impl<'a> Dialog<'a> {
             extra: None,
             danger: false,
             close_button: true,
+            own_buttons: false,
             modal: true,
             scrim_cancels: false,
             enter_accepts: true,
@@ -271,6 +273,13 @@ impl<'a> Dialog<'a> {
         self
     }
 
+    /// The body draws its own buttons. The close button is there as well,
+    /// but the keyboard does not start on it: Enter is the body's.
+    pub fn own_buttons(mut self) -> Self {
+        self.own_buttons = true;
+        self
+    }
+
     /// Lets what is behind the dialog be used while it is open: no
     /// scrim, and focus is free to leave.
     pub fn modeless(mut self) -> Self {
@@ -308,7 +317,10 @@ impl<'a> Dialog<'a> {
     }
 
     /// Draws the dialog for this frame.
-    pub fn show<R>(self, ctx: &Context, body: impl FnOnce(&mut Ui) -> R) -> DialogResponse<R> {
+    pub fn show<R>(mut self, ctx: &Context, body: impl FnOnce(&mut Ui) -> R) -> DialogResponse<R> {
+        self.width += ctx
+            .data(|data| data.get_temp::<f32>(self.wider_id()))
+            .unwrap_or_default();
         if self.host == DialogHost::Window && !ctx.embed_viewports() {
             self.show_window(ctx, body)
         } else {
@@ -342,6 +354,23 @@ impl<'a> Dialog<'a> {
     /// The id of the button of `answer`.
     fn button_id(&self, answer: Answer) -> Id {
         self.id.with(("sue-dialog-button", answer))
+    }
+
+    /// Where it is kept how much wider than asked its body has to be.
+    fn wider_id(&self) -> Id {
+        self.id.with("sue-dialog-wider")
+    }
+
+    /// Makes the dialog as wide from the next frame on as its body turned
+    /// out to be: long words or another language must not run past its
+    /// edge. Once: a body that always asks for more must not let it grow
+    /// on and on.
+    fn widen(&self, ctx: &Context, by: f32) {
+        let key = self.wider_id();
+        if by > 1.5 && ctx.data(|data| data.get_temp::<f32>(key)).is_none() {
+            ctx.data_mut(|data| data.insert_temp(key, by.ceil()));
+            ctx.request_repaint();
+        }
     }
 
     /// The id of the close button.
@@ -929,6 +958,7 @@ impl<'a> Dialog<'a> {
                     // cannot wrap inside a touch screen or a narrow window.
                     // A horizontal bar takes space *inside* this height.
                     let height = height.max(0.0);
+                    let offered = ui.available_width();
                     let touch = embedded.is_some() && density == Density::Touch;
                     let narrow_window = embedded.is_none() && width + 1. < self.width;
                     let scroll = if touch || narrow_window {
@@ -968,6 +998,9 @@ impl<'a> Dialog<'a> {
                     });
                     ui.spacing_mut().scroll = scroll_style;
                     body_height = shown.content_size.y;
+                    if !touch && (width - self.width).abs() < 4.0 {
+                        self.widen(ui.ctx(), shown.content_size.x - offered);
+                    }
                     // The room it was offered; it took no more than it is.
                     let mut seen = shown.inner_rect;
                     if !fixed {
@@ -1210,7 +1243,7 @@ impl<'a> Dialog<'a> {
         };
         let id = match first {
             Some(answer) => self.button_id(answer),
-            None if self.close_button => self.close_id(),
+            None if self.close_button && !self.own_buttons => self.close_id(),
             None => return,
         };
         ctx.memory_mut(|memory| memory.request_focus(id));

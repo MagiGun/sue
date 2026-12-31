@@ -514,9 +514,10 @@ impl Dialog {
             Dialog::WebtoonDisplay(_) => Look::new(tr!("webtoon-display-settings"), Form, ok()),
             Dialog::ExportPages(_) => Look::new(tr!("export-all-pages"), Form, ok()),
             Dialog::Fanzine(_) => Look::new(tr!("fanzine-title"), Form, ok()),
+            // Its two kinds of corners need more room.
+            Dialog::SelectBy(0 | 4, _) => Look::new(tr!("expand-selected-area-2"), Form, ok()),
             Dialog::SelectBy(kind, _) => Look::new(
                 match kind {
-                    0 | 4 => tr!("expand-selected-area-2"),
                     1 => tr!("shrink-selected-area-2"),
                     3 => tr!("outline-selection"),
                     _ => tr!("blur-border"),
@@ -837,9 +838,7 @@ impl SuePaint {
             host = host.modeless();
         }
         if look.footer.is_empty() {
-            // The body's own buttons are the way out (Escape and the
-            // window's close box still cancel).
-            host = host.no_close_button();
+            host = host.own_buttons();
         }
         let shown = host.show(ctx, |ui| {
             self.dialog_body(ui, &mut dialog, cx, theme, room, &mut change_keys)
@@ -1241,10 +1240,11 @@ impl SuePaint {
 /// edited.
 fn ok_cancel(_ui: &mut Ui, _outcome: &mut Outcome) {}
 
-/// A row of buttons standing at the right, as tall as a control. A
-/// layout that aligns to the bottom would take every point the dialog
-/// host offers, and the host makes a dialog as tall as what it holds:
-/// such a dialog would grow to the screen's height.
+/// A row of buttons standing at the right, as tall as a control: the last
+/// one, Cancel in every dialog, is drawn first. A layout that aligns to the
+/// bottom would take every point the dialog host offers, and the host makes
+/// a dialog as tall as what it holds: such a dialog would grow to the
+/// screen's height.
 pub(crate) fn button_row<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
     let height = Density::of(ui).control_height();
     ui.allocate_ui_with_layout(

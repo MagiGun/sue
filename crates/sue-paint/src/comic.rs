@@ -248,18 +248,18 @@ pub(crate) fn divide_frame_ui(
     ui.add_space(theme.space(sue_wm::ui::Space::P8));
     let mut outcome = crate::dialogs::Outcome::Open;
     crate::dialogs::button_row(ui, |ui| {
+        if sue_wm::ui::button("sue-paint-divide-cancel", &tr!("cancel"))
+            .show(ui, theme)
+            .clicked()
+        {
+            outcome = crate::dialogs::Outcome::Cancel;
+        }
         if sue_wm::ui::button("sue-paint-divide-ok", &tr!("ok"))
             .primary()
             .show(ui, theme)
             .clicked()
         {
             outcome = crate::dialogs::Outcome::Ok;
-        }
-        if sue_wm::ui::button("sue-paint-divide-cancel", &tr!("cancel"))
-            .show(ui, theme)
-            .clicked()
-        {
-            outcome = crate::dialogs::Outcome::Cancel;
         }
     });
     outcome

@@ -1033,6 +1033,13 @@ Writer and Sue VE are gone. Sue is now free software under the AGPL.
   Any command that changes the picture (Cut, Fill, Delete Layer, a
   filter), saving, or showing another canvas keeps the transform first,
   as Enter does. Before, Undo could leave pixels behind.
+- The pictures in the Material palette show what they are: frame
+  templates looked like noise and 3D backgrounds were black. Poses,
+  balloons and objects fill their picture, all of them are sharp on a
+  dense screen, and the palette opens at once while they are drawn.
+- Every dialog has a close button, is as wide as what stands in it, and
+  has OK before Cancel. The Help menu names each page once. The mesh of
+  Puppet Warp has no spikes.
 - `Esc` answers a question such as "Do you want to save it?" while the
   Render Queue is open. It used to close the Render Queue behind it.
 - Names fit where they are shown. The groups of a tool (Decoration has

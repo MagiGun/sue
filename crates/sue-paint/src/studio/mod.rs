@@ -953,7 +953,7 @@ pub struct SuePaint {
     pub(crate) material_kind: u8,
     pub(crate) material_pick: Option<String>,
     /// Material thumbnails, by a hash of the material.
-    pub(crate) material_thumbs: HashMap<u64, Vec<u8>>,
+    pub(crate) material_thumbs: crate::panels::material::thumbs::Thumbs,
     /// What the Information, Item Bank, Auto Action, Sub View and
     /// Material palettes keep besides the fields above (their options,
     /// kept pictures, sets and filters).
@@ -1335,7 +1335,7 @@ impl Default for SuePaint {
             view3d_release: false,
             material_kind: 0,
             material_pick: None,
-            material_thumbs: HashMap::new(),
+            material_thumbs: crate::panels::material::thumbs::Thumbs::default(),
             extras: crate::extras::Extras::default(),
             notes: notes::ReviewNotes::default(),
             scans: crate::scan::Scans::default(),

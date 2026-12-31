@@ -183,14 +183,30 @@ pub(crate) fn faint(painter: &Painter, points: Vec<Pos2>, closed: bool, theme: &
     }
 }
 
-/// A line of a mesh laid over the picture (puppet warp's): one thin line
-/// in the theme's border color, quieter than a guide, so the drawing under
-/// it still reads.
-pub(crate) fn mesh(painter: &Painter, points: Vec<Pos2>, theme: &Theme, opacity: f32) {
-    painter.add(Shape::closed_line(
-        points,
-        Stroke::new(thin(theme), theme.border.gamma_multiply(opacity)),
-    ));
+/// The lines of a mesh laid over the picture (puppet warp's): thin ones in
+/// the theme's border color, quieter than a guide, so the drawing under
+/// them still reads. `faces` are its triangles before they were bent and on
+/// the screen. A side two of them share is drawn once, and each side alone:
+/// the corners of a line round a narrow triangle would stick out as spikes.
+pub(crate) fn mesh(
+    painter: &Painter,
+    faces: impl Iterator<Item = ([[f32; 2]; 3], [Pos2; 3])>,
+    theme: &Theme,
+    opacity: f32,
+) {
+    let stroke = Stroke::new(thin(theme), theme.border.gamma_multiply(opacity));
+    let mut drawn = std::collections::HashSet::new();
+    let mut lines = Vec::new();
+    for (from, at) in faces {
+        for (a, b) in [(0, 1), (1, 2), (2, 0)] {
+            let mut side = [from[a], from[b]].map(|end| end.map(f32::to_bits));
+            side.sort_unstable();
+            if drawn.insert(side) {
+                lines.push(Shape::line_segment([at[a], at[b]], stroke));
+            }
+        }
+    }
+    painter.extend(lines);
 }
 
 /// A dashed guide line from `a` to `b`.
