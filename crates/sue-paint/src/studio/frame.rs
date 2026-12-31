@@ -200,7 +200,7 @@ impl SuePaint {
     pub(super) fn settle(&mut self, cx: &mut AppletContext<'_>) {
         // A stroke of the new brush engine ends where the pen last was.
         self.engine_settle(cx);
-        self.settle_later(cx);
+        self.finish_later(cx);
         // A transform or a warp still open: kept.
         self.keep_open_box(cx);
         // What was typed in a review note is in it.
@@ -513,7 +513,7 @@ impl SuePaint {
         }
         // An Auto Action waiting on a dialog it showed goes on once the
         // dialog is closed.
-        if !self.auto.queue.is_empty() && self.dialog.is_none() {
+        if !self.auto.queue.is_empty() && !self.auto.paused && self.dialog.is_none() {
             self.auto_continue(cx);
         }
         let ctx = ui.ctx().clone();

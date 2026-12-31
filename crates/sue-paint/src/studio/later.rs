@@ -72,6 +72,11 @@ pub(crate) fn hurried() -> bool {
     PATIENCE.get() != Patience::Moment
 }
 
+/// Whether every frame finds what the one before it began done.
+pub(crate) fn each_frame() -> bool {
+    PATIENCE.get() == Patience::NextFrame
+}
+
 /// Told whether the work is not wanted any more.
 pub(crate) type Stop<'a> = &'a dyn Fn() -> bool;
 
@@ -97,6 +102,10 @@ pub(crate) struct Later {
     shown: bool,
     /// How often it was begun anew for a changed document.
     again: u8,
+    /// What was to be done with it there ([`SuePaint::once_done`]).
+    then: Option<Done>,
+    /// The command it is of, which ends when this does.
+    pub(crate) of: Option<crate::commands::Ran>,
 }
 
 impl std::fmt::Debug for Later {
@@ -191,6 +200,8 @@ impl SuePaint {
             asked: false,
             shown: false,
             again: 0,
+            then: None,
+            of: None,
         });
     }
 
@@ -209,12 +220,25 @@ impl SuePaint {
         }
     }
 
-    /// Every frame: keeps what the worker has made by now.
+    /// Every frame: keeps what the worker has made by now, and goes on
+    /// with the Auto Action that waited for it.
     pub(super) fn poll_later(&mut self, cx: &mut AppletContext<'_>) {
+        let asked = self.later.as_ref().is_some_and(|later| later.asked);
+        self.keep_later(cx);
+        if self.auto.paused && !self.has_later() {
+            self.auto_continue(cx);
+            // Something waits for the whole action: the window stays.
+            if let Some(later) = &mut self.later {
+                later.asked |= asked;
+            }
+        }
+    }
+
+    fn keep_later(&mut self, cx: &mut AppletContext<'_>) {
         let Some(later) = &mut self.later else {
             return;
         };
-        if PATIENCE.get() == Patience::NextFrame {
+        if each_frame() {
             self.settle_later(cx);
             return;
         }
@@ -285,8 +309,10 @@ impl SuePaint {
         let Some(later) = &mut self.later else {
             return true;
         };
-        if PATIENCE.get() != Patience::Moment || later.job.finishes_within(SOON) {
-            self.settle_later(cx);
+        if PATIENCE.get() != Patience::Moment
+            || (!self.auto.paused && later.job.finishes_within(SOON))
+        {
+            self.finish_later(cx);
             return true;
         }
         later.asked = true;
@@ -360,16 +386,52 @@ impl SuePaint {
         };
         let made = made.unwrap_or_else(|| (later.work)(&cx.world.arena, &|| false));
         self.done_later(later.back, made, cx);
+        if let Some(then) = later.then {
+            then(self, cx);
+        }
+        if let Some(ran) = later.of {
+            self.after_command(&ran, cx);
+        }
     }
 
-    /// Gives an edit up that is still being worked out (Esc).
+    /// Does `then` once the edit just begun is there: now, if it is. An
+    /// edit given up never comes to that.
+    pub(crate) fn once_done(
+        &mut self,
+        cx: &mut AppletContext<'_>,
+        then: impl FnOnce(&mut Self, &mut AppletContext<'_>) + Send + 'static,
+    ) {
+        match &mut self.later {
+            Some(later) => later.then = Some(Box::new(then)),
+            None => then(self, cx),
+        }
+    }
+
+    /// What comes next finds the edit done, and the rest of the Auto
+    /// Action it is a step of.
+    pub(crate) fn finish_later(&mut self, cx: &mut AppletContext<'_>) {
+        self.settle_later(cx);
+        while self.auto.paused {
+            self.auto_continue(cx);
+            self.settle_later(cx);
+        }
+    }
+
+    /// Gives an edit up that is still being worked out (Esc), and the rest
+    /// of the Auto Action it is a step of.
     pub(crate) fn cancel_later(&mut self, cx: &mut AppletContext<'_>) {
         let Some(later) = self.later.take() else {
             return;
         };
+        if self.auto.paused {
+            self.end_auto();
+        }
         later.job.cancel();
         if let Some(back) = later.back {
             back(self, cx);
+        }
+        if let Some(ran) = later.of {
+            self.after_command(&ran, cx);
         }
     }
 }

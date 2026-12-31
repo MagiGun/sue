@@ -297,11 +297,28 @@ fn merged(
     label: &str,
     work: impl Fn(&Arena) -> Result<(doc::Edit, EntityId), String> + Send + Sync + 'static,
 ) {
+    merged_then(paint, cx, label, work, |_, _| ());
+}
+
+/// [`merged`], and `then` once that layer is there.
+fn merged_then(
+    paint: &mut SuePaint,
+    cx: &mut AppletContext<'_>,
+    label: &str,
+    work: impl Fn(&Arena) -> Result<(doc::Edit, EntityId), String> + Send + Sync + 'static,
+    then: impl Fn(&mut SuePaint, &mut AppletContext<'_>) + Clone + Send + Sync + 'static,
+) {
     let long = whole_takes_long(paint, &cx.world.arena);
     paint.later(cx, label, long, move |arena, _| {
         let (edit, id) = work(arena)?;
+        let then = then.clone();
         Ok(Box::new(move |paint, cx| {
-            apply_and_pick(paint, cx, edit, id)
+            if SuePaint::apply(cx, edit) {
+                if let Some(doc) = paint.doc_mut() {
+                    doc.layer = Some(id);
+                }
+                then(paint, cx);
+            }
         }))
     });
 }
@@ -1341,11 +1358,16 @@ fn transfer_down(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) 
 }
 
 /// The visible layers merged onto a new layer, or (`flatten`) every
-/// layer merged into one.
-fn merge_all(paint: &mut SuePaint, cx: &mut AppletContext<'_>, flatten: bool) {
+/// layer merged into one, and `then` once that is there.
+fn merge_all(
+    paint: &mut SuePaint,
+    cx: &mut AppletContext<'_>,
+    flatten: bool,
+    then: impl Fn(&mut SuePaint, &mut AppletContext<'_>) + Clone + Send + Sync + 'static,
+) {
     if let Some(picture) = paint.picture() {
         let frame = paint.doc().map(|doc| doc.frame);
-        merged(
+        merged_then(
             paint,
             cx,
             &tr!("merge-visible-layers"),
@@ -1353,16 +1375,27 @@ fn merge_all(paint: &mut SuePaint, cx: &mut AppletContext<'_>, flatten: bool) {
                 Some(frame) => doc::merge_visible_at(arena, picture, frame, flatten),
                 None => doc::merge_visible(arena, picture, flatten),
             },
+            then,
         );
     }
 }
 
 fn merge_visible(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
-    merge_all(paint, cx, false);
+    merge_all(paint, cx, false, |_, _| ());
+}
+
+/// The visible layers merged onto a new layer, and `then` with that one
+/// picked.
+pub(super) fn merge_visible_then(
+    paint: &mut SuePaint,
+    cx: &mut AppletContext<'_>,
+    then: impl Fn(&mut SuePaint, &mut AppletContext<'_>) + Clone + Send + Sync + 'static,
+) {
+    merge_all(paint, cx, false, then);
 }
 
 fn flatten(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
-    merge_all(paint, cx, true);
+    merge_all(paint, cx, true, |_, _| ());
 }
 
 fn new_pattern(paint: &mut SuePaint, _: &mut AppletContext<'_>, _: Call<'_>) {

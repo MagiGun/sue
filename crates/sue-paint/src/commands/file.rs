@@ -393,7 +393,7 @@ fn import_pose_scanner(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call
         let name = tr!("drawing-figure");
         paint.add_3d_layer(cx, &name, crate::figure::new_model(&name));
     }
-    paint.pick_scan(cx, false);
+    paint.once_done(cx, |paint, cx| paint.pick_scan(cx, false));
 }
 
 /// Export an animation as a movie, an animated picture or a picture

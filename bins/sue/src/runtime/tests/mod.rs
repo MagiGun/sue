@@ -373,8 +373,6 @@ impl PaintDriver {
     }
 
     pub(crate) fn with(mut runtime: Runtime, root: PathBuf) -> Self {
-        // A step finds the one before it done, however slow the machine.
-        sue_paint::wait_for_edits(sue_paint::Patience::NextFrame);
         let ctx = egui::Context::default();
         let now = Instant::now();
         runtime.request(

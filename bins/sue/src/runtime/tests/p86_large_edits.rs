@@ -63,6 +63,7 @@ fn depth(driver: &PaintDriver) -> usize {
 }
 
 /// Frames until there are `steps` steps, at most a minute.
+#[track_caller]
 fn until(driver: &mut PaintDriver, steps: usize) {
     let began = Instant::now();
     while depth(driver) != steps {
@@ -316,6 +317,194 @@ fn a_key_during_a_long_filter_is_answered_and_does_not_wait() {
     assert!(!working(&driver), "{:?}", driver.texts);
     driver.command("edit.undo");
     assert_eq!(pixels(&driver, *stack(&driver).last().unwrap()), &before);
+}
+
+/// An Auto Action whose steps take long goes on by itself, step after
+/// step, while Sue stays awake. A command comes after all of it, a key is
+/// answered with the window, and Esc ends it where it is.
+#[test]
+fn an_auto_action_over_a_large_canvas_does_every_step_in_order() {
+    let mut driver = large("large-action");
+    let start = depth(&driver);
+    let steps = [
+        "edit.fill",
+        "filter.invert",
+        "layer.new",
+        "edit.fill",
+        "layer.merge_down",
+        "filter.invert",
+    ];
+    driver.command("auto.new");
+    driver.command("auto.record");
+    for step in steps {
+        driver.command(step);
+    }
+    driver.command("auto.record");
+    driver.settle(2);
+    let all = start + steps.len();
+    assert_eq!(depth(&driver), all, "recorded as it is done");
+    let top = |driver: &PaintDriver| pixels(driver, *stack(driver).last().unwrap()).clone();
+    let (made, layers) = (top(&driver), stack(&driver).len());
+    let back = |driver: &mut PaintDriver| {
+        while depth(driver) > start {
+            driver.command("edit.undo");
+        }
+        driver.settle(2);
+    };
+    let same = |driver: &PaintDriver| {
+        assert_eq!(stack(driver).len(), layers);
+        assert!(top(driver) == made, "as recorded");
+    };
+    back(&mut driver);
+
+    // By itself.
+    sue_paint::wait_for_edits(Patience::Moment);
+    driver.command("auto.play");
+    assert_eq!(depth(&driver), start, "the first step is being worked out");
+    until(&mut driver, all);
+    same(&driver);
+
+    // A command right behind it comes after the last step.
+    back(&mut driver);
+    driver.command("auto.play");
+    driver.command("layer.new");
+    assert_eq!(depth(&driver), all + 1);
+    assert_eq!(stack(&driver).len(), layers + 1);
+    driver.command("edit.undo");
+    same(&driver);
+
+    // A key is not heard, and a window says so, until all of it is done.
+    back(&mut driver);
+    driver.command("auto.play");
+    driver.step(vec![key(egui::Key::Z, Modifiers::COMMAND)]);
+    driver.step(Vec::new());
+    let working = |driver: &PaintDriver| driver.rect_of("Cancel").is_some();
+    assert!(working(&driver) || depth(&driver) == all);
+    until(&mut driver, all);
+    assert!(!working(&driver), "{:?}", driver.texts);
+    same(&driver);
+
+    // Esc ends all of it, not only the step.
+    back(&mut driver);
+    driver.command("auto.play");
+    driver.step(vec![key(egui::Key::Escape, Modifiers::NONE)]);
+    let there = depth(&driver);
+    assert!(there < all, "stopped");
+    for _ in 0..40 {
+        driver.step(Vec::new());
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(depth(&driver), there, "nothing goes on");
+}
+
+/// Quick Filter on everything shown: its window comes up once the merged
+/// layer is there, on that one. Cancel takes the layer back.
+#[test]
+fn quick_filter_over_all_layers_waits_for_the_merged_one() {
+    let mut driver = large("large-quick");
+    // A color the first look changes.
+    driver.command("color.settings");
+    driver.settle(4);
+    let hex = super::paint_color::control(&mut driver, "Hex");
+    super::paint_color::click(&mut driver, hex.center(), PointerButton::Primary);
+    super::paint_color::type_over(&mut driver, "#336699");
+    driver.click_text("OK");
+    let (steps, layers) = (depth(&driver) + 1, stack(&driver));
+    pour(&mut driver);
+    until(&mut driver, steps);
+    sue_paint::wait_for_edits(Patience::Moment);
+    let open = |driver: &PaintDriver| driver.rect_of("Cancel").is_some();
+    driver.command("filter.quick.all");
+    assert_eq!(depth(&driver), steps, "the merged layer is being made");
+    until(&mut driver, steps + 1);
+    assert!(open(&driver), "{:?}", driver.texts);
+    let merged = *stack(&driver).last().unwrap();
+    assert!(!layers.contains(&merged));
+    let filled = pixels(&driver, layers[layers.len() - 1]).clone();
+    let before = pixels(&driver, merged).clone();
+    driver.step(vec![key(egui::Key::Enter, Modifiers::NONE)]);
+    until(&mut driver, steps + 2);
+    assert!(pixels(&driver, merged) != &before, "the merged layer");
+    assert!(pixels(&driver, layers[layers.len() - 1]) == &filled);
+    driver.command("edit.undo");
+    driver.command("edit.undo");
+    assert_eq!(stack(&driver), layers);
+
+    driver.command("filter.quick.all");
+    until(&mut driver, steps + 1);
+    assert!(open(&driver));
+    driver.step(vec![key(egui::Key::Escape, Modifiers::NONE)]);
+    driver.settle(2);
+    assert_eq!(stack(&driver), layers, "taken back");
+    assert!(!open(&driver));
+}
+
+/// A layer that takes long to make is in the Timeline like any other, in
+/// the same step.
+#[test]
+fn a_layer_made_from_a_large_canvas_gets_its_track() {
+    let mut driver = large("large-track");
+    let steps = depth(&driver);
+    pour(&mut driver);
+    until(&mut driver, steps + 1);
+    driver.command("anim.timeline.new");
+    driver.settle(2);
+    driver.step(vec![key(egui::Key::Enter, Modifiers::NONE)]);
+    driver.settle(4);
+    let steps = depth(&driver);
+    let track = |driver: &PaintDriver, layer: EntityId| {
+        let arena = arena(driver);
+        let picture = arena
+            .iter()
+            .find(|(_, entity)| sue_model::picture::is_picture(entity))
+            .map(|(_, entity)| entity.id())
+            .unwrap();
+        let sequence = sue_paint::anim::timeline(arena, picture).expect("a timeline");
+        sue_paint::anim::setup::track_of_layer(sequence, layer).is_some()
+    };
+    let old = stack(&driver);
+    assert!(track(&driver, *old.last().unwrap()));
+    sue_paint::wait_for_edits(Patience::Moment);
+    driver.command("layer.merge_visible");
+    until(&mut driver, steps + 1);
+    let new = stack(&driver);
+    assert_eq!(new.len(), old.len() + 1);
+    let made = *new.iter().find(|layer| !old.contains(layer)).unwrap();
+    assert!(track(&driver, made), "it is in the Timeline");
+    driver.command("edit.undo");
+    assert_eq!(stack(&driver), old);
+}
+
+/// Commands of two parts do the second when the first is there: Cut and
+/// Paste is one step, and Pose Scanner asks for the photo of the figure it
+/// just made.
+#[test]
+fn what_follows_a_long_edit_waits_for_it() {
+    let mut driver = large("large-two-parts");
+    let steps = depth(&driver);
+    pour(&mut driver);
+    until(&mut driver, steps + 1);
+    let (old, corner) = (stack(&driver), [3, 3]);
+    let filled = pixels(&driver, *old.last().unwrap()).clone();
+    sue_paint::wait_for_edits(Patience::Moment);
+    driver.command("edit.cut_paste");
+    until(&mut driver, steps + 2);
+    let new = stack(&driver);
+    assert_eq!(new.len(), old.len() + 1);
+    assert_eq!(alpha(&driver, corner), 255, "pasted");
+    let below = pixels(&driver, *old.last().unwrap()).bytes().unwrap();
+    assert!(below.iter().skip(3).step_by(4).all(|alpha| *alpha == 0));
+    driver.command("edit.undo");
+    assert_eq!(stack(&driver), old);
+    assert!(pixels(&driver, *old.last().unwrap()) == &filled);
+
+    driver.command("file.import.pose_scanner");
+    until(&mut driver, steps + 2);
+    let asked = driver
+        .runtime
+        .pending_pick()
+        .map(|pick| pick.purpose.clone());
+    assert!(asked.is_some(), "it asks for the photo: {:?}", driver.texts);
 }
 
 /// Each of these keeps the layer as it was, near 100 MB of it: given less

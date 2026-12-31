@@ -915,7 +915,7 @@ impl SueApplet for SuePaint {
     }
 
     fn finish_edits(&mut self, cx: &mut AppletContext<'_>) {
-        self.settle_later(cx);
+        self.finish_later(cx);
     }
 
     fn before_input(&mut self, ctx: &egui::Context, cx: &mut AppletContext<'_>) {

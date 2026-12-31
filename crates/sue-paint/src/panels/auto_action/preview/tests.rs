@@ -324,6 +324,25 @@ fn tile(width: u32, height: u32, pixels: Vec<u8>) -> RasterTile2D {
     RasterTile2D::from_bytes(width, height, PixelFormat::Rgba8, pixels).unwrap()
 }
 
+/// A scan is far larger than what is worked out at once: the picture
+/// handed back has every step done to it, the last one too.
+#[test]
+fn an_action_on_a_large_file_does_every_step() {
+    let _english = sue_lang::scope(sue_lang::ENGLISH);
+    let mut auto = AutoActions::default();
+    let steps = ["edit.flip_v", "layer.merge_visible", "filter.invert"];
+    auto.sets.push(AutoAction::new("Scan", &steps));
+    let (width, height) = (2_100, 2_300);
+    let row = |y: u32| [(y / 10) as u8, 100, 0, 255].repeat(width as usize);
+    let picture = tile(width, height, (0..height).flat_map(row).collect());
+    let actions = offered(&auto);
+    let scan = actions.iter().find(|one| one.name == "Scan").unwrap();
+    let made = (scan.apply)(picture).unwrap();
+    let bytes = made.bytes().unwrap();
+    assert_eq!(&bytes[..4], &[255 - 229, 155, 255, 255]);
+    assert_eq!(&bytes[bytes.len() - 4..], &[255, 155, 255, 255]);
+}
+
 #[test]
 fn batch_convert_is_offered_every_action_that_changes_a_picture() {
     let _english = sue_lang::scope(sue_lang::ENGLISH);

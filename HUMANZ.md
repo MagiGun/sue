@@ -2637,8 +2637,12 @@ before it steps the history. What settles it waits for 0.4 s at most
 (`Patience::Moment`): then a window names the edit, keys and presses are not
 heard, and its Cancel or `Esc` gives the edit up, so no frame waits longer.
 Tests and pictures wait for the edit itself (`wait_for_edits`), and an agent's
-tool ends with `Runtime::finish_edits`. `later_after` takes away a preview
-that showed meanwhile. `p87_waits.rs` measures, on a canvas of 10,000 pixels
+tool ends with `Runtime::finish_edits`. What reads what such an edit made
+(a dialog on the new layer, the next step of an Auto Action, the track of
+a new layer) belongs in what the edit leaves to do or in
+`after_command`, never after the call: there it may not be done yet. An
+Auto Action pauses at such a step and `poll_later` goes on with it.
+`later_after` takes away a preview that showed meanwhile. `p87_waits.rs` measures, on a canvas of 10,000 pixels
 a side with two cores, how long every command keeps Sue from answering (by
 hand, minutes).
 

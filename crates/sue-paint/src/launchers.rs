@@ -719,13 +719,20 @@ impl SuePaint {
     pub(crate) fn cut_and_paste(&mut self, cx: &mut AppletContext<'_>) {
         let label = tr!("cut-and-paste");
         let kept = self.clipboard.take();
-        one_step(cx, label.clone(), |cx| {
-            if self.copy(cx) {
-                self.run_clear(cx, false, &label);
-                self.paste(cx, &label);
-            }
+        let copied = self.copy(cx);
+        let cut = std::mem::replace(&mut self.clipboard, kept);
+        if !copied {
+            return;
+        }
+        cx.typing.flush(cx.history);
+        let mark = cx.history.cursor();
+        self.run_clear(cx, false, &label);
+        self.once_done(cx, move |paint, cx| {
+            let kept = std::mem::replace(&mut paint.clipboard, cut);
+            paint.paste(cx, &label);
+            paint.clipboard = kept;
+            crate::commands::fold_since(cx, mark, label);
         });
-        self.clipboard = kept;
     }
 
     /// Copy and Paste: the selected part of the layer is copied onto a

@@ -103,6 +103,8 @@ pub(super) fn play(
     if SuePaint::apply(&mut cx, made) {
         paint.activate(&cx.world.arena, id);
         paint.play_steps(steps.to_vec(), &mut cx);
+        // All of them, those worked out on a worker too.
+        paint.finish_later(&mut cx);
     }
     let flat = SuePaint::picture_at_frame(
         &cx.world.arena,

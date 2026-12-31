@@ -1172,6 +1172,7 @@ impl SuePaint {
     pub(crate) fn finish_drag_3d(&mut self, cx: &mut AppletContext<'_>) {
         self.finish_canvas_drag_3d(cx);
         self.finish_panel_drag_3d(cx);
+        self.settle_later(cx);
     }
 
     /// Ends a drag of a 3D layer in Tool Property as if it were let go:

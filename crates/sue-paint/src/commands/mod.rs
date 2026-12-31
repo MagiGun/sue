@@ -100,6 +100,16 @@ pub(crate) fn shortcut_table() -> &'static [sue_wm::shortcuts::Shortcut] {
     })
 }
 
+/// A command that was run, for what follows it once all it does is done.
+#[derive(Debug)]
+pub(crate) struct Ran {
+    command: String,
+    /// How many steps the history held before it.
+    recorded: usize,
+    picture: Option<sue_core::EntityId>,
+    had_dialog: bool,
+}
+
 impl SuePaint {
     /// Runs a command of the menus, the command bar or a shortcut.
     pub(crate) fn run(&mut self, command: &str, cx: &mut AppletContext<'_>) {
@@ -129,6 +139,7 @@ impl SuePaint {
         // the pen still holds it), drawn finely, never left as its quick
         // preview.
         self.finish_canvas_drag_3d(cx);
+        self.settle_later(cx);
         // A tool's command (a key, a script or Auto Actions) picks the
         // tool; while its key is held down, only until the key comes up.
         let before = self.tool_state();
@@ -158,16 +169,29 @@ impl SuePaint {
         if !self.state(command, &Facts::of(cx)).enabled {
             return;
         }
-        let recorded = cx.history.len();
-        let picture_before = self.picture();
-        let had_dialog = self.dialog.is_some();
+        let ran = Ran {
+            command: command.to_owned(),
+            recorded: cx.history.len(),
+            picture: self.picture(),
+            had_dialog: self.dialog.is_some(),
+        };
         crate::commands::registry().run(self, cx, command);
-        if command == "edit.shading" && !had_dialog && self.dialog.is_some() {
+        if command == "edit.shading" && !ran.had_dialog && self.dialog.is_some() {
             self.record_auto(command);
         }
+        // Worked out beside the interface, it ends when that is there.
+        match &mut self.later {
+            Some(later) => later.of = Some(ran),
+            None => self.after_command(&ran, cx),
+        }
+    }
+
+    /// What follows a command once all it does is done.
+    pub(crate) fn after_command(&mut self, ran: &Ran, cx: &mut AppletContext<'_>) {
+        let command = ran.command.as_str();
         // A step being recorded that opened a dialog: what the dialog
         // ends with goes with it.
-        if !had_dialog
+        if !ran.had_dialog
             && self.dialog.is_some()
             && let Some(index) = self.auto.recording
             && let Some(action) = self.auto.sets.get(index)
@@ -178,13 +202,13 @@ impl SuePaint {
         // Folding only changes the layer list. Don't add tracks for
         // previously untracked artwork while navigating the palette.
         if !matches!(command, "layer.collapse_all" | "layer.reveal_active") {
-            self.track_new_layers(cx, recorded);
+            self.track_new_layers(cx, ran.recorded);
         }
         // A newly added empty layer or a renamed folder may change no
         // pixels. The next Save still needs to keep that layer structure.
         if command.starts_with("layer.")
-            && cx.history.len() != recorded
-            && let Some(picture) = picture_before
+            && cx.history.len() != ran.recorded
+            && let Some(picture) = ran.picture
             && self.picture() == Some(picture)
         {
             self.clean.insert(picture, u64::MAX);

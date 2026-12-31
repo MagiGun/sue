@@ -824,7 +824,8 @@ Writer and Sue VE are gone. Sue is now free software under the AGPL.
   canvas: you can look round and zoom meanwhile, the pointer shows that
   something is under way, and Esc gives it up. Go on before it is done
   and a small window says what Sue is working on, with Cancel, so
-  nothing gets out of order and Sue never stands still.
+  nothing gets out of order and Sue never stands still. An Auto Action
+  goes on by itself the same way, step after step, until Esc.
 - Convert Layer from raster to vector takes seconds on a large painted
   layer, where it could take most of an hour, and Motion, Radial and
   Zoom Blur are about three times as fast.

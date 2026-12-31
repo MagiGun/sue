@@ -248,6 +248,12 @@ pub(crate) struct AutoActions {
     /// The steps of the action playing that are still to run, each with
     /// whether its dialog shows: the action waits here while one does.
     pub queue: std::collections::VecDeque<Step>,
+    /// The step whose command was run, until all it does is done, with
+    /// the undo step before it.
+    under_way: Option<(Step, sue_core::NodeId)>,
+    /// It waits for what that step still works out beside the interface,
+    /// and goes on by itself once that is there.
+    pub paused: bool,
     /// Also set during the last step when the queue is already empty.
     pub replaying: bool,
     /// While recording, the step whose command opened the dialog now
@@ -665,72 +671,107 @@ impl SuePaint {
             return;
         }
         self.auto.queue = steps.into();
+        self.auto.under_way = None;
         self.auto_continue(cx);
     }
 
     /// Runs the steps still to run of the action playing, until one shows
-    /// its dialog. A step's dialog takes the settings the step kept when
-    /// it was recorded; a step whose dialog does not show goes on with
-    /// them at once, as OK would.
+    /// its dialog or is worked out beside the interface.
     pub(crate) fn auto_continue(&mut self, cx: &mut AppletContext<'_>) {
         let recording = self.auto.recording.take();
-        while self.dialog.is_none() {
-            let Some(step) = self.auto.queue.pop_front() else {
-                break;
-            };
-            // A cleanup action may smooth or recolor the drawing after
-            // advancing or merging. Never apply that tail to the previous
-            // drawing, or to whatever is selected on an empty timing.
-            let advance = matches!(
-                step.command.as_str(),
-                "anim.cel.prev_drawing" | "anim.cel.next_drawing"
-            );
-            let merge = matches!(
-                step.command.as_str(),
-                "layer.merge_selected" | "layer.merge_down"
-            ) && self
-                .picture()
-                .is_some_and(|id| crate::anim::timeline(&cx.world.arena, id).is_some());
-            if !self.auto.queue.is_empty()
-                && (advance || merge)
-                && !self.state(&step.command, &sue_wm::Facts::of(cx)).enabled
-            {
-                self.auto.queue.clear();
-                cx.fail(if advance {
-                    tr!("auto-no-assigned-drawing")
-                } else {
-                    tr!("auto-no-drawing-merge")
-                });
-                break;
+        self.auto.paused = false;
+        loop {
+            // Each step finds the one before it done.
+            if self.has_later() {
+                if !crate::studio::later::hurried() {
+                    self.auto.paused = true;
+                    break;
+                }
+                self.settle_later(cx);
             }
-            let before = cx.history.cursor();
-            let was_replaying = std::mem::replace(&mut self.auto.replaying, true);
-            self.run(&step.command, cx);
-            self.auto.replaying = was_replaying;
-            // A nested lock can still reject an enabled merge. Its
-            // error was already reported by the layer command.
-            if merge && cx.history.cursor() == before {
-                self.auto.queue.clear();
+            if let Some((step, before)) = self.auto.under_way.take() {
+                self.end_auto_step(&step, before, cx);
+            } else if self.dialog.is_some() || !self.begin_auto_step(cx) {
                 break;
-            }
-            // A later step can alter the new shadow. It must never fall
-            // through to the original art when the effect cannot run.
-            if step.command == "edit.shading"
-                && !matches!(self.dialog, Some(crate::dialogs::Dialog::Shade(_)))
-            {
-                self.auto.queue.clear();
-                break;
-            }
-            if let (Some(settings), Some(dialog)) = (&step.settings, self.dialog.as_mut()) {
-                super::auto_settings::apply(dialog, settings);
-            }
-            if !step.dialog
-                && let Some(dialog) = self.dialog.take()
-            {
-                self.dialog_ok(cx, dialog);
             }
         }
         self.auto.recording = recording;
+    }
+
+    /// Ends the action playing where it is.
+    pub(crate) fn end_auto(&mut self) {
+        self.auto.queue.clear();
+        self.auto.under_way = None;
+        self.auto.paused = false;
+    }
+
+    /// Whether `command` merges cels of an animation.
+    fn merges_cels(&self, command: &str, cx: &AppletContext<'_>) -> bool {
+        matches!(command, "layer.merge_selected" | "layer.merge_down")
+            && self
+                .picture()
+                .is_some_and(|id| crate::anim::timeline(&cx.world.arena, id).is_some())
+    }
+
+    /// Runs the command of the next step. `false` when there is none, or
+    /// when the action ends here.
+    fn begin_auto_step(&mut self, cx: &mut AppletContext<'_>) -> bool {
+        let Some(step) = self.auto.queue.pop_front() else {
+            return false;
+        };
+        // A cleanup action may smooth or recolor the drawing after
+        // advancing or merging. Never apply that tail to the previous
+        // drawing, or to whatever is selected on an empty timing.
+        let advance = matches!(
+            step.command.as_str(),
+            "anim.cel.prev_drawing" | "anim.cel.next_drawing"
+        );
+        if !self.auto.queue.is_empty()
+            && (advance || self.merges_cels(&step.command, cx))
+            && !self.state(&step.command, &sue_wm::Facts::of(cx)).enabled
+        {
+            self.auto.queue.clear();
+            cx.fail(if advance {
+                tr!("auto-no-assigned-drawing")
+            } else {
+                tr!("auto-no-drawing-merge")
+            });
+            return false;
+        }
+        let before = cx.history.cursor();
+        let was_replaying = std::mem::replace(&mut self.auto.replaying, true);
+        self.run(&step.command, cx);
+        self.auto.replaying = was_replaying;
+        self.auto.under_way = Some((step, before));
+        true
+    }
+
+    /// What is left of a step once its command has done all it does. Its
+    /// dialog takes the settings the step kept when it was recorded; where
+    /// that does not show, it goes on with them at once, as OK would.
+    fn end_auto_step(&mut self, step: &Step, before: sue_core::NodeId, cx: &mut AppletContext<'_>) {
+        // A nested lock can still reject an enabled merge. Its
+        // error was already reported by the layer command.
+        if cx.history.cursor() == before && self.merges_cels(&step.command, cx) {
+            self.auto.queue.clear();
+            return;
+        }
+        // A later step can alter the new shadow. It must never fall
+        // through to the original art when the effect cannot run.
+        if step.command == "edit.shading"
+            && !matches!(self.dialog, Some(crate::dialogs::Dialog::Shade(_)))
+        {
+            self.auto.queue.clear();
+            return;
+        }
+        if let (Some(settings), Some(dialog)) = (&step.settings, self.dialog.as_mut()) {
+            super::auto_settings::apply(dialog, settings);
+        }
+        if !step.dialog
+            && let Some(dialog) = self.dialog.take()
+        {
+            self.dialog_ok(cx, dialog);
+        }
     }
 
     /// While recording: the dialog that just closed with OK (`kept`) or

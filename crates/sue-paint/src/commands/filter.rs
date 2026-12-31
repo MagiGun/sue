@@ -42,21 +42,22 @@ const fn c(
 /// Quick Filter or Quick Effect (`effect`), on the current layer or on a
 /// new layer of everything shown merged (`all`).
 fn quick(paint: &mut SuePaint, cx: &mut AppletContext<'_>, effect: bool, all: bool) {
-    if all {
-        // Apply to all: a merged layer of everything shown.
-        paint.run("layer.merge_visible", cx);
+    let look = Filter::Quick {
+        effect,
+        look: 0,
+        strength: 1.0,
+    };
+    if !all {
+        paint.filter_dialog(cx, look);
+        return;
     }
-    paint.filter_dialog(
-        cx,
-        Filter::Quick {
-            effect,
-            look: 0,
-            strength: 1.0,
-        },
-    );
-    if all && let Some(Dialog::Filter(dialog)) = paint.dialog.as_mut() {
-        dialog.merged = true;
-    }
+    // Apply to all: a merged layer of everything shown.
+    super::layer::merge_visible_then(paint, cx, move |paint, cx| {
+        paint.filter_dialog(cx, look);
+        if let Some(Dialog::Filter(dialog)) = paint.dialog.as_mut() {
+            dialog.merged = true;
+        }
+    });
 }
 
 /// Edit, Tonal Correction, Grayscale: the current layer, and every
