@@ -1,10 +1,16 @@
 //! Continuous picture strips. Geometry, tip color and paper all use
 //! the same nearest segment in both the committed and provisional stroke.
 
+use std::ops::Range;
+use std::sync::Arc;
+
+use sue_core::JobPool;
+
 use super::{
     Backdrop, PaintStroke, PixelRect, Planner, StrokePoint, StrokeTexture, Target, Texture,
     TipImage,
 };
+use crate::paint::stamp::WORTH_SHARING;
 use crate::paint::wet::Ground;
 use crate::raster::{Disc, Ribbon, RibbonPoint, Shape};
 
@@ -195,9 +201,12 @@ impl RibbonPath {
         let through = (end + 1..self.points.len())
             .find(|&i| self.points[i].arc > self.points[end].arc + self.context())
             .unwrap_or(self.points.len() - 1);
+        let points = &self.points[from..=through];
         Section {
-            ribbon: Ribbon::new(&self.points[from..=through], image, tile)
-                .painting(start - from..end - from),
+            points,
+            painted: start - from..end - from,
+            tile,
+            ribbon: Ribbon::new(points, image, tile).painting(start - from..end - from),
             ink: &self.ink[from..=through],
             texture,
         }
@@ -205,12 +214,91 @@ impl RibbonPath {
 }
 
 struct Section<'a> {
+    points: &'a [RibbonPoint],
+    painted: Range<usize>,
+    tile: f32,
     ribbon: Ribbon<'a>,
     ink: &'a [Ink],
     texture: Option<Texture<'a>>,
 }
 
 impl Section<'_> {
+    /// The coverage of every pixel of `rect`, row by row, its rows worked
+    /// out in `runs` runs: the first here, the others on `pool`. Each
+    /// value is the one [`Shape::coverage`] gives here. `pictures` and
+    /// `paper` are what the section was made with.
+    ///
+    /// # Errors
+    /// When a job of the pool failed.
+    fn cover_shared(
+        &self,
+        rect: PixelRect,
+        runs: usize,
+        pool: &JobPool,
+        pictures: &Arc<[TipImage]>,
+        paper: Option<&StrokeTexture>,
+        cover: &mut Vec<f32>,
+    ) -> Result<(), String> {
+        let wide = (rect.x1 - rect.x0) as usize;
+        let rows = (rect.y1 - rect.y0) as usize;
+        let per = rows.div_ceil(runs.max(1));
+        let points: Arc<[RibbonPoint]> = self.points.into();
+        let ink: Arc<[Ink]> = self.ink.into();
+        let jobs: Vec<_> = (per..rows)
+            .step_by(per)
+            .map(|from| {
+                let to = (from + per).min(rows);
+                let (points, ink) = (Arc::clone(&points), Arc::clone(&ink));
+                let (pictures, paper) = (Arc::clone(pictures), paper.cloned());
+                let (painted, tile) = (self.painted.clone(), self.tile);
+                pool.spawn("brush strip", move |_| {
+                    let image = pictures.first().ok_or("no picture")?;
+                    let section = Section {
+                        points: &points,
+                        painted: painted.clone(),
+                        tile,
+                        ribbon: Ribbon::new(&points, image, tile).painting(painted),
+                        ink: &ink,
+                        texture: paper.as_ref().map(StrokeTexture::texture),
+                    };
+                    let mut part = vec![0.0; (to - from) * wide];
+                    let rows = rect.y0 + from as i32..rect.y0 + to as i32;
+                    section.cover_rows(rect, rows, &mut part);
+                    Ok(part)
+                })
+            })
+            .collect();
+        cover.clear();
+        cover.resize(per.min(rows) * wide, 0.0);
+        let first = rect.y0..rect.y0 + per.min(rows) as i32;
+        self.cover_rows(rect, first, cover);
+        let mut failed = None;
+        for job in jobs {
+            match job.wait() {
+                Ok(part) => cover.extend(part),
+                Err(error) => failed = Some(error.to_string()),
+            }
+        }
+        failed.map_or(Ok(()), Err)
+    }
+
+    /// The coverage of the pixels of rows `rows` of `rect` in `out`,
+    /// which is empty, looked at where [`Shape::span`] says.
+    fn cover_rows(&self, rect: PixelRect, rows: Range<i32>, out: &mut [f32]) {
+        let wide = (rect.x1 - rect.x0) as usize;
+        for (row, y) in out.chunks_mut(wide.max(1)).zip(rows) {
+            let y = y as f32 + 0.5;
+            let Some((from, to)) = self.span(y) else {
+                continue;
+            };
+            let from = rect.x0.max((from - 0.5).ceil() as i32);
+            let to = rect.x1.min(((to - 0.5).floor() as i32).saturating_add(1));
+            for x in from..to {
+                row[(x - rect.x0) as usize] = self.coverage([x as f32 + 0.5, y]);
+            }
+        }
+    }
+
     fn sample(&self, p: [f32; 2], color: bool) -> (f32, Option<[f32; 3]>) {
         let Some(sample) = self.ribbon.sample_at(p, color) else {
             return (0.0, None);
@@ -273,11 +361,8 @@ impl PaintStroke {
             }
         }
         let ready = path.ready(at_end);
-        let texture = self
-            .texture
-            .as_ref()
-            .filter(|t| t.per_dab())
-            .map(StrokeTexture::texture);
+        let paper = self.texture.as_ref().filter(|t| t.per_dab());
+        let texture = paper.map(StrokeTexture::texture);
         let mut start = path.laid;
         match &mut self.target {
             Target::Coverage(buffer) => {
@@ -287,7 +372,28 @@ impl PaintStroke {
                     buffer.committed()
                 };
                 if start < ready {
-                    painter.fill(&path.section(start, ready, image, texture));
+                    let section = path.section(start, ready, image, texture);
+                    let rect = section.bounds();
+                    let area = (rect.x1 - rect.x0) as usize * (rect.y1 - rect.y0) as usize;
+                    let runs = self.runs.min(area / WORTH_SHARING);
+                    let pool = self.pool.as_ref().filter(|pool| pool.threads() > 1);
+                    match pool.filter(|_| runs > 1) {
+                        Some(pool) => {
+                            let cover = &mut self.cover;
+                            match section.cover_shared(
+                                rect,
+                                runs,
+                                pool,
+                                &self.pictures,
+                                paper,
+                                cover,
+                            ) {
+                                Ok(()) => painter.fill_cover(rect, cover),
+                                Err(error) => self.failed = Some(error),
+                            }
+                        }
+                        None => painter.fill(&section),
+                    }
                 }
                 start = ready;
             }

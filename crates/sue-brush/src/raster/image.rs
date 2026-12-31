@@ -10,32 +10,47 @@ struct Level {
     texels: Vec<f32>,
 }
 
-impl Level {
-    /// The texel at `(x, y)`; nothing outside the picture.
-    fn at(&self, x: i64, y: i64, wrap: bool) -> f32 {
-        let x = if wrap {
-            x.rem_euclid(self.width as i64)
-        } else if x < 0 || x >= self.width as i64 {
-            return 0.0;
-        } else {
-            x
-        };
-        if y < 0 || y >= self.height as i64 {
-            return 0.0;
-        }
-        self.texels[y as usize * self.width + x as usize]
-    }
+/// The whole number at or below `v`. A processor without an instruction
+/// for [`f32::floor`] spends more on that than on the rest of a pixel.
+pub(super) fn floor(v: f32) -> i64 {
+    let whole = v as i64;
+    whole - i64::from(whole as f32 > v)
+}
 
+impl Level {
     /// Bilinear coverage at `(x, y)` in this level's texels (texel
-    /// centers at `i + 0.5`).
+    /// centers at `i + 0.5`); nothing outside the picture.
     fn sample(&self, x: f32, y: f32, wrap: bool) -> f32 {
         let (fx, fy) = (x - 0.5, y - 0.5);
-        let (x0, y0) = (fx.floor(), fy.floor());
-        let (wx, wy) = (fx - x0, fy - y0);
-        let (ix, iy) = (x0 as i64, y0 as i64);
-        let top = self.at(ix, iy, wrap) * (1.0 - wx) + self.at(ix + 1, iy, wrap) * wx;
-        let bottom = self.at(ix, iy + 1, wrap) * (1.0 - wx) + self.at(ix + 1, iy + 1, wrap) * wx;
-        top * (1.0 - wy) + bottom * wy
+        let (ix, iy) = (floor(fx), floor(fy));
+        let (wx, wy) = (fx - ix as f32, fy - iy as f32);
+        let (width, height) = (self.width as i64, self.height as i64);
+        // Into the picture once for both columns: a division costs more
+        // than everything else here.
+        let ix = if wrap && !(0..width).contains(&ix) {
+            ix.rem_euclid(width)
+        } else {
+            ix
+        };
+        let mix = |a: f32, b: f32| a * (1.0 - wx) + b * wx;
+        // Nearly every pixel: all four texels lie side by side.
+        if ix >= 0 && ix + 1 < width && iy >= 0 && iy + 1 < height {
+            let at = iy as usize * self.width + ix as usize;
+            let (top, bottom) = (
+                &self.texels[at..at + 2],
+                &self.texels[at + self.width..][..2],
+            );
+            return mix(top[0], top[1]) * (1.0 - wy) + mix(bottom[0], bottom[1]) * wy;
+        }
+        let next = if wrap && ix + 1 == width { 0 } else { ix + 1 };
+        let at = |x: i64, y: i64| {
+            if x < 0 || x >= width || y < 0 || y >= height {
+                return 0.0;
+            }
+            self.texels[y as usize * self.width + x as usize]
+        };
+        let row = |y: i64| mix(at(ix, y), at(next, y));
+        row(iy) * (1.0 - wy) + row(iy + 1) * wy
     }
 
     /// The next level: half the size (rounded up), spanning exactly the
@@ -281,6 +296,47 @@ impl TipImage {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_texel_is_read_as_the_plain_rule_says() {
+        // The rule spelled out: four texels, each brought into the
+        // picture by itself, mixed by how near they are.
+        let at = |level: &Level, x: i64, y: i64, wrap: bool| {
+            let (w, h) = (level.width as i64, level.height as i64);
+            let x = if wrap { x.rem_euclid(w) } else { x };
+            if x < 0 || x >= w || y < 0 || y >= h {
+                return 0.0;
+            }
+            level.texels[(y * w + x) as usize]
+        };
+        for (width, height) in [(1, 1), (2, 3), (5, 4), (16, 9)] {
+            let texels = (0..width * height).map(|i| (i * 37 % 11) as f32 / 10.0);
+            let level = Level {
+                width,
+                height,
+                texels: texels.collect(),
+            };
+            for i in 0..4000 {
+                let x = (i % 80) as f32 * 0.37 - 12.0 + (i % 3) as f32 * 4096.25;
+                let y = (i / 80) as f32 * 0.31 - 4.0;
+                for wrap in [false, true] {
+                    let (fx, fy) = (x - 0.5, y - 0.5);
+                    let (x0, y0) = (fx.floor(), fy.floor());
+                    let (wx, wy) = (fx - x0, fy - y0);
+                    let (ix, iy) = (x0 as i64, y0 as i64);
+                    let row = |y: i64| {
+                        at(&level, ix, y, wrap) * (1.0 - wx) + at(&level, ix + 1, y, wrap) * wx
+                    };
+                    let expected: f32 = row(iy) * (1.0 - wy) + row(iy + 1) * wy;
+                    assert_eq!(
+                        level.sample(x, y, wrap).to_bits(),
+                        expected.to_bits(),
+                        "{width}x{height} at {x} {y} {wrap}"
+                    );
+                }
+            }
+        }
+    }
 
     #[test]
     fn the_pyramid_halves_down_to_one_texel_and_keeps_the_mean() {
