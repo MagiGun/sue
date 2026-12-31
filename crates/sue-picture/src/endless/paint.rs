@@ -124,82 +124,75 @@ pub struct Sheet {
 pub(super) struct Wet<'a> {
     pub layer: EntityId,
     pub line: &'a Line,
-    /// What it covers for good.
-    pub done: &'a Cover,
-    /// And what may still change.
-    pub tail: Option<&'a Cover>,
+    /// What it covers.
+    pub cover: &'a Cover,
 }
 
 impl Wet<'_> {
+    /// Lays it onto `pixels`, those of `row` from `from` on.
     pub fn stain(&self, row: usize, from: usize, pixels: &mut [Px]) {
         let (ink, erases) = (ink(self.line), self.line.kind.erases());
-        let here = row * ROW + from..row * ROW + from + pixels.len();
-        let done = &self.done.px[here.clone()];
-        let lay = |px: &mut Px, covered: f32| {
-            if covered > 0.0 {
-                *px = stain(*px, covered, ink, erases);
-            }
-        };
-        match self.tail {
-            Some(tail) => {
-                let tail = &tail.px[here];
-                for ((px, done), tail) in pixels.iter_mut().zip(done).zip(tail) {
-                    lay(px, done.max(*tail));
-                }
-            }
-            None => {
-                for (px, done) in pixels.iter_mut().zip(done) {
-                    lay(px, *done);
-                }
+        let cover = &self.cover.px[row * ROW + from..][..pixels.len()];
+        for (px, covered) in pixels.iter_mut().zip(cover) {
+            if *covered > 0.0 {
+                *px = stain(*px, *covered, ink, erases);
             }
         }
     }
 }
 
-/// Lays the layers `sheets` over `under`, each with the lines of `wet`
-/// that go to it, row by row over `rect`, and hands each row to `out`.
-pub(super) fn stack(
-    under: &Paint,
-    sheets: &[Sheet],
-    wet: &[Wet<'_>],
-    rect: Rect,
-    mut out: impl FnMut(usize, &[Px]),
-) {
-    if rect.is_empty() {
-        return;
-    }
-    let wide = rect.x1 - rect.x0;
-    let mut below = vec![CLEAR; wide];
-    let mut here = vec![CLEAR; wide];
-    // How much there is of the layer the clipped ones over it are held
-    // to.
-    let mut held = vec![0.0_f32; wide];
-    for row in rect.y0..rect.y1 {
-        under.read(row, rect.x0, &mut below);
+/// Layers laid over each other, a stretch of a row at a time.
+#[derive(Default)]
+pub(super) struct Stack {
+    below: Vec<Px>,
+    here: Vec<Px>,
+    /// How much there is of the layer the clipped ones over it are held
+    /// to.
+    held: Vec<f32>,
+}
+
+impl Stack {
+    /// The layers `sheets` over `under`, each with the lines of `wet` that
+    /// go to it, for the pixels `from..to` of `row`.
+    pub fn span(
+        &mut self,
+        under: &Paint,
+        sheets: &[Sheet],
+        wet: &[Wet<'_>],
+        row: usize,
+        [from, to]: [usize; 2],
+    ) -> &[Px] {
+        let Self { below, here, held } = self;
+        let wide = to - from;
+        below.resize(wide, CLEAR);
+        here.resize(wide, CLEAR);
+        held.clear();
+        held.resize(wide, 0.0);
+        under.read(row, from, below);
         for sheet in sheets {
-            sheet.paint.read(row, rect.x0, &mut here);
+            sheet.paint.read(row, from, here);
             for wet in wet.iter().filter(|wet| wet.layer == sheet.id) {
-                wet.stain(row, rect.x0, &mut here);
+                wet.stain(row, from, here);
             }
             let style = &sheet.style;
             if style.clip {
-                for (px, held) in here.iter_mut().zip(&held) {
+                for (px, held) in here.iter_mut().zip(held.iter()) {
                     *px = px.map(|v| v * held);
                 }
             } else {
-                for (held, px) in held.iter_mut().zip(&here) {
+                for (held, px) in held.iter_mut().zip(here.iter()) {
                     *held = px[3];
                 }
             }
             if matches!(style.blend, BlendMode::Normal | BlendMode::Through) {
-                for (below, px) in below.iter_mut().zip(&here) {
+                for (below, px) in below.iter_mut().zip(here.iter()) {
                     let left = 1.0 - px[3] * style.opacity;
                     for (below, v) in below.iter_mut().zip(px) {
                         *below = *below * left + v * style.opacity;
                     }
                 }
             } else {
-                for (below, px) in below.iter_mut().zip(&here) {
+                for (below, px) in below.iter_mut().zip(here.iter()) {
                     if px[3] <= 0.0 {
                         continue;
                     }
@@ -210,8 +203,28 @@ pub(super) fn stack(
                 }
             }
         }
-        out(row, &below);
+        below
     }
+}
+
+/// Lays the layers `sheets` over `under` in `rect` and hands each row to
+/// `out`.
+pub(super) fn stack(under: &Paint, sheets: &[Sheet], rect: Rect, mut out: impl FnMut(&[Px])) {
+    if rect.x0 >= rect.x1 {
+        return;
+    }
+    let mut stack = Stack::default();
+    for row in rect.y0..rect.y1 {
+        out(stack.span(under, sheets, &[], row, [rect.x0, rect.x1]));
+    }
+}
+
+/// A color as it is on the screen: straight, in bytes.
+#[inline]
+pub(super) fn shown(px: Px) -> [u8; 4] {
+    // Over a paper, which is the usual, alpha is full.
+    let px = if px[3] >= 1.0 { px } else { straight(px) };
+    px.map(byte)
 }
 
 /// A color without its alpha multiplied in.

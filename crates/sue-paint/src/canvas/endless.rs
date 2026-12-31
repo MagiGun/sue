@@ -719,13 +719,13 @@ impl SuePaint {
         plane.pixels_per_point = ui.ctx().pixels_per_point();
         let look = Look::new(&place, viewport, plane.pixels_per_point);
         let level = look.level();
-        plane.tiles.wet();
+        let left = plane.tiles.wet();
         let again = plane
             .tiles
             .work(&look, level, layer, &plane.shared, plane.stamp);
         let (shapes, more) = plane.tiles.draw_tiles(&look, level, cover, cx.textures);
         painter.extend(shapes);
-        if more || plane.flight.is_some() {
+        if left || more || plane.flight.is_some() {
             ui.ctx().request_repaint();
         } else if let Some(again) = again {
             ui.ctx().request_repaint_after(again);

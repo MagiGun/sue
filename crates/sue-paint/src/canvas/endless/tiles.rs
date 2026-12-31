@@ -5,6 +5,7 @@
 //! it shows in its place. Nothing here waits: what does not fit in a
 //! frame comes with the next one.
 
+use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock, RwLock};
@@ -15,7 +16,7 @@ use egui::{Color32, Mesh, Pos2, Rect, Shape, Vec2, pos2};
 use sue_core::clock::Instant;
 use sue_core::{EntityId, JobHandle, JobPool};
 use sue_picture::endless::live::{self, Live};
-use sue_picture::endless::tile::{self, RIM, SIDE, Shown, Tile};
+use sue_picture::endless::tile::{self, Marks, RIM, SIDE, Shown, Tile};
 use sue_picture::endless::{CELL, Cell, Change, World};
 use sue_platform::TextureUpload;
 
@@ -23,6 +24,9 @@ use super::place::{Place, SIZE};
 
 /// What a frame may take to send new tiles to the graphics card.
 const SENDING: Duration = Duration::from_millis(2);
+
+/// What a frame may take to work out how the lines being drawn look.
+const WETTING: Duration = Duration::from_millis(3);
 
 /// How soon to look for finished tiles while some are being painted.
 const LOOK_AGAIN: Duration = Duration::from_millis(8);
@@ -123,19 +127,23 @@ impl Image {
         self.changed.clear();
     }
 
-    /// Puts `pixels` where `rect` is.
-    fn patch(&mut self, rect: tile::Rect, pixels: &[u8]) {
-        let wide = (rect.x1 - rect.x0) * 4;
-        for (row, line) in (rect.y0..rect.y1).zip(pixels.chunks_exact(wide)) {
-            let at = (row * SIDE + rect.x0) * 4;
-            self.pixels[at..at + wide].copy_from_slice(line);
-        }
+    /// The pixels at `marks` were just put in.
+    fn patched(&mut self, marks: &Marks) {
+        let Some(rect) = marks.around() else {
+            return;
+        };
         self.version += 1;
         let rect = [rect.x0, rect.y0, rect.x1, rect.y1].map(|v| v as u32);
         self.changed.push((self.version, rect));
         if self.changed.len() > 64 {
-            self.changed.clear();
-            self.whole = self.version;
+            // What was sent needs no more telling.
+            let sent = self.sent;
+            self.changed.retain(|(version, _)| *version > sent);
+            self.whole = self.whole.max(sent);
+            if self.changed.len() > 64 {
+                self.changed.clear();
+                self.whole = self.version;
+            }
         }
     }
 
@@ -251,6 +259,8 @@ pub(super) struct Tiles {
     /// Lines over what is not painted yet, on their own.
     over: HashMap<Cell, Image>,
     wet: Vec<Wet>,
+    /// Where they changed and there was no time yet to show it.
+    left: HashMap<Cell, Marks>,
     /// Counts the frames drawn.
     frame: u64,
     /// The level of the tiles in sight.
@@ -473,12 +483,12 @@ impl Tiles {
 
     /// Shows the tiles `live` was on without it.
     fn without(&mut self, live: &Live) {
-        let cells: Vec<(Cell, tile::Rect)> = live
+        let cells: Vec<(Cell, Marks)> = live
             .cells()
             .filter_map(|cell| Some((cell.clone(), live.on(cell)?)))
             .collect();
-        for (cell, rect) in cells {
-            self.wet_over(&cell, rect);
+        for (cell, marks) in cells {
+            self.wet_over(&cell, &marks);
         }
     }
 
@@ -526,15 +536,18 @@ impl Tiles {
             .iter()
             .filter(|wet| wet.missing(painted.seen))
             .filter_map(|wet| wet.live.on(&cell))
-            .reduce(|a, b| a.with(b));
+            .reduce(|mut a, b| {
+                a.add(&b);
+                a
+            });
         self.over.remove(&cell);
-        if let Some(rect) = there {
-            self.wet_over(&cell, rect);
+        if let Some(marks) = there {
+            self.wet_over(&cell, &marks);
         }
     }
 
-    /// Shows the lines being drawn on `cell` in `rect`.
-    fn wet_over(&mut self, cell: &Cell, rect: tile::Rect) {
+    /// Shows the lines being drawn on `cell` at `marks`.
+    fn wet_over(&mut self, cell: &Cell, marks: &Marks) {
         if let Some(made) = self.made.get_mut(cell) {
             let lives: Vec<&Live> = self
                 .wet
@@ -545,14 +558,13 @@ impl Tiles {
             if let Some(tile) = &made.tile
                 && lives.iter().all(|live| tile.has(live.layer))
             {
-                let pixels = live::pixels(Some(tile), &lives, cell, rect);
                 let flat = made.flat.take();
-                made.image
-                    .get_or_insert_with(|| {
-                        let color = flat.unwrap_or_default();
-                        Image::new(color.repeat(SIDE * SIDE))
-                    })
-                    .patch(rect, &pixels);
+                let image = made.image.get_or_insert_with(|| {
+                    let color = flat.unwrap_or_default();
+                    Image::new(color.repeat(SIDE * SIDE))
+                });
+                live::show(Some(tile), &lives, cell, marks, &mut image.pixels);
+                image.patched(marks);
                 return;
             }
         }
@@ -563,33 +575,50 @@ impl Tiles {
             .filter(|wet| wet.missing(seen))
             .map(|wet| &wet.live)
             .collect();
-        let pixels = live::pixels(None, &lives, cell, rect);
-        self.over
+        let image = self
+            .over
             .entry(cell.clone())
-            .or_insert_with(|| Image::new(vec![0; SIDE * SIDE * 4]))
-            .patch(rect, &pixels);
+            .or_insert_with(|| Image::new(vec![0; SIDE * SIDE * 4]));
+        live::show(None, &lives, cell, marks, &mut image.pixels);
+        image.patched(marks);
     }
 
-    /// Brings what was drawn since the last frame onto the tiles.
-    pub fn wet(&mut self) {
-        let mut changed: HashMap<Cell, tile::Rect> = HashMap::new();
+    /// Brings what was drawn since the last frame onto the tiles; `true`
+    /// when there was no time for all of it.
+    pub fn wet(&mut self) -> bool {
+        let mut changed = std::mem::take(&mut self.left);
         for wet in &mut self.wet {
-            for (cell, rect) in wet.live.changed() {
-                changed
-                    .entry(cell)
-                    .and_modify(|was| *was = was.with(rect))
-                    .or_insert(rect);
+            for (cell, marks) in wet.live.changed() {
+                match changed.entry(cell) {
+                    Entry::Occupied(mut was) => was.get_mut().add(&marks),
+                    Entry::Vacant(new) => {
+                        new.insert(marks);
+                    }
+                }
             }
         }
-        for (cell, rect) in changed {
-            self.wet_over(&cell, rect);
+        // The first touch of a brush as large as the screen is on all of
+        // the tiles at once.
+        let started = Instant::now();
+        let mut changed: Vec<(Cell, Marks)> = changed.into_iter().collect();
+        changed.sort_by_key(|(cell, _)| self.sight.iter().position(|at| at == cell));
+        for (cell, marks) in changed {
+            if started.elapsed() < WETTING {
+                self.wet_over(&cell, &marks);
+            } else {
+                self.left.insert(cell, marks);
+            }
         }
+        !self.left.is_empty()
     }
 
     /// Lets the lines go that are in every tile in sight by now.
     fn dry(&mut self) {
         let sight: HashSet<&Cell> = self.sight.iter().collect();
         let made = &self.made;
+        if !self.left.is_empty() {
+            return;
+        }
         self.wet.retain(|wet| {
             let State::Known(_, _, since) = wet.state else {
                 return true;

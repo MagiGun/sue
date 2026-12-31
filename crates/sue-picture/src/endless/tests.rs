@@ -9,7 +9,7 @@ use sue_model::picture::{self, LayerKind};
 use super::cell::{Cell, Whole};
 use super::line::{Kind, Knot, Line};
 use super::live::{self, Live};
-use super::tile::{self, Rect, SIDE, WHOLE};
+use super::tile::{self, SIDE, WHOLE};
 use super::{CELL, World, corners, fitted, outline, store};
 
 /// A document with one endless canvas.
@@ -674,14 +674,9 @@ fn a_line_being_drawn_looks_as_it_will_look_when_kept() {
             })
             .collect();
         let mut show = |live: &mut Live| {
-            for (cell, rect) in live.changed() {
-                let part = live::pixels(tiles.get(&cell), &[&*live], &cell, rect);
-                let wide = (rect.x1 - rect.x0) * 4;
+            for (cell, marks) in live.changed() {
                 let whole = shown.get_mut(&cell).unwrap();
-                for (row, px) in (rect.y0..rect.y1).zip(part.chunks_exact(wide)) {
-                    let at = (row * SIDE + rect.x0) * 4;
-                    whole[at..at + wide].copy_from_slice(px);
-                }
+                live::show(tiles.get(&cell), &[&*live], &cell, &marks, whole);
             }
         };
         for step in 0..12 {
@@ -696,7 +691,10 @@ fn a_line_being_drawn_looks_as_it_will_look_when_kept() {
         page.put(&cell, look);
         for at in &on {
             let kept = page.pixels(at);
-            let whole = live::pixels(Some(&tiles[at]), &[&live], at, WHOLE);
+            let mut whole = tiles[at].pixels(WHOLE);
+            if let Some(marks) = live.on(at) {
+                live::show(Some(&tiles[at]), &[&live], at, &marks, &mut whole);
+            }
             for other in [&shown[at], &whole] {
                 let worst = kept
                     .iter()
@@ -717,21 +715,18 @@ fn a_line_being_drawn_looks_as_it_will_look_when_kept() {
     let mut live = Live::new(page.layer, line(RED, Vec::new()), cell.clone(), 0);
     let on = HashSet::from([cell.clone()]);
     live.lay(&[Knot::new([100.0, 100.0], 20.0)], &[], &on);
-    let one = Rect {
-        x0: 100,
-        y0: 100,
-        x1: 101,
-        y1: 101,
-    };
-    assert_eq!(live::pixels(None, &[&live], &cell, one), [255, 0, 0, 255]);
-    // Taken back it is gone, and can be laid another way.
-    let _ = live.changed();
-    live.clear();
-    assert!(live.on(&cell).is_none() && !live.changed().is_empty());
-    assert_eq!(live::pixels(None, &[&live], &cell, one), [0; 4]);
-    live.lay(&[Knot::new([200.0, 100.0], 20.0)], &[], &on);
-    assert_eq!(live::pixels(None, &[&live], &cell, one), [0; 4]);
-    assert!(live.on(&cell).is_some());
+    let changed = live.changed();
+    assert_eq!(live.on(&cell).as_ref(), Some(&changed[0].1));
+    let mut whole = vec![0; SIDE * SIDE * 4];
+    live::show(None, &[&live], &cell, &changed[0].1, &mut whole);
+    let px = |x: usize, y: usize| whole[(y * SIDE + x) * 4..][..4].to_vec();
+    assert_eq!(
+        (px(100, 100), px(130, 100)),
+        (vec![255, 0, 0, 255], vec![0; 4])
+    );
+    // Once told, it is not told again.
+    live.lay(&[], &[], &on);
+    assert!(live.changed().is_empty());
 }
 
 #[test]
@@ -926,8 +921,8 @@ fn a_line_that_only_passes_by_a_tile_leaves_it_alone() {
     let way = straight([CELL - 3.6, 100.0], [CELL - 3.6, 300.0], 2.0);
     for (more, tail) in [(&way[..1], &way[..]), (&way[1..], &way[..0]), (&[], &[])] {
         live.lay(more, tail, &on);
-        for (at, rect) in live.changed() {
-            assert!(!rect.is_empty(), "{at:?} {rect:?}");
+        for (at, marks) in live.changed() {
+            assert!(marks.around().is_some(), "{at:?}");
             assert_eq!(at, cell, "only where it is");
         }
     }

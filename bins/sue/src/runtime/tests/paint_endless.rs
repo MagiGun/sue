@@ -817,18 +817,22 @@ fn endless_cost() {
             .chain((0..count).map(|_| vec![Event::Zoom(times)]))
             .collect()
     };
-    run(&mut driver, "zooming in for 4 s", zoom(1.06, 240));
-    run(&mut driver, "zooming out for 4 s", zoom(1.0 / 1.06, 240));
-    run(&mut driver, "zooming in for 1 s", zoom(1.06, 60));
-    let wheel = |x: f32| Event::MouseWheel {
-        unit: egui::MouseWheelUnit::Point,
-        delta: vec2(x, 6.0),
-        modifiers: Modifiers::ALT,
-        phase: egui::TouchPhase::Move,
-        source: egui::MouseWheelSource::Wheel,
-    };
-    let there = (0..180).map(|step| vec![wheel(if step < 90 { 24.0 } else { -24.0 })]);
-    run(&mut driver, "moving the view for 3 s", there.collect());
+    // `SUE_ENDLESS_DRAW=1`: only the drawing.
+    let all = std::env::var_os("SUE_ENDLESS_DRAW").is_none();
+    if all {
+        run(&mut driver, "zooming in for 4 s", zoom(1.06, 240));
+        run(&mut driver, "zooming out for 4 s", zoom(1.0 / 1.06, 240));
+        run(&mut driver, "zooming in for 1 s", zoom(1.06, 60));
+        let wheel = |x: f32| Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: vec2(x, 6.0),
+            modifiers: Modifiers::ALT,
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Wheel,
+        };
+        let there = (0..180).map(|step| vec![wheel(if step < 90 { 24.0 } else { -24.0 })]);
+        run(&mut driver, "moving the view for 3 s", there.collect());
+    }
     for (name, tool) in [
         ("a line", "subtool.pen.G-pen"),
         ("an eraser line", "tool.eraser"),
@@ -846,7 +850,10 @@ fn endless_cost() {
         stroke.push(vec![Eye::press(points[points.len() - 1], false)]);
         run(&mut driver, name, stroke);
     }
-    for name in ["edit.undo", "edit.redo", "edit.undo"] {
+    for name in ["edit.undo", "edit.redo", "edit.undo"]
+        .into_iter()
+        .filter(|_| all)
+    {
         command(&mut driver, name);
         run(&mut driver, name, Vec::new());
     }
@@ -867,8 +874,14 @@ fn endless_cost() {
     };
     command(&mut driver, "subtool.pen.G-pen");
     run(&mut driver, "a scribble of 15 s", scribble(20.0, 900));
-    // Each press is a fifth more, from 10 px.
-    for (name, presses) in [("a line 220 px wide", 17), ("one 2000 px wide", 13)] {
+    // Each press is a fifth more, from 10 px and from 100.
+    for (tool, name, presses) in [
+        ("subtool.pen.G-pen", "a line 220 px wide", 17),
+        ("subtool.pen.G-pen", "one 2000 px wide", 13),
+        ("tool.pick.airbrush", "a soft one", 0),
+        ("tool.pick.airbrush", "a soft one 5 times as wide", 9),
+    ] {
+        command(&mut driver, tool);
         for _ in 0..presses {
             command(&mut driver, "brush.bigger");
         }

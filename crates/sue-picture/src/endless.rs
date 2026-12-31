@@ -24,6 +24,7 @@ mod line;
 pub mod live;
 mod paint;
 mod reach;
+mod stamp;
 pub mod store;
 pub mod tile;
 pub mod view;

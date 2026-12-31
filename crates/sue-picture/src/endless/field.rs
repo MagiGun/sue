@@ -17,7 +17,7 @@ use std::sync::Arc;
 
 use super::CELL;
 use super::cell::{Cell, Map};
-use super::cover::{ACROSS, Cover, ROW, Rect, SIDE, faded};
+use super::cover::{ACROSS, Cover, ROW, SIDE, faded};
 use super::line::{Knot, Line, Piece, along, around, bend, halves};
 
 /// How many levels in a line is no longer looked at itself.
@@ -197,7 +197,7 @@ impl Deep {
     }
 
     /// Draws it.
-    pub fn draw(&self, cover: &mut Cover) -> Rect {
+    pub fn draw(&self, cover: &mut Cover) {
         for row in 0..SIDE {
             let down = (row as f64 - 0.5) / CELL;
             let line = &mut cover.px[row * ROW..row * ROW + SIDE];
@@ -228,12 +228,6 @@ impl Deep {
                 }
             }
             cover.mark_row(row);
-        }
-        Rect {
-            x0: 0,
-            y0: 0,
-            x1: SIDE,
-            y1: SIDE,
         }
     }
 }

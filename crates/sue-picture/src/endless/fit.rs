@@ -137,13 +137,24 @@ fn corners_of(path: &[Knot]) -> Vec<usize> {
     const REACH: f64 = 2.0;
     let mut found: Vec<(usize, f64)> = Vec::new();
     for at in 1..path.len() - 1 {
-        let back = (0..at)
-            .rev()
-            .find(|i| apart(&path[*i], &path[at]) >= REACH)
-            .unwrap_or(0);
-        let on = (at + 1..path.len())
-            .find(|i| apart(&path[*i], &path[at]) >= REACH)
-            .unwrap_or(path.len() - 1);
+        let ways = |i: usize| {
+            [
+                path[i].at[0] - path[at].at[0],
+                path[i].at[1] - path[at].at[1],
+            ]
+        };
+        let is_far = |i: &usize| {
+            let [x, y] = ways(*i);
+            x * x + y * y >= REACH * REACH
+        };
+        let back = (0..at).rev().find(is_far).unwrap_or(0);
+        let on = (at + 1..path.len()).find(is_far).unwrap_or(path.len() - 1);
+        // Straight on, as nearly everywhere: less than 45 degrees.
+        let ([bx, by], [ox, oy]) = (ways(back), ways(on));
+        let on_by = -(bx * ox + by * oy);
+        if on_by > 0.0 && (bx * oy - by * ox).abs() < on_by {
+            continue;
+        }
         let turned = turn(
             unit(&path[back], &path[at], false),
             unit(&path[at], &path[on], false),

@@ -13,11 +13,11 @@ use sue_model::picture::LayerStyle;
 use super::CELL;
 use super::cell::{Cell, Map};
 use super::cover::Cover;
-pub use super::cover::{Rect, SIDE};
+pub use super::cover::{Marks, Rect, SIDE};
 use super::field;
 use super::index::{self, Item, World};
 use super::line::Line;
-use super::paint::{self, CLEAR, Px, Wet, byte, straight};
+use super::paint::{self, CLEAR, Px, Stack, Wet, byte, shown, straight};
 pub use super::paint::{Paint, Sheet};
 
 /// A line smaller than this many pixels is not there to be seen.
@@ -124,7 +124,7 @@ fn merged(under: Paint, sheets: &[Sheet]) -> Paint {
         return under;
     }
     let mut pixels = Vec::with_capacity(SIDE * SIDE);
-    paint::stack(&under, sheets, &[], WHOLE, |_, row| {
+    paint::stack(&under, sheets, WHOLE, |row| {
         pixels.extend(row.iter().map(|px| px.map(byte)));
     });
     // One color all over stays one.
@@ -192,12 +192,13 @@ fn layer_of(
             }
             continue;
         }
-        let marked = match item {
-            Item::Line(line, map) => draw(line, map, cover),
+        match item {
+            Item::Line(line, map) => {
+                if !draw(line, map, cover) {
+                    continue;
+                }
+            }
             Item::Deep(deep) => deep.draw(cover),
-        };
-        if marked.is_empty() {
-            continue;
         }
         if !painted {
             painted = true;
@@ -214,13 +215,13 @@ fn layer_of(
     })
 }
 
-/// Draws the coverage of `line`.
-pub(super) fn draw(line: &Line, map: &Map, cover: &mut Cover) -> Rect {
+/// Draws the coverage of `line`; `true` when there is any.
+fn draw(line: &Line, map: &Map, cover: &mut Cover) -> bool {
     if map.scale < 1.0 {
         let [left, top, right, bottom] = line.bounds();
         let wide = (right - left).max(bottom - top) * map.scale;
         if wide < LEAST {
-            return Rect::NONE;
+            return false;
         }
         if wide < 1.0 {
             let (middle, area) = ink_of(line);
@@ -289,28 +290,33 @@ impl Tile {
             x1: 1,
             y1: 1,
         };
-        paint::stack(&self.under, &self.sheets, &[], one, |_, row| out = row[0]);
+        paint::stack(&self.under, &self.sheets, one, |row| out = row[0]);
         Some(straight(out).map(byte))
     }
 
     /// Its pixels in `rect` (straight RGBA), row after row.
     #[must_use]
     pub fn pixels(&self, rect: Rect) -> Vec<u8> {
-        self.with(&[], rect)
-    }
-
-    /// The same with lines on it that are being drawn.
-    pub(super) fn with(&self, wet: &[Wet<'_>], rect: Rect) -> Vec<u8> {
         let count = rect.x1.saturating_sub(rect.x0) * rect.y1.saturating_sub(rect.y0);
         let mut out = Vec::with_capacity(count * 4);
-        paint::stack(&self.under, &self.sheets, wet, rect, |_, row| {
-            for px in row {
-                // Over a paper, which is the usual, alpha is full.
-                let px = if px[3] >= 1.0 { *px } else { straight(*px) };
-                out.extend(px.map(byte));
-            }
+        paint::stack(&self.under, &self.sheets, rect, |row| {
+            out.extend(row.iter().flat_map(|px| shown(*px)));
         });
         out
+    }
+
+    /// Puts the pixels at `marks` into `pixels` (straight RGBA, all of the
+    /// tile), with the lines `wet` on it that are being drawn.
+    pub(super) fn show(&self, wet: &[Wet<'_>], marks: &Marks, pixels: &mut [u8]) {
+        let mut stack = Stack::default();
+        for (row, from, to) in marks.spans() {
+            let px = stack.span(&self.under, &self.sheets, wet, row, [from, to]);
+            let at = (row * SIDE + from) * 4;
+            let out = &mut pixels[at..at + (to - from) * 4];
+            for (out, px) in out.as_chunks_mut::<4>().0.iter_mut().zip(px) {
+                *out = shown(*px);
+            }
+        }
     }
 
     /// How much memory it holds.
