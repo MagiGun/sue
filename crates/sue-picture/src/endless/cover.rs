@@ -186,6 +186,12 @@ pub(super) fn faded(far: f64, r: f64, hardness: f64) -> f64 {
     1.0 - v * v * (3.0 - 2.0 * v)
 }
 
+impl std::fmt::Debug for Cover {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Cover").finish_non_exhaustive()
+    }
+}
+
 impl Cover {
     /// Empties it where anything is.
     pub fn clear(&mut self) {

@@ -140,6 +140,10 @@ impl SuePaint {
                 }
                 return;
             }
+            Gesture::EndlessErase(erased) => {
+                erased.put_back(arena);
+                return;
+            }
             // Traced shapes, fills and other uncommitted gestures have
             // no pixels or properties to restore.
             _ => return,

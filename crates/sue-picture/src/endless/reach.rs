@@ -16,7 +16,8 @@ pub struct Extent {
 
 impl Extent {
     /// The same box in units of `cell`, rounded.
-    fn within(&self, cell: &Cell) -> [f64; 4] {
+    #[must_use]
+    pub fn within(&self, cell: &Cell) -> [f64; 4] {
         // Where the two are from each other is told by the cells of the
         // level further out, so no number is larger than it has to be.
         let by = cell.level - self.cell.level;
@@ -114,11 +115,12 @@ impl World {
     /// there is nothing.
     #[must_use]
     pub fn extent(&self) -> Option<Extent> {
-        self.shown()
-            .filter(|(_, line)| !line.kind.erases())
-            .map(|(home, line)| Extent {
-                cell: (**home).clone(),
-                rect: line.bounds(),
+        self.held()
+            .filter_map(|held| {
+                Some(Extent {
+                    cell: (*held.home).clone(),
+                    rect: held.rect?,
+                })
             })
             .reduce(|all, one| all.with(&one))
     }

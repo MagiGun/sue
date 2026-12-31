@@ -7660,3 +7660,11 @@ fanzine-other-shape = Its shape differs from the finish size, so white paper sho
 fanzine-short-bleed = It has { $has } mm of bleed, not { $asked } mm. White paper can show at the cut edge.
 fanzine-low-page = Its drawing has only { $dpi } dpi at this size, below { $least } dpi.
 fanzine-tones = Its tones are resized and can show a pattern. Keep its own size and resolution to avoid that.
+
+# The endless canvas.
+endless-thousand = { $value } thousand
+endless-million = { $value } million
+endless-billion = { $value } billion
+endless-closer = x { $size }
+endless-farther = 1 : { $size }
+endless-tool = { $tool } does not work on an endless canvas.

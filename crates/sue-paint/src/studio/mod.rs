@@ -184,6 +184,9 @@ pub(crate) struct Doc {
     /// Its vector lines as sharp as the screen (see
     /// [`crate::canvas::crisp`]).
     pub sharp: crate::canvas::crisp::Tiles,
+    /// What an endless canvas keeps (see [`crate::canvas::endless`]);
+    /// `None` for any other picture.
+    pub endless: Option<Box<crate::canvas::endless::Plane>>,
 }
 
 impl Doc {
@@ -215,6 +218,7 @@ impl Doc {
             gpu_key: crate::canvas::gpu::next_key(),
             canvas_report: Default::default(),
             sharp: Default::default(),
+            endless: None,
         }
     }
 
@@ -321,6 +325,10 @@ pub(crate) enum Gesture {
     World(Box<world::Arrange>),
     /// A brush stroke, on the brush engine (`canvas/engine.rs`).
     Engine(Box<crate::canvas::engine::EngineStroke>),
+    /// A line on an endless canvas ([`crate::canvas::endless`]).
+    Endless(Box<crate::canvas::endless::pen::Stroke>),
+    /// The eraser that takes whole lines from an endless canvas.
+    EndlessErase(Box<crate::canvas::endless::shapes::Erased>),
     /// The eraser on a vector layer: its lines as they change, and where
     /// the eraser last was (layer pixels).
     VectorErase {

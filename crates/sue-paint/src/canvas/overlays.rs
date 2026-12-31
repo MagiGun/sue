@@ -37,6 +37,13 @@ impl SuePaint {
         };
         let view = doc.view;
         let mask = doc.mask_edit;
+        // An endless canvas has no pixels and no size: no grids, and a
+        // brush is as large on the screen as it says.
+        let endless = doc.endless.is_some();
+        let outline = |sub| {
+            let (view, mask) = super::endless::tip_seen(view, endless, mask);
+            tip::Outline { sub, view, mask }
+        };
         let screen = |p: [f32; 2]| view.to_screen(viewport, size, pos2(p[0], p[1]));
         // Grids.
         let visible = {
@@ -92,10 +99,10 @@ impl SuePaint {
                 y += step;
             }
         };
-        if self.pixel_grid && view.zoom >= 12.0 {
+        if self.pixel_grid && view.zoom >= 12.0 && !endless {
             lines(1.0, [0.0, 0.0], Color32::from_black_alpha(40));
         }
-        if self.grid {
+        if self.grid && !endless {
             // The picture's grid (View, Grid Settings): its divisions
             // fainter than its main lines.
             let grid = crate::grid::Grid::of(&cx.world.arena, doc.picture);
@@ -640,15 +647,11 @@ impl SuePaint {
                     );
                     painter.circle_filled(pointer, marks::speck_mid(theme), speck);
                 }
-                _ => tip::Outline {
-                    sub: self.toolbox.current(),
-                    view,
-                    mask,
-                }
-                .paint(&painter, pointer, theme),
+                _ => outline(self.toolbox.current()).paint(&painter, pointer, theme),
             }
         }
         let _ = cx;
+        let (view, mask) = super::endless::tip_seen(view, endless, mask);
         self.brush_feedback(ui, &painter, viewport, view, mask, theme);
     }
 }

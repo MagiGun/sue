@@ -266,6 +266,13 @@ pub struct Cell {
     pub y: Whole,
 }
 
+impl Default for Cell {
+    /// Where a new canvas starts.
+    fn default() -> Self {
+        Self::new(0, 0, 0)
+    }
+}
+
 /// How the units of one cell read in another: `at * scale + shift`. Exact
 /// for whatever [`Cell::map`] answers.
 #[derive(Clone, Copy, Debug, PartialEq)]

@@ -481,6 +481,9 @@ fn reset_view(paint: &mut SuePaint, cx: &mut AppletContext<'_>, fit: bool) {
             view.fit(rect, size);
         }
     });
+    if fit {
+        paint.endless_fit();
+    }
     turn_shown(paint);
 }
 
@@ -561,6 +564,9 @@ fn zoom_out(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
 }
 
 fn zoom_to(paint: &mut SuePaint, cx: &mut AppletContext<'_>, zoom: f32) {
+    if paint.endless_zoom(zoom) {
+        return;
+    }
     paint.with_view(cx, |view, rect, size| {
         view.set_zoom_at(rect, size, rect.center(), zoom);
     });
@@ -575,6 +581,9 @@ fn double(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
 }
 
 fn fit(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
+    if paint.endless_fit() {
+        return;
+    }
     paint.with_view(cx, |view, rect, size| view.fit(rect, size));
 }
 
@@ -591,6 +600,9 @@ fn profile_settings(paint: &mut SuePaint, _: &mut AppletContext<'_>, _: Call<'_>
 }
 
 fn fit_navigator(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
+    if paint.endless_fit() {
+        return;
+    }
     paint.with_view(cx, |view, rect, size| {
         // The canvas fills the window, as the navigator shows it.
         let zoom =

@@ -214,17 +214,18 @@ fn flat(lines: &[Line]) -> Geometry {
 }
 
 /// The entity for the lines `lines` of `layer` in `cell`.
-fn spawn(layer: EntityId, cell: &Cell, lines: &[Line]) -> SpawnEntity {
+fn spawn(layer: EntityId, cell: &Cell, lines: &[Line]) -> (SpawnEntity, EntityId) {
     let entity = Entity::empty(String::new(), CLASS)
         .with_property(PLACE, Value::Bytes(cell.to_bytes()))
         .with_ext(flat(lines).into_runs());
     let id = entity.id();
-    SpawnEntity::new(entity).with_relation(Relation::new(layer, CELLS, id))
+    let spawn = SpawnEntity::new(entity).with_relation(Relation::new(layer, CELLS, id));
+    (spawn, id)
 }
 
 /// Puts `lines` (whole ones, see [`Line::is_whole`]) into `cell` of
 /// `layer`; `known` is the entity that holds the cell's lines, if there
-/// is one ([`super::World::entity`]).
+/// is one ([`super::World::entity`]). Hands back the entity they are in.
 #[must_use]
 pub fn add(
     edit: Edit,
@@ -232,18 +233,21 @@ pub fn add(
     known: Option<EntityId>,
     cell: &Cell,
     lines: &[Line],
-) -> Edit {
-    if lines.is_empty() {
-        return edit;
-    }
+) -> (Edit, EntityId) {
     match known {
-        Some(id) => edit.then(Swap {
-            cell: id,
-            at: At::End,
-            out: 0,
-            put: Some(flat(lines)),
-        }),
-        None => edit.then(spawn(layer, cell, lines)),
+        Some(id) => {
+            let put = Swap {
+                cell: id,
+                at: At::End,
+                out: 0,
+                put: Some(flat(lines)),
+            };
+            (edit.then(put), id)
+        }
+        None => {
+            let (spawn, id) = spawn(layer, cell, lines);
+            (edit.then(spawn), id)
+        }
     }
 }
 

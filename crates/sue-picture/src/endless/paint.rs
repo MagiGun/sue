@@ -124,30 +124,44 @@ pub struct Sheet {
 pub(super) struct Wet<'a> {
     pub layer: EntityId,
     pub line: &'a Line,
-    /// Its coverage: what stays, and what may still change.
-    pub covers: [&'a Cover; 2],
+    /// What it covers for good.
+    pub done: &'a Cover,
+    /// And what may still change.
+    pub tail: Option<&'a Cover>,
 }
 
 impl Wet<'_> {
     pub fn stain(&self, row: usize, from: usize, pixels: &mut [Px]) {
         let (ink, erases) = (ink(self.line), self.line.kind.erases());
-        let at = row * ROW + from;
-        let [done, tail] = self.covers.map(|cover| &cover.px[at..at + pixels.len()]);
-        for ((px, done), tail) in pixels.iter_mut().zip(done).zip(tail) {
-            let covered = done.max(*tail);
+        let here = row * ROW + from..row * ROW + from + pixels.len();
+        let done = &self.done.px[here.clone()];
+        let lay = |px: &mut Px, covered: f32| {
             if covered > 0.0 {
                 *px = stain(*px, covered, ink, erases);
+            }
+        };
+        match self.tail {
+            Some(tail) => {
+                let tail = &tail.px[here];
+                for ((px, done), tail) in pixels.iter_mut().zip(done).zip(tail) {
+                    lay(px, done.max(*tail));
+                }
+            }
+            None => {
+                for (px, done) in pixels.iter_mut().zip(done) {
+                    lay(px, *done);
+                }
             }
         }
     }
 }
 
-/// Lays the layers `sheets` over `under`, row by row over `rect`, and
-/// hands each row to `out`.
+/// Lays the layers `sheets` over `under`, each with the lines of `wet`
+/// that go to it, row by row over `rect`, and hands each row to `out`.
 pub(super) fn stack(
     under: &Paint,
     sheets: &[Sheet],
-    wet: Option<Wet<'_>>,
+    wet: &[Wet<'_>],
     rect: Rect,
     mut out: impl FnMut(usize, &[Px]),
 ) {
@@ -164,7 +178,7 @@ pub(super) fn stack(
         under.read(row, rect.x0, &mut below);
         for sheet in sheets {
             sheet.paint.read(row, rect.x0, &mut here);
-            if let Some(wet) = wet.filter(|wet| wet.layer == sheet.id) {
+            for wet in wet.iter().filter(|wet| wet.layer == sheet.id) {
                 wet.stain(row, rect.x0, &mut here);
             }
             let style = &sheet.style;

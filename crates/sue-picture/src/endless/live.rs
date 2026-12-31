@@ -12,8 +12,8 @@ use super::CELL;
 use super::cell::{Cell, Map};
 use super::cover::{Cover, Disc, Rect};
 use super::line::{Knot, Line, Piece};
-use super::paint::{self, CLEAR, Paint, Px, Wet, byte, straight};
-use super::tile::{self, SIDE, Tile};
+use super::paint::{CLEAR, Wet, byte, straight};
+use super::tile::Tile;
 
 /// A line on its way.
 #[derive(Debug)]
@@ -27,6 +27,8 @@ pub struct Live {
     /// The level of the tiles it shows on.
     level: i64,
     parts: HashMap<Cell, Part>,
+    /// Buffers for what may still change, for the next tile it comes to.
+    spare: Vec<Cover>,
     last: Option<Knot>,
 }
 
@@ -34,9 +36,10 @@ pub struct Live {
 #[derive(Default)]
 struct Part {
     done: Cover,
-    tail: Cover,
-    /// Where the tail is.
-    tail_at: Option<Rect>,
+    /// What may still change, and where that is.
+    tail: Option<(Cover, Rect)>,
+    /// Where it has been.
+    seen: Option<Rect>,
     /// What has to be shown again.
     dirty: Option<Rect>,
 }
@@ -58,17 +61,25 @@ impl Live {
             home,
             level,
             parts: HashMap::new(),
+            spare: Vec::new(),
             last: None,
         }
+    }
+
+    /// The level of the tiles it shows on.
+    #[must_use]
+    pub fn level(&self) -> i64 {
+        self.level
     }
 
     /// Goes on over `more`, which stays, to `tail`, which may still
     /// change, on the tiles `on`.
     pub fn lay(&mut self, more: &[Knot], tail: &[Knot], on: &HashSet<Cell>) {
         for part in self.parts.values_mut() {
-            if let Some(at) = part.tail_at.take() {
-                part.tail.clear_rect(at);
+            if let Some((mut cover, at)) = part.tail.take() {
+                cover.clear_rect(at);
                 part.mark(at);
+                self.spare.push(cover);
             }
         }
         let from = self.last;
@@ -78,36 +89,48 @@ impl Live {
         self.way(from.iter().chain(tail), on, true);
     }
 
-    fn way<'a>(&mut self, way: impl Iterator<Item = &'a Knot>, on: &HashSet<Cell>, tail: bool) {
-        let mut last: Option<Knot> = None;
-        for knot in way {
-            let from = last.replace(*knot).unwrap_or(*knot);
-            let hardness = (!self.paint.is_hard()).then_some(f64::from(self.paint.hardness));
-            self.each(
-                [from, from.mix(knot, 0.5), *knot],
-                on,
-                |cover, map| {
-                    let discs = [from, *knot].map(|knot| Disc::of(&knot.mapped(map)));
-                    cover.stretch(discs[0], discs[1], hardness)
-                },
-                tail,
-            );
+    /// Takes back all of it, to be laid another way.
+    pub fn clear(&mut self) {
+        self.lay(&[], &[], &HashSet::new());
+        self.last = None;
+        for part in self.parts.values_mut() {
+            if let Some(seen) = part.seen.take() {
+                part.done.clear_rect(seen);
+                part.mark(seen);
+            }
         }
     }
 
-    /// Draws what is within `around` on each of the tiles it reaches.
-    fn each(
-        &mut self,
-        around: Piece,
-        on: &HashSet<Cell>,
-        draw: impl Fn(&mut Cover, &Map) -> Rect,
-        tail: bool,
-    ) {
+    /// Nothing about it changes any more: lets go of what that took.
+    pub fn settle(&mut self) {
+        self.spare = Vec::new();
+    }
+
+    fn way<'a>(&mut self, way: impl Iterator<Item = &'a Knot>, on: &HashSet<Cell>, tail: bool) {
+        let mut last: Option<Knot> = None;
+        for knot in way {
+            let from = last.replace(*knot);
+            // A line that goes on begins where it was; one that begins is
+            // a dot.
+            let from = match from {
+                Some(from) if from == *knot => continue,
+                Some(from) => from,
+                None if self.last.is_some() => continue,
+                None => *knot,
+            };
+            self.stretch(&from, knot, on, tail);
+        }
+    }
+
+    /// Draws one stretch on each of the tiles it reaches.
+    fn stretch(&mut self, from: &Knot, to: &Knot, on: &HashSet<Cell>, tail: bool) {
+        let hardness = (!self.paint.is_hard()).then_some(f64::from(self.paint.hardness));
         let first = self.home.at_level(self.level);
         let Some(map) = self.home.map(&first) else {
             return;
         };
-        let [left, top, right, bottom] = super::line::around(&around.map(|knot| knot.mapped(&map)));
+        let around: Piece = [*from, from.mix(to, 0.5), *to].map(|knot| knot.mapped(&map));
+        let [left, top, right, bottom] = super::line::around(&around);
         let cell = |v: f64| (v / CELL).floor() as i64;
         for y in cell(top - 2.0)..=cell(bottom + 2.0) {
             for x in cell(left - 2.0)..=cell(right + 2.0) {
@@ -122,30 +145,25 @@ impl Live {
                         map.shift[1] - y as f64 * CELL,
                     ],
                 };
+                let [a, b] = [from, to].map(|knot| Disc::of(&knot.mapped(&map)));
                 let part = self.parts.entry(cell).or_default();
-                let cover = if tail { &mut part.tail } else { &mut part.done };
-                let at = draw(cover, &map);
-                if at.is_empty() {
-                    continue;
-                }
-                part.mark(at);
-                if tail {
-                    part.tail_at = Some(part.tail_at.map_or(at, |was| was.with(at)));
+                let at = if tail {
+                    let (cover, seen) = part
+                        .tail
+                        .get_or_insert_with(|| (self.spare.pop().unwrap_or_default(), Rect::NONE));
+                    let at = cover.stretch(a, b, hardness);
+                    *seen = seen.with(at);
+                    at
+                } else {
+                    let at = part.done.stretch(a, b, hardness);
+                    part.seen = Some(part.seen.map_or(at, |seen| seen.with(at)));
+                    at
+                };
+                if !at.is_empty() {
+                    part.mark(at);
                 }
             }
         }
-    }
-
-    /// Draws all of `line` at once, instead of what was there: a shape
-    /// that is done as soon as it is there.
-    pub fn whole(&mut self, line: &Line, on: &HashSet<Cell>) {
-        let [left, top, right, bottom] = line.bounds();
-        let ends = [
-            Knot::new([left, top], 0.0),
-            Knot::new([left, top], 0.0),
-            Knot::new([right, bottom], 0.0),
-        ];
-        self.each(ends, on, |cover, map| tile::draw(line, map, cover), false);
     }
 
     /// The tiles that have to be shown again and where, once.
@@ -156,61 +174,49 @@ impl Live {
             .collect()
     }
 
+    /// Where it is on the tile `cell`, if it is there at all.
+    #[must_use]
+    pub fn on(&self, cell: &Cell) -> Option<Rect> {
+        let part = self.parts.get(cell)?;
+        let seen = part.seen.unwrap_or(Rect::NONE);
+        let all = part.tail.as_ref().map_or(seen, |(_, at)| seen.with(*at));
+        (!all.is_empty()).then_some(all)
+    }
+
     /// The tiles it is on.
     pub fn cells(&self) -> impl Iterator<Item = &Cell> {
         self.parts.keys()
     }
 
-    /// The pixels (straight RGBA) of `cell` in `rect`: `tile` with the
-    /// line on its layer, or the line alone when there is no tile yet.
-    #[must_use]
-    pub fn pixels(&self, cell: &Cell, tile: Option<&Tile>, rect: Rect) -> Vec<u8> {
-        let wet = self.parts.get(cell).map(|part| Wet {
+    fn wet(&self, cell: &Cell) -> Option<Wet<'_>> {
+        let part = self.parts.get(cell)?;
+        Some(Wet {
             layer: self.layer,
             line: &self.paint,
-            covers: [&part.done, &part.tail],
-        });
-        if let Some(tile) = tile {
-            return tile.with(wet, rect);
-        }
-        let mut out = Vec::new();
-        let mut row_of = vec![CLEAR; rect.x1.saturating_sub(rect.x0)];
-        for row in rect.y0..rect.y1 {
-            row_of.fill(CLEAR);
-            if let Some(wet) = &wet {
-                wet.stain(row, rect.x0, &mut row_of);
-            }
-            out.extend(row_of.iter().flat_map(|px| straight(*px).map(byte)));
-        }
-        out
+            done: &part.done,
+            tail: part.tail.as_ref().map(|(cover, _)| cover),
+        })
     }
+}
 
-    /// `tile` with the line in it for good, as it will be painted from
-    /// the document.
-    #[must_use]
-    pub fn dried(&self, cell: &Cell, tile: &Tile) -> Tile {
-        let mut out = tile.clone();
-        let Some(part) = self.parts.get(cell) else {
-            return out;
-        };
-        let wet = Wet {
-            layer: self.layer,
-            line: &self.paint,
-            covers: [&part.done, &part.tail],
-        };
-        for sheet in out.sheets.iter_mut().filter(|sheet| sheet.id == self.layer) {
-            // The layer alone: over nothing, as it is.
-            let mut plain = sheet.clone();
-            plain.style = sue_model::picture::LayerStyle::default();
-            let mut pixels: Vec<Px> = Vec::with_capacity(super::cover::ROW * SIDE);
-            paint::stack(&Paint::NONE, &[plain], Some(wet), tile::WHOLE, |_, row| {
-                pixels.extend(row);
-                pixels.resize(pixels.len() + super::cover::ROW - SIDE, CLEAR);
-            });
-            sheet.paint = paint::kept(&pixels);
-        }
-        out
+/// The pixels (straight RGBA) of `cell` in `rect`: `tile` with the lines
+/// `lives` on their layers, or the lines alone when there is no tile yet.
+#[must_use]
+pub fn pixels(tile: Option<&Tile>, lives: &[&Live], cell: &Cell, rect: Rect) -> Vec<u8> {
+    let wet: Vec<Wet<'_>> = lives.iter().filter_map(|live| live.wet(cell)).collect();
+    if let Some(tile) = tile {
+        return tile.with(&wet, rect);
     }
+    let mut out = Vec::new();
+    let mut row_of = vec![CLEAR; rect.x1.saturating_sub(rect.x0)];
+    for row in rect.y0..rect.y1 {
+        row_of.fill(CLEAR);
+        for wet in &wet {
+            wet.stain(row, rect.x0, &mut row_of);
+        }
+        out.extend(row_of.iter().flat_map(|px| straight(*px).map(byte)));
+    }
+    out
 }
 
 impl Part {

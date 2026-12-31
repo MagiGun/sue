@@ -547,6 +547,9 @@ impl SuePaint {
         sub: &SubTool,
         cx: &mut AppletContext<'_>,
     ) -> bool {
+        if self.endless_line(points, corners, sub, cx) {
+            return true;
+        }
         let arena = &cx.world.arena;
         let Some(info) = self
             .layer_info(arena)

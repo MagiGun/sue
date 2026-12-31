@@ -100,7 +100,7 @@ fn merged(under: Paint, sheets: &[Sheet]) -> Paint {
         return under;
     }
     let mut pixels = Vec::with_capacity(SIDE * SIDE);
-    paint::stack(&under, sheets, None, WHOLE, |_, row| {
+    paint::stack(&under, sheets, &[], WHOLE, |_, row| {
         pixels.extend(row.iter().map(|px| px.map(byte)));
     });
     // One color all over stays one.
@@ -265,18 +265,18 @@ impl Tile {
             x1: 1,
             y1: 1,
         };
-        paint::stack(&self.under, &self.sheets, None, one, |_, row| out = row[0]);
+        paint::stack(&self.under, &self.sheets, &[], one, |_, row| out = row[0]);
         Some(straight(out).map(byte))
     }
 
     /// Its pixels in `rect` (straight RGBA), row after row.
     #[must_use]
     pub fn pixels(&self, rect: Rect) -> Vec<u8> {
-        self.with(None, rect)
+        self.with(&[], rect)
     }
 
-    /// The same with a line on it that is being drawn.
-    pub(super) fn with(&self, wet: Option<Wet<'_>>, rect: Rect) -> Vec<u8> {
+    /// The same with lines on it that are being drawn.
+    pub(super) fn with(&self, wet: &[Wet<'_>], rect: Rect) -> Vec<u8> {
         let count = rect.x1.saturating_sub(rect.x0) * rect.y1.saturating_sub(rect.y0);
         let mut out = Vec::with_capacity(count * 4);
         paint::stack(&self.under, &self.sheets, wet, rect, |_, row| {

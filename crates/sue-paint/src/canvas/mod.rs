@@ -25,6 +25,7 @@ pub(crate) use window::Chrome;
 
 mod camera_frame;
 pub(crate) mod crisp;
+pub(crate) mod endless;
 pub(crate) mod engine;
 mod fill;
 #[cfg(test)]
@@ -42,6 +43,7 @@ mod pose_drop;
 pub(crate) mod puppet;
 mod shape;
 pub(crate) use shape::FigureDraft;
+pub(crate) use status::ENDLESS_STEP;
 pub(crate) use tools::three::PoseControls;
 pub(crate) mod stage;
 mod status;
@@ -232,6 +234,13 @@ impl SuePaint {
             }
             return;
         };
+        if self.endless(&cx.world.arena) {
+            self.endless_canvas(ui, viewport, column, cx, theme);
+            if !self.bare {
+                self.status_strip(ui, status, Some(size), column, cx, theme);
+            }
+            return;
+        }
         let stage = self.stage(ui, viewport, &cx.world.arena, theme);
         let viewport = stage.canvas;
         self.viewport = viewport;

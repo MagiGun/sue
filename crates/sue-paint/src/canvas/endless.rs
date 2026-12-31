@@ -1,0 +1,625 @@
+//! An endless canvas in the canvas area.
+//!
+//! When the open picture is one (see [`sue_picture::endless`]), this
+//! takes the place of the stage: a view that goes on to other cells as it
+//! moves ([`Place`]), and tiles of what is in sight, painted on worker
+//! threads ([`Tiles`]). The Hand, the wheel, the fingers and the dials
+//! work on the view as on any picture.
+
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
+use std::time::Duration;
+
+use egui::{Id, Pos2, Rect, Sense, Ui};
+use sue_core::clock::Instant;
+use sue_core::{Arena, EntityId};
+use sue_picture::endless::store::takes_lines;
+use sue_picture::endless::{CELL, Cell, Change, Map, is_endless};
+use sue_wm::{AppletContext, Theme};
+
+use super::Column;
+use crate::studio::{Gesture, SuePaint};
+use crate::view::View;
+use place::Place;
+use tiles::{Look, Shared, Tiles};
+
+pub(crate) mod pen;
+pub(crate) mod place;
+pub(crate) mod shapes;
+mod tiles;
+
+/// What a frame may take to read lines from the document. A drawing of
+/// any size opens over a few frames, none of them long.
+const READING: Duration = Duration::from_millis(4);
+
+/// How long the view takes to another place, for each level there is to
+/// go, and at the most.
+const FLIGHT: f64 = 0.08;
+const LONGEST: f64 = 1.6;
+
+/// What an open endless canvas keeps beside its view.
+#[derive(Debug, Default)]
+pub(crate) struct Plane {
+    /// The cell the view is over.
+    cell: Cell,
+    /// The drawing was read and the view put on it.
+    ready: bool,
+    shared: Arc<Shared>,
+    /// The state of the lines ([`sue_picture::endless::World::stamp`]).
+    stamp: u64,
+    tiles: Tiles,
+    /// On the way to another place, since when.
+    flight: Option<(Place, Place, Option<Instant>)>,
+    /// All of it, as the Navigator shows it.
+    map: Option<Box<Overview>>,
+    /// The last number given to a line of each layer, and the cells lines
+    /// went to that [`Shared::world`] does not know of yet.
+    given: HashMap<EntityId, i64>,
+    recent: Vec<(EntityId, Cell, EntityId)>,
+}
+
+/// The whole drawing, small.
+#[derive(Debug, Default)]
+struct Overview {
+    place: Place,
+    /// The state of the lines it was laid out for.
+    stamp: u64,
+    paper: Option<sue_core::Color>,
+    tiles: Tiles,
+}
+
+impl Plane {
+    /// Brings what is known of the lines in step with `arena`, some of it
+    /// at a time; `true` once it is.
+    fn follow(&mut self, arena: &Arena, picture: EntityId) -> bool {
+        self.shared.wanted.store(true, Ordering::Relaxed);
+        let Ok(mut world) = self.shared.world.try_write() else {
+            // A worker is looking; it will not be long.
+            return false;
+        };
+        self.shared.wanted.store(false, Ordering::Relaxed);
+        let mut change = Change::default();
+        if !world.is_up_to_date(arena) {
+            let started = Instant::now();
+            let late = || started.elapsed() > READING;
+            change = world.follow_until(arena, picture, &late);
+            if let Some(gone) = world.take_gone() {
+                tiles::let_go(gone);
+            }
+        }
+        let (stamp, whole) = (world.stamp(), world.is_up_to_date(arena));
+        drop(world);
+        self.learn(&change, stamp);
+        if whole {
+            self.recent.clear();
+        }
+        whole
+    }
+
+    /// The lines are at `stamp` now, `change` being what is new.
+    fn learn(&mut self, change: &Change, stamp: u64) {
+        self.stamp = stamp;
+        if !change.is_empty() {
+            self.tiles.follow(change, stamp);
+            if let Some(map) = &mut self.map {
+                map.tiles.follow(change, stamp);
+            }
+        }
+    }
+
+    /// The number the next line of `layer` gets.
+    fn next(&self, layer: EntityId) -> i64 {
+        let known = self
+            .shared
+            .world
+            .read()
+            .map_or(1, |world| world.next(layer));
+        self.given.get(&layer).map_or(known, |last| known.max(last + 1))
+    }
+
+    /// The entity with the lines of `layer` in `cell`, if there is one,
+    /// or will be one by what is in `kept`.
+    fn entity(
+        &self,
+        arena: &Arena,
+        layer: EntityId,
+        cell: &Cell,
+        kept: &[(Cell, i64, EntityId)],
+    ) -> Option<EntityId> {
+        let now = kept.iter().find(|(at, ..)| at == cell).map(|(.., id)| *id);
+        let there = |id: &EntityId| arena.get_by_id(*id).is_ok();
+        now.or_else(|| {
+            self.recent
+                .iter()
+                .find(|(of, at, _)| *of == layer && at == cell)
+                .map(|(.., id)| *id)
+                .filter(there)
+        })
+        .or_else(|| {
+            let world = self.shared.world.read().ok()?;
+            world.entity(layer, cell).filter(there)
+        })
+    }
+
+    /// Lines went into `layer`: their cells, their numbers and the
+    /// entities they are in. The arena was at `before`.
+    fn kept(
+        &mut self,
+        arena: &Arena,
+        before: u64,
+        layer: EntityId,
+        kept: Vec<(Cell, i64, EntityId)>,
+    ) {
+        let Some((cell, last, id)) = kept.last().cloned() else {
+            return;
+        };
+        self.given.insert(layer, last);
+        self.tiles.keep(&cell, last);
+        if kept.len() == 1 && self.changed(arena, before, layer, id) {
+            return;
+        }
+        self.recent
+            .extend(kept.into_iter().map(|(cell, _, id)| (layer, cell, id)));
+    }
+
+    /// Only what `cell` of `layer` holds is different since the arena was
+    /// at `before`, so there is nothing else to look at, however large the
+    /// drawing is. `false` when that has to wait for [`Self::follow`].
+    fn changed(&mut self, arena: &Arena, before: u64, layer: EntityId, cell: EntityId) -> bool {
+        self.shared.wanted.store(true, Ordering::Relaxed);
+        let known = self.shared.world.try_write().ok().and_then(|mut world| {
+            let change = world.follow_one(arena, before, layer, cell)?;
+            Some((change, world.stamp()))
+        });
+        self.shared.wanted.store(false, Ordering::Relaxed);
+        let Some((change, stamp)) = known else {
+            return false;
+        };
+        self.learn(&change, stamp);
+        true
+    }
+
+    /// The numbers of the lines of `layer` a tip passes over on its way,
+    /// in units of `cell`, by the entities that hold them. `None` while
+    /// the lines are not known as they are now.
+    fn touched(
+        &self,
+        arena: &Arena,
+        layer: EntityId,
+        cell: &Cell,
+        way: [[f64; 2]; 2],
+        radius: f64,
+    ) -> Option<HashMap<EntityId, HashSet<i64>>> {
+        let world = self.shared.world.read().ok()?;
+        if !world.is_up_to_date(arena) {
+            return None;
+        }
+        let mut out: HashMap<EntityId, HashSet<i64>> = HashMap::new();
+        for (home, line) in world.touched(layer, cell, way, radius) {
+            if let Some(id) = world.entity(layer, &home) {
+                out.entry(id).or_default().insert(line.order);
+            }
+        }
+        Some(out)
+    }
+
+    /// The color that shows at `at` of `cell`, the paper under it; `None`
+    /// where nothing is painted yet.
+    fn color(&self, cell: &Cell, at: [f64; 2]) -> Option<[u8; 3]> {
+        let first = cell.at_level(self.tiles.level());
+        let at = cell.map(&first)?.at(at);
+        let by = at.map(|v| (v / CELL).floor());
+        let tile = first.beside(by.map(|v| v as i64));
+        let within = [0, 1].map(|axis| at[axis] - by[axis] * CELL);
+        let [r, g, b, a] = self.tiles.color(&tile, within)?;
+        let paper = self.shared.world.read().ok()?.paper().map(screen);
+        let under = paper.unwrap_or(egui::Color32::WHITE);
+        let mix = |over: u8, under: u8| {
+            let (over, under, a) = (u32::from(over), u32::from(under), u32::from(a));
+            ((over * a + under * (255 - a) + 127) / 255) as u8
+        };
+        Some([mix(r, under.r()), mix(g, under.g()), mix(b, under.b())])
+    }
+}
+
+impl SuePaint {
+    /// Whether the picture in front is an endless canvas.
+    pub(crate) fn endless(&self, arena: &Arena) -> bool {
+        self.picture()
+            .is_some_and(|picture| is_endless(arena, picture))
+    }
+
+    /// Where the view of the canvas in front is.
+    pub(crate) fn endless_place(&self) -> Option<Place> {
+        let doc = self.doc()?;
+        Some(Place {
+            cell: doc.endless.as_ref()?.cell.clone(),
+            view: doc.view,
+        })
+    }
+
+    pub(crate) fn set_endless_place(&mut self, place: Place) {
+        if let Some(doc) = self.doc_mut()
+            && let Some(plane) = doc.endless.as_mut()
+        {
+            plane.cell = place.cell;
+            doc.view = place.view;
+        }
+    }
+
+    /// The view that shows all of the drawing, or where a new canvas
+    /// starts when there is none.
+    fn endless_all(&self, viewport: Rect) -> Place {
+        self.doc()
+            .and_then(|doc| doc.endless.as_ref())
+            .and_then(|plane| {
+                let world = plane.shared.world.read().ok()?;
+                Place::around(&world.extent()?, viewport)
+            })
+            .unwrap_or_default()
+    }
+
+    /// The zoom dial went from `from` to `to` degrees.
+    pub(crate) fn endless_dial(&mut self, from: f64, to: f64) {
+        let viewport = self.viewport;
+        if from != to
+            && let Some(doc) = self.doc_mut()
+        {
+            let times = place::dial_times(from, to);
+            doc.view
+                .zoom_at(viewport, place::SIZE, viewport.center(), times);
+        }
+    }
+
+    /// Fit on an endless canvas: all of the drawing. `false` on any other
+    /// picture, which fits its own way.
+    pub(crate) fn endless_fit(&mut self) -> bool {
+        let Some(now) = self.endless_place() else {
+            return false;
+        };
+        let mut all = self.endless_all(self.viewport);
+        let like = crate::view::View {
+            rotation: 0.0,
+            ..now.view
+        };
+        all.look_as(&like, self.viewport);
+        self.endless_fly(all);
+        true
+    }
+
+    /// The whole drawing in the Navigator, and where the view is on it. A
+    /// press goes there.
+    pub(crate) fn endless_overview(
+        &mut self,
+        ui: &Ui,
+        area: Rect,
+        cx: &mut AppletContext<'_>,
+        theme: &Theme,
+    ) {
+        let viewport = self.viewport;
+        let drawing = self.gesture.is_some();
+        let Some(here) = self.endless_place() else {
+            return;
+        };
+        let Some(plane) = self
+            .docs
+            .get_mut(self.active)
+            .and_then(|doc| doc.endless.as_mut())
+            .filter(|plane| plane.ready)
+        else {
+            return;
+        };
+        let painter = ui.painter().with_clip_rect(area);
+        // Not while a line is drawn: that would take the threads from it.
+        if plane
+            .map
+            .as_ref()
+            .is_none_or(|map| map.stamp != plane.stamp)
+            && !drawing
+            && let Ok(world) = plane.shared.world.try_read()
+        {
+            let place = world
+                .extent()
+                .and_then(|extent| Place::around(&extent, area))
+                .unwrap_or_default();
+            let map = plane.map.get_or_insert_default();
+            map.stamp = plane.stamp;
+            map.paper = world.paper();
+            if map.place != place {
+                map.place = place;
+            }
+        }
+        let Some(map) = plane.map.as_mut() else {
+            return;
+        };
+        if let Some(paper) = map.paper {
+            painter.rect_filled(area, egui::CornerRadius::ZERO, screen(paper));
+        }
+        let look = Look::new(&map.place, area, ui.ctx().pixels_per_point());
+        let level = look.level();
+        let again = (!drawing)
+            .then(|| {
+                map.tiles
+                    .work(&look, level, None, &plane.shared, plane.stamp)
+            })
+            .flatten();
+        let (shapes, more) = map.tiles.draw(&look, level, 1.0, cx.textures);
+        painter.extend(shapes);
+        if more {
+            ui.ctx().request_repaint();
+        } else if let Some(again) = again {
+            ui.ctx().request_repaint_after(again);
+        }
+        // Where the view is: its frame, or when that is too small to see
+        // two lines that cross there.
+        let corners = [
+            viewport.left_top(),
+            viewport.right_top(),
+            viewport.right_bottom(),
+            viewport.left_bottom(),
+        ]
+        .map(|corner| map.place.seen(area, &here, viewport, corner));
+        let line = theme.selected_stroke();
+        let strokes = [
+            egui::Stroke::new(
+                line.width + theme.space(sue_wm::ui::Space::P2),
+                theme.shadow,
+            ),
+            egui::Stroke::new(line.width, theme.focus()),
+        ];
+        let frame = Rect::from_points(&corners);
+        let small = frame.width().max(frame.height()) < theme.space(sue_wm::ui::Space::P8);
+        for stroke in strokes {
+            if small {
+                painter.hline(area.x_range(), frame.center().y, stroke);
+                painter.vline(frame.center().x, area.y_range(), stroke);
+            } else {
+                painter.add(egui::Shape::closed_line(corners.to_vec(), stroke));
+            }
+        }
+        let response = ui.interact(
+            area,
+            Id::unique("sue-paint-navigator"),
+            Sense::click_and_drag(),
+        );
+        let name = tr!("navigator-picture");
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Image, true, &name));
+        let help = tr!("navigator-picture-help");
+        let response =
+            sue_wm::ui::tooltip(response, &sue_wm::ui::Tip::new(&name).help(&help), theme);
+        if response.hovered() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
+        }
+        if let Some(pointer) = response.interact_pointer_pos()
+            && (response.dragged() || response.clicked())
+        {
+            let to = map.place.going_to(area, pointer, &here, viewport);
+            plane.flight = None;
+            self.set_endless_place(to);
+        }
+    }
+
+    /// Shows an endless canvas `zoom` times as close as it started.
+    /// `false` on any other picture.
+    pub(crate) fn endless_zoom(&mut self, zoom: f32) -> bool {
+        let Some(place) = self.endless_place() else {
+            return false;
+        };
+        self.endless_fly(place.at_depth(f64::from(zoom).log2(), self.viewport));
+        true
+    }
+
+    /// Goes to `to`, seen all the way.
+    pub(crate) fn endless_fly(&mut self, to: Place) {
+        let Some(from) = self.endless_place() else {
+            return;
+        };
+        if let Some(plane) = self.doc_mut().and_then(|doc| doc.endless.as_mut()) {
+            plane.flight = Some((from, to, None));
+        }
+    }
+
+    /// Goes on to the cell the view is over by now, and takes along what
+    /// is under way in the cell it was on.
+    fn endless_settle(&mut self, viewport: Rect) {
+        let Some(mut place) = self.endless_place() else {
+            return;
+        };
+        let before = place.view.zoom;
+        let map = place.settle(viewport);
+        let times = place.view.zoom / before;
+        if place.view != self.doc().map(|doc| doc.view).unwrap_or_default() || map.is_some() {
+            self.set_endless_place(place);
+        }
+        if let Some(map) = map {
+            self.endless_take_along(&map, times);
+        }
+    }
+
+    /// Everything kept in picture pixels, moved by `map` to the cell the
+    /// view is over now; the zoom became `times` what it was.
+    fn endless_take_along(&mut self, map: &Map, times: f32) {
+        let point = |at: [f32; 2]| map.at(at.map(f64::from)).map(|v| v as f32);
+        let pos = |at: Pos2| Pos2::from(point([at.x, at.y]));
+        match &mut self.gesture {
+            Some(Gesture::Shape { from, to, .. }) => {
+                *from = pos(*from);
+                *to = pos(*to);
+            }
+            Some(Gesture::Lasso { points, .. } | Gesture::LassoFill { points, .. }) => {
+                for at in points {
+                    *at = point(*at);
+                }
+            }
+            Some(Gesture::Scrub { base, .. }) => *base *= times,
+            _ => {}
+        }
+        for at in &mut self.polyline {
+            *at = point(*at);
+        }
+        self.figure_draft.take_along(&point);
+    }
+
+    /// The canvas area of an endless canvas.
+    pub(super) fn endless_canvas(
+        &mut self,
+        ui: &mut Ui,
+        viewport: Rect,
+        column: Column,
+        cx: &mut AppletContext<'_>,
+        theme: &Theme,
+    ) {
+        let Some(picture) = self.picture() else {
+            return;
+        };
+        if let Some(doc) = self.doc_mut() {
+            doc.endless.get_or_insert_default();
+            doc.fit_viewport = Some(viewport.size());
+        }
+        let ready = |paint: &Self| {
+            paint
+                .doc()
+                .and_then(|doc| doc.endless.as_ref())
+                .is_some_and(|plane| plane.ready)
+        };
+        let salt = match column {
+            Column::Main => Id::unique("sue-paint-canvas"),
+            Column::Window => Id::unique((
+                "sue-paint-canvas-window",
+                self.doc().and_then(|doc| doc.window),
+            )),
+        };
+        let response = ui.interact(viewport, salt, Sense::click_and_drag());
+        if ready(self) {
+            self.endless_flight(ui);
+            self.endless_settle(viewport);
+            self.canvas_input(ui, viewport, &response, place::SIZE, cx);
+            self.endless_settle(viewport);
+        }
+        self.endless_pen_frame(viewport);
+        let whole = self
+            .doc_mut()
+            .and_then(|doc| doc.endless.as_mut())
+            .is_some_and(|plane| plane.follow(&cx.world.arena, picture));
+        if !whole {
+            ui.ctx().request_repaint();
+        }
+        if whole && !ready(self) {
+            let all = self.endless_all(viewport);
+            self.set_endless_place(all);
+            if let Some(plane) = self.doc_mut().and_then(|doc| doc.endless.as_mut()) {
+                plane.ready = true;
+            }
+        }
+        self.endless_draw(ui, viewport, cx);
+        self.overlays(ui, viewport, place::SIZE, &response, cx, theme);
+        self.turn_readout(ui, viewport, theme);
+        self.draft_keys(ui, place::SIZE, cx);
+    }
+
+    /// The next step of a flight. A press, the wheel or a finger ends it
+    /// where it is.
+    fn endless_flight(&mut self, ui: &Ui) {
+        let viewport = self.viewport;
+        let stopped = self.gesture.is_some()
+            || !self.touches.is_empty()
+            || ui.input(|input| {
+                input.pointer.any_pressed()
+                    || input.smooth_scroll_delta != egui::Vec2::ZERO
+                    || input.zoom_delta() != 1.0
+            });
+        let Some(plane) = self.doc_mut().and_then(|doc| doc.endless.as_mut()) else {
+            return;
+        };
+        let Some((from, to, since)) = plane.flight.as_mut() else {
+            return;
+        };
+        if stopped {
+            plane.flight = None;
+            return;
+        }
+        let since = since.get_or_insert_with(Instant::now);
+        let far = (from.depth() - to.depth()).abs();
+        let long = (0.25 + far * FLIGHT).min(LONGEST);
+        let t = since.elapsed().as_secs_f64() / long;
+        // Slow at both ends.
+        let eased = t.clamp(0.0, 1.0);
+        let eased = eased * eased * (3.0 - 2.0 * eased);
+        let place = from.towards(to, eased, viewport);
+        if t >= 1.0 {
+            plane.flight = None;
+        }
+        self.set_endless_place(place);
+        ui.ctx().request_repaint();
+    }
+
+    /// Puts what is in sight on the screen.
+    fn endless_draw(&mut self, ui: &Ui, viewport: Rect, cx: &mut AppletContext<'_>) {
+        let cover = self.cover;
+        let Some(place) = self.endless_place() else {
+            return;
+        };
+        let layer = self
+            .doc()
+            .and_then(|doc| doc.layer)
+            .filter(|layer| takes_lines(&cx.world.arena, *layer));
+        let Some(plane) = self.doc_mut().and_then(|doc| doc.endless.as_mut()) else {
+            return;
+        };
+        let painter = ui.painter().with_clip_rect(viewport);
+        if let Some(paper) = plane
+            .shared
+            .world
+            .try_read()
+            .ok()
+            .and_then(|world| world.paper())
+        {
+            painter.rect_filled(
+                viewport,
+                egui::CornerRadius::ZERO,
+                screen(paper).gamma_multiply(cover),
+            );
+        }
+        if !plane.ready {
+            return;
+        }
+        let look = Look::new(&place, viewport, ui.ctx().pixels_per_point());
+        let level = look.level();
+        plane.tiles.wet();
+        let again = plane
+            .tiles
+            .work(&look, level, layer, &plane.shared, plane.stamp);
+        let (shapes, more) = plane.tiles.draw(&look, level, cover, cx.textures);
+        painter.extend(shapes);
+        if more {
+            ui.ctx().request_repaint();
+        } else if let Some(again) = again {
+            ui.ctx().request_repaint_after(again);
+        }
+    }
+
+    /// Whether everything in sight is painted as it should be.
+    pub(crate) fn endless_is_sharp(&self) -> bool {
+        self.doc()
+            .and_then(|doc| doc.endless.as_ref())
+            .is_some_and(|plane| plane.ready && plane.tiles.is_ready())
+    }
+}
+
+/// How the outline of a brush shows: as it is, or on an endless canvas
+/// round and as large on the screen as the brush says.
+pub(super) fn tip_seen(view: View, endless: bool, mask: bool) -> (View, bool) {
+    if endless {
+        (View { zoom: 1.0, ..view }, true)
+    } else {
+        (view, mask)
+    }
+}
+
+/// The paper's color on the screen.
+fn screen(color: sue_core::Color) -> egui::Color32 {
+    let color = color.to_space(sue_core::ColorSpace::Srgb);
+    let [r, g, b] = crate::color::bytes(color.rgb);
+    egui::Color32::from_rgb(r, g, b).gamma_multiply(color.alpha.clamp(0.0, 1.0))
+}

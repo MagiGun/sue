@@ -76,10 +76,12 @@ pub(super) struct Layer {
 }
 
 #[derive(Debug)]
-struct Held {
-    home: Arc<Cell>,
+pub(super) struct Held {
+    pub home: Arc<Cell>,
     revision: u64,
     lines: Vec<Arc<Line>>,
+    /// The box around what its lines draw.
+    pub rect: Option<[f64; 4]>,
 }
 
 /// What is different since the last look.
@@ -89,6 +91,8 @@ pub struct Change {
     pub all: bool,
     /// Lines that came or went, with the cell their numbers are in.
     pub lines: Vec<(Arc<Cell>, Arc<Line>)>,
+    /// There was no time to look at all of it; the next look goes on.
+    pub more: bool,
 }
 
 impl Change {
@@ -344,12 +348,30 @@ pub struct World {
     pub(super) layers: Vec<Layer>,
     pub(super) paper: Option<Color>,
     revision: Option<u64>,
+    stamp: u64,
+    /// Layers that are gone. Letting go of many lines takes a while.
+    gone: Vec<Layer>,
 }
+
+/// Layers a [`World`] has done with.
+#[derive(Debug)]
+pub struct Gone(#[allow(dead_code, reason = "held to be let go of elsewhere")] Vec<Layer>);
 
 impl World {
     /// Looks at `picture` again and says what is different. Cells nobody
     /// touched are only looked at from outside.
     pub fn follow(&mut self, arena: &Arena, picture: EntityId) -> Change {
+        self.follow_until(arena, picture, &|| false)
+    }
+
+    /// Like [`Self::follow`], but stops when `late` says so; the next
+    /// call goes on where it was ([`Change::more`]).
+    pub fn follow_until(
+        &mut self,
+        arena: &Arena,
+        picture: EntityId,
+        late: &dyn Fn() -> bool,
+    ) -> Change {
         let mut change = Change::default();
         if self.revision == Some(arena.revision()) {
             return change;
@@ -372,7 +394,7 @@ impl World {
                     };
                     change.all |= layer.style != style;
                     layer.style = style;
-                    layer.follow(arena, &mut change);
+                    layer.follow(arena, late, &mut change);
                     self.layers.push(layer);
                 }
                 _ => {}
@@ -381,7 +403,57 @@ impl World {
         change.all |= order != self.layers.iter().map(|layer| layer.id).collect::<Vec<_>>();
         change.all |= paper != self.paper;
         self.paper = paper;
+        self.gone.append(&mut before);
+        if change.more {
+            self.revision = None;
+        }
+        self.stamp += u64::from(!change.is_empty());
         change
+    }
+
+    /// The line just laid down in `cell` of `layer`, the only thing that
+    /// is different since the arena was at `before`: learnt without a
+    /// look at anything else. `None` when it was not up to date then.
+    pub fn follow_one(
+        &mut self,
+        arena: &Arena,
+        before: u64,
+        layer: EntityId,
+        cell: EntityId,
+    ) -> Option<Change> {
+        if self.revision != Some(before) {
+            return None;
+        }
+        let layer = self.layers.iter_mut().find(|known| known.id == layer)?;
+        let mut change = Change::default();
+        layer.read(arena, cell, &mut change);
+        self.revision = Some(arena.revision());
+        self.stamp += u64::from(!change.is_empty());
+        Some(change)
+    }
+
+    /// What is left of layers that are gone, to be let go of where it
+    /// holds nobody up.
+    pub fn take_gone(&mut self) -> Option<Gone> {
+        (!self.gone.is_empty()).then(|| Gone(std::mem::take(&mut self.gone)))
+    }
+
+    /// Counts the times [`Self::follow`] found something different.
+    #[must_use]
+    pub fn stamp(&self) -> u64 {
+        self.stamp
+    }
+
+    /// Whether [`Self::follow`] has looked at `arena` as it is now.
+    #[must_use]
+    pub fn is_up_to_date(&self, arena: &Arena) -> bool {
+        self.revision == Some(arena.revision())
+    }
+
+    /// The color of the paper; `None` when it is hidden.
+    #[must_use]
+    pub fn paper(&self) -> Option<Color> {
+        self.paper
     }
 
     /// How many lines there are.
@@ -414,6 +486,14 @@ impl World {
             .filter(|layer| layer.style.visible)
             .flat_map(|layer| layer.cells.values())
             .flat_map(|held| held.lines.iter().map(|line| (&held.home, line)))
+    }
+
+    /// The cells of the layers that show.
+    pub(super) fn held(&self) -> impl Iterator<Item = &Held> {
+        self.layers
+            .iter()
+            .filter(|layer| layer.style.visible)
+            .flat_map(|layer| layer.cells.values())
     }
 
     /// The lines of `layer` that may show in `tile`, with the cell each
@@ -457,7 +537,7 @@ impl World {
 
 impl Layer {
     /// Reads the cells that are not as they were.
-    fn follow(&mut self, arena: &Arena, change: &mut Change) {
+    fn follow(&mut self, arena: &Arena, late: &dyn Fn() -> bool, change: &mut Change) {
         let now = arena.relations().targets(self.id, store::CELLS);
         let there: HashSet<EntityId> = now.iter().copied().collect();
         let gone: Vec<EntityId> = self
@@ -477,60 +557,94 @@ impl Layer {
                         .lines
                         .push((Arc::clone(&held.home), Arc::clone(line)));
                 }
+                if late() {
+                    change.more = true;
+                    return;
+                }
             }
         }
         for id in now {
-            let Ok(entity) = arena.get_by_id(id) else {
-                continue;
-            };
-            let revision = entity.revision();
-            if self
-                .cells
-                .get(&id)
-                .is_some_and(|held| held.revision == revision)
-            {
-                continue;
+            if self.read(arena, id, change) && late() {
+                change.more = true;
+                return;
             }
-            let Some(home) = store::home(entity) else {
-                continue;
-            };
-            let old = self.cells.remove(&id);
-            let home = match &old {
-                Some(held) if *held.home == home => Arc::clone(&held.home),
-                _ => Arc::new(home),
-            };
-            let old = old.map(|held| held.lines).unwrap_or_default();
-            let mut lines = store::lines(entity);
-            // The same line read again stays the one that is known.
-            let known: HashMap<i64, &Arc<Line>> =
-                old.iter().map(|line| (line.order, line)).collect();
-            let mut same = HashSet::new();
-            for line in &mut lines {
-                match known.get(&line.order) {
-                    Some(was) if ***was == **line => {
-                        *line = Arc::clone(was);
-                        same.insert(line.order);
-                    }
-                    _ => {
-                        self.put(&home, line);
-                        change.lines.push((Arc::clone(&home), Arc::clone(line)));
-                    }
+        }
+    }
+
+    /// Reads the cell `id` if it is not as it was; `true` when it did.
+    fn read(&mut self, arena: &Arena, id: EntityId, change: &mut Change) -> bool {
+        let Ok(entity) = arena.get_by_id(id) else {
+            return false;
+        };
+        let revision = entity.revision();
+        if self
+            .cells
+            .get(&id)
+            .is_some_and(|held| held.revision == revision)
+        {
+            return false;
+        }
+        let Some(home) = store::home(entity) else {
+            return false;
+        };
+        let old = self.cells.remove(&id);
+        let home = match &old {
+            Some(held) if *held.home == home => Arc::clone(&held.home),
+            _ => Arc::new(home),
+        };
+        let (old, was) = old.map_or_else(Default::default, |held| (held.lines, held.rect));
+        let mut lines = store::lines(entity);
+        // The same line read again stays the one that is known.
+        let known: HashMap<i64, &Arc<Line>> = old.iter().map(|line| (line.order, line)).collect();
+        let mut same = HashSet::new();
+        let mut added = Vec::new();
+        for line in &mut lines {
+            match known.get(&line.order) {
+                Some(was) if Arc::ptr_eq(was, line) || ***was == **line => {
+                    *line = Arc::clone(was);
+                    same.insert(line.order);
+                }
+                _ => {
+                    self.put(&home, line);
+                    added.push(Arc::clone(line));
+                    change.lines.push((Arc::clone(&home), Arc::clone(line)));
                 }
             }
-            for line in old.iter().filter(|line| !same.contains(&line.order)) {
-                self.take(&home, line);
-                change.lines.push((Arc::clone(&home), Arc::clone(line)));
-            }
-            self.places.insert((*home).clone(), id);
-            self.cells.insert(
-                id,
-                Held {
-                    home,
-                    revision,
-                    lines,
-                },
-            );
         }
+        for line in old.iter().filter(|line| !same.contains(&line.order)) {
+            self.take(&home, line);
+            change.lines.push((Arc::clone(&home), Arc::clone(line)));
+        }
+        self.places.insert((*home).clone(), id);
+        // Only a cell that lost a line may take less room than before.
+        let (was, new) = if same.len() == old.len() {
+            (was, &added)
+        } else {
+            (None, &lines)
+        };
+        let rect = new
+            .iter()
+            .filter(|line| !line.kind.erases())
+            .map(|line| line.bounds())
+            .chain(was)
+            .reduce(|a, b| {
+                [
+                    a[0].min(b[0]),
+                    a[1].min(b[1]),
+                    a[2].max(b[2]),
+                    a[3].max(b[3]),
+                ]
+            });
+        self.cells.insert(
+            id,
+            Held {
+                home,
+                revision,
+                lines,
+                rect,
+            },
+        );
+        true
     }
 
     /// Every line looked at itself that may show in `tile`, some more

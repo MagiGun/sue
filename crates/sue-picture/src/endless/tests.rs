@@ -8,7 +8,7 @@ use sue_model::picture::{self, LayerKind};
 
 use super::cell::{Cell, Whole};
 use super::line::{Kind, Knot, Line};
-use super::live::Live;
+use super::live::{self, Live};
 use super::tile::{self, Rect, SIDE, WHOLE};
 use super::{CELL, World, corners, fitted, outline, store};
 
@@ -47,7 +47,7 @@ impl Page {
         let (cell, line) = store::settled(cell, line);
         assert!(line.is_whole());
         let known = self.world.entity(self.layer, &cell);
-        let mut edit = store::add(
+        let (mut edit, _) = store::add(
             super::super::doc::Edit::new("Line"),
             self.layer,
             known,
@@ -673,7 +673,7 @@ fn a_line_being_drawn_looks_as_it_will_look_when_kept() {
             .collect();
         let mut show = |live: &mut Live| {
             for (cell, rect) in live.changed() {
-                let part = live.pixels(&cell, tiles.get(&cell), rect);
+                let part = live::pixels(tiles.get(&cell), &[&*live], &cell, rect);
                 let wide = (rect.x1 - rect.x0) * 4;
                 let whole = shown.get_mut(&cell).unwrap();
                 for (row, px) in (rect.y0..rect.y1).zip(part.chunks_exact(wide)) {
@@ -694,8 +694,8 @@ fn a_line_being_drawn_looks_as_it_will_look_when_kept() {
         page.put(&cell, look);
         for at in &on {
             let kept = page.pixels(at);
-            let dried = live.dried(at, &tiles[at]).pixels(WHOLE);
-            for other in [&shown[at], &dried] {
+            let whole = live::pixels(Some(&tiles[at]), &[&live], at, WHOLE);
+            for other in [&shown[at], &whole] {
                 let worst = kept
                     .iter()
                     .zip(other.iter())
@@ -721,7 +721,61 @@ fn a_line_being_drawn_looks_as_it_will_look_when_kept() {
         x1: 101,
         y1: 101,
     };
-    assert_eq!(live.pixels(&cell, None, one), [255, 0, 0, 255]);
+    assert_eq!(live::pixels(None, &[&live], &cell, one), [255, 0, 0, 255]);
+    // Taken back it is gone, and can be laid another way.
+    let _ = live.changed();
+    live.clear();
+    assert!(live.on(&cell).is_none() && !live.changed().is_empty());
+    assert_eq!(live::pixels(None, &[&live], &cell, one), [0; 4]);
+    live.lay(&[Knot::new([200.0, 100.0], 20.0)], &[], &on);
+    assert_eq!(live::pixels(None, &[&live], &cell, one), [0; 4]);
+    assert!(live.on(&cell).is_some());
+}
+
+#[test]
+fn a_tip_touches_the_lines_it_passes_over_at_any_level() {
+    let mut page = Page::new();
+    let top = Cell::new(0, 0, 0);
+    page.put(
+        &top,
+        line(BLACK, straight([-700.0, 100.0], [700.0, 100.0], 4.0)),
+    );
+    let mut square = line(
+        BLACK,
+        corners(
+            &[
+                [300.0, 300.0],
+                [400.0, 300.0],
+                [400.0, 400.0],
+                [300.0, 400.0],
+                [300.0, 300.0],
+            ]
+            .map(|at| Knot::new(at, 0.0)),
+        ),
+    );
+    square.kind = Kind::Shape;
+    page.put(&top, square);
+    let touched = |cell: &Cell, way: [[f64; 2]; 2], radius: f64| {
+        page.world.touched(page.layer, cell, way, radius).len()
+    };
+    // Across the line, beside it, just near enough.
+    assert_eq!(touched(&top, [[50.0, 50.0], [50.0, 150.0]], 1.0), 1);
+    assert_eq!(touched(&top, [[50.0, 50.0], [60.0, 90.0]], 5.0), 0);
+    assert_eq!(touched(&top, [[50.0, 50.0], [60.0, 90.0]], 6.5), 1);
+    // Far to the left, where only the line itself goes.
+    assert_eq!(touched(&top, [[-650.0, 99.0], [-650.0, 99.0]], 1.0), 1);
+    // Inside the square and through both.
+    assert_eq!(touched(&top, [[350.0, 350.0], [351.0, 350.0]], 1.0), 1);
+    assert_eq!(touched(&top, [[350.0, 50.0], [350.0, 350.0]], 1.0), 2);
+    // The rim of the line sixteen levels further in: 104 units down.
+    let near = top.below(16);
+    let rim = 104.0 * 65536.0;
+    let cell = near.beside([0, (rim / CELL) as i64]);
+    assert_eq!(touched(&cell, [[20.0, 9.0], [90.0, 9.0]], 5.0), 0);
+    assert_eq!(touched(&cell, [[20.0, 3.0], [90.0, 9.0]], 5.0), 1);
+    // And from far out all of it is a speck.
+    let far = top.above(6);
+    assert_eq!(touched(&far, [[0.0, 0.0], [6.0, 6.0]], 3.0), 2);
 }
 
 #[test]
@@ -809,7 +863,7 @@ fn world_cost() {
     }
     let started = sue_core::clock::Instant::now();
     for (cell, lines) in &lines {
-        let mut edit = store::add(
+        let (mut edit, _) = store::add(
             super::super::doc::Edit::new("Lines"),
             page.layer,
             None,

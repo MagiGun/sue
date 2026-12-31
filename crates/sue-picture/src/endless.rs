@@ -18,6 +18,7 @@ mod cell;
 mod cover;
 mod field;
 mod fit;
+mod hit;
 mod index;
 mod line;
 pub mod live;
@@ -31,7 +32,7 @@ mod tests;
 
 pub use cell::{Cell, Map, Whole};
 pub use fit::{corners, fitted, outline};
-pub use index::{Change, World};
+pub use index::{Change, Gone, World};
 pub use line::{Kind, Knot, Line};
 pub use reach::Extent;
 pub use store::{CELLS, ENDLESS, is_endless};

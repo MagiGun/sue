@@ -140,6 +140,26 @@ impl Line {
         around(&self.knots)
     }
 
+    /// Knots with straight ways between them that nobody can tell from
+    /// its curves at the level it is kept at.
+    #[must_use]
+    pub fn flattened(&self) -> Vec<Knot> {
+        fn go(piece: &Piece, more: u32, out: &mut Vec<Knot>) {
+            if more == 0 || bend(piece) < 0.05 {
+                out.push(piece[2]);
+                return;
+            }
+            for half in halves(piece) {
+                go(&half, more - 1, out);
+            }
+        }
+        let mut out: Vec<Knot> = self.knots.first().copied().into_iter().collect();
+        for piece in self.pieces() {
+            go(&piece, 12, &mut out);
+        }
+        out
+    }
+
     /// Whether its rim is sharp.
     pub(super) fn is_hard(&self) -> bool {
         self.kind.is_filled() || self.hardness >= 0.99
