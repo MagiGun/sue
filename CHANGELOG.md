@@ -800,13 +800,22 @@ Writer and Sue VE are gone. Sue is now free software under the AGPL.
   only on what the pen touched. A canvas that large takes about half the
   memory it did. That goes for lines inside a selection, on a mask, with
   transparent pixels locked and with symmetry as well.
-- Selecting, transforming, filling, clearing, merging, masks, filters
-  and flips no longer stop Sue on a very large canvas. They look only at
-  the part they need, on every core of your computer, and what still
-  takes a while is worked out beside the canvas: you can look round and
-  zoom meanwhile, the pointer shows that something is under way, and Esc
-  gives it up. A new stroke, a command or Undo waits for it, so nothing
-  gets out of order.
+- Selecting, transforming, filling, clearing, merging, masks, filters,
+  turning and flipping the canvas, Convert Layer, Lines and Tones, 3D
+  layers and exports to PSD and .clip no longer stop Sue on a very large
+  canvas. They look only at the part they need, on every core of your
+  computer, and what still takes a while is worked out beside the
+  canvas: you can look round and zoom meanwhile, the pointer shows that
+  something is under way, and Esc gives it up. Go on before it is done
+  and a small window says what Sue is working on, with Cancel, so
+  nothing gets out of order and Sue never stands still.
+- Convert Layer from raster to vector takes seconds on a large painted
+  layer, where it could take most of an hour, and Motion, Radial and
+  Zoom Blur are about three times as fast.
+- Undo no longer fills the memory of your computer. On a huge canvas
+  every filter or fill keeps the layer as it was; once all steps
+  together take a third of the memory, Sue lets go of the oldest ones.
+  The last two always stay.
 - Wide brushes are quicker, above all watercolor, oil paint, gouache,
   pencils and everything with paper grain, and lifting a stroke of
   thousands of pixels is no longer felt. What they paint is the same.

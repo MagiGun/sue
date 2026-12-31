@@ -300,6 +300,8 @@ it works on. Sue's own changes (Settings, Open At Launch, the language) have
 their own history too, undone from Sue START. Sue Paint's Edit, Clear work
 history, History forgets the steps of the canvas in front. Undo stops at
 the canvas as you made or opened it and never closes it.
+Should all steps together take a third of your computer's memory (large
+edits of a huge canvas), Sue lets go of the oldest; the last two always stay.
 The Edit menu and the Undo and Redo buttons' tips name the step they take
 back or bring again: Undo G-pen, Redo Fill, Undo Layer Opacity.
 

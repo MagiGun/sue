@@ -12,7 +12,7 @@ use sue_wm::AppletContext;
 
 use crate::doc;
 use crate::manga::{self, Panel, Shape};
-use crate::studio::SuePaint;
+use crate::studio::{SuePaint, later};
 use crate::tools::SubTool;
 
 type Edit = sue_core::txn::Batch<sue_core::Arena>;
@@ -534,18 +534,24 @@ impl SuePaint {
             spec.gap,
             spec.gap_y,
         );
-        let pixels = manga::render_frames(&panels, width, height, spec.border, paper);
-        self.spawn_drawn_layer(
-            cx,
-            &tr!("frame"),
-            manga::FRAME,
-            pixels,
-            vec![
-                (manga::PANELS, Value::from(manga::encode_panels(&panels))),
-                (manga::BORDER, Value::from(f64::from(spec.border))),
-                (manga::GUTTER, Value::from(f64::from(spec.gap))),
-            ],
-        );
+        let long = later::takes_long(later::pixels([width, height]));
+        self.later(cx, &tr!("new-frame-border-folder"), long, move |_, _| {
+            let pixels = manga::render_frames(&panels, width, height, spec.border, paper);
+            let panels = manga::encode_panels(&panels);
+            Ok(Box::new(move |paint, cx| {
+                paint.spawn_drawn_layer(
+                    cx,
+                    &tr!("frame"),
+                    manga::FRAME,
+                    pixels,
+                    vec![
+                        (manga::PANELS, Value::from(panels)),
+                        (manga::BORDER, Value::from(f64::from(spec.border))),
+                        (manga::GUTTER, Value::from(f64::from(spec.gap))),
+                    ],
+                );
+            }))
+        });
     }
 
     /// A frame layer's panels, border and gutter.

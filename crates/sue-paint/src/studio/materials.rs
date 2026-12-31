@@ -5,8 +5,47 @@ use std::path::Path;
 
 use sue_wm::AppletContext;
 
-use super::SuePaint;
+use super::{SuePaint, later};
 use crate::doc;
+
+/// What `selection` holds of `layer`, just as large as it needs to be, as
+/// a brush tip: its coverage comes from the alpha. `None` where it is
+/// empty.
+fn tip_cut(
+    layer: &sue_core::RasterTile2D,
+    selection: &crate::select::Selection,
+) -> Option<([u32; 2], Vec<u8>)> {
+    let bytes = layer.bytes()?;
+    let (w, h) = (layer.width(), layer.height());
+    let mask = selection.mask();
+    let (mut min, mut max) = ([u32::MAX; 2], [0_u32; 2]);
+    let rows = bytes.chunks(w as usize * 4).zip(mask.chunks(w as usize));
+    for (y, (row, cover)) in (0..h).zip(rows) {
+        let inked = |(pixel, cover): (&[u8; 4], &u8)| pixel[3] > 0 && *cover > 0;
+        let mut pixels = row.as_chunks::<4>().0.iter().zip(cover);
+        let Some(first) = pixels.clone().position(inked) else {
+            continue;
+        };
+        let last = pixels.rposition(inked).unwrap_or(first);
+        min = [min[0].min(first as u32), min[1].min(y)];
+        max = [max[0].max(last as u32 + 1), y + 1];
+    }
+    if max[0] <= min[0] || max[1] <= min[1] {
+        return None;
+    }
+    let (cw, ch) = (max[0] - min[0], max[1] - min[1]);
+    let mut cut = Vec::with_capacity(cw as usize * ch as usize * 4);
+    for y in min[1]..max[1] {
+        for x in min[0]..max[0] {
+            let index = y as usize * w as usize + x as usize;
+            let [r, g, b, alpha] = bytes.as_chunks::<4>().0[index];
+            // Dark paint on clear: never opaque all over.
+            let alpha = u32::from(alpha) * u32::from(mask[index]) / 255;
+            cut.extend([r, g, b, alpha.min(254) as u8]);
+        }
+    }
+    Some(([cw, ch], cut))
+}
 
 impl SuePaint {
     /// Puts `tile` (RGBA8) on a new layer named `name` above the current
@@ -199,52 +238,25 @@ impl SuePaint {
         let Some(raster) = doc::raster(arena, layer) else {
             return;
         };
-        let Some(bytes) = raster.bytes() else {
-            return;
-        };
-        let (w, h) = (raster.width(), raster.height());
-        let mask = selection.mask();
-        let (mut min, mut max) = ([u32::MAX; 2], [0_u32; 2]);
-        for y in 0..h {
-            for x in 0..w {
-                let index = (y * w + x) as usize;
-                if bytes[index * 4 + 3] > 0 && mask.get(index).is_some_and(|cover| *cover > 0) {
-                    min = [min[0].min(x), min[1].min(y)];
-                    max = [max[0].max(x + 1), max[1].max(y + 1)];
-                }
-            }
-        }
-        if max[0] <= min[0] || max[1] <= min[1] {
-            cx.fail(tr!("draw-tips-shape-layer-first"));
-            return;
-        }
-        let (cw, ch) = (max[0] - min[0], max[1] - min[1]);
-        let mut cut = Vec::with_capacity((cw * ch * 4) as usize);
-        for y in min[1]..max[1] {
-            for x in min[0]..max[0] {
-                let index = (y * w + x) as usize;
-                let mut pixel = [
-                    bytes[index * 4],
-                    bytes[index * 4 + 1],
-                    bytes[index * 4 + 2],
-                    bytes[index * 4 + 3],
-                ];
-                pixel[3] = ((u32::from(pixel[3]) * u32::from(mask[index])) / 255) as u8;
-                cut.extend_from_slice(&pixel);
-            }
-        }
-        // Coverage comes from the alpha: dark paint on clear.
-        for pixel in cut.chunks_mut(4) {
-            if pixel[3] == 255 {
-                pixel[3] = 254;
-            }
-        }
+        let long = later::takes_long(later::pixels([raster.width(), raster.height()]));
+        self.later(cx, &tr!("brush-tip"), long, move |arena, _| {
+            let cut = doc::raster(arena, layer).and_then(|raster| tip_cut(raster, &selection));
+            Ok(Box::new(move |paint, cx| match cut {
+                Some((size, cut)) => paint.keep_brush_tip(cx, size, &cut),
+                None => cx.fail(tr!("draw-tips-shape-layer-first")),
+            }))
+        });
+    }
+
+    /// The tip [`Self::make_brush_tip`] cut out: kept with the materials
+    /// and a new sub tool of the Brush.
+    fn keep_brush_tip(&mut self, cx: &mut AppletContext<'_>, [cw, ch]: [u32; 2], cut: &[u8]) {
         let name = tr!("tip", value = crate::brush::shapes().len() + 1);
-        let Some(shape) = crate::brush::TipShape::from_rgba(&name, &cut, cw, ch) else {
+        let Some(shape) = crate::brush::TipShape::from_rgba(&name, cut, cw, ch) else {
             return;
         };
         if let Some(folder) = crate::materials::location(cx).map(|folder| folder.join("tips"))
-            && let Ok(png) = sue_io::encode_png_rgba(cw, ch, &cut)
+            && let Ok(png) = sue_io::encode_png_rgba(cw, ch, cut)
         {
             let _ = sue_platform::fs::create_dir_all(&folder)
                 .and_then(|()| sue_platform::fs::write(folder.join(format!("{name}.png")), png));

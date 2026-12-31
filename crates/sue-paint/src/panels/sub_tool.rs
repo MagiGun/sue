@@ -793,7 +793,7 @@ impl SuePaint {
         if std::mem::take(&mut self.pose_release)
             && let Some((layer, base, before)) = self.pose_before.take()
         {
-            self.finish_pose(cx, layer, &base, &before, None);
+            self.finish_pose(cx, layer, &base, before, None);
         }
         if let Some((layer, body)) = self.pending_body.take()
             && let Some(edit) =
@@ -804,7 +804,7 @@ impl SuePaint {
         if std::mem::take(&mut self.view3d_release)
             && let Some((layer, base, before)) = self.view3d_before.take()
         {
-            self.finish_view3d(cx, layer, base, &before);
+            self.finish_view3d(cx, layer, base, before);
         }
     }
 

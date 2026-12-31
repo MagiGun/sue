@@ -425,6 +425,13 @@ the history in use was last looked at (`UndoStack::take_since`,
 cannot take it away. New and Open drop those steps instead
 (`SuePaint::start_work`), so undo stops at the canvas as it came.
 
+A step says what pixels it holds (`ReversibleTransaction::held`), and the
+tree keeps the sum. Each frame the runtime holds all histories to a third of
+the computer's memory (`sue_platform::undo_memory`,
+`Engine::keep_histories_within`): `UndoStack::keep_within` drops branches
+first and then the oldest steps, which stay done; `first` is the earliest
+state left. The last two steps and what Redo brings back are never dropped.
+
 ### 1.9 The `.sue` project file
 
 A project is one file:
@@ -2620,8 +2627,14 @@ shared), and keeps it as one step when it is there. Everything that
 changes the document next settles it first: `engine_before_edit` for
 commands and tools, a press on the canvas, and Undo and Redo through
 `SueApplet::before_history`, which the shell calls on the open page
-before it steps the history. `Esc` gives it up. `later_after` takes away
-a preview that showed meanwhile.
+before it steps the history. What settles it waits for 0.4 s at most
+(`Patience::Moment`): then a window names the edit, keys and presses are not
+heard, and its Cancel or `Esc` gives the edit up, so no frame waits longer.
+Tests and pictures wait for the edit itself (`wait_for_edits`), and an agent's
+tool ends with `Runtime::finish_edits`. `later_after` takes away a preview
+that showed meanwhile. `p87_waits.rs` measures, on a canvas of 10,000 pixels
+a side with two cores, how long every command keeps Sue from answering (by
+hand, minutes).
 
 **A box left open.** While a transform or a Puppet Warp is open, the
 layer's pixels are not the ones the history knows, so nothing else may

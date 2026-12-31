@@ -61,7 +61,7 @@ fn pose_gesture_edits_the_displayed_tick_and_protects_the_raw_pose() {
             paint.preview_figure(&cx.world.arena),
             Some((id, shown.clone()))
         );
-        paint.finish_pose(cx, id, &original.pose, &[], None);
+        paint.finish_pose(cx, id, &original.pose, Vec::new(), None);
         assert_eq!(cx.history.depth(), depth + 1);
         assert_eq!(paint.figure_now(&cx.world.arena, id), Some(shown.clone()));
         assert_eq!(actor::sample(&cx.world.arena, id, at(5)), Some(shown));
@@ -96,13 +96,13 @@ fn seeking_within_a_hold_or_retiming_mid_drag_cancels_the_draft() {
             }
             let depth = cx.history.depth();
             assert!(paint.preview_figure(&cx.world.arena).is_none());
-            paint.finish_pose(cx, id, &base.pose, &[], None);
+            paint.finish_pose(cx, id, &base.pose, Vec::new(), None);
             assert_eq!(cx.history.depth(), depth);
             assert_eq!(paint.figure_now(&cx.world.arena, id), Some(base.clone()));
         }
         // Full-rate posing immediately resumes on the exact frame.
         paint.preview_pose(cx, id, &pose, None);
-        paint.finish_pose(cx, id, &base.pose, &[], None);
+        paint.finish_pose(cx, id, &base.pose, Vec::new(), None);
         assert_eq!(motion::key_times(&cx.world.arena, id), [at(5), at(8)]);
     });
 }
@@ -123,7 +123,7 @@ fn paused_pose_keys_allow_static_light_edits_but_keep_key_lighting_off() {
         let still = paint.view3d_now(&cx.world.arena, id).unwrap();
         let next = three::View3D { fog: 0.5, ..still };
         paint.preview_view3d(cx, id, &next);
-        paint.finish_view3d(cx, id, still, &[]);
+        paint.finish_view3d(cx, id, still, Vec::new());
         assert_eq!(cx.history.depth(), depth + 1);
         let entity = cx.world.arena.get_by_id(id).unwrap();
         assert_eq!(three::View3D::of(entity).fog, next.fog);
@@ -186,7 +186,7 @@ fn light_gestures_key_project_time_and_reset_or_cancel_without_baking_the_still(
             three::View3D::of(cx.world.arena.get_by_id(id).unwrap()),
             still
         );
-        paint.finish_view3d(cx, id, still, &[]);
+        paint.finish_view3d(cx, id, still, Vec::new());
         assert_eq!(cx.history.depth(), depth + 1);
         assert_eq!(
             motion::light::view_at(&cx.world.arena, id, at(7)),
@@ -206,7 +206,7 @@ fn light_gestures_key_project_time_and_reset_or_cancel_without_baking_the_still(
         paint.doc_mut().unwrap().frame = 8;
         assert!(paint.preview_camera_3d(&cx.world.arena).is_none());
         let before = cx.history.depth();
-        paint.finish_view3d(cx, id, shown, &[]);
+        paint.finish_view3d(cx, id, shown, Vec::new());
         assert_eq!(cx.history.depth(), before);
         assert_eq!(paint.view3d_now(&cx.world.arena, id), Some(shown));
         paint.doc_mut().unwrap().frame = 7;
@@ -234,7 +234,7 @@ fn selected_world_model_accepts_a_light_key_without_moving_the_camera() {
             ..base
         };
         paint.preview_view3d(cx, model, &moved);
-        paint.finish_view3d(cx, model, base, &[]);
+        paint.finish_view3d(cx, model, base, Vec::new());
         assert_eq!(paint.view3d_now(&cx.world.arena, model), Some(moved));
         assert_eq!(paint.layer(), Some(world));
         assert!(motion::key_times(&cx.world.arena, world).is_empty());

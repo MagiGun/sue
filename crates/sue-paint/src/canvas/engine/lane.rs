@@ -3,7 +3,7 @@
 //! the oldest stroke may have workers or a snapshot of the target.
 
 use super::{EngineStroke, Gesture, SuePaint, Tool, doc, is_blender};
-use egui::{Event, PointerButton, Pos2, Ui};
+use egui::{Context, Event, LayerId, PointerButton, Pos2};
 use std::collections::VecDeque;
 use std::sync::Arc;
 use sue_brush::worker::Landing;
@@ -104,9 +104,9 @@ impl SuePaint {
     /// A press outside this view can go directly to a palette or a tab
     /// before canvas input runs. Keep that ordering barrier. The actual
     /// hit and tool are checked again by the canvas after layout.
-    pub(crate) fn engine_barrier(&self, ui: &Ui) -> bool {
+    pub(crate) fn engine_barrier(&self, ctx: &Context, layer: LayerId) -> bool {
         let mut presses = Vec::<Pos2>::new();
-        let barrier = ui.input(|input| {
+        let barrier = ctx.input(|input| {
             for event in &input.events {
                 match event {
                     Event::PointerButton {
@@ -131,9 +131,9 @@ impl SuePaint {
             input.pointer.any_pressed() && presses.is_empty()
         });
         barrier
-            || presses.iter().any(|&p| {
-                !self.viewport.contains(p) || sue_wm::cover::covered(ui.ctx(), ui.layer_id(), p)
-            })
+            || presses
+                .iter()
+                .any(|&p| !self.viewport.contains(p) || sue_wm::cover::covered(ctx, layer, p))
     }
 
     /// Stay on the same ordinary raster. A selection owns a full mask,

@@ -10,7 +10,7 @@ use sue_core::{Arena, EntityId, Time, Value};
 use sue_model::picture;
 use sue_wm::AppletContext;
 
-use super::SuePaint;
+use super::{SuePaint, later};
 use crate::anim::motion;
 use crate::doc;
 use crate::filters::Filter;
@@ -319,22 +319,23 @@ impl SuePaint {
         let Some(picture) = self.picture() else {
             return false;
         };
-        match crate::three::new_layer(&cx.world.arena, picture, self.layer(), name, model) {
-            Ok((edit, id)) => {
+        let (below, name) = (self.layer(), name.to_owned());
+        let label = tr!("new-3d-layer-2", name = name.as_str());
+        let steps = cx.history.depth();
+        let long = later::takes_long(later::picture_pixels(&cx.world.arena, picture));
+        self.later(cx, &label, long, move |arena, _| {
+            let (edit, id) = crate::three::new_layer(arena, picture, below, &name, model.clone())?;
+            Ok(Box::new(move |paint, cx| {
                 if !Self::apply(cx, edit) {
-                    return false;
+                    return;
                 }
-                self.pick_layers(&cx.world.arena, &[id], crate::select::Op::Replace);
-                self.figure_joint = None;
-                self.toolbox.pick(crate::tools::Tool::Operation);
-                self.toolbox.pick_sub(crate::tools::Tool::Operation, 0);
-                true
-            }
-            Err(error) => {
-                cx.fail(error);
-                false
-            }
-        }
+                paint.pick_layers(&cx.world.arena, &[id], crate::select::Op::Replace);
+                paint.figure_joint = None;
+                paint.toolbox.pick(crate::tools::Tool::Operation);
+                paint.toolbox.pick_sub(crate::tools::Tool::Operation, 0);
+            }))
+        });
+        self.has_later() || cx.history.depth() != steps
     }
 
     /// Imports the model at `path` (glTF, GLB, OBJ, VRM or static FBX) as a 3D layer: the
@@ -819,14 +820,12 @@ impl SuePaint {
         cx: &mut AppletContext<'_>,
         layer: EntityId,
         base: &crate::figure::Pose,
-        before: &[u8],
+        before: Vec<u8>,
         stood: Option<[Option<f32>; 3]>,
     ) {
         if self.finish_actor_draft(cx, layer) || before.is_empty() {
             return;
         }
-        self.quick_shown = None;
-        self.end_gpu_preview();
         let Some(model) = crate::figure::of_layer(&cx.world.arena, layer) else {
             return;
         };
@@ -853,36 +852,47 @@ impl SuePaint {
         if now == *base && went.is_none() {
             // Nothing to keep: the pixels from before the drag, not its
             // preview.
-            self.put_back_pixels(cx, layer, before);
+            self.end_quick_view();
+            self.put_back_pixels(cx, layer, &before);
             return;
         }
-        if let Ok(entity) = cx.world.arena.get_by_id_mut(model) {
-            entity
-                .properties_mut()
-                .set(crate::figure::POSE, base.to_text());
-            if let (Some(stood), Some(_)) = (stood, went) {
-                stand_back(entity, stood);
-            }
-        }
-        if let Some(into) =
-            doc::raster_mut(&mut cx.world.arena, layer).and_then(sue_core::RasterTile2D::bytes_mut)
-            && into.len() == before.len()
-        {
-            into.copy_from_slice(before);
-        }
-        let edit = match went {
-            Some(stands) => crate::figure::set_pose_placed(
-                &cx.world.arena,
-                layer,
-                &now,
-                stands,
-                &tr!("figure-move"),
-            ),
-            None => crate::figure::set_pose(&cx.world.arena, layer, &now, &tr!("pose")),
+        let label = if went.is_some() {
+            tr!("figure-move")
+        } else {
+            tr!("pose")
         };
-        if let Some(edit) = edit {
-            Self::apply(cx, edit);
-        }
+        // The preview stays until it is drawn finely; then everything is
+        // back as it was, and the pose is one step.
+        let base = base.to_text();
+        let back: later::Done = Box::new(move |paint, cx| {
+            paint.end_quick_view();
+            if let Ok(entity) = cx.world.arena.get_by_id_mut(model) {
+                entity.properties_mut().set(crate::figure::POSE, base);
+                if let (Some(stood), Some(_)) = (stood, went) {
+                    stand_back(entity, stood);
+                }
+            }
+            paint.put_back_pixels(cx, layer, &before);
+        });
+        let long = later::takes_long(raster_pixels(&cx.world.arena, layer));
+        let named = label.clone();
+        self.later_after(cx, &label, long, Some(back), move |arena, _| {
+            let edit = match went {
+                Some(stands) => crate::figure::set_pose_placed(arena, layer, &now, stands, &named),
+                None => crate::figure::set_pose(arena, layer, &now, &named),
+            };
+            Ok(Box::new(move |_, cx| {
+                if let Some(edit) = edit {
+                    Self::apply(cx, edit);
+                }
+            }))
+        });
+    }
+
+    /// What a drag of a 3D layer showed quickly shows no more.
+    fn end_quick_view(&mut self) {
+        self.quick_shown = None;
+        self.end_gpu_preview();
     }
 
     /// Records a drag of a 3D layer's camera, its object's placement or a
@@ -895,23 +905,24 @@ impl SuePaint {
         cx: &mut AppletContext<'_>,
         layer: EntityId,
         base: crate::three::View3D,
-        before: &[u8],
+        before: Vec<u8>,
     ) {
         if self.finish_actor_draft(cx, layer) {
             return;
         }
-        self.quick_shown = None;
-        self.end_gpu_preview();
         let Some(draft) = self.three_draft.take().filter(|draft| draft.layer == layer) else {
+            self.end_quick_view();
             if !before.is_empty() {
-                self.finish_view3d_plain(cx, layer, base, before);
+                self.finish_view3d_plain(cx, layer, base, &before);
             }
             return;
         };
         let arena = &cx.world.arena;
         if !draft.lighting_current(self, arena) {
-            if draft.shown == shown_now(arena, layer, draft.model) {
-                self.restore_draft(cx, &draft, before);
+            let shown = draft.shown == shown_now(arena, layer, draft.model);
+            self.end_quick_view();
+            if shown {
+                self.restore_draft(cx, &draft, &before);
             }
             return;
         }
@@ -971,19 +982,6 @@ impl SuePaint {
         // Only a change to the underlying layer needs a new static raster.
         let redraw = !layer_changed.is_empty() || !model_changed.is_empty();
         let live_world = crate::three::world::is_world(arena, layer);
-        let drawn = if redraw && !live_world {
-            crate::three::buffers_of(arena, layer, &view, size)
-                .and_then(|buffers| crate::three::draw(&buffers, &view))
-        } else {
-            None
-        };
-        // Back as it was.
-        self.restore_draft(cx, &draft, before);
-        if (redraw && !live_world && drawn.is_none())
-            || (!redraw && camera.is_none() && light.is_none())
-        {
-            return;
-        }
         let shaped = model_changed.iter().any(|(key, _)| BODY_KEYS.contains(key));
         let looks = model_changed.iter().any(|(key, _)| LOOK_KEYS.contains(key));
         let label = if shaped {
@@ -1006,32 +1004,64 @@ impl SuePaint {
                 edit = edit.then(SetProperty::new(model, key, value));
             }
         }
-        if let Some(drawn) = drawn {
-            edit = edit.then(ReplaceComponent::new(layer, drawn, &label));
-        }
-        if let Some((time, view)) = light {
-            let step = motion::light::key_with_camera(
-                &cx.world.arena,
-                layer,
-                time,
-                &view,
-                motion::Ease::Smooth,
-                camera.map(|_| self.extras.world.shots.for_camera(layer)),
-            );
-            match step {
-                Ok(step) => edit = edit.then(step),
-                Err(error) => return cx.fail(error),
+        let fine = redraw && !live_world;
+        let kept = move |drawn: Option<sue_core::RasterTile2D>,
+                         label: &str,
+                         paint: &mut Self,
+                         cx: &mut AppletContext<'_>| {
+            if (fine && drawn.is_none()) || (!redraw && camera.is_none() && light.is_none()) {
+                return;
             }
-        } else if let Some((time, view)) = camera {
-            edit = edit.then(motion::key_camera(
-                &cx.world.arena,
-                layer,
-                time,
-                &view,
-                self.extras.world.shots.for_camera(layer),
-            ));
-        }
-        Self::apply(cx, edit);
+            let mut edit = edit;
+            if let Some(drawn) = drawn {
+                edit = edit.then(ReplaceComponent::new(layer, drawn, label));
+            }
+            if let Some((time, view)) = light {
+                let step = motion::light::key_with_camera(
+                    &cx.world.arena,
+                    layer,
+                    time,
+                    &view,
+                    motion::Ease::Smooth,
+                    camera.map(|_| paint.extras.world.shots.for_camera(layer)),
+                );
+                match step {
+                    Ok(step) => edit = edit.then(step),
+                    Err(error) => return cx.fail(error),
+                }
+            } else if let Some((time, view)) = camera {
+                edit = edit.then(motion::key_camera(
+                    &cx.world.arena,
+                    layer,
+                    time,
+                    &view,
+                    paint.extras.world.shots.for_camera(layer),
+                ));
+            }
+            Self::apply(cx, edit);
+        };
+        // The preview stays until it is drawn finely; then everything is
+        // back as it was, and what changed is one step.
+        let back: later::Done = Box::new(move |paint, cx| {
+            paint.end_quick_view();
+            paint.restore_draft(cx, &draft, &before);
+        });
+        let long = fine && later::takes_long(later::pixels(size));
+        let kept = std::sync::Arc::new(std::sync::Mutex::new(Some(kept)));
+        let named = label.clone();
+        self.later_after(cx, &label, long, Some(back), move |arena, _| {
+            let drawn = fine
+                .then(|| crate::three::buffers_of(arena, layer, &view, size))
+                .flatten()
+                .and_then(|buffers| crate::three::draw(&buffers, &view));
+            let (kept, named) = (std::sync::Arc::clone(&kept), named.clone());
+            Ok(Box::new(move |paint, cx| {
+                let kept = kept.lock().ok().and_then(|mut kept| kept.take());
+                if let Some(kept) = kept {
+                    kept(drawn, &named, paint, cx);
+                }
+            }))
+        });
     }
 
     /// [`Self::finish_view3d`] without a draft: back to `base` and
@@ -1125,14 +1155,14 @@ impl SuePaint {
                 base,
                 before,
                 ..
-            }) => self.finish_view3d(cx, layer, base, &before),
+            }) => self.finish_view3d(cx, layer, base, before),
             Some(super::Gesture::Pose {
                 layer,
                 base,
                 before,
                 stood,
                 ..
-            }) => self.finish_pose(cx, layer, &base, &before, Some(stood)),
+            }) => self.finish_pose(cx, layer, &base, before, Some(stood)),
             _ => {}
         }
     }
@@ -1150,12 +1180,12 @@ impl SuePaint {
         if let Some((layer, base, before)) = self.pose_before.take() {
             self.pending_pose = None;
             self.pose_release = false;
-            self.finish_pose(cx, layer, &base, &before, None);
+            self.finish_pose(cx, layer, &base, before, None);
         }
         if let Some((layer, base, before)) = self.view3d_before.take() {
             self.pending_view3d = None;
             self.view3d_release = false;
-            self.finish_view3d(cx, layer, base, &before);
+            self.finish_view3d(cx, layer, base, before);
         }
     }
 
@@ -1531,22 +1561,20 @@ impl SuePaint {
         let Some(picture) = self.picture() else {
             return;
         };
-        match ink.convert_at(
-            &cx.world.arena,
-            picture,
-            layer,
-            settings,
-            self.timeline_time_3d(&cx.world.arena),
-        ) {
-            Ok((edit, active)) => {
+        let long = later::takes_long(later::picture_pixels(&cx.world.arena, picture));
+        let time = self.timeline_time_3d(&cx.world.arena);
+        let (ink, settings) = (*ink, *settings);
+        let label = tr!("lt-3d-title");
+        self.later(cx, &label, long, move |arena, _| {
+            let (edit, active) = ink.convert_at(arena, picture, layer, &settings, time)?;
+            Ok(Box::new(move |paint, cx| {
                 if Self::apply(cx, edit)
-                    && let Some(doc) = self.doc_mut()
+                    && let Some(doc) = paint.doc_mut()
                 {
                     doc.layer = Some(active);
                 }
-            }
-            Err(error) => cx.fail(error),
-        }
+            }))
+        });
     }
 }
 
@@ -1718,6 +1746,11 @@ fn stand_at(entity: &mut sue_core::Entity, position: [f32; 3]) {
     ] {
         entity.properties_mut().set(key, f64::from(value));
     }
+}
+
+/// How many pixels layer `layer` has.
+fn raster_pixels(arena: &sue_core::Arena, layer: EntityId) -> u64 {
+    doc::raster(arena, layer).map_or(0, |raster| later::pixels([raster.width(), raster.height()]))
 }
 
 /// Puts the figure model `entity` back where it `stood` before a

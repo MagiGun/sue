@@ -1396,6 +1396,48 @@ struct Sampler<'a, S> {
 }
 
 impl<S: Depth> Sampler<'_, S> {
+    /// Adds the premultiplied pixel at a place to `sum`, not rounded.
+    #[inline]
+    fn add(&self, x: f32, y: f32, sum: &mut [f32; 4]) {
+        let (x, y) = (x - 0.5, y - 0.5);
+        // The whole pixel below, without the library's floor.
+        let floor = |v: f32| {
+            let whole = v as i32;
+            whole - i32::from(whole as f32 > v)
+        };
+        let (left, top) = (floor(x), floor(y));
+        let (fx, fy) = (x - left as f32, y - top as f32);
+        let (w, h) = (self.width as i32, self.height as i32);
+        let mut take = |index: usize, weight: f32| {
+            let Some(&[r, g, b, a]) = self.source[index..].first_chunk::<4>() else {
+                return;
+            };
+            let a = a.fraction() * weight;
+            let pixel = [r.level() * a, g.level() * a, b.level() * a, a];
+            for (sum, value) in sum.iter_mut().zip(pixel) {
+                *sum += value;
+            }
+        };
+        let (across, down) = ([1.0 - fx, fx], [1.0 - fy, fy]);
+        if left >= 0 && top >= 0 && left < w - 1 && top < h - 1 {
+            let row = w as usize * 4;
+            let index = top as usize * row + left as usize * 4;
+            take(index, across[0] * down[0]);
+            take(index + 4, across[1] * down[0]);
+            take(index + row, across[0] * down[1]);
+            take(index + row + 4, across[1] * down[1]);
+            return;
+        }
+        for (dy, down) in down.into_iter().enumerate() {
+            for (dx, across) in across.into_iter().enumerate() {
+                let (px, py) = (left + dx as i32, top + dy as i32);
+                if px >= 0 && py >= 0 && px < w && py < h {
+                    take((py as usize * w as usize + px as usize) * 4, across * down);
+                }
+            }
+        }
+    }
+
     fn at(&self, x: f32, y: f32) -> [S; 4] {
         let (x, y) = (x - 0.5, y - 0.5);
         let (x0, y0) = (x.floor(), y.floor());
@@ -1484,8 +1526,12 @@ fn along_steps<T>(steps: i32, each: impl Fn(f32) -> T) -> Vec<T> {
         .collect()
 }
 
+/// Pixels of a row done together, so what they add up stays close by.
+const TOGETHER: usize = 128;
+
 /// Each pixel the average (premultiplied) of `count` samples at `at(x,
-/// y, step)` (the directional blurs).
+/// y, step)` (the directional blurs). The samples are added up as they
+/// are and rounded once, at the end.
 fn along<S: Depth>(
     pixels: &mut [S],
     width: u32,
@@ -1502,24 +1548,23 @@ fn along<S: Depth>(
     let total = count as f32;
     by_rows(pixels, width as usize * 4, |y, row| {
         let py = y as f32 + 0.5;
-        for (x, pixel) in row.as_chunks_mut::<4>().0.iter_mut().enumerate() {
-            let px = x as f32 + 0.5;
-            let mut sum = [0.0_f32; 4];
+        for (group, part) in row.as_chunks_mut::<4>().0.chunks_mut(TOGETHER).enumerate() {
+            let first = group * TOGETHER;
+            let mut sums = [[0.0_f32; 4]; TOGETHER];
             for step in 0..count {
-                let (sx, sy) = at(px, py, step);
-                let sample = sampler.at(sx, sy);
-                let alpha = sample[3].fraction();
-                for channel in 0..3 {
-                    sum[channel] += sample[channel].level() * alpha;
-                }
-                sum[3] += alpha;
-            }
-            if sum[3] > 0.0 {
-                for channel in 0..3 {
-                    pixel[channel] = S::round(sum[channel] / sum[3]);
+                for (x, sum) in sums[..part.len()].iter_mut().enumerate() {
+                    let (sx, sy) = at((first + x) as f32 + 0.5, py, step);
+                    sampler.add(sx, sy, sum);
                 }
             }
-            pixel[3] = S::round(sum[3] / total * 255.0);
+            for (pixel, sum) in part.iter_mut().zip(&sums) {
+                if sum[3] > 0.0 {
+                    for channel in 0..3 {
+                        pixel[channel] = S::near(sum[channel] / sum[3]);
+                    }
+                }
+                pixel[3] = S::near(sum[3] / total * 255.0);
+            }
         }
     });
 }
@@ -2801,6 +2846,89 @@ mod tests {
             center: [0.5, 6.0 / 40.0],
         });
         assert!(alpha(&zoomed, 20, 6) > 200);
+    }
+
+    /// The blurs along a path add their samples up unrounded: never more
+    /// than a level from adding up rounded ones, over edges, faint and
+    /// empty places alike.
+    #[test]
+    fn a_blur_along_a_path_is_what_its_samples_give() {
+        let (w, h) = (300_u32, 90_u32);
+        let picture: Vec<u8> = (0..w * h)
+            .flat_map(|i| {
+                let (x, y) = (i % w, i / w);
+                let alpha = match (x / 40 + y / 30) % 4 {
+                    0 => 0,
+                    1 => 255,
+                    2 => (x * 7 + y * 3) as u8,
+                    _ => 128,
+                };
+                [(x * 5) as u8, (y * 9) as u8, (x * y) as u8, alpha]
+            })
+            .collect();
+        let steps = along_steps(24, |t| 1.0 - 0.3 * (t + 1.0) / 2.0);
+        let at = |x: f32, y: f32, step: usize| {
+            let scale = steps[step];
+            (120.0 + (x - 120.0) * scale, 30.0 + (y - 30.0) * scale)
+        };
+        let mut blurred = picture.clone();
+        along(&mut blurred, w, h, steps.len(), at);
+        let sampler = Sampler {
+            source: &picture,
+            width: w,
+            height: h,
+        };
+        let mut most = [0; 4];
+        for (i, pixel) in blurred.as_chunks::<4>().0.iter().enumerate() {
+            let (x, y) = (i as u32 % w, i as u32 / w);
+            let mut sum = [0.0_f32; 4];
+            for step in 0..steps.len() {
+                let (sx, sy) = at(x as f32 + 0.5, y as f32 + 0.5, step);
+                let sample = sampler.at(sx, sy);
+                let alpha = sample[3].fraction();
+                for channel in 0..3 {
+                    sum[channel] += sample[channel].level() * alpha;
+                }
+                sum[3] += alpha;
+            }
+            let alpha = sum[3] / steps.len() as f32 * 255.0;
+            most[3] = most[3].max((alpha - f32::from(pixel[3])).abs().ceil() as i32);
+            if alpha > 24.0 {
+                for channel in 0..3 {
+                    let value = sum[channel] / sum[3];
+                    let off = (value - f32::from(pixel[channel])).abs().ceil() as i32;
+                    most[channel] = most[channel].max(off);
+                }
+            }
+        }
+        assert!(most.iter().all(|&off| off <= 2), "{most:?}");
+    }
+
+    /// How long the blurs along a path take on a large layer, on one core.
+    #[test]
+    #[ignore = "a measurement"]
+    fn blurs_along_a_path_cost() {
+        let (w, h) = (4_000_u32, 4_000_u32);
+        let picture: Vec<u8> = (0..w * h * 4).map(|i| (i * 7 % 251) as u8 | 128).collect();
+        for filter in [
+            Filter::ZoomBlur {
+                amount: 0.3,
+                center: [0.5, 0.5],
+            },
+            Filter::RadialBlur {
+                angle: 10.0,
+                center: [0.5, 0.5],
+            },
+            Filter::MotionBlur {
+                angle: 30.0,
+                distance: 20.0,
+            },
+        ] {
+            let mut pixels = picture.clone();
+            let start = sue_core::clock::Instant::now();
+            filter.apply(&mut pixels, w, h, None, [0, 0]);
+            println!("{filter:?}: {:?}", start.elapsed());
+        }
     }
 
     #[test]

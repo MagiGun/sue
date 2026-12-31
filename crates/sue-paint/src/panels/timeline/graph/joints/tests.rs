@@ -366,7 +366,7 @@ fn joint_graph_never_bakes_a_stale_or_invalid_pose_on_release() {
         assert!(paint.preview_figure(&cx.world.arena).is_some());
         paint.extras.world.selected = None;
         assert!(paint.preview_figure(&cx.world.arena).is_none());
-        paint.finish_pose(cx, layer, &base.pose, &[], None);
+        paint.finish_pose(cx, layer, &base.pose, Vec::new(), None);
         assert_eq!(cx.world.arena.get_by_id(layer).unwrap(), &original);
         paint.extras.world.selected = Some(layer);
         paint.doc_mut().unwrap().frame = 12;
@@ -385,7 +385,7 @@ fn joint_graph_never_bakes_a_stale_or_invalid_pose_on_release() {
         assert!(paint.figure_now(&cx.world.arena, layer).is_none());
         paint.preview_pose(cx, layer, &pose, None);
         assert!(paint.preview_figure(&cx.world.arena).is_none());
-        paint.finish_pose(cx, layer, &base.pose, &[], None);
+        paint.finish_pose(cx, layer, &base.pose, Vec::new(), None);
         assert_eq!(cx.world.arena.get_by_id(model).unwrap(), &still);
         assert_eq!(cx.world.arena.get_by_id(layer).unwrap(), &before);
     });

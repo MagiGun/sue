@@ -373,13 +373,16 @@ impl SuePaint {
         let Some(picture) = self.picture() else {
             return;
         };
-        match doc::flip_canvas(&cx.world.arena, picture, flip_h, flip_v, label) {
-            Ok(edit) if !edit.is_empty() => {
-                Self::apply(cx, edit);
-            }
-            Ok(_) => {}
-            Err(error) => cx.fail(error),
-        }
+        let long = takes_long(super::later::picture_pixels(&cx.world.arena, picture));
+        let named = label.to_owned();
+        self.later(cx, label, long, move |arena, _| {
+            let edit = doc::flip_canvas(arena, picture, flip_h, flip_v, &named)?;
+            Ok(Box::new(move |_, cx| {
+                if !edit.is_empty() {
+                    Self::apply(cx, edit);
+                }
+            }))
+        });
     }
 
     /// Edit, Outline Selection: a line `width` pixels wide along the

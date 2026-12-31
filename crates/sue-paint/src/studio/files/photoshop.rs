@@ -3,6 +3,7 @@
 //! a review since an existing file may hold more than Sue can write.
 
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 
 use sue_core::EntityId;
 use sue_io::psd::{self, PsdFeatures};
@@ -11,6 +12,7 @@ use sue_wm::{AppletContext, FilePick, ShellRequest, Theme};
 
 use super::replace::{Guard, Step};
 use super::{SuePaint, export_dir, fail_save, file_name, free_path, me_id};
+use crate::studio::later;
 
 #[derive(Debug)]
 struct Output {
@@ -235,7 +237,30 @@ impl SuePaint {
             .filter(|doc| self.timeline_on && doc.picture == picture)
             .map(|doc| doc.frame);
         let press = self.proof_settings.output(arena, picture);
-        let encoded = crate::psd_io::encode_at(arena, picture, big, playhead, press.as_ref());
+        let long = later::takes_long(later::picture_pixels(arena, picture));
+        let ready = Arc::new(Mutex::new(Some((guard, path.to_owned()))));
+        self.later(cx, &file_name(path), long, move |arena, _| {
+            let encoded = crate::psd_io::encode_at(arena, picture, big, playhead, press.as_ref());
+            let ready = Arc::clone(&ready);
+            Ok(Box::new(move |paint, cx| {
+                let ready = ready.lock().ok().and_then(|mut ready| ready.take());
+                if let Some((guard, path)) = ready {
+                    paint.photoshop_encoded(cx, picture, (guard, &path), encoded, (big, save_as));
+                }
+            }))
+        });
+    }
+
+    /// The file that [`Self::photoshop_copy`] made: written, or shown
+    /// first when something would be replaced or lost.
+    fn photoshop_encoded(
+        &mut self,
+        cx: &mut AppletContext<'_>,
+        picture: EntityId,
+        (guard, path): (Guard, &Path),
+        encoded: Result<(Vec<u8>, PsdFeatures), String>,
+        (big, save_as): (bool, bool),
+    ) {
         let (bytes, features) = match encoded {
             Ok(encoded) => encoded,
             Err(error) => {
@@ -250,6 +275,7 @@ impl SuePaint {
                 return;
             }
         };
+        let arena = &cx.world.arena;
         let mut details = details(features);
         if crate::anim::timeline(arena, picture).is_some() {
             details.push(tr!("psd-timeline"));

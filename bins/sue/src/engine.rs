@@ -259,6 +259,26 @@ impl Engine {
         }
     }
 
+    /// Keeps what can be undone within `bytes` of memory, over every
+    /// document that is open: on a huge canvas each filter or fill keeps
+    /// the layer as it was, which would fill the computer's memory in the
+    /// end. The documents that are not on screen give up their oldest
+    /// steps first; the last two steps of each stay whatever they hold.
+    pub fn keep_histories_within(&mut self, bytes: usize) {
+        let aside: usize = self.parked.values().map(UndoStack::held).sum();
+        if self.history.held().saturating_add(aside) <= bytes {
+            return;
+        }
+        let mut over = (self.history.held() + aside).saturating_sub(bytes);
+        for parked in self.parked.values_mut() {
+            let held = parked.held();
+            parked.keep_within(held.saturating_sub(over), 2);
+            over = over.saturating_sub(held - parked.held());
+        }
+        let held = self.history.held();
+        self.history.keep_within(held.saturating_sub(over), 2);
+    }
+
     /// Forgets every history (a project replaced the open one, so their
     /// steps name entities that are gone).
     pub fn forget_histories(&mut self) {

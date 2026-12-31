@@ -29,6 +29,14 @@ pub struct Entity {
     unread: Unread,
 }
 
+impl Entity {
+    /// The memory its pixels take, in bytes ([`ComponentData::held`]).
+    #[must_use]
+    pub fn held(&self) -> usize {
+        self.components.values().map(ComponentData::held).sum()
+    }
+}
+
 /// What a newer Sue wrote into an entity and this build cannot read. It is
 /// kept as bytes and written back where it stood (Rule 3).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

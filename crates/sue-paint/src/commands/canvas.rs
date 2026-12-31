@@ -12,7 +12,7 @@
 use sue_wm::{AppletContext, Call, Command, Flags};
 
 use crate::doc;
-use crate::studio::SuePaint;
+use crate::studio::{SuePaint, later};
 
 /// Rotate 90 Degrees Left: the canvas a quarter turn counterclockwise.
 fn rotate_left(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
@@ -46,17 +46,23 @@ impl SuePaint {
         let Some(picture) = self.picture() else {
             return;
         };
-        match doc::rotate_canvas(&cx.world.arena, picture, clockwise) {
-            Ok(edit) => {
+        let long = later::takes_long(later::picture_pixels(&cx.world.arena, picture));
+        let label = if clockwise {
+            tr!("rotate-90-degrees-right")
+        } else {
+            tr!("rotate-90-degrees-left")
+        };
+        self.later(cx, &label, long, move |arena, _| {
+            let edit = doc::rotate_canvas(arena, picture, clockwise)?;
+            Ok(Box::new(move |paint, cx| {
                 if Self::apply(cx, edit)
-                    && let Some(doc) = self.doc_mut()
+                    && let Some(doc) = paint.doc_mut()
                 {
                     doc.set_selection(None);
                     doc.view.fitted = false;
                 }
-            }
-            Err(error) => cx.fail(error),
-        }
+            }))
+        });
     }
 }
 

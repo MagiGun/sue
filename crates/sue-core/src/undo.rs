@@ -89,6 +89,13 @@ pub trait ReversibleTransaction<T>: Send {
     fn settle(&mut self, target: &mut T) {
         let _ = target;
     }
+
+    /// The memory this step keeps to be undone or redone, in bytes, about:
+    /// the pixels it holds. Zero for what weighs next to nothing. A step
+    /// may hold more once it is undone, or less.
+    fn held(&self) -> usize {
+        0
+    }
 }
 
 /// Identifies a node of an [`UndoStack`] tree.
@@ -113,6 +120,8 @@ struct Node<T> {
     children: Vec<NodeId>,
     preferred: Option<NodeId>,
     depth: usize,
+    /// What `txn` holds ([`ReversibleTransaction::held`]) as it is now.
+    held: usize,
 }
 
 /// Undo history as a tree of transactions.
@@ -121,9 +130,16 @@ struct Node<T> {
 /// becomes a sibling branch. [`redo`](Self::redo) follows the most recently
 /// created or visited branch, and [`checkout`](Self::checkout) can reach any
 /// node.
+///
+/// Nothing is ever forgotten by itself. Who owns the tree may give it a
+/// share of the memory ([`keep_within`](Self::keep_within)): the oldest
+/// steps then stay done for good, and [`first`](Self::first) is the state
+/// after them.
 pub struct UndoStack<T> {
     nodes: Vec<Node<T>>,
     cursor: NodeId,
+    first: NodeId,
+    held: usize,
 }
 
 impl<T> Default for UndoStack<T> {
@@ -153,9 +169,115 @@ impl<T> UndoStack<T> {
                 children: Vec::new(),
                 preferred: None,
                 depth: 0,
+                held: 0,
             }],
             cursor: NodeId::ROOT,
+            first: NodeId::ROOT,
+            held: 0,
         }
+    }
+
+    /// The earliest state [`undo`](Self::undo) reaches: the root, or the
+    /// state after the steps [`keep_within`](Self::keep_within) let go of.
+    #[must_use]
+    pub fn first(&self) -> NodeId {
+        self.first
+    }
+
+    /// The memory every step kept here holds
+    /// ([`ReversibleTransaction::held`]), in bytes, about.
+    #[must_use]
+    pub fn held(&self) -> usize {
+        self.held
+    }
+
+    /// Lets go of steps until the rest hold no more than `bytes`: first the
+    /// branches that Undo and Redo do not run through, then the oldest
+    /// steps, which stay done and can no longer be undone. The last `least`
+    /// steps done and what Redo would bring back are kept whatever they
+    /// hold. Says how many steps went.
+    pub fn keep_within(&mut self, bytes: usize, least: usize) -> usize {
+        let mut gone = 0;
+        while self.held > bytes {
+            let route = self.route();
+            let aside = route
+                .iter()
+                .flat_map(|node| &self.nodes[node.0].children)
+                .filter(|child| !route.contains(child))
+                .min()
+                .copied();
+            if let Some(branch) = aside {
+                gone += self.drop_branch(branch);
+                continue;
+            }
+            // The route alone is left: each state on it has one way on.
+            if self.depth() - self.nodes[self.first.0].depth <= least {
+                break;
+            }
+            let Some(&next) = route.get(1) else { break };
+            self.let_go(next);
+            self.nodes[self.first.0].children.clear();
+            self.nodes[self.first.0].preferred = None;
+            self.nodes[next.0].parent = None;
+            self.first = next;
+            gone += 1;
+        }
+        gone
+    }
+
+    /// The states from the first one through the cursor to the end of what
+    /// Redo brings back.
+    fn route(&self) -> Vec<NodeId> {
+        let mut route = Vec::new();
+        let mut node = Some(self.cursor);
+        while let Some(at) = node {
+            route.push(at);
+            node = self.nodes[at.0].parent;
+        }
+        route.reverse();
+        let mut at = self.cursor;
+        while let Some(next) = self.nodes[at.0].preferred {
+            route.push(next);
+            at = next;
+        }
+        route
+    }
+
+    /// Forgets the step to `node`, the node staying as a state.
+    fn let_go(&mut self, node: NodeId) {
+        let node = &mut self.nodes[node.0];
+        node.txn = None;
+        self.held -= std::mem::take(&mut node.held);
+    }
+
+    /// Takes `branch` and all that follows it out of the tree.
+    fn drop_branch(&mut self, branch: NodeId) -> usize {
+        let parent = self.parent_of(branch);
+        self.nodes[parent.0]
+            .children
+            .retain(|child| *child != branch);
+        let (mut gone, mut left) = (0, vec![branch]);
+        while let Some(node) = left.pop() {
+            self.let_go(node);
+            left.append(&mut self.nodes[node.0].children);
+            self.nodes[node.0].preferred = None;
+            self.nodes[node.0].parent = None;
+            gone += 1;
+        }
+        gone
+    }
+
+    /// `true` if `node` is still in the tree.
+    fn is_kept(&self, node: NodeId) -> bool {
+        node == self.first || self.nodes.get(node.0).is_some_and(|n| n.parent.is_some())
+    }
+
+    /// Weighs the step to `node` again: it was just done or undone.
+    fn weigh(&mut self, node: NodeId) {
+        let node = &mut self.nodes[node.0];
+        let now = node.txn.as_ref().map_or(0, |txn| txn.held());
+        self.held = self.held - node.held + now;
+        node.held = now;
     }
 
     /// Applies `txn` to `target` and records it as a child of the cursor.
@@ -210,6 +332,8 @@ impl<T> UndoStack<T> {
         let mut node = self.cursor;
         while node != since {
             let parent = self.parent_of(node);
+            self.held -= std::mem::take(&mut self.nodes[node.0].held);
+            self.nodes[node.0].parent = None;
             if let Some(txn) = self.nodes[node.0].txn.take() {
                 taken.push(txn);
             }
@@ -217,6 +341,10 @@ impl<T> UndoStack<T> {
             parent_node.children.retain(|child| *child != node);
             if parent_node.preferred == Some(node) {
                 parent_node.preferred = parent_node.children.last().copied();
+            }
+            // Other ways on from a step that leaves have nowhere to begin.
+            for branch in self.nodes[node.0].children.clone() {
+                self.drop_branch(branch);
             }
             node = parent;
         }
@@ -229,6 +357,8 @@ impl<T> UndoStack<T> {
         let id = NodeId(self.nodes.len());
         let parent = self.cursor;
         let depth = self.nodes[parent.0].depth + 1;
+        let held = txn.held();
+        self.held += held;
         self.nodes.push(Node {
             label: txn.label(),
             txn: Some(txn),
@@ -236,6 +366,7 @@ impl<T> UndoStack<T> {
             children: Vec::new(),
             preferred: None,
             depth,
+            held,
         });
         let parent_node = &mut self.nodes[parent.0];
         parent_node.children.push(id);
@@ -257,6 +388,7 @@ impl<T> UndoStack<T> {
         if let Some(txn) = self.nodes[current.0].txn.as_mut() {
             txn.revert(target)?;
         }
+        self.weigh(current);
         self.nodes[parent.0].preferred = Some(current);
         self.cursor = parent;
         Ok(true)
@@ -274,6 +406,7 @@ impl<T> UndoStack<T> {
         if let Some(txn) = self.nodes[next.0].txn.as_mut() {
             txn.apply(target)?;
         }
+        self.weigh(next);
         self.cursor = next;
         Ok(true)
     }
@@ -301,7 +434,7 @@ impl<T> UndoStack<T> {
     /// An unknown node, or the first transaction that fails. The cursor then
     /// stays on the last node that was reached.
     pub fn checkout(&mut self, target: &mut T, node: NodeId) -> Result<(), TxnError> {
-        if node.0 >= self.nodes.len() {
+        if !self.is_kept(node) {
             return Err(TxnError::new(format!("unknown undo node {}", node.0)));
         }
         let mut path_down = Vec::new();
@@ -353,10 +486,10 @@ impl<T> UndoStack<T> {
         self.nodes[self.cursor.0].depth
     }
 
-    /// `true` if the cursor is not at the root.
+    /// `true` if the cursor is not at the first state.
     #[must_use]
     pub fn can_undo(&self) -> bool {
-        self.cursor != NodeId::ROOT
+        self.cursor != self.first
     }
 
     /// `true` if the cursor has a child to redo.
@@ -418,7 +551,7 @@ impl<T> UndoStack<T> {
     /// change is part of the current state.
     #[must_use]
     pub fn is_applied(&self, node: NodeId) -> bool {
-        let Some(depth) = self.depth_of(node) else {
+        let Some(depth) = self.depth_of(node).filter(|_| self.is_kept(node)) else {
             return false;
         };
         let mut cursor = self.cursor;
@@ -429,11 +562,11 @@ impl<T> UndoStack<T> {
     }
 
     /// Every node in depth-first order: each node is followed by its subtree,
-    /// children in creation order. The root comes first.
+    /// children in creation order. The first state comes first.
     #[must_use]
     pub fn walk(&self) -> Vec<NodeId> {
         let mut order = Vec::with_capacity(self.nodes.len());
-        let mut stack = vec![NodeId::ROOT];
+        let mut stack = vec![self.first];
         while let Some(node) = stack.pop() {
             order.push(node);
             stack.extend(self.nodes[node.0].children.iter().rev());
@@ -441,12 +574,12 @@ impl<T> UndoStack<T> {
         order
     }
 
-    /// Labels from the first transaction to the cursor.
+    /// Labels from the first transaction kept to the cursor.
     #[must_use]
     pub fn history(&self) -> Vec<&str> {
         let mut labels = Vec::with_capacity(self.depth());
         let mut node = self.cursor;
-        while node != NodeId::ROOT {
+        while node != self.first {
             labels.push(self.nodes[node.0].label.as_str());
             node = self.parent_of(node);
         }
@@ -559,6 +692,86 @@ mod tests {
             (stack.undo_label(), stack.redo_label()),
             (None, Some("add 2"))
         );
+    }
+
+    /// A step that holds as many bytes as it adds.
+    struct Weighs(usize);
+
+    impl ReversibleTransaction<i64> for Weighs {
+        fn label(&self) -> String {
+            format!("weigh {}", self.0)
+        }
+        fn apply(&mut self, target: &mut i64) -> Result<(), TxnError> {
+            *target += self.0 as i64;
+            Ok(())
+        }
+        fn revert(&mut self, target: &mut i64) -> Result<(), TxnError> {
+            *target -= self.0 as i64;
+            Ok(())
+        }
+        fn held(&self) -> usize {
+            self.0
+        }
+    }
+
+    #[test]
+    fn a_tree_given_a_share_of_memory_lets_go_of_the_oldest_steps() {
+        let mut value = 0;
+        let mut stack = UndoStack::new();
+        let nodes: Vec<_> = (1..=5)
+            .map(|n| stack.apply(&mut value, Weighs(n * 10)).unwrap())
+            .collect();
+        assert_eq!((value, stack.held()), (150, 150));
+        assert_eq!(stack.keep_within(150, 1), 0);
+
+        // The two oldest go, and stay done.
+        assert_eq!(stack.keep_within(120, 1), 2);
+        assert_eq!((value, stack.held(), stack.len()), (150, 120, 5));
+        assert_eq!(stack.first(), nodes[1]);
+        assert_eq!(stack.history(), ["weigh 30", "weigh 40", "weigh 50"]);
+        assert_eq!(stack.walk(), nodes[1..].to_vec());
+        assert!(stack.checkout(&mut value, NodeId::ROOT).is_err());
+        assert!(stack.checkout(&mut value, nodes[0]).is_err());
+        assert!(!stack.is_applied(NodeId::ROOT) && stack.is_applied(nodes[1]));
+        assert_eq!(stack.parent(nodes[1]), None);
+        while stack.undo(&mut value).unwrap() {}
+        assert_eq!((value, stack.cursor()), (30, nodes[1]));
+        assert!(!stack.can_undo() && stack.can_redo());
+
+        // What Redo brings back is never let go of.
+        assert_eq!(stack.keep_within(0, 1), 0);
+        while stack.redo(&mut value).unwrap() {}
+        assert_eq!(value, 150);
+
+        // The last steps stay, whatever they hold.
+        assert_eq!(stack.keep_within(0, 2), 1);
+        assert_eq!((stack.held(), stack.first()), (90, nodes[2]));
+        assert!(stack.take_since(NodeId::ROOT).is_empty());
+        assert_eq!(stack.take_since(nodes[2]).len(), 2);
+        assert_eq!((stack.held(), stack.can_undo()), (0, false));
+    }
+
+    #[test]
+    fn branches_go_before_the_steps_that_led_here() {
+        let mut value = 0;
+        let mut stack = UndoStack::new();
+        let first = stack.apply(&mut value, Weighs(1)).unwrap();
+        let branch = stack.apply(&mut value, Weighs(2)).unwrap();
+        stack.apply(&mut value, Weighs(4)).unwrap();
+        stack.checkout(&mut value, first).unwrap();
+        let here = stack.apply(&mut value, Weighs(8)).unwrap();
+        stack.apply(&mut value, Weighs(16)).unwrap();
+        stack.undo(&mut value).unwrap();
+        assert_eq!((value, stack.held()), (9, 31));
+        assert_eq!(stack.keep_within(25, 1), 2);
+        assert_eq!((value, stack.held()), (9, 25));
+        assert_eq!(stack.children(first), [here]);
+        assert!(stack.checkout(&mut value, branch).is_err());
+        assert_eq!(stack.first(), NodeId::ROOT);
+        assert!(stack.redo(&mut value).unwrap() && !stack.redo(&mut value).unwrap());
+        assert_eq!(value, 25);
+        while stack.undo(&mut value).unwrap() {}
+        assert_eq!(value, 0);
     }
 
     #[test]

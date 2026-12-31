@@ -31,6 +31,7 @@ mod p81_figures;
 mod p82_figures;
 mod paint_3d;
 mod paint_assets;
+mod paint_busy;
 mod paint_canvas;
 mod paint_canvas_chrome;
 mod paint_color;
@@ -200,6 +201,10 @@ pub(super) fn run(tour: &mut Tour<'_>) -> Result<(), String> {
     // Shading dialog's scenes alone.
     if std::env::var("SUE_SNAPSHOT_ONLY").as_deref() == Ok("ramp") {
         return paint_ramp::scenes(tour);
+    }
+    // `SUE_SNAPSHOT_ONLY=busy` runs the window about a long edit alone.
+    if std::env::var("SUE_SNAPSHOT_ONLY").as_deref() == Ok("busy") {
+        return paint_busy::scenes(tour);
     }
     // `SUE_SNAPSHOT_ONLY=comics` runs the scenes of a comic's pages going
     // out alone.

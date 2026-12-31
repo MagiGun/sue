@@ -4,15 +4,19 @@
 //! from the document as it is (its pixels are shared, not copied), and the
 //! canvas goes on: it can be looked round, zoomed and turned meanwhile.
 //! What was made is kept as one step once it is there. Whatever changes
-//! the document next (a press on the canvas, a command, Undo) waits for
-//! it, so the steps keep their order.
+//! the document next (a press on the canvas, a key, a click on a palette)
+//! comes after it, so the steps keep their order: it waits a moment, and
+//! then a small window says what is being worked on and can stop it. The
+//! interface never stands still.
 
+use std::cell::Cell;
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use sue_core::clock::Instant;
 use sue_core::{Arena, JobHandle, JobPool};
 use sue_wm::AppletContext;
+use sue_wm::ui::{Dialog, Space, Spinner, TextRole};
 
 use super::SuePaint;
 
@@ -23,6 +27,35 @@ const MOST_AT_ONCE: u64 = 4 << 20;
 
 /// After this long the pointer says that something is under way.
 const NOTICED: Duration = Duration::from_millis(150);
+
+/// How long what comes next waits for it before it is said that something
+/// is still being worked out.
+const SOON: Duration = Duration::from_millis(400);
+
+/// Who waits for an edit that is worked out beside the interface, and how
+/// long.
+#[doc(hidden)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Patience {
+    /// What comes next waits a moment, then a window says what is going on:
+    /// what people get.
+    Moment,
+    /// What comes next waits as long as it takes.
+    NextStep,
+    /// The very next frame does (tests and pictures, where a step is to be
+    /// there at once however slow the machine).
+    NextFrame,
+}
+
+thread_local! {
+    static PATIENCE: Cell<Patience> = const { Cell::new(Patience::Moment) };
+}
+
+/// How long this thread's interface waits for edits from now on.
+#[doc(hidden)]
+pub fn wait_for_edits(patience: Patience) {
+    PATIENCE.set(patience);
+}
 
 /// Told whether the work is not wanted any more.
 pub(crate) type Stop<'a> = &'a dyn Fn() -> bool;
@@ -43,6 +76,12 @@ pub(crate) struct Later {
     /// The document it is worked out from.
     revision: u64,
     begun: Instant,
+    /// Something came that has to wait for it: a window says so.
+    asked: bool,
+    /// The window has been drawn.
+    shown: bool,
+    /// How often it was begun anew for a changed document.
+    again: u8,
 }
 
 impl std::fmt::Debug for Later {
@@ -54,10 +93,11 @@ impl std::fmt::Debug for Later {
     }
 }
 
-/// The one worker that does them.
+/// The worker that does them, and one more for when an edit given up is
+/// still on its way out.
 fn worker() -> &'static JobPool {
     static WORKER: OnceLock<JobPool> = OnceLock::new();
-    WORKER.get_or_init(|| JobPool::new(1))
+    WORKER.get_or_init(|| JobPool::new(2))
 }
 
 /// Whether work on so many pixels takes longer than a frame has.
@@ -68,6 +108,12 @@ pub(crate) fn takes_long(pixels: u64) -> bool {
 /// How many pixels a canvas of `size` has.
 pub(crate) fn pixels([width, height]: [u32; 2]) -> u64 {
     u64::from(width) * u64::from(height)
+}
+
+/// How many pixels picture `picture` has.
+pub(crate) fn picture_pixels(arena: &Arena, picture: sue_core::EntityId) -> u64 {
+    let entity = arena.get_by_id(picture).ok();
+    entity.and_then(sue_model::picture::size).map_or(0, pixels)
 }
 
 fn start(label: &str, work: &Arc<Work>, arena: &Arena) -> JobHandle<Result<Done, String>> {
@@ -122,6 +168,9 @@ impl SuePaint {
             back,
             revision: cx.world.arena.revision(),
             begun: Instant::now(),
+            asked: false,
+            shown: false,
+            again: 0,
         });
     }
 
@@ -141,16 +190,120 @@ impl SuePaint {
     }
 
     /// Every frame: keeps what the worker has made by now.
-    pub(super) fn poll_later(&mut self, ctx: &egui::Context, cx: &mut AppletContext<'_>) {
+    pub(super) fn poll_later(&mut self, cx: &mut AppletContext<'_>) {
         let Some(later) = &mut self.later else {
             return;
         };
-        if later.job.is_finished() {
+        if PATIENCE.get() == Patience::NextFrame {
             self.settle_later(cx);
-            ctx.request_repaint();
-        } else {
-            ctx.request_repaint_after(Duration::from_millis(8));
+            return;
         }
+        if !later.job.is_finished() {
+            return;
+        }
+        let revision = cx.world.arena.revision();
+        if later.revision != revision && later.again < 3 {
+            // Of a document that is no more: once more, of this one.
+            later.again += 1;
+            later.revision = revision;
+            later.job = start(&later.label, &later.work, &cx.world.arena);
+            return;
+        }
+        self.settle_later(cx);
+    }
+
+    /// The start of a frame, and again before the studio is drawn: Esc
+    /// gives an edit up that is still being worked out. Any other key, or
+    /// a press elsewhere than on the canvas, finds it done or is not
+    /// heard while the window about it is there.
+    pub(super) fn guard_later(
+        &mut self,
+        ctx: &egui::Context,
+        layer: egui::LayerId,
+        cx: &mut AppletContext<'_>,
+    ) {
+        let Some(asked) = self.later.as_ref().map(|later| later.asked) else {
+            return;
+        };
+        if ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
+            self.cancel_later(cx);
+            return;
+        }
+        use egui::{Event, Key};
+        // The hand goes round the canvas meanwhile.
+        let hand = |event: &Event| {
+            matches!(
+                event,
+                Event::Key {
+                    key: Key::Space,
+                    ..
+                }
+            )
+        };
+        let hand = ctx.input(|input| input.events.iter().any(hand));
+        if !asked && (hand || !self.engine_barrier(ctx, layer) || self.later_is_done(cx)) {
+            return;
+        }
+        ctx.input_mut(|input| {
+            let heard = |event: &Event| {
+                !matches!(
+                    event,
+                    Event::Key { pressed: true, .. }
+                        | Event::Text(_)
+                        | Event::Paste(_)
+                        | Event::Copy
+                        | Event::Cut
+                )
+            };
+            input.events.retain(heard);
+        });
+    }
+
+    /// Whether what comes next finds the edit done, after a moment's wait
+    /// for it. Where it does not, a window says what is being worked on.
+    pub(crate) fn later_is_done(&mut self, cx: &mut AppletContext<'_>) -> bool {
+        let Some(later) = &mut self.later else {
+            return true;
+        };
+        if PATIENCE.get() != Patience::Moment || later.job.finishes_within(SOON) {
+            self.settle_later(cx);
+            return true;
+        }
+        later.asked = true;
+        false
+    }
+
+    /// The window about an edit something waits for. Whether it has just
+    /// come up: from then on it keeps every press for itself.
+    pub(super) fn show_later(&mut self, ctx: &egui::Context, cx: &mut AppletContext<'_>) -> bool {
+        let Some(later) = &mut self.later else {
+            return false;
+        };
+        // Looked after until it is there.
+        ctx.request_repaint_after(Duration::from_millis(8));
+        if !later.asked {
+            return false;
+        }
+        let first = !std::mem::replace(&mut later.shown, true);
+        let theme = cx.theme;
+        let shown = Dialog::new("sue-paint-later", &later.label, theme)
+            .width(420.0)
+            .no_close_button()
+            .cancel()
+            .show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = theme.space(Space::P8);
+                    let words = tr!("later-working");
+                    Spinner::new().label(&words).show(ui, theme);
+                    let font = theme.text_font(TextRole::Body);
+                    let words = egui::RichText::new(words).font(font).color(theme.text);
+                    ui.add(egui::Label::new(words).wrap());
+                });
+            });
+        if shown.answer.is_some() {
+            self.cancel_later(cx);
+        }
+        first
     }
 
     /// The pointer while something has been worked on for a while.

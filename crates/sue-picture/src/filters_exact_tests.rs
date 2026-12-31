@@ -461,6 +461,25 @@ fn the_faster_filters_give_the_very_same_bytes() {
             filter.apply(&mut new, size[0], size[1], selection, [7, -5]);
             let mut old = before.clone();
             old_apply(filter, &mut old, size[0], size[1], selection, [7, -5]);
+            if matches!(
+                filter,
+                Filter::MotionBlur { .. } | Filter::RadialBlur { .. } | Filter::ZoomBlur { .. }
+            ) {
+                // Their samples are added up unrounded now.
+                let shown = |pixel: &[u8; 4]| {
+                    let alpha = f32::from(pixel[3]) / 255.0;
+                    pixel.map(f32::from).map(|value| value * alpha)
+                };
+                let off = new.as_chunks().0.iter().zip(old.as_chunks().0);
+                let most = off
+                    .flat_map(|(new, old)| {
+                        let (new, old) = (shown(new), shown(old));
+                        [0, 1, 2].map(|channel| (new[channel] - old[channel]).abs())
+                    })
+                    .fold(0.0, f32::max);
+                assert!(most <= 2.0, "{filter:?}: {most}");
+                continue;
+            }
             assert!(new == old, "{filter:?}, selection {}", selection.is_some());
         }
     }
