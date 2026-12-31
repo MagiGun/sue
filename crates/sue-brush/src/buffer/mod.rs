@@ -22,14 +22,17 @@
 //! Tiles are owned values in a sorted map, so the buffer can move to a
 //! worker and back (P3-6) and every walk over it goes the same way.
 
+mod set;
 mod tile;
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use sue_core::{PixelFormat, RasterTile2D};
 
 use crate::raster::kernel::{Channel, FULL, Ink, paint_row};
 use crate::raster::{Capsule, Dab, Disc, PixelRect, Ribbon, RoundTip, Shape};
+pub use set::TileSet;
 use tile::Tile;
 pub use tile::{AREA, Combine, TILE, TileKey};
 
@@ -85,6 +88,8 @@ pub struct StrokeBuffer {
     /// the pixels of it that may have changed.
     dirty: BTreeMap<TileKey, PixelRect>,
     counters: Counters,
+    /// The tiles it takes paint in, when not all of them matter.
+    only: Option<Arc<TileSet>>,
 }
 
 impl StrokeBuffer {
@@ -95,6 +100,12 @@ impl StrokeBuffer {
             combine,
             ..Self::default()
         }
+    }
+
+    /// Takes paint in the tiles `only` from now on: what a stroke lays
+    /// elsewhere is not worked out. What it lays in them is the same.
+    pub fn keep_to(&mut self, only: Option<Arc<TileSet>>) {
+        self.only = only;
     }
 
     /// How coverage adds up in this buffer.
@@ -445,6 +456,7 @@ impl Painter<'_> {
         if rect.is_empty() {
             return;
         }
+        let only = self.buffer.only.clone();
         let combine = self.buffer.combine;
         let width = (rect.x1 - rect.x0) as usize;
         let mut values = [0_u16; TILE as usize];
@@ -456,6 +468,10 @@ impl Painter<'_> {
                 let key = TileKey::of_pixel(x0, y);
                 let [ox, oy] = key.origin();
                 let x1 = rect.x1.min(ox + TILE);
+                if only.as_ref().is_some_and(|only| !only.has(key)) {
+                    x0 = x1;
+                    continue;
+                }
                 let mut any = false;
                 for x in x0..x1 {
                     let q = quantize(row[(x - rect.x0) as usize]);
@@ -499,7 +515,8 @@ impl Painter<'_> {
     /// row over each row's span only, so a long thin shape at a slant
     /// costs its pixels, not the tiles of its bounding box.
     pub fn fill(&mut self, shape: &impl Shape) {
-        let rect = shape.bounds();
+        let only = self.buffer.only.clone();
+        let rect = held_to(shape.bounds(), only.as_deref());
         if rect.is_empty() {
             return;
         }
@@ -526,6 +543,10 @@ impl Painter<'_> {
                 let key = TileKey::of_pixel(x0, y);
                 let [ox, oy] = key.origin();
                 let x1 = to.min(ox + TILE);
+                if only.as_ref().is_some_and(|only| !only.has(key)) {
+                    x0 = x1;
+                    continue;
+                }
                 let mut any = false;
                 for x in x0..x1 {
                     let q = quantize(shape.coverage([x as f32 + 0.5, cy]));
@@ -565,7 +586,21 @@ impl Painter<'_> {
     }
 }
 
-/// Coverage 0 to 1 as 16 bits, rounded to nearest; not a number is none.
+/// `rect` cut to the box around the tiles `only`.
+pub(crate) fn held_to(rect: PixelRect, only: Option<&TileSet>) -> PixelRect {
+    let Some(only) = only else {
+        return rect;
+    };
+    let all = only.rect();
+    let (x0, y0) = (rect.x0.max(all.x0), rect.y0.max(all.y0));
+    PixelRect {
+        x0,
+        y0,
+        x1: rect.x1.min(all.x1).max(x0),
+        y1: rect.y1.min(all.y1).max(y0),
+    }
+}
+
 /// Notes that the pixels of `rect` in tile `key` changed.
 fn mark(tiles: &mut BTreeMap<TileKey, PixelRect>, key: TileKey, rect: PixelRect) {
     tiles
@@ -579,6 +614,7 @@ fn mark(tiles: &mut BTreeMap<TileKey, PixelRect>, key: TileKey, rect: PixelRect)
         .or_insert(rect);
 }
 
+/// Coverage 0 to 1 as 16 bits, rounded to nearest; not a number is none.
 fn quantize(c: f32) -> u16 {
     if c.is_nan() {
         return 0;

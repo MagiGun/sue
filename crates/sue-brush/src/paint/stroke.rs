@@ -27,7 +27,7 @@ use super::plan::{PlanSettings, Planned, Planner, edge_of};
 use super::settings::{Behaviours, DualBrush, TipOrder};
 use super::stamp::{Tips, join_flat, stamp_coverage, stamp_coverage_shared};
 use super::wet::{Backdrop, MixingSpace, SharedTips, SplitLoad, Wet, WetCanvas, blender};
-use crate::buffer::{Combine, MergeError, StrokeBuffer, TILE, TileKey};
+use crate::buffer::{Combine, MergeError, StrokeBuffer, TILE, TileKey, TileSet};
 use crate::input::{Pipeline, StrokePoint};
 use crate::raster::{PixelRect, TipImage};
 use crate::texture::{Paper, StrokeTexture, Texture};
@@ -386,6 +386,28 @@ impl PaintStroke {
     #[must_use]
     pub fn failure(&self) -> Option<&str> {
         self.failed.as_deref()
+    }
+
+    /// Works out only what the finished stroke lays in the tiles `only`,
+    /// for a stroke painted again to mend a part of its layer: there it
+    /// is the same as without. A mixing stroke needs all of its way, and
+    /// a watercolor edge that blurs the whole stroke all of the stroke:
+    /// those are worked out whole.
+    pub(crate) fn keep_to(&mut self, only: &TileSet) {
+        let finish = self.finishing(false);
+        let apron = finish.apron();
+        if apron != 0 && !finish.masks_rim() {
+            return;
+        }
+        let only = Some(Arc::new(only.grown(apron)));
+        match &mut self.target {
+            Target::Coverage(buffer) => buffer.keep_to(only.clone()),
+            Target::Color(buffer) => buffer.keep_to(only.clone()),
+            Target::Wet(_) => return,
+        }
+        if let Some(dual) = &mut self.dual {
+            dual.buffer.keep_to(only);
+        }
     }
 
     /// `true` when the stroke mixes with the picture (a wet canvas).
@@ -945,6 +967,22 @@ impl PaintStroke {
             Target::Color(buffer) => keys.extend(buffer.keys()),
         }
         true
+    }
+
+    /// Every tile the finished stroke may lay a pixel in, those its
+    /// edge is blurred into with them.
+    pub(crate) fn extend_all_keys(&self, keys: &mut Vec<TileKey>) {
+        let finish = self.finishing(false);
+        let own: Vec<TileKey> = match &self.target {
+            Target::Wet(canvas) => return keys.extend(canvas.keys()),
+            Target::Coverage(buffer) => buffer.keys().collect(),
+            Target::Color(buffer) => buffer.keys().collect(),
+        };
+        if finish.masks_rim() || finish.apron() == 0 {
+            keys.extend(own);
+        } else {
+            keys.extend(TileSet::new(own).grown(finish.apron()).keys());
+        }
     }
 
     /// The pixels the stroke spans so far, or `None` when it is empty (a

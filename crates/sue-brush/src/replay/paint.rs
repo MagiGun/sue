@@ -5,7 +5,7 @@ use sue_model::BrushPreset;
 
 use super::ENGINE;
 use super::stroke::StoredStroke;
-use crate::buffer::MergeError;
+use crate::buffer::{MergeError, TileSet};
 use crate::input::{Kind, Pipeline, Sample};
 use crate::math::atan2;
 use crate::paint::finish::Field;
@@ -81,6 +81,19 @@ pub fn painted(
     copy: Option<&[f32; 6]>,
     backdrop: Option<&dyn Backdrop>,
 ) -> Result<PaintStroke, ReplayError> {
+    painted_in(stroke, preset, resources, copy, backdrop, None)
+}
+
+/// [`painted`], working out only what it lays in the tiles `only` when
+/// some are given and the stroke can be cut there.
+pub(super) fn painted_in(
+    stroke: &StoredStroke,
+    preset: &BrushPreset,
+    resources: Resources,
+    copy: Option<&[f32; 6]>,
+    backdrop: Option<&dyn Backdrop>,
+    only: Option<&TileSet>,
+) -> Result<PaintStroke, ReplayError> {
     if stroke.engine != ENGINE {
         return Err(ReplayError::Engine(stroke.engine));
     }
@@ -95,6 +108,9 @@ pub fn painted(
         pipeline.extra_keys(),
         stroke.scale,
     );
+    if let Some(only) = only {
+        paint.keep_to(only);
+    }
     for sample in &stroke.samples {
         let sample = copy.map_or(*sample, |copy| through(sample, copy));
         pipeline.push(sample);

@@ -122,7 +122,7 @@ impl Field {
     }
 
     /// The part of the field over `rect`, which lies inside it.
-    fn cropped(&self, rect: PixelRect) -> Self {
+    pub(crate) fn cropped(&self, rect: PixelRect) -> Self {
         let mut out = Self::empty(rect);
         let (w, ow) = (self.width(), out.width());
         let mut colors = self.color.as_ref().map(|_| vec![[0.0; 3]; out.alpha.len()]);
