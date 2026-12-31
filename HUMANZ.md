@@ -3056,7 +3056,12 @@ integrated GPU and a canvas of about 1920 by 1080, zooming, moving and
 drawing keep 99 of 100 frames under 6 ms, the longest single one was 17,
 and a tile set is sharp again within half a second; a brush of 2000
 pixels takes 8 to 10 ms a frame. `SUE_SNAPSHOT_ONLY=endless` shoots a
-small world at four depths.
+small world at four depths. `SUE_SECONDS=600 cargo test -p sue --lib --
+--ignored --nocapture endless_sessions` does anything in any order for as
+long, and compares the document and the picture at each step with what
+they were (`SUE_SEED=17` repeats one). In the engine,
+`a_tile_looks_like_the_four_under_it` holds the look of every kind of
+line together from one level to the next.
 
 **Correct Line.** Every brush sample carries a width and an opacity share
 (`Sample::width`, `Sample::alpha`, 1 as drawn) that scale its dab, so a
