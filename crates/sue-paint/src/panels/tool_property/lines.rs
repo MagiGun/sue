@@ -48,23 +48,14 @@ impl SuePaint {
             &[tr!("main-color"), tr!("sub-color"), tr!("brush-shape")],
             theme,
         );
-        // Until release, geometry holds the pre-drag settings. Follow
-        // the visible preview, including points just added to a curve.
+        // The layer keeps the lines as they are shown, also while one of
+        // these rows is dragged.
         let picked = self.picked_on(layer).unwrap_or_default();
-        let saved;
-        let lines: &[vector::Line] = if picked.is_empty() {
-            &[]
-        } else if let Some(shown) = self.line_lines_shown.as_deref()
-            && self
-                .line_preview
-                .as_ref()
-                .is_some_and(|preview| preview.layer == layer)
-        {
-            shown
-        } else {
-            saved = vector::layer_lines(arena, layer);
-            &saved
-        };
+        let lines = vector::geometry(arena, layer);
+        let shown: Vec<vector::Line> = vector::some(&lines, &picked)
+            .into_iter()
+            .map(|(_, line)| line)
+            .collect();
         // Mode and Adjust line thickness when scaling: how the box works.
         let modes = [tr!("scale"), tr!("free-transform")];
         // On the palettes' grid: its two segments share the row's
@@ -105,10 +96,6 @@ impl SuePaint {
             &Tip::new(&tr!("adjust-line-thickness-when-scaling")),
             theme,
         );
-        let shown: Vec<&vector::Line> = picked
-            .iter()
-            .filter_map(|index| lines.get(*index))
-            .collect();
         let Some(first) = shown.first() else {
             ui.label(
                 egui::RichText::new(tr!("pick-lines-hint"))
@@ -128,7 +115,7 @@ impl SuePaint {
         }
         // A restyle repaints the layer. Never erase an unknown stroke
         // while replaying a selected neighbor.
-        if !vector::can_replay(lines) {
+        if !vector::replayable(&lines) {
             note(ui, &tr!("lines-cannot-replay"), theme);
             return true;
         }
@@ -345,7 +332,7 @@ impl SuePaint {
 /// brush size. A mixed selection leaves every ineligible line alone.
 fn input_rows(
     ui: &mut Ui,
-    shown: &[&vector::Line],
+    shown: &[vector::Line],
     current: sue_model::Response,
     theme: &Theme,
 ) -> Option<LineChange> {

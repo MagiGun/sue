@@ -9,10 +9,9 @@
 
 use egui::{Modifiers, Pos2, Rect};
 use sue_core::EntityId;
-use sue_wm::{AppletContext, ArenaEdit};
+use sue_wm::AppletContext;
 
 use super::Press;
-use crate::doc;
 use crate::select::Op;
 use crate::studio::{Gesture, SuePaint};
 use crate::tools::{
@@ -146,22 +145,12 @@ impl SuePaint {
         let offset = info.style.offset;
         let local = [p.x - offset[0] as f32, p.y - offset[1] as f32];
         let geometry = crate::vector::geometry(&cx.world.arena, info.id);
-        let lines = crate::vector::lines(&geometry);
         let reach = 8.0 / zoom.max(0.01);
         // The picked lines' box: its handles, and a drag inside it.
-        if self.line_box_press(
-            info.id,
-            local,
-            zoom,
-            &lines,
-            &geometry,
-            offset,
-            modifiers.shift,
-            cx,
-        ) {
+        if self.line_box_press(info.id, local, zoom, &geometry, offset, modifiers.shift, cx) {
             return;
         }
-        let hit = crate::correct::line_at(&lines, local, reach).map(|(line, _)| line);
+        let hit = crate::vector::line_near(&geometry, local, reach).map(|(line, _)| line);
         let mut picked = match self.picked_lines.take() {
             Some((layer, picked)) if layer == info.id => picked,
             _ => Vec::new(),
@@ -189,14 +178,10 @@ impl SuePaint {
         }
         let moving = hit.is_some() && !picked.is_empty();
         self.picked_lines = Some((info.id, picked));
-        if moving && let Some(before) = doc::held(&cx.world.arena, info.id) {
+        if moving && let Some(mend) = crate::vector::Mend::begin(&cx.world.arena, info.id) {
             self.gesture = Some(Gesture::MoveLines {
-                layer: info.id,
-                before,
-                geometry,
-                base: lines,
+                mend: Box::new(mend),
                 start: local,
-                by: [0.0; 2],
                 offset,
             });
         }
@@ -303,77 +288,43 @@ impl SuePaint {
         size: [u32; 2],
         cx: &mut AppletContext<'_>,
     ) {
+        let Some(view) = self.docs.get(self.active).map(|doc| doc.view) else {
+            return;
+        };
+        let picked = self
+            .picked_lines
+            .as_ref()
+            .map(|(_, picked)| picked.clone())
+            .unwrap_or_default();
         let Some(Gesture::MoveLines {
-            layer,
-            base,
+            mend,
             start,
-            by,
             offset,
-            ..
         }) = self.gesture.as_mut()
         else {
             return;
         };
-        let Some(view) = self.docs.get(self.active).map(|doc| doc.view) else {
+        if !crate::vector::replayable(mend.start()) {
+            self.gesture = None;
+            cx.fail(tr!("lines-cannot-replay"));
             return;
-        };
+        }
         let p = view.to_picture(viewport, size, pos);
-        *by = [
+        let by = [
             p.x - offset[0] as f32 - start[0],
             p.y - offset[1] as f32 - start[1],
         ];
-        let picked = self
-            .picked_lines
-            .as_ref()
-            .map(|(_, picked)| picked.clone())
-            .unwrap_or_default();
-        let lines = crate::vector::moved(base, &picked, *by);
-        let layer = *layer;
-        Self::paint_lines(cx, layer, &lines);
-        if let Some(doc) = self.docs.get_mut(self.active) {
-            doc.compositor
-                .refresh(&cx.world.arena, [0, 0, u32::MAX, u32::MAX]);
-        }
+        let moved = crate::vector::kept::moved(mend.start(), &picked, by);
+        let changed = mend.show(&mut cx.world.arena, moved);
+        let layer = mend.layer();
+        self.refresh_lines(&cx.world.arena, layer, &changed);
     }
 
     /// The vector lines picked let go: the move as one undo step.
     pub(super) fn move_lines_release(&mut self, gesture: Gesture, cx: &mut AppletContext<'_>) {
-        let Gesture::MoveLines {
-            layer,
-            before,
-            geometry,
-            base,
-            by,
-            ..
-        } = gesture
-        else {
+        let Gesture::MoveLines { mend, .. } = gesture else {
             return;
         };
-        if by == [0.0; 2] {
-            return;
-        }
-        let picked = self
-            .picked_lines
-            .as_ref()
-            .map(|(_, picked)| picked.clone())
-            .unwrap_or_default();
-        let lines = crate::vector::moved(&base, &picked, by);
-        let pixels = doc::raster(&cx.world.arena, layer).and_then(|raster| {
-            let patch = crate::depth::patch(&before, raster)?;
-            Some(sue_core::txn::RasterEdit::new(
-                layer,
-                tr!("move-lines"),
-                vec![patch],
-            ))
-        });
-        let edit = crate::vector::keep(
-            &mut cx.world.arena,
-            layer,
-            geometry,
-            &lines,
-            pixels,
-            &tr!("move-lines"),
-        );
-        cx.record(ArenaEdit(edit));
+        self.keep_mended(*mend, &tr!("move-lines"), cx);
     }
 }

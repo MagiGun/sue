@@ -848,17 +848,12 @@ impl SuePaint {
             Some(line) => {
                 // The line stays on the vector layer, in the same undo
                 // step as its pixels.
-                let old = crate::vector::geometry(&cx.world.arena, info.id);
-                let mut lines = crate::vector::lines(&old);
-                lines.push(line);
-                let edit = crate::vector::keep(
-                    &mut cx.world.arena,
-                    info.id,
-                    old,
-                    &lines,
-                    Some(edit),
-                    &sub.name,
+                let lines = crate::vector::with_line(
+                    &crate::vector::geometry(&cx.world.arena, info.id),
+                    line,
                 );
+                let edit =
+                    crate::vector::put(&mut cx.world.arena, info.id, lines, Some(edit), &sub.name);
                 cx.record(ArenaEdit(edit));
             }
             None => {

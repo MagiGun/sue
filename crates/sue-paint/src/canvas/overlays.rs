@@ -513,30 +513,30 @@ impl SuePaint {
                 .find(|info| info.id == layer)
                 .map_or([0, 0], |info| info.style.offset);
             let shift = |at: [f32; 2]| screen([at[0] + offset[0] as f32, at[1] + offset[1] as f32]);
-            let lines = match &self.gesture {
-                Some(Gesture::Correct { lines, .. }) => lines.clone(),
-                _ => crate::vector::lines(&crate::vector::geometry(&cx.world.arena, layer)),
-            };
             let violet = Color32::from_rgb(120, 160, 255);
             if mode == 0 {
-                for line in &lines {
-                    for index in line.controls() {
-                        let at = shift(line.samples[index].at);
-                        let rect =
-                            Rect::from_center_size(at, Vec2::splat(marks::control_point(theme)));
-                        if line.is_corner(index) {
-                            painter.rect_filled(rect, egui::CornerRadius::ZERO, violet);
-                        } else {
-                            painter.rect_filled(rect, egui::CornerRadius::ZERO, Color32::WHITE);
-                            painter.rect_stroke(
-                                rect,
-                                egui::CornerRadius::ZERO,
-                                Stroke::new(marks::hair(theme), violet),
-                                egui::StrokeKind::Inside,
-                            );
-                        }
+                let [x, y] = offset.map(|value| value as f32);
+                let [x0, y0, x1, y1] = super::lines::seen_in(&view, viewport, size);
+                let seen = [x0 - x, y0 - y, x1 - x, y1 - y];
+                let lines = crate::vector::geometry(&cx.world.arena, layer);
+                crate::vector::controls(&lines, seen, |at, corner| {
+                    let at = shift(at);
+                    if !viewport.contains(at) {
+                        return;
                     }
-                }
+                    let rect = Rect::from_center_size(at, Vec2::splat(marks::control_point(theme)));
+                    if corner {
+                        painter.rect_filled(rect, egui::CornerRadius::ZERO, violet);
+                    } else {
+                        painter.rect_filled(rect, egui::CornerRadius::ZERO, Color32::WHITE);
+                        painter.rect_stroke(
+                            rect,
+                            egui::CornerRadius::ZERO,
+                            Stroke::new(marks::hair(theme), violet),
+                            egui::StrokeKind::Inside,
+                        );
+                    }
+                });
             }
             if let Some(Gesture::Correct { path, .. }) = &self.gesture
                 && path.len() > 1
@@ -587,7 +587,8 @@ impl SuePaint {
         }
         if tool == Tool::Operation && self.transform.is_none() {
             // The picked vector lines, their box and the loop being drawn.
-            self.lines_overlay(&painter, &screen, &cx.world.arena, theme);
+            let seen = super::lines::seen_in(&view, viewport, size);
+            self.lines_overlay(&painter, &screen, &cx.world.arena, seen, theme);
         }
         // While the brush is sized or a color picked, their own marks
         // stand in for the outline (`brush_feedback`).

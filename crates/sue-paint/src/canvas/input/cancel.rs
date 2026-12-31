@@ -64,23 +64,19 @@ impl SuePaint {
                     cx.fail(crate::why(&error));
                 }
             }
-            Gesture::Blend { layer, before, .. }
-            | Gesture::MoveLines { layer, before, .. }
-            | Gesture::VectorErase {
-                layer,
-                before: Some(before),
-                changed: true,
-                ..
-            }
-            | Gesture::Correct {
-                layer,
-                before,
-                changed: true,
-                ..
-            } => {
+            Gesture::Blend { layer, before, .. } => {
                 Self::restore_preview_pixels(arena, layer, before);
             }
-            Gesture::Lines(lines) => Self::lines_abandon(*lines, arena),
+            Gesture::MoveLines { mend, .. }
+            | Gesture::VectorErase { mend, .. }
+            | Gesture::Correct { mend, .. } => {
+                self.cancel_mended([*mend], cx);
+                return;
+            }
+            Gesture::Lines(lines) => {
+                self.cancel_mended(lines.mends(), cx);
+                return;
+            }
             Gesture::SelectPaint { before, .. } => {
                 if let Some(doc) = self.doc_mut() {
                     // Cancel must not replace Reselect's own saved mask.

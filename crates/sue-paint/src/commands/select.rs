@@ -537,18 +537,30 @@ fn pick_vectors(paint: &mut SuePaint, cx: &mut AppletContext<'_>, reach: Reach) 
     let Some(selection) = paint.doc().and_then(|doc| doc.selection.clone()) else {
         return;
     };
-    let lines = crate::vector::lines(&crate::vector::geometry(arena, info.id));
     let offset = [info.style.offset[0] as f32, info.style.offset[1] as f32];
-    let paths: Vec<Vec<[f32; 2]>> = lines
+    // Only lines near the selected area can reach it.
+    let geometry = crate::vector::geometry(arena, info.id);
+    let around = selection.bounds().unwrap_or_default().map(|v| v as f32);
+    let around = [
+        around[0] - offset[0],
+        around[1] - offset[1],
+        around[2] - offset[0],
+        around[3] - offset[1],
+    ];
+    let places = crate::vector::near(&geometry, around, 1.0, 0.0);
+    let paths: Vec<Vec<[f32; 2]>> = crate::vector::some(&geometry, &places)
         .iter()
-        .map(|line| {
+        .map(|(_, line)| {
             line.samples
                 .iter()
                 .map(|sample| [sample.at[0] + offset[0], sample.at[1] + offset[1]])
                 .collect()
         })
         .collect();
-    let picked = reached(&selection, &paths, reach);
+    let picked: Vec<usize> = reached(&selection, &paths, reach)
+        .into_iter()
+        .map(|index| places[index])
+        .collect();
     if picked.is_empty() {
         cx.notify(tr!("no-vector-line-in-the-selected-area"));
     }
