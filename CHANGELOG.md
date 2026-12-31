@@ -38,6 +38,20 @@ Writer and Sue VE are gone. Sue is now free software under the AGPL.
 
 ### Added
 
+- Export All Pages now asks: the format (also PSD and PSB), which pages,
+  the size, up to the trim line or with the bleed, two pages combined as
+  one file or two, and layer comps, each in a folder of its own.
+- Change Canvas Height has its own small dialog. The picture stays at
+  the top, the lower edge can be dragged on the canvas, and it says when
+  drawing would be cut off.
+- A new tone can go into the layer that has the same tone already
+  (Simple Tone Settings, with a selection). Merge Down keeps two layers
+  of the same tone as one tone you can still change, when the picture
+  looks the same.
+- File, Export Multiple Pages, Fanzine Printing Data: every page at one
+  finish size with bleed, resolution and color, as one PDF or numbered
+  PNG or TIFF files, with a list of what a printer may send back.
+
 - The Material palette can be sorted: its menu has Sorting with Name,
   Date Added, Frequency (what you use most comes first) and Folder Name.
 - Symbols of the Text tool opens All of This Font: every character the
@@ -929,6 +943,13 @@ Writer and Sue VE are gone. Sue is now free software under the AGPL.
   name and its control across the whole row, so it wraps less.
 
 ### Fixed
+
+- Two pages combined now count as two pages everywhere: page numbers,
+  the Page Manager, Print, Preflight and the names of exported files.
+  Separate Pages puts the halves in the right order in books bound on
+  the right.
+- Changing the canvas size keeps vector lines, words and effect lines in
+  place when they are edited again after the layer was moved.
 
 - Undo in a new or opened canvas stops where it started. One step too
   many used to close it.

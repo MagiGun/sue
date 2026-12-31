@@ -3488,6 +3488,48 @@ alpha. Read it as "linear" or "scene linear", not as "raw".
 OpenEXR has the same two choices, and so has the Render Queue. Every
 frame has the same channels, also where a layer is empty.
 
+### Export all pages of a story
+
+Story, Page Management, Export All Pages (or File, Export Multiple Pages,
+Batch Export). Choose the format, the pages, and the size. The line at the
+bottom shows how the files will be called: they carry the number of the page
+in the book, so exporting pages 5 to 8 again replaces just those files. Two
+pages combined are one file (`Book-004-005.png`) or two. "Up to the trim
+line" leaves the bleed away, for reading on a screen. If pages have layer
+comps, you can export one of them, or every one into its own folder. A width
+you type is the width of one page; two pages combined come out twice as wide.
+PSD and PSB keep the layers and leave out page numbers.
+
+### Change the canvas height
+
+Edit, Change Canvas Height. Type the new height or drag the lower edge on the
+canvas. The picture stays at the top. If something drawn lies below the new
+edge, the dialog says how far down the drawing reaches. Undo brings it all
+back in one step.
+
+### Tones of the same settings
+
+Select an area and choose Layer, New Layer, Tone. With "Add to the layer with
+the same tone" on, the new tone joins a layer that already has the same
+lines, density, shape and angle, so one layer holds all of it. Sue only does
+this when the picture looks exactly the same; otherwise you get a new layer.
+Merge Down on two layers of the same tone also keeps the tone editable.
+
+### Print a fanzine
+
+File, Export Multiple Pages, Fanzine Printing Data. Choose the finish size
+your printer asks for (the size after cutting), the bleed (3 to 5 mm), the
+resolution and the color, and on which side the book is bound. "One PDF" is
+what most printers want; numbered PNG or TIFF files are there for the others.
+Two pages combined are written as two single pages. The list below names what
+a printer may send back: pages without enough bleed, another shape, a low
+resolution, a number of pages that does not divide by 4, missing page
+numbers, fonts and lettering near the cut. Pages that have the size and
+resolution asked for already are written exactly as they are; others are
+resized as a whole, and nothing inside the finish size is cut. CMYK is offered
+for PDF and TIFF once a printer's profile is loaded: load
+yours in View, Color Profile, Preview Settings.
+
 ### Files for a printer
 
 Printers print with four inks: cyan, magenta, yellow and black (CMYK). You

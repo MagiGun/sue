@@ -6318,3 +6318,19 @@ a made-up ink model, only for tests and snapshot pictures.
   tool. Shared `.sueworkspace` files still hold only the layout.
 - `Nodes::set_file` exchanges the picture of a Picture File node in one undo
   step.
+
+### Pages for a printer and tones that join
+
+- `sue_picture::story`: `numbers` and `folios_for` count two pages combined
+  as two; every place that shows a page number reads them.
+- `sue_io::printing`: pages for a printer in color, gray or one bit a pixel,
+  PNG and TIFF with their resolution (black and white is one bit in PNG and
+  PDF; TIFF keeps 8-bit gray with only black and white in it). `PdfDocument::ink` and
+  `PdfDocument::right_to_left` do the same for PDF; the defaults write the
+  same bytes as before.
+- `sue_picture::doc::same_tone`: whether two layers of tone can be one. It
+  compares the composited picture with and without, pixel by pixel, and how
+  strong the tones are at 16 bits a channel where a picture has them.
+- `sue_picture::doc::resize_canvas` moves vector lines, words and effect
+  lines with their pixels.
+- No stored format changed and no new stored values.

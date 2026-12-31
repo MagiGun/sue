@@ -31,13 +31,13 @@ rows are at the end.
 | Area | done | partial | missing | percent |
 | --- | --- | --- | --- | --- |
 | File: new, open and save | 15 | 1 | 0 | 97 |
-| File: export | 17 | 1 | 1 | 92 |
+| File: export | 19 | 0 | 0 | 100 |
 | File: import, batch and scanning | 15 | 0 | 1 | 94 |
 | Edit: undo, clipboard and fills | 14 | 0 | 0 | 100 |
 | Edit: transform and canvas size | 13 | 1 | 0 | 96 |
 | Tonal correction and color | 12 | 0 | 0 | 100 |
 | Filters | 20 | 0 | 0 | 100 |
-| Layers | 26 | 1 | 0 | 98 |
+| Layers | 27 | 0 | 0 | 100 |
 | Selection | 11 | 0 | 0 | 100 |
 | Rulers and symmetry | 8 | 0 | 0 | 100 |
 | Comics: frames, balloons and webtoons | 15 | 0 | 0 | 100 |
@@ -46,7 +46,7 @@ rows are at the end.
 | Tools and drawing | 42 | 4 | 1 | 94 |
 | Text | 10 | 0 | 0 | 100 |
 | Vector | 13 | 0 | 0 | 100 |
-| 3D | 21 | 6 | 2 | 83 |
+| 3D | 21 | 7 | 1 | 84 |
 | Colors | 10 | 0 | 0 | 100 |
 | View and navigation | 14 | 0 | 0 | 100 |
 | Window, palettes and workspaces | 30 | 0 | 0 | 100 |
@@ -55,7 +55,7 @@ rows are at the end.
 | Preferences and settings | 7 | 0 | 0 | 100 |
 | File formats | 9 | 5 | 0 | 82 |
 | Sue's own, beyond Clip Studio | 9 | 0 | 0 | 100 |
-| **All of Sue Paint** | 390 | 21 | 5 | 96 |
+| **All of Sue Paint** | 393 | 20 | 3 | 97 |
 
 A row counts 1 as `done`, half as `partial` and 0 as `missing`:
 percent = (done + partial / 2) / (done + partial + missing) x 100,
@@ -142,8 +142,8 @@ The order of work is the plan at the end.
 | Export animation cels | File > Export animation > Export animation cels | done | Every cel as its own picture, a folder for each animation folder |
 | Export multiple pages: PDF (EX) | File > Export multiple pages > .pdf | done | A book of every page, manga read right to left |
 | Export multiple pages: EPUB (EX) | File > Export multiple pages > Export EPUB data | done | |
-| Batch export of pages (EX) | File > Export multiple pages > Batch export | partial | Export All Pages saves every page; Clip Studio's dialog sets format and layer comps per page |
-| Export fanzine printing data (EX) | File > Export multiple pages | missing | |
+| Batch export of pages (EX) | File > Export multiple pages > Batch export | done | Story > Page Management > Export All Pages: format (every picture format Sue writes, PSD, PSB), pages, size, trim line or bleed, combined pages as one file or two, layer comps |
+| Export fanzine printing data (EX) | File > Export multiple pages | done | Fanzine Printing Data: finish size, bleed, resolution, color and binding side, as one PDF or numbered PNG or TIFF files, with a list of what a printer may send back; no 3D preview and no list of printers |
 | Export webtoon | File > Special Export > Export webtoon | done | Numbered pictures at the height and width you choose |
 | Export vectors | File > Special Export | done | Visible vector layers as SVG, each line an outline as wide as drawn |
 | Export layer comp (EX) | File > Special Export | done | Layer, Layer Comps keeps named sets of visibility, opacity and blend; each exports as its own picture |
@@ -204,7 +204,7 @@ The order of work is the plan at the end.
 | Flip Horizontal, Flip Vertical, Rotate 180 (the layer) | Edit > Transform | done | |
 | Change Image Resolution | Edit > Change Image Resolution | done | Bicubic, through the resampler every export uses |
 | Change Canvas Size | Edit > Change Canvas Size | done | Around a reference point, or by the handles of its box on the canvas |
-| Change Canvas Height (webtoons) | Edit > Change Canvas Height | partial | It opens Change Canvas Size to do it |
+| Change Canvas Height (webtoons) | Edit > Change Canvas Height | partial | A dialog of its own that extends and cuts at the bottom, by number or by dragging the edge; Clip Studio Paint can also add or take out a band in the middle |
 | Crop | Edit > Crop | done | To the selection |
 | Canvas Properties | Edit > Canvas Properties | done | Name, resolution and paper with its color |
 | Align/Distribute a layer's drawing | Edit > Align/Distribute | done | To the canvas edges and middle |
@@ -281,7 +281,7 @@ The order of work is the plan at the end.
 | Search Layer, Split Layer List | Window > Search Layer; Layer palette | done | In the Layer palette itself (its search button) with Clip Studio's filter list, not a palette of its own |
 | Right-click menu of a layer | Layer palette | done | Its own short list, in Clip Studio's order |
 | Layer Property: anti-aliased border, tone options, monochrome inks | Layer Property | done | Density source, posterization, dot shape, Reflect layer opacity, dot position; black and white for Monochrome; Apply Expression Color of Preview |
-| Simple tone settings | Layer > New Layer > Tone | partial | Frequency with presets, density, dot shape, angle, and the noise size and factor; combining tones of the same settings is missing |
+| Simple tone settings | Layer > New Layer > Tone | done | Frequency with presets, density, dot shape, angle, and the noise size and factor; a new tone can join the layer with the same tone, and Merge Down keeps two of the same as one |
 
 ## Selection
 
