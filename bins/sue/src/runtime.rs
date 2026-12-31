@@ -213,7 +213,9 @@ pub struct Runtime {
 }
 
 /// Said after opening something over unsaved work, which was kept.
-const REPLACED: &str = "; the unsaved work before it is on the Hub, under Unsaved Work";
+fn replaced_work() -> String {
+    tr!("the-work-before-is-kept")
+}
 
 /// What a project save's job hands back: the project's file, for the
 /// next save, and how the write went.
@@ -1243,7 +1245,11 @@ impl Runtime {
             tr!(
                 "recovered-save-keep",
                 title = kept.title(),
-                value = if replaced { REPLACED } else { "" }
+                value = if replaced {
+                    replaced_work()
+                } else {
+                    String::new()
+                }
             ),
             false,
         );
@@ -2019,7 +2025,11 @@ impl Runtime {
         // (the work before it was kept) is worth a notice.
         if replaced {
             self.shell.notify(
-                tr!("opened-2", value = file_name(path), value2 = REPLACED),
+                tr!(
+                    "opened-2",
+                    value = file_name(path),
+                    value2 = replaced_work()
+                ),
                 false,
             );
         }

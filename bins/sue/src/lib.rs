@@ -39,7 +39,7 @@ const USAGE: &str = "\
 Usage: sue [--self-check | --snapshot <dir> | --version | --help]
        sue lang [list | check [<tag>]]
 
-  (no flags)        Open the Sue window (the Hub)
+  (no flags)        Open the Sue window (Sue START)
   --self-check      Boot every subsystem headlessly and verify they work together
   --snapshot <dir>  Render the shell offscreen into PNG files in <dir>
   --snapshot <dir> [--scale <n>] [--preset <id>] [--profile <dir>]
@@ -50,7 +50,7 @@ Usage: sue [--self-check | --snapshot <dir> | --version | --help]
                     two snapshot folders; fails when a scene differs that
                     no --changed names (a name, or its start and a *)
   --gallery         Open the Sue window with the design system's gallery
-                    listed under Tools in the Hub
+                    listed under Tools
   --version         Print the version
   --help            Print this help
   lang list         List Sue's languages and how much of each is translated

@@ -1056,6 +1056,8 @@ Writer and Sue VE are gone. Sue is now free software under the AGPL.
 - Every dialog has a close button, is as wide as what stands in it, and
   has OK before Cancel. The Help menu names each page once. The mesh of
   Puppet Warp has no spikes.
+- The notice after opening a file over unsaved work says where that work
+  is now: on Sue START, among the recent projects.
 - `Esc` answers a question such as "Do you want to save it?" while the
   Render Queue is open. It used to close the Render Queue behind it.
 - Names fit where they are shown. The groups of a tool (Decoration has

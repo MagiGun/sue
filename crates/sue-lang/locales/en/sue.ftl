@@ -49,6 +49,7 @@ cannot-discard = Cannot discard { $title }: { $error }
 cannot-bring-back = Cannot bring the discarded work back: { $error }
 cannot-remember-the-recent-files = Cannot remember the recent files: { $error }
 opened-2 = Opened { $value }{ $value2 }
+the-work-before-is-kept = ; the unsaved work before it is on Sue START
 
 ## Named project recovery points
 
