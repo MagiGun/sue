@@ -497,7 +497,8 @@ impl<'a> Dialog<'a> {
                 memory.top_modal_layer() == Some(area.layer())
             }) || appeared
         } else {
-            true
+            // Behind a question the keys are the question's.
+            ctx.memory(|memory| memory.is_above_modal_layer(area.layer()))
         };
         let popup_open = egui::Popup::is_any_open(ctx);
         let frame = Frame::new()
@@ -924,10 +925,11 @@ impl<'a> Dialog<'a> {
                         } else {
                             scroll
                         }
-                    } else if fixed {
-                        ScrollArea::vertical().min_scrolled_height(height)
                     } else {
-                        ScrollArea::vertical()
+                        // All of its room, not only what the area around
+                        // it had the frame before: a body that is long, or
+                        // grows, would stay cut.
+                        ScrollArea::vertical().min_scrolled_height(height)
                     }
                     .auto_shrink([false, !fixed])
                     .id_salt(self.id.with("sue-dialog-body"))
@@ -950,7 +952,11 @@ impl<'a> Dialog<'a> {
                     });
                     ui.spacing_mut().scroll = scroll_style;
                     body_height = shown.content_size.y;
-                    let seen = shown.inner_rect;
+                    // The room it was offered; it took no more than it is.
+                    let mut seen = shown.inner_rect;
+                    if !fixed {
+                        seen.max.y = seen.max.y.min(seen.top() + body_height);
+                    }
                     body_shown = seen.height();
                     let hidden_above = shown.state.clamped_offset().y;
                     let hidden_below = shown.content_size.y - seen.height() - hidden_above;

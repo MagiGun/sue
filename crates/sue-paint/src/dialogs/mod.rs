@@ -676,10 +676,9 @@ impl Dialog {
             ),
             Dialog::Fonts(_) => Look::new(
                 tr!("manage-fonts"),
-                Width::Points(sue_wm::fonts::MANAGE_SIZE.x),
+                Width::Points(sue_wm::fonts::MANAGE_WIDTH),
                 Footer::none(),
             )
-            .fixed(sue_wm::fonts::MANAGE_SIZE.y)
             .enter_is_the_bodys(),
             Dialog::Companion => {
                 Look::new(tr!("companion-title"), Form, Footer::close()).enter_is_the_bodys()

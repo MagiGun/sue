@@ -16,8 +16,8 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use egui::{
-    Align, Align2, Color32, CornerRadius, CursorIcon, Event, Key, PointerButton, Pos2, Rect,
-    Response, Sense, Ui, Vec2, pos2, vec2,
+    Align2, Color32, CornerRadius, CursorIcon, Event, Key, PointerButton, Pos2, Rect, Response,
+    Sense, Ui, Vec2, pos2, vec2,
 };
 use sue_core::{Arena, EntityId};
 use sue_platform::TextureUpload;
@@ -256,6 +256,10 @@ pub(crate) struct CutsUi {
     picked: BTreeSet<EntityId>,
     /// Where a range picked with Shift begins.
     anchor: Option<EntityId>,
+    /// The cut the arrow keys go on from: the one last picked.
+    at: Option<EntityId>,
+    /// A row was pressed: the list takes the arrow keys.
+    takes_keys: bool,
     typing: Option<Typing>,
     /// A name to type over once no double click came.
     rename: Option<(EntityId, f64)>,
@@ -354,12 +358,14 @@ impl CutsUi {
 
     fn pick_only(&mut self, cut: EntityId) {
         self.picked = BTreeSet::from([cut]);
-        self.anchor = Some(cut);
+        (self.anchor, self.at) = (Some(cut), Some(cut));
     }
 
     /// A click on `cut`: alone, more with Ctrl (or `add`), up to it with
     /// Shift.
     fn click(&mut self, list: &List, cut: EntityId, keys: egui::Modifiers, add: bool) {
+        self.at = Some(cut);
+        self.takes_keys = true;
         if keys.shift
             && let (Some(from), Some(to)) = (
                 self.anchor.and_then(|anchor| list.row_of(anchor)),
@@ -375,6 +381,61 @@ impl CutsUi {
             self.anchor = Some(cut);
         } else {
             self.pick_only(cut);
+        }
+    }
+
+    /// The arrow keys, while the list has them: up and down go from cut to
+    /// cut (Home and End to the first and the last, with Shift the range
+    /// grows), Enter opens the cut.
+    fn keys(&mut self, ui: &Ui, view: Rect, list: &List, theme: &Theme, asks: &mut Vec<Ask>) {
+        let sense = Sense::focusable_noninteractive();
+        let whole = ui.interact(view, ui.scope_id().with("cuts-list"), sense);
+        whole.widget_info(|| {
+            egui::WidgetInfo::labeled(egui::Role::ListBox, true, tr!("cuts-title"))
+        });
+        if std::mem::take(&mut self.takes_keys) {
+            whole.request_focus();
+        }
+        if self.typing.is_some() || !whole.has_focus() {
+            return;
+        }
+        wm_ui::focus_ring(ui, &whole, 0.0, theme);
+        ui.memory_mut(|memory| {
+            let arrows = egui::EventFilter {
+                vertical_arrows: true,
+                ..Default::default()
+            };
+            memory.set_focus_lock_filter(whole.id, arrows);
+        });
+        let last = list.shown.len().saturating_sub(1);
+        let from = self.at.and_then(|cut| list.row_of(cut));
+        let pressed = |key| ui.input(|input| input.key_pressed(key));
+        let to = if pressed(Key::Home) {
+            Some(0)
+        } else if pressed(Key::End) {
+            Some(last)
+        } else if pressed(Key::ArrowDown) {
+            Some(from.map_or(0, |row| (row + 1).min(last)))
+        } else if pressed(Key::ArrowUp) {
+            Some(from.map_or(last, |row| row.saturating_sub(1)))
+        } else {
+            None
+        };
+        if let Some(cut) = to.and_then(|row| list.at(row)) {
+            let shift = ui.input(|input| input.modifiers.shift);
+            let keys = match shift {
+                true => egui::Modifiers::SHIFT,
+                false => egui::Modifiers::NONE,
+            };
+            self.rename = None;
+            self.click(list, cut.id, keys, false);
+            self.reveal = Some(cut.id);
+        }
+        let Some(cut) = self.at.and_then(|at| list.at(list.row_of(at)?)) else {
+            return;
+        };
+        if ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, Key::Enter)) {
+            asks.push(Ask::Open(cut.id));
         }
     }
 
@@ -668,6 +729,7 @@ impl CutsUi {
         let (list, theme) = (around.list, around.theme);
         let tall = Self::row_height(around.density, theme);
         ui.spacing_mut().item_spacing.y = Vec2::ZERO.y;
+        self.keys(ui, view, list, theme, asks);
         let mut typed = false;
         ScrollView::vertical("sue-paint-cuts")
             .on(theme.panel)
@@ -680,7 +742,8 @@ impl CutsUi {
                     Rect::from_min_size(from, vec2(wide, tall))
                 };
                 if let Some(row) = self.reveal.take().and_then(|cut| list.row_of(cut)) {
-                    ui.scroll_to_rect(place(row), Some(Align::Center));
+                    // Only as far as it takes to see it.
+                    ui.scroll_to_rect(place(row), None);
                 }
                 for row in range {
                     let Some(cut) = list.at(row) else {
@@ -770,10 +833,11 @@ impl CutsUi {
         let touch = density == Density::Touch;
         // A finger that drags the list must not carry a row off: there the
         // row is moved, and picked beside others, by its number.
+        // The list takes the keys, not each of its rows.
         let sense = if touch {
-            Sense::click()
+            Sense::CLICK
         } else {
-            Sense::click_and_drag()
+            Sense::CLICK | Sense::DRAG
         };
         let id = ui.scope_id().with(("cuts-row", cut.id));
         let whole = ui.interact(rect, id, sense);

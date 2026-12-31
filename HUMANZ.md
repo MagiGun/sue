@@ -2623,6 +2623,24 @@ commands and tools, a press on the canvas, and Undo and Redo through
 before it steps the history. `Esc` gives it up. `later_after` takes away
 a preview that showed meanwhile.
 
+**A box left open.** While a transform or a Puppet Warp is open, the
+layer's pixels are not the ones the history knows, so nothing else may
+change the picture (`sue-paint/studio/open.rs`). `before_command` keeps
+it first, as Enter does, but for the commands that go with it
+(`MEANWHILE`: looking, tools, colors, the box's own). `before_history`
+answers `true` when Undo took it back, and the shell then leaves the
+history alone. When another canvas comes to the front,
+`Runtime::follow_history` calls `SueApplet::before_leaving_history` while
+the history in use is still the old canvas's. `p87_every.rs` runs every
+command with a box open and compares Undo and Redo bit by bit (by hand,
+minutes).
+
+**Whose history.** Each picture has its own undo tree, and the pages of a
+story share the story's. A picture that becomes a story's first page
+takes its tree along (`Engine::continue_history`,
+`SueApplet::history_scope_of`), and gets it back when the story is undone
+(`return_history`), so Undo and Redo run through that step.
+
 **The canvas on the GPU (0.0.9).** `composite::gpu::GpuCompositor` draws
 the same screen image on the GPU, through `sue_platform::CanvasGpu`
 (`GpuCanvas`: layer tiles in 256 pixel pages of texture arrays, color,

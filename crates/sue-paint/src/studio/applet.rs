@@ -386,7 +386,10 @@ impl SueApplet for SuePaint {
     /// Each canvas has its own history; the pages of a story share the
     /// story's, as a comic's pages share their Page Manager.
     fn history_scope(&self, arena: &sue_core::Arena) -> Option<EntityId> {
-        let picture = self.picture()?;
+        self.history_scope_of(arena, self.picture()?)
+    }
+
+    fn history_scope_of(&self, arena: &sue_core::Arena, picture: EntityId) -> Option<EntityId> {
         Some(crate::story::story_of(arena, picture).unwrap_or(picture))
     }
 
@@ -427,6 +430,7 @@ impl SueApplet for SuePaint {
         // ids. Cached tiles, selections and hidden tabs belong to the old save.
         self.docs.clear();
         self.closed.clear();
+        self.replaced.clear();
         self.active = 0;
         self.leave_trace();
         self.page_view = None;
@@ -901,9 +905,14 @@ impl SueApplet for SuePaint {
         Self::settle(self, cx);
     }
 
-    fn before_history(&mut self, cx: &mut AppletContext<'_>) {
+    fn before_history(&mut self, cx: &mut AppletContext<'_>, redo: bool) -> bool {
         self.engine_before_edit(cx);
         self.settle_transform(cx);
+        self.step_open(cx, redo)
+    }
+
+    fn before_leaving_history(&mut self, cx: &mut AppletContext<'_>) {
+        self.keep_left_behind(cx);
     }
 
     fn captures_keys(&self) -> bool {

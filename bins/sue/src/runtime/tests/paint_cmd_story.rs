@@ -660,21 +660,25 @@ fn making_a_picture_a_story_undoes_in_one_step() {
             "{command}: undo gives back the lone picture: {}",
             differences(&driver, &before, &undone)
         );
-        assert!(driver.runtime.engine.world.arena.get_by_id(picture).is_ok());
-        // Redo is not checked here: the new page was shown in place of
-        // the picture, so the undo leaves no canvas open (a defect of the
-        // open tabs, reported), and the picture and its story keep undo
-        // histories of their own (`history_scope`).
+        // The lone picture is on the canvas again, and redo makes the
+        // same story of it.
+        assert_eq!(current(&driver), picture, "{command}");
+        redo(&mut driver);
+        assert_eq!(pages(&driver).len(), 2, "{command}: redone");
+        undo(&mut driver);
+        assert!(state(&driver) == before, "{command}: undone again");
     }
 }
 
 /// Runs `command`, which adds a page and shows it, and checks that one
 /// Ctrl+Z gives back the work before it exactly.
 fn undo_exactly(driver: &mut PaintDriver, command: &str) {
+    let shown = current(driver);
     let before = state(driver);
     driver.command(command);
     driver.settle(2);
-    assert_ne!(before, state(driver), "{command} changed nothing");
+    let after = state(driver);
+    assert_ne!(before, after, "{command} changed nothing");
     undo(driver);
     let undone = state(driver);
     assert!(
@@ -682,15 +686,16 @@ fn undo_exactly(driver: &mut PaintDriver, command: &str) {
         "{command}: undo gives back the work before: {}",
         differences(driver, &before, &undone)
     );
+    assert_eq!(current(driver), shown, "{command}: the page before shows");
+    redo(driver);
+    assert!(state(driver) == after, "{command}: redone exactly");
+    undo(driver);
 }
 
 #[test]
 fn adding_a_page_to_a_story_undoes_exactly() {
     // Add, Insert and Duplicate Page show the new page in place of the
-    // one shown; undone, the new page goes and with it the only open
-    // canvas, so Ctrl+Y finds no canvas to redo in. That is a defect of
-    // the open tabs (reported to the owner of `studio/frame.rs`), not of
-    // the edit, so redo is not checked here.
+    // one shown; undone, that one is back on the canvas.
     for command in ["story.add", "story.insert", "story.duplicate_page"] {
         let mut driver = PaintDriver::new(&format!("paint-cmd-story-more-{command}"));
         driver.command("story.add");

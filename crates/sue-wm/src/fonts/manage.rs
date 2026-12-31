@@ -3,16 +3,15 @@
 //! Every studio that sets text opens the same list, so what it shows is
 //! what every font menu of Sue offers.
 
-use egui::{RichText, Ui, Vec2};
+use egui::{RichText, Ui};
 
 use super::{FontFamilyInfo, families, find, is_added, ready, remove, resolve};
 use crate::Theme;
 use crate::ui::{self, Space, TextRole};
 
-/// The size the Manage Fonts dialog opens at, before the screen holds it
-/// smaller: room for the search field, twelve rows of the list and the
-/// chosen family's faces and sample.
-pub const MANAGE_SIZE: Vec2 = egui::vec2(480.0, 700.0);
+/// How wide the Manage Fonts dialog is, before the screen holds it
+/// narrower. It is as tall as what it shows.
+pub const MANAGE_WIDTH: f32 = 480.0;
 
 /// What the Manage Fonts dialog holds while it is open.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -98,7 +97,15 @@ pub fn manage_ui(ui: &mut Ui, manager: &mut FontManager, theme: &Theme) -> Manag
             .color(theme.text_muted()),
     );
     ui.add_space(gap);
-    if let Some(family) = super::rows_ui(ui, &manager.selected, &manager.shown(), 0, theme) {
+    // As tall however few the search leaves: what is below stays put.
+    let tall = super::row_size(ui).1 * super::LIST_ROWS;
+    let picked = ui
+        .scope(|ui| {
+            ui.set_min_height(tall);
+            super::rows_ui(ui, &manager.selected, &manager.shown(), 0, theme)
+        })
+        .inner;
+    if let Some(family) = picked {
         manager.selected = family;
         manager.problem.clear();
     }

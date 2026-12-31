@@ -124,7 +124,7 @@ impl TransformSession {
     }
 
     /// The box and the lattice are where they began.
-    fn at_rest(&self) -> bool {
+    pub(crate) fn at_rest(&self) -> bool {
         let [x0, y0, x1, y1] = self.rect;
         let start: Quad = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
         let near = |(a, b): (&[f32; 2], &[f32; 2])| {

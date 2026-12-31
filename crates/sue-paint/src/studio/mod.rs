@@ -43,6 +43,7 @@ mod media;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 pub(crate) mod movie_tests;
 pub(crate) mod notes;
+pub(crate) mod open;
 pub(crate) mod proof;
 pub(crate) mod queue;
 mod rulers;
@@ -810,6 +811,9 @@ pub struct SuePaint {
     pub(crate) docs: Vec<Doc>,
     pub(crate) active: usize,
     pub(crate) closed: HashSet<EntityId>,
+    /// The page each page of a story was shown in place of: it shows again
+    /// when undo takes the other away.
+    pub(crate) replaced: HashMap<EntityId, EntityId>,
     pub(crate) menus: Vec<Menu>,
     /// When to build the menus again, in another language.
     pub(crate) language: sue_lang::Watch,
@@ -1276,6 +1280,7 @@ impl Default for SuePaint {
             docs: Vec::new(),
             active: 0,
             closed: HashSet::new(),
+            replaced: HashMap::new(),
             menus: crate::menus::menus(),
             language: sue_lang::Watch::default(),
             bound: sue_wm::shortcuts::Bound::default(),
@@ -1580,6 +1585,8 @@ pub(crate) fn texture_key(id: EntityId, salt: u64) -> u64 {
 /// the preview last showed.
 #[derive(Clone, Debug)]
 pub(crate) struct WarpSession {
+    /// The picture it is on.
+    pub picture: EntityId,
     pub layer: EntityId,
     pub size: [u32; 2],
     pub before: RasterTile2D,

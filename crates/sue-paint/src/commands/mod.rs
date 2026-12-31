@@ -119,6 +119,10 @@ impl SuePaint {
         // command finds the picture and the history in order.
         self.engine_before_edit(cx);
         self.settle_transform(cx);
+        match command {
+            "edit.undo" | "edit.redo" if self.step_open(cx, command == "edit.redo") => return,
+            _ => self.before_command(command, cx),
+        }
         // Words being typed are kept before anything else happens.
         self.finish_typing(cx);
         // So is a drag of a 3D layer on the canvas (a key pressed while

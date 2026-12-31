@@ -30,7 +30,7 @@ mod manage;
 mod own;
 
 pub use characters::{CharacterList, characters, characters_ui, symbol_glyph};
-pub use manage::{FontManager, MANAGE_SIZE, Manage, manage_ui};
+pub use manage::{FontManager, MANAGE_WIDTH, Manage, manage_ui};
 pub use own::{AddError, add, is_added, remove, set_folder};
 
 /// The bundled proportional family, the interface font.
@@ -664,6 +664,13 @@ fn listed(families: Vec<String>, recent: &[String], query: &str) -> (Vec<String>
 /// loaded. Answers the one clicked.
 ///
 /// [`Density`]: crate::ui::Density
+/// The size a name is written in, and how tall its row is.
+fn row_size(ui: &egui::Ui) -> (f32, f32) {
+    // The body size egui was given is the theme's body step.
+    let size = ui.style().text_styles[&egui::TextStyle::Body].size * LIST_NAME_SCALE;
+    (size, crate::ui::Density::of(ui).row().max(size * 1.6))
+}
+
 fn rows_ui(
     ui: &mut egui::Ui,
     selected: &str,
@@ -672,9 +679,7 @@ fn rows_ui(
     theme: &crate::Theme,
 ) -> Option<String> {
     let mut picked = None;
-    // The body size egui was given is the theme's body step.
-    let size = ui.style().text_styles[&egui::TextStyle::Body].size * LIST_NAME_SCALE;
-    let row = crate::ui::Density::of(ui).row().max(size * 1.6);
+    let (size, row) = row_size(ui);
     egui::ScrollArea::vertical()
         .id_salt("sue-font-list")
         .max_height(row * LIST_ROWS)

@@ -921,8 +921,11 @@ impl Shell {
             let theme = self.theme.clone();
             let view = self.view(Instant::now(), 0.0);
             let (applets, mut cx) = split(io, &theme, view);
-            if let Some(applet) = applets.get_mut(&page) {
-                applet.before_history(&mut cx);
+            if let Some(applet) = applets.get_mut(&page)
+                && applet.before_history(&mut cx, redo)
+            {
+                self.touch();
+                return;
             }
         }
         let outcome = crate::applet::step_history(io.typing, io.history, io.world, redo);
@@ -1205,6 +1208,18 @@ impl Shell {
         for ((_, applet), language) in applets.iter_mut().zip(&languages) {
             let _language = sue_lang::scope(language);
             applet.settle(&mut cx);
+        }
+    }
+
+    /// The history in `io` is about to be put away for another document's:
+    /// lets the applet it is of keep what is open there.
+    pub fn leave_history(&mut self, id: &AppletId, io: &mut ShellIo<'_>, now: Instant) {
+        let view = self.view(now, 0.0);
+        let theme = self.theme.clone();
+        let _language = sue_lang::scope(&crate::applet_language(&io.world.rice, id));
+        let (applets, mut cx) = split(io, &theme, view);
+        if let Some(applet) = applets.get_mut(id) {
+            applet.before_leaving_history(&mut cx);
         }
     }
 

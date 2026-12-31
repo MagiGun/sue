@@ -11,7 +11,7 @@ use std::fmt;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use sue_core::UndoStack;
+use sue_core::{ReversibleTransaction, UndoStack};
 use sue_platform::{
     AudioConfig, AudioSink, FormFactor, HardwareCapabilities, OsFamily, PlatformHost,
     PlatformPaths, RealtimeStatus, write_atomic,
@@ -159,6 +159,9 @@ pub struct Engine {
     /// Where [`Self::history`] stood when last looked at, so the steps that
     /// made a new document can go to that document's own history.
     pub history_mark: sue_core::NodeId,
+    /// The documents that went on with the history of the one they began
+    /// with (a story with its first page's), and whose it was.
+    pub continued: std::collections::HashMap<HistoryKey, HistoryKey>,
     /// Requests waiting for the runtime.
     pub requests: Vec<ShellRequest>,
     /// Where the rice came from.
@@ -191,21 +194,30 @@ pub enum HistoryKey {
 }
 
 impl Engine {
-    /// Puts `key`'s history in use (keeping the one in use until now).
-    ///
-    /// A document new to the studio or tool (one without a history yet)
-    /// takes the steps made since the history in use was last looked at:
-    /// they made it, and undoing them belongs to it, not to the document
-    /// that was open when it was made.
-    pub fn use_history(&mut self, key: HistoryKey) {
+    /// Takes the steps that made `key`'s document out of the history in
+    /// use. A document new to the studio or tool (one without a history
+    /// yet) was made by the steps since the history in use was last looked
+    /// at: undoing them belongs to it, not to the document that was open
+    /// when it was made.
+    pub fn made(&mut self, key: &HistoryKey) -> Vec<Box<dyn ReversibleTransaction<World>>> {
+        let new_document = key != &self.history_key
+            && matches!(key, HistoryKey::Applet(_, Some(_)))
+            && !self.parked.contains_key(key);
+        if new_document {
+            self.history.take_since(self.history_mark)
+        } else {
+            Vec::new()
+        }
+    }
+
+    /// Puts `key`'s history in use (keeping the one in use until now), and
+    /// the steps `made` ([`Self::made`]) in it.
+    pub fn use_history(
+        &mut self,
+        key: HistoryKey,
+        made: Vec<Box<dyn ReversibleTransaction<World>>>,
+    ) {
         if key != self.history_key {
-            let new_document =
-                matches!(key, HistoryKey::Applet(_, Some(_))) && !self.parked.contains_key(&key);
-            let made = if new_document {
-                self.history.take_since(self.history_mark)
-            } else {
-                Vec::new()
-            };
             let next = self.parked.remove(&key).unwrap_or_default();
             let old = std::mem::replace(&mut self.history, next);
             let was = std::mem::replace(&mut self.history_key, key);
@@ -220,11 +232,39 @@ impl Engine {
         self.history_mark = self.history.cursor();
     }
 
+    /// The document in use is part of a larger one now, `key`'s (a picture
+    /// that became a story's first page): its history goes on as that
+    /// one's, so undo and redo run through the step that made it.
+    pub fn continue_history(&mut self, key: HistoryKey) {
+        if key == self.history_key || self.parked.contains_key(&key) {
+            return;
+        }
+        let was = std::mem::replace(&mut self.history_key, key.clone());
+        self.continued.insert(key, was);
+    }
+
+    /// Gives a history back to the document it began with, once the larger
+    /// one that went on with it is gone (undone).
+    pub fn return_history(&mut self) {
+        let HistoryKey::Applet(_, Some(document)) = &self.history_key else {
+            return;
+        };
+        if self.world.arena.get_by_id(*document).is_ok() {
+            return;
+        }
+        if let Some(was) = self.continued.remove(&self.history_key)
+            && !self.parked.contains_key(&was)
+        {
+            self.history_key = was;
+        }
+    }
+
     /// Forgets every history (a project replaced the open one, so their
     /// steps name entities that are gone).
     pub fn forget_histories(&mut self) {
         self.history = UndoStack::new();
         self.parked.clear();
+        self.continued.clear();
         self.history_mark = sue_core::NodeId::ROOT;
     }
 
@@ -276,6 +316,7 @@ impl Engine {
             history_key: HistoryKey::Sue,
             parked: std::collections::HashMap::new(),
             history_mark: sue_core::NodeId::ROOT,
+            continued: std::collections::HashMap::new(),
             requests: Vec::new(),
             rice_source,
             launchpad,

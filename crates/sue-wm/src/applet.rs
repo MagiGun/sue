@@ -1041,6 +1041,18 @@ pub trait SueApplet: Send {
         self.focus()
     }
 
+    /// The document whose undo history the changes of `document` go to
+    /// now: itself, unless it became part of a larger one (a picture that
+    /// is a story's page). That one then goes on with its history.
+    fn history_scope_of(
+        &self,
+        arena: &sue_core::Arena,
+        document: sue_core::EntityId,
+    ) -> Option<sue_core::EntityId> {
+        let _ = arena;
+        Some(document)
+    }
+
     /// Route a validated edit to an applet-owned history shared across
     /// documents. A missing scope is never redirected to the current tab.
     /// Return `None` when this applet has no such history.
@@ -1154,8 +1166,18 @@ pub trait SueApplet: Send {
     }
 
     /// Undo or Redo was asked for: an edit made but still being worked
-    /// out is kept first, so that it is the step they take.
-    fn before_history(&mut self, cx: &mut AppletContext<'_>) {
+    /// out is kept first, so that it is the step they take. `true` when
+    /// that was all there is to do (Undo took back something the history
+    /// does not hold yet, a transform still open).
+    fn before_history(&mut self, cx: &mut AppletContext<'_>, redo: bool) -> bool {
+        let _ = (cx, redo);
+        false
+    }
+
+    /// Another document is in front now, and its history comes into use:
+    /// what is still open on the one before is kept in the history that
+    /// is its own, the one in `cx`.
+    fn before_leaving_history(&mut self, cx: &mut AppletContext<'_>) {
         let _ = cx;
     }
 
