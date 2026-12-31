@@ -165,7 +165,7 @@ fn united<S: Depth>(
     let above = S::read(top)?;
     let mut below = S::read(under)?.into_owned();
     let mut bounds: Option<[u32; 4]> = None;
-    for (index, pixel) in above.chunks_exact(4).enumerate() {
+    for (index, pixel) in above.as_chunks::<4>().0.iter().enumerate() {
         if pixel[3] == S::ZERO {
             continue;
         }
