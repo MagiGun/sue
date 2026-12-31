@@ -603,6 +603,33 @@ fn a_window_of_its_own_blocks_its_parent_and_never_outgrows_the_screen() {
 }
 
 #[test]
+fn escape_answers_the_question_and_not_the_window_behind_it() {
+    let mut bench = Bench::new();
+    let asks = std::cell::Cell::new(true);
+    let draw = |ui: &mut Ui, theme: &Theme| {
+        let window = Dialog::new("queue", "Render Queue", theme).modeless();
+        let behind = window.show(ui.ctx(), |_| ()).answer;
+        let question = asks.get().then(|| {
+            confirm(
+                ui.ctx(),
+                Dialog::new("save", "Sue Paint", theme),
+                Tone::Warning,
+                "Do you want to save it?",
+            )
+        });
+        (behind, question.flatten())
+    };
+    bench.frames(3, draw);
+    let (behind, question) = bench.frame(key(Key::Escape), draw).out;
+    assert_eq!((behind, question), (None, Some(Answer::Cancel)));
+    // The question gone, the window has the keys again.
+    asks.set(false);
+    bench.frames(3, draw);
+    let (behind, _) = bench.frame(key(Key::Escape), draw).out;
+    assert_eq!(behind, Some(Answer::Cancel));
+}
+
+#[test]
 fn confirm_asks_with_ok_and_cancel_unless_told_otherwise() {
     let mut bench = Bench::new();
     let ask = |ui: &mut Ui, theme: &Theme| {

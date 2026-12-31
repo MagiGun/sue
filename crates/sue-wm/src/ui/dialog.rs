@@ -497,7 +497,8 @@ impl<'a> Dialog<'a> {
                 memory.top_modal_layer() == Some(area.layer())
             }) || appeared
         } else {
-            true
+            // Behind a question the keys are the question's.
+            ctx.memory(|memory| memory.is_above_modal_layer(area.layer()))
         };
         let popup_open = egui::Popup::is_any_open(ctx);
         let frame = Frame::new()
