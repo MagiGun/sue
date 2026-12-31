@@ -1131,7 +1131,7 @@ impl SuePaint {
             Dialog::Template(name) => self.register_template(cx, &name),
             Dialog::WebtoonDisplay(display) => self.webtoon_display_ok(cx, display),
             Dialog::SelectBy(3, width) => self.outline_selection(cx, width),
-            Dialog::SelectBy(kind, amount) => self.select_by_ok(kind, amount),
+            Dialog::SelectBy(kind, amount) => self.select_by_ok(cx, kind, amount),
             Dialog::Gamut(tolerance, all) => self.select_gamut(cx, tolerance, all),
             Dialog::Workspace(name, tools) => self.workspace_ok(cx, &name, tools),
             Dialog::WorkspaceImport(preview) => self.accept_workspace_file(cx, preview),

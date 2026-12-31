@@ -30,6 +30,7 @@ fn painted(name: &str, side: u32) -> PaintDriver {
     let (runtime, root) = runtime(name);
     last_canvas(&root, side, side);
     let mut paint = PaintDriver::with(runtime, root);
+    sue_paint::wait_for_edits(sue_paint::Patience::Moment);
     paint.command("view.fit");
     paint.command("edit.fill");
     paint.settle(20);
@@ -88,21 +89,32 @@ fn what_waits() {
         let frames = |paint: &mut PaintDriver, events: Vec<Event>| {
             let mut longest = 0.0_f64;
             let mut events = Some(events);
+            let mut each = Vec::new();
             for _ in 0..12 {
                 let from = Instant::now();
                 paint.step(events.take().unwrap_or_default());
                 longest = longest.max(ms(from));
+                each.push(ms(from).round());
                 std::thread::sleep(Duration::from_millis(8));
+            }
+            if only.is_some() {
+                println!("  frames: {each:?}");
             }
             longest
         };
         let after = frames(&mut paint, Vec::new());
-        let entered = frames(&mut paint, press(Key::Enter));
+        let entered = if paint.rect_of("OK").is_some() {
+            frames(&mut paint, press(Key::Enter))
+        } else {
+            0.0
+        };
+        // Any key finds what is still being worked out done.
+        let a_key = frames(&mut paint, press(Key::F20));
         frames(&mut paint, press(Key::Escape));
         frames(&mut paint, press(Key::Escape));
         tried += 1;
         if focus(&paint) != of {
-            println!("{at_once:>7.0} {after:>7.0} {entered:>7.0}  {command} (another canvas)");
+            println!("{at_once:>7.0} {after:>7.0} {entered:>7.0} {a_key:>7.0}  {command} (other)");
             paint = painted(&format!("waits-{part}-{tried}"), side);
             of = focus(&paint);
             continue;
@@ -113,11 +125,16 @@ fn what_waits() {
             paint.command("edit.undo");
             undone = undone.max(ms(from)).max(frames(&mut paint, Vec::new()));
         }
-        if [at_once, after, entered, undone]
+        // What was undone is not kept: a hundred of them fill the memory.
+        paint.command("edit.clear_history");
+        paint.settle(1);
+        if [at_once, after, entered, a_key, undone]
             .iter()
             .any(|took| *took >= least)
         {
-            println!("{at_once:>7.0} {after:>7.0} {entered:>7.0} {undone:>7.0}  {command}");
+            println!(
+                "{at_once:>7.0} {after:>7.0} {entered:>7.0} {a_key:>7.0} {undone:>7.0}  {command}"
+            );
         }
     }
     println!("part {part}: {tried} tried");

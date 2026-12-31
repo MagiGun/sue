@@ -3,7 +3,7 @@
 //! Color Gamut.
 
 use egui::{Color32, Rect, Response, Sense, Ui};
-use sue_wm::Theme;
+use sue_wm::{AppletContext, Theme};
 
 use sue_wm::ui::{
     Radius, Space, Tip, checkbox, dropdown, focus_ring, form_grid, number_field, segmented, slider,
@@ -11,7 +11,7 @@ use sue_wm::ui::{
 };
 
 use super::{Outcome, bare, note, row_height, tip};
-use crate::studio::SuePaint;
+use crate::studio::{SuePaint, later};
 
 /// Edit, Advanced Fill's settings, kept from one use to the next as Clip
 /// Studio Paint keeps them.
@@ -458,18 +458,32 @@ pub(super) fn gamut_ui(ui: &mut Ui, tolerance: &mut f32, all: &mut bool, theme: 
 
 impl SuePaint {
     /// Expands, shrinks or blurs the border of the selection by `amount`.
-    pub(super) fn select_by_ok(&mut self, kind: u8, amount: f32) {
-        if let Some(doc) = self.doc_mut()
-            && let Some(selection) = doc.selection.clone()
-        {
+    pub(super) fn select_by_ok(&mut self, cx: &mut AppletContext<'_>, kind: u8, amount: f32) {
+        let Some((picture, selection)) = self
+            .doc()
+            .and_then(|doc| Some((doc.picture, doc.selection.clone()?)))
+        else {
+            return;
+        };
+        let label = match kind {
+            0 | 4 => tr!("expand-selected-area-2"),
+            1 => tr!("shrink-selected-area-2"),
+            _ => tr!("blur-border"),
+        };
+        let long = later::takes_long(later::picture_pixels(&cx.world.arena, picture));
+        self.later(cx, &label, long, move |_, _| {
             let changed = match kind {
                 0 => selection.expanded(amount),
                 4 => selection.expanded_square(amount),
                 1 => selection.shrunk(amount),
                 _ => selection.blurred(amount),
             };
-            doc.set_selection(Some(changed));
-        }
+            Ok(Box::new(move |paint, _| {
+                if let Some(doc) = paint.doc_mut().filter(|doc| doc.picture == picture) {
+                    doc.set_selection(Some(changed));
+                }
+            }))
+        });
     }
 
     /// Edit, Advanced Fill with the studio's colors and its kept settings.

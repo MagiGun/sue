@@ -1165,6 +1165,20 @@ pub trait SueApplet: Send {
         let _ = cx;
     }
 
+    /// Waits for an edit that is still being worked out beside the
+    /// interface, so whoever reads the document next (an agent) finds it.
+    fn finish_edits(&mut self, cx: &mut AppletContext<'_>) {
+        let _ = cx;
+    }
+
+    /// The start of a frame of the open applet, before Sue or any control
+    /// takes what was pressed and typed. While an edit that takes long is
+    /// still being worked out, an applet keeps that input from whatever
+    /// would have to wait for it.
+    fn before_input(&mut self, ctx: &egui::Context, cx: &mut AppletContext<'_>) {
+        let _ = (ctx, cx);
+    }
+
     /// Undo or Redo was asked for: an edit made but still being worked
     /// out is kept first, so that it is the step they take. `true` when
     /// that was all there is to do (Undo took back something the history

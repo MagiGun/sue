@@ -231,6 +231,29 @@ fn sample(p: vec2<f32>) -> vec4<f32> {
     );
 }
 
+// What a place adds to a blur along a path: its color times its alpha,
+// and its alpha as 0 to 1, not rounded.
+fn light(at: vec2<f32>) -> vec4<f32> {
+    let p = at - vec2<f32>(0.5);
+    let corner = floor(p);
+    let f = p - corner;
+    let first = vec2<i32>(corner);
+    let end = size();
+    var sum = vec4<f32>(0.0);
+    for (var i = 0; i < 4; i++) {
+        let step = vec2<i32>(i & 1, i >> 1u);
+        let q = first + step;
+        if q.x < 0 || q.y < 0 || q.x >= end.x || q.y >= end.y {
+            continue;
+        }
+        let w = select(1.0 - f.x, f.x, step.x == 1) * select(1.0 - f.y, f.y, step.y == 1);
+        let pixel = pixel_bytes(q);
+        let alpha = pixel.a / 255.0 * w;
+        sum += vec4<f32>(pixel.rgb * alpha, alpha);
+    }
+    return sum;
+}
+
 // `along`: the average (premultiplied) of the samples along the way.
 fn along(pixel: vec2<i32>, original: vec4<f32>) -> vec4<f32> {
     let way = u32(params[0].y + 0.5);
@@ -251,9 +274,7 @@ fn along(pixel: vec2<i32>, original: vec4<f32>) -> vec4<f32> {
             let scale = weight(i);
             at = vec2<f32>(centre.x + (p.x - centre.x) * scale, centre.y + (p.y - centre.y) * scale);
         }
-        let s = sample(at);
-        let alpha = s.a / 255.0;
-        sum += vec4<f32>(s.rgb * alpha, alpha);
+        sum += light(at);
     }
     let count = f32(steps * 2 + 1);
     var out = original;

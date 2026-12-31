@@ -137,7 +137,9 @@ impl SuePaint {
             // A press finds a transform whose OK was pressed ended, and a
             // large fill laid.
             self.settle_transform(cx);
-            self.settle_later(cx);
+            if !self.later_is_done(cx) {
+                return None;
+            }
             if self.light_tool && !space {
                 // A hidden or removed reference must not send this drag
                 // through to the brush on the actual drawing.

@@ -49,8 +49,8 @@ fn outline<T>(history: &UndoStack<T>, path: &[NodeId]) -> Vec<Row> {
     let mut rows = Vec::new();
     let mut ends = Vec::new();
     let mut pending = vec![Route {
-        first: NodeId::ROOT,
-        node: NodeId::ROOT,
+        first: history.first(),
+        node: history.first(),
         column: 0,
         parent: None,
         through: [Line::None; LANES],
@@ -142,15 +142,17 @@ impl Row {
             count
         };
         if self.number == 0 {
-            let title = if node == NodeId::ROOT {
+            let title = if node == history.first() {
                 tr!("history-graph-start")
             } else {
                 tr!("history-graph-step", number = depth)
             };
-            let detail = if node == NodeId::ROOT && self.split && node == history.cursor() {
+            let detail = if node == history.first() && self.split && node == history.cursor() {
                 tr!("history-fork", count = children)
             } else if node == NodeId::ROOT {
                 String::new()
+            } else if node == history.first() {
+                tr!("history-earlier")
             } else {
                 last.to_owned()
             };
@@ -168,7 +170,7 @@ impl Row {
         }
         let first = self.route.first;
         let start = history.label(first).unwrap_or_default();
-        let detail = if first == NodeId::ROOT || start == last {
+        let detail = if first == history.first() || start == last {
             last.to_owned()
         } else {
             tr!("history-graph-route", first = start, last = last)
@@ -177,7 +179,7 @@ impl Row {
             .depth_of(first)
             .unwrap_or_default()
             .saturating_sub(1);
-        let help = if first == NodeId::ROOT {
+        let help = if first == history.first() {
             tr!("history-original", last = last)
         } else if from == 0 {
             tr!("history-from-start", last = last)

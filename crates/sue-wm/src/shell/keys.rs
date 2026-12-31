@@ -89,6 +89,19 @@ impl Shell {
             .push(ShellRequest::Command(String::from(command)));
     }
 
+    /// The open page sees the input before anything takes it.
+    pub(super) fn before_input(&mut self, ctx: &egui::Context, io: &mut ShellIo<'_>, now: Instant) {
+        if let Some(page) = self.page.clone() {
+            let theme = self.theme.clone();
+            let view = self.view(now, 0.0);
+            let _language = sue_lang::scope(&crate::applet_language(&io.world.rice, &page));
+            let (applets, mut cx) = split(io, &theme, view);
+            if let Some(applet) = applets.get_mut(&page) {
+                applet.before_input(ctx, &mut cx);
+            }
+        }
+    }
+
     pub(super) fn global_keys(&mut self, ctx: &egui::Context, io: &mut ShellIo<'_>, now: Instant) {
         if io.applets.captures_keys() {
             return;

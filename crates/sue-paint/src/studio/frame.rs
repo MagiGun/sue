@@ -318,19 +318,15 @@ impl SuePaint {
         // Let the canvas classify successive contacts. Keyboard input
         // and presses elsewhere must see the completed edits first.
         if (interrupted && self.engine_pending())
-            || (self.engine_ending() && self.engine_barrier(ui))
+            || (self.engine_ending() && self.engine_barrier(ui.ctx(), ui.layer_id()))
         {
             self.engine_settle(cx);
         }
-        if self.has_later() {
-            // Esc gives up an edit still being worked out; any other key
-            // or press elsewhere than on the canvas finds it done.
-            if ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
-                self.cancel_later(cx);
-            } else if interrupted || self.engine_barrier(ui) {
-                self.settle_later(cx);
-            }
-            self.poll_later(ui.ctx(), cx);
+        self.guard_later(ui.ctx(), ui.layer_id(), cx);
+        self.poll_later(cx);
+        if self.show_later(ui.ctx(), cx) {
+            // The press that asked for it went to whatever is under it.
+            ui.disable();
         }
         // Esc takes back a drag of a 3D layer under way, before a control
         // that Esc lets go of could keep it.

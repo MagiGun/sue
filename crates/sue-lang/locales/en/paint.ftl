@@ -3366,6 +3366,7 @@ in-this-set = In This Set
 no-buttons-yet = No buttons yet
 # Navigator, Sub View, Information, History, Item Bank, Auto Action and Material (0.0.8, P4-6)
 history-undone = Undone
+history-earlier = Earlier steps, no longer kept
 sub-view-empty = Import a picture to see it here
 sub-view-import = Import Picture...
 sub-view-previous = Previous Picture
@@ -7751,3 +7752,7 @@ ramp-add-to-set = Add to Color Set
 ramp-color-grays = Color Grays
 ramp-color-grays-help = Colors the current layer's grays with the ramp, in the selection if there is one. The layer itself stays gray.
 phone-nearby = Nearby
+
+## studio/later.rs: an edit still being worked out
+
+later-working = Sue is still working on this. Cancel leaves the picture as it was.

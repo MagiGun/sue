@@ -20,7 +20,7 @@ pub(crate) use tips::Tips;
 fn route<T>(history: &UndoStack<T>) -> (Vec<NodeId>, bool) {
     let mut path = Vec::with_capacity(history.depth() + 1);
     let mut forked = false;
-    let mut step = Some(NodeId::ROOT);
+    let mut step = Some(history.first());
     while let Some(node) = step {
         path.push(node);
         forked |= history.children(node).len() > 1;
@@ -135,6 +135,7 @@ fn step_list<T>(
     let mut go = None;
     let height = ListRow::height(theme, Density::of(ui), false);
     let undone = tr!("history-undone");
+    let earlier = tr!("history-earlier");
     ScrollView::vertical("sue-paint-history")
         .on(theme.panel)
         .stick_to_bottom(true)
@@ -143,6 +144,8 @@ fn step_list<T>(
                 let node = path[index];
                 let label = if node == NodeId::ROOT {
                     start
+                } else if node == history.first() {
+                    &earlier
                 } else {
                     history.label(node).unwrap_or_default()
                 };

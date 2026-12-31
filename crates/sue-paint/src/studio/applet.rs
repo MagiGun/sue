@@ -552,6 +552,8 @@ impl SueApplet for SuePaint {
             self.switch_canvas(index);
         }
         self.run("file.save", cx);
+        // Asked when Sue closes: the next question comes after it.
+        self.settle_later(cx);
     }
 
     fn window_title(&self, arena: &sue_core::Arena) -> Option<String> {
@@ -858,7 +860,12 @@ impl SueApplet for SuePaint {
             // A tap sent at START must never undo a drawing on return.
             self.companion_unlink();
             self.pause_storyboard(cx);
-            self.settle(cx);
+            // An edit still being worked out is kept when it is there.
+            if self.has_later() {
+                self.poll_later(cx);
+            } else {
+                self.settle(cx);
+            }
         }
         // The command palette shows the keys Settings has, read again
         // only when the settings changed.
@@ -885,6 +892,7 @@ impl SueApplet for SuePaint {
                 .as_ref()
                 .is_some_and(sue_wm::job_list::JobList::busy)
                 || self.exports.busy()
+                || self.has_later()
                 || queue)
                 .then(|| cx.view.now + std::time::Duration::from_millis(100)),
             ..sue_wm::Tick::default()
@@ -895,6 +903,7 @@ impl SueApplet for SuePaint {
         self.dragging_3d()
             || self.quick_shown.is_some()
             || self.gpu_preview.is_some()
+            || self.later_shows_preview()
             || matches!(
                 &self.dialog,
                 Some(crate::dialogs::Dialog::Filter(filter)) if filter.dirty
@@ -903,6 +912,14 @@ impl SueApplet for SuePaint {
 
     fn settle(&mut self, cx: &mut AppletContext<'_>) {
         Self::settle(self, cx);
+    }
+
+    fn finish_edits(&mut self, cx: &mut AppletContext<'_>) {
+        self.settle_later(cx);
+    }
+
+    fn before_input(&mut self, ctx: &egui::Context, cx: &mut AppletContext<'_>) {
+        self.guard_later(ctx, egui::LayerId::background(), cx);
     }
 
     fn before_history(&mut self, cx: &mut AppletContext<'_>, redo: bool) -> bool {

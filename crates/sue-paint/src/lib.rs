@@ -104,8 +104,9 @@ pub use menus::menus;
 pub use panels::nodes::node_socket;
 pub use panels::timeline::forms::{sequence_frame_indices, sequence_frame_indices_at_rate};
 pub use studio::{
-    ID, StrokeSeen, SuePaint, ViewSeen, canvas_probed, export_at_once, hold_export_starts,
-    hold_exports_to, last_stroke, last_view, mirror, probe_canvas,
+    ID, Patience, StrokeSeen, SuePaint, ViewSeen, canvas_probed, drag_edits_out, export_at_once,
+    hold_export_starts, hold_exports_to, last_stroke, last_view, mirror, probe_canvas,
+    wait_for_edits,
 };
 
 use sue_core::EntityId;

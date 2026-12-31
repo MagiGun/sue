@@ -116,7 +116,7 @@ impl SuePaint {
         };
         let tips = &mut self.history_tips;
         let image = &doc.compositor;
-        if cx.history.children(NodeId::ROOT).is_empty()
+        if cx.history.children(cx.history.first()).is_empty()
             || image.view().is_some()
             || doc.playing.is_some()
             || crate::anim::timeline(&cx.world.arena, doc.picture).is_some()

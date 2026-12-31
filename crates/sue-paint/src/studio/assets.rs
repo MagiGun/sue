@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use sue_core::{EntityId, Value};
 use sue_wm::AppletContext;
 
-use super::SuePaint;
+use super::{SuePaint, later};
 use crate::doc;
 use crate::materials::{Material, Source};
 
@@ -52,11 +52,30 @@ impl SuePaint {
             return;
         }
         let path = template_path(&folder, name);
-        let written = crate::clip_io::encode(&cx.world.arena, picture).and_then(|bytes| {
+        let long = later::takes_long(later::picture_pixels(&cx.world.arena, picture));
+        let title = name.to_owned();
+        self.later(cx, name, long, move |arena, _| {
+            let made = crate::clip_io::encode(arena, picture);
+            let (path, title) = (path.clone(), title.clone());
+            Ok(Box::new(move |paint, cx| {
+                paint.template_encoded(cx, &title, &path, made);
+            }))
+        });
+    }
+
+    /// The file [`Self::register_template`] made, kept with the materials.
+    fn template_encoded(
+        &mut self,
+        cx: &mut AppletContext<'_>,
+        name: &str,
+        path: &Path,
+        made: Result<Vec<u8>, String>,
+    ) {
+        let written = made.and_then(|bytes| {
             if let Some(dir) = path.parent() {
                 sue_platform::fs::create_dir_all(dir).map_err(|error| error.to_string())?;
             }
-            sue_platform::write_atomic(&path, &bytes).map_err(|error| error.to_string())
+            sue_platform::write_atomic(path, &bytes).map_err(|error| error.to_string())
         });
         match written {
             Ok(()) => {

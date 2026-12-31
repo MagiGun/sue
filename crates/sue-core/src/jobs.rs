@@ -9,9 +9,10 @@
 use std::fmt;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
-use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, TryRecvError};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::thread::JoinHandle;
+use std::time::Duration;
 
 type Work = Box<dyn FnOnce() + Send>;
 
@@ -190,6 +191,18 @@ impl<T> JobHandle<T> {
     /// `true` once a result is waiting.
     pub fn is_finished(&mut self) -> bool {
         self.poll();
+        self.done.is_some()
+    }
+
+    /// Blocks until the job finishes, or `most` is over. Whether it has.
+    pub fn finishes_within(&mut self, most: Duration) -> bool {
+        if !self.is_finished() {
+            match self.result.recv_timeout(most) {
+                Ok(result) => self.done = Some(result),
+                Err(RecvTimeoutError::Disconnected) => self.done = Some(Err(JobError::Dropped)),
+                Err(RecvTimeoutError::Timeout) => {}
+            }
+        }
         self.done.is_some()
     }
 
@@ -437,6 +450,20 @@ mod tests {
         let (job, _, tell) = JobHandle::<()>::elsewhere("page");
         drop(tell);
         assert_eq!(job.wait(), Err(JobError::Dropped));
+    }
+
+    #[test]
+    fn a_job_is_waited_for_no_longer_than_said() {
+        let pool = JobPool::new(1);
+        let (go, wait) = mpsc::channel::<()>();
+        let mut job = pool.spawn("held", move |_| {
+            wait.recv().ok();
+            Ok(7)
+        });
+        assert!(!job.finishes_within(Duration::from_millis(5)));
+        go.send(()).unwrap();
+        assert!(job.finishes_within(Duration::from_secs(60)));
+        assert_eq!(job.wait(), Ok(7));
     }
 
     #[test]

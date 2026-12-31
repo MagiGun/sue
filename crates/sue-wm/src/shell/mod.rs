@@ -1024,6 +1024,7 @@ impl Shell {
                 io.requests.push(ShellRequest::OpenFile(path));
             }
             if !self.pending_back {
+                self.before_input(&ctx, io, now);
                 self.global_keys(&ctx, io, now);
             }
         }
@@ -1197,6 +1198,21 @@ impl Shell {
     /// Has every applet end what it changed in place and has not finished
     /// ([`crate::SueApplet::settle`]), before Sue quits.
     pub fn settle(&mut self, io: &mut ShellIo<'_>, now: Instant) {
+        self.each_applet(io, now, |applet, cx| applet.settle(cx));
+    }
+
+    /// Has every applet wait for an edit it still works out
+    /// ([`crate::SueApplet::finish_edits`]).
+    pub fn finish_edits(&mut self, io: &mut ShellIo<'_>, now: Instant) {
+        self.each_applet(io, now, |applet, cx| applet.finish_edits(cx));
+    }
+
+    fn each_applet(
+        &mut self,
+        io: &mut ShellIo<'_>,
+        now: Instant,
+        mut work: impl FnMut(&mut dyn crate::SueApplet, &mut AppletContext<'_>),
+    ) {
         let view = self.view(now, 0.0);
         let theme = self.theme.clone();
         let languages: Vec<String> = io
@@ -1207,7 +1223,7 @@ impl Shell {
         let (applets, mut cx) = split(io, &theme, view);
         for ((_, applet), language) in applets.iter_mut().zip(&languages) {
             let _language = sue_lang::scope(language);
-            applet.settle(&mut cx);
+            work(applet.as_mut(), &mut cx);
         }
     }
 

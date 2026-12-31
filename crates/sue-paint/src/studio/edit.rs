@@ -373,13 +373,16 @@ impl SuePaint {
         let Some(picture) = self.picture() else {
             return;
         };
-        match doc::flip_canvas(&cx.world.arena, picture, flip_h, flip_v, label) {
-            Ok(edit) if !edit.is_empty() => {
-                Self::apply(cx, edit);
-            }
-            Ok(_) => {}
-            Err(error) => cx.fail(error),
-        }
+        let long = takes_long(super::later::picture_pixels(&cx.world.arena, picture));
+        let named = label.to_owned();
+        self.later(cx, label, long, move |arena, _| {
+            let edit = doc::flip_canvas(arena, picture, flip_h, flip_v, &named)?;
+            Ok(Box::new(move |_, cx| {
+                if !edit.is_empty() {
+                    Self::apply(cx, edit);
+                }
+            }))
+        });
     }
 
     /// Edit, Outline Selection: a line `width` pixels wide along the
@@ -716,17 +719,52 @@ fn selected_part<S: Depth>(
     [ox, oy]: [i64; 2],
 ) -> Option<RasterTile2D> {
     let (width, height) = (layer.width(), layer.height());
-    let mut piece = S::read(layer)?.into_owned();
-    for (i, pixel) in piece.as_chunks_mut::<4>().0.iter_mut().enumerate() {
-        let x = ox.saturating_add((i % width as usize) as i64);
-        let y = oy.saturating_add((i / width as usize) as i64);
-        let cover = match (u32::try_from(x), u32::try_from(y)) {
-            (Ok(x), Ok(y)) => selection.at(x, y),
-            _ => 0.,
-        };
-        pixel[3] = S::round(pixel[3].level() * cover);
-    }
+    let whole = S::read(layer)?;
+    let row = width as usize * 4;
+    let mut piece = whole.to_vec();
+    // Rows several at a time, on every core; the selection gives its rows
+    // cell by cell.
+    const ROWS: usize = 64;
+    sue_core::pixels::in_bands(&mut piece, row * ROWS, |band, pixels| {
+        let top = oy + (band * ROWS) as i64;
+        let rows = (pixels.len() / row) as i64;
+        let cover = selection.part([ox, top, ox + i64::from(width), top + rows]);
+        for (pixel, cover) in pixels.as_chunks_mut::<4>().0.iter_mut().zip(cover) {
+            if cover != u8::MAX {
+                pixel[3] = S::round(pixel[3].level() * (f32::from(cover) / 255.0));
+            }
+        }
+    });
     S::raster(width, height, layer.format(), piece).ok()
+}
+
+#[cfg(test)]
+mod selected_part_tests {
+    use super::*;
+
+    /// The part a soft selection holds of a layer that reaches past the
+    /// picture's edges is each pixel's own alpha times its cover.
+    #[test]
+    fn the_selected_part_is_each_pixel_by_its_cover() {
+        let (w, h, at) = (150_u32, 170_u32, [-20_i64, -35]);
+        let pixels: Vec<u8> = (0..w * h * 4).map(|i| (i * 7 % 251) as u8).collect();
+        let layer = RasterTile2D::from_bytes(w, h, PixelFormat::Rgba8, pixels.clone()).unwrap();
+        let cover = |x: u32, y: u32| ((x * 3 + y * 5) % 256) as u8;
+        let picture = [140_u32, 160_u32];
+        let covers: Vec<u8> = (0..picture[0] * picture[1])
+            .map(|i| cover(i % picture[0], i / picture[0]))
+            .collect();
+        let selection = Selection::from_mask(picture[0], picture[1], covers).unwrap();
+        let part = selected_part::<u8>(&layer, &selection, at).unwrap();
+        for (i, pixel) in part.bytes().unwrap().as_chunks::<4>().0.iter().enumerate() {
+            let was = &pixels[i * 4..i * 4 + 4];
+            let (x, y) = ((i as u32 % w) as i64 + at[0], (i as u32 / w) as i64 + at[1]);
+            let inside = x >= 0 && y >= 0 && x < picture[0].into() && y < picture[1].into();
+            let cover = if inside { cover(x as u32, y as u32) } else { 0 };
+            let alpha = u8::round(was[3].level() * (f32::from(cover) / 255.0));
+            assert_eq!(*pixel, [was[0], was[1], was[2], alpha], "at {x}, {y}");
+        }
+    }
 }
 
 #[cfg(test)]

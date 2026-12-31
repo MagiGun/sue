@@ -122,6 +122,7 @@ pub use desktop::{
 };
 pub use device::{
     FormFactor, GpuTier, GpuVendor, GraphicsApi, HardwareCapabilities, OsFamily, PowerSource,
+    undo_memory,
 };
 pub use favicon::set_tab_icon;
 pub use fs::{DirEntryInfo, hidden_by_os, list_dir, write_atomic, write_atomic_with};

@@ -545,6 +545,18 @@ pub fn system_memory() -> Option<u64> {
     }
 }
 
+/// The memory, in bytes, that everything which can be undone may take: a
+/// third of the computer's, at least 1 GiB; 2 GiB where it is not known,
+/// and 512 MiB in a browser, which gives a page 4 GiB in all.
+#[must_use]
+pub fn undo_memory() -> usize {
+    if cfg!(target_family = "wasm") {
+        return 512 << 20;
+    }
+    let bytes = system_memory().map_or(2 << 30, |all| (all / 3).max(1 << 30));
+    usize::try_from(bytes).unwrap_or(1 << 30)
+}
+
 /// `MemTotal` of a `/proc/meminfo` text, in bytes.
 #[cfg_attr(
     not(any(target_os = "linux", target_os = "android", test)),

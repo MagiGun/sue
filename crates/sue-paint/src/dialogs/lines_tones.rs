@@ -15,7 +15,7 @@ use super::{Outcome, bare, note, tip};
 use crate::doc::{self, LinesAndTones};
 use crate::effects::{Effects, TONE_SHAPES};
 use crate::filters::Filter;
-use crate::studio::SuePaint;
+use crate::studio::{SuePaint, later};
 use crate::three::{Buffers, Ink3D, View3D};
 
 /// The longest side of the preview, in pixels of the layer's copy.
@@ -587,16 +587,19 @@ impl SuePaint {
         let Some(picture) = self.picture() else {
             return;
         };
-        match doc::lines_and_tones(&cx.world.arena, picture, dialog.layer, &dialog.settings) {
-            Ok((edit, tones, lines)) => {
+        let long = later::takes_long(later::picture_pixels(&cx.world.arena, picture));
+        let (layer, settings) = (dialog.layer, dialog.settings);
+        let label = tr!("convert-to-lines-and-tones");
+        self.later(cx, &label, long, move |arena, _| {
+            let (edit, tones, lines) = doc::lines_and_tones(arena, picture, layer, &settings)?;
+            Ok(Box::new(move |paint, cx| {
                 if Self::apply(cx, edit)
-                    && let Some(doc) = self.doc_mut()
+                    && let Some(doc) = paint.doc_mut()
                 {
                     doc.layer = lines.or(tones);
                 }
-            }
-            Err(error) => cx.fail(error),
-        }
+            }))
+        });
     }
 }
 

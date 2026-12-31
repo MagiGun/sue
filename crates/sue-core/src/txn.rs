@@ -379,6 +379,10 @@ impl<T> ReversibleTransaction<T> for Batch<T> {
         }
         Ok(())
     }
+
+    fn held(&self) -> usize {
+        self.steps.iter().map(|step| step.held()).sum()
+    }
 }
 
 fn handle_of(arena: &Arena, id: EntityId) -> Result<AssetHandle, CoreError> {
@@ -467,6 +471,10 @@ impl ReversibleTransaction<Arena> for SpawnEntity {
         self.handle = Some(handle);
         Ok(())
     }
+
+    fn held(&self) -> usize {
+        self.entity.as_ref().map_or(0, Entity::held)
+    }
 }
 
 /// Removes an entity and the relations that touch it. Undo restores both.
@@ -509,6 +517,12 @@ impl ReversibleTransaction<Arena> for DespawnEntity {
             arena.relate(relation)?;
         }
         Ok(())
+    }
+
+    fn held(&self) -> usize {
+        self.stash
+            .as_ref()
+            .map_or(0, |(_, entity, _)| entity.held())
     }
 }
 
@@ -896,6 +910,10 @@ impl ReversibleTransaction<Arena> for ReplaceComponent {
     fn revert(&mut self, arena: &mut Arena) -> Result<(), TxnError> {
         self.swap(arena)
     }
+
+    fn held(&self) -> usize {
+        self.data.held()
+    }
 }
 
 /// The fine part of a [`RasterPatch`]: what the 16-bit samples of its
@@ -933,6 +951,13 @@ pub struct RasterPatch {
 }
 
 impl RasterPatch {
+    /// The memory its pixels take, in bytes.
+    #[must_use]
+    pub fn held(&self) -> usize {
+        let fine = |fine: &FinePatch| fine.before.len() + fine.after.len();
+        self.before.len() + self.after.len() + self.fine.as_deref().map_or(0, fine)
+    }
+
     /// Copies a rectangle of `raster`, row by row. `None` if the raster is
     /// not 8-bit or the rectangle does not fit inside it.
     #[must_use]
@@ -1286,6 +1311,10 @@ impl ReversibleTransaction<Arena> for RasterEdit {
                 }
             }
         }
+    }
+
+    fn held(&self) -> usize {
+        self.patches.iter().map(RasterPatch::held).sum()
     }
 }
 

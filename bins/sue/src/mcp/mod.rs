@@ -352,6 +352,8 @@ impl Session {
                 }
             }
         }
+        // An edit still worked out beside the interface lands first.
+        self.runtime.finish_edits();
         let before = self.runtime.revision();
         if name == "sue_text" && args["action"] == "apply" && args["if_revision"].as_u64().is_none()
         {
@@ -477,6 +479,7 @@ impl Session {
             self.avatar_cache = None;
         }
         let output = (cmd.run)(self, &clean);
+        self.runtime.finish_edits();
         if before != self.runtime.revision() {
             self.auto_paint_pages = None;
             self.avatar_cache = None;

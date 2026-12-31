@@ -428,6 +428,81 @@ pub fn from_svg(drawing: &sue_io::svg::SvgDrawing, size: [u32; 2]) -> Vec<Line> 
         .collect()
 }
 
+/// The offsets of a pixel's eight neighbors, clockwise from the one above.
+const RING: [(isize, isize); 8] = [
+    (0, -1),
+    (1, -1),
+    (1, 0),
+    (1, 1),
+    (0, 1),
+    (-1, 1),
+    (-1, 0),
+    (-1, -1),
+];
+
+/// What is `on`, thinned to its center lines (Zhang and Suen). A pixel is
+/// looked at only while something beside it changes, so a large filled
+/// area costs its edge a round and not the whole picture.
+fn thin(mut on: Vec<bool>, w: usize, h: usize) -> Vec<bool> {
+    let ring = |on: &[bool], index: usize| {
+        let (x, y) = ((index % w) as isize, (index / w) as isize);
+        RING.map(|(dx, dy)| {
+            let (x, y) = (x + dx, y + dy);
+            x >= 0 && y >= 0 && x < w as isize && y < h as isize && on[y as usize * w + x as usize]
+        })
+    };
+    // Those with nothing clear beside them never go: the edge alone is
+    // looked at, and then whatever comes to be the edge. Each pass has its
+    // own rule, so a change is looked at by the next two.
+    let edge: Vec<usize> = (0..w * h)
+        .filter(|&index| on[index] && !ring(&on, index).iter().all(|on| *on))
+        .collect();
+    let mut beside = [edge.clone(), edge];
+    let mut still = 0;
+    for pass in 0.. {
+        let [before, last] = &beside;
+        let mut look: Vec<usize> = before.iter().chain(last).copied().collect();
+        look.sort_unstable();
+        look.dedup();
+        let gone: Vec<usize> = look
+            .into_iter()
+            .filter(|&index| {
+                if !on[index] {
+                    return false;
+                }
+                let p = ring(&on, index);
+                let neighbors = p.iter().filter(|on| **on).count();
+                let turns = (0..8).filter(|i| !p[*i] && p[(*i + 1) % 8]).count();
+                let (a, b) = if pass % 2 == 0 {
+                    (p[0] && p[2] && p[4], p[2] && p[4] && p[6])
+                } else {
+                    (p[0] && p[2] && p[6], p[0] && p[4] && p[6])
+                };
+                (2..=6).contains(&neighbors) && turns == 1 && !a && !b
+            })
+            .collect();
+        for &index in &gone {
+            on[index] = false;
+        }
+        still = if gone.is_empty() { still + 1 } else { 0 };
+        if still == 2 {
+            break;
+        }
+        let mut near = Vec::with_capacity(gone.len() * 8);
+        for index in gone {
+            for ((dx, dy), on) in RING.into_iter().zip(ring(&on, index)) {
+                if on {
+                    near.push(index.wrapping_add_signed(dy * w as isize + dx));
+                }
+            }
+        }
+        near.sort_unstable();
+        near.dedup();
+        beside = [std::mem::take(&mut beside[1]), near];
+    }
+    on
+}
+
 /// Lines traced along the middle of what straight RGBA8 `pixels` cover
 /// (Convert Layer to a vector layer): the covered area thinned to its
 /// center lines, each line as wide as the stroke it follows, in the
@@ -483,51 +558,10 @@ pub fn trace(pixels: &[u8], width: u32, height: u32) -> Vec<Line> {
             }
         }
     }
-    // Zhang and Suen's thinning.
-    let mut on = ink.clone();
     let at = |on: &Vec<bool>, x: isize, y: isize| {
         x >= 0 && y >= 0 && x < w as isize && y < h as isize && on[y as usize * w + x as usize]
     };
-    loop {
-        let mut changed = false;
-        for pass in 0..2 {
-            let mut gone = Vec::new();
-            for y in 0..h as isize {
-                for x in 0..w as isize {
-                    if !at(&on, x, y) {
-                        continue;
-                    }
-                    let p = [
-                        at(&on, x, y - 1),
-                        at(&on, x + 1, y - 1),
-                        at(&on, x + 1, y),
-                        at(&on, x + 1, y + 1),
-                        at(&on, x, y + 1),
-                        at(&on, x - 1, y + 1),
-                        at(&on, x - 1, y),
-                        at(&on, x - 1, y - 1),
-                    ];
-                    let neighbors = p.iter().filter(|on| **on).count();
-                    let turns = (0..8).filter(|i| !p[*i] && p[(*i + 1) % 8]).count();
-                    let (a, b) = if pass == 0 {
-                        (p[0] && p[2] && p[4], p[2] && p[4] && p[6])
-                    } else {
-                        (p[0] && p[2] && p[6], p[0] && p[4] && p[6])
-                    };
-                    if (2..=6).contains(&neighbors) && turns == 1 && !a && !b {
-                        gone.push(y as usize * w + x as usize);
-                    }
-                }
-            }
-            changed |= !gone.is_empty();
-            for index in gone {
-                on[index] = false;
-            }
-        }
-        if !changed {
-            break;
-        }
-    }
+    let on = thin(ink, w, h);
     // Walk the center lines from their ends and joins, then the loops.
     let around = |index: usize| -> Vec<usize> {
         let (x, y) = ((index % w) as isize, (index / w) as isize);
@@ -2443,6 +2477,94 @@ mod tests {
         assert!((line.colors[0][0] - 200.0 / 255.0).abs() < 1e-3);
         assert!(line.samples.len() <= 4, "a straight bar needs few points");
         assert!(trace(&vec![0; (w * h * 4) as usize], w, h).is_empty());
+    }
+
+    /// How long a large painted layer takes to trace.
+    #[test]
+    #[ignore = "measures"]
+    fn tracing_costs() {
+        for side in [2500_u32, 5000, 10_000] {
+            let size = (side * side * 4) as usize;
+            let start = sue_core::clock::Instant::now();
+            let lines = trace(&vec![255; size], side, side).len();
+            println!(
+                "{side} square, filled: {lines} lines, {:?}",
+                start.elapsed()
+            );
+        }
+    }
+
+    /// Thinning only what changes gives what thinning everything over and
+    /// over gave, on blobs, lines, holes and noise.
+    #[test]
+    fn thinning_the_edge_gives_what_thinning_everything_gave() {
+        fn whole(ink: &[bool], w: usize, h: usize) -> Vec<bool> {
+            let mut on = ink.to_vec();
+            let at = |on: &Vec<bool>, x: isize, y: isize| {
+                x >= 0
+                    && y >= 0
+                    && x < w as isize
+                    && y < h as isize
+                    && on[y as usize * w + x as usize]
+            };
+            loop {
+                let mut changed = false;
+                for pass in 0..2 {
+                    let mut gone = Vec::new();
+                    for y in 0..h as isize {
+                        for x in 0..w as isize {
+                            if !at(&on, x, y) {
+                                continue;
+                            }
+                            let p = RING.map(|(dx, dy)| at(&on, x + dx, y + dy));
+                            let neighbors = p.iter().filter(|on| **on).count();
+                            let turns = (0..8).filter(|i| !p[*i] && p[(*i + 1) % 8]).count();
+                            let (a, b) = if pass == 0 {
+                                (p[0] && p[2] && p[4], p[2] && p[4] && p[6])
+                            } else {
+                                (p[0] && p[2] && p[6], p[0] && p[4] && p[6])
+                            };
+                            if (2..=6).contains(&neighbors) && turns == 1 && !a && !b {
+                                gone.push(y as usize * w + x as usize);
+                            }
+                        }
+                    }
+                    changed |= !gone.is_empty();
+                    for index in gone {
+                        on[index] = false;
+                    }
+                }
+                if !changed {
+                    return on;
+                }
+            }
+        }
+        let (w, h) = (97_usize, 71_usize);
+        let mut seed = 7_u32;
+        for shape in 0..12 {
+            let ink: Vec<bool> = (0..w * h)
+                .map(|index| {
+                    let (x, y) = ((index % w) as f32, (index / w) as f32);
+                    seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                    let noise = (seed >> 16) % 100;
+                    let round = ((x - 40.0).powi(2) + (y - 35.0).powi(2)).sqrt();
+                    match shape {
+                        0 => true,
+                        1 => round < 30.0,
+                        2 => (12.0..30.0).contains(&round),
+                        3 => (x - y).abs() < 4.0 || (x + y - 80.0).abs() < 2.0,
+                        4 => (x * 0.3).sin() * 12.0 + 30.0 > y && y > 8.0,
+                        5 => index % 7 == 0,
+                        6 => round < 33.0 && noise > 4,
+                        more => noise < more * 9,
+                    }
+                })
+                .collect();
+            assert!(
+                thin(ink.clone(), w, h) == whole(&ink, w, h),
+                "shape {shape}"
+            );
+        }
     }
 
     #[test]

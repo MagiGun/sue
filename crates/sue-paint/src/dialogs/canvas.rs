@@ -3,8 +3,6 @@
 //! Convert Layer, New 3D Layer and Create Perspective Ruler. Register
 //! Material is in `register.rs`.
 
-use std::sync::{Arc, Mutex};
-
 use egui::{Rect, Response, Sense, Ui};
 use sue_core::{Arena, EntityId, ReversibleTransaction, TxnError};
 use sue_io::press::Plate;
@@ -17,8 +15,8 @@ use sue_wm::{AppletContext, Theme};
 use super::fill::{Reads, bare_check, check, number};
 use super::{Outcome, bare, note, row_height, tip};
 use crate::doc::{self, Edit};
-use crate::studio::SuePaint;
 use crate::studio::proof::ProofSettings;
+use crate::studio::{SuePaint, later};
 
 /// Change Canvas Size: the new size and where the old picture sits in it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1142,55 +1140,6 @@ pub(super) fn perspective_ui(
     Outcome::Open
 }
 
-/// A step made of a first edit and a second one worked out from the
-/// picture as the first left it, undone and redone as one. The second is
-/// worked out once, on the first apply, and kept, so a redo puts back the
-/// very same entities.
-struct Then<F> {
-    label: String,
-    first: Edit,
-    then: Option<F>,
-    second: Option<Edit>,
-}
-
-impl<F> ReversibleTransaction<Arena> for Then<F>
-where
-    F: FnOnce(&Arena) -> Result<Edit, String> + Send,
-{
-    fn label(&self) -> String {
-        self.label.clone()
-    }
-
-    fn apply(&mut self, arena: &mut Arena) -> Result<(), TxnError> {
-        self.first.apply(arena)?;
-        if self.second.is_none()
-            && let Some(then) = self.then.take()
-        {
-            match then(arena) {
-                Ok(edit) => self.second = Some(edit),
-                Err(error) => {
-                    self.first.revert(arena)?;
-                    return Err(TxnError::new(error));
-                }
-            }
-        }
-        if let Some(second) = &mut self.second
-            && let Err(error) = second.apply(arena)
-        {
-            self.first.revert(arena)?;
-            return Err(error);
-        }
-        Ok(())
-    }
-
-    fn revert(&mut self, arena: &mut Arena) -> Result<(), TxnError> {
-        if let Some(second) = &mut self.second {
-            second.revert(arena)?;
-        }
-        self.first.revert(arena)
-    }
-}
-
 /// The edit that converts `layer` as `convert` asks, and the id the
 /// layer has after it (a new one when its type changes).
 fn convert_edit(
@@ -1293,48 +1242,31 @@ impl SuePaint {
         let Some(picture) = self.picture() else {
             return;
         };
-        let arena = &cx.world.arena;
-        let made = if convert.keep {
-            doc::duplicate(arena, picture, convert.layer).map(|(first, copy)| {
-                let landed = Arc::new(Mutex::new(copy));
-                let found = Arc::clone(&landed);
-                let settings = convert.clone();
-                let step = Then {
-                    label: tr!("convert-layer"),
-                    first,
-                    then: Some(move |arena: &Arena| {
-                        let (edit, id) = convert_edit(arena, picture, copy, &settings)?;
-                        if let Ok(mut landed) = found.lock() {
-                            *landed = id;
-                        }
-                        Ok(edit)
-                    }),
-                    second: None,
-                };
-                (Some(step), None, landed)
-            })
-        } else {
-            convert_edit(arena, picture, convert.layer, convert)
-                .map(|(edit, id)| (None, Some(edit), Arc::new(Mutex::new(id))))
-        };
-        let (kept, plain, landed) = match made {
-            Ok(made) => made,
-            Err(error) => {
-                cx.fail(error);
-                return;
-            }
-        };
-        let applied = match (kept, plain) {
-            (Some(step), _) => Self::apply(cx, step),
-            (None, Some(edit)) if !edit.is_empty() => Self::apply(cx, edit),
-            _ => false,
-        };
-        if applied
-            && let Ok(id) = landed.lock()
-            && let Some(doc) = self.doc_mut()
-        {
-            doc.layer = Some(*id);
-        }
+        let long = later::takes_long(later::picture_pixels(&cx.world.arena, picture));
+        let convert = convert.clone();
+        self.later(cx, &tr!("convert-layer"), long, move |arena, _| {
+            let (edit, id) = if convert.keep {
+                // The copy is worked out from the picture as it will be
+                // with it.
+                let (mut first, copy) = doc::duplicate(arena, picture, convert.layer)?;
+                let mut after = arena.clone();
+                let whole = |error: TxnError| error.to_string();
+                first.apply(&mut after).map_err(whole)?;
+                let (second, id) = convert_edit(&after, picture, copy, &convert)?;
+                first.revert(&mut after).map_err(whole)?;
+                (Edit::new(tr!("convert-layer")).then(first).then(second), id)
+            } else {
+                convert_edit(arena, picture, convert.layer, &convert)?
+            };
+            Ok(Box::new(move |paint, cx| {
+                if !edit.is_empty()
+                    && Self::apply(cx, edit)
+                    && let Some(doc) = paint.doc_mut()
+                {
+                    doc.layer = Some(id);
+                }
+            }))
+        });
     }
 
     /// Grid Settings' OK: the picture's new grid, as one undo step (none

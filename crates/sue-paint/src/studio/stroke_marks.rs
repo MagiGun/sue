@@ -89,6 +89,9 @@ impl ReversibleTransaction<Arena> for Stroke {
     fn settle(&mut self, arena: &mut Arena) {
         self.pixels.settle(arena);
     }
+    fn held(&self) -> usize {
+        self.pixels.held()
+    }
 }
 
 impl StrokeMarks {

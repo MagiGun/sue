@@ -639,6 +639,16 @@ impl RasterTile2D {
         &self.pixels
     }
 
+    /// The memory the pixels take, in bytes.
+    #[must_use]
+    pub fn held(&self) -> usize {
+        let pixels = match &self.pixels {
+            PixelStorage::U8(bytes) => bytes.len(),
+            PixelStorage::F32(samples) => samples.len() * 4,
+        };
+        pixels + self.fine.as_ref().map_or(0, |fine| fine.len())
+    }
+
     /// 8-bit channel data, if the tile is 8-bit.
     #[must_use]
     pub fn bytes(&self) -> Option<&[u8]> {
@@ -1140,6 +1150,16 @@ pub enum ComponentData {
 }
 
 impl ComponentData {
+    /// The memory its pixels take, in bytes: 0 for the other kinds, which
+    /// weigh little beside a picture.
+    #[must_use]
+    pub fn held(&self) -> usize {
+        match self {
+            Self::RasterTile2D(raster) => raster.held(),
+            _ => 0,
+        }
+    }
+
     /// The component's kind.
     #[must_use]
     pub const fn kind(&self) -> ComponentKind {

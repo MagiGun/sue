@@ -3,6 +3,7 @@
 //! the bytes it describes, so answering never runs the encoder a second time.
 
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 
 use super::replace::{Guard, Step};
 use sue_core::EntityId;
@@ -12,7 +13,7 @@ use sue_wm::{AppletContext, FilePick, ShellRequest, Theme};
 
 use super::{SuePaint, export_dir, fail_save, file_name, free_path, me_id};
 use crate::clip_io::{self, Outcome, Report};
-use crate::studio::saving::SaveTarget;
+use crate::studio::{later, saving::SaveTarget};
 
 /// What a successful write does to the canvas.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -205,7 +206,7 @@ impl SuePaint {
         }
         // Capture the proposed destination before doing expensive rendering.
         // Identical size and modification time are insufficient after a review.
-        let mut guard = if intent == Intent::Duplicate && !cx.view.interactive {
+        let guard = if intent == Intent::Duplicate && !cx.view.interactive {
             Guard::new_only(&path)
         } else {
             let opened = self
@@ -236,7 +237,30 @@ impl SuePaint {
             .doc()
             .filter(|doc| self.timeline_on && doc.picture == picture)
             .map(|doc| doc.frame);
-        let encoded = clip_io::encode_with_report_at(&cx.world.arena, picture, playhead);
+        let long = later::takes_long(later::picture_pixels(&cx.world.arena, picture));
+        let label = file_name(&path);
+        let ready = Arc::new(Mutex::new(Some((guard, path))));
+        self.later(cx, &label, long, move |arena, _| {
+            let encoded = clip_io::encode_with_report_at(arena, picture, playhead);
+            let ready = Arc::clone(&ready);
+            Ok(Box::new(move |paint, cx| {
+                let ready = ready.lock().ok().and_then(|mut ready| ready.take());
+                if let Some((guard, path)) = ready {
+                    paint.clip_encoded(cx, (picture, path, intent), guard, encoded);
+                }
+            }))
+        });
+    }
+
+    /// The file that [`Self::prepare_clip`] made: written, or shown first
+    /// when something would be replaced or lost.
+    fn clip_encoded(
+        &mut self,
+        cx: &mut AppletContext<'_>,
+        (picture, path, intent): (EntityId, PathBuf, Intent),
+        mut guard: Guard,
+        encoded: Result<(Vec<u8>, Report), String>,
+    ) {
         let (bytes, report) = match encoded {
             Ok(written) => written,
             Err(error) => {

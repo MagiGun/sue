@@ -123,20 +123,22 @@ fn an_animatic_is_an_mp4_with_its_cuts_and_its_sound() {
         }
         let path = std::env::temp_dir().join(format!("sue-animatic-{}.mp4", EntityId::new()));
         std::fs::write(&path, bytes).unwrap();
-        let mut film = sue_platform::video::VideoDecoder::open(&path, None, false).unwrap();
-        assert_eq!(film.size(), size.into());
-        let ticks = settings(&board, size, true);
-        let mut rgba = Vec::new();
-        let mut red = |at| {
-            // The middle of the time a frame shows.
-            let time = (ticks.frame_time(at) + ticks.frame_time(at + 1)) / 2;
-            film.frame_at(time as i64, &mut rgba).unwrap().unwrap();
-            let middle = (size[1] / 2 * size[0] + size[0] / 2) as usize * 4;
-            rgba[middle] > 150 && rgba[middle + 1] < 80
-        };
-        assert!(!red(0) && !red(7), "the first shot");
-        assert!(red(8) && red(13), "the second shot");
-        drop(film);
+        // The file is closed again before it is removed.
+        {
+            let mut film = sue_platform::video::VideoDecoder::open(&path, None, false).unwrap();
+            assert_eq!(film.size(), size.into());
+            let ticks = settings(&board, size, true);
+            let mut rgba = Vec::new();
+            let mut red = |at| {
+                // The middle of the time a frame shows.
+                let time = (ticks.frame_time(at) + ticks.frame_time(at + 1)) / 2;
+                film.frame_at(time as i64, &mut rgba).unwrap().unwrap();
+                let middle = (size[1] / 2 * size[0] + size[0] / 2) as usize * 4;
+                rgba[middle] > 150 && rgba[middle + 1] < 80
+            };
+            assert!(!red(0) && !red(7), "the first shot");
+            assert!(red(8) && red(13), "the second shot");
+        }
         std::fs::remove_file(path).unwrap();
     }
 }

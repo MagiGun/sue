@@ -206,6 +206,8 @@ pub struct Runtime {
     hub_was_open: bool,
     /// Sue's own updates.
     updater: Updater,
+    /// The memory everything that can be undone may take, in bytes.
+    undo_memory: usize,
     /// When to read a running update check or download next.
     next_update_poll: Option<Instant>,
 }
@@ -295,6 +297,7 @@ impl Runtime {
             fail_save_after: None,
             hub_was_open: false,
             updater,
+            undo_memory: sue_platform::undo_memory(),
             next_update_poll: None,
         })
     }
@@ -497,6 +500,7 @@ impl Runtime {
         }
         self.poll_system_dialogs(textures, now);
         self.follow_history();
+        self.engine.keep_histories_within(self.undo_memory);
         if self.engine.os.take_system_back(ui.ctx()) {
             self.shell.request_system_back();
         }
@@ -807,6 +811,16 @@ impl Runtime {
         let textures = &mut textures;
         let mut io = shell_io!(self, textures);
         self.shell.settle(&mut io, Instant::now());
+    }
+
+    /// Waits for an edit an applet still works out beside the interface,
+    /// before an agent reads or changes the document.
+    #[cfg(any(test, not(target_arch = "wasm32")))]
+    pub(crate) fn finish_edits(&mut self) {
+        let mut textures = sue_platform::NoTextures;
+        let textures = &mut textures;
+        let mut io = shell_io!(self, textures);
+        self.shell.finish_edits(&mut io, Instant::now());
     }
 
     /// Every piece of work not saved has been asked about: quit. Returns
