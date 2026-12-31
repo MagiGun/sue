@@ -387,7 +387,7 @@ mod windows_mp4 {
 mod tests {
     use super::*;
     use sue_core::PixelFormat;
-    use sue_io::{MovieQuality, MovieSound, rgba_to_nv12};
+    use sue_io::MovieSound;
 
     fn frame(width: u32, height: u32, rgba: [u8; 4]) -> RasterTile2D {
         RasterTile2D::from_bytes(
@@ -469,6 +469,7 @@ mod tests {
     #[cfg(target_os = "windows")]
     mod on_windows {
         use super::*;
+        use sue_io::{MovieQuality, rgba_to_nv12};
         use sue_windows::media::read_mp4;
 
         /// A short known animation: a black square moving right over
