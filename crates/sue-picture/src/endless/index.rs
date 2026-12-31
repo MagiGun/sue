@@ -5,6 +5,7 @@
 //! whether there is anything further in below it, so what a tile shows is
 //! found without looking at the rest of the drawing.
 
+use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
@@ -192,6 +193,11 @@ impl Layer {
         }
     }
 
+    /// Counts as different, though its lines are the same.
+    pub fn stir(&mut self) {
+        self.stamp += 1;
+    }
+
     /// Whether the line `order` is held in the hand.
     fn is_up(&self, order: i64) -> bool {
         self.up.as_ref().is_some_and(|up| up.contains(&order))
@@ -201,10 +207,11 @@ impl Layer {
     pub fn hold(&mut self, home: &Arc<Cell>, line: &Arc<Line>) {
         self.put(home, line);
         let rect = (!line.kind.erases()).then(|| line.bounds());
-        let id = *self
-            .places
-            .entry((**home).clone())
-            .or_insert_with(EntityId::new);
+        // An id of its own for each cell, which the default one is not.
+        let id = match self.places.entry((**home).clone()) {
+            Entry::Occupied(known) => *known.get(),
+            Entry::Vacant(new) => *new.insert(EntityId::new()),
+        };
         let held = self.cells.entry(id).or_insert_with(|| Held {
             home: Arc::clone(home),
             revision: 0,
@@ -537,6 +544,12 @@ impl World {
     #[must_use]
     pub fn layer_stamp(&self, layer: EntityId) -> Option<u64> {
         self.layer(layer).map(|layer| layer.stamp)
+    }
+
+    /// How `layer` is laid over the ones below it.
+    #[must_use]
+    pub fn layer_style(&self, layer: EntityId) -> Option<LayerStyle> {
+        self.layer(layer).map(|layer| layer.style)
     }
 
     /// The entity that holds the lines of `layer` in `cell`.

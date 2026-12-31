@@ -180,7 +180,7 @@ impl SuePaint {
             Some(Gesture::World(_)) => self.world_drag(pos, viewport, size),
             Some(Gesture::Pick { mode, .. }) => self.pick(pos, mode, viewport, size, cx),
             Some(Gesture::Engine(_)) => self.engine_drag(pos, viewport, size),
-            Some(Gesture::Endless(_) | Gesture::EndlessErase(_)) => {
+            Some(Gesture::Endless(_) | Gesture::EndlessErase(_) | Gesture::EndlessHold(_)) => {
                 self.endless_gesture_drag(pos, viewport, cx);
             }
             Some(Gesture::Blend { .. }) => self.blend_drag(pos, viewport, size, cx),
@@ -285,6 +285,7 @@ impl SuePaint {
         match gesture {
             Gesture::World(drag) => self.world_release(cx, *drag),
             Gesture::EndlessErase(erased) => self.endless_erase_release(*erased, cx),
+            Gesture::EndlessHold(hold) => self.endless_hold_release(&hold, cx),
             Gesture::Shape {
                 tool,
                 sub,

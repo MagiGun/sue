@@ -341,6 +341,14 @@ impl Tiles {
         !self.making.is_empty()
     }
 
+    /// Whether every tile in sight showed the lines as they are in the
+    /// last frame.
+    pub fn is_fresh(&self) -> bool {
+        let shows = |made: &Made| !made.stale && !made.image.as_ref().is_some_and(Image::is_old);
+        !self.sight.is_empty()
+            && (self.sight.iter()).all(|cell| self.made.get(cell).is_some_and(shows))
+    }
+
     /// The level of the tiles in sight.
     pub fn level(&self) -> i64 {
         self.level

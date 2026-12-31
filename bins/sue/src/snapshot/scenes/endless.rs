@@ -437,6 +437,61 @@ fn keep(tour: &mut Tour<'_>, name: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// A tree with the Object tool round it, and being turned by its handle.
+fn pick(tour: &mut Tour<'_>, middle: Pos2) -> Result<(), String> {
+    let button = |pos, pressed| Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    tour.paint_command("subtool.operation.Object");
+    let tree = middle + vec2(188.0, 46.0);
+    let round = (0..=48).map(|step| {
+        let (sin, cos) = (step as f32 / 48.0 * std::f32::consts::TAU).sin_cos();
+        tree + vec2(cos * 76.0, sin * 112.0)
+    });
+    let round: Vec<Pos2> = round.collect();
+    let input = &mut tour.camera.input;
+    input.push(vec![Event::PointerMoved(round[0])]);
+    input.push(vec![button(round[0], true)]);
+    input.extend(round[1..36].iter().map(|at| vec![Event::PointerMoved(*at)]));
+    rest(tour);
+    tour.shoot("endless-13-loop")?;
+    let input = &mut tour.camera.input;
+    input.extend(round[36..].iter().map(|at| vec![Event::PointerMoved(*at)]));
+    input.push(vec![button(round[48], false)]);
+    rest(tour);
+    tour.shoot("endless-14-picked")?;
+    let handle = sue_paint::shown_buttons(&tour.camera.ctx)
+        .into_iter()
+        .find(|(name, _)| name == "mark.endless.stalk")
+        .map(|(_, area)| area.center())
+        .ok_or("nothing is picked")?;
+    let input = &mut tour.camera.input;
+    input.push(vec![Event::PointerMoved(handle)]);
+    input.push(vec![button(handle, true)]);
+    let to = |step: f32| handle + vec2(4.0, 1.2) * step;
+    input.extend((1..=12).map(|step| vec![Event::PointerMoved(to(step as f32))]));
+    rest(tour);
+    tour.shoot("endless-15-turned")?;
+    let escape = |pressed| Event::Key {
+        key: egui::Key::Escape,
+        physical_key: None,
+        pressed,
+        repeat: false,
+        modifiers: egui::Modifiers::NONE,
+    };
+    let input = &mut tour.camera.input;
+    input.extend([vec![escape(true)], vec![escape(false)]]);
+    input.push(vec![button(to(12.0), false)]);
+    rest(tour);
+    tour.paint_command("select.none");
+    tour.paint_command("subtool.pen.G-pen");
+    rest(tour);
+    Ok(())
+}
+
 pub(super) fn scenes(tour: &mut Tour<'_>) -> Result<(), String> {
     super::open_paint(tour);
     tour.settle();
@@ -449,6 +504,7 @@ pub(super) fn scenes(tour: &mut Tour<'_>) -> Result<(), String> {
     let room = room.and_then(|applet| applet.notice_room());
     let middle = room.ok_or("no canvas")?.center();
     tour.shoot("endless-1-house")?;
+    pick(tour, middle)?;
     keep(tour, "The house")?;
     into(tour, middle, [0.0, 0.0]);
     tour.shoot("endless-2-window")?;

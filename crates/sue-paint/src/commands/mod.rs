@@ -27,7 +27,7 @@ pub(crate) mod file;
 mod filter;
 mod help;
 pub(crate) mod layer;
-mod select;
+pub(crate) mod select;
 pub(crate) mod story;
 pub(crate) mod subtool;
 mod tool;

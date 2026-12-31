@@ -257,10 +257,7 @@ fn lines_held_in_the_hand_do_not_show_and_show_alone() {
     let numbers: Numbers = Arc::new(HashSet::from([over, wide]));
     let lines = page.world.numbered(page.layer, &numbers);
     let (stamp, layer) = (page.world.stamp(), page.world.layer_stamp(page.layer));
-    let change = page
-        .world
-        .lift(Some((page.layer, Arc::clone(&numbers))), &lines);
-    assert!(change.shows_in(&home) && !change.shows_in(&home.beside([0, 9])));
+    page.world.lift(Some((page.layer, Arc::clone(&numbers))));
     assert!(page.world.stamp() > stamp && page.world.layer_stamp(page.layer) == layer);
     assert_eq!(page.pixels(&home), only_under);
     assert_eq!(
@@ -275,7 +272,8 @@ fn lines_held_in_the_hand_do_not_show_and_show_alone() {
     assert_ne!(shown, whole);
     assert!(shown.iter().any(|v| *v > 0));
     assert_eq!(alone.extent().unwrap().rect[0], -2900.0);
-    page.world.lift(None, &lines);
+    page.world.lift(None);
+    assert_ne!(page.world.layer_stamp(page.layer), layer);
     assert_eq!(page.pixels(&home), whole);
     assert!(under < over);
 }
@@ -307,4 +305,33 @@ fn lines_go_where_others_are_and_leave_no_empty_cell() {
     }
     page.follow();
     assert_eq!([page.pixels(&home), page.pixels(&there)], before);
+}
+
+#[test]
+fn lines_of_many_cells_are_each_in_their_place_alone() {
+    let (mut page, cells) = deep_page();
+    // The one that reaches the farthest is not the first.
+    let far = cells[0].beside([4, -3]);
+    page.put(&far, stroke([100.0, 100.0], [300.0, 100.0], 9.0));
+    let numbers = page.world.all_lines(page.layer);
+    let lines = page.world.numbered(page.layer, &numbers);
+    let homes: HashSet<Cell> = lines.iter().map(|(home, _)| (**home).clone()).collect();
+    assert!(homes.len() > 1, "in more than one cell");
+    let alone = World::alone(&lines, LayerStyle::default());
+    assert_eq!(alone.lines(), lines.len());
+    let around = [&alone, &page.world].map(|world| {
+        let all = world.extent().unwrap();
+        all.within(&cells[0])
+    });
+    assert_eq!(around[0], around[1], "the box around them");
+    for cell in cells.iter().chain(&homes) {
+        // The page has white paper, and what is alone has none.
+        let on_paper = page.pixels(cell);
+        let without = tile::paint(&alone, cell, None).pixels(WHOLE);
+        for (a, b) in on_paper.chunks(4).zip(without.chunks(4)) {
+            let part = f32::from(b[3]) / 255.0;
+            let mixed = f32::from(b[1]).mul_add(part, 255.0 * (1.0 - part));
+            assert!((f32::from(a[1]) - mixed).abs() < 2.0, "{a:?} and {b:?}");
+        }
+    }
 }

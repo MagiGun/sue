@@ -3016,6 +3016,14 @@ engine is `sue_picture::endless`, its canvas `sue-paint`'s
 - *The pen.* `Live` draws only what is new of the line, tells which runs
   of 16 pixels look different, and those alone are laid over the layers
   again. The line stays there until every tile that shows it has it.
+- *Lines in the hand.* The Object tool holds a `Pick`: the numbers of
+  the lines and a `World` of those alone, painted by `Tiles` of its own.
+  A drag only changes the view these are drawn with (`Turned::place`), so
+  it costs the same for one line and for 100,000. The canvas leaves the
+  lines out meanwhile (`World::lift`), from the moment they show on their
+  own until its tiles have them again. On lifting, `Motion` moves the
+  lines in whole numbers of any length, exact at any depth, and
+  `endless::pick::replace` puts them in the document as one step.
 - *What works.* `gate.rs` has the one list of commands that do. Every
   other one, also one added later, is refused in `SuePaint::run` and is
   gray in the menus. A new way for something to come onto a picture (a

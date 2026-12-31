@@ -47,7 +47,9 @@ Writer and Sue VE are gone. Sue is now free software under the AGPL.
   still there when you come back out. Places keeps a view under a name
   and takes you back to it. The pens, brushes, erasers,
   figures, Lasso fill and the Eyedropper work there, with layers and
-  undo. It saves as a Sue project, and Export View makes a PNG of what
+  undo. The Object tool picks lines with a click or a loop around them,
+  then moves, scales and turns them, and a copy can be pasted at any
+  other depth. It saves as a Sue project, and Export View makes a PNG of what
   you see at 1, 2 or 4 times its size.
 - Four more canvas sizes in New and on Sue START: Profile Picture
   (1000 x 1000), Banner (1500 x 500), Wallpaper (3840 x 2160) and Phone

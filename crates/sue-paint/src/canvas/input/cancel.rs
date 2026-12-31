@@ -140,6 +140,10 @@ impl SuePaint {
                 }
                 return;
             }
+            Gesture::EndlessHold(hold) => {
+                self.endless_hold_cancel(&hold);
+                return;
+            }
             Gesture::EndlessErase(erased) => {
                 erased.put_back(arena);
                 return;

@@ -30,6 +30,7 @@ pub(crate) mod export;
 pub(crate) mod gate;
 mod image;
 pub(crate) mod pen;
+pub(crate) mod pick;
 pub(crate) mod place;
 pub(crate) mod places;
 pub(crate) mod shapes;
@@ -72,6 +73,8 @@ pub(crate) struct Plane {
     /// went to that [`Shared::world`] does not know of yet.
     given: HashMap<EntityId, i64>,
     recent: Vec<(EntityId, Cell, EntityId)>,
+    /// The lines in the hand.
+    picked: pick::Picked,
 }
 
 /// The view on its way to another place.
@@ -589,6 +592,13 @@ impl SuePaint {
                 }
             }
             Some(Gesture::Scrub { base, .. }) => *base *= times,
+            Some(Gesture::Lines(lines)) => {
+                if let super::lines::LinesGesture::Loop { path, .. } = lines.as_mut() {
+                    for at in path {
+                        *at = point(*at);
+                    }
+                }
+            }
             _ => {}
         }
         for at in &mut self.polyline {
@@ -659,7 +669,10 @@ impl SuePaint {
         if whole {
             self.endless_go_and_fit(viewport);
         }
-        self.endless_draw(ui, viewport, cx);
+        if self.endless_pick_frame(&cx.world.arena, whole) {
+            ui.ctx().request_repaint();
+        }
+        self.endless_draw(ui, viewport, cx, theme);
         self.overlays(ui, viewport, place::SIZE, &response, cx, theme);
         self.turn_readout(ui, viewport, theme);
         self.draft_keys(ui, place::SIZE, cx);
@@ -704,7 +717,7 @@ impl SuePaint {
     }
 
     /// Puts what is in sight on the screen.
-    fn endless_draw(&mut self, ui: &Ui, viewport: Rect, cx: &mut AppletContext<'_>) {
+    fn endless_draw(&mut self, ui: &Ui, viewport: Rect, cx: &mut AppletContext<'_>, theme: &Theme) {
         let cover = self.cover;
         let Some(place) = self.endless_place() else {
             return;
@@ -746,6 +759,9 @@ impl SuePaint {
             ui.ctx().request_repaint();
         } else if let Some(again) = again {
             ui.ctx().request_repaint_after(again);
+        }
+        if self.endless_show_pick(&painter, viewport, cover, cx.textures, theme) {
+            ui.ctx().request_repaint();
         }
     }
 }

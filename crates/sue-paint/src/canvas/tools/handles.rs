@@ -711,6 +711,9 @@ impl SuePaint {
             })?;
             return Some((Some(Hovered::Pin(hit)), egui::CursorIcon::Move));
         }
+        if self.endless(arena) {
+            return self.endless_hover(pos, viewport);
+        }
         let sub = self.toolbox.current();
         if sub.tool != Tool::Operation
             || matches!(

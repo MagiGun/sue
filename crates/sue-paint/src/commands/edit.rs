@@ -28,6 +28,14 @@ fn has_doc(paint: &SuePaint, facts: &Facts<'_>, _: Call<'_>) -> ItemState {
     when(has_doc)
 }
 
+/// Works on a raster layer, and on the lines picked on an endless canvas.
+fn on_raster_or_lines(paint: &SuePaint, facts: &Facts<'_>, call: Call<'_>) -> ItemState {
+    if paint.endless(facts.arena) {
+        return when(paint.endless_has_pick());
+    }
+    on_raster(paint, facts, call)
+}
+
 /// Works on a raster layer.
 fn on_raster(paint: &SuePaint, facts: &Facts<'_>, _: Call<'_>) -> ItemState {
     let Basis { raster, .. } = paint.basis(facts.arena);
@@ -52,6 +60,9 @@ fn with_selection(paint: &SuePaint, facts: &Facts<'_>, _: Call<'_>) -> ItemState
 
 /// Works while something was copied and a canvas is open.
 fn with_clipboard(paint: &SuePaint, facts: &Facts<'_>, call: Call<'_>) -> ItemState {
+    if paint.endless(facts.arena) {
+        return when(paint.endless_clip.is_some());
+    }
     let Basis { has_doc, .. } = paint.basis(facts.arena);
     let external = call.name == "edit.paste"
         && sue_platform::HAS_IMAGE_CLIPBOARD
@@ -124,12 +135,24 @@ fn copy_for_everyone(paint: &mut SuePaint, cx: &mut AppletContext<'_>) -> bool {
 }
 
 fn cut(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
+    if paint.endless(&cx.world.arena) {
+        if paint.endless_copy() {
+            paint.endless_delete(tr!("cut"), cx);
+        }
+        return;
+    }
     if copy_for_everyone(paint, cx) {
         paint.run_clear(cx, false, &tr!("cut"));
     }
 }
 
 fn copy(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
+    if paint.endless(&cx.world.arena) {
+        if paint.endless_copy() {
+            cx.notify(tr!("copied"));
+        }
+        return;
+    }
     if copy_for_everyone(paint, cx) {
         if paint
             .clipboard
@@ -221,11 +244,19 @@ fn svg_of(
 }
 
 fn paste(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
+    if paint.endless(&cx.world.arena) {
+        paint.endless_paste(cx);
+        return;
+    }
     paint.paste_command(cx);
 }
 
 /// Paste to Shown Position: the copy lands in the middle of the view.
-fn paste_here(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
+fn paste_here(paint: &mut SuePaint, cx: &mut AppletContext<'_>, call: Call<'_>) {
+    if paint.endless(&cx.world.arena) {
+        paste(paint, cx, call);
+        return;
+    }
     let (Some(doc), Some(clip)) = (paint.doc(), paint.clipboard.as_ref()) else {
         return;
     };
@@ -259,6 +290,10 @@ fn paste_here(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
 
 /// Delete: the lines the Operation tool picked, else what is selected.
 fn clear(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
+    if paint.endless(&cx.world.arena) {
+        paint.endless_delete(tr!("delete-lines"), cx);
+        return;
+    }
     if paint.toolbox.tool() == crate::tools::Tool::Operation
         && paint
             .picked_lines
@@ -655,10 +690,10 @@ pub(super) const COMMANDS: &[Command<SuePaint>] = &[
     c("edit.redo", "redo", "redo", redo).state(can_redo),
     c("edit.cut", "cut", "cut", cut)
         .keys("Ctrl+X or F2")
-        .state(on_raster),
+        .state(on_raster_or_lines),
     c("edit.copy", "copy-2", "copy", copy)
         .keys("Ctrl+C or F3")
-        .state(on_raster),
+        .state(on_raster_or_lines),
     c("edit.copy_svg", "copy-vectors-as-svg", "copy", copy_svg).state(on_vector),
     c("edit.paste", "paste", "paste", paste)
         .keys("Ctrl+V or F4")
@@ -673,7 +708,7 @@ pub(super) const COMMANDS: &[Command<SuePaint>] = &[
     .state(with_clipboard),
     c("edit.clear", "delete", "clear-inside", clear)
         .keys("Ctrl+Delete or Ctrl+Backspace or Delete or Backspace")
-        .state(on_raster),
+        .state(on_raster_or_lines),
     c(
         "edit.clear_outside",
         "delete-outside-selection",

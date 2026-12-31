@@ -68,6 +68,7 @@ mod paint_dialogs;
 mod paint_dials;
 mod paint_edit;
 mod paint_endless;
+mod paint_endless_pick;
 mod paint_export;
 mod paint_extras;
 mod paint_figure;

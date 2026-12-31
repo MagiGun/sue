@@ -331,6 +331,8 @@ pub(crate) enum Gesture {
     Endless(Box<crate::canvas::endless::pen::Stroke>),
     /// The eraser that takes whole lines from an endless canvas.
     EndlessErase(Box<crate::canvas::endless::shapes::Erased>),
+    /// The Object tool dragging picked lines of an endless canvas.
+    EndlessHold(Box<crate::canvas::endless::pick::Hold>),
     /// The eraser on a vector layer: its lines as they change, and where
     /// the eraser last was (layer pixels).
     VectorErase {
@@ -846,6 +848,8 @@ pub struct SuePaint {
     /// The vector lines the Object tool has picked: their layer and
     /// indices.
     pub(crate) picked_lines: Option<(EntityId, Vec<usize>)>,
+    /// The lines copied from an endless canvas.
+    pub(crate) endless_clip: Option<crate::canvas::endless::pick::Clip>,
     /// The points of a curve ruler being placed (picture pixels).
     pub(crate) curve_points: Vec<[f32; 2]>,
     /// The corners of a polyline selection, balloon or frame being
@@ -1295,6 +1299,7 @@ impl Default for SuePaint {
             warp: None,
             vanishing_line: None,
             picked_lines: None,
+            endless_clip: None,
             curve_points: Vec::new(),
             polyline: Vec::new(),
             polyline_for: None,

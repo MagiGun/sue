@@ -449,6 +449,9 @@ impl SuePaint {
         match gesture {
             LinesGesture::Loop {
                 layer, path, add, ..
+            } if self.endless(&cx.world.arena) => self.endless_loop(layer, &path, add),
+            LinesGesture::Loop {
+                layer, path, add, ..
             } => {
                 let lines = vector::geometry(&cx.world.arena, layer);
                 let found = kept::in_loop(&lines, &path);

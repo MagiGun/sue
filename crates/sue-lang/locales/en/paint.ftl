@@ -7695,6 +7695,8 @@ places-number = Place { $number }
 places-keep = Keep This View
 places-go = Go There
 places-delete = Delete Place
+endless-object-hint = Click a line or draw a loop around some to pick them; Shift adds more or takes one away. Then drag the box to move them, a corner to scale them, or the round handle to turn them.
+endless-too-large = The lines would become too large or too small to be kept.
 endless-only-lines = An endless canvas holds lines only, no pictures or models.
 why-not-on-an-endless-canvas = Not on an endless canvas.
 ## ramp.rs: shading ramps

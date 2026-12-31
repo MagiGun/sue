@@ -7,7 +7,7 @@ use sue_core::{Arena, EntityId};
 use sue_model::picture::LayerStyle;
 
 use super::cell::{Cell, Whole};
-use super::index::{Change, Layer, World};
+use super::index::{Layer, World};
 use super::line::{Knot, Line};
 use super::{CELL, Extent, hit, store};
 use crate::doc::Edit;
@@ -52,7 +52,11 @@ impl Motion {
         let turn = [[right[0], down[0]], [right[1], down[1]]];
         let large = |v: &f64| !v.is_finite() || v.abs() > f64::from(1 << 20);
         if turn.iter().flatten().any(large)
-            || from.1.iter().chain(&to.1).any(|v| !(v.abs() < 1e7))
+            || from
+                .1
+                .iter()
+                .chain(&to.1)
+                .any(|v| !v.is_finite() || v.abs() >= 1e7)
             || (turn[0][0] * turn[1][1] - turn[0][1] * turn[1][0]).abs() < 1e-12
         {
             return None;
@@ -317,6 +321,11 @@ impl World {
     /// A world of `lines` alone, in one layer that is like `style`.
     #[must_use]
     pub fn alone(lines: &[Placed], style: LayerStyle) -> Self {
+        let style = LayerStyle {
+            visible: true,
+            clip: false,
+            ..style
+        };
         let mut layer = Layer::new(EntityId::NIL, style);
         for (home, line) in lines {
             layer.hold(home, line);
@@ -325,24 +334,23 @@ impl World {
     }
 
     /// Leaves out the lines `numbers` of a layer until it is told
-    /// otherwise: they are held in the hand. Hands back what looks
-    /// different, `lines` being the ones that go or come.
-    pub fn lift(&mut self, up: Option<(EntityId, Numbers)>, lines: &[Placed]) -> Change {
+    /// otherwise: they are held in the hand.
+    pub fn lift(&mut self, up: Option<(EntityId, Numbers)>) {
         for layer in &mut self.layers {
             let now = up
                 .as_ref()
                 .filter(|(of, _)| *of == layer.id)
                 .map(|(_, numbers)| Arc::clone(numbers));
+            if layer.up.is_some() && now.is_none() {
+                // What was looked at meanwhile lacks them.
+                layer.stir();
+            }
             if layer.up.is_some() || now.is_some() {
                 layer.up = now;
                 layer.forget(i64::MIN);
             }
         }
         self.stirred();
-        Change {
-            lines: lines.to_vec(),
-            ..Change::default()
-        }
     }
 }
 

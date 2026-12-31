@@ -1036,10 +1036,19 @@ Once a canvas is open:
   1 : 1.2 million, further out), then as x 10^12.
   - **What works there:** pens, pencils, brushes, airbrushes, the Eraser
     (set to Whole line it takes the lines it touches), the Figure tool
-    with Lasso fill, the Eyedropper, and the Hand, Zoom and Rotate
+    with Lasso fill, the Eyedropper, Object, and the Hand, Zoom and Rotate
     tools. A line has the color, width, opacity and softness of your
     brush, but not its texture or tip picture. Layers have an opacity, a
     blending mode, a lock and Clip to Layer Below.
+  - **Lines you drew:** with the Object tool (Operation), click a line or
+    draw a loop around some. Shift adds more or takes one away, Select
+    All takes the whole layer. Drag the box to move them, a corner to
+    scale them, the round handle to turn them (Shift keeps to steps).
+    What is drawn deep inside them goes along. Delete, Cut and Copy work
+    on them, and Paste lays them in the middle of the view as large as
+    you saw them, so a tree from far out can be planted inside a window.
+    An eraser line that touched only those lines goes along, and takes
+    away what is under it in its new place too.
   - **What does not:** what needs pixels or a size, such as filters,
     selections, Fill, text, pasted pictures, timelines and comic pages.
     Those commands are gray, and say why.

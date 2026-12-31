@@ -52,7 +52,7 @@ impl Sight {
     }
 
     /// How many pixels in `area` are darker than half.
-    fn dark(&self, area: Rect) -> usize {
+    pub fn dark(&self, area: Rect) -> usize {
         let mut out = 0;
         for y in area.top() as usize..area.bottom() as usize {
             for x in area.left() as usize..area.right() as usize {
@@ -64,7 +64,7 @@ impl Sight {
 
     /// The largest difference to `other`, and how many pixels differ by
     /// more than `than`.
-    fn unlike(&self, other: &Self, than: u8) -> (u8, usize) {
+    pub fn unlike(&self, other: &Self, than: u8) -> (u8, usize) {
         let mut worst = (0, 0);
         for (a, b) in self.pixels.iter().zip(&other.pixels) {
             let by = (0..3).map(|c| a[c].abs_diff(b[c])).max().unwrap();
@@ -75,7 +75,7 @@ impl Sight {
     }
 
     /// Saves it when `SUE_SHOT_DIR` names a folder.
-    fn shot(&self, name: &str) {
+    pub fn shot(&self, name: &str) {
         if let Some(dir) = std::env::var_os("SUE_SHOT_DIR") {
             let pixels: Vec<u8> = self
                 .pixels
@@ -288,7 +288,7 @@ fn sample(pixels: &[u8], [w, h]: [u32; 2], [u, v]: [f32; 2]) -> [f32; 4] {
 }
 
 /// A wave of 60 moves around `middle`.
-fn wave(middle: Pos2, wide: f32) -> Vec<Pos2> {
+pub(super) fn wave(middle: Pos2, wide: f32) -> Vec<Pos2> {
     (0..=60)
         .map(|i| {
             let t = i as f32 / 60.0 - 0.5;
@@ -524,7 +524,7 @@ fn the_view_is_exported_at_any_size() {
 }
 
 /// All lines that show, in their order, and the cells they are in.
-fn lines(arena: &sue_core::Arena) -> Vec<(Cell, Line)> {
+pub(super) fn lines(arena: &sue_core::Arena) -> Vec<(Cell, Line)> {
     let Some(picture) = arena
         .iter()
         .map(|(_, entity)| entity.id())
@@ -679,7 +679,7 @@ fn each_tool_does_its_part_on_an_endless_canvas() {
         "subtool.decoration.Stars",
         "subtool.figure.Saturated_Line",
         "subtool.selection.Lasso",
-        "subtool.operation.Object",
+        "subtool.operation.Select_layer",
         "subtool.fill.Refer_Other_Layers",
         "subtool.fill.Close_and_fill",
         "tool.pick.gradient",
@@ -1075,8 +1075,49 @@ fn endless_cost() {
             .chain((0..count).map(|_| vec![Event::Zoom(times)]))
             .collect()
     };
-    // `SUE_ENDLESS_DRAW=1`: only the drawing.
-    let all = std::env::var_os("SUE_ENDLESS_DRAW").is_none();
+    // `SUE_ENDLESS_DRAW=1`: only the drawing; `SUE_ENDLESS_PICK=1`: only
+    // lines in the hand.
+    let only = |name: &str| std::env::var_os(name).is_some();
+    let all = !only("SUE_ENDLESS_DRAW");
+    if all {
+        command(&mut driver, "select.all");
+        run(&mut driver, "all lines picked", Vec::new());
+        let drag = |from: Pos2, by: egui::Vec2| {
+            let mut events = vec![
+                vec![Event::PointerMoved(from)],
+                vec![Eye::press(from, true)],
+            ];
+            events.extend((1..=120).map(|step| {
+                let at = from + by * (step as f32 / 120.0);
+                vec![Event::PointerMoved(at)]
+            }));
+            events.push(vec![Eye::press(from + by, false)]);
+            events
+        };
+        run(
+            &mut driver,
+            "all lines moved",
+            drag(at(30.0, 40.0), vec2(90.0, 30.0)),
+        );
+        run(
+            &mut driver,
+            "and back",
+            drag(at(80.0, 60.0), vec2(-90.0, -30.0)),
+        );
+        for name in ["edit.undo", "edit.undo", "select.none"] {
+            command(&mut driver, name);
+            run(&mut driver, name, Vec::new());
+        }
+        let from = at(-140.0, -90.0);
+        let click = vec![vec![Eye::press(from, true)], vec![Eye::press(from, false)]];
+        run(&mut driver, "a line picked", click);
+        run(&mut driver, "a line moved", drag(from, vec2(60.0, 20.0)));
+        command(&mut driver, "edit.undo");
+        run(&mut driver, "edit.undo", Vec::new());
+    }
+    if only("SUE_ENDLESS_PICK") {
+        return;
+    }
     if all {
         run(&mut driver, "zooming in for 4 s", zoom(1.06, 240));
         run(&mut driver, "zooming out for 4 s", zoom(1.0 / 1.06, 240));

@@ -1,7 +1,7 @@
 //! The tools on an endless canvas ([`crate::canvas::endless`]). There is
 //! no pixel to fill, blend or select there: the pens, the figures, Lasso
-//! fill, the Eraser, the Eyedropper and the view's own tools work, and
-//! every other tool says that it does not.
+//! fill, the Eraser, Object, the Eyedropper and the view's own tools work,
+//! and every other tool says that it does not.
 
 use egui::{Pos2, Rect};
 use sue_wm::AppletContext;
@@ -16,6 +16,8 @@ pub(crate) fn works(sub: &SubTool) -> bool {
     match sub.tool {
         Tool::Hand | Tool::Zoom | Tool::Eyedropper => true,
         Tool::Figure => !matches!(sub.mode, SATURATED_LINES | SPEED_LINES),
+        // Object: picks lines and moves them.
+        Tool::Operation => sub.mode == 0,
         tool => draws(tool),
     }
 }
@@ -37,6 +39,7 @@ impl SuePaint {
             Tool::Hand => self.hand_press(press, &sub),
             Tool::Zoom => self.zoom_press(press, &sub),
             Tool::Eyedropper => self.eyedropper_press(press, &sub, cx),
+            Tool::Operation => self.endless_object_press(pos, press.modifiers, viewport, cx),
             Tool::Figure => {
                 // The rows that need a raster layer are asked for there.
                 if self.endless_target(cx).is_some() {
@@ -60,6 +63,7 @@ impl SuePaint {
         match self.gesture {
             Some(Gesture::Endless(_)) => self.endless_drag(pos, viewport),
             Some(Gesture::EndlessErase(_)) => self.endless_erase_drag(pos, viewport, cx),
+            Some(Gesture::EndlessHold(_)) => self.endless_hold_drag(pos, viewport),
             _ => {}
         }
     }
