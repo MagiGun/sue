@@ -403,6 +403,49 @@ fn sue_paint_cut_list_sends_three_cuts_to_the_queue_and_leaves_one_out() {
     assert_eq!(made.len(), 2 * (24 + 6 + 24), "{made:?}");
 }
 
+#[test]
+fn sue_paint_cut_list_queues_movies_of_cuts_with_and_without_sound() {
+    let mut paint = episode("paint-cuts-movie");
+    // The second cut gets the sound: its dialog is the one that asks.
+    paint.click_text("New Cut");
+    let ids: Vec<EntityId> = list(&paint).iter().map(|cut| cut.id).collect();
+    let at = in_row(&paint, "c002", "No.");
+    paint.settle(30);
+    click_twice(&mut paint, at);
+    assert_eq!(focus(&paint), ids[1]);
+    paint.command("window.cuts");
+    paint.settle(4);
+    walk(&mut paint);
+    paint.command("window.cuts");
+    paint.settle(6);
+    let folder = paint.root.join("movies");
+    std::fs::create_dir_all(&folder).unwrap();
+    paint.click_text("Add to Queue...");
+    paint.click_text("Movie...");
+    paint.settle(4);
+    let shown = "The numbers below are those of c002.";
+    assert!(
+        paint.texts.iter().any(|(text, _)| text.contains(shown)),
+        "{:?}",
+        paint.texts
+    );
+    paint.click_text("Add to Queue");
+    pick_folder(&mut paint, &folder);
+    finish_queue(&mut paint, 2);
+    let mp4 = sue_platform::movie::mp4_available();
+    let (extension, track): (&str, &[u8]) = if mp4 {
+        ("mp4", b"soun")
+    } else {
+        ("avi", b"auds")
+    };
+    let sounds = ["c001", "c002"].map(|name| {
+        let bytes = std::fs::read(folder.join(format!("{name}.{extension}"))).unwrap();
+        bytes.windows(4).any(|four| four == track)
+    });
+    assert_eq!(sounds, [false, true]);
+    assert_eq!(files(&folder).len(), 2);
+}
+
 /// The time a frame takes, the middle one of `count`, in milliseconds.
 fn frame_time(
     paint: &mut PaintDriver,

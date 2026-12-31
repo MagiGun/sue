@@ -32,8 +32,8 @@ fn columns_go_one_after_another_and_never_overlap() {
     };
     for (wide, some) in [
         (780.0, [true, true, true]),
-        (600.0, [false, true, true]),
-        (460.0, [false, false, true]),
+        (620.0, [false, true, true]),
+        (480.0, [false, false, true]),
         (374.0, [false, false, false]),
     ] {
         let columns = Columns::new(8.0, wide - 8.0, 36.0, 8.0);
