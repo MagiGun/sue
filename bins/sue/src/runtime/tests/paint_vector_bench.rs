@@ -147,6 +147,23 @@ fn spread(line: &vector::Line, total: usize, size: [u32; 2]) -> Vec<vector::Line
         .collect()
 }
 
+/// Lays the first line of the top layer over it until it has `total`;
+/// how many samples they have.
+pub(super) fn fill(driver: &mut PaintDriver, total: usize, size: [u32; 2]) -> usize {
+    let layer = top(driver);
+    let arena = &mut driver.runtime.engine.world.arena;
+    let first = vector::layer_lines(arena, layer).remove(0);
+    let mut lines = spread(&first, total - 1, size);
+    lines.insert(0, first);
+    let geometry = vector::to_geometry(&lines);
+    let samples = geometry.count(sue_model::Domain::Point);
+    let mut mend = vector::Mend::begin(arena, layer).expect("a vector layer");
+    mend.show(arena, geometry);
+    drop((mend, lines));
+    driver.settle(6);
+    samples
+}
+
 fn costs(size: [u32; 2], total: usize) {
     let (runtime, root) = runtime(&format!("paint-vector-bench-{}-{total}", size[0]));
     last_canvas(&root, size[0], size[1]);
@@ -158,16 +175,7 @@ fn costs(size: [u32; 2], total: usize) {
     let layer = top(&driver);
     let middle = paint_middle(&driver.runtime);
     land(&mut driver, &wave(middle));
-    let arena = &mut driver.runtime.engine.world.arena;
-    let first = vector::layer_lines(arena, layer).remove(0);
-    let mut lines = spread(&first, total - 1, size);
-    lines.insert(0, first);
-    let geometry = vector::to_geometry(&lines);
-    let samples = geometry.count(sue_model::Domain::Point);
-    let mut mend = vector::Mend::begin(arena, layer).expect("a vector layer");
-    mend.show(arena, geometry);
-    drop((mend, lines));
-    driver.settle(6);
+    let samples = fill(&mut driver, total, size);
     println!(
         "== {} by {}, {total} lines, {samples} samples",
         size[0], size[1]
