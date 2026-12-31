@@ -99,7 +99,7 @@ milestone history.
 | ID | Start | Outcome and acceptance check |
 | --- | --- | --- |
 | T1 | Extend | A comic or film can live in a shared folder: a file for each page, who has it open, both kept when two people save, and earlier versions. Open: a check with two real computers and with cloud folders, and the same on tablets, phones and the web. Test two accounts editing related cuts. |
-| T2 | Extend | The Cut List gives each cut an artist, a stage, a retake and its open notes, filters by them, and carries them through a shared folder. Open: deadlines, approvals, a history of who changed what, and one list over all cuts of a shared folder. |
+| T2 | Extend | The Cut List gives each cut an artist, a stage, a retake and its open notes, filters by them, and shows all cuts of a shared folder in one list, with who has one open. Open: changing a cut that is not open, deadlines, approvals, and a history of who changed what. |
 | T3 | Extend | Review notes with drawings, answers and a done mark sit on their page or frame, stay with their drawing when frames are retimed, and go to others as one small file. Open: a way for people without Sue to answer. |
 | T4 | Build | Version reusable assets across episodes. Track dependencies, show affected shots, pin approved assets, preview changes and roll back a shared model, background or color script. |
 

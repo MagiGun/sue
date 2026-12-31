@@ -350,7 +350,7 @@ The order of work is the plan at the end.
 | 3D Preview for Binding (EX) | Page Manager, File > Export Multiple Pages | done | The book a spread at a time, bleed cut off; zoom and turn the pages |
 | Webtoon reading direction | Page Manager, Story | done | Right to left or left to right; the Page Manager stands the pages in columns |
 | Sort page file names | Page Manager | n/a | Pages are not files: they live in the one project file in their order |
-| Group work and Teamwork (EX) | Story, Page Manager | partial | File, Shared Folder: a file for each page in a folder all see, who has it open, both versions kept, earlier versions with pictures. No account and no server. The pages are not one story in the Page Manager |
+| Group work and Teamwork (EX) | Story, Page Manager | partial | File, Shared Folder: a file for each page in a folder all see, who has it open, both versions kept, earlier versions with pictures. The Cut List shows all files of the folder with their stage and artist. No account and no server. The pages are not one story in the Page Manager |
 
 ## Animation
 

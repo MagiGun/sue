@@ -988,6 +988,18 @@ pub trait SueApplet: Send {
         None
     }
 
+    /// Whether it shows what else lies in the shared folder of the open
+    /// project ([`Self::see_shared`]).
+    fn shows_shared(&self) -> bool {
+        false
+    }
+
+    /// Hands over the shared folder the open project is a page of, each
+    /// time it was looked at; nothing when it lies in none.
+    fn see_shared(&mut self, pages: Option<crate::shared::Pages>) {
+        let _ = pages;
+    }
+
     /// Last successful brush installation in this applet's palette.
     /// Compare serials around an action. Failures and cancelled reviews
     /// do not publish a new result or alter the document's undo history.

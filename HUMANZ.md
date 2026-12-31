@@ -6358,6 +6358,13 @@ a made-up ink model, only for tests and snapshot pictures.
   for each cut unless they were changed in the dialog; then every cut changes
   by as much. `Queue::add` stores for each of them only that page and the
   pages its linked layers take their picture from (`cuts::alone`).
+- In a shared folder `Runtime` looks at all its files while the list is open
+  (`Applet::shows_shared`) and hands them over (`Applet::see_shared`,
+  `sue_wm::shared::Pages`). Every save there has a card of its cuts in the
+  file's properties (`shared.cuts`, written by `cuts::card`, read by
+  `cuts::of_card`), so no drawing is read. The small picture is the file's
+  own preview. Rows of other files have `Cut::file` and only show; only
+  `List::own` is changed, moved and exported.
 - One movie of several cuts is one job: `Export::after` names the pictures
   that follow the first, and `Frames::after` holds their timelines.
   `movie_frames` retimes each of them by itself, and `Sound` mixes the part

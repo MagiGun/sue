@@ -51,7 +51,7 @@ fn columns_go_one_after_another_and_never_overlap() {
 #[test]
 fn a_cut_lands_between_the_rows_it_is_let_go_between() {
     let (mut arena, pages) = episode(5);
-    let all = List::read(&arena, pages[0], &Show::All);
+    let all = List::read(&arena, pages[0], &Show::All, None);
     // Before the first, after the last, and where it is already.
     assert_eq!(all.landing(pages[2], 0), Some(0));
     assert_eq!(all.landing(pages[2], 5), Some(4));
@@ -64,7 +64,7 @@ fn a_cut_lands_between_the_rows_it_is_let_go_between() {
         .unwrap()
         .apply(&mut arena)
         .unwrap();
-    let some = List::read(&arena, pages[0], &Show::Retakes);
+    let some = List::read(&arena, pages[0], &Show::Retakes, None);
     assert_eq!(some.shown, [1, 3]);
     assert_eq!(some.landing(pages[3], 0), Some(1));
     assert_eq!(some.landing(pages[1], 2), Some(3));
@@ -72,9 +72,66 @@ fn a_cut_lands_between_the_rows_it_is_let_go_between() {
 }
 
 #[test]
+fn the_files_beside_the_open_one_are_rows_that_only_show() {
+    use sue_wm::shared::{Look, Page, PageFile};
+    let (mut arena, pages) = episode(2);
+    let (other, others) = episode(1);
+    cuts::set_stage(&arena, &pages, Some(Stage::Color))
+        .unwrap()
+        .apply(&mut arena)
+        .unwrap();
+    let page = |name: &str, card| PageSeen {
+        page: Page {
+            path: format!("folder/{name}.sue").into(),
+            name: name.to_owned(),
+            file: PageFile::Whole(None),
+            modified: 1,
+            card,
+        },
+        look: Look::default(),
+        open: Vec::new(),
+    };
+    let told = cuts::card(&other, others[0]);
+    let folder = |open: &str| Pages {
+        open: format!("folder/{open}.sue").into(),
+        all: vec![
+            page("Page 001", Some(told.clone())),
+            page("Page 002", None),
+            page("Page 003", None),
+        ],
+    };
+    let mut ui = CutsUi::default();
+    assert_eq!(ui.list(&arena, pages[0]).cuts.len(), 2);
+    // The open file has two cuts, between those of the others.
+    ui.see(Some(folder("Page 002")));
+    let list = ui.list(&arena, pages[0]);
+    assert_eq!(list.own, 1..3);
+    let numbers: Vec<usize> = list.cuts.iter().map(|cut| cut.number).collect();
+    assert_eq!(numbers, [1, 2, 3, 4]);
+    let ids: Vec<EntityId> = list.cuts.iter().map(|cut| cut.id).collect();
+    assert_eq!(ids[1..3], pages);
+    assert!(list.holds(ids[1]) && !list.holds(ids[0]) && !list.holds(ids[3]));
+    assert_eq!(list.cuts[3].name, "Page 003");
+    // A cut stays in its file wherever it is let go.
+    assert_eq!(list.landing(ids[1], 4), Some(1));
+    assert_eq!(list.landing(ids[2], 0), Some(0));
+    assert_eq!(list.landing(ids[0], 3), None);
+    // A change is for the picked cuts of the open file; a copied table
+    // has all of them.
+    ui.picked = ids.iter().copied().collect();
+    assert_eq!(ui.targets(&list, ids[1]), pages);
+    assert_eq!(ui.meant(&list), ids);
+    // A file that is not in the folder yet comes last.
+    ui.see(Some(folder("Page 009")));
+    assert_eq!(ui.list(&arena, pages[0]).own, 3..5);
+    ui.see(None);
+    assert_eq!(ui.list(&arena, pages[0]).own, 0..2);
+}
+
+#[test]
 fn what_nobody_has_any_more_shows_everything_again() {
     let (arena, pages) = episode(2);
-    let list = List::read(&arena, pages[0], &Show::Stage(Stage::Keys));
+    let list = List::read(&arena, pages[0], &Show::Stage(Stage::Keys), None);
     assert_eq!((list.show.clone(), list.shown.len()), (Show::All, 2));
 }
 

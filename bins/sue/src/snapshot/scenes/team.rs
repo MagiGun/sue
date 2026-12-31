@@ -88,7 +88,7 @@ pub(super) fn scenes(tour: &mut Tour<'_>) -> Result<(), String> {
 }
 
 /// Lets the shared folder's job and the pictures of its cards arrive.
-fn arrive(tour: &mut Tour<'_>) {
+pub(super) fn arrive(tour: &mut Tour<'_>) {
     for _ in 0..12 {
         std::thread::sleep(Duration::from_millis(50));
         tour.camera.now += Duration::from_millis(110);

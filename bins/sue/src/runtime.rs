@@ -671,7 +671,7 @@ impl Runtime {
             self.next_autosave,
             self.next_transfer_poll,
             self.next_update_poll,
-            self.together.wake(self.project.as_deref(), now),
+            self.shared_wake(now),
         ]
         .into_iter()
         .flatten()

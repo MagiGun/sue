@@ -1,5 +1,6 @@
 //! The small pictures of the Cut List. They are made on a worker, only
-//! for the rows on screen, and kept until their page changes.
+//! for the rows on screen, and kept until their page changes. That of a
+//! cut in another file is the preview the file holds.
 
 use std::collections::HashMap;
 
@@ -8,6 +9,7 @@ use sue_platform::TextureUpload;
 
 use crate::anim;
 use crate::composite::{self, RenderOptions};
+use crate::cuts::Elsewhere;
 
 /// The longer side of a small picture, in pixels.
 const SIDE: u32 = 128;
@@ -34,6 +36,8 @@ pub(super) struct Thumbs {
     job: Option<JobHandle<Made>>,
     /// The rows on screen without an up to date picture.
     wanted: Vec<(EntityId, u64)>,
+    /// The same of the cuts in other files.
+    files: Vec<(EntityId, Elsewhere)>,
 }
 
 impl std::fmt::Debug for Thumbs {
@@ -53,6 +57,7 @@ impl Thumbs {
     /// Takes in what the worker made.
     pub(super) fn poll(&mut self) {
         self.wanted.clear();
+        self.files.clear();
         let Some(job) = &mut self.job else {
             return;
         };
@@ -88,38 +93,69 @@ impl Thumbs {
                 self.wanted.push((page, version));
             }
         }
-        let thumb = kept?;
-        let tile = thumb.tile.as_ref()?;
-        let size = [tile.width(), tile.height()];
-        let texture = textures.texture(
-            crate::studio::texture_key(page, 0x4355_5453),
-            thumb.version,
-            size,
-            4,
-            tile.bytes()?,
-            false,
-        )?;
-        Some((texture, size))
+        kept?.texture(page, textures)
+    }
+
+    /// The picture of the cut `cut` in `file`, as [`Self::show`].
+    pub(super) fn show_file(
+        &mut self,
+        cut: EntityId,
+        file: &Elsewhere,
+        textures: &mut dyn TextureUpload,
+    ) -> Option<(egui::TextureId, [u32; 2])> {
+        let kept = self.kept.get(&cut);
+        if kept.is_none_or(|thumb| thumb.version != file.state) {
+            self.files.push((cut, file.clone()));
+        }
+        kept?.texture(cut, textures)
     }
 
     /// Sends the worker after the pictures the rows drawn asked for.
     pub(super) fn make(&mut self, arena: &Arena) {
-        if self.job.is_some() || self.wanted.is_empty() {
+        if self.job.is_some() || self.wanted.is_empty() && self.files.is_empty() {
             return;
         }
         let pool = self.pool.get_or_insert_with(|| JobPool::new(1));
         // Without a worker (a browser) they are made here, one a frame.
         let most = if pool.threads() == 0 { 1 } else { usize::MAX };
         let wanted: Vec<_> = self.wanted.drain(..).take(most).collect();
+        let files = std::mem::take(&mut self.files);
         let arena = arena.clone();
         self.job = Some(pool.spawn("cuts", move |job| {
             let made = wanted.into_iter().map(|(page, version)| {
                 let tile = draw(&arena, page, || job.is_cancelled());
                 (page, version, tile)
             });
-            Ok(made.collect())
+            let read = files.into_iter().map(|(cut, file)| {
+                let tile = preview(&file).filter(|_| !job.is_cancelled());
+                (cut, file.state, tile)
+            });
+            Ok(made.chain(read).collect())
         }));
     }
+}
+
+impl Thumb {
+    fn texture(
+        &self,
+        cut: EntityId,
+        textures: &mut dyn TextureUpload,
+    ) -> Option<(egui::TextureId, [u32; 2])> {
+        let tile = self.tile.as_ref()?;
+        let size = [tile.width(), tile.height()];
+        let key = crate::studio::texture_key(cut, 0x4355_5453);
+        let texture = textures.texture(key, self.version, size, 4, tile.bytes()?, false)?;
+        Some((texture, size))
+    }
+}
+
+/// The preview `file` holds.
+fn preview(file: &Elsewhere) -> Option<RasterTile2D> {
+    let input = sue_platform::fs::open(&file.path).ok()?;
+    let mut input = std::io::BufReader::new(input);
+    let thumb = sue_wm::files::thumbs::preview_from(&mut input, SIDE)?;
+    let [width, height] = thumb.size;
+    RasterTile2D::from_bytes(width, height, PixelFormat::Rgba8, thumb.pixels).ok()
 }
 
 /// A number that changes with everything `page` shows.

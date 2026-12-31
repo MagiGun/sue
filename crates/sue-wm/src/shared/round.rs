@@ -2,7 +2,7 @@
 //! open, and what became of the pages.
 
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use sue_core::clock::Instant;
@@ -30,6 +30,16 @@ pub struct PageSeen {
     pub look: Look,
     /// Who has it open now, this Sue not counted.
     pub open: Vec<Claim>,
+}
+
+/// The shared folder the open project is a page of, for a studio that
+/// shows what else is in it.
+#[derive(Clone, Debug)]
+pub struct Pages {
+    /// The page that is open here.
+    pub open: PathBuf,
+    /// Every page, in reading order.
+    pub all: Vec<PageSeen>,
 }
 
 /// What a round found.

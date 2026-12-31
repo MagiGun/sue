@@ -161,13 +161,24 @@ pub(super) fn canvas(file: &SueFile, arena: &Arena) -> Option<sue_core::EntityId
         .map(|_| id)
 }
 
-fn preview_for(arena: &Arena, active: Option<sue_core::EntityId>) -> Option<Chunk> {
-    let picture = active.or_else(|| {
+/// `active`, else the first picture there is.
+fn shown(arena: &Arena, active: Option<sue_core::EntityId>) -> Option<sue_core::EntityId> {
+    active.or_else(|| {
         arena
             .iter()
             .find(|(_, entity)| sue_model::picture::is_picture(entity))
             .map(|(_, entity)| entity.id())
-    })?;
+    })
+}
+
+/// What `file` tells of its cuts when it is a page of a shared folder.
+pub(super) fn card(file: &SueFile, arena: &Arena) -> Option<sue_core::Value> {
+    let canvas = shown(arena, canvas(file, arena))?;
+    Some(sue_paint::cuts::card(arena, canvas))
+}
+
+fn preview_for(arena: &Arena, active: Option<sue_core::EntityId>) -> Option<Chunk> {
+    let picture = shown(arena, active)?;
     let flat = flatten(
         arena,
         picture,
@@ -271,6 +282,7 @@ pub(super) fn save(input: SaveInput, job: Option<&JobContext>) -> super::SavedFi
         file.set_meta(&meta);
     }
     fill(&mut file, &arena, &PixelOptions::SAVE, job);
+    let card = card(&file, &arena);
     // The snapshot's pixels are let go before the write, so a stroke made
     // meanwhile copies nothing more than it must.
     drop(arena);
@@ -286,6 +298,9 @@ pub(super) fn save(input: SaveInput, job: Option<&JobContext>) -> super::SavedFi
         Err(error) => Err(error),
         Ok(Some(folder)) => {
             let (me, version) = version;
+            if let Some(card) = card {
+                sue_wm::shared::put_card(&mut file, card);
+            }
             folder.save(
                 &path,
                 &mut file,

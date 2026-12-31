@@ -33,14 +33,14 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, UNIX_EPOCH};
 
-use sue_core::SueFile;
 use sue_core::file::META;
+use sue_core::{SueFile, Value};
 use sue_platform::fs::project::{self, Destination, Stamp};
 use sue_platform::fs::{self, DirEntryInfo};
 
 pub use claims::{BEAT, Claim, ClaimSeen, GONE, Presence};
 pub use history::{History, Saved, Session, Version};
-pub use round::{PageSeen, Round, Watch};
+pub use round::{PageSeen, Pages, Round, Watch};
 
 /// The folder in a shared folder that makes it one.
 pub const HOME: &str = ".sue-shared";
@@ -99,6 +99,8 @@ pub struct Page {
     pub file: PageFile,
     /// When its file changed, in seconds since 1970.
     pub modified: u64,
+    /// What it tells of its cuts ([`put_card`]).
+    pub card: Option<Value>,
 }
 
 /// An earlier version of a page.
@@ -261,23 +263,41 @@ fn page_of_copy<'a>(stem: &'a str, person: &str) -> &'a str {
 /// Reads what the file at `path` says, without its drawing.
 #[must_use]
 pub fn peek(path: &Path) -> PageFile {
+    front(path).0
+}
+
+/// As [`peek`], and what the page tells of its cuts.
+fn front(path: &Path) -> (PageFile, Option<Value>) {
     let mut file = match fs::open(path) {
         Ok(file) => io::BufReader::new(file),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return PageFile::Missing,
-        Err(_) => return PageFile::Broken,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return (PageFile::Missing, None),
+        Err(_) => return (PageFile::Broken, None),
     };
     let Ok(directory) = SueFile::scan(&mut file) else {
-        return PageFile::Broken;
+        return (PageFile::Broken, None);
     };
     let Some(meta) = directory.chunk(META) else {
-        return PageFile::Whole(None);
+        return (PageFile::Whole(None), None);
     };
     let Ok(chunk) = sue_core::file::Directory::read(&mut file, meta) else {
-        return PageFile::Broken;
+        return (PageFile::Broken, None);
     };
     let mut only = SueFile::new();
     only.set(chunk);
-    PageFile::Whole(Saved::of(&only))
+    let card = only
+        .meta()
+        .ok()
+        .and_then(|mut meta| meta.remove(history::CARD));
+    (PageFile::Whole(Saved::of(&only)), card)
+}
+
+/// Writes into `file` what it tells of its cuts, for the lists of the
+/// others. [`Saved::take_out`] takes it out again.
+pub fn put_card(file: &mut SueFile, card: Value) {
+    if let Ok(mut meta) = file.meta() {
+        meta.set(history::CARD, card);
+        file.set_meta(&meta);
+    }
 }
 
 /// The whole file at `path`, read and checked: its bytes and what they
@@ -340,11 +360,15 @@ impl SharedFolder {
             .into_iter()
             .filter(|entry| !entry.is_dir && is_project(&entry.name))
             .filter(|entry| only.is_none_or(|only| only == entry.path))
-            .map(|entry| Page {
-                name: stem_of(&entry.path),
-                file: peek(&entry.path),
-                modified: seconds(&entry),
-                path: entry.path,
+            .map(|entry| {
+                let (file, card) = front(&entry.path);
+                Page {
+                    name: stem_of(&entry.path),
+                    modified: seconds(&entry),
+                    path: entry.path,
+                    file,
+                    card,
+                }
             })
             .collect();
         pages.sort_by_cached_key(|page| reading_key(&page.name));

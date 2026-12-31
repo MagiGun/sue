@@ -648,6 +648,106 @@ fn mark(path: &std::path::Path) -> (Option<sue_paint::cuts::Stage>, String) {
     (cut.stage, cut.artist)
 }
 
+/// The middle of what column `named` of the Cut List shows for cut
+/// `number`.
+fn cell(who: &PaintDriver, named: &str, number: usize) -> egui::Pos2 {
+    let head = who.rect_of("Cut List").expect("the list").bottom();
+    let below = |text: &str, from: f32| {
+        let found = |(known, rect): &&(String, egui::Rect)| known == text && rect.top() > from;
+        let found = who.texts.iter().find(found);
+        found
+            .unwrap_or_else(|| panic!("no {text}: {:?}", who.texts))
+            .1
+    };
+    let (column, numbers) = (below(named, head), below("No.", head));
+    let number = number.to_string();
+    let row = who.texts.iter().find(|(text, rect)| {
+        *text == number
+            && rect.top() > numbers.bottom()
+            && (rect.left() - numbers.left()).abs() < 4.0
+    });
+    let row = row.unwrap_or_else(|| panic!("no cut {number}: {:?}", who.texts));
+    egui::pos2(column.center().x, row.1.center().y)
+}
+
+#[test]
+fn the_cut_list_shows_every_file_of_the_folder_and_opens_them() {
+    let folder = Folder::new("list");
+    let (mut ann, mut bob) = (sue("Ann"), sue("Bob"));
+    ann.new_timeline();
+    ann.command("anim.cuts");
+    ann.settle(6);
+    ann.click_text("New Cut");
+    ann.click_text("New Cut");
+    ask(&mut ann, SharedAsk::Begin(folder.0.clone()));
+    ann.click_text("Put This Project Here");
+    wait(&mut ann, 0);
+    ann.runtime.shell.close_shared();
+    let page = |number: usize| folder.page(&format!("Page {number:03}"));
+    let elsewhere = ann.root.join("My own.sue");
+    std::fs::create_dir_all(&ann.root).unwrap();
+    ann.runtime.save_project_to(&elsewhere).unwrap();
+    let marked = |path: &std::path::Path| {
+        let file = SueFile::from_bytes(&std::fs::read(path).unwrap()).unwrap();
+        file.meta().unwrap().get("shared.cuts").is_some()
+    };
+    assert!(marked(&page(1)) && !marked(&elsewhere));
+
+    // Ann sees all three at once, though each is a file of its own.
+    open(&mut ann, &page(1));
+    wait(&mut ann, 0);
+    assert!(says(&ann, &["3 cuts", "0 done"]), "{:?}", ann.texts);
+    open(&mut bob, &page(2));
+    bob.command("anim.cuts");
+    bob.settle(6);
+    wait(&mut bob, 0);
+    let at = cell(&bob, "Stage", 2);
+    super::paint_anim::click_at(&mut bob, at);
+    bob.click_text("Done");
+    save(&mut bob);
+    // A minute later his mark is in her list, and that he is at it.
+    wait(&mut ann, 1);
+    assert!(says(&ann, &["3 cuts", "1 done"]), "{:?}", ann.texts);
+    assert!(says(&ann, &["Bob has it open"]), "{:?}", ann.texts);
+    let done = |who: &PaintDriver| {
+        let at = cell(who, "Stage", 2);
+        let here = |(text, rect): &(String, egui::Rect)| {
+            text == "Done" && (rect.center().y - at.y).abs() < 4.0
+        };
+        who.texts.iter().any(here)
+    };
+    assert!(done(&ann));
+
+    // His row is not changed from here: a click on it only picks it.
+    let at = cell(&ann, "Stage", 2);
+    super::paint_anim::click_at(&mut ann, at);
+    assert!(!says(&ann, &["Composite"]), "{:?}", ann.texts);
+    // A double click opens the file; the list stays whole meanwhile. The
+    // clicks before it are long over.
+    ann.settle(60);
+    let at = cell(&ann, "Name", 3);
+    let press = |pressed| egui::Event::PointerButton {
+        pos: at,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    ann.step(vec![egui::Event::PointerMoved(at)]);
+    for pressed in [true, false, true, false] {
+        ann.step(vec![press(pressed)]);
+    }
+    ann.settle(2);
+    assert_eq!(ann.runtime.project.as_deref(), Some(&*page(3)));
+    assert!(says(&ann, &["3 cuts", "1 done"]), "{:?}", ann.texts);
+    wait(&mut ann, 0);
+    assert!(done(&ann));
+
+    // A project of her own is alone in the list again.
+    open(&mut ann, &elsewhere);
+    wait(&mut ann, 0);
+    assert!(says(&ann, &["3 cuts", "0 done"]), "{:?}", ann.texts);
+}
+
 #[test]
 fn a_cuts_stage_reaches_the_others_and_two_cuts_do_not_disturb_each_other() {
     use sue_paint::cuts::{self, Stage};
@@ -669,25 +769,18 @@ fn a_cuts_stage_reaches_the_others_and_two_cuts_do_not_disturb_each_other() {
     ann.runtime.save_project_to(&elsewhere).unwrap();
 
     // Each marks a cut of their own, in the list.
-    let mark_here = |who: &mut PaintDriver, stage: &str| {
+    let mark_here = |who: &mut PaintDriver, number: usize, stage: &str| {
         who.command("anim.cuts");
         who.settle(6);
-        let head = who.rect_of("Cut List").expect("the list");
-        let column = who
-            .texts
-            .iter()
-            .filter(|(text, rect)| text == "Stage" && rect.top() > head.bottom())
-            .map(|(_, rect)| *rect)
-            .next()
-            .expect("the column");
-        let row = column.center() + egui::vec2(0.0, 32.0);
+        wait(who, 0);
+        let row = cell(who, "Stage", number);
         super::paint_anim::click_at(who, row);
         who.click_text(stage);
     };
     open(&mut ann, &page(1));
     open(&mut bob, &page(2));
-    mark_here(&mut ann, "Keys");
-    mark_here(&mut bob, "Done");
+    mark_here(&mut ann, 1, "Keys");
+    mark_here(&mut bob, 2, "Done");
     save(&mut bob);
     save(&mut ann);
     assert_eq!(mark(&page(1)).0, Some(Stage::Keys));

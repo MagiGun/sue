@@ -3442,9 +3442,12 @@ the whole length.
 A copy of a page starts without a stage and without a retake, since nobody
 has drawn on it yet. The artist stays.
 
-In a shared folder every cut is a file of its own. Its stage, artist and
-retake go with it, and two people can change two cuts at the same time. The
-list then shows the cut you have open, not the whole folder.
+In a shared folder every cut is a file of its own, and the list shows all of
+them, with who has one open. Double click a row to open its file. You change
+the stage, the artist and the retake of the cut you have open. What the
+others change is in your list about a minute after they save. **Add to
+Queue** exports the cuts of the open file. A file you put into the folder by
+hand shows only its name until somebody saves it there.
 
 ### Audio Mixer
 

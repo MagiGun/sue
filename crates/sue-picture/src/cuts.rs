@@ -5,7 +5,8 @@
 //! properties of the page itself: a page nobody marked holds none of them,
 //! and they travel with the page into a shared folder and back.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
 
 use sue_core::txn::{Batch, Rename, SetProperty};
 use sue_core::{Arena, EntityId, Rate, ReversibleTransaction, Time, Value};
@@ -142,6 +143,126 @@ pub struct Cut {
     pub artist: String,
     /// The review notes on it that are not done.
     pub notes: usize,
+    /// Its file, when it is no page of the open project but of another
+    /// file in the same shared folder.
+    pub file: Option<Elsewhere>,
+}
+
+/// The file of a cut that is not open here.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Elsewhere {
+    /// The file.
+    pub path: PathBuf,
+    /// A number that changes when the file does.
+    pub state: u64,
+    /// Who has it open.
+    pub open: Option<String>,
+}
+
+/// The most cuts one file of a shared folder tells of.
+const MOST: usize = 1000;
+
+impl Cut {
+    fn value(&self) -> Value {
+        let mut out = BTreeMap::from([("name".to_owned(), Value::from(self.name.as_str()))]);
+        let mut set = |key: &str, value: Value| out.insert(key.to_owned(), value);
+        if let Some(length) = self.length {
+            set("frames", Value::Int(length.frames.into()));
+            set("rate", Value::Int(length.rate.numerator().into()));
+            set("denominator", Value::Int(length.rate.denominator().into()));
+        }
+        if let Some(stage) = self.stage {
+            set("stage", Value::from(stage.key()));
+        }
+        if self.retake {
+            set("retake", Value::from(true));
+        }
+        if !self.artist.is_empty() {
+            set("artist", Value::from(self.artist.as_str()));
+        }
+        if self.notes > 0 {
+            set("notes", Value::Int(self.notes as i64));
+        }
+        Value::Map(out)
+    }
+
+    /// The row of a cut in `file`. What cannot be read is left out.
+    fn load(value: &Value, file: &Elsewhere, index: usize) -> Option<Self> {
+        let Value::Map(data) = value else { return None };
+        let number = |key: &str| {
+            let number = data.get(key).and_then(Value::as_i64)?;
+            u32::try_from(number).ok()
+        };
+        let text = |key: &str| data.get(key).and_then(Value::as_str);
+        let positive = |key: &str| number(key).filter(|number| *number > 0);
+        let length = positive("rate").zip(positive("denominator"));
+        Some(Self {
+            id: stand_in(&file.path, index),
+            number: 0,
+            name: text("name")?.to_owned(),
+            length: length
+                .zip(number("frames"))
+                .map(|((numerator, denominator), frames)| Length {
+                    frames,
+                    rate: Rate::new(numerator, denominator),
+                }),
+            stage: text("stage").and_then(Stage::of_key),
+            retake: data.get("retake").and_then(Value::as_bool) == Some(true),
+            artist: text("artist").unwrap_or_default().to_owned(),
+            notes: number("notes").unwrap_or(0) as usize,
+            file: Some(file.clone()),
+        })
+    }
+}
+
+/// What the list knows cut `index` of the file at `path` by. The page has
+/// an id too, but a copy of the file has the same.
+fn stand_in(path: &Path, index: usize) -> EntityId {
+    let bytes = path.as_os_str().as_encoded_bytes().iter().copied();
+    let mut hash = 0x6c62_272e_07bb_0142_62b8_2175_6295_c58d_u128;
+    for byte in bytes.chain(index.to_le_bytes()) {
+        hash = (hash ^ u128::from(byte)).wrapping_mul(0x0000_0000_0100_0000_0000_0000_0000_013b);
+    }
+    EntityId::from_u128(hash.max(1))
+}
+
+/// The cuts the list shows for `picture`: those of its story, or the
+/// picture alone.
+#[must_use]
+pub fn beside(arena: &Arena, picture: EntityId) -> Vec<Cut> {
+    match story::story_of(arena, picture) {
+        Some(story) => cuts(arena, story),
+        None => list(arena, &[picture]),
+    }
+}
+
+/// What a file of a shared folder tells of the cuts in it, so that the
+/// lists of others show them without reading a drawing. `picture` is the
+/// one on the canvas.
+#[must_use]
+pub fn card(arena: &Arena, picture: EntityId) -> Value {
+    let cuts = beside(arena, picture);
+    Value::List(cuts.iter().take(MOST).map(Cut::value).collect())
+}
+
+/// The rows of a file that says `card` of itself, or one row with the
+/// file's name when it says nothing.
+#[must_use]
+pub fn of_card(card: Option<&Value>, name: &str, file: &Elsewhere) -> Vec<Cut> {
+    let cuts: Vec<Cut> = match card {
+        Some(Value::List(cuts)) => cuts
+            .iter()
+            .take(MOST)
+            .enumerate()
+            .filter_map(|(index, cut)| Cut::load(cut, file, index))
+            .collect(),
+        _ => Vec::new(),
+    };
+    if !cuts.is_empty() {
+        return cuts;
+    }
+    let plain = Value::Map(BTreeMap::from([("name".to_owned(), Value::from(name))]));
+    Cut::load(&plain, file, 0).into_iter().collect()
 }
 
 /// The cuts of `story` in their order.
@@ -171,6 +292,7 @@ pub fn list(arena: &Arena, pages: &[EntityId]) -> Vec<Cut> {
                     .unwrap_or(false),
                 artist: text(ARTIST).unwrap_or_default().to_owned(),
                 notes: review::open_notes(arena, *page),
+                file: None,
             })
         })
         .collect()
@@ -743,6 +865,67 @@ mod tests {
         edit.apply(&mut arena).unwrap();
         assert_eq!(cuts(&arena, story)[0].notes, 1);
         assert_eq!(cuts(&arena, story)[1].notes, 0);
+    }
+
+    #[test]
+    fn a_file_tells_of_its_cuts_and_a_strange_card_harms_nothing() {
+        let (mut arena, _, story, pages) = episode();
+        for edit in [
+            set_stage(&arena, &pages[..2], Some(Stage::Keys)),
+            set_artist(&arena, &pages[1..], "Mei"),
+            set_retake(&arena, &pages[2..], true),
+        ] {
+            edit.unwrap().apply(&mut arena).unwrap();
+        }
+        let file = Elsewhere {
+            path: "folder/Page 001.sue".into(),
+            state: 7,
+            open: Some("Ann".into()),
+        };
+        let told = of_card(Some(&card(&arena, pages[1])), "Page 001", &file);
+        let own = cuts(&arena, story);
+        assert_eq!(told.len(), own.len());
+        for (told, own) in told.iter().zip(&own) {
+            assert_ne!(told.id, own.id);
+            let same = Cut {
+                id: own.id,
+                number: own.number,
+                file: None,
+                ..told.clone()
+            };
+            assert_eq!(same, *own);
+            assert_eq!(told.file.as_ref(), Some(&file));
+        }
+        assert_ne!(told[0].id, told[1].id);
+
+        // Nothing told, or nothing that can be read: the file's name.
+        let cut = |fields: &[(&str, Value)]| {
+            let fields = fields
+                .iter()
+                .map(|(key, value)| ((*key).to_owned(), value.clone()));
+            Value::Map(fields.collect())
+        };
+        for strange in [
+            None,
+            Some(Value::Int(3)),
+            Some(Value::List(vec![Value::from(true), cut(&[])])),
+        ] {
+            let rows = of_card(strange.as_ref(), "Page 009", &file);
+            assert_eq!(rows.len(), 1);
+            assert_eq!(rows[0].name, "Page 009");
+        }
+        let odd = cut(&[
+            ("name", Value::from("c001")),
+            ("frames", Value::Int(-4)),
+            ("rate", Value::Int(0)),
+            ("denominator", Value::Int(1)),
+            ("stage", Value::from("polish")),
+            ("notes", Value::Int(i64::MAX)),
+        ]);
+        let rows = of_card(Some(&Value::List(vec![odd])), "Page 009", &file);
+        let [row] = &rows[..] else { panic!("one row") };
+        assert_eq!((&*row.name, row.length, row.stage), ("c001", None, None));
+        assert_eq!(row.notes, 0);
     }
 
     #[test]

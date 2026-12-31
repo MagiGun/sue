@@ -9,6 +9,7 @@ use sue_rice::RiceValue;
 
 use super::Tour;
 use super::paint_dialogs::{click, texts};
+use sue_wm::shared::{Claim, Session, SharedAsk, SharedFolder};
 
 type Edit = Batch<Arena>;
 
@@ -180,6 +181,44 @@ fn place(tour: &mut Tour<'_>, text: &str) -> Result<egui::Rect, String> {
         .ok_or_else(|| format!("no {text}"))
 }
 
+/// The episode as a folder several people work in, a file for each cut,
+/// with the tenth open here.
+fn shared(tour: &mut Tour<'_>) -> Result<(), String> {
+    let root = tour.home.join("Episode 3");
+    std::fs::create_dir_all(&root).map_err(|error| error.to_string())?;
+    let ask = |ask| sue_wm::ShellRequest::Shared(ask);
+    tour.request(ask(SharedAsk::Begin(root.clone())));
+    tour.request(ask(SharedAsk::PutIn(root.clone())));
+    let folder = SharedFolder::at(&root).ok_or("no shared folder")?;
+    for _ in 0..100 {
+        super::team::arrive(tour);
+        if folder.pages().is_ok_and(|pages| pages.len() == CUTS) {
+            break;
+        }
+    }
+    tour.runtime.shell.close_shared();
+    let clock = sue_wm::unix_now();
+    for (number, person) in [(4, "Jonas"), (13, "Mina Ito")] {
+        let claim = Claim {
+            session: Session::begin().id,
+            person: person.to_owned(),
+            computer: "STUDIO".to_owned(),
+            page: format!("Page {number:03}.sue"),
+            opened: clock,
+            beat: clock,
+            count: 9,
+        };
+        folder.claim(&claim).map_err(|error| error.to_string())?;
+    }
+    let page = root.join("Page 010.sue");
+    tour.request(ask(SharedAsk::Open(page)));
+    tour.settle();
+    tour.paint_command("anim.cuts");
+    super::team::arrive(tour);
+    tour.runtime.shell.clear_notices();
+    seen(tour, "cuts-7-shared")
+}
+
 /// `SUE_SNAPSHOT_ONLY=cuts`.
 pub(super) fn scenes(tour: &mut Tour<'_>) -> Result<(), String> {
     tour.camera.size = [1600, 1000];
@@ -243,5 +282,8 @@ pub(super) fn scenes(tour: &mut Tour<'_>) -> Result<(), String> {
         seen(tour, &format!("cuts-9-phone-{name}"))?;
     }
     debug_assert_eq!(pages.len(), CUTS);
-    Ok(())
+    tour.set("display.interface", mode("desktop"));
+    tour.camera.size = [1600, 1000];
+    tour.settle();
+    shared(tour)
 }

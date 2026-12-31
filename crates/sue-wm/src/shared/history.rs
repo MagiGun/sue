@@ -14,6 +14,8 @@ const HISTORY: &str = "shared.history";
 const PERSON: &str = "shared.person";
 const COMPUTER: &str = "shared.computer";
 const AT: &str = "shared.at";
+/// What the page tells of its cuts, for the lists of the others.
+pub(super) const CARD: &str = "shared.cuts";
 
 /// One save of a page: the opening it was made in, and which of its saves
 /// it was.
@@ -250,7 +252,7 @@ impl Saved {
             return;
         };
         if meta.remove(VERSION).is_some() {
-            for key in [HISTORY, PERSON, COMPUTER, AT] {
+            for key in [HISTORY, PERSON, COMPUTER, AT, CARD] {
                 meta.remove(key);
             }
             file.set_meta(&meta);

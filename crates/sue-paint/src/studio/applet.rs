@@ -320,6 +320,14 @@ impl SueApplet for SuePaint {
         self.picture()
     }
 
+    fn shows_shared(&self) -> bool {
+        self.cuts.open
+    }
+
+    fn see_shared(&mut self, pages: Option<sue_wm::shared::Pages>) {
+        self.cuts.see(pages);
+    }
+
     fn last_brush_import(&self) -> Option<&sue_wm::BrushImport> {
         self.files.review.last_brush_import.as_ref()
     }

@@ -53,7 +53,8 @@ Writer and Sue VE are gone. Sue is now free software under the AGPL.
   episode, with its length, stage, retake, artist and open notes. Change
   several at once, drag them into another order, and send them to the
   Render Queue together: a file for each cut, or the whole episode in
-  one movie with its sound.
+  one movie with its sound. In a shared folder it lists the cuts of
+  every file, with who has one open, and a double click opens it.
 - Export All Pages now asks: the format (also PSD and PSB), which pages,
   the size, up to the trim line or with the bleed, two pages combined as
   one file or two, and layer comps, each in a folder of its own.

@@ -14,8 +14,8 @@ use sue_paint::story;
 use sue_platform::TextureUpload;
 use sue_platform::time::Instant;
 use sue_wm::shared::{
-    BEAT, Claim, Earlier, Me, PageSeen, Round, Saved, Session, SharedAsk, SharedFolder, Version,
-    Watch,
+    BEAT, Claim, Earlier, Me, PageSeen, Pages, Round, Saved, Session, SharedAsk, SharedFolder,
+    Version, Watch,
 };
 use sue_wm::{FilePick, ShellRequest, TransferKind, unix_now};
 
@@ -61,6 +61,11 @@ pub(super) struct Together {
     /// has it.
     watch: Option<(PathBuf, Watch)>,
     looking: bool,
+    /// Every page of the folder at [`Self::place`], as last seen; nothing
+    /// until all were looked at once.
+    pages: Option<Vec<PageSeen>>,
+    /// The last look was at all of them, whatever came of it.
+    whole: bool,
     pool: Option<JobPool>,
     jobs: Vec<JobHandle<Found>>,
     /// The open project being put into a folder.
@@ -83,6 +88,8 @@ impl Together {
             session: Session::begin(),
             watch: None,
             looking: false,
+            pages: None,
+            whole: false,
             pool: None,
             jobs: Vec::new(),
             putting: None,
@@ -155,14 +162,22 @@ impl Runtime {
             return;
         }
         self.together.seen = Some(self.project.clone());
+        let before = self.together.place.as_ref();
+        let before = before.map(|place| place.folder.root().to_path_buf());
         self.leave_shared(now);
         self.together.session = Session::begin();
         self.together.told.clear();
-        let Some((folder, page)) = self
+        let place = self
             .project
             .as_ref()
-            .and_then(|page| Some((SharedFolder::of(page)?, page.clone())))
-        else {
+            .and_then(|page| Some((SharedFolder::of(page)?, page.clone())));
+        // From one page to the next the folder stays the same.
+        if place.as_ref().map(|(folder, _)| folder.root()) != before.as_deref() {
+            self.together.pages = None;
+        }
+        self.together.whole = false;
+        let Some((folder, page)) = place else {
+            self.hand_shared();
             return;
         };
         let me = self.me();
@@ -181,6 +196,37 @@ impl Runtime {
             page,
         });
         self.together.next = Some(now);
+        self.hand_shared();
+    }
+
+    /// Hands the studios the folder as it was last seen.
+    fn hand_shared(&mut self) {
+        let place = self.together.place.as_ref();
+        let pages = place.zip(self.together.pages.as_ref());
+        let pages = pages.map(|(place, pages)| Pages {
+            open: place.page.clone(),
+            all: pages.clone(),
+        });
+        for (_, app) in self.applets.iter_mut() {
+            app.see_shared(pages.clone());
+        }
+    }
+
+    /// Whether a studio shows the whole folder of the open page. While the
+    /// window is at another folder, that one is looked at.
+    fn shows_shared(&self) -> bool {
+        self.together.place.as_ref().is_some_and(|place| {
+            let shown = self.shell.shared_root();
+            shown.is_none_or(|root| root == place.folder.root())
+        }) && self.applets.iter().any(|(_, app)| app.shows_shared())
+    }
+
+    /// When the timer has something to do here next.
+    pub(super) fn shared_wake(&self, now: Instant) -> Option<Instant> {
+        let first = !self.together.looking && !self.together.whole && self.shows_shared();
+        first
+            .then_some(now)
+            .or_else(|| self.together.wake(self.project.as_deref(), now))
     }
 
     /// Says that the page open here is open no more.
@@ -214,15 +260,17 @@ impl Runtime {
     pub(super) fn shared_timer(&mut self, now: Instant) -> bool {
         self.follow_shared(now);
         let changed = self.take_shared(now) | self.take_put_in(now);
-        if !self.together.looking && self.together.next.is_some_and(|due| due <= now) {
+        let due = self.together.next.is_some_and(|due| due <= now)
+            || !self.together.whole && self.shows_shared();
+        if !self.together.looking && due {
             self.look_shared(now);
         }
         self.together.poll = self.together.busy().then(|| now + POLL);
         changed
     }
 
-    /// Starts a look at the folder: all its pages while its window is
-    /// open, else the page that is open here.
+    /// Starts a look at the folder: all its pages while its window or a
+    /// list of them is open, else the page that is open here.
     fn look_shared(&mut self, now: Instant) {
         // Sue START may show with the project still in hand; closed
         // canvases are nobody's any more.
@@ -234,6 +282,7 @@ impl Runtime {
             (place.folder.clone(), place.claim.clone())
         });
         let shown = self.shell.shared_root().map(Path::to_path_buf);
+        let all = shown.is_some() || self.shows_shared();
         let open = self.together.place.as_ref();
         let Some(root) = shown
             .clone()
@@ -242,9 +291,8 @@ impl Runtime {
             self.together.next = None;
             return;
         };
-        let only = open
-            .map(|place| place.page.clone())
-            .filter(|_| shown.is_none());
+        let only = open.map(|place| place.page.clone()).filter(|_| !all);
+        self.together.whole = all && open.is_some_and(|place| place.folder.root() == root);
         let mut watch = self
             .together
             .watch
@@ -294,6 +342,12 @@ impl Runtime {
                     }
                     if let Ok(round) = &round {
                         self.tell_shared(round);
+                        let place = self.together.place.as_ref();
+                        let ours = place.is_some_and(|place| place.folder.root() == root);
+                        if ours && self.together.whole {
+                            self.together.pages = Some(round.pages.clone());
+                            self.hand_shared();
+                        }
                     }
                     self.shell
                         .show_shared(&root, round.map(|round| round.pages));
@@ -549,6 +603,9 @@ impl Runtime {
                     let mut file = SueFile::clone(&base);
                     Saved::take_out(&mut file);
                     save::fill(&mut file, &part, &PixelOptions::SAVE, None);
+                    if let Some(card) = save::card(&file, &part) {
+                        sue_wm::shared::put_card(&mut file, card);
+                    }
                     let written = folder.save(
                         &folder.root().join(format!("{name}.sue")),
                         &mut file,

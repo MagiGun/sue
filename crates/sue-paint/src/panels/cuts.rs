@@ -2,11 +2,17 @@
 //! each, with their length, stage, retake, artist and open notes, and the
 //! way of several of them into the render queue.
 //!
+//! In a shared folder the files beside the open one are rows too. They
+//! show what each file tells of its cuts and are changed where they are
+//! open; from here they are opened.
+//!
 //! What a cut holds and every change of it is in [`crate::cuts`]; here it
 //! is seen and asked for. The list is read once for each state of the
 //! project and only the rows on screen are laid out.
 
 use std::collections::BTreeSet;
+use std::hash::{DefaultHasher, Hash as _, Hasher as _};
+use std::ops::Range;
 use std::sync::Arc;
 
 use egui::{
@@ -15,13 +21,14 @@ use egui::{
 };
 use sue_core::{Arena, EntityId};
 use sue_platform::TextureUpload;
+use sue_wm::shared::{PageSeen, Pages, SharedAsk};
 use sue_wm::ui::{
     self as wm_ui, Density, EmptyState, MenuEvent, MenuRequest, MenuState, ScrollView, Space,
     TextRole, Tip,
 };
-use sue_wm::{AppletContext, ItemState, MenuItem, Theme, icons::Icon};
+use sue_wm::{AppletContext, ItemState, MenuItem, ShellRequest, Theme, icons::Icon};
 
-use crate::cuts::{self, Cut, Show, Stage, Summary};
+use crate::cuts::{self, Cut, Elsewhere, Show, Stage, Summary};
 use crate::studio::SuePaint;
 use crate::{doc, story};
 
@@ -86,7 +93,12 @@ struct List {
     story: Option<EntityId>,
     revision: u64,
     show: Show,
+    /// The folder of the open project as it was when this was read.
+    folder: u64,
     cuts: Vec<Cut>,
+    /// Which of them the open project holds. The others are in files of
+    /// their own.
+    own: Range<usize>,
     /// Which of them are shown, by index.
     shown: Vec<usize>,
     summary: Summary,
@@ -95,13 +107,11 @@ struct List {
 }
 
 impl List {
-    /// `picture`'s story as cuts, those `show` takes.
-    fn read(arena: &Arena, picture: EntityId, show: &Show) -> Self {
+    /// `picture`'s story as cuts, those `show` takes, among the files of
+    /// the shared folder it lies in.
+    fn read(arena: &Arena, picture: EntityId, show: &Show, folder: Option<&Pages>) -> Self {
         let story = story::story_of(arena, picture);
-        let cuts = match story {
-            Some(story) => cuts::cuts(arena, story),
-            None => cuts::list(arena, &[picture]),
-        };
+        let (cuts, own) = among(cuts::beside(arena, picture), folder);
         let choices = Show::choices(&cuts);
         // What nobody has any more is no choice: everything shows again.
         let show = match choices.contains(show) {
@@ -118,10 +128,19 @@ impl List {
             summary: Summary::of(shown.iter().map(|index| &cuts[*index])),
             artists: cuts::artists(&cuts),
             show,
+            folder: 0,
             cuts,
+            own,
             shown,
             choices,
         }
+    }
+
+    /// Whether the open project holds `cut`.
+    fn holds(&self, cut: EntityId) -> bool {
+        self.cuts[self.own.clone()]
+            .iter()
+            .any(|known| known.id == cut)
     }
 
     /// The cut in row `row`.
@@ -152,14 +171,61 @@ impl List {
     }
 
     /// Where a cut let go over place `gap` between the rows ends up in
-    /// the story.
+    /// the story. It cannot leave its file.
     fn landing(&self, cut: EntityId, gap: usize) -> Option<usize> {
         let from = self.cuts.iter().position(|known| known.id == cut)?;
+        if !self.own.contains(&from) {
+            return None;
+        }
         let to = match self.shown.get(gap) {
             Some(index) => *index,
             None => self.shown.last()? + 1,
         };
-        Some(if from < to { to - 1 } else { to })
+        let to = if from < to { to - 1 } else { to };
+        Some(to.clamp(self.own.start, self.own.end - 1) - self.own.start)
+    }
+}
+
+/// `own`, the cuts of the open project, in their place among those of the
+/// other files in `folder`, all numbered from 1, and where they are.
+fn among(own: Vec<Cut>, folder: Option<&Pages>) -> (Vec<Cut>, Range<usize>) {
+    let count = own.len();
+    let Some(folder) = folder else {
+        return (own, 0..count);
+    };
+    let mut own = Some(own);
+    let mut start = 0;
+    let mut cuts = Vec::new();
+    for seen in &folder.all {
+        if seen.page.path == folder.open {
+            start = cuts.len();
+            cuts.extend(own.take().unwrap_or_default());
+        } else {
+            let page = &seen.page;
+            cuts.extend(cuts::of_card(page.card.as_ref(), &page.name, &file(seen)));
+        }
+    }
+    // A page that has no file yet comes last.
+    if let Some(own) = own {
+        start = cuts.len();
+        cuts.extend(own);
+    }
+    for (index, cut) in cuts.iter_mut().enumerate() {
+        cut.number = index + 1;
+    }
+    (cuts, start..start + count)
+}
+
+fn file(seen: &PageSeen) -> Elsewhere {
+    let mut state = DefaultHasher::new();
+    seen.page.modified.hash(&mut state);
+    if let Some(saved) = &seen.look.saved {
+        saved.version.to_string().hash(&mut state);
+    }
+    Elsewhere {
+        path: seen.page.path.clone(),
+        state: state.finish(),
+        open: seen.open.first().map(|claim| claim.person.clone()),
     }
 }
 
@@ -197,6 +263,12 @@ pub(crate) struct CutsUi {
     /// A cut to scroll to.
     reveal: Option<EntityId>,
     thumbs: Thumbs,
+    /// The shared folder the open project is a page of, and how often it
+    /// was handed over.
+    folder: Option<Pages>,
+    handed: u64,
+    /// The list is on screen.
+    pub open: bool,
 }
 
 impl CutsUi {
@@ -207,10 +279,13 @@ impl CutsUi {
             && list.of == of
             && list.revision == arena.revision()
             && list.show == self.show
+            && list.folder == self.handed
         {
             return Arc::clone(list);
         }
-        let list = Arc::new(List::read(arena, picture, &self.show));
+        let mut list = List::read(arena, picture, &self.show, self.folder.as_ref());
+        list.folder = self.handed;
+        let list = Arc::new(list);
         self.show = list.show.clone();
         if !self.picked.is_empty() {
             let shown: BTreeSet<EntityId> = list
@@ -224,13 +299,23 @@ impl CutsUi {
         list
     }
 
-    /// The cuts a change in `cut`'s row is for: every picked one when it
-    /// is among them.
+    /// Takes in what the shared folder holds.
+    pub(crate) fn see(&mut self, folder: Option<Pages>) {
+        if folder.is_some() || self.folder.is_some() {
+            self.folder = folder;
+            self.handed += 1;
+        }
+    }
+
+    /// The cuts a change in `cut`'s row is for: every picked one of the
+    /// open project when it is among them.
     fn targets(&mut self, list: &List, cut: EntityId) -> Vec<EntityId> {
         if !self.picked.contains(&cut) {
             self.pick_only(cut);
         }
-        self.picked_in_order(list)
+        let mut picked = self.picked_in_order(list);
+        picked.retain(|cut| list.holds(*cut));
+        picked
     }
 
     fn picked_in_order(&self, list: &List) -> Vec<EntityId> {
@@ -287,7 +372,7 @@ impl CutsUi {
         let Some(known) = list
             .cuts
             .iter()
-            .find(|known| known.id == cut)
+            .find(|known| known.id == cut && known.file.is_none())
             .filter(|_| keep)
         else {
             return;
@@ -435,7 +520,8 @@ impl CutsUi {
     /// on the canvas.
     fn after(&self, around: &Around<'_>) -> Option<EntityId> {
         let picked = self.picked_in_order(around.list);
-        picked.last().copied().or(Some(around.open))
+        let own = |cut: &&EntityId| around.list.holds(**cut);
+        picked.iter().rfind(own).copied().or(Some(around.open))
     }
 
     /// Add to Queue and its menu of formats.
@@ -444,7 +530,7 @@ impl CutsUi {
         let id = ui.scope_id().with("cuts-queue-menu");
         let mut menu: MenuState = ui.data(|data| data.get_temp(id)).unwrap_or_default();
         let button = wm_ui::button("cuts-queue", &tr!("cuts-queue"))
-            .enabled(!around.list.shown.is_empty())
+            .enabled((around.list.shown.iter()).any(|index| around.list.own.contains(index)))
             .show(ui, theme);
         if button.clicked() {
             match menu.is_open() {
@@ -706,7 +792,7 @@ impl CutsUi {
             let at = cell(rect, at).shrink2(Vec2::Y * gap / 2.0);
             ui.painter().rect_filled(at, CornerRadius::ZERO, theme.void);
             let shown = around
-                .thumbs(self, cut.id)
+                .thumbs(self, cut)
                 .map(|(texture, [w, h])| (texture, w as f32, h.max(1) as f32));
             if let Some((texture, w, h)) = shown {
                 let scale = (at.width() / w).min(at.height() / h);
@@ -721,20 +807,27 @@ impl CutsUi {
         let at = cell(rect, columns.number);
         words(ui, at, left, &number, TextRole::Body, soft, theme);
 
-        // The name, with the length under it when that has no column.
+        // The name, with the length under it when that has no column, and
+        // who has its file open.
         let mut named = cell(rect, columns.name);
+        let mut under = Vec::new();
         let length = cut.length.map(cuts::Length::text).unwrap_or_default();
         match columns.length {
             Some(at) => {
                 let at = cell(rect, at);
                 words(ui, at, left, &length, TextRole::Body, ink, theme);
             }
-            None if !length.is_empty() => {
-                let low = Rect::from_min_max(pos2(named.left(), named.center().y), named.max);
-                words(ui, low, left, &length, TextRole::Caption, soft, theme);
-                named.max.y = named.center().y + gap / 2.0;
-            }
+            None if !length.is_empty() => under.push(length),
             None => {}
+        }
+        if let Some(person) = cut.file.as_ref().and_then(|file| file.open.as_ref()) {
+            under.push(tr!("cuts-has-it", name = person));
+        }
+        if !under.is_empty() {
+            let low = Rect::from_min_max(pos2(named.left(), named.center().y), named.max);
+            let under = under.join(", ");
+            words(ui, low, left, &under, TextRole::Caption, soft, theme);
+            named.max.y = named.center().y + gap / 2.0;
         }
         let naming = |typing: &Typing| typing.cut == cut.id && typing.field == Field::Name;
         let mut typed = false;
@@ -742,6 +835,13 @@ impl CutsUi {
             typed = self.name_field(ui, cell(rect, columns.name), list, asks, around);
         } else {
             words(ui, named, left, &cut.name, TextRole::Body, ink, theme);
+        }
+        if cut.file.is_some() {
+            Self::told(ui, rect, &columns, cut, theme, density);
+            self.worked(ui, &whole, grip.as_ref(), named, cut, around, asks);
+            let tip = tr!("cuts-elsewhere");
+            wm_ui::tooltip(whole, &Tip::new(title).help(&tip), theme);
+            return typed;
         }
         self.stage(ui, cell(rect, columns.stage), cut, around, asks);
         let label = tr!("cuts-column-retake");
@@ -770,6 +870,39 @@ impl CutsUi {
         typed
     }
 
+    /// The rest of a row that is changed where its file is open.
+    fn told(
+        ui: &mut Ui,
+        rect: Rect,
+        columns: &Columns,
+        cut: &Cut,
+        theme: &Theme,
+        density: Density,
+    ) {
+        let (left, center) = (Align2::LEFT_CENTER, Align2::CENTER_CENTER);
+        let say = |ui: &Ui, at: [f32; 2], align: Align2, text: &str| {
+            // As far in as the text of the fields above and below it.
+            let at = cell(rect, at).shrink2(Vec2::X * theme.space(Space::P8));
+            words(ui, at, align, text, TextRole::Body, theme.text, theme);
+        };
+        if let Some(stage) = cut.stage {
+            say(ui, columns.stage, left, &stage.name());
+        }
+        let label = tr!("cuts-column-retake");
+        let retake = wm_ui::checkbox(("cuts-retake", cut.id), &label, cut.retake)
+            .bare()
+            .enabled(false);
+        let size = retake.size(ui.painter(), theme, density);
+        let at = Rect::from_center_size(cell(rect, columns.retake).center(), size);
+        retake.show_at(ui, at, theme);
+        if let Some(at) = columns.artist {
+            say(ui, at, left, &cut.artist);
+        }
+        if cut.notes > 0 {
+            say(ui, columns.notes, center, &cut.notes.to_string());
+        }
+    }
+
     /// What was done with the row itself: picked, opened, dragged, its
     /// menu.
     #[allow(clippy::too_many_arguments, reason = "one row's parts")]
@@ -785,6 +918,7 @@ impl CutsUi {
     ) {
         let (list, now) = (around.list, ui.input(|input| input.time));
         let keys = ui.input(|input| input.modifiers);
+        let own = cut.file.is_none();
         if grip.is_some_and(Response::clicked) {
             self.click(list, cut.id, keys, true);
         }
@@ -798,7 +932,7 @@ impl CutsUi {
             let on_name = whole
                 .interact_pointer_pos()
                 .is_some_and(|at| name.contains(at));
-            if alone && on_name && !keys.any() {
+            if alone && on_name && own && !keys.any() {
                 self.rename = Some((cut.id, now + RENAME_AFTER));
             }
             self.click(list, cut.id, keys, false);
@@ -815,7 +949,9 @@ impl CutsUi {
             }
         }
         let started = grip.unwrap_or(whole);
-        if started.drag_started_by(PointerButton::Primary) && list.story.is_some() {
+        // One cut alone in its file has nowhere to go.
+        let moves = own && list.story.is_some() && list.own.len() > 1;
+        if started.drag_started_by(PointerButton::Primary) && moves {
             self.rename = None;
             self.drag = Some(cut.id);
         }
@@ -829,14 +965,18 @@ impl CutsUi {
             MenuItem::Separator,
             MenuItem::action(tr!("cuts-pick-all"), PICK_ALL),
         ];
-        let on = |_: &str| ItemState::on();
+        let on = |item: &str| ItemState {
+            enabled: own || item != RENAME,
+            ..ItemState::on()
+        };
         match wm_ui::context_menu(ui, whole, &items, &on, around.theme).as_deref() {
             Some(OPEN) => asks.push(Ask::Open(cut.id)),
             Some(RENAME) => {
                 self.pick_only(cut.id);
                 self.type_name(cut);
             }
-            Some(NEW) => asks.push(Ask::New(cut.id)),
+            Some(NEW) if own => asks.push(Ask::New(cut.id)),
+            Some(NEW) => asks.push(Ask::New(around.open)),
             Some(PICK_ALL) => {
                 self.picked = list.shown.iter().map(|at| list.cuts[*at].id).collect();
             }
@@ -847,6 +987,7 @@ impl CutsUi {
     /// The palette was closed: nothing stays half typed or half dragged.
     pub(crate) fn close(&mut self) {
         (self.typing, self.rename, self.drag) = (None, None, None);
+        self.open = false;
     }
 
     fn type_name(&mut self, cut: &Cut) {
@@ -978,8 +1119,11 @@ impl CutsUi {
 }
 
 impl Around<'_> {
-    fn thumbs(&mut self, own: &mut CutsUi, cut: EntityId) -> Option<(egui::TextureId, [u32; 2])> {
-        own.thumbs.show(self.arena, cut, self.still, self.textures)
+    fn thumbs(&mut self, own: &mut CutsUi, cut: &Cut) -> Option<(egui::TextureId, [u32; 2])> {
+        match &cut.file {
+            Some(file) => own.thumbs.show_file(cut.id, file, self.textures),
+            None => (own.thumbs).show(self.arena, cut.id, self.still, self.textures),
+        }
     }
 }
 
@@ -1024,6 +1168,7 @@ impl SuePaint {
             return;
         };
         let mut own = std::mem::take(&mut self.cuts);
+        own.open = true;
         let list = own.list(&cx.world.arena, open);
         own.thumbs.poll();
         let mut asks = Vec::new();
@@ -1089,7 +1234,14 @@ impl SuePaint {
                 .story
                 .and_then(|story| story::move_page(arena, story, cut, to)),
             Ask::Open(cut) => {
-                self.open_cut(cx, cut);
+                let known = list.cuts.iter().find(|known| known.id == cut);
+                match known.and_then(|cut| cut.file.as_ref()) {
+                    Some(file) => {
+                        let open = SharedAsk::Open(file.path.clone());
+                        cx.request(ShellRequest::Shared(open));
+                    }
+                    None => self.open_cut(cx, cut),
+                }
                 None
             }
             Ask::Notes(cut) => {
@@ -1108,7 +1260,8 @@ impl SuePaint {
                 None
             }
             Ask::Queue(command) => {
-                let meant = self.cuts.meant(list);
+                let mut meant = self.cuts.meant(list);
+                meant.retain(|cut| list.holds(*cut));
                 self.ask_queue_cuts(cx, command, &meant);
                 None
             }
