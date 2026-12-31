@@ -14,6 +14,7 @@ pub(crate) mod cels;
 mod color;
 mod color_set;
 mod command_bar;
+pub(crate) mod cuts;
 pub(crate) mod figure_controls;
 mod history;
 mod info;
@@ -374,6 +375,7 @@ impl SuePaint {
             Palette::SubToolDetail => self.sub_tool_detail(ui, body, cx, theme),
             Palette::Mixer => self.mixer_panel(ui, body, cx, theme),
             Palette::Nodes => self.nodes_panel(ui, body, cx, theme),
+            Palette::Cuts => self.cuts_panel(ui, body, cx, theme),
             Palette::ColorSlider => {
                 let mut inner = child(ui, body.shrink(pad), "color-slider-palette");
                 self.color_sliders(&mut inner, theme);

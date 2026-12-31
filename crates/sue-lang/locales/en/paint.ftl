@@ -7368,7 +7368,7 @@ cuts-queue-count =
         [one] One cut, one file.
        *[other] { $count } cuts, one file for each.
     }
-cuts-queue-shown = The numbers are those of { $name }. Every other cut keeps its own size, frame rate and length, changed as you change them here.
+cuts-queue-shown = The numbers below are those of { $name }. The other cuts keep their own size, frame rate and length, and change by as much as you change these.
 cuts-queue-left-out = Left out, because they have no timeline: { $names }.
 cuts-queue-none = None of these cuts has a timeline to export.
 cuts-queue-folder = Folder for the Cuts

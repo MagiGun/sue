@@ -629,6 +629,11 @@ impl Dialog {
                         ..Footer::ok_cancel()
                     },
                     AnimDialog::CutReview(_) => Footer::close(),
+                    AnimDialog::Cuts(_) => Footer {
+                        accept: Some(tr!("add-to-queue")),
+                        ..Footer::ok_cancel()
+                    },
+                    AnimDialog::CutsReplace(_) => Footer::destroy_cancel(tr!("cuts-queue-replace")),
                     AnimDialog::GoToFrame(_) => Footer {
                         accept: Some(tr!("go-to-frame-go")),
                         ..Footer::ok_cancel()

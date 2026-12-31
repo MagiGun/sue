@@ -69,11 +69,12 @@ impl SuePaint {
             vec2(TARGET, TARGET),
         );
         // In Simple Mode these were opened from the timeline.
-        let (from, name) = if self.bare && matches!(panel, Palette::Mixer | Palette::Nodes) {
-            (Sheet::Timeline, tr!("timeline"))
-        } else {
-            (Sheet::Palettes, tr!("studio-all-palettes"))
-        };
+        let (from, name) =
+            if self.bare && matches!(panel, Palette::Mixer | Palette::Nodes | Palette::Cuts) {
+                (Sheet::Timeline, tr!("timeline"))
+            } else {
+                (Sheet::Palettes, tr!("studio-all-palettes"))
+            };
         if ui::button("phone-back-to-panels", &name)
             .ghost()
             .icon(Icon::ArrowLeft)

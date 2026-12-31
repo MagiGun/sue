@@ -122,7 +122,11 @@ fn step(paint: &mut SuePaint, cx: &mut AppletContext<'_>, call: Call<'_>) {
 /// Runs `work` as one undo step called `label`, however many edits it
 /// applies. Add Page and Duplicate Page on a picture that is in no story
 /// first make it one (an edit of its own); undone, both go together.
-fn one_step(cx: &mut AppletContext<'_>, label: String, work: impl FnOnce(&mut AppletContext<'_>)) {
+pub(crate) fn one_step(
+    cx: &mut AppletContext<'_>,
+    label: String,
+    work: impl FnOnce(&mut AppletContext<'_>),
+) {
     // Words being typed are a step of their own, before this one.
     cx.typing.flush(cx.history);
     let mark = cx.history.cursor();

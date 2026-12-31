@@ -61,7 +61,13 @@ impl Bench {
         let frames = export.frames(self.arena.clone()).unwrap();
         let first = export.first(&frames).unwrap();
         queue
-            .add(&self.root(), self.arena.clone(), export.clone(), &first)
+            .add(
+                &self.root(),
+                self.arena.clone(),
+                export.clone(),
+                &first,
+                false,
+            )
             .unwrap();
     }
 

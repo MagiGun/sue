@@ -1287,6 +1287,7 @@ impl SuePaint {
             "book-epub" => self.export_book(cx, path, true),
             "anim-gif" => self.export_animation(cx, path, true),
             "anim-movie" => self.export_movie(cx, path),
+            "anim-cuts" => self.cuts_folder(cx, path),
             "webtoon" => self.export_webtoon(cx, path),
             "vectors" => self.export_vectors(cx, path),
             "model-textures" => self.export_model_textures(cx, path),

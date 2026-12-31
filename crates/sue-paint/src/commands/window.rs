@@ -703,6 +703,7 @@ pub(super) const COMMANDS: &[Command<SuePaint>] = &[
         palette,
         palette_state,
     ),
+    c("window.cuts", "cuts-title", "table", palette, palette_state),
     c(
         "window.cels",
         "animation-cels",
@@ -1112,7 +1113,7 @@ mod tests {
     }
 
     /// Every palette command of the Window menu.
-    const PALETTE_COMMANDS: [&str; 27] = [
+    const PALETTE_COMMANDS: [&str; 28] = [
         "window.command_bar",
         "window.quick_access",
         "window.tool",
@@ -1132,6 +1133,7 @@ mod tests {
         "window.timeline",
         "window.audio_mixer",
         "window.nodes",
+        "window.cuts",
         "window.navigator",
         "window.sub_view",
         "window.history",

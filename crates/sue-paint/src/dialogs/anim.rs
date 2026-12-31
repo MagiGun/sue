@@ -186,6 +186,11 @@ pub(crate) enum AnimDialog {
     Sequence(SequenceForm),
     /// Animated GIF, Animated Sticker (APNG), Animated WebP.
     Animated(AnimatedForm),
+    /// One of those three for several cuts, from the Cut List to the
+    /// render queue.
+    Cuts(Box<crate::panels::timeline::CutsExport>),
+    /// Whether they may replace files that are there already.
+    CutsReplace(Box<crate::panels::timeline::CutsJobs>),
     /// Export Animation Cels.
     Cels(CelsForm),
     /// Audio Clip Settings.
@@ -231,6 +236,8 @@ impl AnimDialog {
                 Animated::Apng => tr!("animated-png-export-settings"),
                 Animated::WebP => tr!("animated-webp-export-settings"),
             },
+            Self::Cuts(export) => export.settings.title(),
+            Self::CutsReplace(_) => tr!("cuts-queue-replace-title"),
             Self::Cels(_) => tr!("export-animation-cels"),
             Self::AudioClip(_) => tr!("audio-clip-settings"),
             Self::Label(_) => tr!("timeline-label"),
@@ -259,6 +266,8 @@ impl AnimDialog {
             Self::Movie(..) => 11.5,
             Self::Sequence(_) => 16.0,
             Self::Animated(_) => 9.0,
+            Self::Cuts(export) => return export.settings.size() + egui::Vec2::Y * row * 2.0,
+            Self::CutsReplace(_) => 4.0,
             Self::Cels(_) => return egui::Vec2::new(row * 19.0, row * 11.0),
             Self::AudioClip(_) => return egui::Vec2::new(row * 18.0, row * 20.0),
             Self::CutExport(_) => return egui::Vec2::new(row * 17.0, row * 12.0),
@@ -283,6 +292,16 @@ impl AnimDialog {
             Self::Movie(form, plan) => movie_ui(ui, form, plan, theme),
             Self::Sequence(form) => sequence_ui(ui, form, theme),
             Self::Animated(form) => animated_ui(ui, form, theme),
+            Self::Cuts(export) => {
+                for note in export.notes() {
+                    help(ui, &note, theme);
+                }
+                export.settings.ui(ui, theme, arena)
+            }
+            Self::CutsReplace(jobs) => {
+                help(ui, &jobs.question(), theme);
+                Outcome::Open
+            }
             Self::Cels(form) => cels_ui(ui, form, theme),
             Self::AudioClip(form) => audio_clip_ui(ui, form, theme, arena),
             Self::Label(form) => label_ui(ui, form, theme),
@@ -326,6 +345,8 @@ impl SuePaint {
             AnimDialog::Movie(form, _) => self.ask_movie_file(cx, form),
             AnimDialog::Sequence(form) => self.ask_sequence_file(cx, form),
             AnimDialog::Animated(form) => self.ask_animated_file(cx, form),
+            AnimDialog::Cuts(export) => self.ask_cuts_folder(cx, *export),
+            AnimDialog::CutsReplace(jobs) => self.queue_cuts(cx, *jobs),
             AnimDialog::Cels(form) => self.ask_cels_file(cx, form),
             AnimDialog::AudioClip(form) => self.audio_clip_ok(cx, &form),
             AnimDialog::Label(form) => self.label_ok(cx, &form),
