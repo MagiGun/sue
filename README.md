@@ -195,6 +195,7 @@ commands for checking and rendering Sue.
 | [`docs/development.md`](docs/development.md) | Developers: the crates and the commands |
 | [`HUMANZ.md`](HUMANZ.md) | Systems engineers: the full architecture |
 | [`CONTRIBUTING.md`](CONTRIBUTING.md) | New contributors: setting up, where a change goes and the checks to run |
+| [`CONTRIBUTORS.md`](CONTRIBUTORS.md) | Everyone who helped make Sue |
 | [`AGENTS.md`](AGENTS.md) | Contributors and AI agents: the rules that protect the shared foundations |
 | [`SECURITY.md`](SECURITY.md) | Reporting a security problem privately |
 

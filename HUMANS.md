@@ -142,7 +142,9 @@ On Sue START the button opens the **Sue menu** with exactly five things:
 **About Sue** (in the Sue menu, in Help, and in the command palette)
 shows Sue's version, who made it (Copyright (C) 2026 Sayn, and "Sayn was
 here"), and that Sue is free software under the GNU Affero General
-Public License, version 3 or later, with no warranty. **License** shows
+Public License, version 3 or later, with no warranty. Under it stand the
+**Contributors**: everyone who wrote code for Sue, reported a problem or
+had an idea, by the name they use on GitHub. **License** shows
 the full license text, built into Sue so it works offline; **Source
 code** opens Sue's source on GitHub in your browser.
 

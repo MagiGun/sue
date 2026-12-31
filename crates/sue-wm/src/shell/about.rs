@@ -1,17 +1,18 @@
 //! The About Sue dialog: Sue's Appropriate Legal Notices on a screen.
 //!
 //! It shows the logo, the name and what it stands for, the version, the
-//! copyright, the author's attribution and a short word on the license and
-//! the lack of a warranty. Its footer opens the license (the `NOTICE` and
-//! `LICENSE` files built into Sue, so it works offline), opens the source
-//! code in the system's browser, or closes it. The fixed lines live in
-//! [`crate::about`], never in a language file.
+//! copyright, the author's attribution, a short word on the license and
+//! the lack of a warranty, and the people who helped make it. Its footer
+//! opens the license (the `NOTICE` and `LICENSE` files built into Sue, so
+//! it works offline), opens the source code in the system's browser, or
+//! closes it. The fixed lines live in [`crate::about`], never in a
+//! language file.
 
 use egui::{Label, RichText, Vec2};
 
 use super::{Shell, ShellIo};
 use crate::about::{
-    ATTRIBUTION, COPYRIGHT, FONT_LICENSES, LICENSE, LONG_NAME, NAME, NOTICE, SOURCE,
+    ATTRIBUTION, COPYRIGHT, FONT_LICENSES, LICENSE, LONG_NAME, NAME, NOTICE, SOURCE, contributors,
 };
 use crate::ui::{Answer, Dialog, ScrollView, Space, TextRole};
 use crate::{ShellRequest, Theme};
@@ -125,6 +126,18 @@ impl Shell {
                     TextRole::Body,
                     theme.text_muted(),
                 );
+                ui.add_space(theme.space(Space::P12));
+                let title = tr!("about-contributors");
+                line(ui, theme, &title, TextRole::Body, theme.text);
+                for (group, names) in contributors() {
+                    let names = names.join(", ");
+                    let text = match group {
+                        "Code" => tr!("about-contributors-code", names = names),
+                        "Reports and ideas" => tr!("about-contributors-ideas", names = names),
+                        other => format!("{other}: {names}"),
+                    };
+                    line(ui, theme, &text, TextRole::Body, theme.text_muted());
+                }
             });
         });
         match response.answer {

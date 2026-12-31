@@ -38,9 +38,45 @@ pub const FONT_LICENSES: &str = concat!(
     include_str!("../assets/fonts/MPLUS1p-OFL.txt"),
 );
 
+/// The repository's `CONTRIBUTORS.md`, which `packaging/contributors.py`
+/// writes before each release.
+const CONTRIBUTORS: &str = include_str!("../../../CONTRIBUTORS.md");
+
+/// Who helped make Sue, by what they did: each heading of the list with
+/// the names under it.
+#[must_use]
+pub fn contributors() -> Vec<(&'static str, Vec<&'static str>)> {
+    let mut groups: Vec<(&str, Vec<&str>)> = Vec::new();
+    for line in CONTRIBUTORS.lines() {
+        if let Some(title) = line.strip_prefix("## ") {
+            groups.push((title.trim(), Vec::new()));
+        } else if let Some(name) = line.strip_prefix("- ")
+            && let Some((_, names)) = groups.last_mut()
+        {
+            names.push(name.trim());
+        }
+    }
+    groups.retain(|(_, names)| !names.is_empty());
+    groups
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn everyone_in_the_list_is_named_once() {
+        let groups = contributors();
+        assert_eq!(groups[0].0, "Code");
+        let mut names: Vec<_> = groups.into_iter().flat_map(|(_, names)| names).collect();
+        assert!(names.contains(&"propaneko"));
+        // The script never writes an address.
+        assert!(names.iter().all(|name| !name.contains('@')));
+        let count = names.len();
+        names.sort_unstable();
+        names.dedup();
+        assert_eq!(names.len(), count);
+    }
 
     #[test]
     fn the_about_texts_are_built_in() {

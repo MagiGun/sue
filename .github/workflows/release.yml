@@ -61,6 +61,17 @@ jobs:
             echo "build=true" >> "$GITHUB_OUTPUT"
             echo "Releasing $tag"
           fi
+      # About Sue shows CONTRIBUTORS.md as it is in the release's commit.
+      # Someone missing there holds nothing back, but is said here.
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Contributors
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          python3 packaging/contributors.py --check ||
+            echo "::warning::CONTRIBUTORS.md is not up to date: run packaging/contributors.py and commit it"
 
   windows:
     name: windows (${{ matrix.arch }})

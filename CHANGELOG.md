@@ -40,6 +40,8 @@ Writer and Sue VE are gone. Sue is now free software under the AGPL.
 
 ### Added
 
+- About Sue lists the people who helped make it: who wrote code, and
+  who reported problems and had ideas.
 - Nine building brushes for the Decoration tool, in a group of their
   own: Brick wall, Cobbles, Roof tiles, Windows, Wooden fence,
   Chain-link fence, Railing, Power lines and Distant city. All in pen

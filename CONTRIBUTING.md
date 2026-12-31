@@ -138,7 +138,10 @@ the commits since it, such as `0.0.1+dev.4`.
 To make a release: in `CHANGELOG.md`, turn Unreleased into the new
 version's section (`## [0.0.4] - <date>`, with a fresh empty Unreleased
 above it and the compare links at the bottom updated), set `Cargo.toml`'s
-version to it, push, and run the Release workflow with the version. Its
+version to it, run `python packaging/contributors.py` (it brings
+[`CONTRIBUTORS.md`](CONTRIBUTORS.md), the list of helpers About Sue shows,
+up to date from GitHub), push, and run the Release workflow with the
+version. Its
 notes are that changelog section followed by how to install
 (`packaging/release_notes.py`). Push nothing under `.github/workflows`
 while it builds, or publishing fails. It makes a draft; publishing the

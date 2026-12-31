@@ -1684,7 +1684,12 @@ quit question: Sue's Appropriate Legal Notices under the AGPL. Its fixed
 lines (the copyright, the attribution "Sayn was here" that the license's
 section 7(b) term asks every version to show, the source address) and
 the repository's `NOTICE` and `LICENSE`, built in with `include_str!`,
-live in `sue-wm/src/about.rs`, never in a language file. Its License
+live in `sue-wm/src/about.rs`, never in a language file. So does the
+list of contributors, read from `CONTRIBUTORS.md`, which
+`packaging/contributors.py` writes before each release from GitHub's
+commits, pull requests and issues and Git's co-authors (names only, no
+addresses, no programs); the Release workflow warns when it misses
+someone. Its License
 page shows NOTICE, then LICENSE, as selectable Mono text. A guard in
 `bins/sue/src/legal.rs` drives the dialog from the Sue menu and from
 Help and fails if it stops showing those lines or the license.
