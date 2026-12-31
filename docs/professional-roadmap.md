@@ -43,7 +43,7 @@ milestone history.
 | W3 | Extend | Share lights and cast shadows between models and onto painted planes. Animate lights, shadow properties and camera following. Test light moving across an actor, a wall and a ground plane, with optional stylized shadow control. |
 | W4 | Build | Place live vector layers, editable text and layered folders as planes. Preserve editable children, masks and effects. Test the same scene viewed from the front, side and moving camera. |
 | W5 | Extend | Preserve normal layer blend modes and opacity inside World Space. Verify Multiply, Screen and additive passes in depth order against a flat reference, including crossing transparent planes and masks. |
-| W6 | Build | Export layered PSD, PSB and CLIP from projects with World Space. Keep surrounding layers editable, identify the rendered camera result, report limitations and keep the source scene intact. |
+| W6 | Extend | PSD, PSB and CLIP hold what the camera sees as a layer of its own, its drawings hidden beside it and all other layers as they are. The scene stays intact. Open: each drawing on a layer of its own as the camera sees it. |
 
 ## 4. Compositing and effects
 

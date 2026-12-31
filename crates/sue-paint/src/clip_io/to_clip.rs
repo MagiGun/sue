@@ -257,6 +257,8 @@ fn over(under: &mut [u8], ink: &[u8]) {
 struct Writing<'a> {
     arena: &'a Arena,
     picture: EntityId,
+    /// The layers that stand for a World Space camera.
+    stills: &'a [EntityId],
     size: [u32; 2],
     dpi: f64,
     report: Report,
@@ -454,6 +456,11 @@ impl Writing<'_> {
             } else {
                 put_text(&mut layer, &Columns::new(), room, self.dpi);
             }
+            let outcome = if self.stills.contains(&info.id) {
+                Outcome::Flattened
+            } else {
+                outcome
+            };
             self.report
                 .lines
                 .push(Line::new(info.name.clone(), outcome).lost(approximated));
@@ -638,7 +645,7 @@ impl Writing<'_> {
 /// `picture` as a [`ClipDocument`], and what became of each layer.
 ///
 /// # Errors
-/// When the picture has no size or contains a World Space camera.
+/// When the picture has no size.
 pub fn document(arena: &Arena, picture: EntityId) -> Result<(ClipDocument, Report), String> {
     document_at(arena, picture, None)
 }
@@ -648,18 +655,16 @@ pub(super) fn document_at(
     picture: EntityId,
     playhead: Option<u32>,
 ) -> Result<(ClipDocument, Report), String> {
+    // A .clip has no World Space cameras: a layer shows what they see.
+    let still = crate::three::world::still(arena, picture, playhead)?;
+    let (arena, stills) = still
+        .as_ref()
+        .map_or((arena, &[][..]), |still| (&still.arena, &still.pictures));
     let entity = arena
         .get_by_id(picture)
         .map_err(|_| tr!("this-picture-has-no-size"))?;
     let [width, height] = picture::size(entity).ok_or_else(|| tr!("this-picture-has-no-size"))?;
     let stack = doc::layers(arena, picture);
-    // A .clip layer stack cannot link the camera to its sources.
-    if stack
-        .iter()
-        .any(|info| crate::three::world::is_world(arena, info.id))
-    {
-        return Err(tr!("world-layered-export"));
-    }
     let dpi = entity
         .property(picture::DPI)
         .and_then(sue_core::Value::as_f64)
@@ -667,6 +672,7 @@ pub(super) fn document_at(
     let mut writing = Writing {
         arena,
         picture,
+        stills,
         size: [width, height],
         dpi,
         report: Report::default(),

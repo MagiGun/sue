@@ -784,11 +784,17 @@ impl OutputFrame {
 #[must_use]
 pub fn poster_view(arena: &Arena, picture: EntityId, playhead: Option<u32>) -> Option<FrameView> {
     let sequence = timeline(arena, picture)?;
-    let count = length(arena, picture);
-    let frame = playhead
-        .filter(|&frame| frame < count)
-        .unwrap_or_else(|| Settings::of(arena, picture).range(count).0);
+    let frame = poster_frame(arena, picture, playhead)?;
     Some(frame_on(arena, picture, sequence, frame, None, None))
+}
+
+/// The frame [`poster_view`] shows. `None` without a timeline.
+#[must_use]
+pub fn poster_frame(arena: &Arena, picture: EntityId, playhead: Option<u32>) -> Option<u32> {
+    timeline(arena, picture)?;
+    let count = length(arena, picture);
+    let start = || Settings::of(arena, picture).range(count).0;
+    Some(playhead.filter(|&at| at < count).unwrap_or_else(start))
 }
 
 /// How the layers of `picture` show at `frame` of its timeline, all in

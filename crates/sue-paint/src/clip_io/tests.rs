@@ -230,7 +230,8 @@ fn a_picture_through_a_clip_comes_back_with_the_same_composite_and_layers() {
 }
 
 #[test]
-fn an_opened_clip_cannot_be_saved_with_a_world_camera() {
+fn a_world_camera_goes_into_a_clip_as_what_it_sees() {
+    let _english = sue_lang::scope(sue_lang::ENGLISH);
     let bytes = write(&testkit::raster_subset(80, 60, 7)).unwrap();
     let (mut arena, picture, _) = opened(&bytes);
     let (create, camera) = crate::three::world::create(&arena, picture, None).unwrap();
@@ -238,23 +239,37 @@ fn an_opened_clip_cannot_be_saved_with_a_world_camera() {
     history.apply(&mut arena, create).unwrap();
     let (add, plane) = crate::three::world::add_plane(&arena, picture, camera).unwrap();
     history.apply(&mut arena, add).unwrap();
+    let ink = doc::raster_mut(&mut arena, plane).unwrap();
+    ink.bytes_mut().unwrap().fill(255);
+    let looks = |arena: &Arena, picture| {
+        crate::composite::flatten(arena, picture, crate::composite::RenderOptions::default())
+            .unwrap()
+            .bytes()
+            .unwrap()
+            .to_vec()
+    };
+    let before = looks(&arena, picture);
 
-    assert_eq!(
-        encode_with_report(&arena, picture).unwrap_err(),
-        tr!("world-layered-export")
-    );
-    assert_eq!(
-        encode_with_report_at(&arena, picture, Some(1)).unwrap_err(),
-        tr!("world-layered-export")
-    );
+    let (bytes, report) = encode_with_report(&arena, picture).unwrap();
+    let name = format!("{} (camera)", arena.get_by_id(camera).unwrap().name());
+    assert_eq!(report.names(Outcome::Flattened), [name.as_str()]);
+    assert!(!report.exact());
+    let (back, again, _) = opened(&bytes);
+    let layers = doc::layers(&back, again);
+    let shown = |name: &str| {
+        let layer = layers.iter().find(|layer| layer.name == name).unwrap();
+        layer.style.visible
+    };
+    assert!(shown(&name));
+    assert!(!shown(arena.get_by_id(plane).unwrap().name()));
+    assert_eq!(looks(&back, again), before);
+
+    // The scene keeps its camera, and undo still leads out of it.
     assert_eq!(crate::three::world::owner(&arena, plane), Some(camera));
     assert!(history.undo(&mut arena).unwrap());
-    assert_eq!(
-        encode(&arena, picture).unwrap_err(),
-        tr!("world-layered-export")
-    );
     assert!(history.undo(&mut arena).unwrap());
-    assert!(encode(&arena, picture).is_ok());
+    let (_, report) = encode_with_report(&arena, picture).unwrap();
+    assert!(report.names(Outcome::Flattened).is_empty());
 }
 
 #[test]

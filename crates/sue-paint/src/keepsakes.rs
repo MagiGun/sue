@@ -160,8 +160,8 @@ fn is_own(sub: &SubTool) -> bool {
 }
 
 /// The pictures of the project in `file` as `.clip` files, handed to `put`
-/// one by one. A picture `.clip` cannot hold (one with a World Space
-/// camera) goes in as it looks, as a PNG.
+/// one by one. A picture `.clip` cannot hold goes in as it looks, as a
+/// PNG.
 pub(crate) fn open_copies(
     file: &SueFile,
     title: &str,

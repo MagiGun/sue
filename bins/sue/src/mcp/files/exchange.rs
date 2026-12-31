@@ -53,6 +53,7 @@ impl Session {
                     (flags.text, "text"),
                     (flags.effects, "effects"),
                     (flags.relight, "relight"),
+                    (flags.world, "world_space"),
                     (flags.shapes, "shapes"),
                     (flags.objects, "objects"),
                     (flags.adjustments, "adjustments"),

@@ -66,7 +66,7 @@ pub use picked::{
     check_world_selection, delete_layers, duplicate_layers, folder_insert, move_layers, outermost,
     rasterize_any, rasterize_at, rasterizes, set_layers, with_members,
 };
-pub(crate) use picked::{duplicate_block, duplicate_block_with};
+pub(crate) use picked::{duplicate_block, duplicate_block_with, stand_in};
 pub use tones::same_tone;
 
 use sue_core::txn::{Batch, RasterEdit, RasterPatch, Relate, SetProperty, SpawnEntity};

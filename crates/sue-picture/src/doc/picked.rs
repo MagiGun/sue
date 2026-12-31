@@ -777,8 +777,23 @@ pub fn rasterize_at(
     }
     let tile = composite_of(&alone, picture, &[layer], frame, None)
         .ok_or(tr!("the-picture-has-no-size"))?;
-    let label = tr!("rasterize");
-    let (mut edit, id) = raster_in_place_of(arena, picture, layer, tile, &label)?;
+    stand_in(arena, picture, layer, &gone, tile, &tr!("rasterize"))
+}
+
+/// The edit that puts `tile` in the place of `layer`, laid on the way
+/// `layer` was: its opacity, mode, mask, clip and timing go over to it.
+/// `gone` (the layer, and what a folder holds) leave the picture.
+pub(crate) fn stand_in(
+    arena: &Arena,
+    picture: EntityId,
+    layer: EntityId,
+    gone: &[EntityId],
+    tile: RasterTile2D,
+    label: &str,
+) -> Result<(Edit, EntityId), String> {
+    let entity = arena.get_by_id(layer).map_err(|error| error.to_string())?;
+    let folder = is_folder(arena, layer);
+    let (mut edit, id) = raster_in_place_of(arena, picture, layer, tile, label)?;
     // How it was laid on, kept.
     let style = LayerStyle::of(entity);
     let blend = if folder {
@@ -814,8 +829,8 @@ pub fn rasterize_at(
         // place on the canvas, remade over the canvas like the layer.
         edit = mask_over_canvas(arena, picture, layer, edit)?;
     }
-    edit = remove_layers(arena, &gone, mask_of(arena, layer), edit);
-    edit = Bake::Replace { layer, into: id }.timing(arena, picture, &gone, edit)?;
+    edit = remove_layers(arena, gone, mask_of(arena, layer), edit);
+    edit = Bake::Replace { layer, into: id }.timing(arena, picture, gone, edit)?;
     Ok((edit, id))
 }
 

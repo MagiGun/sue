@@ -4003,6 +4003,7 @@ psd-text = editable text
 psd-effects = layer effects
 psd-shapes = fills, shapes or vector masks
 psd-objects = smart objects
+psd-world = World Space (a layer holds what the camera sees, its drawings are there beside it, hidden)
 psd-adjustments = adjustment layers
 psd-other = other layer settings
 psd-timeline = timeline
@@ -5513,7 +5514,7 @@ world-guide-help = Show the other objects faintly where they line up with your d
 
 world-bake-frame = This selection includes an animated World Space layer. Use Merge Visible to New Layer at the desired frame to keep your animation.
 
-world-layered-export = This format cannot preserve World Space layers. Save a .sue project to keep the camera and its layers. Export the shot as a PNG or an image sequence.
+world-camera-picture = { $name } (camera)
 
 texture-follow-size = Scale with brush size
 texture-follow-size-hint = Make grain finer for small tips and coarser for broad tips. Scale ratio still adjusts the result.

@@ -57,30 +57,130 @@ fn sample() -> Psd {
     }
 }
 
-#[test]
-fn photoshop_refuses_a_hidden_world_inside_a_folder_in_both_sizes() {
-    let (mut arena, picture) = blank();
-    let (mut folder_edit, folder) = doc::new_folder(&arena, picture, None, false);
-    folder_edit.apply(&mut arena).unwrap();
-    let (mut create, camera) = crate::three::world::create(&arena, picture, Some(folder)).unwrap();
-    create.apply(&mut arena).unwrap();
-    let (mut add, _) = crate::three::world::add_plane(&arena, picture, camera).unwrap();
+/// A shot of 40 by 30: a red background, a folder at half opacity with a
+/// camera that pans away from a blue drawing in eight frames, and a green
+/// title over it.
+fn shot() -> (Arena, EntityId, EntityId, EntityId) {
+    use crate::anim::{self, motion};
+    use crate::three::world;
+
+    let mut arena = Arena::new();
+    let (mut make, picture) = doc::create(&doc::NewPicture {
+        width: 40,
+        height: 30,
+        ..Default::default()
+    })
+    .unwrap();
+    make.apply(&mut arena).unwrap();
+    let mut layer = |name: &str, color| {
+        let (mut add, id) =
+            doc::add_raster_layer(&arena, picture, None, name.into(), Some(color)).unwrap();
+        add.apply(&mut arena).unwrap();
+        id
+    };
+    let back = layer("Back", [200, 30, 30, 255]);
+    let title = layer("Title", [20, 160, 40, 255]);
+    let ink = doc::raster_mut(&mut arena, title).unwrap();
+    ink.bytes_mut().unwrap()[4 * 40 * 6..].fill(0);
+    let (mut add, folder) = doc::new_folder(&arena, picture, Some(back), false);
     add.apply(&mut arena).unwrap();
+    let (mut add, camera) = world::create(&arena, picture, Some(folder)).unwrap();
+    add.apply(&mut arena).unwrap();
+    let (mut add, plane) = world::add_plane(&arena, picture, camera).unwrap();
+    add.apply(&mut arena).unwrap();
+    doc::raster_mut(&mut arena, plane)
+        .unwrap()
+        .bytes_mut()
+        .unwrap()
+        .as_chunks_mut::<4>()
+        .0
+        .fill([48, 113, 189, 255]);
+    let mut shot = anim::setup::create_timeline(
+        &arena,
+        picture,
+        24,
+        24,
+        &anim::setup::Settings::named("Shot"),
+    );
+    shot.apply(&mut arena).unwrap();
+    let rate = anim::timeline(&arena, picture).unwrap().rate;
+    for (frame, x) in [(0, 0.), (8, 1.)] {
+        let mut view = world::home();
+        view.pan[0] = x;
+        let time = sue_core::Time::from_frames(frame, rate);
+        motion::key_camera(&arena, camera, time, &view, motion::Ease::Linear)
+            .apply(&mut arena)
+            .unwrap();
+    }
+    doc::set(camera, picture::OPACITY, 0.5)
+        .apply(&mut arena)
+        .unwrap();
+    (arena, picture, camera, plane)
+}
+
+#[test]
+fn photoshop_gets_what_a_world_camera_sees_with_its_drawings_hidden_beside_it() {
+    use crate::three::world;
+
+    let _english = sue_lang::scope(sue_lang::ENGLISH);
+    let (arena, picture, camera, plane) = shot();
+    let revision = arena.revision();
+    let options = RenderOptions {
+        paper: true,
+        drafts: false,
+    };
+    let mut seen = Vec::new();
+    for big in [false, true] {
+        for playhead in [0, 8] {
+            let (bytes, features) = encode_at(&arena, picture, big, Some(playhead), None).unwrap();
+            assert!(features.world);
+            let psd = sue_io::psd::decode_psd(&bytes).unwrap();
+            let view = crate::anim::setup::poster_view(&arena, picture, Some(playhead));
+            let wanted = flatten_view(&arena, picture, options, view.as_ref()).unwrap();
+            assert_eq!(psd.merged, wanted.bytes().unwrap());
+            let named = |name: &str| psd.layers.iter().find(|layer| layer.name == name);
+            let name = arena.get_by_id(camera).unwrap().name();
+            let picture_of_it = named(&format!("{name} (camera)")).expect("the camera's layer");
+            assert!(picture_of_it.visible);
+            assert_eq!(picture_of_it.opacity, 128);
+            let drawing = named(arena.get_by_id(plane).unwrap().name()).unwrap();
+            assert!(!drawing.visible);
+            assert_eq!([drawing.width, drawing.height], [40, 30]);
+            assert!(named("Back").unwrap().visible && named("Title").unwrap().visible);
+            // The layers make the same picture again.
+            let (mut back, id) = blank();
+            for (key, value) in [(picture::WIDTH, 40_i64), (picture::HEIGHT, 30)] {
+                doc::set(id, key, value).apply(&mut back).unwrap();
+            }
+            import(&back, id, None, &psd)
+                .unwrap()
+                .apply(&mut back)
+                .unwrap();
+            let shown = crate::composite::flatten(&back, id, options).unwrap();
+            let shown = shown.bytes().unwrap();
+            let off = shown.iter().zip(&psd.merged).map(|(a, b)| a.abs_diff(*b));
+            assert!(off.max().unwrap() <= 1);
+            seen.push(psd.merged);
+        }
+    }
+    assert_ne!(seen[0], seen[1], "the camera moved");
+    assert_eq!(seen[..2], seen[2..]);
+    // The scene is as it was.
+    assert_eq!(arena.revision(), revision);
+    assert_eq!(world::owner(&arena, plane), Some(camera));
+}
+
+#[test]
+fn a_hidden_world_camera_stays_hidden_in_a_photoshop_file() {
+    let (mut arena, picture, camera, _) = shot();
     doc::set(camera, picture::VISIBLE, false)
         .apply(&mut arena)
         .unwrap();
-
-    assert!(to_psd(&arena, picture).is_none());
-    for big in [false, true] {
-        assert_eq!(
-            encode(&arena, picture, big).unwrap_err(),
-            tr!("world-layered-export")
-        );
-        assert_eq!(
-            encode_at(&arena, picture, big, Some(1), None).unwrap_err(),
-            tr!("world-layered-export")
-        );
-    }
+    let psd = to_psd(&arena, picture).unwrap();
+    let name = format!("{} (camera)", arena.get_by_id(camera).unwrap().name());
+    let layer = psd.layers.iter().find(|layer| layer.name == name).unwrap();
+    assert!(!layer.visible);
+    assert!(layer.pixels.iter().any(|v| *v > 0), "it can be shown again");
 }
 
 #[test]

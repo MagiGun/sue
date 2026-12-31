@@ -30,8 +30,7 @@ pub fn to_psd(arena: &Arena, picture: EntityId) -> Option<Psd> {
 /// kinds of live settings cannot be carried across.
 ///
 /// # Errors
-/// If the picture has a World Space camera, a raster or mask cannot be
-/// written, or the picture is too large.
+/// If a raster or mask cannot be written, or the picture is too large.
 pub fn encode(
     arena: &Arena,
     picture: EntityId,
@@ -81,15 +80,6 @@ fn document(
         .ok()
         .and_then(picture::size)
         .ok_or_else(|| tr!("this-picture-has-no-size"))?;
-    let stack = doc::layers(arena, picture);
-    // The merged preview can show the shot, but reopening the layer
-    // records would replace it with an empty camera and raw sources.
-    if stack
-        .iter()
-        .any(|info| crate::three::world::is_world(arena, info.id))
-    {
-        return Err(tr!("world-layered-export"));
-    }
     let mut out = Output::default();
     out.budget.reserve(width, height, 4)?;
     let options = RenderOptions {
@@ -100,6 +90,12 @@ fn document(
     let (merged, merged_fine) = flatten_view(arena, picture, options, view.as_ref())
         .and_then(|tile| parts(&tile))
         .ok_or_else(|| tr!("this-picture-has-no-size"))?;
+    // Photoshop has no such cameras: a layer shows what they see.
+    let still = crate::three::world::still(arena, picture, playhead)?;
+    out.features.world = still.is_some();
+    let arena = still.as_ref().map_or(arena, |still| &still.arena);
+    let stack = doc::layers(arena, picture);
+    let view = crate::anim::setup::poster_view(arena, picture, playhead);
     emit(
         arena,
         picture,

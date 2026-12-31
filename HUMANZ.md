@@ -3639,7 +3639,10 @@ opening the files in Clip Studio Paint 5) plus a `SueProject` table holding
 the picture's own `.sue` bytes, which `clip_io::embedded` spawns back with
 the same entity ids. Sue Paint saves `.sue` (`sue_paint.save_format`
 picks the type Save As offers first) and converts `.clip` through
-`ClipDocument` (below). Sue Paint maps them onto layers (`psd_io`), vector lines
+`ClipDocument` (below). Neither format has a World Space: both writers
+work on a copy of the scene (`three::world::still`) in which each camera
+is a raster layer of what it sees at the playhead and its sources are
+hidden layers. Sue Paint maps them onto layers (`psd_io`), vector lines
 (`vector::from_svg`, with what is filled on a raster layer under them,
 `vector::fills`) and animation cels (`anim::import_frames`). Convert Layer
 traces raster pixels to vector center lines (`vector::trace`: Zhang and Suen
@@ -4487,8 +4490,8 @@ GitHub releases of MagiGun/sue. The OS side lives in
   `Parcel::save` writes it on a transfer into a new folder. Files are made
   there too (`KeepsakeSource::Make`), so the interface never waits.
   `SueApplet::open_copies` writes a project as files every version reads
-  (Sue Paint: a `.clip` a page, a PNG where a World Space camera rules
-  `.clip` out). One thing that fails is named in `Saved::left` and stops
+  (Sue Paint: a `.clip` a page, a PNG for one `.clip` cannot hold). One
+  thing that fails is named in `Saved::left` and stops
   the update, not the copy. Cancelling, or closing Sue, removes the new
   folder. `PlatformPaths::documents_dir` and `downloads_dir` give the
   system's own folders. `app.save_my_things` (Settings, General) is the

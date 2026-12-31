@@ -55,6 +55,9 @@ Writer and Sue VE are gone. Sue is now free software under the AGPL.
   (Simple Tone Settings, with a selection). Merge Down keeps two layers
   of the same tone as one tone you can still change, when the picture
   looks the same.
+- A picture with a World Space goes out as PSD, PSB and `.clip` with its
+  layers. One layer shows what the camera sees, its drawings are beside
+  it, hidden, and titles, backgrounds and effects stay layers.
 - The words of a comic can be searched, marked and copied in the PDF that
   Export as PDF writes, in reading order, and a page looks the same. In
   an EPUB they are read aloud. Files for a printer stay without them.

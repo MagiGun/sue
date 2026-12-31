@@ -21,6 +21,7 @@ pub(crate) use live::live_layers;
 mod parent;
 pub mod render;
 pub mod shots;
+mod still;
 pub use geometry::{
     face_viewer, fit_at_frame, fit_plane, move_at_depth, move_in_view, plane_in_view,
 };
@@ -30,6 +31,7 @@ pub use parent::{
     release, resolved, snap, socket, to_local,
 };
 pub use render::render;
+pub use still::{Still, still};
 #[cfg(test)]
 mod tests;
 

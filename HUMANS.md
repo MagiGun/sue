@@ -190,8 +190,8 @@ In the folder you find:
 - **Projects**: every project Sue remembers (up to the last 100 files you
   opened or saved). Each one is there as the `.sue` file and as a `.clip`
   for every page, which every version of Sue and Clip Studio Paint open.
-  `.clip` has no World Space cameras, so a page with one is a `.png`
-  picture instead.
+  `.clip` has no World Space cameras: there, a layer shows what the
+  camera sees, and its drawings are beside it, hidden.
 - **Unsaved work**, in the same two forms.
 - **Brushes**, **Materials**, **Color sets**, **Auto Actions** and
   **Workspaces** you made. Drop the brush and material files on Sue to
@@ -2272,10 +2272,13 @@ Merge Visible to New Layer to copy the frame at the playhead. Flatten
 Image replaces the sources. Undo restores them. Detach a source before
 merging just part of a scene.
 
-PSD, PSB and CLIP cannot retain these camera links. Sue stops the
-conversion if a World Space layer is present. Use PNG or Image Sequence
-for a rendered shot. To convert the rest of the picture to layers,
-work on a copy with the world flattened.
+PSD, PSB and CLIP have no such cameras. There, a layer called after the
+World Space, with "(camera)" behind it, shows what the camera sees at
+the playhead. Its drawings and models stay in the file beside it as
+ordinary layers, hidden, and every other layer goes out as usual. Sue
+tells you so before it writes. Your scene does not change. Save on a
+picture that came from a `.clip` asks for a `.sue` file as soon as it
+has a World Space, so the camera is not lost.
 
 ### Pencil grain and repeat strokes
 

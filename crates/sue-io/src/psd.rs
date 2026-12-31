@@ -184,6 +184,8 @@ pub struct PsdFeatures {
     pub shapes: bool,
     /// Smart objects and placed assets.
     pub objects: bool,
+    /// A World Space camera, written as what it sees.
+    pub world: bool,
     /// Extra channels, partial locks, unsupported blending or mask options.
     pub other: bool,
     /// The embedded profile was applied to layer and merged samples.

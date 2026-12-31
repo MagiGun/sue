@@ -182,7 +182,7 @@ fn a_story_becomes_a_clip_for_each_page_in_order() {
 }
 
 #[test]
-fn a_picture_clip_cannot_hold_goes_in_as_it_looks() {
+fn a_page_with_a_world_camera_is_a_clip_too() {
     let _english = sue_lang::scope(sue_lang::ENGLISH);
     let mut arena = Arena::new();
     let (make, picture) = sue_picture::doc::create(&sue_picture::doc::NewPicture {
@@ -199,7 +199,12 @@ fn a_picture_clip_cannot_hold_goes_in_as_it_looks() {
     file.set_arena(&arena);
     let found = copies(file, "Shot");
     assert_eq!(found.len(), 1);
-    assert_eq!(found[0].0, "Shot.png");
-    let picture = sue_io::decode_png(&found[0].1).unwrap();
-    assert_eq!((picture.info.width, picture.info.height), (40, 30));
+    assert_eq!(found[0].0, "Shot.clip");
+    let mut back = Arena::new();
+    let (mut edit, _, _) = crate::clip_io::open(&found[0].1, "Shot", "Open").unwrap();
+    sue_core::ReversibleTransaction::apply(&mut edit, &mut back).unwrap();
+    assert!(
+        back.iter()
+            .any(|(_, layer)| layer.name().ends_with("(camera)"))
+    );
 }
