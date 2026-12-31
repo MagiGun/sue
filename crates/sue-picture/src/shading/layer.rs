@@ -314,24 +314,12 @@ impl Prepared {
             return true;
         };
         let [w, h] = self.size();
-        let [sw, sh] = selection.size().map(i64::from);
         let [x0, y0] = self.offset;
-        let stored = self.area.as_deref();
-        for y in 0..h {
-            let py = i64::from(y) + y0;
-            for x in 0..w {
-                let px = i64::from(x) + x0;
-                let value = if (0..sw).contains(&px) && (0..sh).contains(&py) {
-                    selection.mask()[(py * sw + px) as usize]
-                } else {
-                    0
-                };
-                if value != stored.map_or(255, |a| a[(y * w + x) as usize]) {
-                    return false;
-                }
-            }
+        let here = [x0, y0, x0 + i64::from(w), y0 + i64::from(h)];
+        match self.area.as_deref() {
+            Some(area) => selection.part(here) == *area,
+            None => selection.even_over(here) == Some(255),
         }
-        true
     }
 
     #[must_use]

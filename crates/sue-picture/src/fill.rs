@@ -9,10 +9,18 @@
 use sue_core::{Arena, EntityId};
 
 use crate::brush::AntiAlias;
-use crate::composite::{self, FrameView, RenderOptions};
+use crate::composite::{self, FrameView};
 use crate::depth::Depth;
 use crate::doc;
 use crate::select::Selection;
+
+mod flood;
+mod look;
+mod part;
+
+pub use flood::{area, closed_area, enclosed_by};
+pub use look::Look;
+pub use part::{advanced_area, drawn_in, enclosed_area, kept};
 
 // ----- What a fill looks at ----------------------------------------------------------
 
@@ -243,23 +251,12 @@ pub fn reference_in(
     if refer == Refer::Editing {
         return layer_on_picture(arena, editing?, size);
     }
-    let layers = ReferLayer::of_picture(arena, picture);
-    let keep = referred(&layers, editing, picked, refer, exclude);
-    let mut view = frame.cloned().unwrap_or_default();
-    view.hidden.extend(
-        layers
-            .iter()
-            .filter(|layer| !layer.folder && !keep.contains(&layer.id))
-            .map(|layer| layer.id),
-    );
+    let (view, options) = look::shown(arena, picture, editing, picked, refer, exclude, frame);
     Some(composite::render_view(
         arena,
         picture,
         [0, 0, size[0], size[1]],
-        RenderOptions {
-            paper: !exclude.paper,
-            drafts: !exclude.drafts,
-        },
+        options,
         Some(&view),
     ))
 }
@@ -328,68 +325,22 @@ impl Default for AreaSettings {
     }
 }
 
-/// The area a click at `seed` takes in `reference` (straight RGBA8 rows of
-/// `size`), as one coverage byte a pixel.
+/// Over how many pixels [`antialias`] softens an edge.
 #[must_use]
-pub fn area(reference: &[u8], size: [u32; 2], seed: [u32; 2], settings: &AreaSettings) -> Vec<u8> {
-    let [width, height] = size;
-    let count = width as usize * height as usize;
-    if seed[0] >= width || seed[1] >= height || reference.len() < count * 4 {
-        return vec![0; count];
+pub const fn softens(level: AntiAlias) -> u32 {
+    match level {
+        AntiAlias::None => 0,
+        AntiAlias::Weak => 1,
+        AntiAlias::Medium => 2,
+        AntiAlias::Strong => 3,
     }
-    let hard = if settings.connected_only {
-        flood_closing(
-            reference,
-            size,
-            seed,
-            settings.tolerance,
-            gap_radius(settings.gap),
-            settings.spread,
-        )
-    } else {
-        let like = like_pixels(reference, size, seed, settings.tolerance);
-        scale_area(&like, width, height, settings.spread)
-            .into_iter()
-            .map(|inside| if inside { 255 } else { 0 })
-            .collect()
-    };
-    antialias(&hard, width, height, settings.antialias)
-}
-
-/// Every pixel of `reference` like the one at `seed`, joined to it or not.
-fn like_pixels(reference: &[u8], size: [u32; 2], seed: [u32; 2], tolerance: f32) -> Vec<bool> {
-    let premultiplied = |index: usize| {
-        let p = &reference[index * 4..index * 4 + 4];
-        let alpha = u32::from(p[3]);
-        [
-            u32::from(p[0]) * alpha / 255,
-            u32::from(p[1]) * alpha / 255,
-            u32::from(p[2]) * alpha / 255,
-            alpha,
-        ]
-    };
-    let target = premultiplied((seed[1] * size[0] + seed[0]) as usize);
-    let limit = (tolerance.clamp(0.0, 1.0) * 255.0).round() as u32;
-    (0..size[0] as usize * size[1] as usize)
-        .map(|index| {
-            premultiplied(index)
-                .iter()
-                .zip(target)
-                .all(|(a, b)| a.abs_diff(b) <= limit)
-        })
-        .collect()
 }
 
 /// `mask` with its edge softened: not at all for [`AntiAlias::None`],
 /// then over one, two or three pixels.
 #[must_use]
 pub fn antialias(mask: &[u8], width: u32, height: u32, level: AntiAlias) -> Vec<u8> {
-    let passes = match level {
-        AntiAlias::None => 0,
-        AntiAlias::Weak => 1,
-        AntiAlias::Medium => 2,
-        AntiAlias::Strong => 3,
-    };
+    let passes = softens(level);
     let (w, h) = (width as usize, height as usize);
     let mut out = mask.to_vec();
     if w == 0 || h == 0 {
@@ -412,108 +363,6 @@ pub fn antialias(mask: &[u8], width: u32, height: u32, level: AntiAlias) -> Vec<
         }
     }
     out
-}
-
-/// The area a flood fill from `seed` reaches in `reference` (straight RGBA8
-/// rows of `size`): one coverage byte per pixel. Pixels count as the same
-/// when no premultiplied channel differs by more than `tolerance` (0 to 1).
-/// The area grows by one pixel so it tucks under anti-aliased edges.
-#[must_use]
-pub fn flood(reference: &[u8], size: [u32; 2], seed: [u32; 2], tolerance: f32) -> Vec<u8> {
-    let [width, height] = size;
-    let mask = flood_joined(reference, size, seed, tolerance);
-    if mask.len() < width as usize * height as usize || width == 0 || height == 0 {
-        return mask;
-    }
-    grow(&mask, width, height)
-}
-
-/// [`flood`] for an area that lines close off, such as the inside of a
-/// drawn balloon: `None` when it reaches the edge of the picture, told as
-/// soon as it does. The area is not grown under its lines.
-#[must_use]
-pub fn flood_closed(
-    reference: &[u8],
-    size: [u32; 2],
-    seed: [u32; 2],
-    tolerance: f32,
-) -> Option<Vec<u8>> {
-    joined(reference, size, seed, tolerance, true)
-}
-
-/// The pixels joined to `seed` that are like it, one byte a pixel, not
-/// yet grown under the edge.
-fn flood_joined(reference: &[u8], size: [u32; 2], seed: [u32; 2], tolerance: f32) -> Vec<u8> {
-    joined(reference, size, seed, tolerance, false)
-        .unwrap_or_else(|| vec![0; size[0] as usize * size[1] as usize])
-}
-
-/// `None` when `closed` and the pixels reach the edge, or when there is
-/// nothing to look at.
-fn joined(
-    reference: &[u8],
-    size: [u32; 2],
-    seed: [u32; 2],
-    tolerance: f32,
-    closed: bool,
-) -> Option<Vec<u8>> {
-    let [width, height] = size;
-    let count = width as usize * height as usize;
-    if seed[0] >= width || seed[1] >= height || reference.len() < count * 4 {
-        return None;
-    }
-    let mut mask = vec![0_u8; count];
-    let premultiplied = |index: usize| {
-        let p = &reference[index * 4..index * 4 + 4];
-        let alpha = u32::from(p[3]);
-        [
-            u32::from(p[0]) * alpha / 255,
-            u32::from(p[1]) * alpha / 255,
-            u32::from(p[2]) * alpha / 255,
-            alpha,
-        ]
-    };
-    let target = premultiplied((seed[1] * width + seed[0]) as usize);
-    let limit = (tolerance.clamp(0.0, 1.0) * 255.0).round() as u32;
-    let same = |index: usize| {
-        premultiplied(index)
-            .iter()
-            .zip(target)
-            .all(|(a, b)| a.abs_diff(b) <= limit)
-    };
-    let mut stack = vec![(seed[0], seed[1])];
-    while let Some((x, y)) = stack.pop() {
-        let row = (y * width) as usize;
-        if mask[row + x as usize] != 0 || !same(row + x as usize) {
-            continue;
-        }
-        let mut left = x;
-        while left > 0 && mask[row + left as usize - 1] == 0 && same(row + left as usize - 1) {
-            left -= 1;
-        }
-        let mut right = x;
-        while right + 1 < width
-            && mask[row + right as usize + 1] == 0
-            && same(row + right as usize + 1)
-        {
-            right += 1;
-        }
-        if closed && (left == 0 || right + 1 == width || y == 0 || y + 1 == height) {
-            return None;
-        }
-        for fill in left..=right {
-            mask[row + fill as usize] = 255;
-            for ny in [y.wrapping_sub(1), y + 1] {
-                if ny < height {
-                    let below = (ny * width + fill) as usize;
-                    if mask[below] == 0 && same(below) {
-                        stack.push((fill, ny));
-                    }
-                }
-            }
-        }
-    }
-    Some(mask)
 }
 
 /// How far a Close gap level (0 none, then weak to strongest) reaches,
@@ -560,46 +409,6 @@ fn dilate(mask: &[bool], width: u32, height: u32, radius: u32) -> Vec<bool> {
         }
     }
     out
-}
-
-/// A flood fill that closes gaps in lines (Clip Studio Paint's Close gap)
-/// and spreads under them (Area scaling): the lines (pixels that are not
-/// like the seed) count as `gap` pixels thicker while flooding, so small
-/// breaks hold the fill in; the area then grows back up to the lines it
-/// was kept from, and `spread` pixels further, under them.
-/// An ambiguous click between sealed regions leaves the mask empty.
-#[must_use]
-pub fn flood_closing(
-    reference: &[u8],
-    size: [u32; 2],
-    seed: [u32; 2],
-    tolerance: f32,
-    gap: u32,
-    spread: i32,
-) -> Vec<u8> {
-    if gap == 0 && spread == 0 {
-        return flood(reference, size, seed, tolerance);
-    }
-    let [width, height] = size;
-    // Compare once against the actual click, including when the nearest
-    // surviving pixel is a slightly different color within tolerance.
-    let joined = flood_joined(reference, size, seed, tolerance);
-    if seed[0] >= width || seed[1] >= height || reference.len() < joined.len() * 4 {
-        return joined;
-    }
-    let mut region = if gap == 0 {
-        joined.into_iter().map(|v| v != 0).collect()
-    } else {
-        close_from_seed(joined, size, seed, gap)
-    };
-    // Under the lines: one pixel always (as the plain fill), more by a
-    // spread above nothing; a spread below nothing pulls the area back
-    // from the lines.
-    region = scale_area(&region, width, height, spread);
-    region
-        .into_iter()
-        .map(|inside| if inside { 255 } else { 0 })
-        .collect()
 }
 
 /// A surviving center has a completely open square of radius r. Every
@@ -665,74 +474,6 @@ fn nearby_centers(
     (nearest, allow_exterior)
 }
 
-/// Take one connected center, then undo the same square thickening.
-/// No flood through the original open break is allowed on an edge click.
-fn close_from_seed(joined: Vec<u8>, size: [u32; 2], seed: [u32; 2], gap: u32) -> Vec<bool> {
-    let [width, height] = size;
-    let (w, h) = (width as usize, height as usize);
-    let walls: Vec<bool> = joined.into_iter().map(|v| v == 0).collect();
-    let blocked = dilate(&walls, width, height, gap);
-    let (centers, allow_exterior) = nearby_centers(&walls, &blocked, size, seed, gap);
-    let Some(&start) = centers.first() else {
-        // The original connected component can be restored whole only
-        // when it is enclosed and completely erased by thickening. A
-        // small pocket open to the background must not flood the canvas.
-        let enclosed = blocked.iter().all(|&v| v)
-            && walls[..w].iter().all(|&v| v)
-            && walls[w * (h - 1)..].iter().all(|&v| v)
-            && walls.chunks_exact(w).all(|row| row[0] && row[w - 1]);
-        return walls.into_iter().map(|wall| enclosed && !wall).collect();
-    };
-    let mut region = vec![false; walls.len()];
-    let mut queue = std::collections::VecDeque::from([start]);
-    region[start] = true;
-    while let Some(i) = queue.pop_front() {
-        let (x, y) = (i % w, i / w);
-        // At a break a small pocket may have vanished under the lines.
-        // Do not take the lone background center across its opening.
-        if !allow_exterior && (x == 0 || y == 0 || x + 1 == w || y + 1 == h) {
-            region.fill(false);
-            return region;
-        }
-        let mut visit = |next: usize| {
-            if !blocked[next] && !region[next] {
-                region[next] = true;
-                queue.push_back(next);
-            }
-        };
-        if x > 0 {
-            visit(i - 1);
-        }
-        if x + 1 < w {
-            visit(i + 1);
-        }
-        if y > 0 {
-            visit(i - w);
-        }
-        if y + 1 < h {
-            visit(i + w);
-        }
-    }
-    // Ties within one region are harmless. Across different regions a
-    // choice based on traversal order would change on reflecting the art.
-    if centers.iter().any(|&i| !region[i]) {
-        region.fill(false);
-        return region;
-    }
-    drop(blocked);
-    let restored = dilate(&region, width, height, gap);
-    for (i, inside) in region.iter_mut().enumerate() {
-        let (x, y) = (i % w, i / w);
-        *inside = restored[i]
-            || !walls[i]
-                && (x > 0 && restored[i - 1]
-                    || x + 1 < w && restored[i + 1]
-                    || y > 0 && restored[i - w]
-                    || y + 1 < h && restored[i + w]);
-    }
-    region
-}
-
 /// `region` tucked one pixel under the lines it stops at, then grown by
 /// `spread` pixels or, below nothing, shrunk by as many (Area scaling).
 fn scale_area(region: &[bool], width: u32, height: u32, spread: i32) -> Vec<bool> {
@@ -747,24 +488,47 @@ fn scale_area(region: &[bool], width: u32, height: u32, spread: i32) -> Vec<bool
         .collect()
 }
 
-/// The mask grown by one pixel in every direction.
-fn grow(mask: &[u8], width: u32, height: u32) -> Vec<u8> {
-    let mut out = mask.to_vec();
-    for y in 0..height {
-        for x in 0..width {
-            if mask[(y * width + x) as usize] != 0 {
+/// Runs `lay` on each pixel of a layer of `layer_size` at `offset` in a
+/// picture of `picture_size` that `mask` (one byte per picture pixel)
+/// covers, told how much of it, 0 to 1.
+fn covered_pixels<S: Depth>(
+    pixels: &mut [S],
+    layer_size: [u32; 2],
+    offset: [i64; 2],
+    mask: &[u8],
+    picture_size: [u32; 2],
+    lay: impl Fn(f32, &mut [S; 4]) + Sync,
+) {
+    let (width, across) = (layer_size[0] as usize, i64::from(picture_size[0]));
+    if width == 0 {
+        return;
+    }
+    // The columns of the layer that lie on the picture.
+    let first = (-offset[0]).clamp(0, width as i64);
+    let last = (across - offset[0]).clamp(first, width as i64);
+    let (first, last) = (first as usize, last as usize);
+    let band = (1_usize << 16).div_ceil(width);
+    let rows = |index: usize, rows: &mut [S]| {
+        for (y, row) in (index * band..).zip(rows.chunks_mut(width * 4)) {
+            let py = y as i64 + offset[1];
+            if first == last || py < 0 || py >= i64::from(picture_size[1]) {
                 continue;
             }
-            let touches = (y.saturating_sub(1)..=(y + 1).min(height - 1)).any(|ny| {
-                (x.saturating_sub(1)..=(x + 1).min(width - 1))
-                    .any(|nx| mask[(ny * width + nx) as usize] != 0)
-            });
-            if touches {
-                out[(y * width + x) as usize] = 255;
+            let from = (py * across + first as i64 + offset[0]) as usize;
+            let mask = &mask[from..from + last - first];
+            let pixels = row[first * 4..last * 4].as_chunks_mut::<4>().0;
+            for (pixel, cover) in pixels.iter_mut().zip(mask).filter(|(_, cover)| **cover > 0) {
+                lay(f32::from(*cover) / 255.0, pixel);
             }
         }
+    };
+    if pixels.len() < 1 << 20 {
+        for (index, part) in pixels.chunks_mut(band * width * 4).enumerate() {
+            rows(index, part);
+        }
+    } else {
+        sue_core::pixels::in_bands(pixels, band * width * 4, rows);
     }
-    out
 }
 
 /// Lays `color` (sRGB 0 to 1) at `opacity` over the layer pixels covered by
@@ -781,22 +545,21 @@ pub fn paint_mask<S: Depth>(
     opacity: f32,
     alpha_lock: bool,
 ) {
-    for y in 0..layer_size[1] {
-        for x in 0..layer_size[0] {
-            let (px, py) = (i64::from(x) + offset[0], i64::from(y) + offset[1]);
-            if px < 0
-                || py < 0
-                || px >= i64::from(picture_size[0])
-                || py >= i64::from(picture_size[1])
-            {
-                continue;
+    // Where it covers a pixel whole, nothing of the old one is left.
+    let [r, g, b] = color;
+    let whole = (opacity >= 1.0 && !alpha_lock).then(|| crate::doc::samples_of([r, g, b, 1.0]));
+    covered_pixels(
+        pixels,
+        layer_size,
+        offset,
+        mask,
+        picture_size,
+        |cover, pixel| {
+            if let Some(whole) = whole.filter(|_| cover >= 1.0) {
+                *pixel = whole;
+                return;
             }
-            let cover = f32::from(mask[(py as u32 * picture_size[0] + px as u32) as usize]) / 255.0;
-            if cover <= 0.0 {
-                continue;
-            }
-            let at = ((y * layer_size[0] + x) * 4) as usize;
-            let old = crate::doc::unit_of(&pixels[at..at + 4]);
+            let old = crate::doc::unit_of(pixel);
             let amount = cover * opacity;
             let out = if alpha_lock {
                 [
@@ -808,9 +571,17 @@ pub fn paint_mask<S: Depth>(
             } else {
                 sue_model::BlendMode::Normal.composite(old, [color[0], color[1], color[2], amount])
             };
-            pixels[at..at + 4].copy_from_slice(&crate::doc::samples_of(out));
-        }
-    }
+            pixel.copy_from_slice(&crate::doc::samples_of(out));
+        },
+    );
+}
+
+/// Takes away as much of each pixel's alpha as `mask`, one byte for each
+/// of the `size` pixels, covers it.
+pub fn clear_mask<S: Depth>(pixels: &mut [S], size: [u32; 2], mask: &[u8]) {
+    covered_pixels(pixels, size, [0, 0], mask, size, |cover, pixel| {
+        pixel[3] = S::round(pixel[3].level() * (1.0 - cover));
+    });
 }
 
 /// A linear (or radial) gradient from `from` to `to` (picture pixels),
@@ -1159,22 +930,14 @@ pub fn paint_blended<S: Depth>(
     blend: sue_model::BlendMode,
     alpha_lock: bool,
 ) {
-    for y in 0..layer_size[1] {
-        for x in 0..layer_size[0] {
-            let (px, py) = (i64::from(x) + offset[0], i64::from(y) + offset[1]);
-            if px < 0
-                || py < 0
-                || px >= i64::from(picture_size[0])
-                || py >= i64::from(picture_size[1])
-            {
-                continue;
-            }
-            let cover = f32::from(mask[(py as u32 * picture_size[0] + px as u32) as usize]) / 255.0;
-            if cover <= 0.0 {
-                continue;
-            }
-            let at = ((y * layer_size[0] + x) * 4) as usize;
-            let old = crate::doc::unit_of(&pixels[at..at + 4]);
+    covered_pixels(
+        pixels,
+        layer_size,
+        offset,
+        mask,
+        picture_size,
+        |cover, pixel| {
+            let old = crate::doc::unit_of(pixel);
             let amount = cover * opacity;
             let mut out = match color {
                 None => [old[0], old[1], old[2], old[3] * (1.0 - amount)],
@@ -1183,9 +946,9 @@ pub fn paint_blended<S: Depth>(
             if alpha_lock {
                 out[3] = old[3];
             }
-            pixels[at..at + 4].copy_from_slice(&crate::doc::samples_of(out));
-        }
-    }
+            pixel.copy_from_slice(&crate::doc::samples_of(out));
+        },
+    );
 }
 
 /// Close and fill with the original half-opaque line threshold and
@@ -1400,6 +1163,36 @@ mod tests {
 
     use super::*;
 
+    /// [`super::area`] of ready pixels, one coverage byte a pixel.
+    fn area(pixels: &[u8], size: [u32; 2], seed: [u32; 2], settings: &AreaSettings) -> Vec<u8> {
+        let look = Look::pixels(pixels.to_vec(), size).unwrap();
+        let area = super::area(&look, seed, settings, &|| false).unwrap();
+        area.mask()
+    }
+
+    /// A plain fill.
+    fn flood(pixels: &[u8], size: [u32; 2], seed: [u32; 2], tolerance: f32) -> Vec<u8> {
+        flood_closing(pixels, size, seed, tolerance, 0, 0)
+    }
+
+    /// A fill with Close gap at a level and Area scaling.
+    fn flood_closing(
+        pixels: &[u8],
+        size: [u32; 2],
+        seed: [u32; 2],
+        tolerance: f32,
+        gap: u32,
+        spread: i32,
+    ) -> Vec<u8> {
+        let settings = AreaSettings {
+            tolerance,
+            gap,
+            spread,
+            ..AreaSettings::default()
+        };
+        area(pixels, size, seed, &settings)
+    }
+
     #[test]
     fn close_and_fill_respects_gap_level_and_keeps_tiny_closed_details() {
         let size = [48, 32];
@@ -1490,13 +1283,13 @@ mod tests {
             255,
             "without close gap it leaks out"
         );
-        let held = flood_closing(&pixels, [width, height], inside, 0.1, gap_radius(2), 0);
+        let held = flood_closing(&pixels, [width, height], inside, 0.1, 2, 0);
         for click in [[10, 20], [20, 10], [20, 30], [13, 13], [30, 20]] {
-            let near = flood_closing(&pixels, [width, height], click, 0.1, gap_radius(2), 0);
+            let near = flood_closing(&pixels, [width, height], click, 0.1, 2, 0);
             assert_eq!(near[(click[1] * width + click[0]) as usize], 255);
             assert_eq!(near, held, "same island from {click:?}");
         }
-        let outside = flood_closing(&pixels, [width, height], [6, 20], 0.1, gap_radius(2), 0);
+        let outside = flood_closing(&pixels, [width, height], [6, 20], 0.1, 2, 0);
         assert_eq!(outside[(2 * width + 2) as usize], 255);
         assert_eq!(outside[(20 * width + 20) as usize], 0);
         assert_eq!(
@@ -1511,7 +1304,7 @@ mod tests {
             "and reaches the line"
         );
         // Area scaling spreads under the line.
-        let spread = flood_closing(&pixels, [width, height], inside, 0.1, gap_radius(2), 2);
+        let spread = flood_closing(&pixels, [width, height], inside, 0.1, 2, 2);
         let count = |mask: &[u8]| mask.iter().filter(|value| **value != 0).count();
         assert!(count(&spread) > count(&held));
     }
@@ -1784,7 +1577,7 @@ mod tests {
                 pixels[(y * 33 + 16) * 4 + 3] = 255;
             }
         }
-        let fill = |x| flood_closing(&pixels, [33, 33], [x, 16], 0., gap_radius(2), 0);
+        let fill = |x| flood_closing(&pixels, [33, 33], [x, 16], 0., 2, 0);
         let left = fill(15);
         let right = fill(17);
         assert_eq!(left[16 * 33 + 3], 255);
@@ -1807,7 +1600,7 @@ mod tests {
                 pixels[(y * 33 + x) * 4 + 3] = 255;
             }
         }
-        let between = flood_closing(&pixels, [33, 33], [16, 16], 0., gap_radius(2), 0);
+        let between = flood_closing(&pixels, [33, 33], [16, 16], 0., 2, 0);
         assert_eq!(count(&between), 0);
     }
 
@@ -1822,7 +1615,7 @@ mod tests {
                 }
             }
         }
-        let fill = |image: &[u8], x| flood_closing(image, size, [x, 9], 0., gap_radius(2), 0);
+        let fill = |image: &[u8], x| flood_closing(image, size, [x, 9], 0., 2, 0);
         let closed = fill(&pixels, 12);
         assert_eq!(closed, flood(&pixels, size, [12, 9], 0.));
         assert_eq!(count(&closed), 5 * 7);
@@ -1855,7 +1648,7 @@ mod tests {
             }
         }
         set(15, 16, [44, 72, 110]);
-        let mask = flood_closing(&pixels, [33, 33], [15, 16], 5. / 255., gap_radius(2), 0);
+        let mask = flood_closing(&pixels, [33, 33], [15, 16], 5. / 255., 2, 0);
         assert_eq!(mask[16 * 33 + 10], 255);
         assert_eq!(mask[16 * 33 + 4], 0);
         assert_eq!(mask[16 * 33 + 27], 0);

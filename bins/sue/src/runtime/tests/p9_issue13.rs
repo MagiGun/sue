@@ -44,8 +44,15 @@ fn transform_frames(width: u32, height: u32) -> (f64, f64, f64, f64, Option<[u32
     paint.settle(2);
     let moved = corner(&paint).expect("the box is still up") - first;
     assert!(moved.length() > 40.0, "the box was dragged: {moved:?}");
+    // The box goes once a worker has laid the piece in.
     let enter = key(egui::Key::Enter, egui::Modifiers::NONE);
-    let keep = timed(&mut paint, vec![enter]);
+    let begun = Instant::now();
+    paint.step(vec![enter]);
+    while corner(&paint).is_some() && begun.elapsed().as_secs() < 60 {
+        std::thread::sleep(std::time::Duration::from_millis(1));
+        paint.settle(1);
+    }
+    let keep = begun.elapsed().as_secs_f64() * 1000.0;
     paint.settle(2);
     let applet = paint
         .runtime

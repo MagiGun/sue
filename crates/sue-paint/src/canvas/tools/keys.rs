@@ -134,6 +134,10 @@ impl SuePaint {
             .as_ref()
             .is_some_and(|(tool, _)| matches!(tool, Tool::Hand | Tool::Zoom));
         if !view_tool {
+            // A press finds a transform whose OK was pressed ended, and a
+            // large fill laid.
+            self.settle_transform(cx);
+            self.settle_later(cx);
             if self.light_tool && !space {
                 // A hidden or removed reference must not send this drag
                 // through to the brush on the actual drawing.

@@ -13,6 +13,7 @@ use sue_wm::{AppletContext, Theme};
 use crate::color;
 use crate::doc;
 use crate::effects;
+use crate::studio::later::{pixels, takes_long};
 use crate::studio::{LiveProperty, SuePaint};
 
 /// The frequencies Simple Tone Settings offers, in lines an inch: Clip
@@ -120,6 +121,61 @@ fn shape_names() -> Vec<String> {
         .iter()
         .map(|shape| sue_lang::text("paint", &format!("tone-shape-{}", shape.to_lowercase())))
         .collect()
+}
+
+/// The edit [`SuePaint::simple_tone_ok`] makes in a picture of a size, and
+/// the layer the tone is on.
+fn simple_tone_layer(
+    arena: &sue_core::Arena,
+    (picture, [width, height]): (sue_core::EntityId, [u32; 2]),
+    above: Option<sue_core::EntityId>,
+    selection: Option<&crate::select::Selection>,
+    tone: &SimpleTone,
+) -> Option<(doc::Edit, sue_core::EntityId)> {
+    let density = (tone.density / 100.0).clamp(0.0, 1.0) as f32;
+    let across = width as usize * 4;
+    let mut pixels = vec![0_u8; across * height as usize];
+    sue_core::pixels::in_bands(&mut pixels, across * 64, |band, rows| {
+        for (y, row) in (band as u32 * 64..).zip(rows.chunks_mut(across)) {
+            for (x, pixel) in (0..).zip(row.as_chunks_mut::<4>().0) {
+                let cover = selection.map_or(1.0, |selection| selection.at(x, y));
+                pixel[3] = (density * cover * 255.0).round() as u8;
+            }
+        }
+    });
+    let raster =
+        sue_core::RasterTile2D::from_bytes(width, height, sue_core::PixelFormat::Rgba8, pixels)
+            .ok()?;
+    let label = tr!("simple-tone-settings");
+    let make = |raster| {
+        let (spawn, id) = doc::add_layer_pixels(arena, picture, above, tr!("tone"), raster).ok()?;
+        let set = |key: &str, value: Value| sue_core::txn::SetProperty::new(id, key, value);
+        let edit = doc::Edit::new(&label)
+            .then(spawn)
+            .then(set(effects::TONE, Value::from(true)))
+            .then(set(effects::TONE_SOURCE, Value::from(1_i64)))
+            .then(set(effects::TONE_LINES, Value::from(tone.lines)))
+            .then(set(effects::TONE_ANGLE, Value::from(tone.angle)))
+            .then(set(
+                effects::TONE_SHAPE,
+                Value::from(tone.shape.min(effects::TONE_SHAPES.len() - 1) as i64),
+            ));
+        Some((edit, id))
+    };
+    // Tried on a copy first: the layer it could go into, and what it
+    // draws there.
+    let joined = (tone.into == Some(true))
+        .then(|| {
+            let (mut edit, id) = make(raster.clone())?;
+            let mut trial = arena.clone();
+            edit.apply(&mut trial).ok()?;
+            doc::same_tone(&trial, picture, id)
+        })
+        .flatten();
+    match joined {
+        Some((into, pixels)) => Some((doc::Edit::new(&label).then(pixels), into)),
+        None => make(raster),
+    }
 }
 
 impl SuePaint {
@@ -934,68 +990,25 @@ impl SuePaint {
         let Some(picture) = self.picture() else {
             return;
         };
-        let arena = &cx.world.arena;
-        let Some([width, height]) = arena.get_by_id(picture).ok().and_then(picture::size) else {
+        let picture_size = (cx.world.arena.get_by_id(picture).ok()).and_then(picture::size);
+        let Some(size) = picture_size else {
             return;
         };
         let selection = self.doc().and_then(|doc| doc.selection.clone());
-        let density = (tone.density / 100.0).clamp(0.0, 1.0) as f32;
-        let mut pixels = vec![0_u8; width as usize * height as usize * 4];
-        for y in 0..height {
-            for x in 0..width {
-                let cover = selection
-                    .as_ref()
-                    .map_or(1.0, |selection| selection.at(x, y));
-                let at = (y as usize * width as usize + x as usize) * 4;
-                pixels[at + 3] = (density * cover * 255.0).round() as u8;
-            }
-        }
-        let Ok(raster) =
-            sue_core::RasterTile2D::from_bytes(width, height, sue_core::PixelFormat::Rgba8, pixels)
-        else {
-            return;
-        };
+        let (above, tone) = (self.layer(), tone.clone());
         let label = tr!("simple-tone-settings");
-        let above = self.layer();
-        let make = |raster| {
-            let (spawn, id) =
-                doc::add_layer_pixels(arena, picture, above, tr!("tone"), raster).ok()?;
-            let set = |key: &str, value: Value| sue_core::txn::SetProperty::new(id, key, value);
-            let edit = doc::Edit::new(&label)
-                .then(spawn)
-                .then(set(effects::TONE, Value::from(true)))
-                .then(set(effects::TONE_SOURCE, Value::from(1_i64)))
-                .then(set(effects::TONE_LINES, Value::from(tone.lines)))
-                .then(set(effects::TONE_ANGLE, Value::from(tone.angle)))
-                .then(set(
-                    effects::TONE_SHAPE,
-                    Value::from(tone.shape.min(effects::TONE_SHAPES.len() - 1) as i64),
-                ));
-            Some((edit, id))
-        };
-        // Tried on a copy first: the layer it could go into, and what it
-        // draws there.
-        let joined = (tone.into == Some(true))
-            .then(|| {
-                let (mut edit, id) = make(raster.clone())?;
-                let mut trial = arena.clone();
-                edit.apply(&mut trial).ok()?;
-                doc::same_tone(&trial, picture, id)
-            })
-            .flatten();
-        let (edit, id) = match joined {
-            Some((into, pixels)) => (doc::Edit::new(&label).then(pixels), into),
-            None => match make(raster) {
-                Some(made) => made,
-                None => return,
-            },
-        };
-        if Self::apply(cx, edit)
-            && let Some(doc) = self.doc_mut()
-        {
-            doc.layer = Some(id);
-            doc.picked.clear();
-        }
+        self.later(cx, &label, takes_long(pixels(size)), move |arena, _| {
+            let made = simple_tone_layer(arena, (picture, size), above, selection.as_ref(), &tone);
+            Ok(Box::new(move |paint, cx| {
+                if let Some((edit, id)) = made
+                    && Self::apply(cx, edit)
+                    && let Some(doc) = paint.doc_mut()
+                {
+                    doc.layer = Some(id);
+                    doc.picked.clear();
+                }
+            }))
+        });
     }
 
     /// Applies a slider's value in place while it is dragged, and records

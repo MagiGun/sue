@@ -21,7 +21,7 @@ use crate::three::world::{
     self,
     render::passes::{self, Stage},
 };
-use crate::transform::Interpolation;
+use crate::transform::{self, Interpolation};
 
 /// Pixels a side that are worked at once.
 const TILE: u32 = 1024;
@@ -314,6 +314,7 @@ fn apply(op: &Op, frame: Frame, rect: Rect, inputs: &[Option<Arc<Image>>; 3]) ->
             // One sample would miss most of what a pixel covers.
             let fine = ((0.75 / scale).ceil() as u32).clamp(1, FINEST);
             let from = first.pixels(part);
+            let from = transform::Source::new(&from, [across, down]);
             let mut out = vec![0.0; w * h * 4];
             by_rows(&mut out, w * 4, |row, line| {
                 for (x, pixel) in line.as_chunks_mut::<4>().0.iter_mut().enumerate() {
@@ -326,13 +327,8 @@ fn apply(op: &Op, frame: Frame, rect: Rect, inputs: &[Option<Arc<Image>>; 3]) ->
                             rect[1] as f32 + row as f32 + inner[1],
                         ];
                         let [x, y] = seen(map, at);
-                        let [r, g, b, a] = Interpolation::Smooth.sample(
-                            &from,
-                            across,
-                            down,
-                            x - part[0] as f32,
-                            y - part[1] as f32,
-                        );
+                        let (x, y) = (x - part[0] as f32, y - part[1] as f32);
+                        let [r, g, b, a] = Interpolation::Smooth.sample(&from, x, y);
                         for (sum, value) in sum.iter_mut().zip([r * a, g * a, b * a, a]) {
                             *sum += value;
                         }

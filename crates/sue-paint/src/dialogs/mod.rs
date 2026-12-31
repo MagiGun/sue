@@ -23,7 +23,7 @@ mod colorize;
 mod command_bar;
 mod comps;
 mod fill;
-mod filter;
+pub(crate) mod filter;
 mod frame;
 mod frame_rate;
 pub mod hand_scanner;

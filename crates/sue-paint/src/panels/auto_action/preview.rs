@@ -51,8 +51,7 @@ struct Target {
 
 fn fingerprint(selection: &Selection) -> u64 {
     let mut hash = DefaultHasher::new();
-    selection.size().hash(&mut hash);
-    selection.mask().hash(&mut hash);
+    selection.hash(&mut hash);
     hash.finish()
 }
 

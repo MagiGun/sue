@@ -256,17 +256,19 @@ pub(super) struct Pick {
 /// with no pixel in the tile, and a layer clipped to either. What is
 /// kept composites to exactly what all of `layers` do.
 pub(super) fn picks(layers: &[Layer<'_>], x: u32, y: u32) -> Vec<Pick> {
-    select(layers, Some([x, y]))
+    select(layers, &|layer| layer.empty_at(x, y))
 }
 
 /// A single plan for a straight-alpha render of any rectangle. Visibility
 /// and clipping are constant across it. An empty tile cannot rule out a
 /// layer elsewhere in the rectangle.
 pub(super) fn visible_picks(layers: &[Layer<'_>]) -> Vec<Pick> {
-    select(layers, None)
+    select(layers, &|_| false)
 }
 
-fn select(layers: &[Layer<'_>], tile: Option<[u32; 2]>) -> Vec<Pick> {
+/// The layers that can show anything where `empty` does not know that a
+/// layer has nothing.
+pub(super) fn select(layers: &[Layer<'_>], empty: &dyn Fn(&Layer<'_>) -> bool) -> Vec<Pick> {
     let mut out = Vec::new();
     // Whether the layer the next clipped ones clip to shows anything
     // here; clipped layers at the very bottom show as they are.
@@ -281,7 +283,7 @@ fn select(layers: &[Layer<'_>], tile: Option<[u32; 2]>) -> Vec<Pick> {
             }
             continue;
         }
-        let shows = layer.style.visible && tile.is_none_or(|[x, y]| !layer.empty_at(x, y));
+        let shows = layer.style.visible && !empty(layer);
         if !layer.style.clip {
             base = shows;
         }
@@ -289,7 +291,7 @@ fn select(layers: &[Layer<'_>], tile: Option<[u32; 2]>) -> Vec<Pick> {
             continue;
         }
         let members = match &layer.source {
-            Source::Group(members) => select(members, tile),
+            Source::Group(members) => select(members, empty),
             _ => Vec::new(),
         };
         out.push(Pick { index, members });
@@ -799,26 +801,29 @@ pub(super) fn shown(color: [f32; 4], x: u32, y: u32) -> [u8; 4] {
     out
 }
 
+/// Whether the `picks` of `layers` are only paper, fills and corrections
+/// of them: every pixel shows the same.
+pub(super) fn even(layers: &[Layer<'_>], picks: &[Pick]) -> bool {
+    picks.iter().all(|pick| {
+        let layer = &layers[pick.index];
+        let source = match &layer.source {
+            Source::Paper(_) | Source::Solid(_) | Source::Correction(_) => true,
+            Source::Group(members) => even(members, &pick.members),
+            _ => false,
+        };
+        source
+            && layer.mask.is_none()
+            && layer.outer.is_empty()
+            && layer.live.is_none()
+            && layer.effects.is_plain()
+    })
+}
+
 /// What a tile that shows only paper, fills and corrections of them (the
 /// `picks` of `layers`) shows, on the light and on the dark squares of
 /// the checkerboard; `None` when anything in it may differ from pixel to
 /// pixel.
 pub(super) fn flat(layers: &[Layer<'_>], picks: &[Pick]) -> Option<[[u8; 4]; 2]> {
-    fn even(layers: &[Layer<'_>], picks: &[Pick]) -> bool {
-        picks.iter().all(|pick| {
-            let layer = &layers[pick.index];
-            let source = match &layer.source {
-                Source::Paper(_) | Source::Solid(_) | Source::Correction(_) => true,
-                Source::Group(members) => even(members, &pick.members),
-                _ => false,
-            };
-            source
-                && layer.mask.is_none()
-                && layer.outer.is_empty()
-                && layer.live.is_none()
-                && layer.effects.is_plain()
-        })
-    }
     if !even(layers, picks) {
         return None;
     }

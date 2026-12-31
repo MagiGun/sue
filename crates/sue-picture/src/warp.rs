@@ -18,6 +18,7 @@
 //! ([`Pin::angle`]) and are picked one by one or several at once.
 
 use crate::depth::Depth;
+use crate::transform::Source;
 
 #[cfg(test)]
 mod puppet_tests;
@@ -493,21 +494,22 @@ pub fn warp<S: Depth>(source: &[S], width: u32, height: u32, pins: &[Pin], step:
 
 /// The color at `[x, y]` of an RGBA8 picture (pixel corners at whole
 /// numbers), bilinear over premultiplied alpha so edges stay clean.
+#[inline]
 pub(crate) fn sample<S: Depth>(source: &[S], width: u32, height: u32, x: f32, y: f32) -> [S; 4] {
+    sample_in(&Source::new(source, [width, height]), x, y)
+}
+
+/// [`sample`] of a part of a buffer.
+pub(crate) fn sample_in<S: Depth>(source: &Source<'_, S>, x: f32, y: f32) -> [S; 4] {
     let (x, y) = (x - 0.5, y - 0.5);
+    let [width, height] = source.size();
     let (x0, y0) = (x.floor(), y.floor());
     let (fx, fy) = (x - x0, y - y0);
     // A moving camera resamples large spans of flat ink and transparent
     // paper. Four adjacent texels in the interior need no per-tap clipping.
     // Preserve the edge path and order of premultiplied accumulation.
     if x0 >= 0. && y0 >= 0. && x0 + 1. < width as f32 && y0 + 1. < height as f32 {
-        let row = width as usize;
-        let i = y0 as usize * row + x0 as usize;
-        let pixels = source.as_chunks::<4>().0;
-        let a = pixels[i];
-        let b = pixels[i + 1];
-        let c = pixels[i + row];
-        let d = pixels[i + row + 1];
+        let [a, b, c, d] = source.four(x0 as u32, y0 as u32);
         if [a, b, c, d].iter().all(|tap| tap[3] == S::ZERO) {
             return [S::ZERO; 4];
         }
@@ -530,16 +532,15 @@ pub(crate) fn sample<S: Depth>(source: &[S], width: u32, height: u32, x: f32, y:
         }
         return straight(sum, alpha);
     }
-    clipped_sample(source, width, height, [x0, y0], [fx, fy])
+    clipped_sample(source, [x0, y0], [fx, fy])
 }
 
 fn clipped_sample<S: Depth>(
-    source: &[S],
-    width: u32,
-    height: u32,
+    source: &Source<'_, S>,
     [x0, y0]: [f32; 2],
     [fx, fy]: [f32; 2],
 ) -> [S; 4] {
+    let [width, height] = source.size();
     let mut sum = [0.0_f32; 3];
     let mut alpha = 0.0_f32;
     for (dx, dy, weight) in [
@@ -552,9 +553,9 @@ fn clipped_sample<S: Depth>(
         if weight <= 0.0 || px < 0 || py < 0 || px >= i64::from(width) || py >= i64::from(height) {
             continue;
         }
-        let index = ((py as u32 * width + px as u32) * 4) as usize;
-        let a = source[index + 3].level() / 255.0 * weight;
-        for (channel, value) in sum.iter_mut().zip(&source[index..index + 3]) {
+        let pixel = source.pixel(px as u32, py as u32);
+        let a = pixel[3].level() / 255.0 * weight;
+        for (channel, value) in sum.iter_mut().zip(pixel) {
             *channel += value.level() * a;
         }
         alpha += a;
@@ -623,7 +624,7 @@ mod tests {
             let [x, y] = [next(), next()].map(|n| f32::from(n) / 256.);
             assert_eq!(
                 sample(&texels, 2, 2, x + 0.5, y + 0.5),
-                clipped_sample(&texels, 2, 2, [0., 0.], [x, y])
+                clipped_sample(&Source::new(&texels, [2, 2]), [0., 0.], [x, y])
             );
         }
     }

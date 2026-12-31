@@ -787,7 +787,15 @@ Writer and Sue VE are gone. Sue is now free software under the AGPL.
   to work on the whole picture for each move of the pen and to send it
   whole to the graphics card. Now it works on what your screen shows, and
   only on what the pen touched. A canvas that large takes about half the
-  memory it did.
+  memory it did. That goes for lines inside a selection, on a mask, with
+  transparent pixels locked and with symmetry as well.
+- Selecting, transforming, filling, clearing, merging, masks, filters
+  and flips no longer stop Sue on a very large canvas. They look only at
+  the part they need, on every core of your computer, and what still
+  takes a while is worked out beside the canvas: you can look round and
+  zoom meanwhile, the pointer shows that something is under way, and Esc
+  gives it up. A new stroke, a command or Undo waits for it, so nothing
+  gets out of order.
 - Wide brushes are quicker, above all watercolor, oil paint, gouache,
   pencils and everything with paper grain, and lifting a stroke of
   thousands of pixels is no longer felt. What they paint is the same.

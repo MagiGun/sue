@@ -11,10 +11,12 @@ use sue_model::picture::{self, LayerKind};
 use sue_wm::{AppletContext, Call, Command, Facts, Flags, ItemState};
 
 use super::{Basis, when};
+use crate::canvas::fill::bounds_of;
 use crate::dialogs::Dialog;
 use crate::doc;
 use crate::filters::Filter;
 use crate::select::Selection;
+use crate::studio::later::takes_long;
 use crate::studio::{SuePaint, mirror};
 use crate::vector::{self, Line};
 
@@ -297,48 +299,13 @@ fn fill(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
     let Some(selection) = paint.selection_or_all(&cx.world.arena) else {
         return;
     };
-    let size = selection.size();
-    let mask: Vec<u8> = (0..size[1])
-        .flat_map(|y| (0..size[0]).map(move |x| (x, y)))
-        .map(|(x, y)| (selection.at(x, y) * 255.0).round() as u8)
-        .collect();
     let label = tr!("fill");
-    match crate::doc::rewrite_deep(
-        &cx.world.arena,
-        target.id,
-        &label,
-        |pixels, width, height| {
-            crate::at_depth!(pixels, pixels => match target.color {
-                Some(rgb) => crate::fill::paint_mask(
-                    pixels,
-                    [width, height],
-                    target.offset,
-                    &mask,
-                    size,
-                    rgb,
-                    1.0,
-                    target.alpha_lock,
-                ),
-                None => crate::fill::paint_blended(
-                    pixels,
-                    [width, height],
-                    target.offset,
-                    &mask,
-                    size,
-                    None,
-                    1.0,
-                    sue_model::BlendMode::Normal,
-                    target.alpha_lock,
-                ),
-            })
-        },
-    ) {
-        Ok(Some(edit)) => {
-            SuePaint::apply(cx, edit);
-        }
-        Ok(None) => cx.notify(tr!("nothing-changed", label = label)),
-        Err(error) => cx.fail(error),
-    }
+    let long = takes_long(bounds_of(&selection));
+    paint.later(cx, &label.clone(), long, move |arena, _| {
+        let how = (1.0, sue_model::BlendMode::Normal);
+        let edit = target.lay(arena, &selection, how, &label)?;
+        Ok(SuePaint::kept(edit, label.clone()))
+    });
 }
 
 fn advanced_fill(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {

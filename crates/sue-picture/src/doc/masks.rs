@@ -16,6 +16,7 @@ use sue_core::{Arena, Depth, Entity, EntityId, PixelFormat, RasterTile2D, Relati
 use sue_model::picture::{self, LayerStyle};
 
 use super::{Edit, raster, size_of};
+use crate::select::Selection;
 
 /// The relation from a layer to its mask.
 pub const MASK: &str = "sue.paint.mask";
@@ -128,6 +129,12 @@ pub fn new_mask(
     layer: EntityId,
     show: impl Fn(i64, i64) -> f32,
 ) -> Result<(Edit, EntityId), String> {
+    let (size, offset) = mask_place(arena, layer)?;
+    layer_mask(layer, size, offset, show)
+}
+
+/// The size a mask of `layer` has, and where in the picture it lies.
+fn mask_place(arena: &Arena, layer: EntityId) -> Result<([u32; 2], [i64; 2]), String> {
     if mask_of(arena, layer).is_some() {
         return Err(tr!("layer-has-mask-already"));
     }
@@ -141,8 +148,29 @@ pub fn new_mask(
             (width, height)
         }
     };
-    let offset = LayerStyle::of(entity).offset;
-    layer_mask(layer, [width, height], offset, show)
+    Ok(([width, height], LayerStyle::of(entity).offset))
+}
+
+/// [`new_mask`] that shows what `selection` of the picture holds
+/// (everything where there is none), or, `inside`, hides it.
+///
+/// # Errors
+/// As [`new_mask`].
+pub fn new_mask_of(
+    arena: &Arena,
+    layer: EntityId,
+    selection: Option<&Selection>,
+    inside: bool,
+) -> Result<(Edit, EntityId), String> {
+    let (size, offset) = mask_place(arena, layer)?;
+    let mut shown = selection.map_or_else(
+        || Selection::all(size[0], size[1]),
+        |selection| selection.placed(offset.map(|v| -v), size),
+    );
+    if inside {
+        shown.invert();
+    }
+    spawn_mask(layer, shown.gray().map_err(|error| error.to_string())?)
 }
 
 /// Also used while a new layer is still pending in the same transaction.
@@ -159,12 +187,14 @@ pub(super) fn layer_mask(
             pixels[(y * width + x) as usize] = (cover * 255.0).round() as u8;
         }
     }
-    let mask = Entity::new(
-        tr!("mask"),
-        RasterTile2D::from_bytes(width, height, PixelFormat::Gray8, pixels)
-            .map_err(|error| error.to_string())?,
-    )
-    .with_class(MASK_CLASS);
+    let raster = RasterTile2D::from_bytes(width, height, PixelFormat::Gray8, pixels)
+        .map_err(|error| error.to_string())?;
+    spawn_mask(layer, raster)
+}
+
+/// The edit that gives `layer` a mask of these pixels.
+fn spawn_mask(layer: EntityId, raster: RasterTile2D) -> Result<(Edit, EntityId), String> {
+    let mask = Entity::new(tr!("mask"), raster).with_class(MASK_CLASS);
     let id = mask.id();
     let edit = Edit::new(tr!("new-layer-mask"))
         .then(SpawnEntity::new(mask).with_relation(Relation::new(layer, MASK, id)))

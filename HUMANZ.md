@@ -2599,6 +2599,30 @@ cores, and the ignored test `huge_canvas_frames_benchmark` prints how
 long each frame of a stroke takes on a canvas of `SUE_WIDE` by `SUE_HIGH`
 pixels (`SUE_BRUSH`, `SUE_SIZE`).
 
+**Whole-layer edits by tiles.** A `Selection` keeps its coverage in 64
+pixel cells, each one value or its own pixels, so Select All of a huge
+canvas is a list of ones. `composite::Reader` gathers a picture's layers
+once and gives any rectangle of it, or says that a rectangle is one color
+without reading it; `fill::Look` is what a fill looks at (a layer, the
+picture, the reference layers). `fill::area` finds the pixels a bucket or
+a selection by color reaches cell by cell, sixty four at a time as bits,
+and reads only the cells it enters. `doc::rewrite_where` has a change
+made to the tiles a selection covers, several at once, and keeps patches
+of them, or, where much of the layer changed, the layer itself
+(`ReplaceComponent`: undo shares every tile that did not change).
+Transforms lay their pieces the same way (`transform::lay`). Each is held
+by a test to what the plain way gives pixel by pixel.
+
+**What takes longer than a frame.** `SuePaint::later`
+(`sue-paint/studio/later.rs`) runs such an edit at once when it is small,
+or on a worker that reads a clone of the document (its pixels are
+shared), and keeps it as one step when it is there. Everything that
+changes the document next settles it first: `engine_before_edit` for
+commands and tools, a press on the canvas, and Undo and Redo through
+`SueApplet::before_history`, which the shell calls on the open page
+before it steps the history. `Esc` gives it up. `later_after` takes away
+a preview that showed meanwhile.
+
 **The canvas on the GPU (0.0.9).** `composite::gpu::GpuCompositor` draws
 the same screen image on the GPU, through `sue_platform::CanvasGpu`
 (`GpuCanvas`: layer tiles in 256 pixel pages of texture arrays, color,

@@ -5,6 +5,7 @@
 //! the region.
 
 use std::collections::VecDeque;
+use std::sync::Arc;
 
 use sue_core::{PixelFormat, RasterTile2D};
 
@@ -15,7 +16,46 @@ use crate::raster::PixelRect;
 #[derive(Clone, Debug, PartialEq)]
 pub struct Region {
     rect: PixelRect,
-    mask: Vec<f32>,
+    cover: Cover,
+}
+
+/// How much of each pixel of a region's rectangle lies in it.
+#[derive(Clone)]
+enum Cover {
+    /// A number for each pixel, row by row.
+    Kept(Vec<f32>),
+    /// Asked each time.
+    Asked(Arc<Ask>),
+}
+
+type Ask = dyn Fn(i32, i32) -> f32 + Send + Sync;
+
+impl std::fmt::Debug for Cover {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Kept(mask) => write!(f, "Kept({} pixels)", mask.len()),
+            Self::Asked(_) => f.write_str("Asked"),
+        }
+    }
+}
+
+impl PartialEq for Cover {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Kept(a), Self::Kept(b)) => a == b,
+            (Self::Asked(a), Self::Asked(b)) => Arc::ptr_eq(a, b),
+            _ => false,
+        }
+    }
+}
+
+/// `cover` as a share, 0 to 1.
+fn share(cover: f32) -> f32 {
+    if cover.is_finite() {
+        cover.clamp(0.0, 1.0)
+    } else {
+        0.0
+    }
 }
 
 impl Region {
@@ -61,7 +101,7 @@ impl Region {
         let (sx, sy) = (start[0] - origin[0], start[1] - origin[1]);
         let open = |x: i32, y: i32| alpha((y * w + x) as usize) < threshold;
         if sx < 0 || sy < 0 || sx >= w || sy >= h || !open(sx, sy) {
-            return Some(Self { rect, mask });
+            return Some(Self::kept(rect, mask));
         }
         // Spans of open pixels, filled row by row.
         let mut queue = VecDeque::from([(sx, sy)]);
@@ -117,28 +157,43 @@ impl Region {
                 }
             }
         }
-        Some(Self { rect, mask })
+        Some(Self::kept(rect, mask))
+    }
+
+    fn kept(rect: PixelRect, mask: Vec<f32>) -> Self {
+        Self {
+            rect,
+            cover: Cover::Kept(mask),
+        }
+    }
+
+    /// A region over `rect` that asks `cover` how much of a pixel lies in
+    /// it, 0 to 1, whenever a brush gets there: for one that is large and
+    /// quick to ask (a selection). Outside `rect` nothing lies in it.
+    #[must_use]
+    pub fn asking(
+        rect: PixelRect,
+        cover: impl Fn(i32, i32) -> f32 + Send + Sync + 'static,
+    ) -> Self {
+        Self {
+            rect,
+            cover: Cover::Asked(Arc::new(cover)),
+        }
     }
 
     /// A region over `rect` read from `cover`, how much of each pixel
-    /// lies in it, 0 to 1 (a selection's soft edge): `cover(x, y)` is
-    /// asked once for every layer pixel of `rect`. Outside `rect` nothing
-    /// lies in it.
+    /// lies in it, 0 to 1: `cover(x, y)` is asked once for every layer
+    /// pixel of `rect`. Outside `rect` nothing lies in it.
     #[must_use]
     pub fn from_cover(rect: PixelRect, cover: impl Fn(i32, i32) -> f32) -> Self {
         let (w, h) = ((rect.x1 - rect.x0).max(0), (rect.y1 - rect.y0).max(0));
         let mut mask = Vec::with_capacity((w * h) as usize);
         for y in rect.y0..rect.y0 + h {
             for x in rect.x0..rect.x0 + w {
-                let c = cover(x, y);
-                mask.push(if c.is_finite() {
-                    c.clamp(0.0, 1.0)
-                } else {
-                    0.0
-                });
+                mask.push(share(cover(x, y)));
             }
         }
-        Self { rect, mask }
+        Self::kept(rect, mask)
     }
 
     /// Where both regions let paint land, each pixel as much as the
@@ -151,7 +206,8 @@ impl Region {
             x1: self.rect.x1.min(other.rect.x1),
             y1: self.rect.y1.min(other.rect.y1),
         };
-        Self::from_cover(rect, |x, y| self.at(x, y).min(other.at(x, y)))
+        let (a, b) = (self.clone(), other.clone());
+        Self::asking(rect, move |x, y| a.at(x, y).min(b.at(x, y)))
     }
 
     /// The region grown by `pixels` past its edge, or, below 0, drawn
@@ -161,7 +217,13 @@ impl Region {
     pub fn scaled(&self, pixels: i32) -> Self {
         let r = self.rect;
         let (w, h) = ((r.x1 - r.x0).max(0), (r.y1 - r.y0).max(0));
-        let mut mask = self.mask.clone();
+        let mut mask = match &self.cover {
+            Cover::Kept(mask) => mask.clone(),
+            Cover::Asked(_) => (r.y0..r.y0 + h)
+                .flat_map(|y| (r.x0..r.x0 + w).map(move |x| (x, y)))
+                .map(|(x, y)| self.at(x, y))
+                .collect(),
+        };
         let grow = pixels > 0;
         for _ in 0..pixels.unsigned_abs().min(32) {
             let was = mask.clone();
@@ -184,7 +246,7 @@ impl Region {
                 }
             }
         }
-        Self { rect: r, mask }
+        Self::kept(r, mask)
     }
 
     /// How much of layer pixel `(x, y)` lies in the region, 0 to 1.
@@ -194,13 +256,23 @@ impl Region {
         if x < r.x0 || y < r.y0 || x >= r.x1 || y >= r.y1 {
             return 0.0;
         }
-        self.mask[((y - r.y0) * (r.x1 - r.x0) + (x - r.x0)) as usize]
+        match &self.cover {
+            Cover::Kept(mask) => {
+                let row = (y - r.y0) as usize * (r.x1 - r.x0) as usize;
+                mask[row + (x - r.x0) as usize]
+            }
+            Cover::Asked(cover) => share(cover(x, y)),
+        }
     }
 
     /// The pixels in the region.
     #[must_use]
     pub fn count(&self) -> usize {
-        self.mask.iter().filter(|&&m| m > 0.0).count()
+        let r = self.rect;
+        (r.y0..r.y1)
+            .flat_map(|y| (r.x0..r.x1).map(move |x| (x, y)))
+            .filter(|&(x, y)| self.at(x, y) > 0.0)
+            .count()
     }
 }
 

@@ -3,9 +3,7 @@
 //! Compute the destination before allocating, and keep the original in
 //! the same transaction as both coordinates.
 
-use super::{
-    AppletContext, Lattice, Part, Quad, RasterTile2D, SuePaint, TransformSession, doc, transform,
-};
+use super::{AppletContext, Lattice, Part, Quad, RasterTile2D, SuePaint, TransformSession, doc};
 use crate::studio::WarpSession;
 use crate::warp;
 use sue_core::{Depth, EntityId};
@@ -26,7 +24,8 @@ impl Frame {
     }
 
     /// The original rectangle stays so an untouched area, including the
-    /// layer's transparent border, never disappears. Bound the added work.
+    /// layer's transparent border, never disappears. Bound the added work:
+    /// a large layer can grow to twice what it is.
     pub(super) fn around(
         size: [u32; 2],
         points: impl IntoIterator<Item = [f32; 2]>,
@@ -48,13 +47,14 @@ impl Frame {
         }
         let side = |axis: usize| {
             let extent = high[axis].checked_sub(low[axis]).ok_or(())?;
-            if !(1..=16_384).contains(&extent) {
+            if !(1..=i64::from(size[axis]).saturating_mul(2).max(16_384)).contains(&extent) {
                 return Err(());
             }
             Ok(extent as u32)
         };
         let [w, h] = [side(0)?, side(1)?];
-        if w * h > 48 * 1024 * 1024 {
+        let area = |[w, h]: [u32; 2]| u64::from(w) * u64::from(h);
+        if area([w, h]) > area(size).saturating_mul(2).max(48 << 20) {
             return Err(());
         }
         Ok(Self {
@@ -87,14 +87,26 @@ impl Frame {
         after: Option<RasterTile2D>,
         label: &str,
     ) {
-        use sue_core::txn::{Batch, ReplaceComponent, SetProperty};
         // Preview is temporary. ReplaceComponent must retain the original
         // bytes, never a snapshot of an intermediate handle drag.
         restore(cx, layer, before);
-        let Some(grown) = after else {
-            cx.fail(tr!("transform-limit"));
-            return;
-        };
+        match after {
+            Some(grown) => self.place(cx, layer, offset, grown, label),
+            None => cx.fail(tr!("transform-limit")),
+        }
+    }
+
+    /// Puts `grown`, which covers this frame, in the place of a layer
+    /// that is as it was.
+    pub(super) fn place(
+        self,
+        cx: &mut AppletContext<'_>,
+        layer: EntityId,
+        offset: [i64; 2],
+        grown: RasterTile2D,
+        label: &str,
+    ) {
+        use sue_core::txn::{Batch, ReplaceComponent, SetProperty};
         let edit = Batch::new(label.to_owned())
             .then(ReplaceComponent::new(layer, grown, label))
             .then(SetProperty::new(
@@ -123,33 +135,13 @@ pub(super) fn layer_of<S: Depth>([w, h]: [u32; 2], samples: Vec<S>) -> Option<Ra
 }
 
 impl Part {
-    /// Only the lifted pixels (`piece`) are sampled. A second, layer-sized
-    /// copy of the piece would be particularly expensive on large mobile
-    /// canvases.
-    pub(super) fn mesh_pixels<S: Depth>(
-        &self,
-        piece: &[S],
-        mesh: &Lattice,
-        frame: Frame,
-    ) -> Vec<S> {
+    /// The lattice's triangles, from the piece's pixels to its layer's.
+    pub(super) fn bent(&self, mesh: &Lattice) -> Vec<(warp::Triangle, warp::Triangle)> {
         let [left, top, _, _] = self.picture_rect();
         let [ox, oy] = self.offset.map(|v| v as f32);
         let from: Vec<_> = mesh.from.iter().map(|[x, y]| [x - left, y - top]).collect();
-        let to: Vec<_> = mesh
-            .to
-            .iter()
-            .map(|[x, y]| frame.point([x - ox, y - oy]))
-            .collect();
-        let faces = warp::lattice_faces([mesh.columns, mesh.rows], &from, &to);
-        let mut out = vec![S::ZERO; frame.size[0] as usize * frame.size[1] as usize * 4];
-        warp::draw_bend(
-            (&mut out, frame.size),
-            (piece, self.piece_size()),
-            &faces,
-            warp::Interpolation::Smooth,
-            false,
-        );
-        out
+        let to: Vec<_> = mesh.to.iter().map(|[x, y]| [x - ox, y - oy]).collect();
+        warp::lattice_faces([mesh.columns, mesh.rows], &from, &to)
     }
 }
 
@@ -158,9 +150,12 @@ impl TransformSession {
         let part = &self.parts[index];
         if let Some(mesh) = &self.mesh {
             let [ox, oy] = part.offset.map(|v| v as f32);
-            Frame::around(part.size, mesh.to.iter().map(|[x, y]| [x - ox, y - oy]))
+            Frame::around(
+                part.carried.size(),
+                mesh.to.iter().map(|[x, y]| [x - ox, y - oy]),
+            )
         } else {
-            Frame::around(part.size, self.local_quad(index, quad))
+            Frame::around(part.carried.size(), self.local_quad(index, quad))
         }
     }
 
@@ -169,65 +164,7 @@ impl TransformSession {
         self.parts
             .iter()
             .enumerate()
-            .any(|(i, part)| self.destination(i, &quad) != Ok(Frame::new(part.size)))
-    }
-
-    pub(super) fn commit_extended(
-        &self,
-        cx: &mut AppletContext<'_>,
-        index: usize,
-        frame: Frame,
-        (keep, interpolation): (bool, transform::Interpolation),
-        label: &str,
-    ) -> bool {
-        let part = &self.parts[index];
-        if frame == Frame::new(part.size) {
-            return false;
-        }
-        let after = match part.at_depth(keep) {
-            Some((base, piece)) => layer_of(
-                frame.size,
-                self.grown(index, frame, &base, piece, interpolation),
-            ),
-            None => layer_of(
-                frame.size,
-                self.grown(index, frame, part.base(keep), &part.piece, interpolation),
-            ),
-        };
-        frame.commit(cx, part.layer, part.offset, &part.before, after, label);
-        true
-    }
-
-    /// Part `index` laid over what stays of its layer (`base`), in a
-    /// layer that covers `frame`.
-    fn grown<S: Depth>(
-        &self,
-        index: usize,
-        frame: Frame,
-        base: &[S],
-        piece: &[S],
-        interpolation: transform::Interpolation,
-    ) -> Vec<S> {
-        let part = &self.parts[index];
-        let mut base = frame.pad(base, part.size);
-        if let Some(mesh) = &self.mesh {
-            let bent = part.mesh_pixels(piece, mesh, frame);
-            super::over_into(&mut base, &bent);
-            base
-        } else {
-            let quad = self
-                .local_quad(index, &self.quad())
-                .map(|point| frame.point(point));
-            transform::place_with(
-                &base,
-                frame.size[0],
-                frame.size[1],
-                piece,
-                part.piece_size(),
-                &quad,
-                interpolation,
-            )
-        }
+            .any(|(i, part)| self.destination(i, &quad) != Ok(Frame::new(part.carried.size())))
     }
 }
 

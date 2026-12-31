@@ -668,22 +668,12 @@ fn balloon(
         }
     }
     let size = [width, height];
-    let closed = |pixels: &[u8], [x, y]: [f32; 2]| {
-        let mask = fill::flood_closed(pixels, size, [x as u32, y as u32], LINE)?;
-        let mut found = [u32::MAX, u32::MAX, 0, 0];
-        for (index, _) in mask.iter().enumerate().filter(|(_, inside)| **inside > 0) {
-            let (x, y) = (index as u32 % width, index as u32 / width);
-            found = [
-                found[0].min(x),
-                found[1].min(y),
-                found[2].max(x + 1),
-                found[3].max(y + 1),
-            ];
-        }
-        let found = found.map(|value| value as f32);
+    let closed = |look: &fill::Look<'_>, [x, y]: [f32; 2]| {
+        let inside = fill::closed_area(look, [x as u32, y as u32], LINE)?;
+        let found = inside.bounds()?.map(|value| value as f32);
         (found[2] - found[0] >= letter && found[3] - found[1] >= letter).then(|| {
             Area::new(found, |[x, y]| {
-                page([x, y]) && mask[y as usize * width as usize + x as usize] > 0
+                page([x, y]) && inside.value(x as u32, y as u32) > 0
             })
         })?
     };
@@ -699,25 +689,10 @@ fn balloon(
             })
             .find_map(|info| {
                 let raster = doc::raster(arena, info.id)?;
-                if info.style.offset == [0, 0]
-                    && [raster.width(), raster.height()] == size
-                    && raster.format() == sue_core::PixelFormat::Rgba8
-                {
-                    return closed(raster.bytes()?, place);
-                }
-                let pixels = fill::reference(
-                    arena,
-                    picture,
-                    size,
-                    Some(info.id),
-                    &[],
-                    fill::Refer::Editing,
-                    fill::Exclude::default(),
-                )?;
-                closed(&pixels, place)
+                closed(&fill::Look::layer(raster, info.style.offset, size)?, place)
             })
             .or_else(|| {
-                let whole = fill::reference_in(
+                let whole = fill::Look::referring(
                     arena,
                     picture,
                     size,

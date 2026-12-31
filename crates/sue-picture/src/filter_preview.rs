@@ -7,6 +7,8 @@
 
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 
+use sue_core::RasterTile2D;
+
 use crate::filters::Filter;
 use crate::select::Selection;
 
@@ -54,18 +56,27 @@ impl std::fmt::Debug for Previewer {
     }
 }
 
-/// The layer a preview is made of: its pixels from before, its size, the
-/// selection that limits the filter and where the layer sits.
+/// The layer a preview is made of, as it was before, the selection that
+/// limits the filter and where the layer sits.
 #[derive(Clone)]
 pub struct Source {
-    /// Straight RGBA, `size` big.
-    pub before: Arc<Vec<u8>>,
-    /// Width and height.
-    pub size: [u32; 2],
+    /// The layer, shared with whoever holds it.
+    pub before: RasterTile2D,
     /// The selection, in picture pixels.
     pub selection: Option<Arc<Selection>>,
     /// Where the layer's top left sits in the picture.
     pub offset: [i64; 2],
+}
+
+impl Source {
+    fn size(&self) -> [u32; 2] {
+        [self.before.width(), self.before.height()]
+    }
+
+    /// Its straight RGBA, 8 bits a channel.
+    fn pixels(&self) -> &[u8] {
+        self.before.bytes().unwrap_or_default()
+    }
 }
 
 impl Previewer {
@@ -93,8 +104,8 @@ impl Previewer {
     /// first when given; a wish not started yet is replaced.
     pub fn want(&self, filter: Filter, visible: Option<[u32; 4]>) {
         if let Some(source) = &self.inline {
-            let [w, h] = source.size;
-            let mut pixels = source.before.as_ref().clone();
+            let [w, h] = source.size();
+            let mut pixels = source.pixels().to_vec();
             filter.apply(
                 &mut pixels,
                 w,
@@ -169,17 +180,17 @@ fn work(shared: &Shared, source: &Source) {
             let state = lock();
             state.stop || state.asked != asked
         };
-        let [w, h] = source.size;
+        let [w, h] = source.size();
         let selection = source.selection.as_deref();
         // The part on screen first, when it is a good deal smaller than
         // the layer and the filter can make a part alone.
-        if let Some(visible) = visible.and_then(|rect| clip(rect, source.size))
+        if let Some(visible) = visible.and_then(|rect| clip(rect, [w, h]))
             && u64::from(visible[2] - visible[0]) * u64::from(visible[3] - visible[1]) * 2
                 < u64::from(w) * u64::from(h)
             && let Some(pixels) = part(
                 &filter,
-                &source.before,
-                source.size,
+                source.pixels(),
+                [w, h],
                 visible,
                 selection,
                 source.offset,
@@ -200,7 +211,7 @@ fn work(shared: &Shared, source: &Source) {
             lock().working = false;
             continue;
         }
-        let mut pixels = source.before.as_ref().clone();
+        let mut pixels = source.pixels().to_vec();
         filter.apply(&mut pixels, w, h, selection, source.offset);
         let mut state = lock();
         state.working = false;
@@ -276,19 +287,14 @@ pub fn reads(filter: &Filter, rect: [u32; 4], [w, h]: [u32; 2]) -> Option<[u32; 
 /// GPU's preview mixes by, as [`Filter::apply`] does).
 #[must_use]
 pub fn cover(selection: &Selection, [w, h]: [u32; 2], offset: [i64; 2]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(w as usize * h as usize);
-    for y in 0..i64::from(h) {
-        for x in 0..i64::from(w) {
-            let (px, py) = (x + offset[0], y + offset[1]);
-            let value = if px < 0 || py < 0 || px > i64::from(u32::MAX) || py > i64::from(u32::MAX)
-            {
-                0.0
-            } else {
-                selection.at(px as u32, py as u32)
-            };
-            out.push((value * 255.0).round() as u8);
-        }
-    }
+    let mut out = vec![0; w as usize * h as usize];
+    let across = w.max(1) as usize;
+    sue_core::pixels::in_bands(&mut out, across * 256, |band, rows| {
+        let top = offset[1] + band as i64 * 256;
+        let bottom = top + (rows.len() / across) as i64;
+        let part = selection.part([offset[0], top, offset[0] + i64::from(w), bottom]);
+        rows.copy_from_slice(&part);
+    });
     out
 }
 
@@ -347,8 +353,7 @@ mod tests {
     fn without_a_thread_the_preview_is_made_at_once() {
         let size = [64, 48];
         let source = Source {
-            before: Arc::new(layer(size)),
-            size,
+            before: raster(size),
             selection: None,
             offset: [0, 0],
         };
@@ -363,7 +368,7 @@ mod tests {
         previewer.want(filter, Some([0, 0, 8, 8]));
         assert!(!previewer.busy());
         let done = previewer.take().expect("made at once");
-        let mut expected = source.before.as_ref().clone();
+        let mut expected = source.pixels().to_vec();
         filter.apply(&mut expected, size[0], size[1], None, [0, 0]);
         assert!(done.whole && done.rect == [0, 0, 64, 48] && done.pixels == expected);
     }
@@ -394,6 +399,33 @@ mod tests {
             }
         }
         out
+    }
+
+    fn raster([w, h]: [u32; 2]) -> RasterTile2D {
+        RasterTile2D::from_bytes(w, h, sue_core::PixelFormat::Rgba8, layer([w, h])).unwrap()
+    }
+
+    #[test]
+    fn the_cover_is_the_selection_where_the_layer_lies() {
+        let mut selection = Selection::new(700, 600);
+        selection.ellipse([20.5, 10.5, 520.0, 590.0], crate::select::Op::Replace);
+        for (size, offset) in [
+            ([300, 280], [5, 3]),
+            ([640, 700], [-30, -20]),
+            ([9, 9], [800, 0]),
+        ] {
+            let cover = cover(&selection, size, offset);
+            for (at, value) in cover.iter().enumerate() {
+                let (x, y) = (at as u32 % size[0], at as u32 / size[0]);
+                let place = [i64::from(x) + offset[0], i64::from(y) + offset[1]];
+                let inside = |v: i64, most: u32| u32::try_from(v).ok().filter(|v| *v < most);
+                let wanted = match (inside(place[0], 700), inside(place[1], 600)) {
+                    (Some(x), Some(y)) => selection.value(x, y),
+                    _ => 0,
+                };
+                assert_eq!(*value, wanted, "{size:?} at {offset:?}, {x} {y}");
+            }
+        }
     }
 
     fn local_filters() -> Vec<Filter> {
@@ -459,10 +491,9 @@ mod tests {
     #[test]
     fn the_worker_answers_the_newest_wish_and_the_whole_layer_last() {
         let size = [300, 200];
-        let before = Arc::new(layer(size));
+        let before = raster(size);
         let previewer = Previewer::new(Source {
-            before: Arc::clone(&before),
-            size,
+            before: before.clone(),
             selection: None,
             offset: [0, 0],
         });
@@ -481,7 +512,7 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(2));
         }
         let whole = whole.expect("the whole layer filtered");
-        let mut expected = before.as_ref().clone();
+        let mut expected = before.bytes().unwrap().to_vec();
         filter.apply(&mut expected, size[0], size[1], None, [0, 0]);
         assert_eq!(whole.pixels, expected);
         assert!(!previewer.busy());

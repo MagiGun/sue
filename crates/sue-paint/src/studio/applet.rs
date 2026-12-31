@@ -877,6 +877,11 @@ impl SueApplet for SuePaint {
         Self::settle(self, cx);
     }
 
+    fn before_history(&mut self, cx: &mut AppletContext<'_>) {
+        self.engine_before_edit(cx);
+        self.settle_transform(cx);
+    }
+
     fn captures_keys(&self) -> bool {
         // A dialog, a stroke or words being typed own the keys, so the
         // global undo cannot pull pixels from under a preview, a pen or a

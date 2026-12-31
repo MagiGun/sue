@@ -8,6 +8,7 @@
 //! part beside their bytes ([`sue_core::RasterTile2D::fine`]).
 
 pub use sue_core::Depth;
+use sue_core::pixels::{LARGE, in_bands};
 use sue_core::txn::{Batch, RasterPatch, ReplaceComponent, SetProperty};
 use sue_core::{
     Arena, CHILD, ComponentData, ComponentKind, Entity, EntityId, PixelFormat, RasterTile2D,
@@ -80,6 +81,102 @@ impl Samples {
             Self::Bytes(samples) => RasterTile2D::from_bytes(size[0], size[1], format, samples),
             Self::Deep(samples) => RasterTile2D::from_samples16(size[0], size[1], format, &samples),
         }
+    }
+}
+
+/// A depth whose samples a layer keeps, read and written a part at a time.
+pub trait Region: Depth {
+    /// The straight samples of `[x0, y0, x1, y1]`, row by row. `None` when
+    /// they do not lie in `raster`, or it keeps them in no such way.
+    fn read_in(raster: &RasterTile2D, rect: [u32; 4]) -> Option<Vec<Self>>;
+    /// Writes samples over `[x0, y0, x1, y1]`: `false`, and nothing
+    /// written, when they do not fit.
+    fn write_in(raster: &mut RasterTile2D, rect: [u32; 4], samples: &[Self]) -> bool;
+    /// `samples`, if they are of this depth.
+    fn held(samples: &Samples) -> Option<&[Self]>;
+    /// `values` as samples of either depth.
+    fn samples(values: Vec<Self>) -> Samples;
+}
+
+/// `[x0, y0, x1, y1]` as `[x, y, width, height]`.
+fn sides([x0, y0, x1, y1]: [u32; 4]) -> Option<[u32; 4]> {
+    Some([x0, y0, x1.checked_sub(x0)?, y1.checked_sub(y0)?])
+}
+
+impl Region for u8 {
+    fn read_in(raster: &RasterTile2D, rect: [u32; 4]) -> Option<Vec<Self>> {
+        let [x, y, w, h] = sides(rect)?;
+        let across = w as usize * raster.format().bytes_per_pixel();
+        if across * (h as usize) < LARGE || raster.is_blank_over(rect) {
+            return RasterPatch::read(raster, x, y, w, h);
+        }
+        // So much that filling the memory takes longer than reading it.
+        let fits = rect[2] <= raster.width() && rect[3] <= raster.height();
+        let bytes = raster.bytes().filter(|_| fits)?;
+        let stride = raster.width() as usize * raster.format().bytes_per_pixel();
+        let first = y as usize * stride + x as usize * raster.format().bytes_per_pixel();
+        let mut out = vec![0; across * h as usize];
+        in_bands(&mut out, across * 64, |band, out| {
+            for (row, line) in out.chunks_mut(across).enumerate() {
+                let at = first + (band * 64 + row) * stride;
+                line.copy_from_slice(&bytes[at..at + across]);
+            }
+        });
+        Some(out)
+    }
+
+    fn write_in(raster: &mut RasterTile2D, rect: [u32; 4], samples: &[Self]) -> bool {
+        let Some([x, y, w, h]) = sides(rect) else {
+            return false;
+        };
+        let pixel = raster.format().bytes_per_pixel();
+        let (stride, across) = (raster.width() as usize * pixel, w as usize * pixel);
+        let fits = rect[2] <= raster.width() && rect[3] <= raster.height();
+        if !fits || across == 0 || samples.len() != across * h as usize {
+            return false;
+        }
+        let Some(bytes) = raster.bytes_mut_in([x, y, w, h]) else {
+            return false;
+        };
+        let first = y as usize * stride + x as usize * pixel;
+        for (row, line) in samples.chunks(across).enumerate() {
+            let at = first + row * stride;
+            bytes[at..at + across].copy_from_slice(line);
+        }
+        true
+    }
+
+    fn held(samples: &Samples) -> Option<&[Self]> {
+        match samples {
+            Samples::Bytes(samples) => Some(samples),
+            Samples::Deep(_) => None,
+        }
+    }
+
+    fn samples(values: Vec<Self>) -> Samples {
+        Samples::Bytes(values)
+    }
+}
+
+impl Region for u16 {
+    fn read_in(raster: &RasterTile2D, rect: [u32; 4]) -> Option<Vec<Self>> {
+        let mut out = Vec::new();
+        raster.read16(sides(rect)?, &mut out).then_some(out)
+    }
+
+    fn write_in(raster: &mut RasterTile2D, rect: [u32; 4], samples: &[Self]) -> bool {
+        sides(rect).is_some_and(|rect| raster.write16(rect, samples))
+    }
+
+    fn held(samples: &Samples) -> Option<&[Self]> {
+        match samples {
+            Samples::Deep(samples) => Some(samples),
+            Samples::Bytes(_) => None,
+        }
+    }
+
+    fn samples(values: Vec<Self>) -> Samples {
+        Samples::Deep(values)
     }
 }
 
@@ -176,13 +273,22 @@ pub fn convert(arena: &Arena, picture: EntityId, deep: bool) -> Option<Edit> {
 /// layer, on 16 bits where they keep them. `None` when they are the same.
 #[must_use]
 pub fn patch(before: &RasterTile2D, after: &RasterTile2D) -> Option<RasterPatch> {
+    let [x0, y0, x1, y1] = changed(before, after)?;
+    RasterPatch::between(before, after, [x0, y0, x1 - x0, y1 - y0])
+}
+
+/// The smallest rectangle `[x0, y0, x1, y1]` outside of which `before` and
+/// `after`, two states of one layer, are the same. `None` when they are
+/// the same everywhere, or not of one size and format.
+#[must_use]
+pub fn changed(before: &RasterTile2D, after: &RasterTile2D) -> Option<[u32; 4]> {
     let (width, height) = (before.width(), before.height());
-    if before.fine().is_none() && after.fine().is_none() {
-        let pixel = before.format().bytes_per_pixel() as u32;
-        return doc::changed_rect(before.bytes()?, after.bytes()?, width, height, pixel);
-    }
     if [width, height] != [after.width(), after.height()] || before.format() != after.format() {
         return None;
+    }
+    if before.fine().is_none() && after.fine().is_none() {
+        let pixel = before.format().bytes_per_pixel() as u32;
+        return doc::changed_bounds(before.bytes()?, after.bytes()?, width, height, pixel);
     }
     let row = width as usize * before.format().channels();
     let same = |a: Option<&[i8]>, b: Option<&[i8]>, at: std::ops::Range<usize>| match (a, b) {
@@ -207,7 +313,7 @@ pub fn patch(before: &RasterTile2D, after: &RasterTile2D) -> Option<RasterPatch>
     };
     let left = (0..width).find(|x| column(*x))?;
     let right = (left..width).rev().find(|x| column(*x))? + 1;
-    RasterPatch::between(before, after, [left, top, right - left, bottom - top])
+    Some([left, top, right, bottom])
 }
 
 /// The composited pixels of a picture, or of one of its layers, as rows

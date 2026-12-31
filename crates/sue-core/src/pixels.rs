@@ -403,18 +403,23 @@ fn decode_blob(blob: &BlobView<'_>, format: PixelFormat) -> Result<Decoded, Stri
 
 /// The bytes a write has to be for it to go to several cores: under it
 /// starting them costs more than it saves.
-pub(crate) const LARGE: usize = 8 << 20;
+pub const LARGE: usize = 8 << 20;
 
 /// Splits `data` into bands of `size` and has `work` fill each (told its
 /// place among them), on as many threads as may share it now, this one
 /// among them: where no other can start, it does them all.
-pub(crate) fn in_bands<T: Send>(
+pub fn in_bands<T: Send>(data: &mut [T], size: usize, work: impl Fn(usize, &mut [T]) + Sync) {
+    in_bands_on(crate::threads_to_share().min(8), data, size, work);
+}
+
+/// [`in_bands`] on at most `threads` threads.
+pub fn in_bands_on<T: Send>(
+    threads: usize,
     data: &mut [T],
     size: usize,
     work: impl Fn(usize, &mut [T]) + Sync,
 ) {
-    let count = data.len().div_ceil(size.max(1));
-    let threads = crate::threads_to_share().min(count).min(8);
+    let threads = threads.min(data.len().div_ceil(size.max(1)));
     let bands = Mutex::new(data.chunks_mut(size.max(1)).enumerate());
     let take = || bands.lock().unwrap_or_else(PoisonError::into_inner).next();
     let run = || {

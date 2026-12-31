@@ -22,6 +22,7 @@ pub(crate) use artwork::{Artwork, ArtworkSampler};
 
 /// A correction layer's change, ready for every pixel: a table a channel
 /// for corrections that treat channels apart, else the filter itself.
+#[derive(Clone)]
 pub(super) enum Correction {
     Table(Box<[[u8; 256]; 3]>),
     Pixel(Box<crate::filters::Filter>),
@@ -65,6 +66,7 @@ impl Correction {
     }
 }
 
+#[derive(Clone)]
 pub(super) enum Source<'a> {
     Paper([f32; 3]),
     /// A correction layer: it changes the picture below it.
@@ -126,6 +128,7 @@ fn placed_image<'a>(image: Cow<'a, RasterTile2D>, entity: &sue_core::Entity) -> 
     }
 }
 
+#[derive(Clone)]
 pub(super) struct Layer<'a> {
     /// The layer's entity (none for a stand-in or a render-only group).
     pub(super) id: Option<EntityId>,
@@ -302,7 +305,12 @@ impl Occupancy {
             from as usize..to as usize
         };
         let across = within(tx, offset[0], raster.width());
-        within(ty, offset[1], raster.height()).any(|y| {
+        let down = within(ty, offset[1], raster.height());
+        let rect = [across.start, down.start, across.end, down.end];
+        if raster.is_blank_over(rect.map(|value| value as u32)) {
+            return false;
+        }
+        down.into_iter().any(|y| {
             let row = y * stride + across.start * 4..y * stride + across.end * 4;
             bytes[row.clone()].as_chunks::<4>().0.iter().any(|p| p[3] != 0)
                 // Paint of 16 bits may be too thin for a byte to show.

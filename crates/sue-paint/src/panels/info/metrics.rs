@@ -222,7 +222,7 @@ pub(super) fn details(
         .selection
         .iter()
         .chain(&doc.last_selection)
-        .map(|s| s.mask().len() as u64)
+        .map(|s| s.kept_bytes() as u64)
         .sum::<u64>();
     if selections > 0 {
         lines.push(tr!("info-selections", size = size(selections)));

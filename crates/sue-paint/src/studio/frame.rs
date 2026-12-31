@@ -170,6 +170,7 @@ impl SuePaint {
     pub(super) fn settle(&mut self, cx: &mut AppletContext<'_>) {
         // A stroke of the new brush engine ends where the pen last was.
         self.engine_settle(cx);
+        self.settle_later(cx);
         // What was typed in a review note is in it.
         self.keep_note_text(cx);
         // A 3D layer being dragged: drawn finely and kept.
@@ -288,6 +289,16 @@ impl SuePaint {
             || (self.engine_ending() && self.engine_barrier(ui))
         {
             self.engine_settle(cx);
+        }
+        if self.has_later() {
+            // Esc gives up an edit still being worked out; any other key
+            // or press elsewhere than on the canvas finds it done.
+            if ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
+                self.cancel_later(cx);
+            } else if interrupted || self.engine_barrier(ui) {
+                self.settle_later(cx);
+            }
+            self.poll_later(ui.ctx(), cx);
         }
         // Esc takes back a drag of a 3D layer under way, before a control
         // that Esc lets go of could keep it.

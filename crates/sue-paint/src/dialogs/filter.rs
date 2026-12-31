@@ -9,7 +9,7 @@ use egui::{Rect, Sense, Ui, pos2, vec2};
 use sue_core::{EntityId, RasterTile2D};
 use sue_wm::icons::Icon;
 use sue_wm::ui::{self, Density, Radius, Space, TextRole, Tip};
-use sue_wm::{AppletContext, ArenaEdit, Theme, widgets};
+use sue_wm::{AppletContext, Theme, widgets};
 
 use super::Outcome;
 use crate::doc;
@@ -18,6 +18,7 @@ use crate::gradient_bar::{GradientLibrary, gradient_bar, looks_alike, paint_grad
 use crate::gradient_map::GradientMap;
 use crate::select::Selection;
 use crate::studio::SuePaint;
+use crate::studio::later::{Done, pixels, takes_long};
 
 /// Small pictures for a dialog's gallery, uploaded once.
 #[derive(Clone, Default)]
@@ -35,11 +36,9 @@ impl std::fmt::Debug for Thumbs {
 pub(crate) struct FilterDialog {
     pub filter: Filter,
     pub layer: EntityId,
-    /// The layer's pixels when the dialog opened, shared with the
-    /// preview's worker.
-    pub before: std::sync::Arc<Vec<u8>>,
-    /// The layer itself then, which Cancel puts back: it has every bit of
-    /// a picture of 16 bits a channel.
+    /// The layer when the dialog opened, shared with the preview's worker,
+    /// which Cancel puts back: it has every bit of a picture of 16 bits a
+    /// channel.
     pub held: RasterTile2D,
     pub size: [u32; 2],
     pub selection: Option<Selection>,
@@ -86,7 +85,6 @@ impl FilterDialog {
         Self {
             filter: filter.upgraded(),
             layer,
-            before: std::sync::Arc::new(raster.bytes().map(<[u8]>::to_vec).unwrap_or_default()),
             size: [raster.width(), raster.height()],
             held: raster,
             selection,
@@ -117,13 +115,6 @@ impl FilterDialog {
         self
     }
 
-    /// The layer with `filter` applied to its original pixels, at their
-    /// depth.
-    fn result(&self, filter: Filter) -> Option<RasterTile2D> {
-        let selection = self.selection.as_ref();
-        filtered(&self.held, filter, selection, self.offset)
-    }
-
     /// Makes the layer show `pixels` (not history).
     fn show(&self, cx: &mut AppletContext<'_>, pixels: &RasterTile2D) {
         if let Some(raster) = doc::raster_mut(&mut cx.world.arena, self.layer) {
@@ -140,7 +131,7 @@ impl FilterDialog {
             .and_then(|raster| {
                 raster.bytes_mut_in([rect[0], rect[1], rect[2] - rect[0], rect[3] - rect[1]])
             })
-            .filter(|bytes| bytes.len() == self.before.len())
+            .filter(|bytes| bytes.len() == self.size[0] as usize * self.size[1] as usize * 4)
         {
             for (y, from) in (rect[1] as usize..rect[3] as usize).zip(pixels.chunks_exact(row)) {
                 let at = (y * width + rect[0] as usize) * 4;
@@ -175,8 +166,7 @@ impl FilterDialog {
         let previewer = self.previewer.get_or_insert_with(|| {
             std::sync::Arc::new(sue_picture::filter_preview::Previewer::new(
                 sue_picture::filter_preview::Source {
-                    before: std::sync::Arc::clone(&self.before),
-                    size: self.size,
+                    before: self.held.clone(),
                     selection: self.selection.clone().map(std::sync::Arc::new),
                     offset: self.offset,
                 },
@@ -188,9 +178,17 @@ impl FilterDialog {
             self.asked = wanted;
         }
         if let Some(done) = previewer.take() {
-            self.show_part(cx, done.rect, &done.pixels);
             self.dirty = true;
             self.shown = (done.whole && done.filter == filter).then_some(filter);
+            let format = sue_core::PixelFormat::Rgba8;
+            if done.whole && !self.held.is_deep() && self.held.format() == format {
+                let [width, height] = self.size;
+                if let Ok(whole) = RasterTile2D::from_bytes(width, height, format, done.pixels) {
+                    self.show(cx, &whole);
+                }
+            } else {
+                self.show_part(cx, done.rect, &done.pixels);
+            }
         }
         previewer.busy() || self.shown != wanted
     }
@@ -219,6 +217,15 @@ impl FilterDialog {
         self.shown = None;
         self.asked = None;
     }
+}
+
+/// A layer a filter is run on: its pixels and where they lie in the
+/// picture.
+#[derive(Clone, Debug)]
+pub(crate) struct Filtered {
+    pub id: EntityId,
+    pub held: RasterTile2D,
+    pub offset: [i64; 2],
 }
 
 /// `layer`, which lies at `offset` in the picture, with `filter` applied
@@ -284,88 +291,90 @@ fn rows(filter: &Filter) -> f32 {
 // ----- Keeping the result ----------------------------------------------------------
 
 impl SuePaint {
-    /// Keeps `filter`'s result on its layer and, for a tonal correction,
+    /// Keeps `dialog`'s result on its layer and, for a tonal correction,
     /// on every layer picked with it (Clip Studio Paint 5.0), as one step.
-    pub(crate) fn keep_filter(&mut self, cx: &mut AppletContext<'_>, filter: &FilterDialog) {
-        self.gpu.end_filter_previews();
-        if let Filter::Gradient { map } = &filter.filter {
+    pub(crate) fn keep_filter(&mut self, cx: &mut AppletContext<'_>, dialog: &FilterDialog) {
+        let filter = dialog.filter;
+        if let Filter::Gradient { map } = &filter {
             self.gradients.keep(map);
         }
-        let Some(after) = filter.result(filter.filter) else {
-            return;
-        };
-        filter.show(cx, &after);
-        let label = filter.filter.label();
-        let mut edit = crate::doc::Edit::new(label.clone());
-        let mut changed = false;
-        if let Some(patch) = crate::depth::patch(&filter.held, &after) {
-            edit = edit.then(sue_core::txn::RasterEdit::new(
-                filter.layer,
-                label.clone(),
-                vec![patch],
-            ));
-            changed = true;
+        let mut layers = vec![Filtered {
+            id: dialog.layer,
+            held: dialog.held.clone(),
+            offset: dialog.offset,
+        }];
+        if filter.to_text().is_some() && !dialog.merged {
+            layers.extend(self.picked_too(&cx.world.arena, dialog.layer));
         }
-        if filter.filter.to_text().is_some() && !filter.merged {
-            for (layer, patch) in self.correct_picked(cx, filter) {
-                edit = edit.then(sue_core::txn::RasterEdit::new(
-                    layer,
-                    label.clone(),
-                    vec![patch],
-                ));
-                changed = true;
-            }
-        }
-        if changed {
-            cx.record(ArenaEdit(edit));
-        }
-    }
-
-    /// Runs `dialog`'s filter on the other unlocked raster layers picked
-    /// with the current one, in place; answers each changed layer with
-    /// its patch, to record.
-    fn correct_picked(
-        &mut self,
-        cx: &mut AppletContext<'_>,
-        dialog: &FilterDialog,
-    ) -> Vec<(sue_core::EntityId, sue_core::txn::RasterPatch)> {
-        let (Some(picture), Some(picked)) =
-            (self.picture(), self.doc().map(|doc| doc.picked.clone()))
-        else {
-            return Vec::new();
-        };
-        let infos = doc::layers(&cx.world.arena, picture);
-        let mut out = Vec::new();
-        for layer in picked.into_iter().filter(|layer| *layer != dialog.layer) {
-            let Some(info) = infos.iter().find(|info| {
-                info.id == layer
-                    && info.kind == sue_model::picture::LayerKind::Raster
-                    && !info.locked
-                    && !doc::is_folder(&cx.world.arena, info.id)
-            }) else {
-                continue;
-            };
-            let Some(before) = doc::held(&cx.world.arena, layer) else {
-                continue;
-            };
-            let selection = dialog.selection.as_ref();
-            let Some(after) = filtered(&before, dialog.filter, selection, info.style.offset) else {
-                continue;
-            };
-            if let Some(patch) = crate::depth::patch(&before, &after)
+        // The preview stays until the result is there.
+        let (layer, mask) = (dialog.layer, dialog.mask.clone());
+        let held = dialog.dirty.then(|| dialog.held.clone());
+        let back = Box::new(move |paint: &mut Self, cx: &mut AppletContext<'_>| {
+            paint.gpu.end_filter_previews();
+            drop(mask);
+            if let Some(held) = held
                 && let Some(raster) = doc::raster_mut(&mut cx.world.arena, layer)
             {
-                *raster = after;
-                out.push((layer, patch));
+                *raster = held;
             }
-        }
-        if !out.is_empty()
-            && let Some(doc) = self.doc_mut()
-        {
-            doc.compositor
-                .refresh(&cx.world.arena, [0, 0, u32::MAX, u32::MAX]);
-        }
-        out
+        });
+        let selection = dialog.selection.clone();
+        self.filter_layers(cx, (filter, filter.label()), layers, selection, Some(back));
+    }
+
+    /// Runs a filter on `layers`, within `selection`, as one step of its
+    /// name; `back` takes away what a preview left, right before.
+    pub(crate) fn filter_layers(
+        &mut self,
+        cx: &mut AppletContext<'_>,
+        (filter, label): (Filter, String),
+        layers: Vec<Filtered>,
+        selection: Option<Selection>,
+        back: Option<Done>,
+    ) {
+        let size = |layer: &Filtered| pixels([layer.held.width(), layer.held.height()]);
+        let long = takes_long(layers.iter().map(size).sum());
+        let name = label.clone();
+        self.later_after(cx, &label, long, back, move |_, stop| {
+            let mut edits = Vec::new();
+            for layer in &layers {
+                if stop() {
+                    break;
+                }
+                let after = filtered(&layer.held, filter, selection.as_ref(), layer.offset)
+                    .ok_or_else(|| tr!("only-raster-layers-can-change"))?;
+                edits.extend(doc::replaced(layer.id, &name, &layer.held, after));
+            }
+            let mut edits = edits.into_iter();
+            let made = edits
+                .next()
+                .map(|first| edits.fold(first, |all, edit| all.then(edit)));
+            Ok(Self::kept(made, name.clone()))
+        });
+    }
+
+    /// The other unlocked raster layers picked with `layer`.
+    pub(crate) fn picked_too(&self, arena: &sue_core::Arena, layer: EntityId) -> Vec<Filtered> {
+        let (Some(picture), Some(doc)) = (self.picture(), self.doc()) else {
+            return Vec::new();
+        };
+        doc::layers(arena, picture)
+            .into_iter()
+            .filter(|info| {
+                info.id != layer
+                    && doc.picked.contains(&info.id)
+                    && info.kind == sue_model::picture::LayerKind::Raster
+                    && !info.locked
+                    && !doc::is_folder(arena, info.id)
+            })
+            .filter_map(|info| {
+                Some(Filtered {
+                    id: info.id,
+                    held: doc::held(arena, info.id)?,
+                    offset: info.style.offset,
+                })
+            })
+            .collect()
     }
 
     /// A filter's dialog, with the gradient sets read on first use.
@@ -1697,7 +1706,7 @@ fn filter_ui(
         &mut Params {
             colors: dialog.colors,
             library: Some(library),
-            layer: Some((&dialog.before, dialog.size)),
+            layer: Some((dialog.held.bytes().unwrap_or_default(), dialog.size)),
             pad: &mut dialog.pad,
         },
         theme,
@@ -1739,15 +1748,17 @@ fn quick_gallery(ui: &mut Ui, dialog: &mut FilterDialog, theme: &Theme) {
             ((height as f32 * scale) as u32).max(1),
         );
         let mut small = vec![0_u8; (tw * th * 4) as usize];
+        let before = dialog.held.bytes().unwrap_or_default();
         for y in 0..th {
             for x in 0..tw {
                 let (sx, sy) = (
                     ((x as f32 + 0.5) / scale) as u32,
                     ((y as f32 + 0.5) / scale) as u32,
                 );
-                let from = ((sy.min(height - 1) * width + sx.min(width - 1)) * 4) as usize;
+                let (sx, sy) = (sx.min(width - 1) as usize, sy.min(height - 1) as usize);
+                let from = (sy * width as usize + sx) * 4;
                 let to = ((y * tw + x) * 4) as usize;
-                if let Some(pixel) = dialog.before.get(from..from + 4) {
+                if let Some(pixel) = before.get(from..from + 4) {
                     small[to..to + 4].copy_from_slice(pixel);
                 }
             }

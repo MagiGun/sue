@@ -22,6 +22,7 @@ pub mod pattern;
 mod picked;
 #[cfg(test)]
 mod picked_tests;
+mod rewrite;
 mod source;
 pub mod swatches;
 mod tones;
@@ -55,7 +56,7 @@ pub use layers::{
 pub use lines_tones::{LinesAndTones, lines_and_tones};
 pub use masks::{
     MASK, MASK_CLASS, MASK_LINKED, MASK_ON, apply_mask, cover, delete_mask, mask_linked, mask_of,
-    mask_offset, mask_on, new_mask, set_mask_linked, shown_at,
+    mask_offset, mask_on, new_mask, new_mask_of, set_mask_linked, shown_at,
 };
 pub(crate) use order::key_above;
 pub use order::{key_below, keys_above, landing, move_block, reorder};
@@ -67,6 +68,7 @@ pub use picked::{
     rasterize_any, rasterize_at, rasterizes, set_layers, with_members,
 };
 pub(crate) use picked::{duplicate_block, duplicate_block_with, stand_in};
+pub use rewrite::{Covered, rewrite_over, rewrite_where};
 pub use tones::same_tone;
 
 use sue_core::txn::{Batch, RasterEdit, RasterPatch, Relate, SetProperty, SpawnEntity};
@@ -540,21 +542,7 @@ pub(crate) fn changed_rect(
     height: u32,
     pixel: u32,
 ) -> Option<RasterPatch> {
-    let mut bounds: Option<[u32; 4]> = None;
-    for y in 0..height {
-        let row = (y * width * pixel) as usize..((y + 1) * width * pixel) as usize;
-        let (a, b) = (&before[row.clone()], &after[row]);
-        if a == b {
-            continue;
-        }
-        let first = a.iter().zip(b).position(|(x, y)| x != y).unwrap_or(0) as u32 / pixel;
-        let last = a.iter().zip(b).rposition(|(x, y)| x != y).unwrap_or(0) as u32 / pixel + 1;
-        bounds = Some(match bounds {
-            Some([x0, y0, x1, _]) => [x0.min(first), y0, x1.max(last), y + 1],
-            None => [first, y, last, y + 1],
-        });
-    }
-    let [x0, y0, x1, y1] = bounds?;
+    let [x0, y0, x1, y1] = changed_bounds(before, after, width, height, pixel)?;
     let cut = |pixels: &[u8]| {
         let mut out = Vec::with_capacity(((x1 - x0) * (y1 - y0) * pixel) as usize);
         for y in y0..y1 {
@@ -572,6 +560,83 @@ pub(crate) fn changed_rect(
         after: cut(after),
         fine: None,
     })
+}
+
+/// The smallest rectangle `[x0, y0, x1, y1]` that holds every pixel in
+/// which `before` and `after` differ.
+pub(crate) fn changed_bounds(
+    before: &[u8],
+    after: &[u8],
+    width: u32,
+    height: u32,
+    pixel: u32,
+) -> Option<[u32; 4]> {
+    let mut bounds: Option<[u32; 4]> = None;
+    let across = width as usize * pixel as usize;
+    for y in 0..height {
+        let row = y as usize * across..(y as usize + 1) * across;
+        let (a, b) = (&before[row.clone()], &after[row]);
+        if a == b {
+            continue;
+        }
+        let first = a.iter().zip(b).position(|(x, y)| x != y).unwrap_or(0) as u32 / pixel;
+        let last = a.iter().zip(b).rposition(|(x, y)| x != y).unwrap_or(0) as u32 / pixel + 1;
+        bounds = Some(match bounds {
+            Some([x0, y0, x1, _]) => [x0.min(first), y0, x1.max(last), y + 1],
+            None => [first, y, last, y + 1],
+        });
+    }
+    bounds
+}
+
+/// The edit that has `layer`, whose pixels are `before`, hold `after`: the
+/// rectangle that changed, or the whole layer where that is much of a
+/// large one (it is put in place at once, and undo shares what the layer
+/// held). `None` when no pixel changed.
+#[must_use]
+pub fn replaced(
+    layer: EntityId,
+    label: &str,
+    before: &RasterTile2D,
+    after: RasterTile2D,
+) -> Option<Edit> {
+    let area = |[x0, y0, x1, y1]: [u32; 4]| u64::from(x1 - x0) * u64::from(y1 - y0);
+    let rect = crate::depth::changed(before, &after)?;
+    let whole = area([0, 0, after.width(), after.height()]);
+    let edit = Edit::new(label);
+    if whole > LARGE_LAYER && area(rect) * 4 > whole {
+        return Some(edit.then(sue_core::txn::ReplaceComponent::new(layer, after, label)));
+    }
+    let [x0, y0, x1, y1] = rect;
+    let patch = RasterPatch::between(before, &after, [x0, y0, x1 - x0, y1 - y0])?;
+    Some(edit.then(RasterEdit::new(layer, label, vec![patch])))
+}
+
+/// The pixels from which on a layer is large for [`replaced`].
+const LARGE_LAYER: u64 = 1 << 20;
+
+/// [`rewrite_deep`] as [`replaced`] makes it: for what changes a layer all
+/// over.
+///
+/// # Errors
+/// If the layer is not an 8-bit RGBA raster.
+pub fn rewrite_whole(
+    arena: &Arena,
+    layer: EntityId,
+    label: &str,
+    change: impl FnOnce(Pixels<'_>, u32, u32),
+) -> Result<Option<Edit>, String> {
+    let source = raster(arena, layer).ok_or(tr!("only-raster-layers-can-change"))?;
+    if source.format() != PixelFormat::Rgba8 || crate::depth::is_deep(arena, layer) {
+        let edit = rewrite_deep(arena, layer, label, change)?;
+        return Ok(edit.map(|edit| Edit::new(label).then(edit)));
+    }
+    let (width, height) = (source.width(), source.height());
+    let mut after = source.bytes().ok_or(tr!("layer-not-8-bit"))?.to_vec();
+    change(Pixels::Bytes(&mut after), width, height);
+    let after = RasterTile2D::from_bytes(width, height, PixelFormat::Rgba8, after)
+        .map_err(|error| error.to_string())?;
+    Ok(replaced(layer, label, source, after))
 }
 
 #[cfg(test)]

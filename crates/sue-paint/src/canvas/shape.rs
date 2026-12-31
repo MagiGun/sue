@@ -12,11 +12,13 @@ use egui::{Painter, Pos2, Shape, Stroke};
 use sue_core::{Arena, ReversibleTransaction as _};
 use sue_wm::{AppletContext, ArenaEdit};
 
+use crate::canvas::fill::{AreaTarget, bounds_of};
 use crate::color;
 use crate::doc;
 use crate::fill;
 use crate::rulers::{Rulers, Snap};
 use crate::select::{Aspect, Op, Selection};
+use crate::studio::later::takes_long;
 use crate::studio::{Doc, SuePaint};
 use crate::tools::{
     BEZIER_CURVE, CONTINUOUS_CURVE, CURVE, FIGURE_FILL, FIGURE_LINE, POLYGON, POLYLINE,
@@ -680,17 +682,9 @@ impl SuePaint {
         } else {
             area.polygon(&shape.points, Op::Replace);
         }
-        let selection = self.doc().and_then(|doc| doc.selection.clone());
-        let mask: Vec<u8> = (0..size[0] * size[1])
-            .map(|index| {
-                let (x, y) = (index % size[0], index / size[0]);
-                let inside = area.at(x, y)
-                    * selection
-                        .as_ref()
-                        .map_or(1.0, |selection| selection.at(x, y));
-                (inside * 255.0).round() as u8
-            })
-            .collect();
+        if let Some(selection) = self.doc().and_then(|doc| doc.selection.as_ref()) {
+            area.hold_to(selection);
+        }
         let (offset, alpha_lock, opacity) = (info.style.offset, info.alpha_locked, sub.tip.opacity);
         if both {
             // The fill in place, then the line over it: one undo step
@@ -698,15 +692,16 @@ impl SuePaint {
             let Some(before) = doc::held(&cx.world.arena, info.id) else {
                 return;
             };
-            let filled = doc::rewrite_deep(
+            let filled = doc::rewrite_where(
                 &cx.world.arena,
                 info.id,
                 &sub.name,
-                |pixels, width, height| {
-                    let layer = [width, height];
+                offset,
+                &area,
+                |pixels, doc::Covered { size, mask, .. }| {
                     crate::at_depth!(pixels, pixels => {
                         fill::paint_mask(
-                            pixels, layer, offset, &mask, size, rgb, opacity, alpha_lock,
+                            pixels, size, [0, 0], mask, size, rgb, opacity, alpha_lock,
                         );
                     });
                 },
@@ -725,25 +720,23 @@ impl SuePaint {
             self.stroke_line_over(points, sub, cx, Some((before, filled_rect)));
             return;
         }
-        if let Ok(Some(edit)) = doc::rewrite_deep(
-            &cx.world.arena,
-            info.id,
-            &sub.name,
-            |pixels, width, height| {
-                crate::at_depth!(pixels, pixels => fill::paint_mask(
-                    pixels,
-                    [width, height],
-                    offset,
-                    &mask,
-                    size,
-                    rgb,
-                    opacity,
-                    alpha_lock,
-                ));
-            },
-        ) {
-            Self::apply(cx, edit);
-        }
+        let target = AreaTarget {
+            id: info.id,
+            offset,
+            color: Some(rgb),
+            alpha_lock,
+            mask: false,
+        };
+        let (long, label) = (takes_long(bounds_of(&area)), sub.name.clone());
+        self.later(cx, &label.clone(), long, move |arena, _| {
+            let how = (opacity, sue_model::BlendMode::Normal);
+            let edit = target.lay(arena, &area, how, &label)?;
+            Ok(Box::new(|_, cx| {
+                if let Some(edit) = edit {
+                    Self::apply(cx, edit);
+                }
+            }))
+        });
     }
 
     /// The Figure tool's lines: `points` (picture pixels) drawn with the
@@ -873,7 +866,8 @@ fn selection_region(selection: &crate::select::Selection) -> sue_brush::paint::o
         x1: x1 as i32,
         y1: y1 as i32,
     };
-    sue_brush::paint::overflow::Region::from_cover(rect, |x, y| {
+    let selection = selection.clone();
+    sue_brush::paint::overflow::Region::asking(rect, move |x, y| {
         match (u32::try_from(x), u32::try_from(y)) {
             (Ok(x), Ok(y)) => selection.at(x, y),
             _ => 0.0,

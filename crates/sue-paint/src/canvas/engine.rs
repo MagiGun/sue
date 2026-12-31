@@ -402,7 +402,7 @@ fn anti_overflow(
         return None;
     }
     let size = sue_model::picture::size(arena.get_by_id(picture).ok()?)?;
-    let pixels = sue_picture::fill::reference(
+    let look = sue_picture::fill::Look::referring(
         arena,
         picture,
         size,
@@ -410,14 +410,16 @@ fn anti_overflow(
         &[],
         sue_picture::fill::Refer::Reference,
         sue_picture::fill::Exclude::default(),
+        None,
     )?;
-    let reference =
-        sue_core::RasterTile2D::from_bytes(size[0], size[1], sue_core::PixelFormat::Rgba8, pixels)
-            .ok()?;
-    let origin = [-offset[0] as i32, -offset[1] as i32];
-    let start = [at[0].floor() as i32, at[1].floor() as i32];
-    let region = Region::enclosing(&reference, origin, start, o.tolerance.clamp(0.01, 1.0))?;
-    Some(region.scaled(o.scaling))
+    // Off the picture nothing is enclosed.
+    let seed = [0, 1].map(|i| {
+        let place = i64::from(at[i].floor() as i32) + offset[i];
+        u32::try_from(place).unwrap_or(u32::MAX)
+    });
+    let threshold = o.tolerance.clamp(0.01, 1.0);
+    let area = sue_picture::fill::enclosed_by(&look, seed, threshold, o.scaling);
+    Some(selection_region(&area, offset))
 }
 
 /// `preset` with the paint behaviours Sub Tool Detail set. The texture's
@@ -2103,7 +2105,8 @@ fn selection_region(selection: &crate::select::Selection, offset: [i64; 2]) -> R
         x1: shift(x1, offset[0]),
         y1: shift(y1, offset[1]),
     };
-    Region::from_cover(rect, |x, y| {
+    let selection = selection.clone();
+    Region::asking(rect, move |x, y| {
         let (px, py) = (i64::from(x) + offset[0], i64::from(y) + offset[1]);
         match (u32::try_from(px), u32::try_from(py)) {
             (Ok(px), Ok(py)) => selection.at(px, py),

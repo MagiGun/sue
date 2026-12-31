@@ -11,6 +11,7 @@
 //! and the copies' coverage taken in. So what a person sees is what stays,
 //! and the lift records exactly what changed, as one undo step.
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -82,21 +83,19 @@ impl Lay {
                 }
             }
         }
-        if let Some((selection, place)) = &self.clip {
+        if let Some((selection, place)) = &self.clip
+            && any
+        {
             let [ox, oy] = key.origin();
-            for y in 0..TILE {
-                for x in 0..TILE {
-                    let at = (y * TILE + x) as usize;
-                    if out[at] == 0 {
-                        continue;
+            let (x, y) = (i64::from(ox) + place[0], i64::from(oy) + place[1]);
+            let tile = [x, y, x + i64::from(TILE), y + i64::from(TILE)];
+            match selection.even_over(tile) {
+                Some(u8::MAX) => {}
+                Some(0) => out.fill(0),
+                _ => {
+                    for (value, cover) in out.iter_mut().zip(selection.part(tile)) {
+                        *value = (f32::from(*value) * f32::from(cover) / 255.0).round() as u16;
                     }
-                    let px = i64::from(ox + x) + place[0];
-                    let py = i64::from(oy + y) + place[1];
-                    let cover = match (u32::try_from(px), u32::try_from(py)) {
-                        (Ok(px), Ok(py)) => selection.at(px, py),
-                        _ => 0.0,
-                    };
-                    out[at] = (f32::from(out[at]) * cover).round() as u16;
                 }
             }
         }
@@ -115,19 +114,37 @@ impl Lay {
         lives: &[Arc<LiveView>],
         place: [i64; 2],
     ) -> Vec<[u32; 4]> {
-        let covers: Vec<(TileKey, Option<Vec<u16>>)> = keys
-            .iter()
-            .map(|&key| (key, self.coverage(key, lives)))
-            .collect();
+        let covers = each(keys, |&key| (key, self.coverage(key, lives)));
+        self.paint(arena, |_| Cow::Borrowed(&covers[..]), place)
+    }
+
+    /// Paints the tiles `covers` gives for each target with the coverage
+    /// that comes with them, several at once, and answers as [`Self::lay`].
+    fn paint<'a>(
+        &mut self,
+        arena: &mut Arena,
+        covers: impl Fn(&Target) -> Cow<'a, [Covered]>,
+        place: [i64; 2],
+    ) -> Vec<[u32; 4]> {
         let ink = self.ink;
         let mut rects = Vec::new();
         for target in &mut self.targets {
+            let Some(raster) = crate::doc::raster(arena, target.id) else {
+                continue;
+            };
+            let covers = covers(target);
+            let painted = each(&covers, |(key, cover)| {
+                Painted::of(target, raster, *key, cover.as_deref(), ink)
+            });
             let Some(raster) = crate::doc::raster_mut(arena, target.id) else {
                 continue;
             };
-            for (key, cover) in &covers {
-                if let Some(rect) = lay_tile(target, raster, *key, cover.as_deref(), ink) {
-                    rects.push(picture_rect(rect, target.delta, place));
+            for ((key, _), painted) in covers.iter().zip(painted) {
+                let Some(painted) = painted else { continue };
+                painted.put(raster);
+                rects.push(picture_rect(painted.rect, target.delta, place));
+                if let Some(before) = painted.before {
+                    target.before.insert(*key, (painted.rect, before));
                 }
             }
         }
@@ -138,19 +155,8 @@ impl Lay {
     /// up, or one drawn again from its samples). Answers the picture
     /// rectangles, as [`Self::lay`].
     pub(crate) fn restore(&mut self, arena: &mut Arena, place: [i64; 2]) -> Vec<[u32; 4]> {
-        let mut rects = Vec::new();
-        for target in &mut self.targets {
-            let Some(raster) = crate::doc::raster_mut(arena, target.id) else {
-                continue;
-            };
-            let keys: Vec<TileKey> = target.before.keys().copied().collect();
-            for key in keys {
-                if let Some(rect) = lay_tile(target, raster, key, None, self.ink) {
-                    rects.push(picture_rect(rect, target.delta, place));
-                }
-            }
-        }
-        rects
+        let touched = |target: &Target| target.before.keys().map(|key| (*key, None)).collect();
+        self.paint(arena, touched, place)
     }
 
     /// What the stroke changed in each target, already applied: the pixels
@@ -164,13 +170,11 @@ impl Lay {
             };
             let mut keys: Vec<&TileKey> = target.before.keys().collect();
             keys.sort_unstable();
-            let patches: Vec<RasterPatch> = keys
-                .into_iter()
-                .filter_map(|key| {
-                    let (rect, before) = target.before.get(key)?;
-                    RasterPatch::capture_cut(raster, *rect, before).filter(|patch| !patch.is_same())
-                })
-                .collect();
+            let patches = each(&keys, |key| {
+                let (rect, before) = target.before.get(key)?;
+                RasterPatch::capture_cut(raster, *rect, before).filter(|patch| !patch.is_same())
+            });
+            let patches: Vec<RasterPatch> = patches.into_iter().flatten().collect();
             if !patches.is_empty() {
                 edits.push(RasterEdit::new(target.id, label, patches));
             }
@@ -214,71 +218,131 @@ fn pixel_samples(raster: &RasterTile2D) -> Option<usize> {
     }
 }
 
-/// Paints one stroke tile into one raster (see [`Lay::lay`]): what it
-/// held before is kept the first time, then the tile is painted from them.
-/// Answers the raster rectangle `[x, y, width, height]` it painted.
-fn lay_tile(
-    target: &mut Target,
-    raster: &mut RasterTile2D,
-    key: TileKey,
-    coverage: Option<&[u16]>,
+/// `work` on each of `items`, in their order, on as many threads as may be
+/// had while a stroke is laid.
+fn each<T: Sync, R: Send>(items: &[T], work: impl Fn(&T) -> R + Sync) -> Vec<R> {
+    // So many at a time that starting a thread for them is worth it.
+    const SOME: usize = 16;
+    let mut made: Vec<Option<R>> = items.iter().map(|_| None).collect();
+    sue_core::pixels::in_bands(&mut made, SOME, |band, slots| {
+        for (slot, item) in slots.iter_mut().zip(&items[band * SOME..]) {
+            *slot = Some(work(item));
+        }
+    });
+    made.into_iter().flatten().collect()
+}
+
+/// A stroke tile and how much of the stroke covers each of its pixels;
+/// nothing where it covers none.
+type Covered = (TileKey, Option<Vec<u16>>);
+
+/// One stroke tile as it is to be in one raster.
+struct Painted {
+    /// The rectangle of the raster it fills, `[x, y, width, height]`.
+    rect: [u32; 4],
+    samples: Samples,
+    /// What the raster held there, when this is the first time the stroke
+    /// covers it.
+    before: Option<RasterTile2D>,
+}
+
+/// Samples of a raster's depth.
+enum Samples {
+    Bytes(Vec<u8>),
+    Deep(Vec<u16>),
+}
+
+impl Painted {
+    /// Paints stroke tile `key` with `coverage` over what `raster` held
+    /// there before the stroke. `None` where there is nothing to paint.
+    fn of(
+        target: &Target,
+        raster: &RasterTile2D,
+        key: TileKey,
+        coverage: Option<&[u16]>,
+        ink: Ink,
+    ) -> Option<Self> {
+        let rect = tile_rect(key, target.delta, [raster.width(), raster.height()])?;
+        let per = pixel_samples(raster)?;
+        let kept = target.before.get(&key).map(|(_, before)| before);
+        let fresh = match kept {
+            Some(_) => None,
+            None => {
+                // Never covered, never changed: nothing to keep or paint.
+                coverage?;
+                Some(raster.cut(rect)?)
+            }
+        };
+        let before = kept.or(fresh.as_ref())?;
+        let [x, y, width, _] = rect;
+        let across = width as usize * per;
+        let [ox, oy] = key.origin();
+        // Where the rectangle starts inside the stroke tile.
+        let tx = (i64::from(x) + target.delta[0] - i64::from(ox)) as usize;
+        let ty = (i64::from(y) + target.delta[1] - i64::from(oy)) as usize;
+        // The coverage over row `r` of the rectangle; none where nothing
+        // covers it any more, and it goes back as it was.
+        let cover = |r: usize| {
+            let from = (ty + r) * TILE as usize + tx;
+            coverage.map(|coverage| &coverage[from..from + width as usize])
+        };
+        let samples = if raster.is_deep() {
+            let old = before.samples16()?;
+            Samples::Deep(lay_rows(&old, across, cover, ink, target.lock))
+        } else {
+            Samples::Bytes(lay_rows(before.bytes()?, across, cover, ink, target.lock))
+        };
+        Some(Self {
+            rect,
+            samples,
+            before: fresh,
+        })
+    }
+
+    /// Writes it into `raster`, whose other tiles stay as they are.
+    fn put(&self, raster: &mut RasterTile2D) {
+        let [x, y, width, _] = self.rect;
+        let new = match &self.samples {
+            Samples::Bytes(new) => new,
+            Samples::Deep(new) => {
+                raster.write16(self.rect, new);
+                return;
+            }
+        };
+        let Some(per) = pixel_samples(raster) else {
+            return;
+        };
+        let (stride, across) = (raster.width() as usize * per, width as usize * per);
+        let Some(bytes) = raster.bytes_mut_in(self.rect) else {
+            return;
+        };
+        for (r, new) in new.chunks_exact(across).enumerate() {
+            let start = (y as usize + r) * stride + x as usize * per;
+            bytes[start..start + across].copy_from_slice(new);
+        }
+    }
+}
+
+/// `old`, rows of `across` samples, painted with the coverage of each row.
+fn lay_rows<'a, S: Channel + Depth>(
+    old: &[S],
+    across: usize,
+    cover: impl Fn(usize) -> Option<&'a [u16]>,
     ink: Ink,
-) -> Option<[u32; 4]> {
-    let size = [raster.width(), raster.height()];
-    let rect = tile_rect(key, target.delta, size)?;
-    let per = pixel_samples(raster)?;
-    let before = match target.before.entry(key) {
-        std::collections::hash_map::Entry::Occupied(kept) => &kept.into_mut().1,
-        std::collections::hash_map::Entry::Vacant(free) => {
-            // Never covered, never changed: nothing to keep or paint.
-            coverage?;
-            let held = raster.cut(rect)?;
-            &free.insert((rect, held)).1
-        }
-    };
-    let [x, y, width, _] = rect;
-    let stride = size[0] as usize * per;
-    let length = width as usize * per;
-    let [ox, oy] = key.origin();
-    // Where the rectangle starts inside the stroke tile.
-    let tx = (i64::from(x) + target.delta[0] - i64::from(ox)) as usize;
-    let ty = (i64::from(y) + target.delta[1] - i64::from(oy)) as usize;
-    let lock = target.lock;
-    // The coverage over row `r` of the rectangle; none where nothing
-    // covers it any more, and it goes back as it was.
-    let cover = |r: usize| {
-        let from = (ty + r) * TILE as usize + tx;
-        coverage.map(|coverage| &coverage[from..from + width as usize])
-    };
-    if raster.is_deep() {
-        let old = before.samples16()?;
-        let mut new = old.clone();
-        let mut row = vec![0_u16; width as usize * 4];
-        for (r, (out, old)) in new
-            .chunks_exact_mut(length)
-            .zip(old.chunks_exact(length))
-            .enumerate()
-        {
-            lay_row(out, old, cover(r), ink, lock, &mut row);
-        }
-        raster.write16(rect, &new);
-        return Some(rect);
+    lock: bool,
+) -> Vec<S> {
+    let mut new = old.to_vec();
+    let mut row = Vec::new();
+    for (r, (out, old)) in new
+        .chunks_exact_mut(across)
+        .zip(old.chunks_exact(across))
+        .enumerate()
+    {
+        let cover = cover(r);
+        row.resize(cover.map_or(0, <[u16]>::len) * 4, S::ZERO);
+        lay_row(out, old, cover, ink, lock, &mut row);
     }
-    let before = before.bytes()?;
-    let bytes = raster.bytes_mut()?;
-    let mut row = vec![0_u8; width as usize * 4];
-    for (r, old) in before.chunks_exact(length).enumerate() {
-        let start = (y as usize + r) * stride + x as usize * per;
-        lay_row(
-            &mut bytes[start..start + length],
-            old,
-            cover(r),
-            ink,
-            lock,
-            &mut row,
-        );
-    }
-    Some(rect)
+    new
 }
 
 /// Paints one row of a layer (four samples a pixel) or a mask (one) from

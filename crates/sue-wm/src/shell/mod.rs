@@ -917,6 +917,14 @@ impl Shell {
     }
 
     fn undo(&mut self, io: &mut ShellIo<'_>, redo: bool) {
+        if let Some(page) = self.page.clone() {
+            let theme = self.theme.clone();
+            let view = self.view(Instant::now(), 0.0);
+            let (applets, mut cx) = split(io, &theme, view);
+            if let Some(applet) = applets.get_mut(&page) {
+                applet.before_history(&mut cx);
+            }
+        }
         let outcome = crate::applet::step_history(io.typing, io.history, io.world, redo);
         match outcome {
             Ok(true) => {}
