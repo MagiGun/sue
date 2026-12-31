@@ -195,6 +195,40 @@ fn frames_without_time_come_to_the_same_picture() {
     );
 }
 
+/// Tiles far slower than the ones before (a layer has a mask now) are cut
+/// off when the time is up. The next frames go on with the ones left out,
+/// and what was measured is known from then on.
+#[test]
+fn a_look_that_takes_too_long_goes_on_in_the_next_frame() {
+    let mut dice = Dice(0x0051_0E57);
+    let size = [900, 700];
+    let (arena, picture) = busy_picture(size, &mut dice);
+    let whole = reference(&arena, picture, None);
+    let mut screen = windowed(&arena, picture);
+    let all = [0, 0, size[0], size[1]];
+    let hurried = Look {
+        budget: Duration::ZERO,
+        ..look(all, 0.5)
+    };
+    let known = Rate {
+        tiles: 1e12,
+        points: 1e12,
+    };
+    screen.window.as_mut().unwrap().rates = [known; 2];
+    let mut frames = 0;
+    while screen.look(&arena, &hurried) {
+        frames += 1;
+        assert!(frames < 4000, "the window settles");
+        let wide = screen.window.as_mut().unwrap();
+        assert!(frames > 1 || wide.rates[0].tiles < known.tiles, "learned");
+        // Forgotten again: each frame begins as wrong as the first.
+        wide.rates = [known; 2];
+        screen.sync(&arena);
+    }
+    shows(&screen.window().unwrap(), &whole, size, all, "settled");
+    shows(&screen.overview().unwrap(), &whole, size, all, "overview");
+}
+
 /// What a texture that takes only the rectangles told holds.
 struct Texture {
     id: u64,

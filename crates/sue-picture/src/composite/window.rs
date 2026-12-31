@@ -61,6 +61,11 @@ const LEAST: Duration = Duration::from_millis(3);
 /// shows.
 const FIRST: Duration = Duration::from_millis(120);
 
+/// How many times its time a look may take. How fast tiles are made is
+/// known from the ones before, which may have been far cheaper: a layer
+/// without the mask it has now.
+const OVER: f64 = 2.0;
+
 /// How a canvas looks at a large picture in one frame (see
 /// [`Compositor::look`]).
 #[derive(Clone, Copy, Debug)]
@@ -1011,7 +1016,7 @@ impl Compositor {
             } else {
                 stale.len().min((fits as usize).max(threads * 16))
             };
-            maker.run(wide, true, &stale[..done], points);
+            done = maker.run(wide, true, &stale[..done], points, time);
         }
         if !still {
             // The Navigator follows a stroke at a glance.
@@ -1020,7 +1025,7 @@ impl Compositor {
                 let fits = (wide.rates[beside].points * left() * 0.5) as usize
                     / (GLANCE * GLANCE) as usize;
                 let count = behind.len().min(fits);
-                maker.run(wide, false, &behind[..count], GLANCE);
+                maker.run(wide, false, &behind[..count], GLANCE, left());
             }
             self.looks = looks;
             return done < stale.len();
@@ -1050,9 +1055,13 @@ impl Compositor {
                         break;
                     }
                     let count = count.clamp(threads, 2048).min(list.len() - at);
-                    maker.run(wide, turn == 0 || turn == 2, &list[at..at + count], points);
+                    let some = &list[at..at + count];
+                    let count = maker.run(wide, turn == 0 || turn == 2, some, points, left());
                     at += count;
                     done += count;
+                    if count < some.len() {
+                        break;
+                    }
                 }
                 if at < list.len() {
                     waits = true;
@@ -1103,19 +1112,28 @@ impl Maker<'_> {
     }
 
     /// Makes `tiles` of the canvas's window (or the overview) from
-    /// `points` by `points` places each, on every core.
-    fn run(&mut self, wide: &mut Wide, view: bool, tiles: &[u32], points: u32) {
+    /// `points` by `points` places each, on every core, for `time`
+    /// seconds, or [`OVER`] times that. How many it came to: the others
+    /// stay as they are.
+    fn run(&mut self, wide: &mut Wide, view: bool, tiles: &[u32], points: u32, time: f64) -> usize {
         if tiles.is_empty() {
-            return;
+            return 0;
         }
         let started = Instant::now();
+        let late = LEAST.max(Duration::from_secs_f64(time * OVER));
+        let threads = self.threads;
+        // Some at any rate, or it would never be done.
+        let in_time = |index: usize| index < threads || started.elapsed() < late;
         let small = wide.overview.side;
         let side = if view { wide.views[0].side } else { small };
         let grid = self.grid;
-        let mut made = Vec::with_capacity(tiles.len());
-        let mut order = Vec::with_capacity(tiles.len());
+        let mut made: Vec<(u32, Made)> = Vec::with_capacity(tiles.len());
         if self.area && points == TILE {
             for group in nearby(grid, tiles) {
+                let before = made.len();
+                if !in_time(before) {
+                    break;
+                }
                 let bounds = group.iter().map(|tile| grid.rect(*tile)).reduce(
                     |[a, b, c, d], [x0, y0, x1, y1]| [a.min(x0), b.min(y0), c.max(x1), d.max(y1)],
                 );
@@ -1123,31 +1141,43 @@ impl Maker<'_> {
                     prepare(&mut self.layers, bounds);
                 }
                 let layers = &self.layers;
-                made.extend(each_index_on(self.threads, group.len(), |index| {
-                    make(layers, grid, group[index], points, side, small)
-                }));
-                order.extend(group);
+                let some = each_index_on(threads, group.len(), |index| {
+                    let make = || make(layers, grid, group[index], points, side, small);
+                    in_time(before + index).then(|| (group[index], make()))
+                });
+                made.extend(some.into_iter().flatten());
             }
         } else {
             let layers = &self.layers;
-            made = each_index_on(self.threads, tiles.len(), |index| {
-                make(layers, grid, tiles[index], points, side, small)
+            let some = each_index_on(threads, tiles.len(), |index| {
+                let make = || make(layers, grid, tiles[index], points, side, small);
+                in_time(index).then(|| (tiles[index], make()))
             });
-            order.extend_from_slice(tiles);
+            made.extend(some.into_iter().flatten());
         }
         let took = started.elapsed().as_secs_f64().max(1e-6);
         // Tiles of only paper cost nothing and say nothing of the rate.
         let costly = made
             .iter()
-            .filter(|made| made.exact == (points == TILE))
+            .filter(|(_, made)| made.exact == (points == TILE))
             .count() as f64;
-        if points == TILE && costly >= 8.0 {
+        // What came too late is known to be slow at once, and from few.
+        let cut = made.len() < tiles.len();
+        let enough = |many: f64| costly >= if cut { 1.0 } else { many };
+        let learned = |rate: f64, now: f64| {
+            if cut {
+                now.min(rate)
+            } else {
+                (rate + now) / 2.0
+            }
+        };
+        if points == TILE && enough(8.0) {
             let rate = &mut wide.rates[self.beside].tiles;
-            *rate = (*rate + costly / took) / 2.0;
-        } else if points < TILE && costly >= 32.0 {
+            *rate = learned(*rate, costly / took);
+        } else if points < TILE && enough(32.0) {
             let now = costly * f64::from(points * points) / took;
             let rate = &mut wide.rates[self.beside].points;
-            *rate = (*rate + now) / 2.0;
+            *rate = learned(*rate, now);
         }
         let hash = |tile: u32| {
             self.hashes
@@ -1155,7 +1185,7 @@ impl Maker<'_> {
                 .map_or(0, |hash| (*hash).max(1))
         };
         let mut both = Vec::new();
-        for (tile, made) in order.iter().zip(&made) {
+        for (tile, made) in &made {
             let state = if made.exact {
                 State::Exact
             } else {
@@ -1180,11 +1210,13 @@ impl Maker<'_> {
                 both.push(*tile);
             }
         }
+        let order: Vec<u32> = made.iter().map(|(tile, _)| *tile).collect();
         if view {
             wide.views[0].record(&order);
             wide.overview.record(&both);
         } else {
             wide.overview.record(&order);
         }
+        order.len()
     }
 }
