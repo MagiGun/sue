@@ -34,6 +34,7 @@ mod p87_cuts;
 mod p87_every;
 mod p87_redo;
 mod p87_transform;
+mod p87_walk;
 mod p9_figure_drag;
 mod p9_figure_drag_gpu;
 mod p9_filter_preview;
