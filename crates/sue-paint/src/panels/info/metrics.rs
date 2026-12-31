@@ -203,7 +203,11 @@ pub(super) fn details(
     }
     lines.push(tr!(
         "info-display",
-        size = size(doc.compositor.display().0.len() as u64)
+        size = size(
+            doc.compositor
+                .window_memory()
+                .unwrap_or(doc.compositor.display().0.len()) as u64
+        )
     ));
     let (used, limit) = doc.compositor.tile_memory();
     lines.push(tr!(

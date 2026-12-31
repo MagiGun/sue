@@ -454,6 +454,7 @@ impl Compositor {
     #[must_use]
     pub fn show_prepared(&mut self, arena: &Arena, frame: &PreparedFrame) -> bool {
         if self.live.is_some()
+            || self.window.is_some()
             || self.picture != frame.picture
             || self.view != frame.state.view
             || arena

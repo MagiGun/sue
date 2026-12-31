@@ -5,7 +5,7 @@
 use sue_core::{PixelFormat, RasterTile2D};
 
 use super::gather::{Correction, Layer, Source};
-use super::workers;
+use super::workers_now;
 use crate::doc::cover;
 
 /// The composited color of one pixel.
@@ -311,6 +311,80 @@ pub(super) fn picks_plain(layers: &[Layer<'_>], picks: &[Pick]) -> bool {
     })
 }
 
+/// Whether `layer` is plain (see [`Layer::plain`]) but for a stroke held
+/// still over it that can be laid on its rows (see
+/// [`super::LiveStroke::lay_row`]).
+fn plain_when_laid(layer: &Layer<'_>) -> bool {
+    layer.live.as_ref().is_some_and(|live| live.lays_rows())
+        && layer.plain_without_live()
+        && matches!(&layer.source, Source::Raster { raster, .. }
+            if raster.fine().is_none() && !raster.is_deep())
+        && layer.mask.is_none_or(|mask| mask.fine().is_none())
+}
+
+/// [`picks_plain`], taking also a layer with a stroke held still over it.
+pub(super) fn picks_laid(layers: &[Layer<'_>], picks: &[Pick]) -> bool {
+    picks.iter().all(|pick| {
+        let layer = &layers[pick.index];
+        match &layer.source {
+            Source::Group(members) => {
+                layer.plain_but_members() && picks_laid(members, &pick.members)
+            }
+            _ => layer.plain() || plain_when_laid(layer),
+        }
+    })
+}
+
+/// [`pick_rows`] for picture pixels `x0..x1`, with the stroke being
+/// painted laid on its layer's row (see [`picks_laid`]).
+pub(super) fn pick_laid<'a>(
+    layers: &'a [Layer<'_>],
+    picks: &[Pick],
+    y: u32,
+    [x0, x1]: [u32; 2],
+) -> Vec<RowSource<'a>> {
+    picks
+        .iter()
+        .map(|pick| {
+            let layer = &layers[pick.index];
+            if let Source::Group(members) = &layer.source {
+                return RowSource::Group(pick_laid(members, &pick.members, y, [x0, x1]));
+            }
+            let row = layer.row(y);
+            let (Some(live), Source::Raster { raster, offset }) = (&layer.live, &layer.source)
+            else {
+                return row;
+            };
+            let RowSource::Pixels { bytes, left, mask } = row else {
+                return row;
+            };
+            // The layer's own pixels of the span; past its edges there are
+            // none to paint on.
+            let from = i64::from(x0).max(left);
+            let to = i64::from(x1).min(left + bytes.len() as i64 / 4);
+            if from >= to {
+                return row;
+            }
+            let at = |x: i64| (x - left) as usize * 4;
+            // Where nothing was ever painted there is nothing to read.
+            let row = (i64::from(y) - offset[1]) as u32;
+            let blank =
+                raster.is_blank_over([(from - left) as u32, row, (to - left) as u32, row + 1]);
+            let mut own = if blank {
+                vec![0; at(to) - at(from)]
+            } else {
+                bytes[at(from)..at(to)].to_vec()
+            };
+            live.lay_row(from - offset[0], i64::from(y) - offset[1], &mut own);
+            RowSource::Laid {
+                bytes: own,
+                left: from,
+                mask,
+            }
+        })
+        .collect()
+}
+
 /// The layers `picks` keeps along picture row `y`, as [`Layer::row`]
 /// gives each.
 pub(super) fn pick_rows<'a>(layers: &'a [Layer<'_>], picks: &[Pick], y: u32) -> Vec<RowSource<'a>> {
@@ -404,8 +478,35 @@ pub(super) enum RowSource<'a> {
         left: i64,
         mask: Option<(MaskRow<'a>, Option<&'a [i8]>)>,
     },
+    /// [`Self::Pixels`] of a part of the row, with the stroke being
+    /// painted laid on it.
+    Laid {
+        bytes: Vec<u8>,
+        left: i64,
+        mask: Option<MaskRow<'a>>,
+    },
     /// A folder composited on its own: its members' rows.
     Group(Vec<RowSource<'a>>),
+}
+
+/// The straight RGBA of picture pixel `x` in a row of 8-bit pixels that
+/// starts at `left`; `None` when it is clear.
+#[inline]
+fn texel(bytes: &[u8], left: i64, mask: Option<&MaskRow<'_>>, x: u32) -> Option<[f32; 4]> {
+    let lx = i64::from(x) - left;
+    let mut source = if lx >= 0 && (lx as usize) * 4 < bytes.len() {
+        let p = &bytes[lx as usize * 4..lx as usize * 4 + 4];
+        if p[3] == 0 {
+            return None;
+        }
+        [unit(p[0]), unit(p[1]), unit(p[2]), unit(p[3])]
+    } else {
+        [0.0; 4]
+    };
+    if let Some(mask) = mask {
+        source[3] *= mask.at(x);
+    }
+    Some(source)
 }
 
 /// The straight RGBA of picture pixel `x` in a row of 16-bit samples that
@@ -432,6 +533,11 @@ impl Layer<'_> {
 
     /// [`Self::plain`] without looking at a folder's members.
     pub(super) fn plain_but_members(&self) -> bool {
+        self.live.is_none() && self.plain_without_live()
+    }
+
+    /// [`Self::plain_but_members`] but for a stroke being painted on it.
+    fn plain_without_live(&self) -> bool {
         let source = match &self.source {
             Source::Paper(_) | Source::Correction(_) => self.mask.is_none(),
             Source::Raster { raster, .. } => {
@@ -448,7 +554,6 @@ impl Layer<'_> {
         };
         source
             && self.outer.is_empty()
-            && self.live.is_none()
             && self.warp.is_none()
             && self.tint.is_none()
             && self.effects.is_plain()
@@ -626,26 +731,21 @@ fn lay_plain(
     let mut source = match row {
         RowSource::Paper(rgb) => [rgb[0], rgb[1], rgb[2], 1.0],
         RowSource::Correction(_) => [0.0; 4],
-        RowSource::Pixels { bytes, left, mask } => {
-            let lx = i64::from(x) - left;
-            let mut source = if lx >= 0 && (lx as usize) * 4 < bytes.len() {
-                let p = &bytes[lx as usize * 4..lx as usize * 4 + 4];
-                if p[3] == 0 {
-                    // A clear pixel, as most of a drawing's are: its
-                    // alpha stays 0 through mask, opacity and clipping,
-                    // and laying it on changes nothing.
-                    if !layer.style.clip {
-                        state.base_alpha = 0.0;
-                    }
-                    return;
-                }
-                [unit(p[0]), unit(p[1]), unit(p[2]), unit(p[3])]
-            } else {
-                [0.0; 4]
+        RowSource::Pixels { .. } | RowSource::Laid { .. } => {
+            let source = match row {
+                RowSource::Pixels { bytes, left, mask } => texel(bytes, *left, mask.as_ref(), x),
+                RowSource::Laid { bytes, left, mask } => texel(bytes, *left, mask.as_ref(), x),
+                _ => None,
             };
-            if let Some(mask) = mask {
-                source[3] *= mask.at(x);
-            }
+            let Some(source) = source else {
+                // A clear pixel, as most of a drawing's are: its alpha
+                // stays 0 through mask, opacity and clipping, and laying
+                // it on changes nothing.
+                if !layer.style.clip {
+                    state.base_alpha = 0.0;
+                }
+                return;
+            };
             source
         }
         RowSource::Deep {
@@ -699,6 +799,33 @@ pub(super) fn shown(color: [f32; 4], x: u32, y: u32) -> [u8; 4] {
     out
 }
 
+/// What a tile that shows only paper, fills and corrections of them (the
+/// `picks` of `layers`) shows, on the light and on the dark squares of
+/// the checkerboard; `None` when anything in it may differ from pixel to
+/// pixel.
+pub(super) fn flat(layers: &[Layer<'_>], picks: &[Pick]) -> Option<[[u8; 4]; 2]> {
+    fn even(layers: &[Layer<'_>], picks: &[Pick]) -> bool {
+        picks.iter().all(|pick| {
+            let layer = &layers[pick.index];
+            let source = match &layer.source {
+                Source::Paper(_) | Source::Solid(_) | Source::Correction(_) => true,
+                Source::Group(members) => even(members, &pick.members),
+                _ => false,
+            };
+            source
+                && layer.mask.is_none()
+                && layer.outer.is_empty()
+                && layer.live.is_none()
+                && layer.effects.is_plain()
+        })
+    }
+    if !even(layers, picks) {
+        return None;
+    }
+    let color = fold_picked(layers, picks, 0, 0);
+    Some([shown(color, 0, 0), shown(color, 8, 0)])
+}
+
 /// Composites pixels `x0..x1` of row `y` into `row` (the whole row of the
 /// screen image), over the checkerboard.
 pub(super) fn composite_span(layers: &[Layer<'_>], y: u32, x0: u32, x1: u32, row: &mut [u8]) {
@@ -740,7 +867,7 @@ pub(super) fn rows<T: Send>(
     let threads = if pixels < 1 << 16 {
         1
     } else {
-        workers().clamp(1, 32)
+        workers_now().clamp(1, 32)
     };
     if threads <= 1 || count < 2 {
         for (index, row) in buffer.chunks_mut(stride).enumerate() {

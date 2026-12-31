@@ -337,3 +337,157 @@ fn rapid_brush_frames() {
         );
     }
 }
+
+/// A host that takes textures as a graphics card without Vulkan does: a
+/// copy of what changed.
+#[derive(Default)]
+struct Card {
+    held: std::collections::HashMap<u64, (u64, Vec<u8>)>,
+    sent: Arc<std::sync::atomic::AtomicUsize>,
+}
+
+impl sue_platform::TextureUpload for Card {
+    fn texture(
+        &mut self,
+        key: u64,
+        version: u64,
+        size: [u32; 2],
+        channels: u8,
+        pixels: &[u8],
+        nearest: bool,
+    ) -> Option<egui::TextureId> {
+        self.texture_changed(key, version, size, channels, pixels, nearest, &|_| None)
+    }
+
+    fn texture_changed(
+        &mut self,
+        key: u64,
+        version: u64,
+        size: [u32; 2],
+        channels: u8,
+        pixels: &[u8],
+        _nearest: bool,
+        changed: &dyn Fn(u64) -> Option<Vec<[u32; 4]>>,
+    ) -> Option<egui::TextureId> {
+        let id = Some(egui::TextureId::User(key));
+        let had = self.held.get(&key).map(|(version, _)| *version);
+        if had == Some(version) {
+            return id;
+        }
+        let rects = had.and_then(changed);
+        let held = self.held.entry(key).or_default();
+        held.0 = version;
+        let mut sent = 0;
+        match rects.filter(|_| held.1.len() == pixels.len()) {
+            Some(rects) => {
+                for [x0, y0, x1, y1] in rects {
+                    for y in y0..y1 {
+                        let row = |x: u32| {
+                            (y as usize * size[0] as usize + x as usize) * usize::from(channels)
+                        };
+                        held.1[row(x0)..row(x1)].copy_from_slice(&pixels[row(x0)..row(x1)]);
+                        sent += row(x1) - row(x0);
+                    }
+                }
+            }
+            None => {
+                held.1 = pixels.to_vec();
+                sent = pixels.len();
+            }
+        }
+        self.sent
+            .fetch_add(sent, std::sync::atomic::Ordering::Relaxed);
+        id
+    }
+}
+
+/// A 900 px G-pen on a canvas of 15,095 by 16,517 pixels seen whole, as a
+/// tester drew on a small computer: what the window waits for. Run it with
+/// few cores (`start /affinity 3`) and look at the longest frames.
+#[test]
+#[ignore = "a benchmark: prints the interface's frame times"]
+fn huge_canvas_frames_benchmark() {
+    let side = |key: &str, or: u32| {
+        std::env::var(key)
+            .ok()
+            .and_then(|side| side.parse().ok())
+            .unwrap_or(or)
+    };
+    let (width, height) = (side("SUE_WIDE", 15_095), side("SUE_HIGH", 16_517));
+    let brush = std::env::var("SUE_BRUSH").unwrap_or_else(|_| "pen.G-pen".to_owned());
+    let size = side("SUE_SIZE", 900);
+    // As the window's own loop does.
+    sue_platform::serve_interface_first();
+    let (runtime, root) = runtime("huge-canvas");
+    last_canvas(&root, width, height);
+    let began = Instant::now();
+    let mut driver = PaintDriver::with(runtime, root);
+    let card = Card::default();
+    let sent = Arc::clone(&card.sent);
+    driver.textures = Some(Box::new(card));
+    driver.command("view.fit");
+    driver.command(&format!("subtool.{brush}"));
+    driver.settle(3);
+    // As large as the command bar says.
+    let shown = |driver: &PaintDriver| -> f32 {
+        let texts = driver.texts.iter();
+        let mut sizes = texts.filter_map(|(text, _)| text.strip_suffix("\npx")?.parse().ok());
+        sizes.next().expect("the brush size")
+    };
+    while shown(&driver) < size as f32 {
+        driver.command("brush.bigger");
+        driver.settle(1);
+    }
+    let size = shown(&driver);
+    driver.settle(3);
+    println!(
+        "{width}x{height}, {brush} {size} px; open after {:?}",
+        began.elapsed()
+    );
+    let taken = || sent.swap(0, std::sync::atomic::Ordering::Relaxed) >> 20;
+    taken();
+    let middle = paint_middle(&driver.runtime);
+    let ms = |time: Duration| format!("{:.0}", time.as_secs_f64() * 1000.0);
+    for run in 0..3 {
+        let points = scribble(middle, vec2(240.0, 260.0), 120);
+        let depth = driver.runtime.engine.history.depth();
+        driver.step(vec![Event::PointerMoved(points[0])]);
+        let start = Instant::now();
+        driver.step(vec![button(points[0], true)]);
+        let press = start.elapsed();
+        let mut frames = Vec::new();
+        let drawing = Instant::now();
+        for (index, &at) in points[1..].iter().enumerate() {
+            let start = Instant::now();
+            driver.step(vec![Event::PointerMoved(at)]);
+            frames.push(start.elapsed());
+            // A hand's pace.
+            let due = Duration::from_millis(16 * (index as u64 + 1));
+            std::thread::sleep(due.saturating_sub(drawing.elapsed()));
+        }
+        let drawn = drawing.elapsed();
+        let start = Instant::now();
+        driver.step(vec![button(*points.last().unwrap(), false)]);
+        let lift = start.elapsed();
+        let mut after = Vec::new();
+        let start = Instant::now();
+        until_steps(&mut driver, depth + 1, &mut after);
+        let landed = start.elapsed();
+        for _ in 0..4 {
+            let start = Instant::now();
+            driver.step(Vec::new());
+            after.push(start.elapsed());
+        }
+        let list: Vec<String> = frames.iter().map(|time| ms(*time)).collect();
+        println!(
+            "stroke {run}: press {} ms, 120 moves in {} ms (hand: 1920), lift {} ms, landed after {} ms, worst after {} ms, sent {} MB\n  {}",
+            ms(press),
+            ms(drawn),
+            ms(lift),
+            ms(landed),
+            ms(after.iter().copied().max().unwrap_or_default()),
+            taken(),
+            list.join(" ")
+        );
+    }
+}

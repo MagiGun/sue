@@ -30,6 +30,7 @@ mod fill;
 pub(crate) use fill::tests::with_layers as with_test_layers;
 pub(crate) mod gpu;
 mod input;
+pub(crate) mod large;
 mod lay;
 pub(crate) mod lines;
 pub(crate) mod marks;

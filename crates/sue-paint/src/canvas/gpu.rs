@@ -185,6 +185,8 @@ enum Path {
     Unknown,
     Chosen(bool, Why),
     Proof,
+    /// Shown from a window of the screen's size (see `canvas::large`).
+    Large,
     Recording,
     Busy,
     Unsupported(&'static str),
@@ -246,6 +248,7 @@ impl CanvasReport {
             Path::Unknown => tr!("canvas-decided-when-shown"),
             Path::Chosen(on_gpu, why) => explain(on_gpu, why),
             Path::Proof => tr!("info-cpu-proof"),
+            Path::Large => tr!("info-cpu-large"),
             Path::Recording => tr!("info-cpu-recording"),
             Path::Busy => tr!("info-cpu-busy"),
             Path::Unsupported(reason) => tr!("info-cpu-unsupported", reason = reason),
@@ -482,7 +485,10 @@ impl SuePaint {
             return;
         }
         let (wanted, why) = self.gpu.wanted(cx, key);
-        let use_gpu = wanted && !self.proof_on && !self.timelapse_recording(index, cx);
+        let fits = self
+            .picture_size(index, &cx.world.arena)
+            .is_none_or(super::large::fits_gpu);
+        let use_gpu = wanted && fits && !self.proof_on && !self.timelapse_recording(index, cx);
         let Some(doc) = self.docs.get_mut(index) else {
             return;
         };
@@ -499,6 +505,8 @@ impl SuePaint {
         let failed = self.gpu.shows.get(&key).is_some_and(|show| show.failed);
         let mut path = if !wanted {
             Path::Chosen(false, why)
+        } else if !fits {
+            Path::Large
         } else if self.proof_on {
             Path::Proof
         } else if !use_gpu {
@@ -593,12 +601,16 @@ impl SuePaint {
         within: Option<([u32; 4], u32, std::time::Duration)>,
         cx: &AppletContext<'_>,
     ) {
+        let arena = &cx.world.arena;
+        let large = self
+            .picture_size(index, arena)
+            .is_some_and(super::large::is_large);
         let Some(doc) = self.docs.get_mut(index) else {
             return;
         };
-        let arena = &cx.world.arena;
-        if doc.compositor.is_parked() {
-            resume_cpu(arena, &mut doc.compositor, self.clean.get_mut(&doc.picture));
+        if doc.compositor.is_parked() || doc.compositor.keeps_window() != large {
+            let saved = self.clean.get_mut(&doc.picture);
+            super::large::keep(arena, &mut doc.compositor, large, saved);
             return;
         }
         match within {
@@ -682,24 +694,18 @@ impl SuePaint {
         }
     }
 
+    /// The size of tab `index`'s picture.
+    fn picture_size(&self, index: usize, arena: &Arena) -> Option<[u32; 2]> {
+        let doc = self.docs.get(index)?;
+        sue_model::picture::size(arena.get_by_id(doc.picture).ok()?)
+    }
+
     /// Whether tab `index`'s picture records a timelapse, which reads the
     /// CPU's screen image.
     fn timelapse_recording(&self, index: usize, cx: &AppletContext<'_>) -> bool {
         self.docs
             .get(index)
             .is_some_and(|doc| self.recording(&cx.world.arena, doc.picture))
-    }
-}
-
-/// Keep a clean tab clean across a GPU fallback. An edit on the same
-/// tick as a fallback still needs to invalidate its old saved version.
-fn resume_cpu(arena: &Arena, screen: &mut crate::composite::Compositor, saved: Option<&mut u64>) {
-    screen.sync(arena);
-    let clean = saved.filter(|version| **version == screen.display().2);
-    screen.unpark();
-    screen.sync(arena);
-    if let Some(version) = clean {
-        *version = screen.display().2;
     }
 }
 
@@ -732,13 +738,13 @@ mod report_tests {
         screen.sync(&arena);
         let mut saved = screen.display().2;
         screen.park();
-        resume_cpu(&arena, &mut screen, Some(&mut saved));
+        super::super::large::keep(&arena, &mut screen, false, Some(&mut saved));
         assert_eq!(saved, screen.display().2);
         screen.park();
         let layer = crate::doc::layers(&arena, picture).last().unwrap().id;
         let mut change = sue_core::txn::SetProperty::new(layer, sue_model::picture::OPACITY, 0.42);
         change.apply(&mut arena).unwrap();
-        resume_cpu(&arena, &mut screen, Some(&mut saved));
+        super::super::large::keep(&arena, &mut screen, false, Some(&mut saved));
         assert_ne!(saved, screen.display().2);
     }
 

@@ -266,17 +266,29 @@ impl SuePaint {
                 );
                 // The canvas's own texture: only what changed goes up.
                 let compositor = &doc.compositor;
-                if let Some(texture) = gpu_texture.or_else(|| {
-                    cx.textures.texture_changed(
-                        texture_key(doc.picture, 0),
-                        version,
-                        size,
-                        4,
-                        pixels,
-                        doc.view.zoom >= 2.0,
-                        &|since| compositor.changed_since(since),
-                    )
-                }) {
+                if let Some(image) = compositor.overview() {
+                    // Of a large picture, the small image of all of it.
+                    if let Some(texture) = doc.window_texture(&image, false, cx) {
+                        ui.painter().image(
+                            texture,
+                            thumb,
+                            crate::canvas::large::window_uv(&image, size),
+                            crate::panels::run_button::UNTINTED,
+                        );
+                    }
+                } else if !compositor.keeps_window()
+                    && let Some(texture) = gpu_texture.or_else(|| {
+                        cx.textures.texture_changed(
+                            texture_key(doc.picture, 0),
+                            version,
+                            size,
+                            4,
+                            pixels,
+                            doc.view.zoom >= 2.0,
+                            &|since| compositor.changed_since(since),
+                        )
+                    })
+                {
                     ui.painter().image(
                         texture,
                         thumb,

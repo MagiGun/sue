@@ -1833,7 +1833,9 @@ impl SuePaint {
             && keep.is_none()
             && origin_revision == cx.arena().revision())
         .then_some(origin_revision);
-        let (edits, rects) = match lay {
+        // Its edits, every rectangle it changed, and the ones among them
+        // it was not last shown in as it ended.
+        let (edits, rects, tail) = match lay {
             Some(mut lay) => {
                 // The last of what the workers laid, then what changed.
                 let mut keys: Vec<_> = finished
@@ -1844,7 +1846,7 @@ impl SuePaint {
                 keys.sort_unstable();
                 keys.dedup();
                 let rects = lay.lay(&mut cx.world.arena, &keys, &lives, offset);
-                (lay.edits(&cx.world.arena, &label), rects)
+                (lay.edits(&cx.world.arena, &label), rects, None)
             }
             None => {
                 let edit = finished
@@ -1871,22 +1873,24 @@ impl SuePaint {
                     .flat_map(sue_brush::worker::Stroke::take_dirty)
                     .map(|key| key.origin())
                     .collect();
+                let tail = tile_rects(origins.iter().copied(), offset);
                 if let Some(edit) = &edit {
                     origins.extend(edit.patches().iter().map(|p| [p.x as i32, p.y as i32]));
                 }
                 origins.sort_unstable_by_key(|[x, y]| (*y, *x));
                 origins.dedup();
                 let rects = tile_rects(origins.into_iter(), offset);
-                (edit.into_iter().collect(), rects)
+                (edit.into_iter().collect(), rects, Some(tail))
             }
         };
         // The stroke is in its rasters now (or lost): nothing more is
         // shown of it, and what it changed is shown from them.
-        for live in &lives {
-            live.end();
-        }
+        let shown: Vec<_> = lives.iter().map(|live| live.end_apart()).collect();
         if let Some(doc) = self.docs.get_mut(self.active) {
-            doc.compositor.set_live(&cx.world.arena, None);
+            let arena = &cx.world.arena;
+            if plane.is_some() || rects.is_empty() {
+                doc.compositor.set_live(arena, None);
+            }
             if plane.is_some() {
                 // A tap may have landed before its first live frame.
                 // The camera can see pixels with negative source offsets,
@@ -1895,10 +1899,19 @@ impl SuePaint {
             } else if rects.is_empty() {
                 doc.compositor.accept(&cx.world.arena, layer);
             } else {
+                let tail = tail.as_ref().unwrap_or(&rects);
                 doc.compositor
-                    .refresh_view(&cx.world.arena, &rects, Some(layer), visible, step);
+                    .land(arena, layer, &rects, tail, (visible, step));
             }
         }
+        // Freeing a large stroke takes longer than a frame has. After the
+        // canvas took it over, which goes on fewer cores while the pool
+        // is busy.
+        let pool = self.extras.strokes.pool();
+        let _ = pool.spawn("free a stroke", move |_| {
+            drop((shown, finished));
+            Ok(())
+        });
         let mut edits: Vec<_> = edits.into_iter().filter(|edit| !edit.is_empty()).collect();
         if edits.is_empty() {
             return;

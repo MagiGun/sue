@@ -146,6 +146,24 @@ impl SuePaint {
             return;
         }
         let (pixels, size, version) = image.display();
+        let whole;
+        let (pixels, size) = if image.keeps_window() {
+            // Of a large picture the small image, once it shows this state.
+            let stamp = Stamp {
+                node: cx.history.cursor(),
+                version,
+            };
+            match (tips.captured != Some(stamp)).then(|| image.overview_pixels()) {
+                Some(Some(small)) => whole = small,
+                _ => {
+                    tips.waiting = None;
+                    return;
+                }
+            }
+            (whole.0.as_slice(), whole.1)
+        } else {
+            (pixels, size)
+        };
         tips.observe(
             cx.history,
             ui.ctx().cumulative_frame_nr(),

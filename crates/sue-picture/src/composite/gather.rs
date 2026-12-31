@@ -8,7 +8,7 @@ use std::collections::HashSet;
 use sue_core::{Arena, ComponentKind, EntityId, PixelFormat, RasterTile2D};
 use sue_model::picture::{self, LayerKind, LayerStyle};
 
-use super::{Compositor, FrameView, LiveStroke, RenderOptions, split};
+use super::{Compositor, FrameView, LiveStroke, RenderOptions};
 
 #[cfg(test)]
 mod bilinear_tests;
@@ -211,51 +211,105 @@ pub(super) struct Occupancy {
 
 impl Occupancy {
     /// The tiles of a picture of `size` that `raster` (8-bit RGBA, placed
-    /// at `offset`) covers with anything.
-    fn of(raster: &RasterTile2D, offset: [i64; 2], size: [u32; 2]) -> Option<Self> {
+    /// at `offset`) covers with anything. `before` is what was found when
+    /// its tiles had the revisions given with it: only the tiles written
+    /// since are read again, so a stroke on a huge layer costs what it
+    /// painted. Tiles never written are not read at all.
+    fn of(
+        raster: &RasterTile2D,
+        offset: [i64; 2],
+        size: [u32; 2],
+        before: Option<(&Self, &[u64])>,
+    ) -> Option<Self> {
         if raster.format() != PixelFormat::Rgba8 {
             return None;
         }
-        let bytes = raster.bytes()?;
-        let fine = raster.fine();
+        raster.bytes()?;
         let columns = size[0].div_ceil(OCCUPANCY_TILE);
         let rows = size[1].div_ceil(OCCUPANCY_TILE);
         let count = (columns * rows) as usize;
-        let mut bits = vec![0_u64; count.div_ceil(64)];
-        let (width, height) = (i64::from(raster.width()), i64::from(raster.height()));
-        let stride = width as usize * 4;
-        for ly in 0..height {
-            let py = ly + offset[1];
-            if py < 0 || py >= i64::from(size[1]) {
+        let now = raster.tile_revisions();
+        let before = before.filter(|(tiles, seen)| {
+            seen.len() == now.len() && tiles.bits.len() == count.div_ceil(64)
+        });
+        let mut found = Self {
+            columns,
+            bits: before.map_or_else(
+                || vec![0; count.div_ceil(64)],
+                |(tiles, _)| tiles.bits.clone(),
+            ),
+        };
+        let side = i64::from(sue_core::pixels::TILE_SIZE);
+        let across = i64::from(raster.width().div_ceil(sue_core::pixels::TILE_SIZE));
+        let mut look = std::collections::BTreeSet::new();
+        for (index, revision) in now.iter().enumerate() {
+            let old = before.map(|(_, seen)| seen[index]);
+            if old == Some(*revision) || (old.is_none() && raster.is_blank_tile(index)) {
                 continue;
             }
-            let ty = py as u32 / OCCUPANCY_TILE;
-            let row = &bytes[ly as usize * stride..(ly as usize + 1) * stride];
-            // Picture x from the first column the layer reaches, tile by tile.
-            let mut px = offset[0].max(0);
-            let end = (offset[0] + width).min(i64::from(size[0]));
-            while px < end {
-                let tx = px as u32 / OCCUPANCY_TILE;
-                let tile_end = (i64::from((tx + 1) * OCCUPANCY_TILE)).min(end);
-                let index = (ty * columns + tx) as usize;
-                if bits[index / 64] & (1 << (index % 64)) == 0 {
-                    let from = (px - offset[0]) as usize * 4;
-                    let to = (tile_end - offset[0]) as usize * 4;
-                    // Paint of 16 bits may be too thin for a byte to show.
-                    let thin = || {
-                        fine.is_some_and(|fine| {
-                            let row = &fine[ly as usize * stride..][from..to];
-                            row.as_chunks::<4>().0.iter().any(|p| p[3] != 0)
-                        })
-                    };
-                    if row[from..to].as_chunks::<4>().0.iter().any(|p| p[3] != 0) || thin() {
-                        bits[index / 64] |= 1 << (index % 64);
-                    }
+            // The picture's tiles that show some of this one.
+            let (tx, ty) = (index as i64 % across, index as i64 / across);
+            let reach = |tile: i64, extent: u32, offset: i64, side_px: u32| {
+                let from = (tile * side + offset).max(0);
+                let to = ((tile + 1) * side).min(i64::from(extent)) + offset;
+                let to = to.min(i64::from(side_px));
+                let unit = i64::from(OCCUPANCY_TILE);
+                if from < to {
+                    from / unit..(to - 1) / unit + 1
+                } else {
+                    0..0
                 }
-                px = tile_end;
+            };
+            for py in reach(ty, raster.height(), offset[1], size[1]) {
+                for px in reach(tx, raster.width(), offset[0], size[0]) {
+                    look.insert((py * i64::from(columns) + px) as usize);
+                }
             }
         }
-        Some(Self { columns, bits })
+        let look: Vec<usize> = look.into_iter().collect();
+        let across = columns.max(1) as usize;
+        let any = super::tiles::each_index(look.len(), |index| {
+            let place = look[index];
+            Self::any(
+                raster,
+                offset,
+                [(place % across) as i64, (place / across) as i64],
+            )
+        });
+        for (place, any) in look.into_iter().zip(any) {
+            let bit = 1 << (place % 64);
+            if any {
+                found.bits[place / 64] |= bit;
+            } else {
+                found.bits[place / 64] &= !bit;
+            }
+        }
+        Some(found)
+    }
+
+    /// Whether `raster` at `offset` has any paint in the picture's tile
+    /// `(tx, ty)`.
+    fn any(raster: &RasterTile2D, offset: [i64; 2], [tx, ty]: [i64; 2]) -> bool {
+        let Some(bytes) = raster.bytes() else {
+            return false;
+        };
+        let fine = raster.fine();
+        let unit = i64::from(OCCUPANCY_TILE);
+        let stride = raster.width() as usize * 4;
+        let within = |tile: i64, offset: i64, extent: u32| {
+            let from = (tile * unit - offset).clamp(0, i64::from(extent));
+            let to = ((tile + 1) * unit - offset).clamp(0, i64::from(extent));
+            from as usize..to as usize
+        };
+        let across = within(tx, offset[0], raster.width());
+        within(ty, offset[1], raster.height()).any(|y| {
+            let row = y * stride + across.start * 4..y * stride + across.end * 4;
+            bytes[row.clone()].as_chunks::<4>().0.iter().any(|p| p[3] != 0)
+                // Paint of 16 bits may be too thin for a byte to show.
+                || fine.is_some_and(|fine| {
+                    fine[row].as_chunks::<4>().0.iter().any(|p| p[3] != 0)
+                })
+        })
     }
 
     /// `true` if the layer has any pixel in tile `index` (in rows from
@@ -344,6 +398,41 @@ pub(super) fn prepare(layers: &mut [Layer<'_>], rect: [u32; 4]) {
             width,
         );
         layer.edge = Some(edge);
+    }
+}
+
+/// Holds the stroke being painted on any of `layers` still over what the
+/// picture's `rect` shows of it (see [`LiveStroke::still`]): asked for
+/// each pixel, a stroke of the brush worker has every thread wait its
+/// turn at the worker's own lock.
+pub(super) fn hold_live(layers: &mut [Layer<'_>], rect: [u32; 4]) {
+    for layer in layers {
+        if let Source::Group(members) = &mut layer.source {
+            hold_live(members, rect);
+            continue;
+        }
+        let Some(live) = &layer.live else {
+            continue;
+        };
+        let Source::Raster { offset, .. } = &layer.source else {
+            continue;
+        };
+        // A camera, or an effect that looks at neighbors, may read any of
+        // it.
+        let part = if layer.warp.is_some() || !layer.effects.is_plain() {
+            live.bounds()
+        } else {
+            let [x0, y0, x1, y1] = rect.map(i64::from);
+            Some([
+                x0 - offset[0],
+                y0 - offset[1],
+                x1 - offset[0],
+                y1 - offset[1],
+            ])
+        };
+        if let Some(still) = part.and_then(|part| live.still(part)) {
+            layer.live = Some(still);
+        }
     }
 }
 
@@ -464,13 +553,24 @@ impl Layer<'_> {
     /// The layer's straight RGBA at picture pixel `(x, y)`, as it is, with
     /// the stroke being painted on it.
     fn texel(&self, x: i64, y: i64) -> [f32; 4] {
-        let own = self.own_texel(x, y);
-        match (&self.live, &self.source) {
-            (Some(live), Source::Raster { offset, .. }) => {
-                live.over(x - offset[0], y - offset[1], own)
+        let (Some(live), Source::Raster { raster, offset }) = (&self.live, &self.source) else {
+            return self.own_texel(x, y);
+        };
+        let at = [x - offset[0], y - offset[1]];
+        // A stroke goes over much that was never painted on: known
+        // without a look at that memory (see `is_blank_over`).
+        let blank = match at.map(u32::try_from) {
+            [Ok(x), Ok(y)] => {
+                raster.format() != PixelFormat::Gray8 && raster.is_blank_over([x, y, x + 1, y + 1])
             }
-            _ => own,
-        }
+            _ => false,
+        };
+        let own = if blank {
+            [0.0; 4]
+        } else {
+            self.own_texel(x, y)
+        };
+        live.over(at[0], at[1], own)
     }
 
     /// The layer's straight RGBA at picture pixel `(x, y)`, from its own
@@ -1262,44 +1362,67 @@ impl Compositor {
             // By the pixels' own revisions, not the entity's: a new
             // name or a lock does not make the layer be read again.
             let _ = entity;
-            let revision = pixel_stamp(raster);
             match self.occupancy.get(&id) {
-                Some((seen, at, tiles)) if *seen == revision && at == offset => {
-                    layer.occupancy = Some(tiles.clone());
+                Some(kept) if kept.is_of(raster, *offset) => {
+                    layer.occupancy = Some(kept.tiles.clone());
                 }
-                _ if find => {
-                    missing.push((&mut layer.occupancy, id, revision, raster.as_ref(), *offset))
-                }
+                kept if find => missing.push((
+                    &mut layer.occupancy,
+                    id,
+                    raster.as_ref(),
+                    *offset,
+                    kept.filter(|kept| kept.offset == *offset),
+                )),
                 _ => {}
             }
         }
-        let rasters: Vec<(&RasterTile2D, [i64; 2])> = missing
+        type Asked<'a> = (&'a RasterTile2D, [i64; 2], Option<&'a KeptOccupancy>);
+        let rasters: Vec<Asked<'_>> = missing
             .iter()
-            .map(|(_, _, _, raster, offset)| (*raster, *offset))
+            .map(|(_, _, raster, offset, kept)| (*raster, *offset, *kept))
             .collect();
-        let found: Vec<Option<Occupancy>> = split(&rasters, |(raster, offset)| {
-            Occupancy::of(raster, *offset, size)
-        });
-        for ((occupancy, id, revision, _, offset), tiles) in missing.into_iter().zip(found) {
+        let found: Vec<Option<Occupancy>> = rasters
+            .iter()
+            .map(|(raster, offset, kept)| {
+                let before = kept.map(|kept| (kept.tiles.as_ref(), kept.revisions.as_slice()));
+                Occupancy::of(raster, *offset, size, before)
+            })
+            .collect();
+        let mut fresh = Vec::new();
+        for ((occupancy, id, raster, offset, _), tiles) in missing.into_iter().zip(found) {
             if let Some(tiles) = tiles {
                 let tiles = std::sync::Arc::new(tiles);
                 *occupancy = Some(tiles.clone());
-                self.occupancy.insert(id, (revision, offset, tiles));
+                fresh.push((
+                    id,
+                    KeptOccupancy {
+                        revisions: raster.tile_revisions().to_vec(),
+                        offset,
+                        tiles,
+                    },
+                ));
             }
         }
+        self.occupancy.extend(fresh);
         // Layers that are gone keep nothing.
         let present: HashSet<EntityId> = all.iter().filter_map(|layer| layer.id).collect();
         self.occupancy.retain(|id, _| present.contains(id));
     }
 }
 
-/// A number that changes whenever `raster`'s pixels may have.
-fn pixel_stamp(raster: &RasterTile2D) -> u64 {
-    use std::hash::{Hash, Hasher};
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    (raster.width(), raster.height()).hash(&mut hasher);
-    raster.tile_revisions().hash(&mut hasher);
-    hasher.finish()
+/// What was found of a layer's tiles, and for which pixels.
+#[derive(Debug)]
+pub(super) struct KeptOccupancy {
+    /// The raster's tile revisions then.
+    revisions: Vec<u64>,
+    offset: [i64; 2],
+    tiles: std::sync::Arc<Occupancy>,
+}
+
+impl KeptOccupancy {
+    fn is_of(&self, raster: &RasterTile2D, offset: [i64; 2]) -> bool {
+        self.offset == offset && self.revisions == raster.tile_revisions()
+    }
 }
 
 /// Every layer of `layers` with pixels of its own, the members of

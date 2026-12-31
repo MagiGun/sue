@@ -345,6 +345,14 @@ impl SuePaint {
             ));
             return;
         }
+        if self
+            .docs
+            .get(self.active)
+            .is_some_and(|doc| doc.compositor.keeps_window())
+        {
+            self.draw_large(ui, viewport, size, cx, theme);
+            return;
+        }
         let Some(doc) = self.docs.get(self.active) else {
             return;
         };
@@ -505,14 +513,27 @@ pub(super) fn scrollbar(
 /// right, bottom right, bottom left), faded to `opacity`: the picture
 /// itself, or a mask drawn over it.
 pub(super) fn picture_quad(texture: egui::TextureId, corners: [Pos2; 4], opacity: f32) -> Shape {
-    let mut mesh = Mesh::with_texture(texture);
-    let tint = Color32::WHITE.gamma_multiply(opacity);
-    for (corner, uv) in corners.iter().zip([
+    let uv = [
         pos2(0.0, 0.0),
         pos2(1.0, 0.0),
         pos2(1.0, 1.0),
         pos2(0.0, 1.0),
-    ]) {
+    ];
+    picture_part(texture, corners, uv, opacity)
+}
+
+/// [`picture_quad`] with the part of the texture between the corners
+/// `uv`, which may lie past its edges when they meet (see
+/// [`sue_platform::TextureUpload::texture_wrapped`]).
+pub(super) fn picture_part(
+    texture: egui::TextureId,
+    corners: [Pos2; 4],
+    uv: [Pos2; 4],
+    opacity: f32,
+) -> Shape {
+    let mut mesh = Mesh::with_texture(texture);
+    let tint = Color32::WHITE.gamma_multiply(opacity);
+    for (corner, uv) in corners.iter().zip(uv) {
         mesh.vertices.push(Vertex {
             pos: *corner,
             uv,

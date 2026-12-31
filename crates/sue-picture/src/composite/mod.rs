@@ -35,6 +35,7 @@ mod tiles;
 #[cfg(test)]
 mod tiles_tests;
 mod view;
+mod window;
 
 pub use bend::{PinWarp, SampleMap};
 pub(crate) use gather::{Artwork, ArtworkSampler, Floats, has_clipped_layer};
@@ -52,11 +53,11 @@ pub use view::{
     FrameView, Skin, flatten_view, render_view, render_view16, sample_view, shown_pixel,
 };
 pub(crate) use view::{compose, float_rows};
+pub use window::{Look, WindowImage};
 
 use sue_core::{Arena, EntityId, RasterTile2D};
 use sue_model::picture;
 
-use gather::Occupancy;
 use stroke::Focus;
 
 /// What a render includes.
@@ -107,6 +108,22 @@ fn one_worker(job: impl FnOnce()) {
     job();
 }
 
+/// How many threads may composite while a stroke is being laid: the
+/// cores the brush worker's pool leaves free, this thread's own among
+/// them. More would wait in line behind the brush for a core, a whole
+/// time slice of the system each frame, where one thread alone is done
+/// at once.
+pub(crate) fn workers_beside_brush() -> usize {
+    let pool = POOL_THREADS.load(std::sync::atomic::Ordering::Relaxed);
+    sue_core::cores().saturating_sub(pool).clamp(1, workers())
+}
+
+/// [`workers`], and no more than may share work the calling thread waits
+/// for right now (see [`sue_core::threads_to_share`]).
+pub(crate) fn workers_now() -> usize {
+    workers().min(sue_core::threads_to_share())
+}
+
 /// How many threads big jobs split into: the shared pool's threads once
 /// one is shared ([`share_pool`]), else `SUE_THREADS` when set (1 measures
 /// what the browser, which has no threads, goes through), else the cores.
@@ -125,9 +142,7 @@ pub fn workers() -> usize {
             .ok()
             .and_then(|value| value.parse::<usize>().ok())
             .filter(|count| *count > 0)
-            .unwrap_or_else(|| {
-                std::thread::available_parallelism().map_or(1, std::num::NonZero::get)
-            })
+            .unwrap_or_else(sue_core::cores)
     })
 }
 
@@ -135,7 +150,7 @@ pub fn workers() -> usize {
 /// when there is more than one item, and answers the results in the
 /// order of `items`.
 pub fn split<I: Sync, T: Send>(items: &[I], work: impl Fn(&I) -> T + Sync) -> Vec<T> {
-    let threads = workers().min(items.len());
+    let threads = workers_now().min(items.len());
     if threads <= 1 {
         return items.iter().map(&work).collect();
     }
@@ -174,6 +189,25 @@ pub trait LiveStroke: Send + Sync + std::fmt::Debug {
     /// reads its tiles; `None` for a stroke only [`Self::over`] can show.
     fn brush_view(&self) -> Option<&sue_brush::worker::LiveView> {
         None
+    }
+
+    /// The same stroke as it is now over the layer pixels
+    /// `[x0, y0, x1, y1]`, for reading many of them from many threads;
+    /// `None` for a stroke that is read as it is.
+    fn still(&self, _rect: [i64; 4]) -> Option<std::sync::Arc<dyn LiveStroke>> {
+        None
+    }
+
+    /// Lays the stroke on `row`, the layer's own straight RGBA8 pixels
+    /// from `(x, y)` to the right, as the merge will. `false`, with `row`
+    /// as it was, for a stroke only [`Self::over`] can show.
+    fn lay_row(&self, _x: i64, _y: i64, _row: &mut [u8]) -> bool {
+        false
+    }
+
+    /// Whether [`Self::lay_row`] lays rows.
+    fn lays_rows(&self) -> bool {
+        false
     }
 
     /// A fresh stamp for each published batch of a World Space brush.
@@ -220,9 +254,9 @@ pub struct Compositor {
     forgotten: u64,
     /// The layer being painted and the stacks around it.
     focus: Option<Focus>,
-    /// Each layer's [`Occupancy`], for the revision and offset it was
-    /// found at.
-    occupancy: std::collections::HashMap<EntityId, (u64, [i64; 2], std::sync::Arc<Occupancy>)>,
+    /// Each layer's [`gather::Occupancy`], for the pixels and offset it
+    /// was found at.
+    occupancy: std::collections::HashMap<EntityId, gather::KeptOccupancy>,
     /// The 64 pixel tiles shown coarse, or not redrawn at all because they
     /// were off screen, waiting for full detail (see [`Self::refine`]),
     /// by (column, row).
@@ -268,6 +302,9 @@ pub struct Compositor {
     parked: bool,
     /// The rectangles callers said changed while parked.
     parked_changes: Vec<[u32; 4]>,
+    /// Kept instead of the whole screen image for a large picture (see
+    /// [`Self::keep_window`]).
+    window: Option<Box<window::Wide>>,
 }
 
 /// What each 64 pixel tile of the picture showed, as a number a tile
@@ -287,6 +324,39 @@ struct Looks {
 fn next_version() -> u64 {
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
     NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+}
+
+/// The rectangles in `changes` (by the version each made) that hold
+/// every pixel that changed after `version` (see
+/// [`Compositor::changed_since`]).
+fn changed_since(
+    changes: &std::collections::VecDeque<(u64, Vec<[u32; 4]>)>,
+    forgotten: u64,
+    now: u64,
+    version: u64,
+) -> Option<Vec<[u32; 4]>> {
+    if version == now {
+        return Some(Vec::new());
+    }
+    // Every change after `version` must still be on record.
+    if version < forgotten || version > now {
+        return None;
+    }
+    let mut rects: Vec<[u32; 4]> = changes
+        .iter()
+        .filter(|(made, _)| *made > version)
+        .flat_map(|(_, rects)| rects.iter().copied())
+        .collect();
+    // Many small pieces cost more to send one by one than together.
+    if rects.len() > 256 {
+        let all = rects
+            .iter()
+            .fold(rects[0], |[a, b, c, d], [x0, y0, x1, y1]| {
+                [a.min(*x0), b.min(*y0), c.max(*x1), d.max(*y1)]
+            });
+        rects = vec![all];
+    }
+    Some(rects)
 }
 
 impl Compositor {
@@ -324,6 +394,7 @@ impl Compositor {
             small_change: tiles::SMALL_CHANGE,
             parked: false,
             parked_changes: Vec::new(),
+            window: None,
         }
     }
 
@@ -335,6 +406,7 @@ impl Compositor {
     /// pixels with [`Self::screen_pixel`] instead.
     pub fn park(&mut self) {
         self.parked = true;
+        self.window = None;
         self.camera_rasters = scene::CameraRasters::default();
         self.focus = None;
     }
@@ -462,6 +534,9 @@ impl Compositor {
 
     /// Opaque RGBA8 pixels for the screen (a checkerboard shows through
     /// transparent areas), their size and a version that changes with them.
+    /// No pixels while another compositor shows the picture
+    /// ([`Self::park`]) or only a window of it is kept
+    /// ([`Self::keep_window`]).
     #[must_use]
     pub fn display(&self) -> (&[u8], [u32; 2], u64) {
         (&self.display, self.size, self.version)
@@ -482,29 +557,7 @@ impl Compositor {
     /// long ago to know.
     #[must_use]
     pub fn changed_since(&self, version: u64) -> Option<Vec<[u32; 4]>> {
-        if version == self.version {
-            return Some(Vec::new());
-        }
-        // Every change after `version` must still be on record.
-        if version < self.forgotten || version > self.version {
-            return None;
-        }
-        let mut rects: Vec<[u32; 4]> = self
-            .changes
-            .iter()
-            .filter(|(made, _)| *made > version)
-            .flat_map(|(_, rects)| rects.iter().copied())
-            .collect();
-        // Many small pieces cost more to send one by one than together.
-        if rects.len() > 256 {
-            let all = rects
-                .iter()
-                .fold(rects[0], |[a, b, c, d], [x0, y0, x1, y1]| {
-                    [a.min(*x0), b.min(*y0), c.max(*x1), d.max(*y1)]
-                });
-            rects = vec![all];
-        }
-        Some(rects)
+        changed_since(&self.changes, self.forgotten, self.version, version)
     }
 
     fn signature(&mut self, arena: &Arena) -> Vec<(EntityId, u64)> {
@@ -555,8 +608,8 @@ impl Compositor {
 
     /// Parked, keeps the size and the version in step with the arena
     /// without compositing: the version still changes with what the
-    /// picture shows (the tabs' modified dot follows it), and the screen
-    /// image keeps the picture's size (blank, as nobody shows it).
+    /// picture shows (the tabs' modified dot follows it). There is no
+    /// screen image then, as nobody shows it.
     fn follow_parked(&mut self, arena: &Arena) -> bool {
         let Some(size) = arena
             .get_by_id(self.picture)
@@ -570,16 +623,7 @@ impl Compositor {
             return false;
         }
         if size != self.size {
-            let len = size[0] as usize * size[1] as usize * 4;
-            let mut display: Vec<u8> = Vec::new();
-            if display.try_reserve_exact(len).is_err() {
-                self.size = [0, 0];
-                self.display = Vec::new();
-                self.starved = true;
-                return false;
-            }
-            display.resize(len, 0);
-            self.display = display;
+            self.display = Vec::new();
             self.size = size;
             self.occupancy.clear();
             self.tiles.clear();

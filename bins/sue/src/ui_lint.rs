@@ -230,9 +230,11 @@ const PICTURE: &[(&str, &str, Exempt)] = &[
     ),
     // The picture itself.
     ("crates/sue-paint/src/canvas", "draw_picture", Exempt::All),
+    ("crates/sue-paint/src/canvas", "draw_large", Exempt::All),
     // The picture's texture on its quad, wherever it is drawn (the
     // view, the tone mask, the tiled canvases).
     ("crates/sue-paint/src/canvas", "picture_quad", Exempt::All),
+    ("crates/sue-paint/src/canvas", "picture_part", Exempt::All),
     // What is drawn over it: page frames and marks, grids, selection,
     // handles and rulers. Their colors must read on any picture.
     ("crates/sue-paint/src/canvas", "page_frames", Exempt::Colors),

@@ -54,7 +54,8 @@ impl SuePaint {
         // stroke are no new frame.
         let (pixels, size, _) = doc.compositor.display();
         let version = doc.compositor.content_version();
-        if size[0] == 0 || pixels.is_empty() || seen == version {
+        let large = doc.compositor.keeps_window();
+        if size[0] == 0 || (pixels.is_empty() && !large) || seen == version {
             return;
         }
         if waiting != version {
@@ -63,7 +64,16 @@ impl SuePaint {
             ctx.request_repaint();
             return;
         }
-        let kept = crate::timelapse::capture(&dir, next, pixels, size);
+        let kept = if large {
+            // No image of all of it is kept: a small one is made.
+            let side = crate::timelapse::FRAME_SIDE;
+            crate::composite::preview(&cx.world.arena, picture, [side, side])
+                .map_or(Ok(()), |(pixels, size)| {
+                    crate::timelapse::capture(&dir, next, &pixels, size)
+                })
+        } else {
+            crate::timelapse::capture(&dir, next, pixels, size)
+        };
         match kept {
             Ok(()) => {
                 self.timelapse.insert(picture, (version, version, next + 1));

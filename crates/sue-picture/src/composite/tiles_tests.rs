@@ -16,7 +16,7 @@ use super::{Compositor, FrameView, RenderOptions};
 use crate::doc::{self, NewPicture};
 
 /// Numbers that look random and are the same every run.
-struct Dice(u64);
+pub(super) struct Dice(pub(super) u64);
 
 impl Dice {
     fn roll(&mut self) -> u64 {
@@ -27,14 +27,14 @@ impl Dice {
     }
 
     /// A number below `count`.
-    fn below(&mut self, count: usize) -> usize {
+    pub(super) fn below(&mut self, count: usize) -> usize {
         (self.roll() % count.max(1) as u64) as usize
     }
 }
 
 /// The screen image composited the slow way: every layer gone through at
 /// every pixel, nothing passed over, nothing kept.
-fn reference(arena: &Arena, picture: EntityId, view: Option<&FrameView>) -> Vec<u8> {
+pub(super) fn reference(arena: &Arena, picture: EntityId, view: Option<&FrameView>) -> Vec<u8> {
     let [width, height] = picture::size(arena.get_by_id(picture).unwrap()).unwrap();
     let mut layers = gather_view(arena, picture, RenderOptions::default(), view);
     prepare(&mut layers, [0, 0, width, height]);
@@ -80,7 +80,7 @@ fn block(arena: &mut Arena, layer: EntityId, dice: &mut Dice) -> Option<[u32; 4]
 /// A picture of `size` with a paper, raster layers with paint here and
 /// there, a mask, clipped layers, a correction, a Through folder and a
 /// folder composited on its own with a clipped pair inside.
-fn busy_picture(size: [u32; 2], dice: &mut Dice) -> (Arena, EntityId) {
+pub(super) fn busy_picture(size: [u32; 2], dice: &mut Dice) -> (Arena, EntityId) {
     let mut arena = Arena::new();
     let (mut edit, picture) = doc::create(&NewPicture {
         name: "Busy".to_owned(),
@@ -232,6 +232,10 @@ fn random_layer_operations_keep_the_image_exact() {
         // Every change is shared out over frames, however few its tiles.
         compositor.small_change = 0;
         compositor.sync(&arena);
+        // The same for a picture shown from a window.
+        let mut window = Compositor::new(picture);
+        window.keep_window(true);
+        window.sync(&arena);
         let mut view: Option<FrameView> = None;
         let (mut done, mut undone): (Vec<doc::Edit>, Vec<doc::Edit>) = (Vec::new(), Vec::new());
         let mut kept = 0;
@@ -276,6 +280,7 @@ fn random_layer_operations_keep_the_image_exact() {
                     // comes after the frame's look, as in the studio.
                     if what == 14 {
                         compositor.sync(&arena);
+                        window.sync(&arena);
                     }
                     if let Some([x0, y0, x1, y1]) = block(&mut arena, layer, &mut dice) {
                         let at = |value: u32, by: i64| (i64::from(value) + by).max(0) as u32;
@@ -286,8 +291,14 @@ fn random_layer_operations_keep_the_image_exact() {
                             at(y1, offset[1]),
                         ];
                         match what {
-                            14 => compositor.refresh_rects(&arena, &[rect], None),
-                            15 => compositor.refresh(&arena, [0, 0, u32::MAX, u32::MAX]),
+                            14 => {
+                                compositor.refresh_rects(&arena, &[rect], None);
+                                window.refresh_rects(&arena, &[rect], None);
+                            }
+                            15 => {
+                                compositor.refresh(&arena, [0, 0, u32::MAX, u32::MAX]);
+                                window.refresh(&arena, [0, 0, u32::MAX, u32::MAX]);
+                            }
                             _ => {}
                         }
                     }
@@ -305,6 +316,7 @@ fn random_layer_operations_keep_the_image_exact() {
                         ..FrameView::default()
                     });
                     compositor.set_view(view.clone());
+                    window.set_view(view.clone());
                     "a frame"
                 }
                 _ => "a look",
@@ -329,10 +341,14 @@ fn random_layer_operations_keep_the_image_exact() {
                 }
             }
             assert!(!compositor.settling());
+            let exact = reference(&arena, picture, view.as_ref());
             assert!(
-                compositor.display().0 == reference(&arena, picture, view.as_ref()).as_slice(),
+                compositor.display().0 == exact.as_slice(),
                 "seed {seed:#x}, step {step} ({name}): the image is what every layer at every pixel gives"
             );
+            window.sync(&arena);
+            let what = format!("seed {seed:#x}, step {step} ({name})");
+            super::window::tests::settles_to(&mut window, &arena, &exact, size, &what);
             kept = kept.max(compositor.tiles.len());
         }
         assert!(kept > 0, "composited tiles are kept");

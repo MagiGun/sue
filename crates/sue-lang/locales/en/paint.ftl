@@ -3396,6 +3396,7 @@ info-render-cpu = Renderer  CPU
 info-render-gpu = Renderer  GPU
 info-render-pending = Renderer  Waiting for display
 info-cpu-proof = Soft proofing uses the CPU.
+info-cpu-large = Only what is on screen is made, as the canvas is large.
 info-cpu-recording = Timelapse recording uses the CPU.
 info-cpu-busy = Waiting for the stroke or drag to finish before switching to the GPU.
 info-cpu-unsupported = The GPU cannot draw this canvas ({ $reason }).

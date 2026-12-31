@@ -782,6 +782,15 @@ Writer and Sue VE are gone. Sue is now free software under the AGPL.
 
 ### Changed
 
+- Drawing no longer waits on very large canvases, such as a double page
+  at 600 dpi or 15,000 by 16,500 pixels, on weak computers too. Sue used
+  to work on the whole picture for each move of the pen and to send it
+  whole to the graphics card. Now it works on what your screen shows, and
+  only on what the pen touched. A canvas that large takes about half the
+  memory it did.
+- Wide brushes are quicker, above all watercolor, oil paint, gouache,
+  pencils and everything with paper grain, and lifting a stroke of
+  thousands of pixels is no longer felt. What they paint is the same.
 - Ribbon brushes (Rope, Braid, Vine, Film strip and the like) follow the
   pen without falling behind, also when they are wide. They are drawn
   many times faster than before, and what they paint is the same.

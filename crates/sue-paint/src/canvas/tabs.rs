@@ -294,17 +294,45 @@ impl SuePaint {
             } else {
                 None
             };
-            let doc = &self.docs[index];
             let painter = ui.painter().with_clip_rect(rect);
             painter.rect_filled(rect, egui::CornerRadius::ZERO, theme.void);
+            let doc = &mut self.docs[index];
             let size = cx
                 .world
                 .arena
                 .get_by_id(doc.picture)
                 .ok()
                 .and_then(picture::size);
+            // A large picture shows from its window, of this cell's size.
+            if size.is_some_and(super::large::is_large) && !on_gpu && !doc.compositor.keeps_window()
+            {
+                let saved = self.clean.get_mut(&doc.picture);
+                super::large::keep(&cx.world.arena, &mut doc.compositor, true, saved);
+            }
+            if let Some(size) = size
+                && doc.compositor.keeps_window()
+                && doc.compositor.display().1 == size
+            {
+                let mut view = doc.view;
+                view.fit(rect, size);
+                super::window::track_view(doc, rect, view, size);
+                let scale = ui.ctx().pixels_per_point();
+                if doc.look(&cx.world.arena, &view, rect, size, scale, true) {
+                    ui.ctx().request_repaint();
+                }
+                if let Some(image) = doc.compositor.window()
+                    && let Some(texture) = doc.window_texture(&image, false, cx)
+                {
+                    let corners = view.corners(rect, size);
+                    painter.add(super::large::window_quad(
+                        texture, &image, corners, size, 1.0,
+                    ));
+                }
+            }
+            let doc = &self.docs[index];
             let (pixels, shown, version) = doc.compositor.display();
-            if let Some(size) = size.filter(|size| *size == shown) {
+            if let Some(size) = size.filter(|size| *size == shown && !doc.compositor.keeps_window())
+            {
                 let mut view = doc.view;
                 view.fit(rect, size);
                 super::window::track_view(doc, rect, view, size);

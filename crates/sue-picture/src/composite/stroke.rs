@@ -4,7 +4,7 @@
 
 use sue_core::{Arena, EntityId};
 
-use super::gather::{Layer, Source, prepare};
+use super::gather::{Layer, Source, hold_live, prepare};
 use super::rows::{Stack, composite_span, fold, fold_plain, pixel, rows, shown, to_byte, unit};
 use super::{Compositor, LiveStroke, share_pool, workers};
 
@@ -15,6 +15,8 @@ use super::{Compositor, LiveStroke, share_pool, workers};
 pub struct BrushLive {
     layer: EntityId,
     view: Option<std::sync::Arc<sue_brush::worker::LiveView>>,
+    /// What the view showed over a part of the layer, once held still.
+    still: Option<sue_brush::worker::Still>,
     projection: Option<u64>,
 }
 
@@ -25,6 +27,7 @@ impl BrushLive {
         Self {
             layer,
             view: Some(view),
+            still: None,
             projection: None,
         }
     }
@@ -40,6 +43,7 @@ impl BrushLive {
         Self {
             layer,
             view,
+            still: None,
             projection: Some(super::next_version()),
         }
     }
@@ -62,9 +66,33 @@ impl LiveStroke for BrushLive {
     }
 
     fn over(&self, x: i64, y: i64, under: [f32; 4]) -> [f32; 4] {
-        self.view
-            .as_ref()
-            .map_or(under, |view| view.over(x, y, under))
+        match (&self.still, &self.view) {
+            (Some(still), _) => still.over(x, y, under),
+            (None, Some(view)) => view.over(x, y, under),
+            (None, None) => under,
+        }
+    }
+
+    fn still(&self, rect: [i64; 4]) -> Option<std::sync::Arc<dyn LiveStroke>> {
+        let view = self.view.as_ref().filter(|_| self.still.is_none())?;
+        let [x0, y0, x1, y1] =
+            rect.map(|value| value.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32);
+        Some(std::sync::Arc::new(Self {
+            still: Some(view.still(sue_brush::raster::PixelRect { x0, y0, x1, y1 })),
+            ..self.clone()
+        }))
+    }
+
+    fn lay_row(&self, x: i64, y: i64, row: &mut [u8]) -> bool {
+        let (Some(still), Ok(x), Ok(y)) = (&self.still, i32::try_from(x), i32::try_from(y)) else {
+            return false;
+        };
+        still.lay_row(x, y, row);
+        true
+    }
+
+    fn lays_rows(&self) -> bool {
+        self.still.is_some()
     }
 
     fn brush_view(&self) -> Option<&sue_brush::worker::LiveView> {
@@ -391,6 +419,43 @@ impl Compositor {
         false
     }
 
+    /// The refreshes while only a window of the picture is kept (see
+    /// [`Self::keep_window`]): takes note of `rects`, changed on
+    /// `painted`, for the next look. `false` while the whole screen image
+    /// is kept.
+    fn refresh_window(
+        &mut self,
+        arena: &Arena,
+        rects: &[[u32; 4]],
+        painted: Option<EntityId>,
+    ) -> bool {
+        if self.window.is_none() {
+            return false;
+        }
+        if self.size == [0, 0] || self.reaches_far(arena, painted) {
+            self.view_changed = true;
+            self.follow_window(arena);
+            return true;
+        }
+        let rects = self.shown_rects(arena, rects, painted);
+        self.window_touched(arena, &rects)
+    }
+
+    /// Whether a change of `painted` can show outside the pixels that
+    /// changed: a blur or a displaced shadow on it, or linked artwork that
+    /// shows it in other places.
+    fn reaches_far(&self, arena: &Arena, painted: Option<EntityId>) -> bool {
+        self.artwork_changed(arena)
+            || self.view.as_ref().is_some_and(|view| {
+                !view.fx.is_empty()
+                    && painted.is_none_or(|id| {
+                        std::iter::once(id)
+                            .chain(crate::doc::folders_around(arena, id))
+                            .any(|layer| view.effects_on(layer).is_some())
+                    })
+            })
+    }
+
     /// [`Self::refresh_rects`] for a stroke seen at some zoom: of `rects`
     /// only what lies in `visible` is composited now, one sample each
     /// `step` pixels a side (see [`view_step`]), as Krita's instant preview
@@ -404,7 +469,7 @@ impl Compositor {
         visible: [u32; 4],
         step: u32,
     ) {
-        if self.parked_with(rects) {
+        if self.parked_with(rects) || self.refresh_window(arena, rects, painted) {
             return;
         }
         if self.size == [0, 0] {
@@ -473,6 +538,7 @@ impl Compositor {
         let mut layers = self.screen_layers(arena);
         prepare(&mut layers, bounds);
         self.attach(arena, &mut layers, false);
+        hold_live(&mut layers, bounds);
         let focus = self.kept_focus(arena, &layers, painted, &signature, &[]);
         // One sample per block, the blocks' rows shared out over the cores.
         let jobs: Vec<([u32; 4], u32)> = rects
@@ -612,7 +678,7 @@ impl Compositor {
     /// first) to full detail. Returns `true` while some still wait, so the
     /// caller draws another frame.
     pub fn refine(&mut self, arena: &Arena, visible: [u32; 4], tiles: usize) -> bool {
-        if self.parked || self.pending.is_empty() {
+        if self.parked || self.window.is_some() || self.pending.is_empty() {
             return false;
         }
         let tile_rect = |(tx, ty): (u32, u32)| {
@@ -685,7 +751,16 @@ impl Compositor {
     /// Recomposites the rectangle `[x0, y0, x1, y1]` after an edit made in
     /// place, and takes the edit as seen.
     pub fn refresh(&mut self, arena: &Arena, rect: [u32; 4]) {
-        if self.parked_with(&[rect]) || self.refresh_instances(arena, None) {
+        if self.parked_with(&[rect]) {
+            return;
+        }
+        if self.window.is_some() && rect[0] == 0 && rect[1] == 0 && {
+            rect[2] >= self.size[0] && rect[3] >= self.size[1]
+        } {
+            self.follow_window(arena);
+            return;
+        }
+        if self.refresh_window(arena, &[rect], None) || self.refresh_instances(arena, None) {
             return;
         }
         if self.size == [0, 0] {
@@ -723,7 +798,10 @@ impl Compositor {
     /// the stacks under and over it are kept for the next refresh (see
     /// [`Focus`]).
     pub fn refresh_rects(&mut self, arena: &Arena, rects: &[[u32; 4]], painted: Option<EntityId>) {
-        if self.parked_with(rects) || self.refresh_instances(arena, painted) {
+        if self.parked_with(rects)
+            || self.refresh_window(arena, rects, painted)
+            || self.refresh_instances(arena, painted)
+        {
             return;
         }
         if self.size == [0, 0] {
@@ -754,6 +832,7 @@ impl Compositor {
         let mut layers = self.screen_layers(arena);
         prepare(&mut layers, bounds);
         self.attach(arena, &mut layers, false);
+        hold_live(&mut layers, bounds);
         let stride = width as usize * 4;
         let signature = self.signature(arena);
         // The stacks of the tiles this refresh needs.

@@ -117,6 +117,11 @@ as `RUSTC_WRAPPER`, which shares compiled dependencies between checkouts,
 and with the toolchain's own linker on Windows (`linker = "rust-lld.exe"`
 under `[target.x86_64-pc-windows-msvc]` in your own `.cargo/config.toml`).
 
+Many people draw on computers with two or four cores. `SUE_CORES=4` has
+Sue (and its tests) believe the machine has four, so you can see what a
+change costs there. Nothing the interface waits for may take longer
+because a picture is large.
+
 The CI workflow runs the same four on Windows, macOS and Linux. It also
 checks every dependency with [cargo-deny](https://github.com/EmbarkStudios/cargo-deny)
 by the rules in `deny.toml`: no known security problem, a license Sue can

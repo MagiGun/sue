@@ -2468,6 +2468,22 @@ hashes recorded before the change and has the benchmark (ignored);
 `bins/sue/src/runtime/tests/paint_brush_long.rs` follows a long stroke
 through the runtime.
 
+Since 0.0.9 `StrokeBuffer`'s painter works a shape out a row of a tile at
+a time: `Shape::even` answers for the solid middle of a wide tip from its
+two ends, and `Shape::cover` works the rest out in one loop without
+branches, bit for bit what `Shape::coverage` gives a pixel (a test holds
+the two together). A round tip's stroke of 256 tiles or more is merged on
+all of the pool's threads (`merge_shared`), its patches in order.
+A dab reads sixteen pixels of a row together (`Dab::cover_at`): where each
+reads the tip (`Places`, bent by the hairs of a brush in `Fan::contacts`),
+then the picture (`TipImage::sample_run`). The heights of the paper are
+worked out once for a tile and a stroke (`texture::sheet`), not once more
+for every dab over it, and the watercolor edge's means run over several
+rows at once (`finish::smooth`). The ignored test
+`how_long_every_brush_takes_on_one_core` in `sue-picture` lists what share
+of one core each brush needs (`SUE_BRUSH`, `SUE_SIZE`); more than 100 %
+falls behind the pen on a computer with nothing else to help.
+
 **Transform.** Scale/Rotate (Ctrl+T) and Free Transform (Ctrl+Shift+T)
 lift the selected part of the current layer, or all of it
 (`sue_paint::transform::lift`), and draw it onto a quad with one projective
@@ -2549,6 +2565,39 @@ by, so it keeps one image a change. The test
 `random_layer_operations_keep_the_image_exact` compares the screen image
 with every layer composited at every pixel after a few hundred seeded
 operations with undo and redo; `layer_operations_speed` times it.
+
+**Large pictures from a window (0.0.9).** A picture of more than 4,096 by
+4,096 pixels that the GPU does not show (`sue-paint`'s `canvas/large.rs`;
+the GPU takes up to 8,192 by 8,192) has no screen image of all of it.
+`Compositor::keep_window` keeps a `composite::window::Window` instead: a
+buffer about the size of the screen, one sample to `step` by `step`
+pixels, the step never coarser than a screen pixel. It wraps round, so a
+pan makes only the tiles that come into view, and its texture wraps the
+same way (`TextureUpload::texture_wrapped`). `Compositor::look` is the
+frame: tiles that changed first, from as many points as the frame has
+time for (measured rates, one with and one without a stroke being laid),
+then, while the pen rests, every tile as the mean of all its pixels, and
+the overview the Navigator shows. A tile not made yet shows from the last
+zoom or the overview, never blank. `Compositor::land` lets go of a live
+stroke without making its tiles again. The same test holds the window to
+the exact picture. `RasterTile2D` knows the tiles that were never painted
+(`is_blank_tile`, found by the `zero` revision), and nothing reads those:
+it would make the system hand out a gigabyte of empty memory a page at a
+time under the stroke.
+
+**The interface before the brush.** A frame must never wait for a core
+the brush is busy on. `sue_core::threads_to_share` says how many threads
+work that is waited for may take: every core, or, while the brush's pool
+(`JobPool::for_this_machine`) is laying a stroke, only the cores the pool
+leaves free. The calling thread always does part of the work itself, so
+on two cores nothing is started at all. At the start
+`sue_platform::serve_interface_first` has the system run the interface's
+thread first when both want one core (one step of priority on Windows, a niceness of 3
+for the pool on Linux, nothing elsewhere). What a finished stroke held is
+freed on the pool. `SUE_CORES=n` has Sue believe the machine has `n`
+cores, and the ignored test `huge_canvas_frames_benchmark` prints how
+long each frame of a stroke takes on a canvas of `SUE_WIDE` by `SUE_HIGH`
+pixels (`SUE_BRUSH`, `SUE_SIZE`).
 
 **The canvas on the GPU (0.0.9).** `composite::gpu::GpuCompositor` draws
 the same screen image on the GPU, through `sue_platform::CanvasGpu`

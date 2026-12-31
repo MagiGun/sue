@@ -14,11 +14,12 @@ use sue_core::clock::Instant;
 
 use sue_core::{Arena, RasterTile2D};
 
-use super::gather::{Layer, Occupancy, Source, prepare};
+use super::gather::{Layer, Occupancy, Source, hold_live, prepare};
 use super::rows::{
-    RowSource, fold_picked, fold_plain_picked, pick_rows, picks, picks_plain, shown,
+    RowSource, fold_picked, fold_plain_picked, pick_laid, pick_rows, picks, picks_laid,
+    picks_plain, shown,
 };
-use super::{Compositor, next_version, workers};
+use super::{Compositor, next_version, workers, workers_now};
 
 #[cfg(test)]
 mod tests;
@@ -48,6 +49,12 @@ fn mix(a: u64, b: u64) -> u64 {
 /// settings but not its members. Not its name, lock, palette row or
 /// anything else the picture does not show.
 pub(super) fn own_key(arena: &Arena, layer: &Layer<'_>) -> u64 {
+    key_of(arena, layer, true)
+}
+
+/// [`own_key`], without what its own pixels are when `pixels` is `false`
+/// (see [`Pixels`], which tells them tile by tile).
+fn key_of(arena: &Arena, layer: &Layer<'_>, pixels: bool) -> u64 {
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     let stamp = |raster: &RasterTile2D, hasher: &mut std::collections::hash_map::DefaultHasher| {
         (raster.width(), raster.height()).hash(hasher);
@@ -80,7 +87,9 @@ pub(super) fn own_key(arena: &Arena, layer: &Layer<'_>) -> u64 {
     };
     match &layer.source {
         Source::Raster { raster, offset } => {
-            stamp(raster, &mut hasher);
+            if pixels {
+                stamp(raster, &mut hasher);
+            }
             offset.hash(&mut hasher);
         }
         Source::Paper(rgb) => rgb.map(f32::to_bits).hash(&mut hasher),
@@ -100,38 +109,79 @@ pub(super) fn own_key(arena: &Arena, layer: &Layer<'_>) -> u64 {
     hasher.finish().max(1)
 }
 
+/// A layer's own pixels as the picture's tiles show them, each told by
+/// the revisions of the parts of the raster in it: a stroke, or its undo,
+/// changes the numbers of the tiles it painted and of no other.
+struct Pixels<'a> {
+    raster: &'a RasterTile2D,
+    offset: [i64; 2],
+    /// Tiles of the picture in a row.
+    columns: u32,
+    /// The layer's own number, without its pixels.
+    key: u64,
+    tiles: Arc<Occupancy>,
+}
+
+impl Pixels<'_> {
+    fn number(&self, index: usize) -> u64 {
+        let side = sue_core::pixels::TILE_SIZE;
+        let across = self.raster.width().div_ceil(side) as usize;
+        let reach = |tile: usize, offset: i64, extent: u32| {
+            let from = tile as i64 * i64::from(TILE) - offset;
+            let last = i64::from(extent) - 1;
+            let at = |value: i64| value.clamp(0, last) as u32 / side;
+            at(from)..=at(from + i64::from(TILE) - 1)
+        };
+        let columns = self.columns.max(1) as usize;
+        let mut number = self.key;
+        for ty in reach(index / columns, self.offset[1], self.raster.height()) {
+            for tx in reach(index % columns, self.offset[0], self.raster.width()) {
+                let revision = self.raster.tile_revisions()[ty as usize * across + tx as usize];
+                number = mix(number, revision);
+            }
+        }
+        number
+    }
+}
+
 /// Where a layer can show anything, and a number for what it shows there.
-enum Shows {
+enum Shows<'a> {
     Nothing,
     /// Anywhere: paper, a fill, a layer with a border or seen through a
     /// camera, one whose tiles are not known.
     Everywhere(u64),
     /// In the tiles it has pixels in.
-    Tiles(u64, Arc<Occupancy>),
+    Tiles(Pixels<'a>),
     /// A folder composited on its own: a number a tile (0 where no member
     /// shows).
     Each(Vec<u64>),
 }
 
-impl Shows {
-    fn of(arena: &Arena, layer: &Layer<'_>, count: usize) -> Self {
+impl<'a> Shows<'a> {
+    fn of(arena: &Arena, layer: &'a Layer<'_>, count: usize, columns: u32) -> Self {
         if !layer.style.visible {
             return Self::Nothing;
         }
         let key = own_key(arena, layer);
         match &layer.source {
             Source::Group(members) => Self::Each(
-                stack_hashes(arena, members, count)
+                stack_hashes(arena, members, count, columns)
                     .into_iter()
                     .map(|inner| if inner == 0 { 0 } else { mix(key, inner) })
                     .collect(),
             ),
             // As `Layer::empty_at` tells an empty tile.
-            Source::Raster { .. }
+            Source::Raster { raster, offset }
                 if layer.live.is_none() && layer.warp.is_none() && layer.effects.is_plain() =>
             {
                 match &layer.occupancy {
-                    Some(tiles) => Self::Tiles(key, tiles.clone()),
+                    Some(tiles) => Self::Tiles(Pixels {
+                        raster: raster.as_ref(),
+                        offset: *offset,
+                        columns,
+                        key: key_of(arena, layer, false),
+                        tiles: tiles.clone(),
+                    }),
                     None => Self::Everywhere(key),
                 }
             }
@@ -144,9 +194,9 @@ impl Shows {
         match self {
             Self::Nothing => 0,
             Self::Everywhere(key) => *key,
-            Self::Tiles(key, tiles) => {
-                if tiles.has_tile(index) {
-                    *key
+            Self::Tiles(pixels) => {
+                if pixels.tiles.has_tile(index) {
+                    pixels.number(index)
                 } else {
                     0
                 }
@@ -160,9 +210,9 @@ impl Shows {
         match self {
             Self::Nothing => {}
             Self::Everywhere(key) => (0..count).for_each(|index| add(index, *key)),
-            Self::Tiles(key, tiles) => tiles.each_tile(|index| {
+            Self::Tiles(pixels) => pixels.tiles.each_tile(|index| {
                 if index < count {
-                    add(index, *key);
+                    add(index, pixels.number(index));
                 }
             }),
             Self::Each(keys) => {
@@ -181,11 +231,11 @@ impl Shows {
 /// first, each with what it shows (and, for a clipped layer, what it is
 /// clipped to). Two stacks with the same number for a tile composite to
 /// the same pixels in it; 0 is a tile nothing shows in.
-fn stack_hashes(arena: &Arena, layers: &[Layer<'_>], count: usize) -> Vec<u64> {
+fn stack_hashes(arena: &Arena, layers: &[Layer<'_>], count: usize, columns: u32) -> Vec<u64> {
     let mut out = vec![0_u64; count];
     // What the next clipped layers clip to; none at the very bottom,
     // where they show as they are.
-    let mut base: Option<Shows> = None;
+    let mut base: Option<Shows<'_>> = None;
     for layer in layers {
         if matches!(layer.source, Source::Correction(_)) {
             if layer.style.visible {
@@ -196,7 +246,7 @@ fn stack_hashes(arena: &Arena, layers: &[Layer<'_>], count: usize) -> Vec<u64> {
             }
             continue;
         }
-        let shows = Shows::of(arena, layer, count);
+        let shows = Shows::of(arena, layer, count, columns);
         if layer.style.clip {
             match &base {
                 Some(base) => shows.each(count, |index, key| {
@@ -220,8 +270,9 @@ fn stack_hashes(arena: &Arena, layers: &[Layer<'_>], count: usize) -> Vec<u64> {
 /// [`stack_hashes`] for the whole picture of `size`, a number for each
 /// 64 pixel tile in rows from the top left.
 pub(super) fn tile_hashes(arena: &Arena, layers: &[Layer<'_>], size: [u32; 2]) -> Vec<u64> {
-    let count = (size[0].div_ceil(TILE) * size[1].div_ceil(TILE)) as usize;
-    stack_hashes(arena, layers, count)
+    let columns = size[0].div_ceil(TILE);
+    let count = (columns * size[1].div_ceil(TILE)) as usize;
+    stack_hashes(arena, layers, count, columns)
 }
 
 /// The cache alone owns a finished tile. Keep the composited buffer
@@ -330,9 +381,12 @@ fn opaque_span<'a>(layer: &'a Layer<'_>, x: u32, y: u32, len: usize) -> Option<&
 /// layers that show in the tile are gone through (see [`picks`]), read
 /// along their rows when they are plain; the result is what compositing
 /// every layer at every pixel gives.
-fn compose(layers: &[Layer<'_>], [x0, y0, x1, y1]: [u32; 4]) -> Vec<u8> {
+pub(super) fn compose(layers: &[Layer<'_>], [x0, y0, x1, y1]: [u32; 4]) -> Vec<u8> {
     let kept = picks(layers, x0, y0);
     let plain = picks_plain(layers, &kept);
+    // With a stroke held still over it, a plain layer is still read along
+    // its rows: the stroke is laid on the row first.
+    let laid = !plain && picks_laid(layers, &kept);
     let top = kept
         .last()
         .map(|pick| &layers[pick.index])
@@ -344,6 +398,12 @@ fn compose(layers: &[Layer<'_>], [x0, y0, x1, y1]: [u32; 4]) -> Vec<u8> {
             out.extend_from_slice(span);
         } else if plain {
             let rows = pick_rows(layers, &kept, y);
+            for x in x0..x1 {
+                let color = fold_plain_picked(layers, &kept, &rows, x);
+                out.extend_from_slice(&shown(color, x, y));
+            }
+        } else if laid {
+            let rows = pick_laid(layers, &kept, y, [x0, x1]);
             for x in x0..x1 {
                 let color = fold_plain_picked(layers, &kept, &rows, x);
                 out.extend_from_slice(&shown(color, x, y));
@@ -410,34 +470,37 @@ pub(super) struct Frame {
 /// begun so uneven work evens out; the results in the order of the
 /// indices.
 pub(crate) fn each_index<T: Send>(count: usize, work: impl Fn(usize) -> T + Sync) -> Vec<T> {
-    let threads = if count < 8 {
-        1
-    } else {
-        workers().min(count / 4)
-    };
+    each_index_on(workers_now(), count, work)
+}
+
+/// [`each_index`] on at most `threads` threads, this one among them.
+pub(super) fn each_index_on<T: Send>(
+    threads: usize,
+    count: usize,
+    work: impl Fn(usize) -> T + Sync,
+) -> Vec<T> {
+    let threads = if count < 8 { 1 } else { threads.min(count / 4) };
     if threads <= 1 {
         return (0..count).map(work).collect();
     }
     let next = AtomicUsize::new(0);
+    let run = || {
+        let mut out = Vec::new();
+        loop {
+            let index = next.fetch_add(1, Ordering::Relaxed);
+            if index >= count {
+                break out;
+            }
+            out.push((index, work(index)));
+        }
+    };
     let mut done: Vec<(usize, T)> = std::thread::scope(|scope| {
-        let jobs: Vec<_> = (0..threads)
-            .map(|_| {
-                let (next, work) = (&next, &work);
-                scope.spawn(move || {
-                    let mut out = Vec::new();
-                    loop {
-                        let index = next.fetch_add(1, Ordering::Relaxed);
-                        if index >= count {
-                            break out;
-                        }
-                        out.push((index, work(index)));
-                    }
-                })
-            })
-            .collect();
-        jobs.into_iter()
-            .flat_map(|job| job.join().unwrap_or_default())
-            .collect()
+        let jobs: Vec<_> = (1..threads).map(|_| scope.spawn(run)).collect();
+        let mut done = run();
+        for job in jobs {
+            done.extend(job.join().unwrap_or_default());
+        }
+        done
     });
     // A thread that could not be joined leaves its indices undone.
     done.sort_unstable_by_key(|(index, _)| *index);
@@ -457,7 +520,7 @@ pub(crate) fn each_index<T: Send>(count: usize, work: impl Fn(usize) -> T + Sync
 /// The tiles `tiles` (in a picture `columns` tiles wide, of `size`) as
 /// few rectangles: each run of tiles in a row, runs one under the other
 /// joined.
-fn tile_rects(tiles: &[u32], columns: u32, size: [u32; 2]) -> Vec<[u32; 4]> {
+pub(super) fn tile_rects(tiles: &[u32], columns: u32, size: [u32; 2]) -> Vec<[u32; 4]> {
     let mut sorted = tiles.to_vec();
     sorted.sort_unstable();
     sorted.dedup();
@@ -617,6 +680,7 @@ impl Compositor {
         // A whole picture finds what each layer covers; a piece reuses it.
         let whole = [x0, y0, x1, y1] == [0, 0, self.size[0], self.size[1]];
         self.attach(arena, &mut layers, whole);
+        hold_live(&mut layers, [x0, y0, x1, y1]);
         let mut pieces = Vec::new();
         for ty in y0 / TILE..=(y1 - 1) / TILE {
             for tx in x0 / TILE..=(x1 - 1) / TILE {
@@ -684,6 +748,9 @@ impl Compositor {
     /// composites them, within `limit` (what is on screen, and how long
     /// to take) when there is one. Returns `true` if the image changed.
     pub(super) fn follow(&mut self, arena: &Arena, limit: Option<Frame>) -> bool {
+        if self.window.is_some() {
+            return self.follow_window(arena);
+        }
         let Some(size) = arena
             .get_by_id(self.picture)
             .ok()
@@ -844,6 +911,7 @@ impl Compositor {
             return false;
         };
         prepare(&mut layers, bounds);
+        hold_live(&mut layers, bounds);
         if let Some(Frame { step, .. }) = limit
             && step > 1
             && why == Why::Change
