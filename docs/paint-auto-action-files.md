@@ -89,10 +89,14 @@ Two things done by hand are recorded too, as steps of their own:
 
 ## Shading Assist
 
-An `edit.shading` step can retain a `shade:v1` setting. Its comma-separated
-values follow the version tag in the order angle, elevation, reach, strength,
-red, green, blue, detail, bands and regions. Use degrees clockwise from
-right, elevation in degrees from the horizon, reach in pixels, strength
-and detail in 0 to 1, RGB bytes, 0 for smooth or 1 through 8 bands, and
-true or false for color boundaries. The step uses the layer and selection
-at playback. It never stores source pixels.
+An `edit.shading` step can retain a `shade:v1` setting. Its
+comma-separated values follow the version tag in the order angle,
+elevation, reach, strength, red, green, blue, detail, bands and regions.
+Use degrees clockwise from right, elevation in degrees from the horizon,
+reach in pixels, strength and detail in 0 to 1, RGB bytes, 0 for smooth
+or 1 through 8 bands, and true or false for color boundaries. When every
+flat color gets its own shadow, a last value holds the ramp as
+`light/turn/depth`: the light from -1 (cool) to 1 (warm), the most the
+shadow's hue turns in degrees (0 to 90) and the depth from 0 to 1, such
+as `0.4/30/0.4`. The step uses the layer and selection at playback. It
+never stores source pixels.

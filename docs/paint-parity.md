@@ -54,8 +54,8 @@ rows are at the end.
 | Print | 8 | 0 | 0 | 100 |
 | Preferences and settings | 7 | 0 | 0 | 100 |
 | File formats | 9 | 5 | 0 | 82 |
-| Sue's own, beyond Clip Studio | 9 | 0 | 0 | 100 |
-| **All of Sue Paint** | 396 | 18 | 2 | 97 |
+| Sue's own, beyond Clip Studio | 10 | 0 | 0 | 100 |
+| **All of Sue Paint** | 397 | 18 | 2 | 97 |
 
 A row counts 1 as `done`, half as `partial` and 0 as `missing`:
 percent = (done + partial / 2) / (done + partial + missing) x 100,
@@ -593,7 +593,7 @@ decorations. Light and heavy pressure and a flick need a tablet.
 | Hide All Palettes, Hide Menu Bar | Window | done | Tab and Shift+Tab; Hide All hides every palette but the command bar and shows them back as they were, reading Show All Palettes meanwhile |
 | Command Bar | Window > Command Bar | done | |
 | Palettes: Tool, Sub Tool, Tool Property, Brush Size, Tool Sliders | Window | done | The names the tutorials show; the Window menu reads each palette's own title, in Clip Studio's order and groups, and Tool Sliders is Sue's own |
-| Palettes: Color Wheel, Color Slider, Color Set, Color History, Intermediate Color, Approximate Color | Window | done | |
+| Palettes: Color Wheel, Color Slider, Color Set, Color History, Intermediate Color, Approximate Color | Window | done | Sue adds Shading Ramp |
 | Palettes: Navigator, Sub View, Layer, Layer Property, History | Window | done | |
 | Palettes: Timeline, Animation Cels, Material | Window | done | |
 | Auto Action palette (recorded sequences) | Window > Auto Action Palette | done | Records and plays menu commands, layers dragged in the Layer palette and strokes drawn on the canvas; each step has its on box and a box that shows its dialog while playing (the action waits for it), and keeps the settings its dialog had when it was recorded |
@@ -676,6 +676,7 @@ decorations. Light and heavy pressure and a flick need a tablet.
 | Send To between studios | done | Work moves by EntityId, never by exporting and importing |
 | Command button (the palette of commands) | done | On the command bar, and `Ctrl+Enter`, since Tab belongs to the palettes |
 | Review notes with drawings on pages and frames, sent as one small file | done | Window, Review |
+| Shading ramps | done | Window, Shading Ramp: the shadows and highlights of one color, their hues turned the way a painter turns them. Swatches and a lit ball to draw from, Color Grays as a clipped gradient map, and Shading Assist with a shadow for each color |
 | Node Compositor | done | Animation > Node Compositor: Layer or Folder, World Pass, Picture File, Merge, Color, Blur, Glow, Transform and Mask nodes up to one Output, in float, with keys on the timeline. Every export and the render queue show the Output, the canvas always the layers; one switch turns it off. The whole graph can be copied to another canvas, where it finds the layers by name. Named groups move their nodes together, and the eye of a node or a group skips it |
 
 ## Not built on purpose
@@ -705,10 +706,10 @@ $1- Five entries Clip Studio shows in its menus that no tutorial Sue
 The earlier exclusion of Shading Assist is out of date. Edit > Shading
 Assist now estimates light from one raster and adds an editable shadow.
 Its first version uses a movable directional light, cel bands or smooth
-tones, a shadow color and selection coverage. Colorize can put closed
-color areas on a separate transparent layer. The controls and results
-differ from Clip Studio. Multi-layer analysis and separate lights are
-still work to do.
+tones, a shadow color or each flat color's own shadows, and selection
+coverage. Colorize can put closed color areas on a separate transparent
+layer. The controls and results differ from Clip Studio. Multi-layer
+analysis and separate lights are still work to do.
 
 ## Companion and brush library update
 

@@ -637,11 +637,21 @@ Escape key to dismiss a menu. GPU sessions can capture the window with
 Use `sue_canvas` with the UUID of a drawing or isolated Normal folder.
 For example,
 `{"action":"shade","layer":"LAYER","angle":225,"elevation":35,"bands":2,"color":"#655489","strength":0.72}`.
-The result identifies the clipped Multiply layer and its source. Angles name the
-light source and run clockwise from the right. Use zero bands, detail
-near 0.5 and regions false for a photograph. The layer action works on
-all the raster's painted pixels subject to its mask. To work inside a
-live canvas selection use the command `edit.shading` and its dialog.
+To give every flat color its own shadow, send `ramp` instead of `color`:
+a name (`"ramp":"skin"`, or `hair`, `cloth`, `metal`, `leaves`) or values
+(`"ramp":{"light":0.5,"turn":40,"depth":0.5}`). Light runs from -1 (cool,
+shadows turn warm) to 1 (warm, shadows turn cool). Turn is the most a
+shadow's hue moves, in degrees from 0 to 90. Depth runs from 0 to 1. With
+`start` in the values, the others change that named ramp. Sending `color`
+later goes back to one color.
+
+The result identifies the clipped shadow layer and its source. Its
+`blend` is `multiply` for one color and `normal` for a ramp. Angles name
+the light source and run clockwise from the right. Use zero bands,
+detail near 0.5 and regions false for a photograph. The layer action
+works on all the raster's painted pixels subject to its mask. To work
+inside a live canvas selection use the command `edit.shading` and its
+dialog.
 
 To light adjacent, visible flat colors together, use
 `{"action":"shade","layers":["BODY","TRIM"],"angle":145}`.
@@ -654,6 +664,12 @@ opacity and masks. Layer rows include `folder` (null for the root),
 the previous shadow and keeps it editable. An attempt to replace
 hand-painted pixels without this flag is refused. The reply indicates
 whether the existing layer was updated or an earlier one was kept.
+
+To read the colors alone, send
+`{"action":"ramp","color":"#F5CBA7","ramp":"skin"}`. This changes nothing
+and needs no open picture. `colors` lists them from light to dark, each
+with a `name` and a `color`: highlight, light, base, half tone, shadow and
+deep shadow. Add `steps` from 2 to 8 for that many flat colors.
 
 ## Move the editor playhead
 

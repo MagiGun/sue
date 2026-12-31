@@ -2915,13 +2915,14 @@ picture's `alt`.
 
 **Colors and layers.** The color palette has Clip Studio Paint's
 Intermediate Color (a grid blending four corner colors, each set to the
-drawing color by a click, in 2 to 24 steps) and Approximate Color (a 9 by 9
-grid round the drawing color, changing hue, saturation or brightness
-across and down, over a range). Set as Reference Layer marks a layer
-(`layer.reference`) that the fill and auto select can refer to alone (the
-Refer row's Reference layer, rendered with every other layer hidden).
-Rasterize swaps a vector layer for a raster layer in its place with its
-pixels, name, properties and folder, as one step.
+drawing color by a click, in 2 to 24 steps) and Approximate Color (a 9
+by 9 grid round the drawing color, changing hue, saturation or
+brightness across and down, over a range). The Shading Ramp palette is
+Sue's own and has its own part below. Set as Reference Layer marks a
+layer (`layer.reference`) that the fill and auto select can refer to
+alone (the Refer row's Reference layer, rendered with every other layer
+hidden). Rasterize swaps a vector layer for a raster layer in its place
+with its pixels, name, properties and folder, as one step.
 
 **Layer effects and right-click menus.** Layer Property has Clip Studio
 Paint's effects, each a layer property the compositor applies as it draws,
@@ -3501,14 +3502,15 @@ through a table per channel), Level Correction, Color Balance (shadows,
 midtones and highlights weighted by brightness) and Gradient Map join the
 filters, each previewed in place and recorded as one step.
 
-**Correction layers.** A correction layer (`sue.paint.correction`) keeps a
-correction as text (`Filter::to_text`, in `correction.filter`) and changes
-everything composited under it without touching those pixels: the
-compositor runs corrections that treat channels apart through a table of
-256 values a channel, others pixel by pixel, and mixes the result in by the
-layer's opacity. Its dialog writes the setting in place while it is open;
-OK records it as one `SetProperty`, Cancel puts it back (and undoes a layer
-just made).
+**Correction layers.** A correction layer (`sue.paint.correction`) keeps
+a correction as text (`Filter::to_text`, in `correction.filter`) and
+changes everything composited under it without touching those pixels:
+the compositor runs corrections that treat channels apart through a
+table of 256 values a channel, others pixel by pixel, and mixes the
+result in by the layer's opacity. Clipped to the layer below, it changes
+only that layer. Its dialog writes the setting in place while it is
+open; OK records it as one `SetProperty`, Cancel puts it back (and
+undoes a layer just made).
 
 **Blend.** The Blend tool reworks the pixels already on the layer
 (`sue_paint::blend`): Blur averages around each pixel, Finger Tip drags color
@@ -5438,7 +5440,41 @@ separate hit areas. The pose key and frame jump both use the displayed time.
 
 ### Editable Shading Assist
 
-The versioned lighting recipe links a clipped Multiply layer to its source. A pixel stamp protects local edits and a bounded coverage mask preserves the selection. The compositor multiplies against the isolated source, then applies its original alpha once. The editing transaction also preserves the exposure when shading an animation cel. The CLIP reader reconnects a recipe only after validating its owner, mapped layer, stamps and decoded coverage. The PSD and PSB conversion reports flag the lost recipe. See [the local MCP guide](docs/local-mcp.md) for commands and state fields.
+The versioned lighting recipe links a clipped shadow layer to its source: Multiply for one shadow color, Normal for each color's own. A pixel stamp protects local edits and a bounded coverage mask preserves the selection. The compositor mixes against the isolated source, then applies its original alpha once. The editing transaction also preserves the exposure when shading an animation cel. The CLIP reader reconnects a recipe only after validating its owner, mapped layer, stamps and decoded coverage. The PSD and PSB conversion reports flag the lost recipe. See [the local MCP guide](docs/local-mcp.md) for commands and state fields.
+
+### Shading ramps
+
+`sue_picture::ramp` works out the colors a painter shades one color with
+(the idea is kurohe's). A `ShadingRamp` is a base color, a `Look` of three
+values (light from cool to warm, the most a shadow's hue turns, depth) and
+0 or 2 to 8 steps. The colors are found in OKLCh. A shadow's hue turns the
+short way toward a blue violet in warm light or a red orange in cool light.
+Chroma is fullest in the half tone. The highlight takes a little of the
+light's own color, which is also the only hue a gray gets. A color no
+screen can show loses chroma until one can, so its hue and lightness stay.
+The base color is on the ramp exactly, at 0.6 of the way up. The text form
+`rrggbb/light/turn/depth/steps` reads back exactly.
+
+Two colors on either side of the hue opposite to where shadows turn
+would turn away from each other, so there the turn fades out and
+neighboring colors keep neighboring shadows.
+
+Everything uses this one ramp. The palette (`panels/ramp.rs`) draws it.
+It is not in the default layout, where a seventh color tab would hide
+others; the Window menu adds it to the color tabs. Shading Assist keeps
+a look at the end of its recipe and works out a small table of shadows
+for each distinct color of the drawing (`shading/own.rs`), not one for
+each pixel. Such a shadow layer is a clipped Normal layer rather than
+Multiply, and goes through the same isolated compositing, so soft edges
+stay clean.
+
+Color Grays (`doc::color_grays`) adds a gradient map correction clipped
+to the layer, with the selection as its mask. A correction clipped to a
+drawing goes through that isolated compositing too, so it changes only
+that drawing. The correction keeps the ramp in the property
+`ramp.recipe`, so pressing the button again for the same place changes
+that layer. A gradient the artist edited is left alone. For agents,
+`sue_canvas` shades with a ramp and reads a ramp's colors.
 
 ### Material packs and controller feedback
 
