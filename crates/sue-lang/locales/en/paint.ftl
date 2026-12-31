@@ -7497,3 +7497,75 @@ node-camera = Camera
 node-input = Input
 node-socket = { $socket } of { $name }
 node-preview = Preview of { $name }
+
+## pages/batch.rs
+
+export-pages-area = Area
+export-pages-whole = Whole page
+export-pages-trim = Up to the trim line
+export-pages-one-file = One file
+export-pages-two-files = A file for each page
+export-pages-range = Some
+export-pages-from = From page
+export-pages-to = To page
+export-pages-shown = As shown now
+export-pages-every = Every layer comp
+export-pages-without = Pages without it
+export-pages-leave-out = Leave out
+export-pages-layered = Keeps the layers. Text, effects and shapes may become pixels, and page numbers are left out.
+export-pages-none = No page to export
+export-pages-files = { $count ->
+    [one] Writes { $first }
+   *[other] Writes { $count } files, { $first } to { $last }
+}
+page-cannot-be-cut = its pixels cannot be cut
+
+
+## dialogs/canvas.rs: Change Canvas Height
+change-canvas-height = Change Canvas Height
+canvas-height-cuts = The drawing reaches down to { $drawn } px. What lies below { $height } px is cut off.
+canvas-height-drag = The picture stays at the top. The lower edge can be dragged on the canvas.
+
+## Tones of the same settings in one layer
+simple-tone-into = Add to the layer with the same tone
+combine-tones = Combine Tones
+
+## pages/fanzine.rs: Fanzine Printing Data
+fanzine-title = Fanzine Printing Data
+fanzine-ellipsis = Fanzine Printing Data...
+fanzine-needs-story = Fanzine Printing Data works on a story's pages. Add a page first.
+fanzine-finish = Finish size
+fanzine-as-drawn = As drawn ({ $width } x { $height } mm)
+fanzine-size-a4 = A4 (210 x 297 mm)
+fanzine-size-b5 = B5 (182 x 257 mm)
+fanzine-size-a5 = A5 (148 x 210 mm)
+fanzine-size-b6 = B6 (128 x 182 mm)
+fanzine-size-a6 = A6 (105 x 148 mm)
+fanzine-size-comic = US comic (168 x 260 mm)
+fanzine-size-letter = Letter (216 x 279 mm)
+fanzine-size-half = Half letter (140 x 216 mm)
+fanzine-own = Another size
+fanzine-write = Write
+fanzine-one-pdf = One PDF
+fanzine-png = Numbered PNG files
+fanzine-tiff = Numbered TIFF files
+fanzine-color = Full color
+fanzine-cmyk = CMYK ({ $name })
+fanzine-gray = Gray
+fanzine-black = Black and white
+fanzine-left = Left
+fanzine-right = Right
+fanzine-sheet = Each page with its bleed: { $width } x { $height } mm, { $across } x { $down } px
+fanzine-looking = Looking at the pages...
+fanzine-fine = Nothing a printer would send back was found.
+fanzine-problems = A printer may send this back:
+fanzine-on-page = Page { $page }: { $text }
+fanzine-on-pages = Pages { $pages }: { $text }
+fanzine-count = { $count } pages. A stapled book needs a number that divides by 4, such as { $next }.
+fanzine-small-bleed = Less than 3 mm of bleed. Most printers ask for 3 to 5 mm.
+fanzine-low = { $dpi } dpi is low. Printers ask for at least { $least } dpi for this color.
+fanzine-no-numbers = The pages show no page numbers.
+fanzine-other-shape = Its shape differs from the finish size, so white paper shows at two sides.
+fanzine-short-bleed = It has { $has } mm of bleed, not { $asked } mm. White paper can show at the cut edge.
+fanzine-low-page = Its drawing has only { $dpi } dpi at this size, below { $least } dpi.
+fanzine-tones = Its tones are resized and can show a pattern. Keep its own size and resolution to avoid that.

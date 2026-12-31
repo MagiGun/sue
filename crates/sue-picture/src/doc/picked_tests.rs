@@ -1083,3 +1083,126 @@ fn keyed_world_merge_uses_the_shot_instead_of_the_stored_view() {
         assert_eq!(world::owner(&arena, plane), Some(camera));
     }
 }
+
+#[test]
+fn a_new_canvas_size_moves_what_a_layer_is_drawn_from() {
+    // A line on a vector layer moved 5 right and 2 down.
+    let (mut arena, picture, mut history, first) = picture_of(40, 30);
+    let tip = crate::brush::Tip {
+        size: 3.0,
+        ..Default::default()
+    };
+    let points = [[6.0, 8.0], [25.0, 20.0]];
+    let line = crate::vector::figure_line(&points, tip, [[0.0; 3]; 2], true);
+    let (spawn, lines) =
+        add_vector_lines(&arena, picture, None, "Ink".to_owned(), &[line]).unwrap();
+    history.apply(&mut arena, spawn).unwrap();
+    let edit = move_layers(&arena, picture, &[lines], [5, 2]).unwrap();
+    history.apply(&mut arena, edit).unwrap();
+    // Words, effect lines and a balloon as they are kept, two up.
+    let text = "sue.paint.text";
+    let words = sue_core::Entity::new("Words", raster(&arena, first).unwrap().clone())
+        .with_class(text)
+        .with_property("text.x", 10.5)
+        .with_property("text.y", 12.0)
+        .with_property("text.path", "1.5,2;3,4")
+        .with_property("text.box", "10,11,20,16.25")
+        .with_property(picture::Y, -2_i64);
+    let words = {
+        let id = words.id();
+        let spawn = landed(&arena, picture, None, words);
+        history.apply(&mut arena, spawn).unwrap();
+        id
+    };
+    let look = |arena: &Arena, height: u32| {
+        let options = RenderOptions {
+            paper: true,
+            drafts: true,
+        };
+        render(arena, picture, [0, 0, 40, height], options)
+    };
+    let before = look(&arena, 30);
+    // Longer at the bottom: every pixel stays, and drawing the lines
+    // again puts them where they are.
+    let edit = resize_canvas(&arena, picture, [40, 50], [0, 0]).unwrap();
+    undo_pair(&mut arena, &mut history, edit);
+    let after = look(&arena, 50);
+    assert_eq!(after[..before.len()], before);
+    assert!(after[before.len()..].iter().all(|value| *value == 255));
+    let kept = crate::vector::layer_lines(&arena, lines);
+    assert_eq!(kept[0].samples[0].at, [11.0, 10.0]);
+    let again = crate::vector::render_like(&kept, raster(&arena, lines).unwrap()).unwrap();
+    let covered = |tile: &RasterTile2D| -> Vec<bool> {
+        let (pixels, _) = tile.bytes().unwrap().as_chunks::<4>();
+        pixels.iter().map(|pixel| pixel[3] > 127).collect()
+    };
+    let drawn = covered(raster(&arena, lines).unwrap());
+    assert!(drawn.contains(&true));
+    let apart = drawn
+        .iter()
+        .zip(covered(&again))
+        .filter(|(a, b)| **a != *b)
+        .count();
+    assert!(apart < 4, "{apart} pixels moved");
+    let read = |key: &str| {
+        let entity = arena.get_by_id(words).unwrap();
+        entity.property(key).cloned().unwrap()
+    };
+    assert_eq!(read("text.x").as_f64(), Some(10.5));
+    assert_eq!(read("text.y").as_f64(), Some(10.0));
+    assert_eq!(read("text.path").as_str(), Some("1.5,0;3,2"));
+    assert_eq!(read("text.box").as_str(), Some("10,9,20,14.25"));
+    assert_eq!(read(picture::Y).as_i64(), Some(0));
+}
+
+#[test]
+fn the_lowest_drawing_is_found_on_any_layer() {
+    let (mut arena, picture, mut history, first) = picture_of(20, 30);
+    assert_eq!(drawn_height(&arena, picture), 0, "an empty page");
+    let dot = |arena: &mut Arena, layer: EntityId, y: usize| {
+        let tile = raster_mut(arena, layer).unwrap();
+        tile.bytes_mut().unwrap()[(y * 20 + 7) * 4 + 3] = 255;
+    };
+    dot(&mut arena, first, 11);
+    assert_eq!(drawn_height(&arena, picture), 12);
+    // A layer filled all over is a background.
+    let (spawn, ground) =
+        add_raster_layer(&arena, picture, None, "Ground".to_owned(), None).unwrap();
+    history.apply(&mut arena, spawn).unwrap();
+    fill(&mut arena, ground, [90, 120, 200, 255]);
+    assert_eq!(drawn_height(&arena, picture), 12);
+    // Something on a hidden layer counts, where the layer lies.
+    let (spawn, hidden) =
+        add_raster_layer(&arena, picture, None, "Hidden".to_owned(), None).unwrap();
+    history.apply(&mut arena, spawn).unwrap();
+    dot(&mut arena, hidden, 20);
+    let mut edit = set(hidden, picture::VISIBLE, false).then(set(hidden, picture::Y, 4_i64));
+    edit.apply(&mut arena).unwrap();
+    assert_eq!(drawn_height(&arena, picture), 25);
+}
+
+#[test]
+fn the_lowest_drawing_is_found_at_16_bits() {
+    let spec = NewPicture {
+        width: 20,
+        height: 30,
+        deep: true,
+        ..NewPicture::default()
+    };
+    let mut arena = Arena::new();
+    let (mut edit, picture) = create(&spec).unwrap();
+    edit.apply(&mut arena).unwrap();
+    let (mut spawn, layer) =
+        add_raster_layer(&arena, picture, None, "Ink".to_owned(), None).unwrap();
+    spawn.apply(&mut arena).unwrap();
+    assert_eq!(drawn_height(&arena, picture), 0, "an empty page");
+    // Full ink, then ink so thin that 8 bits would round it to nothing.
+    for (row, alpha) in [(11, u16::MAX), (20, 100)] {
+        let tile = raster_mut(&mut arena, layer).unwrap();
+        let mut samples = tile.samples16().unwrap();
+        samples[(row * 20 + 7) * 4 + 3] = alpha;
+        *tile = tile.with_samples16(&samples).unwrap();
+        assert!(tile.is_deep());
+        assert_eq!(drawn_height(&arena, picture), row as u32 + 1);
+    }
+}

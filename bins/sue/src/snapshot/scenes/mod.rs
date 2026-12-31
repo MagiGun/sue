@@ -33,6 +33,7 @@ mod paint_canvas;
 mod paint_canvas_chrome;
 mod paint_color;
 mod paint_comic;
+mod paint_comics;
 mod paint_command_bar;
 mod paint_cut;
 mod paint_dialogs;
@@ -183,6 +184,11 @@ pub(super) fn run(tour: &mut Tour<'_>) -> Result<(), String> {
     // files alone.
     if std::env::var("SUE_SNAPSHOT_ONLY").as_deref() == Ok("print") {
         return paint_print::scenes(tour);
+    }
+    // `SUE_SNAPSHOT_ONLY=comics` runs the scenes of a comic's pages going
+    // out alone.
+    if std::env::var("SUE_SNAPSHOT_ONLY").as_deref() == Ok("comics") {
+        return paint_comics::scenes(tour);
     }
     // `SUE_SNAPSHOT_ONLY=gpu` compares the canvas composited on the
     // graphics card with the processor's, on the README's pictures.

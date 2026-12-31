@@ -5,7 +5,7 @@ mod linked;
 mod swatches;
 
 use egui::{RichText, Ui};
-use sue_core::{EntityId, Value};
+use sue_core::{EntityId, ReversibleTransaction, Value};
 use sue_model::picture::{self, LayerKind};
 use sue_wm::ui::tokens::{Density, Space, TextRole};
 use sue_wm::{AppletContext, Theme};
@@ -37,6 +37,9 @@ pub(crate) struct SimpleTone {
     pub shape: usize,
     /// The dots' angle in degrees.
     pub angle: f64,
+    /// Whether it goes into a layer that holds the same tone, if there is
+    /// one; asked only with a selection.
+    pub into: Option<bool>,
 }
 
 impl Default for SimpleTone {
@@ -46,6 +49,17 @@ impl Default for SimpleTone {
             density: 40.0,
             shape: 0,
             angle: 45.0,
+            into: None,
+        }
+    }
+}
+
+impl SimpleTone {
+    /// The dialog with an area `selected`, or without.
+    pub(crate) fn new(selected: bool) -> Self {
+        Self {
+            into: selected.then_some(true),
+            ..Self::default()
         }
     }
 }
@@ -899,6 +913,14 @@ impl SuePaint {
             .decimals(0)
             .suffix(&tr!("deg"))
             .show(ui, theme);
+        if let Some(into) = &mut tone.into {
+            let name = tr!("simple-tone-into");
+            let shown =
+                sue_wm::ui::checkbox("sue-paint-simple-tone-into", &name, *into).show(ui, theme);
+            if shown.clicked() {
+                *into = !*into;
+            }
+        }
         // OK and Cancel are the dialog's own, at its right as in every
         // dialog.
         crate::dialogs::Outcome::Open
@@ -906,7 +928,8 @@ impl SuePaint {
 
     /// OK in Simple Tone Settings: a new layer of tone right above the
     /// current one, as dense as asked where the selection is (everywhere
-    /// without one), with the tone effect on; one step.
+    /// without one), with the tone effect on; or more of the layer that
+    /// has this tone already, where the picture looks the same. One step.
     pub(crate) fn simple_tone_ok(&mut self, cx: &mut AppletContext<'_>, tone: &SimpleTone) {
         let Some(picture) = self.picture() else {
             return;
@@ -932,22 +955,41 @@ impl SuePaint {
         else {
             return;
         };
-        let name = tr!("tone");
-        let Ok((spawn, id)) = doc::add_layer_pixels(arena, picture, self.layer(), name, raster)
-        else {
-            return;
+        let label = tr!("simple-tone-settings");
+        let above = self.layer();
+        let make = |raster| {
+            let (spawn, id) =
+                doc::add_layer_pixels(arena, picture, above, tr!("tone"), raster).ok()?;
+            let set = |key: &str, value: Value| sue_core::txn::SetProperty::new(id, key, value);
+            let edit = doc::Edit::new(&label)
+                .then(spawn)
+                .then(set(effects::TONE, Value::from(true)))
+                .then(set(effects::TONE_SOURCE, Value::from(1_i64)))
+                .then(set(effects::TONE_LINES, Value::from(tone.lines)))
+                .then(set(effects::TONE_ANGLE, Value::from(tone.angle)))
+                .then(set(
+                    effects::TONE_SHAPE,
+                    Value::from(tone.shape.min(effects::TONE_SHAPES.len() - 1) as i64),
+                ));
+            Some((edit, id))
         };
-        let set = |key: &str, value: Value| sue_core::txn::SetProperty::new(id, key, value);
-        let edit = doc::Edit::new(tr!("simple-tone-settings"))
-            .then(spawn)
-            .then(set(effects::TONE, Value::from(true)))
-            .then(set(effects::TONE_SOURCE, Value::from(1_i64)))
-            .then(set(effects::TONE_LINES, Value::from(tone.lines)))
-            .then(set(effects::TONE_ANGLE, Value::from(tone.angle)))
-            .then(set(
-                effects::TONE_SHAPE,
-                Value::from(tone.shape.min(effects::TONE_SHAPES.len() - 1) as i64),
-            ));
+        // Tried on a copy first: the layer it could go into, and what it
+        // draws there.
+        let joined = (tone.into == Some(true))
+            .then(|| {
+                let (mut edit, id) = make(raster.clone())?;
+                let mut trial = arena.clone();
+                edit.apply(&mut trial).ok()?;
+                doc::same_tone(&trial, picture, id)
+            })
+            .flatten();
+        let (edit, id) = match joined {
+            Some((into, pixels)) => (doc::Edit::new(&label).then(pixels), into),
+            None => match make(raster) {
+                Some(made) => made,
+                None => return,
+            },
+        };
         if Self::apply(cx, edit)
             && let Some(doc) = self.doc_mut()
         {

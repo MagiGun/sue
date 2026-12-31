@@ -49,23 +49,44 @@ impl SuePaint {
 }
 
 impl Preflight {
-    fn new(arena: &Arena, source: EntityId, all: bool) -> Self {
+    /// Looks at a little more of the book each time it is called, for the
+    /// list of another dialog: what was found so far with the page it is
+    /// about, and whether that is all.
+    pub(crate) fn listed(&mut self, arena: &Arena) -> (Vec<(EntityId, String)>, bool) {
+        // That dialog measures the resolution at its own size.
+        self.target = 0.0;
+        self.advance(arena, None);
+        let found = self
+            .pages
+            .iter()
+            .flat_map(|page| {
+                page.findings
+                    .iter()
+                    .map(|finding| (page.id, finding.message.clone()))
+            })
+            .collect();
+        (found, self.ready())
+    }
+
+    pub(crate) fn new(arena: &Arena, source: EntityId, all: bool) -> Self {
         let ids = story::story_of(arena, source)
             .map(|book| story::pages(arena, book))
             .filter(|pages| pages.contains(&source))
             .unwrap_or_else(|| vec![source]);
+        let numbers = story::numbers(arena, &ids);
         let pages: Vec<_> = ids
             .into_iter()
+            .zip(numbers)
             .enumerate()
-            .filter(|(_, id)| all || *id == source)
-            .map(|(i, id)| Page::new(id, i + 1))
+            .filter(|(_, (id, _))| all || *id == source)
+            .map(|(index, (id, numbers))| Page::new(id, index, numbers))
             .collect();
         let selected = pages
             .iter()
             .position(|p| p.id == source)
             .unwrap_or_default();
         let reference = pages.iter().find_map(|p| {
-            if checks::spread(arena, p.id) {
+            if story::is_spread(arena, p.id) {
                 return None;
             }
             Some((p.number, PageSpec::read(arena, p.id)?))
@@ -180,7 +201,7 @@ impl Preflight {
         paint.go_to_page(cx, page.id);
         if let Some(view) = &mut paint.page_view {
             if view.docked {
-                view.chosen = page.number - 1;
+                view.chosen = page.index;
                 view.dragging = None;
             } else {
                 paint.page_view = None;

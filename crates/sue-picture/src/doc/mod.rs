@@ -22,10 +22,11 @@ mod picked;
 #[cfg(test)]
 mod picked_tests;
 pub mod swatches;
+mod tones;
 
 pub use convert::{
-    fitted, flip_canvas, rasterize, resample, resize_canvas, resize_rgba, resize_rgba_rows,
-    rotate_canvas, shifted, vectorize,
+    drawn_height, fitted, flip_canvas, rasterize, resample, resize_canvas, resize_rgba,
+    resize_rgba_rows, rotate_canvas, shifted, vectorize,
 };
 pub(crate) use convert::{mirrored, turned};
 pub use folders::{
@@ -63,6 +64,7 @@ pub use picked::{
     rasterize_any, rasterize_at, rasterizes, set_layers, with_members,
 };
 pub(crate) use picked::{duplicate_block, duplicate_block_with};
+pub use tones::same_tone;
 
 use sue_core::txn::{Batch, RasterEdit, RasterPatch, Relate, SetProperty, SpawnEntity};
 use sue_core::{

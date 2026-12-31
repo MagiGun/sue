@@ -19,7 +19,12 @@ pub(super) struct Finding {
 #[derive(Clone, Debug)]
 pub(super) struct Page {
     pub id: EntityId,
+    /// Which of the story's pages it is, from 0.
+    pub index: usize,
+    /// The first page of the book it is, counted from 1, and the last:
+    /// two pages combined are two of them.
     pub number: usize,
+    pub last: usize,
     pub spec: Option<PageSpec>,
     pub inner: Option<[f32; 4]>,
     pub findings: Vec<Finding>,
@@ -43,20 +48,13 @@ fn inside(bounds: [f64; 4], area: [f32; 4]) -> bool {
     bounds[0] >= l && bounds[1] >= t && bounds[2] <= r && bounds[3] <= b
 }
 
-pub(super) fn spread(arena: &Arena, id: EntityId) -> bool {
-    arena
-        .get_by_id(id)
-        .ok()
-        .and_then(|e| e.property(story::SPREAD))
-        .and_then(Value::as_bool)
-        .unwrap_or(false)
-}
-
 impl Page {
-    pub(super) fn new(id: EntityId, number: usize) -> Self {
+    pub(super) fn new(id: EntityId, index: usize, [number, last]: [usize; 2]) -> Self {
         Self {
             id,
+            index,
             number,
+            last,
             spec: None,
             inner: None,
             findings: Vec::new(),
@@ -64,6 +62,11 @@ impl Page {
             fixed: 0,
             printed: None,
         }
+    }
+
+    /// Its number as the Page Manager shows it.
+    pub(super) fn label(&self) -> String {
+        story::number_text([self.number, self.last])
     }
 
     fn warn(&mut self, message: String) {
@@ -79,7 +82,7 @@ impl Page {
         self.checked = true;
         self.spec = PageSpec::read(arena, self.id);
         let Some(spec) = self.spec else {
-            self.warn(tr!("publishing-page-unavailable", page = self.number));
+            self.warn(tr!("publishing-page-unavailable", page = self.label()));
             self.fixed = self.findings.len();
             return false;
         };
@@ -109,7 +112,7 @@ impl Page {
             let tolerance = 25.4 / spec.dpi.min(other.dpi) + 0.001;
             let [w, h] = finished(other);
             let [here_w, here_h] = finished(spec);
-            if !spread(arena, self.id)
+            if !story::is_spread(arena, self.id)
                 && ((here_w - w).abs() > tolerance || (here_h - h).abs() > tolerance)
             {
                 self.warn(tr!(
@@ -165,7 +168,7 @@ impl Page {
             self.inner = None;
         }
         // Page numbers are generated at export time, outside the text layer stack.
-        if let Some((number, at, size)) = story::folio_for(arena, self.id) {
+        for (number, at, size) in story::folios_for(arena, self.id) {
             let mut folio = lettering::Lettering::new(at, [0; 3]);
             folio.content = number;
             folio.size = size;

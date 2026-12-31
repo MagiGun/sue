@@ -63,9 +63,7 @@ fn combine_state(paint: &SuePaint, facts: &Facts<'_>, _: Call<'_>) -> ItemState 
     when(
         paint
             .story_here(facts.arena)
-            .is_some_and(|(story, pages, index)| {
-                facing(facts.arena, story, &pages, index).is_some()
-            }),
+            .is_some_and(|(story, _, index)| facing(facts.arena, story, index).is_some()),
     )
 }
 
@@ -74,7 +72,7 @@ fn separate_state(paint: &SuePaint, facts: &Facts<'_>, _: Call<'_>) -> ItemState
     when(
         paint
             .story_here(facts.arena)
-            .is_some_and(|(_, pages, index)| is_spread(facts.arena, pages[index])),
+            .is_some_and(|(_, pages, index)| story::is_spread(facts.arena, pages[index])),
     )
 }
 
@@ -88,17 +86,13 @@ fn manager(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
 /// of the page shown.
 fn preview_binding(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
     let arena = &cx.world.arena;
-    let Some((story, pages, index)) = paint.story_here(arena) else {
+    let Some((story, _, index)) = paint.story_here(arena) else {
         return;
     };
-    let spread = story::spreads_from(
-        pages.len(),
-        story::bound_right(arena, story),
-        story::starts_paired(arena, story),
-    )
-    .iter()
-    .position(|pair| pair.contains(&Some(index)))
-    .unwrap_or(0);
+    let spread = story::openings(arena, story)
+        .iter()
+        .position(|pair| pair.contains(&Some(index)))
+        .unwrap_or(0);
     paint.dialog = Some(Dialog::Pages(PagesDialog::at(spread)));
 }
 
@@ -217,17 +211,13 @@ fn delete(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
     }
 }
 
-/// Where the page at `index` of `pages` is among the spreads of `story`:
-/// the index of the page it faces, if it faces one.
-fn facing(arena: &Arena, story: EntityId, pages: &[EntityId], index: usize) -> Option<usize> {
-    story::spreads_from(
-        pages.len(),
-        story::bound_right(arena, story),
-        story::starts_paired(arena, story),
-    )
-    .into_iter()
-    .find(|pair| pair.contains(&Some(index)))
-    .and_then(|pair| pair.into_iter().flatten().find(|other| *other != index))
+/// Where the page at `index` is among the spreads of `story`: the index
+/// of the page it faces, if it faces one.
+fn facing(arena: &Arena, story: EntityId, index: usize) -> Option<usize> {
+    story::openings(arena, story)
+        .into_iter()
+        .find(|pair| pair.contains(&Some(index)))
+        .and_then(|pair| pair.into_iter().flatten().find(|other| *other != index))
 }
 
 /// Combine Pages: the page shown and the page it faces become one spread.
@@ -237,7 +227,7 @@ fn combine(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
         return;
     };
     let arena = &cx.world.arena;
-    let Some(partner) = facing(arena, story, &pages, index) else {
+    let Some(partner) = facing(arena, story, index) else {
         cx.fail(tr!("page-faces-no-other-page-add"));
         return;
     };
@@ -259,16 +249,6 @@ fn combine(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
     }
 }
 
-/// `true` if `page` is a spread that Combine Pages made.
-fn is_spread(arena: &Arena, page: EntityId) -> bool {
-    arena
-        .get_by_id(page)
-        .ok()
-        .and_then(|entity| entity.property(story::SPREAD))
-        .and_then(sue_core::Value::as_bool)
-        == Some(true)
-}
-
 /// Split Pages: a spread becomes its two pages again.
 fn separate(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
     let Some((story, pages, index)) = paint.story_here(&cx.world.arena) else {
@@ -276,7 +256,7 @@ fn separate(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
         return;
     };
     let page = pages[index];
-    if !is_spread(&cx.world.arena, page) {
+    if !story::is_spread(&cx.world.arena, page) {
         cx.fail(tr!("page-not-spread-combine-pages-makes"));
         return;
     }

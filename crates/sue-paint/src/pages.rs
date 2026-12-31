@@ -4,6 +4,8 @@
 //! webtoon columns, drag to reorder and its right-click menu), the 3D
 //! Preview for Binding, and exporting every page.
 
+pub(crate) mod batch;
+pub(crate) mod fanzine;
 pub(crate) mod publishing;
 
 use std::path::Path;
@@ -12,7 +14,7 @@ use egui::{Id, Key, Rect, Sense, Ui, pos2, vec2};
 use sue_core::EntityId;
 use sue_wm::icons::Icon;
 use sue_wm::ui::{Density, Space, Tip, context_menu, focus_ring, icon_button, tooltip};
-use sue_wm::{AppletContext, FilePick, FileType, ItemState, MenuItem, ShellRequest, Theme};
+use sue_wm::{AppletContext, ItemState, MenuItem, Theme};
 
 use crate::commands::WEBTOON_READING;
 use crate::composite;
@@ -197,36 +199,6 @@ impl SuePaint {
         cx.notify(message);
     }
 
-    /// Asks where to export every page, and as what.
-    pub(crate) fn ask_export_pages(&mut self, cx: &mut AppletContext<'_>) {
-        let Some((story, _, _)) = self.story_here(&cx.world.arena) else {
-            cx.fail(tr!("export-all-pages-works-story"));
-            return;
-        };
-        let name = cx
-            .world
-            .arena
-            .get_by_id(story)
-            .map_or_else(|_| tr!("story"), |entity| entity.name().to_owned());
-        let types = sue_io::PICTURE_SAVE_TYPES
-            .iter()
-            .map(|(what, extensions)| FileType::new(what, extensions))
-            .collect();
-        let start = self.last_dir.clone();
-        cx.request(ShellRequest::PickFile(
-            FilePick::save(
-                Some(sue_wm::AppletId::new(crate::ID).expect("a valid id")),
-                "story-pages",
-                &tr!("export-all-pages"),
-                &format!("{name}.png"),
-            )
-            .types(types)
-            .starting_in(start),
-        ));
-    }
-
-    /// Writes every page of the current story next to `path`, numbered
-    /// (`Name-001.png`, `Name-002.png`), in the format of its extension.
     /// Asks where to export the story (or the picture) as a PDF or EPUB.
     pub(crate) fn ask_export_book(&mut self, cx: &mut AppletContext<'_>, epub: bool) {
         let Some(picture) = self.picture() else {
@@ -431,7 +403,11 @@ impl SuePaint {
             header.center().y - title.size().y / 2.0,
         );
         let title_room = Rect::from_min_max(header.min, pos2(right, header.bottom()));
-        let count = tr!("page-count", count = shown.pages.len());
+        let numbers = story::numbers(&cx.world.arena, shown.pages);
+        let count = tr!(
+            "page-count",
+            count = numbers.last().map_or(0, |[_, last]| *last)
+        );
         let painter = ui.painter().with_clip_rect(title_room);
         let title_end = title_at.x + title.size().x;
         painter.galley(title_at, title, theme.text);
@@ -467,12 +443,21 @@ impl SuePaint {
     ) -> Option<PageAct> {
         let arena = &cx.world.arena;
         let count = shown.pages.len();
+        // One page's shape: two combined are twice as wide.
+        let across = if story::is_spread(arena, shown.pages[0]) {
+            2.0
+        } else {
+            1.0
+        };
         let aspect = arena
             .get_by_id(shown.pages[0])
             .ok()
             .and_then(sue_model::picture::size)
-            .map_or(0.7, |[w, h]| (w as f32 / h.max(1) as f32).clamp(0.2, 5.0));
+            .map_or(0.7, |[w, h]| {
+                (w as f32 / across / h.max(1) as f32).clamp(0.2, 5.0)
+            });
         let right = story::bound_right(arena, shown.story);
+        let numbers = story::numbers(arena, shown.pages);
         let layout = PageLayout {
             width: ui.clip_rect().width(),
             height: ui.clip_rect().height(),
@@ -488,7 +473,7 @@ impl SuePaint {
                 crate::commands::webtoon_right_to_left(arena, shown.story),
             )
         } else {
-            layout.spreads(count, right, story::starts_paired(arena, shown.story))
+            layout.spreads(count, right, &story::openings(arena, shown.story))
         };
         let extent = slots
             .iter()
@@ -539,10 +524,12 @@ impl SuePaint {
                     .rect_stroke(paper, 0.0, theme.hairline(), egui::StrokeKind::Inside);
             }
             let open = index == shown.here;
+            let number = story::number_text(numbers[index]);
+            let name = tr!("page", number = number.as_str());
             let number = if open {
-                tr!("open-2", value = index + 1)
+                tr!("open-2", value = number)
             } else {
-                (index + 1).to_string()
+                number
             };
             ui.painter().text(
                 pos2(paper.center().x, paper.bottom() + layout.label / 2.0),
@@ -556,7 +543,6 @@ impl SuePaint {
                 },
             );
             focus_ring(ui, &response, 0.0, theme);
-            let name = tr!("page", number = index + 1);
             let help = if view.docked {
                 tr!("page-manager-docked-help")
             } else {
@@ -704,7 +690,8 @@ impl SuePaint {
             return Outcome::Cancel;
         };
         let right = story::bound_right(arena, story);
-        let spreads = story::spreads_from(pages.len(), right, story::starts_paired(arena, story));
+        let spreads = story::openings(arena, story);
+        let numbers = story::numbers(arena, &pages);
         let last = spreads.len().saturating_sub(1);
         preview.spread = preview.spread.min(last);
         let density = Density::of(ui);
@@ -751,7 +738,16 @@ impl SuePaint {
                 .and_then(sue_model::picture::size)
                 .unwrap_or(size);
             let (w, h) = (full[0].max(1) as f32, full[1].max(1) as f32);
-            let trim = story::borders(arena, page).map_or([0.0, 0.0, w, h], |borders| borders.trim);
+            let mut trim =
+                story::borders(arena, page).map_or([0.0, 0.0, w, h], |borders| borders.trim);
+            // Two pages combined lie on both sides, each half cut as a
+            // page of its own.
+            if spread[0] == spread[1] {
+                let from = w / 2.0 * side as f32;
+                trim[2] -= w / 2.0;
+                trim[0] += from;
+                trim[2] += from;
+            }
             let uv = Rect::from_min_max(
                 pos2(trim[0] / w, trim[1] / h),
                 pos2(trim[2] / w, trim[3] / h),
@@ -805,17 +801,15 @@ impl SuePaint {
                 forward(preview.spread)
             };
         }
-        let mut numbers: Vec<usize> = spread.iter().flatten().map(|index| index + 1).collect();
-        numbers.sort_unstable();
-        let shown = numbers
-            .iter()
-            .map(ToString::to_string)
-            .collect::<Vec<_>>()
-            .join(" - ");
+        let open = || spread.iter().flatten().map(|index| numbers[*index]);
+        let first = open().map(|[first, _]| first).min().unwrap_or(1);
+        let last_open = open().map(|[_, last]| last).max().unwrap_or(first);
+        let shown = story::number_text([first, last_open]);
+        let count = numbers.last().map_or(0, |[_, last]| *last);
         ui.painter().text(
             pos2(x + theme.space(Space::P8), bar.center().y),
             egui::Align2::LEFT_CENTER,
-            tr!("binding-spread-of", pages = shown, count = pages.len()),
+            tr!("binding-spread-of", pages = shown, count = count),
             theme.text_font(sue_wm::ui::TextRole::Caption),
             theme.text,
         );
@@ -976,7 +970,7 @@ struct PageLayout {
 impl PageLayout {
     /// The pages as the spreads of the bound book, the spreads in rows
     /// read from the bound side.
-    fn spreads(&self, count: usize, right: bool, paired: bool) -> Vec<Rect> {
+    fn spreads(&self, count: usize, right: bool, spreads: &[[Option<usize>; 2]]) -> Vec<Rect> {
         let page = vec2(PAGE_HEIGHT * self.aspect, PAGE_HEIGHT);
         let spread = vec2(page.x * 2.0, page.y + self.label);
         let gap = vec2(self.pad * 2.0, self.pad);
@@ -984,7 +978,6 @@ impl PageLayout {
             .floor()
             .max(1.0) as usize;
         let mut out = vec![Rect::NOTHING; count];
-        let spreads = story::spreads_from(count, right, paired);
         // The rows stand in the middle of the room, as a book lies open
         // in front of the reader.
         let used = across.min(spreads.len()).max(1) as f32;
@@ -999,7 +992,9 @@ impl PageLayout {
             let y = self.pad + row * (spread.y + gap.y);
             for (side, slot) in pair.iter().enumerate() {
                 if let Some(index) = slot {
-                    out[*index] = Rect::from_min_size(pos2(x + side as f32 * page.x, y), page);
+                    // Two pages combined cover both sides.
+                    let place = Rect::from_min_size(pos2(x + side as f32 * page.x, y), page);
+                    out[*index] = out[*index].union(place);
                 }
             }
         }

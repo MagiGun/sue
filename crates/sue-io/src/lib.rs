@@ -32,6 +32,7 @@ pub mod pdf;
 pub mod picture_ops;
 mod pictures;
 pub mod press;
+pub mod printing;
 pub mod psd;
 pub mod publish;
 mod raster;

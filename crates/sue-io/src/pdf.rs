@@ -12,6 +12,7 @@ use std::sync::Arc;
 use sue_core::{PixelFormat, RasterTile2D};
 
 use crate::press::{Separation, on_white};
+use crate::printing::Ink;
 
 /// A font to embed: the file and the face in it.
 #[derive(Clone, Debug)]
@@ -135,6 +136,12 @@ pub struct PdfDocument {
     pub pages: Vec<PdfPage>,
     /// Bookmarks, in order.
     pub bookmarks: Vec<PdfBookmark>,
+    /// What the pictures handed over one at a time are printed in: with
+    /// one ink they are kept in gray, or at one bit a pixel.
+    pub ink: Ink,
+    /// The book is bound on the right: a viewer that shows two pages
+    /// beside each other puts the earlier one on the right.
+    pub right_to_left: bool,
 }
 
 /// A text string for the document's info and bookmarks (UTF-16, so any
@@ -348,6 +355,26 @@ impl Objects<'_> {
         self.stream(id, &format!(
             "/Type /XObject /Subtype /Image /Width {width} /Height {height} /ColorSpace {color_space} /BitsPerComponent 8 /Filter /FlateDecode"
         ), &compressed);
+        self.check()?;
+        Ok(id)
+    }
+
+    /// A page over white paper in one ink: gray, or one bit a pixel.
+    fn one_ink(&mut self, page: &RasterTile2D, ink: Ink) -> Result<usize, String> {
+        let (width, height) = (page.width(), page.height());
+        let rgba = page.bytes().ok_or("pages are 8-bit RGBA")?;
+        let mut rgb = vec![0; rgba.len() / 4 * 3];
+        on_white(rgba, &mut rgb);
+        let grays = crate::printing::grays(&rgb, ink);
+        drop(rgb);
+        let (bits, samples) = match ink {
+            Ink::Black => (1, crate::printing::packed(&grays, width as usize)),
+            _ => (8, grays),
+        };
+        let id = self.reserve();
+        self.stream(id, &format!(
+            "/Type /XObject /Subtype /Image /Width {width} /Height {height} /ColorSpace /DeviceGray /BitsPerComponent {bits} /Filter /FlateDecode"
+        ), &deflate(&samples));
         self.check()?;
         Ok(id)
     }
@@ -595,6 +622,10 @@ pub fn write_pdf_from(
         let page = next(index)?;
         if page.format() != PixelFormat::Rgba8 {
             return Err("pages are 8-bit RGBA".to_owned());
+        }
+        if doc.ink != Ink::Color {
+            image_ids.push(objects.one_ink(&page, doc.ink)?);
+            continue;
         }
         image_ids.push(objects.image(
             [page.width(), page.height()],
@@ -860,10 +891,15 @@ pub fn write_pdf_from(
     objects.put(
         catalog,
         &format!(
-            "<< /Type /Catalog /Pages {pages_id} 0 R{} >>",
+            "<< /Type /Catalog /Pages {pages_id} 0 R{}{} >>",
             outline_root.map_or(String::new(), |root| format!(
                 " /Outlines {root} 0 R /PageMode /UseOutlines"
-            ))
+            )),
+            if doc.right_to_left {
+                " /ViewerPreferences << /Direction /R2L >>"
+            } else {
+                ""
+            }
         ),
     );
     objects.put(
@@ -962,6 +998,7 @@ mod tests {
                     y: 90.0,
                 },
             ],
+            ..PdfDocument::default()
         };
         let pdf = write_pdf(&doc).unwrap();
         let text = String::from_utf8_lossy(&pdf);

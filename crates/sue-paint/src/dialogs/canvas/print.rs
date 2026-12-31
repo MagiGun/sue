@@ -110,6 +110,20 @@ fn sheet(
     };
     let mut page = active;
     let mut at = book.map_or(0, |(_, _, active)| *active);
+    // The page at an index as the Page Manager numbers it.
+    let numbers = book.map_or_else(Vec::new, |(_, pages, _)| {
+        story::numbers(&cx.world.arena, pages)
+    });
+    let page_of = |at: usize| {
+        tr!(
+            "publishing-preview-index",
+            page = numbers
+                .get(at)
+                .copied()
+                .map_or_else(String::new, story::number_text),
+            total = numbers.last().map_or(1, |[_, last]| *last)
+        )
+    };
     // The page beside it on a booklet's side, and whether `page` itself
     // lies on the right.
     let mut beside = None;
@@ -143,11 +157,7 @@ fn sheet(
             (label, near(side.checked_sub(1)), near(Some(side + 1)))
         } else {
             (
-                tr!(
-                    "publishing-preview-index",
-                    page = at + 1,
-                    total = pages.len()
-                ),
+                page_of(at),
                 at.checked_sub(1),
                 Some(at + 1).filter(|next| *next < pages.len()),
             )
@@ -184,12 +194,8 @@ fn sheet(
         }
         page = pages[at];
         ui.data_mut(|data| data.insert_temp(key, at));
-    } else if let Some((_, pages, _)) = book.filter(|(_, pages, _)| pages.len() > 1) {
-        ui.label(tr!(
-            "publishing-preview-index",
-            page = at + 1,
-            total = pages.len()
-        ));
+    } else if book.is_some_and(|(_, pages, _)| pages.len() > 1) {
+        ui.label(page_of(at));
     } else {
         ui.label(tr!("publishing-layout"));
     }

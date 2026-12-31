@@ -1434,6 +1434,7 @@ fn set_pass(
         images,
         pages,
         bookmarks,
+        ..PdfDocument::default()
     };
     (pdf, block_pages, listed)
 }

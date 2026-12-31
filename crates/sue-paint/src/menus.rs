@@ -505,6 +505,7 @@ pub fn menus() -> Vec<Menu> {
                         item("file.export.batch"),
                         item("file.export.pdf"),
                         item("file.export.epub"),
+                        item("file.export.fanzine"),
                         SEP,
                         item("story.preview_binding"),
                     ],

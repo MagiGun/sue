@@ -318,7 +318,8 @@ fn new_raster_top(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>)
 /// the selection if there is one.
 fn new_tone(paint: &mut SuePaint, _: &mut AppletContext<'_>, _: Call<'_>) {
     if paint.picture().is_some() {
-        paint.dialog = Some(Dialog::SimpleTone(crate::panels::SimpleTone::default()));
+        let selected = paint.doc().is_some_and(|doc| doc.selection.is_some());
+        paint.dialog = Some(Dialog::SimpleTone(crate::panels::SimpleTone::new(selected)));
     }
 }
 
