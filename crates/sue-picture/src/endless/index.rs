@@ -15,6 +15,7 @@ use super::CELL;
 use super::cell::{Cell, Map, Whole};
 use super::field::{DEEP, Deep};
 use super::line::{Line, around};
+use super::pick::Numbers;
 use super::store;
 
 /// How many levels further in lines are looked for: ten levels in, a
@@ -67,7 +68,7 @@ pub(super) struct Layer {
     levels: BTreeMap<i64, Level>,
     /// The cells that hold lines: the entity, its revision and its lines
     /// in order.
-    cells: HashMap<EntityId, Held>,
+    pub cells: HashMap<EntityId, Held>,
     places: HashMap<Cell, EntityId>,
     /// The number of the last line.
     last: i64,
@@ -78,13 +79,15 @@ pub(super) struct Layer {
     /// The cells still to be read, the last one first, when there was no
     /// time for all of them, and the state of the document they are of.
     left: Option<(u64, Vec<EntityId>)>,
+    /// The lines that are held in the hand and do not show.
+    pub up: Option<Numbers>,
 }
 
 #[derive(Debug)]
 pub(super) struct Held {
     pub home: Arc<Cell>,
     revision: u64,
-    lines: Vec<Arc<Line>>,
+    pub lines: Vec<Arc<Line>>,
     /// The box around what its lines draw.
     pub rect: Option<[f64; 4]>,
 }
@@ -142,8 +145,18 @@ pub(super) fn reaches(line: &Line, home: &Cell, tile: &Cell) -> bool {
     })
 }
 
+/// The box around two.
+fn both(a: [f64; 4], b: [f64; 4]) -> [f64; 4] {
+    [
+        a[0].min(b[0]),
+        a[1].min(b[1]),
+        a[2].max(b[2]),
+        a[3].max(b[3]),
+    ]
+}
+
 /// The cells of its own level that `line` reaches, as steps from its own.
-fn reached(line: &Line) -> HashSet<[i64; 2]> {
+pub(super) fn reached(line: &Line) -> HashSet<[i64; 2]> {
     let mut out = HashSet::new();
     let mut add = |[left, top, right, bottom]: [f64; 4]| {
         // A tile has a rim of a pixel, and a rim is averaged over one.
@@ -163,7 +176,7 @@ fn reached(line: &Line) -> HashSet<[i64; 2]> {
 }
 
 impl Layer {
-    fn new(id: EntityId, style: LayerStyle) -> Self {
+    pub fn new(id: EntityId, style: LayerStyle) -> Self {
         Self {
             id,
             style,
@@ -175,7 +188,31 @@ impl Layer {
             lines: 0,
             far: Mutex::default(),
             left: None,
+            up: None,
         }
+    }
+
+    /// Whether the line `order` is held in the hand.
+    fn is_up(&self, order: i64) -> bool {
+        self.up.as_ref().is_some_and(|up| up.contains(&order))
+    }
+
+    /// Takes in a line that no document holds.
+    pub fn hold(&mut self, home: &Arc<Cell>, line: &Arc<Line>) {
+        self.put(home, line);
+        let rect = (!line.kind.erases()).then(|| line.bounds());
+        let id = *self
+            .places
+            .entry((**home).clone())
+            .or_insert_with(EntityId::new);
+        let held = self.cells.entry(id).or_insert_with(|| Held {
+            home: Arc::clone(home),
+            revision: 0,
+            lines: Vec::new(),
+            rect: None,
+        });
+        held.lines.push(Arc::clone(line));
+        held.rect = held.rect.into_iter().chain(rect).reduce(both);
     }
 
     fn put(&mut self, home: &Arc<Cell>, line: &Arc<Line>) {
@@ -251,7 +288,7 @@ impl Layer {
     }
 
     /// Forgets what cells far enough in below `level` showed.
-    fn forget(&mut self, level: i64) {
+    pub fn forget(&mut self, level: i64) {
         let far = self.far.get_mut().unwrap_or_else(|held| held.into_inner());
         far.retain(|cell, _| cell.level < level.saturating_add(DEEP));
     }
@@ -301,6 +338,9 @@ impl Layer {
                 .filter_map(|deep| deep.quarter(cell.quarter()))
                 .collect();
             for touch in self.touching(&cell.above(DEEP as u32)) {
+                if self.is_up(touch.line.order) {
+                    continue;
+                }
                 here.extend(Deep::of(&touch.line, &touch.home, &cell));
             }
             here.sort_by_key(|deep| deep.line.order);
@@ -442,6 +482,20 @@ impl World {
         Some(change)
     }
 
+    /// The world of one layer.
+    pub(super) fn of_layer(layer: Layer) -> Self {
+        Self {
+            layers: vec![layer],
+            stamp: 1,
+            ..Self::default()
+        }
+    }
+
+    /// What shows is different without the document being so.
+    pub(super) fn stirred(&mut self) {
+        self.stamp += 1;
+    }
+
     /// What is left of layers that are gone, to be let go of where it
     /// holds nobody up.
     pub fn take_gone(&mut self) -> Option<Gone> {
@@ -491,7 +545,7 @@ impl World {
         self.layer(layer)?.places.get(cell).copied()
     }
 
-    fn layer(&self, id: EntityId) -> Option<&Layer> {
+    pub(super) fn layer(&self, id: EntityId) -> Option<&Layer> {
         self.layers.iter().find(|layer| layer.id == id)
     }
 
@@ -539,6 +593,9 @@ impl World {
                 let mut items: Vec<Item> =
                     layer.far(tile).iter().cloned().map(Item::Deep).collect();
                 layer.near(tile, |touch, map| {
+                    if layer.is_up(touch.line.order) {
+                        return;
+                    }
                     items.push(Item::Line(Arc::clone(&touch.line), map));
                 });
                 items.sort_by_key(|item| in_order(item.line()));
@@ -663,14 +720,7 @@ impl Layer {
             .filter(|line| !line.kind.erases())
             .map(|line| line.bounds())
             .chain(was)
-            .reduce(|a, b| {
-                [
-                    a[0].min(b[0]),
-                    a[1].min(b[1]),
-                    a[2].max(b[2]),
-                    a[3].max(b[3]),
-                ]
-            });
+            .reduce(both);
         self.cells.insert(
             id,
             Held {

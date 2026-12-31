@@ -114,6 +114,74 @@ impl Whole {
         self.sum(&Self(Digits::Small(by)), false)
     }
 
+    /// This number and the other one.
+    #[must_use]
+    pub fn plus_all(&self, other: &Self) -> Self {
+        self.sum(other, false)
+    }
+
+    /// This number less the other one.
+    #[must_use]
+    pub fn less_all(&self, other: &Self) -> Self {
+        self.sum(other, true)
+    }
+
+    /// This number `by` times.
+    #[must_use]
+    pub fn times(&self, by: i64) -> Self {
+        if let Digits::Small(value) = &self.0 {
+            let all = i128::from(*value) * i128::from(by);
+            return match i64::try_from(all) {
+                Ok(all) => Self(Digits::Small(all)),
+                Err(_) => Self::of(vec![all as u64, (all >> 64) as u64]),
+            };
+        }
+        let size = |of: &Self| {
+            if of.is_negative() {
+                Self::ZERO.sum(of, true)
+            } else {
+                of.clone()
+            }
+        };
+        let times = u128::from(by.unsigned_abs());
+        let mut over = 0;
+        let mut words: Vec<u64> = size(self)
+            .words()
+            .iter()
+            .map(|word| {
+                let all = u128::from(*word) * times + over;
+                over = all >> 64;
+                all as u64
+            })
+            .collect();
+        words.extend([over as u64, 0]);
+        let out = Self::of(words);
+        if self.is_negative() == (by < 0) {
+            out
+        } else {
+            Self::ZERO.sum(&out, true)
+        }
+    }
+
+    /// Doubled `by` times, or halved as often when that is negative: the
+    /// whole number at or under it, and what is over, 0 to 1.
+    #[must_use]
+    pub fn doubled_apart(&self, by: i64) -> (Self, f64) {
+        /// As many bits as are told exactly.
+        const BITS: u32 = 52;
+        let far = u32::try_from(by.unsigned_abs()).unwrap_or(u32::MAX);
+        if by >= 0 {
+            return (self.doubled(far), 0.0);
+        }
+        let whole = self.halved(far);
+        let bits = far.min(BITS);
+        let over = self
+            .halved(far - bits)
+            .less(&whole.doubled(bits))
+            .unwrap_or_default();
+        (whole, over as f64 / (1_u64 << bits) as f64)
+    }
+
     /// This number plus the other, or less it.
     fn sum(&self, other: &Self, less: bool) -> Self {
         let (a, b) = (self.words(), other.words());

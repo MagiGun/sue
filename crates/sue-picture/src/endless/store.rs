@@ -256,8 +256,18 @@ pub fn add(
 /// the cell too when none are left.
 #[must_use]
 pub fn remove(arena: &Arena, edit: Edit, cell: EntityId, orders: &HashSet<i64>) -> Edit {
+    take(arena, edit, cell, orders).0
+}
+
+/// [`remove`], and whether the cell is still there after it.
+pub(super) fn take(
+    arena: &Arena,
+    edit: Edit,
+    cell: EntityId,
+    orders: &HashSet<i64>,
+) -> (Edit, bool) {
     let Ok(entity) = arena.get_by_id(cell) else {
-        return edit;
+        return (edit, false);
     };
     let all = lines(entity);
     let gone: Vec<usize> = all
@@ -270,7 +280,7 @@ pub fn remove(arena: &Arena, edit: Edit, cell: EntityId, orders: &HashSet<i64>) 
         .ext::<Geometry>()
         .map_or(0, |geometry| geometry.count(Domain::Primitive));
     if gone.len() == count {
-        return edit.then(DespawnEntity::new(cell));
+        return (edit.then(DespawnEntity::new(cell)), false);
     }
     let mut edit = edit;
     // From the last on, so the places of the ones before stay.
@@ -288,7 +298,7 @@ pub fn remove(arena: &Arena, edit: Edit, cell: EntityId, orders: &HashSet<i64>) 
         });
         to = from;
     }
-    edit
+    (edit, true)
 }
 
 /// Where lines go.

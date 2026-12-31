@@ -23,6 +23,7 @@ mod index;
 mod line;
 pub mod live;
 mod paint;
+pub mod pick;
 pub mod places;
 mod reach;
 mod stamp;

@@ -61,6 +61,32 @@ impl World {
     }
 }
 
+/// Whether the way of `eraser` (its numbers in `home`) comes over some of
+/// `line` (its numbers in `at`).
+pub(super) fn crosses(eraser: &Line, home: &Cell, line: &Line, at: &Cell) -> bool {
+    let Some(map) = at.map(home) else {
+        return false;
+    };
+    let place = |knot: &Knot| knot.mapped(&map).at;
+    let path = eraser.flattened();
+    if line.kind.is_filled() && path.first().is_some_and(|knot| holds(line, place, knot.at))
+        || eraser.kind.is_filled()
+            && line
+                .knots
+                .first()
+                .is_some_and(|knot| holds(eraser, |knot| knot.at, place(knot)))
+    {
+        return true;
+    }
+    path.windows(2).any(|pair| {
+        let wide = pair[0].radius.max(pair[1].radius);
+        let tip = [pair[0].at, pair[1].at].map(|at| Knot::new(at, wide));
+        line.pieces()
+            .map(|piece| piece.map(|knot| knot.mapped(&map)))
+            .any(|piece| meets(&piece, &tip, HALVES))
+    })
+}
+
 /// Whether the tip going between the ends of `tip` touches `piece`.
 fn meets(piece: &Piece, tip: &[Knot; 2], more: u32) -> bool {
     let [left, top, right, bottom] = around(piece);
