@@ -11,6 +11,7 @@
 mod band;
 mod convert;
 mod folders;
+mod grays;
 mod kinds;
 mod layers;
 mod lines_tones;
@@ -36,6 +37,7 @@ pub use folders::{
     MEMBER, OPEN, delete_folder, folder_blend, folder_of, folders_around, is_folder, is_open,
     members, new_folder, set_folder,
 };
+pub use grays::{color_grays, coloring};
 pub use kinds::{
     FILL_COLOR, FILL_LAYER, GRADIENT_ASPECT, GRADIENT_EDGE, GRADIENT_FROM_X, GRADIENT_FROM_Y,
     GRADIENT_LAYER, GRADIENT_SHAPE, GRADIENT_STOPS, GRADIENT_TO_X, GRADIENT_TO_Y, Gradient,
