@@ -54,8 +54,8 @@ rows are at the end.
 | Print | 8 | 0 | 0 | 100 |
 | Preferences and settings | 7 | 0 | 0 | 100 |
 | File formats | 9 | 5 | 0 | 82 |
-| Sue's own, beyond Clip Studio | 10 | 0 | 0 | 100 |
-| **All of Sue Paint** | 397 | 18 | 2 | 97 |
+| Sue's own, beyond Clip Studio | 11 | 0 | 0 | 100 |
+| **All of Sue Paint** | 398 | 18 | 2 | 97 |
 
 A row counts 1 as `done`, half as `partial` and 0 as `missing`:
 percent = (done + partial / 2) / (done + partial + missing) x 100,
@@ -677,6 +677,7 @@ decorations. Light and heavy pressure and a flick need a tablet.
 | Command button (the palette of commands) | done | On the command bar, and `Ctrl+Enter`, since Tab belongs to the palettes |
 | Review notes with drawings on pages and frames, sent as one small file | done | Window, Review |
 | Shading ramps | done | Window, Shading Ramp: the shadows and highlights of one color, their hues turned the way a painter turns them. Swatches and a lit ball to draw from, Color Grays as a clipped gradient map, and Shading Assist with a shadow for each color |
+| Endless Canvas | done | File > New, Endless, or its card on Sue START: lines on a plane without an edge or a deepest zoom, each kept at the zoom it was drawn at. Pens, brushes, erasers, figures, Lasso fill, Eyedropper, layers, undo, and Export View as PNG. Not there: brush textures, filters, selections, picking and moving lines, saved places, a movie of the zoom |
 | Node Compositor | done | Animation > Node Compositor: Layer or Folder, World Pass, Picture File, Merge, Color, Blur, Glow, Transform and Mask nodes up to one Output, in float, with keys on the timeline. Every export and the render queue show the Output, the canvas always the layers; one switch turns it off. The whole graph can be copied to another canvas, where it finds the layers by name. Named groups move their nodes together, and the eye of a node or a group skips it |
 
 ## Not built on purpose
