@@ -30,6 +30,7 @@ mod p84_depth;
 mod p84_print;
 mod p85_comics;
 mod p86_large_edits;
+mod p87_cuts;
 mod p87_every;
 mod p87_redo;
 mod p87_transform;

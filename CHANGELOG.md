@@ -1019,6 +1019,10 @@ Writer and Sue VE are gone. Sue is now free software under the AGPL.
   Any command that changes the picture (Cut, Fill, Delete Layer, a
   filter), saving, or showing another canvas keeps the transform first,
   as Enter does. Before, Undo could leave pixels behind.
+- `Esc` answers a question such as "Do you want to save it?" while the
+  Render Queue is open. It used to close the Render Queue behind it.
+- The Cut List goes by the arrow keys once you clicked a cut: up, down,
+  `Home` and `End`, with `Shift` for several, and `Enter` opens the cut.
 - Undo and Redo run through Add Page and New Cut. Undone, the page you
   came from is on the canvas again, and Redo works. Before, there was no
   canvas left and nothing to redo.
