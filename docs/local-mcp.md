@@ -2038,13 +2038,13 @@ Duration, overlap and both sound offsets use storyboard frames. Negative `sound_
 After applying the edits, request a new workspace file with `sue_file`.
 
 ```json
-{"action":"export_animatic","name":"Reaction.avi"}
+{"action":"export_animatic","name":"Reaction.mp4"}
 ```
 
-The defaults are full size and source sound when available. Full size uses the animation output frame or canvas. To produce a quiet review copy bounded by 640 x 360, give the file a new name.
+The name ends in `.mp4` where the system has an encoder, or `.avi`. The defaults are full size and source sound when available. Full size uses the animation output frame or canvas. To produce a quiet review copy bounded by 640 x 360, give the file a new name.
 
 ```json
-{"action":"export_animatic","name":"Reaction-review.avi","full":false,"sound":false}
+{"action":"export_animatic","name":"Reaction-review.mp4","full":false,"sound":false}
 ```
 
 The export covers the entire saved board at its own rate and camera setting. The reply includes `frames`, `panels`, `rate`, `full`, `camera`, `sound`, `file` and `bytes`. Here `sound` reports an actual audio stream. MCP allows 1 to 4096 board frames per export. The native AVI size, output dimensions and frame-rate limits also apply. Existing files stay untouched. Finish any open storyboard dialog before publishing.

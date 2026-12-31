@@ -69,7 +69,7 @@ milestone history.
 | ID | Start | Outcome and acceptance check |
 | --- | --- | --- |
 | E1 | Extend | The Cut List shows the cuts of an episode with their length, stage and retake, and reorders, renames, adds and exports them. Open: scenes and sequences above the cuts, takes and versions of a cut side by side, tracing an edit back to the original scene, and conforming timing across a revision. |
-| E2 | Extend | Export full-size animatics beyond the current 640 by 360 and 48 MiB preview path, with transitions, overlapping shots and independent picture and sound cuts. Keep quick review exports. |
+| E2 | Protect | Animatics go out as MP4 or AVI, full size or small for review, with transitions, overlapping shots and independent picture and sound cuts. Open: one animatic over the storyboards of several cuts. |
 | E3 | Extend | Select, move, split, trim, fade, overlap, scrub and sync individual audio clips on one track. Show correct waveforms and lip cues. Check a dialogue line starting before a cut and effects continuing after it. |
 | E4 | Extend | Audio Mixer with Dialogue, Music, Effects and Master, level and pan keys, meters, a limiter, and stems. Low Cut, Equalizer, Compressor and Reverb on every strip. Open: plug-ins and keys on effects. |
 | E5 | Extend | Edit lists go out and come back as OpenTimelineIO and EDL, with the changes shown first. Open: AAF, and a check in Resolve, Premiere and Avid. Test media relinking, handles, fractional rates, transitions and a revised cut. |

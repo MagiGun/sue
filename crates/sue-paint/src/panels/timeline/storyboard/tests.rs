@@ -199,7 +199,7 @@ fn compact_timing_and_full_avi_keep_invalid_drafts_open_before_the_picker() {
         assert_eq!(cx.history.depth(), depth + 1);
         assert!(
             matches!(cx.requests.last(), Some(ShellRequest::PickFile(pick)) if
-             pick.purpose == "anim-board-avi" && pick.title == tr!("board-movie-full-size"))
+             pick.purpose == "anim-board-movie" && pick.title == tr!("board-movie-full-size"))
         );
         assert_eq!(
             Board::open(&cx.world.arena, picture).unwrap().panels,

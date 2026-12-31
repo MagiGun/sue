@@ -3042,7 +3042,7 @@ board-title-error = Panel { $number } needs a title. Keep the title within 1,024
 board-render-failed = Sue could not render a storyboard panel.
 board-file-changed = The destination changed or is unavailable. Choose another file to save your storyboard.
 board-extension = Choose a file name ending in .{ $extension } for this export.
-board-movie-full = This animatic exceeds the 48 MiB preview limit. Shorten the board or reduce the holds and try again.
+board-movie-full = This animatic exceeds the 48 MiB preview limit of an AVI. Choose MP4, or shorten the board.
 board-print-time = { $count } fr / { $seconds } s    Frames { $first } to { $last }    { $name }
 board-print-heading = Storyboard    { $page } of { $total }    { $seconds } s    { $name }
 board-document = Storyboard for { $name }
@@ -7081,7 +7081,7 @@ board-movie-full-size = Full-size animatic
 board-overlap-error = Check the overlap on panel { $number }. The first panel starts with a cut. Leave at least one frame of each panel outside its transitions.
 board-sound-cut-error = Check the sound cuts on panel { $number }. Sound in must precede or match sound out. Each offset can be up to 100,000 frames early or late.
 board-movie-size = For a full-size animatic, keep the canvas and output frame within 33,554,432 pixels each and 32,767 pixels per side.
-board-movie-rate = AVI animatics need a storyboard rate from 1 to 240 fps.
+board-movie-rate = An animatic needs a storyboard rate from 1 to 240 fps.
 board-movie-avi-limit = This animatic would exceed the classic AVI limit of 4 GiB. Shorten the board or reduce the output frame size.
 board-movie-web-limit = This animatic exceeds the browser's 128 MiB movie limit. Shorten the board or export it from the desktop app.
 
@@ -7105,8 +7105,8 @@ board-panel-muted = The sound cuts meet. This panel is silent.
 board-apply-failed = Sue could not apply the storyboard edit. Your draft is still open.
 board-no-sound = No source audio is available for this storyboard.
 board-move-overlap = A transition would leave a panel with no frame of its own. Shorten the overlap or lengthen that panel first.
-board-avi-full = Export Full-size AVI
-board-avi-hint = Export Animatic creates a preview up to 640 x 360. Full-size AVI uses the output frame or full canvas.
+board-avi-full = Export Full-size Animatic
+board-avi-hint = Export Animatic makes a small movie for review, up to 640 x 360. The full-size one uses the output frame or the whole canvas.
 
 
 # Exposure sheet. Navigation remains in one dialogue or camera column.

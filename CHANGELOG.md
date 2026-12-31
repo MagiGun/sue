@@ -66,6 +66,8 @@ Writer and Sue VE are gone. Sue is now free software under the AGPL.
   (Simple Tone Settings, with a selection). Merge Down keeps two layers
   of the same tone as one tone you can still change, when the picture
   looks the same.
+- A storyboard's animatic is an MP4 with sound now, small for review or
+  in full size. AVI is still there.
 - A picture with a World Space goes out as PSD, PSB and `.clip` with its
   layers. One layer shows what the camera sees, its drawings are beside
   it, hidden, and titles, backgrounds and effects stay layers.

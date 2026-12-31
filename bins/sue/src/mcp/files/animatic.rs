@@ -1,4 +1,4 @@
-//! Publish a complete storyboard via the native AVI renderer. Only the
+//! Publish a complete storyboard as an MP4 or AVI movie. Only the
 //! private staging path reaches the renderer. Publication is create-only.
 
 use super::{Answer, Json, Session, err, frames::MAX_FRAMES, json, rates};
@@ -12,8 +12,9 @@ impl Session {
         }) {
             return Err("Use name, full and sound with export_animatic. The board supplies its rate, camera and picture cuts.".into());
         }
-        if !name.to_ascii_lowercase().ends_with(".avi") {
-            return Err("Choose a new .avi filename for an animatic.".into());
+        let lower = name.to_ascii_lowercase();
+        if !lower.ends_with(".avi") && !lower.ends_with(".mp4") {
+            return Err("Choose a new .mp4 or .avi filename for an animatic.".into());
         }
         if self.workspace.join(name).try_exists().map_err(err)? {
             return Err("Choose a new output filename.".into());

@@ -101,7 +101,7 @@ fn sue_paint_storyboard_score_review_matches_the_live_mix_and_mute_omits_the_str
     let path = paint.root.join("Review.avi");
     open_board(&mut paint);
     paint.click_text("Export Animatic");
-    picked(&mut paint, "anim-board-avi", &path);
+    picked(&mut paint, "anim-board-movie", &path);
     assert!(pcm(&fs::read(&path).unwrap()) == expected);
     open_board(&mut paint);
     paint.click_text("Play and export sound");
@@ -113,7 +113,7 @@ fn sue_paint_storyboard_score_review_matches_the_live_mix_and_mute_omits_the_str
             .is_playing_for("sue-paint-storyboard")
     );
     paint.click_text("Export Animatic");
-    picked(&mut paint, "anim-board-avi", &path);
+    picked(&mut paint, "anim-board-movie", &path);
     let silent = fs::read(&path).unwrap();
     assert!(pcm(&silent).is_empty());
     assert!(!silent.windows(4).any(|tag| tag == b"auds"));
@@ -281,7 +281,7 @@ fn sue_paint_storyboard_exports_pdf_and_holds_in_a_silent_movie() {
     let avi = paint.root.join("Review.avi");
     open_board(&mut paint);
     paint.click_text("Export Animatic");
-    picked(&mut paint, "anim-board-avi", &avi);
+    picked(&mut paint, "anim-board-movie", &avi);
     let (frames, rate) = sue_io::decode_frames(&fs::read(avi).unwrap()).unwrap();
     let board = read_board(&paint);
     assert_eq!(frames.len(), board.frames() as usize);

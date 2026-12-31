@@ -3146,11 +3146,12 @@ A positive **Sound end** lets a sound continue under the next shot.
 Use the source recording's available lead and tail. Concurrent sounds
 mix together, so check the level of the overlap.
 
-On a small screen, open **Export** first. Use **Export Animatic**
-for a review AVI up to 640 x 360. Choose
-**Export Full-size AVI** for the output frame or full canvas. Check
-the sound switch before exporting. The Windows MP4 writer now marks the
-intended end of the soundtrack when the encoder pads its last block.
+On a small screen, open **Export** first. **Export Animatic** makes a
+small movie for review, up to 640 x 360. **Export Full-size Animatic**
+uses the output frame or the whole canvas. Check the sound switch before
+exporting. Both are MP4 files anyone can play. Choose AVI in the file
+window for a program that wants it. In a browser, and where the system
+has no MP4 encoder, the animatic is an AVI.
 
 ### Read and browse exposure sheet cues
 

@@ -288,7 +288,7 @@ impl Frames {
     }
 }
 
-fn movie_error(error: sue_io::MovieError) -> String {
+pub(super) fn movie_error(error: sue_io::MovieError) -> String {
     match error {
         sue_io::MovieError::Encoder(detail) => detail,
         _ => error.text().to_owned(),

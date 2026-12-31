@@ -1310,7 +1310,7 @@ impl SuePaint {
             "anim-motion-read" => self.import_motion(cx, path),
             "anim-motion-write" => self.export_motion(cx, path),
             "anim-board-pdf" => self.write_board(cx, path, false),
-            "anim-board-avi" => self.write_board(cx, path, true),
+            "anim-board-movie" => self.write_board(cx, path, true),
             "anim-cut-write" => self.write_cut(cx, path),
             "anim-cut-read" => self.read_cut(cx, path),
             "colorset-import" => self.import_color_set(cx, path),

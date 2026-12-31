@@ -45,7 +45,7 @@ fn native_and_review_movies_share_transition_timing_seek_index_and_pcm() {
     let mut reference = Vec::new();
     for (full, size) in [(false, [640, 360]), (true, [720, 405])] {
         let mut out = Cursor::new(Vec::new());
-        let (written, audio) = movie(&arena, &board, full, true, Steps::NOW, &mut out).unwrap();
+        let (written, audio) = avi(&arena, &board, full, true, Steps::NOW, &mut out).unwrap();
         let bytes = out.into_inner();
         assert!(audio);
         assert_eq!(bytes.len(), written);
@@ -77,6 +77,67 @@ fn native_and_review_movies_share_transition_timing_seek_index_and_pcm() {
         } else {
             reference = pcm;
         }
+    }
+}
+
+#[test]
+fn an_animatic_is_an_mp4_with_its_cuts_and_its_sound() {
+    use sue_platform::movie;
+    if !movie::mp4_available() || !movie::mp4_sound_available() {
+        println!("skipped: this system has no MP4 encoder");
+        return;
+    }
+    let (mut arena, mut board) = fixture([720, 405], Rate::FPS_24);
+    // The second shot shows another picture: a layer comes in late.
+    let picture = board.picture();
+    let (mut add, late) = doc::add_raster_layer(
+        &arena,
+        picture,
+        None,
+        "Late".into(),
+        Some([200, 20, 20, 255]),
+    )
+    .unwrap();
+    add.apply(&mut arena).unwrap();
+    let mut sequence = anim::timeline(&arena, picture).unwrap().clone();
+    let mut track = anim::setup::layer_track("Late", late, sequence.rate, 24);
+    track.clips_mut()[0].start = sue_core::Time::from_frames(12, sequence.rate);
+    sequence.tracks.push(track);
+    anim::set(picture, sequence, "Late")
+        .apply(&mut arena)
+        .unwrap();
+    board.panels[0].duration = 8;
+    board.add(0, 12, 12, "Second".into()).unwrap();
+    board.panels[1].duration = 6;
+    for (full, size) in [(false, [640, 360]), (true, [720, 406])] {
+        let mut out = Cursor::new(Vec::new());
+        let (written, sound) =
+            movie(&arena, &board, [full, true], true, Steps::NOW, &mut out).unwrap();
+        let bytes = out.into_inner();
+        assert!(sound);
+        assert_eq!(bytes.len(), written);
+        assert_eq!(&bytes[4..8], b"ftyp");
+        assert!(bytes.windows(4).any(|tag| tag == b"mp4a"));
+        if !sue_platform::video::available() {
+            continue;
+        }
+        let path = std::env::temp_dir().join(format!("sue-animatic-{}.mp4", EntityId::new()));
+        std::fs::write(&path, bytes).unwrap();
+        let mut film = sue_platform::video::VideoDecoder::open(&path, None, false).unwrap();
+        assert_eq!(film.size(), size.into());
+        let ticks = settings(&board, size, true);
+        let mut rgba = Vec::new();
+        let mut red = |at| {
+            // The middle of the time a frame shows.
+            let time = (ticks.frame_time(at) + ticks.frame_time(at + 1)) / 2;
+            film.frame_at(time as i64, &mut rgba).unwrap().unwrap();
+            let middle = (size[1] / 2 * size[0] + size[0] / 2) as usize * 4;
+            rgba[middle] > 150 && rgba[middle + 1] < 80
+        };
+        assert!(!red(0) && !red(7), "the first shot");
+        assert!(red(8) && red(13), "the second shot");
+        drop(film);
+        std::fs::remove_file(path).unwrap();
     }
 }
 
@@ -116,11 +177,11 @@ fn long_delivery_streams_past_the_review_budget_in_bounded_writes() {
     board.panels[0].duration = 100_000;
     let mut out = Meter::default();
     assert_eq!(
-        movie(&arena, &board, false, false, Steps::NOW, &mut out),
+        avi(&arena, &board, false, false, Steps::NOW, &mut out),
         Err(tr!("board-movie-full"))
     );
     assert_eq!(out.size, 0);
-    let (size, sound) = movie(&arena, &board, true, false, Steps::NOW, &mut out).unwrap();
+    let (size, sound) = avi(&arena, &board, true, false, Steps::NOW, &mut out).unwrap();
     assert!(!sound);
     assert!(size > 48 * 1024 * 1024);
     assert_eq!(out.size, size as u64);
@@ -133,12 +194,12 @@ fn dimensions_rate_and_pcm_limits_fail_before_the_first_write() {
     let mut out = Meter::default();
     let (arena, board) = fixture([8, 8], Rate::new(1, 2));
     assert_eq!(
-        movie(&arena, &board, true, false, Steps::NOW, &mut out),
+        avi(&arena, &board, true, false, Steps::NOW, &mut out),
         Err(tr!("board-movie-rate"))
     );
     let (mut arena, mut board) = fixture([8, 8], Rate::new(1, 1));
     board.panels[0].duration = 100_000;
-    assert!(movie(&arena, &board, true, true, Steps::NOW, &mut out).is_err());
+    assert!(avi(&arena, &board, true, true, Steps::NOW, &mut out).is_err());
     assert!(Budget::Avi.check(u64::from(u32::MAX)).is_ok());
     assert_eq!(
         Budget::Avi.check(u64::from(u32::MAX) + 1),
@@ -153,7 +214,7 @@ fn dimensions_rate_and_pcm_limits_fail_before_the_first_write() {
             .apply(&mut arena)
             .unwrap();
         assert_eq!(
-            movie(&arena, &board, true, false, Steps::NOW, &mut out),
+            avi(&arena, &board, true, false, Steps::NOW, &mut out),
             Err(tr!("board-movie-size"))
         );
     }

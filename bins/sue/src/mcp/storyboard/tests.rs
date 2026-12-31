@@ -150,9 +150,16 @@ fn animatic_exports_the_whole_board_at_its_exact_rate_with_workspace_guards() {
         assert!(s.execute("sue_file", &args).is_err());
         assert_eq!(std::fs::read(path).unwrap(), bytes);
     }
+    if sue_platform::movie::mp4_available() {
+        let args = json!({"action":"export_animatic","name":"Review.mp4","sound":false});
+        let saved = s.execute("sue_file", &args).unwrap();
+        assert_eq!(saved["frames"], 8);
+        let bytes = std::fs::read(root.0.join("Review.mp4")).unwrap();
+        assert_eq!(&bytes[4..8], b"ftyp");
+    }
     for args in [
         json!({"action":"export_animatic","name":"../outside.avi"}),
-        json!({"action":"export_animatic","name":"Blocked.mp4"}),
+        json!({"action":"export_animatic","name":"Blocked.mov"}),
         json!({"action":"export_animatic","name":"Blocked.avi","frame":1}),
         json!({"action":"export_animatic","name":"Blocked.avi","fps":30}),
         json!({"action":"export_movie","name":"Blocked.avi","full":false}),

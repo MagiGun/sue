@@ -7,6 +7,7 @@ mod tests;
 
 use super::*;
 use crate::anim::storyboard::Frame;
+use crate::panels::timeline::export::movie_error;
 use crate::studio::exports::{Done, Steps, What, before_writing};
 use std::io::ErrorKind;
 use std::path::Path;
@@ -27,11 +28,137 @@ fn unavailable() -> String {
     tr!("board-render-failed")
 }
 
-fn review(arena: &Arena, frame: Frame) -> Result<(Vec<u8>, [u32; 2]), String> {
-    let (pixels, [width, height]) = frame.render(arena, [640, 360]).ok_or_else(unavailable)?;
-    let tile = RasterTile2D::from_bytes(width, height, PixelFormat::Rgba8, pixels)
-        .map_err(|_| unavailable())?;
-    Ok((sue_io::encode_jpeg(&tile, 84)?, [width, height]))
+/// Draws the pictures of an animatic.
+type Draw<'a> = Box<dyn FnMut(Frame) -> Result<RasterTile2D, String> + 'a>;
+
+/// At the size of the output frame or the canvas when `full`, else small.
+fn drawing<'a>(arena: &'a Arena, board: &Board, full: bool) -> Result<Draw<'a>, String> {
+    if !full {
+        return Ok(Box::new(|frame| {
+            let drawn = frame.render(arena, [640, 360]);
+            let (pixels, [width, height]) = drawn.ok_or_else(unavailable)?;
+            RasterTile2D::from_bytes(width, height, PixelFormat::Rgba8, pixels)
+                .map_err(|_| unavailable())
+        }));
+    }
+    let (_, mut render) = board
+        .full_renderer(arena)
+        .ok_or_else(|| tr!("board-movie-size"))?;
+    Ok(Box::new(move |frame| render(frame).ok_or_else(unavailable)))
+}
+
+/// The pictures in the order they play, each with how many frames it
+/// stays. The next panel owns the pictures of a transition.
+fn held(board: &Board) -> impl Iterator<Item = Result<(Frame, u32), String>> + '_ {
+    board
+        .panels
+        .iter()
+        .enumerate()
+        .flat_map(move |(index, panel)| {
+            let span = board.start(index + 1) - board.start(index);
+            let mut local = 0;
+            std::iter::from_fn(move || {
+                (local < span).then(|| {
+                    let frame = board.frame(index, local).ok_or_else(unavailable)?;
+                    let run = if panel.first == panel.last && local >= panel.overlap {
+                        span - local
+                    } else {
+                        1
+                    };
+                    local += run;
+                    Ok((frame, run))
+                })
+            })
+        })
+}
+
+/// The first picture of a board that can be a movie.
+fn opening(board: &Board) -> Result<Frame, String> {
+    board.validate()?;
+    let first = board.frame(0, 0).ok_or_else(|| tr!("board-empty"))?;
+    if !(1.0..=240.0).contains(&board.rate().as_f64()) {
+        return Err(tr!("board-movie-rate"));
+    }
+    Ok(first)
+}
+
+fn settings(board: &Board, [width, height]: [u32; 2], sound: bool) -> MovieSettings {
+    let mut settings = MovieSettings::new(width, height, 1);
+    settings.rate = (board.rate().numerator(), board.rate().denominator());
+    settings.sound = sound.then_some(sue_io::MovieSound {
+        rate: anim::MIX_RATE,
+        channels: 2,
+    });
+    settings
+}
+
+/// What plays under output frame `at`.
+fn sound_under(
+    score: &anim::storyboard::Score,
+    settings: MovieSettings,
+    at: usize,
+    samples: &mut Vec<f32>,
+) {
+    let first = settings.sound_frames(at);
+    let next = settings.sound_frames(at + 1);
+    samples.resize((next - first) as usize * 2, 0.0);
+    score.render(first, samples);
+}
+
+/// Whether an animatic can be an MP4 here. A browser's encoder works
+/// between frames of the page, not in one go.
+fn makes_mp4(sound: bool) -> bool {
+    use sue_platform::movie;
+    !cfg!(target_arch = "wasm32")
+        && movie::mp4_available()
+        && (!sound || movie::mp4_sound_available())
+}
+
+fn is_mp4(path: &Path) -> bool {
+    path.extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("mp4"))
+}
+
+/// The animatic as a whole MP4, and whether it has sound.
+async fn mp4(
+    arena: &Arena,
+    board: &Board,
+    full: bool,
+    sound: bool,
+    steps: Steps<'_>,
+) -> Result<(Vec<u8>, bool), String> {
+    let mut previous = opening(board)?;
+    let mut draw = drawing(arena, board, full)?;
+    let mut tile = draw(previous)?;
+    let score = if sound { board.score(arena) } else { None };
+    let settings = settings(board, [tile.width(), tile.height()], score.is_some());
+    let mut movie = sue_platform::movie::Mp4::begin(settings)
+        .await
+        .map_err(movie_error)?;
+    let total = board.frames() as usize;
+    let mut samples = Vec::new();
+    let mut at = 0;
+    for picture in held(board) {
+        let (frame, run) = picture?;
+        if frame != previous {
+            steps.go_on()?;
+            tile = draw(frame)?;
+            previous = frame;
+        }
+        for _ in 0..run {
+            steps.go_on()?;
+            if let Some(score) = &score {
+                sound_under(score, settings, at, &mut samples);
+            }
+            movie.add(&tile, &samples).await.map_err(movie_error)?;
+            at += 1;
+            steps.part(at, total, 0.94);
+        }
+    }
+    steps.go_on()?;
+    let bytes = movie.finish().await.map_err(movie_error)?;
+    Ok((bytes, score.is_some()))
 }
 
 // Native exports stream into a temporary file. The web filesystem keeps
@@ -54,7 +181,8 @@ impl Budget {
     }
 }
 
-fn movie(
+/// The animatic as an AVI, written as it is made.
+fn avi(
     arena: &Arena,
     board: &Board,
     full: bool,
@@ -62,12 +190,8 @@ fn movie(
     steps: Steps<'_>,
     out: &mut dyn sue_platform::fs::SeekWriter,
 ) -> Result<(usize, bool), String> {
-    board.validate()?;
     steps.go_on()?;
-    let mut previous = board.frame(0, 0).ok_or_else(|| tr!("board-empty"))?;
-    if !(1.0..=240.0).contains(&board.rate().as_f64()) {
-        return Err(tr!("board-movie-rate"));
-    }
+    let mut previous = opening(board)?;
     let budget = if !full {
         Budget::Review
     } else if sue_platform::OsFamily::current() == sue_platform::OsFamily::Web {
@@ -85,84 +209,73 @@ fn movie(
         232 + 24 * total as u64
     };
     budget.check(encoded)?;
-    let mut native = if full {
-        Some(
-            board
-                .full_renderer(arena)
-                .ok_or_else(|| tr!("board-movie-size"))?,
-        )
+    let mut draw = drawing(arena, board, full)?;
+    let quality = if full {
+        sue_io::MovieQuality::High.jpeg_quality()
     } else {
-        None
+        84
     };
     let mut jpeg = |frame| {
-        if let Some((size, render)) = &mut native {
-            let tile = render(frame).ok_or_else(unavailable)?;
-            Ok((
-                sue_io::encode_jpeg(&tile, sue_io::MovieQuality::High.jpeg_quality())?,
-                *size,
-            ))
-        } else {
-            review(arena, frame)
-        }
+        let tile = draw(frame)?;
+        let size = [tile.width(), tile.height()];
+        Ok::<_, String>((sue_io::encode_jpeg(&tile, quality)?, size))
     };
-    let (mut bytes, [width, height]) = jpeg(previous)?;
-    let mut settings = MovieSettings::new(width, height, 1);
-    settings.rate = (board.rate().numerator(), board.rate().denominator());
-    if score.is_some() {
-        settings.sound = Some(sue_io::MovieSound {
-            rate: anim::MIX_RATE,
-            channels: 2,
-        });
-    }
+    let (mut bytes, size) = jpeg(previous)?;
+    let settings = settings(board, size, score.is_some());
     let error = |error: sue_io::MovieError| match error {
         sue_io::MovieError::AviFull => tr!("board-movie-avi-limit"),
         _ => error.to_string(),
     };
     let mut avi = MjpegAvi::stream(settings, out).map_err(error)?;
     let mut samples = Vec::new();
-    for (index, panel) in board.panels.iter().enumerate() {
-        // The next panel owns the shared transition pictures.
-        let span = board.start(index + 1) - board.start(index);
-        let mut local = 0;
-        while local < span {
+    for picture in held(board) {
+        steps.go_on()?;
+        let (frame, run) = picture?;
+        if frame != previous {
+            // The old JPEG can be large on a detailed 8K canvas.
+            drop(bytes);
+            let (next, own) = jpeg(frame)?;
+            if own != size {
+                return Err(unavailable());
+            }
+            bytes = next;
+            previous = frame;
+        }
+        encoded += (bytes.len() + bytes.len() % 2) as u64 * u64::from(run);
+        budget.check(encoded)?;
+        for _ in 0..run {
             steps.go_on()?;
-            let frame = board.frame(index, local).ok_or_else(unavailable)?;
-            if frame != previous {
-                // The old JPEG can be large on a detailed 8K canvas.
-                drop(bytes);
-                let (next, size) = jpeg(frame)?;
-                if size != [width, height] {
-                    return Err(unavailable());
-                }
-                bytes = next;
-                previous = frame;
+            if let Some(score) = &score {
+                sound_under(score, settings, avi.frames(), &mut samples);
+                avi.write_sound(&samples).map_err(error)?;
             }
-            let run = if panel.first == panel.last && local >= panel.overlap {
-                span - local
-            } else {
-                1
-            };
-            encoded += (bytes.len() + bytes.len() % 2) as u64 * u64::from(run);
-            budget.check(encoded)?;
-            for _ in 0..run {
-                steps.go_on()?;
-                if let Some(score) = &score {
-                    let first = settings.sound_frames(avi.frames());
-                    let next = settings.sound_frames(avi.frames() + 1);
-                    samples.resize((next - first) as usize * 2, 0.0);
-                    score.render(first, &mut samples);
-                    avi.write_sound(&samples).map_err(error)?;
-                }
-                avi.push_jpeg(&bytes).map_err(error)?;
-                steps.part(avi.frames(), total, 0.94);
-            }
-            local += run;
+            avi.push_jpeg(&bytes).map_err(error)?;
+            steps.part(avi.frames(), total, 0.94);
         }
     }
     steps.go_on()?;
     let size = avi.finish_stream().map_err(error)?;
     debug_assert_eq!(size as u64, encoded);
     Ok((size, score.is_some()))
+}
+
+/// The animatic into `out`, as an MP4 or an AVI: its bytes, and whether it
+/// has sound.
+fn movie(
+    arena: &Arena,
+    board: &Board,
+    [full, sound]: [bool; 2],
+    as_mp4: bool,
+    steps: Steps<'_>,
+    out: &mut dyn sue_platform::fs::SeekWriter,
+) -> Result<(usize, bool), String> {
+    if !as_mp4 {
+        return avi(arena, board, full, sound, steps, out);
+    }
+    let made = sue_platform::movie::now(mp4(arena, board, full, sound, steps));
+    let (bytes, sound) = made.unwrap_or_else(|| Err(movie_error(sue_io::MovieError::NoEncoder)))?;
+    out.write_all(&bytes).map_err(|error| error.to_string())?;
+    Ok((bytes.len(), sound))
 }
 
 /// An export may finish long after the file was picked. Refuse to
@@ -176,13 +289,15 @@ fn stamp(path: &Path) -> Result<Option<(u64, Option<SystemTime>)>, String> {
 }
 
 impl SuePaint {
-    /// Export a saved board to a seekable AVI on this thread. Full size
-    /// uses the animation output frame or canvas. Review uses a 640 by 360
-    /// bounding box. Returns frames, bytes and whether the AVI has audio.
+    /// Export a saved board on this thread, as an MP4 or a seekable AVI by
+    /// the name of `target`. Full size uses the animation output frame or
+    /// canvas. Review uses a 640 by 360 bounding box. Returns frames, bytes
+    /// and whether the movie has audio.
     ///
     /// # Errors
     /// An invalid board, unsupported frame dimensions or rate, container
-    /// or review limits, a render failure or an output error.
+    /// or review limits, no MP4 encoder, a render failure or an output
+    /// error.
     pub fn write_animatic(
         arena: &Arena,
         picture: EntityId,
@@ -193,8 +308,15 @@ impl SuePaint {
         let board = Board::open(arena, picture)?;
         let mut result = (0, false);
         sue_platform::fs::write_atomic_seekable(target, |out| {
-            result = movie(arena, &board, full, sound, Steps::NOW, out)
-                .map_err(std::io::Error::other)?;
+            result = movie(
+                arena,
+                &board,
+                [full, sound],
+                is_mp4(target),
+                Steps::NOW,
+                out,
+            )
+            .map_err(std::io::Error::other)?;
             Ok(())
         })
         .map_err(|error| error.to_string())?;
@@ -218,31 +340,36 @@ impl SuePaint {
             full,
             sound: !self.anim_ui.board.silent,
         });
-        let (purpose, title, extension, name) = if movie && full {
+        let (purpose, title, name) = if movie && full {
             (
-                "anim-board-avi",
+                "anim-board-movie",
                 tr!("board-movie-full-size"),
-                "avi",
-                "animatic-full.avi",
+                "animatic-full",
             )
         } else if movie {
-            ("anim-board-avi", tr!("board-movie"), "avi", "animatic.avi")
+            ("anim-board-movie", tr!("board-movie"), "animatic")
         } else {
-            (
-                "anim-board-pdf",
-                tr!("board-sheet"),
-                "pdf",
-                "storyboard.pdf",
-            )
+            ("anim-board-pdf", tr!("board-sheet"), "storyboard")
         };
+        // The first one is what a name without an ending becomes.
+        let endings: &[&str] = if !movie {
+            &["pdf"]
+        } else if makes_mp4(!self.anim_ui.board.silent) {
+            &["mp4", "avi"]
+        } else {
+            &["avi"]
+        };
+        let types = endings
+            .iter()
+            .map(|ending| FileType::new(&ending.to_uppercase(), &[ending]));
         cx.request(ShellRequest::PickFile(
             FilePick::save(
                 Some(sue_wm::AppletId::new(crate::ID).expect("valid applet id")),
                 purpose,
                 &title,
-                name,
+                &format!("{name}.{}", endings[0]),
             )
-            .types(vec![FileType::new(&extension.to_uppercase(), &[extension])])
+            .types(types.collect())
             .starting_in(self.last_dir.clone()),
         ));
     }
@@ -261,13 +388,19 @@ impl SuePaint {
             cx.fail(tr!("board-changed"));
             return;
         }
-        let expected = if is_movie { "avi" } else { "pdf" };
+        let expected: &[&str] = if !is_movie {
+            &["pdf"]
+        } else if makes_mp4(pending.sound) {
+            &["mp4", "avi"]
+        } else {
+            &["avi"]
+        };
         if !path
             .extension()
             .and_then(|ext| ext.to_str())
-            .is_some_and(|ext| ext.eq_ignore_ascii_case(expected))
+            .is_some_and(|ext| expected.iter().any(|e| ext.eq_ignore_ascii_case(e)))
         {
-            cx.fail(tr!("board-extension", extension = expected));
+            cx.fail(tr!("board-extension", extension = expected.join(", .")));
             return;
         }
         let snapshot = match stamp(path) {
@@ -295,7 +428,8 @@ impl SuePaint {
                 let error = std::io::Error::other;
                 if is_movie {
                     count = board.frames() as usize;
-                    size = movie(&arena, &board, pending.full, pending.sound, steps, out)
+                    let how = [pending.full, pending.sound];
+                    size = movie(&arena, &board, how, is_mp4(&target), steps, out)
                         .map_err(error)?
                         .0;
                 } else {
