@@ -2,9 +2,9 @@
 
 use egui::{Color32, Pos2, Rect, pos2, vec2};
 
-use super::super::{EguiPainter, TextureUpload};
-use super::{FinerPart, FinerView};
+use super::{FinerPart, FinerView, Program};
 use crate::GpuContext;
+use crate::paint::{EguiPainter, IMAGE_KEEP, TextureUpload};
 
 const WHITE: [u8; 4] = [255, 255, 255, 255];
 const GRAY: [u8; 4] = [128, 128, 128, 255];
@@ -29,6 +29,25 @@ fn cells() -> (Vec<[u32; 2]>, Vec<u8>) {
     cells[2 * 4] = [known(WHITE, true), 0];
     let half = [[0, 0, 0, 255], [0, 0, 0, 255], WHITE, WHITE];
     (cells, [half; 4].as_flattened().concat())
+}
+
+/// Waits until `painter` can draw parts over its picture `id`.
+fn get_ready(painter: &mut EguiPainter, id: egui::TextureId) {
+    let started = crate::time::Instant::now();
+    while !matches!(painter.finer, Some(Program::Ready(_))) {
+        let (shape, more) = painter.finer(&FinerView {
+            picture: id,
+            origin: 0,
+            corners: UPRIGHT,
+            size: [8, 8],
+            exact: false,
+            clip: Rect::EVERYTHING,
+            parts: &[],
+        });
+        assert!(shape.is_none() && !more && painter.draws_finer());
+        assert!(started.elapsed().as_secs() < 60, "the program is made");
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
 }
 
 struct Shot {
@@ -69,6 +88,7 @@ fn shoot(
         detail: &detail,
         detail_size: [4, 4],
     };
+    get_ready(painter, id);
     let clip = Rect::from_min_size(Pos2::ZERO, vec2(64.0, 64.0));
     let (shape, more) = painter.finer(&FinerView {
         picture: id,
@@ -241,13 +261,22 @@ fn parts_are_sent_once_a_few_at_a_time_and_freed_when_unused() {
         clip: Rect::from_min_size(Pos2::ZERO, vec2(64.0, 64.0)),
         parts: &parts,
     };
-    let sent = |painter: &EguiPainter| painter.finer.as_ref().map_or(0, |f| f.sent.len());
+    let sent = |painter: &EguiPainter| match &painter.finer {
+        Some(Program::Ready(finer)) => finer.sent.len(),
+        _ => 0,
+    };
+    let first = painter.finer(&view);
+    assert!(first.0.is_none() && first.1, "asked again when it is made");
+    get_ready(&mut painter, id);
     let mut calls = 0;
     while painter.finer(&view).1 {
         calls += 1;
-        assert!(sent(&painter) <= calls * 4 && calls < 9);
+        // Up to 4 MB, and fewer on a graphics card that is slow to take
+        // them, but always one.
+        assert!((calls..=calls * 4).contains(&sent(&painter)) && calls < 9);
     }
-    assert_eq!((sent(&painter), calls), (9, 2));
+    assert_eq!(sent(&painter), 9);
+    assert!(calls >= 2);
     // Of a texture that is not known there is nothing to draw.
     let other = FinerView {
         picture: egui::TextureId::User(9999),
@@ -258,6 +287,6 @@ fn parts_are_sent_once_a_few_at_a_time_and_freed_when_unused() {
     painter.sweep(start);
     painter.sweep(start);
     assert_eq!(sent(&painter), 9, "they may be asked for again soon");
-    painter.sweep(start + super::super::IMAGE_KEEP);
+    painter.sweep(start + IMAGE_KEEP);
     assert_eq!(sent(&painter), 0);
 }

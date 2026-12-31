@@ -475,7 +475,8 @@ impl Tiles {
                 })
             })
             .collect();
-        if parts.is_empty() {
+        // Asked with none while the first are made, the host gets ready.
+        if parts.is_empty() && self.making.is_empty() {
             return (None, false);
         }
         let closer = shown.view.zoom * shown.pixels_per_point;

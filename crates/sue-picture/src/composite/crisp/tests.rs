@@ -227,8 +227,11 @@ impl<'a> Scene<'a> {
     }
 }
 
+/// What puts a scene together.
+type Make = fn(&mut Scene<'_>);
+
 /// The pictures tried, by name.
-const SCENES: [(&str, bool, fn(&mut Scene<'_>)); 9] = [
+const SCENES: [(&str, bool, Make); 9] = [
     ("lines on paper", true, |scene| {
         scene.vector();
     }),

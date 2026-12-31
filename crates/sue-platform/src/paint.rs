@@ -9,9 +9,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use crate::GpuContext;
 use crate::gpu_canvas::{CanvasGpu, GpuCanvas};
 
-// The browser has no threads to make finer parts on, and there the
-// drawing's own objects may not wait in a shape.
-#[cfg_attr(target_arch = "wasm32", expect(dead_code, reason = "see above"))]
 mod finer;
 pub use finer::{FinerPart, FinerView};
 
@@ -122,7 +119,8 @@ pub trait TextureUpload {
     /// Parts of a picture in more detail than its texture has, as a shape
     /// to add right after the picture: every picture pixel that shows
     /// something else by now is left out of them. Also whether some wait
-    /// to be sent on the next frame.
+    /// to be sent on the next frame. Asked with no part, it only gets
+    /// ready to draw some.
     fn finer(&mut self, view: &FinerView<'_>) -> (Option<egui::Shape>, bool) {
         let _ = view;
         (None, false)
@@ -703,7 +701,7 @@ pub struct EguiPainter {
     format: wgpu::TextureFormat,
     /// Draws parts of pictures in more detail, made when first asked for.
     #[cfg(not(target_arch = "wasm32"))]
-    finer: Option<finer::Finer>,
+    finer: Option<finer::Program>,
 }
 
 impl std::fmt::Debug for EguiPainter {
@@ -901,7 +899,7 @@ impl EguiPainter {
     /// over a hundred megabytes a frame.
     fn sweep(&mut self, now: crate::time::Instant) {
         #[cfg(not(target_arch = "wasm32"))]
-        if let Some(finer) = &mut self.finer {
+        if let Some(finer) = self.finer.as_mut().and_then(finer::Program::ready) {
             finer.sweep(now);
         }
         let renderer = &mut self.renderer;
@@ -1084,7 +1082,7 @@ impl TextureUpload for EguiPainter {
 
     #[cfg(not(target_arch = "wasm32"))]
     fn draws_finer(&self) -> bool {
-        true
+        !matches!(self.finer, Some(finer::Program::Failed))
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -1096,9 +1094,13 @@ impl TextureUpload for EguiPainter {
             return (None, false);
         };
         let (device, format) = (&self.device, self.format);
-        self.finer
-            .get_or_insert_with(|| finer::Finer::new(device, format))
-            .shape(device, &self.queue, picture, view)
+        let program = self
+            .finer
+            .get_or_insert_with(|| finer::Program::start(device, format));
+        match program.ready() {
+            Some(finer) => finer.shape(device, &self.queue, picture, view),
+            None => (None, !view.parts.is_empty() && self.draws_finer()),
+        }
     }
 
     fn canvas_texture(
