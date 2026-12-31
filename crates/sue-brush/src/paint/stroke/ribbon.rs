@@ -189,19 +189,38 @@ impl RibbonPath {
             .or_else(|| (start < ready && at_end).then_some(ready))
     }
 
+    /// The path as it lies on a canvas `by` times as large.
+    fn larger(&self, by: f32) -> Vec<RibbonPoint> {
+        self.points
+            .iter()
+            .map(|point| RibbonPoint {
+                disc: Disc {
+                    at: point.disc.at.map(|v| v * by),
+                    radius: point.disc.radius * by,
+                    strength: point.disc.strength,
+                },
+                arc: point.arc * by,
+            })
+            .collect()
+    }
+
+    /// The strip from point `start` to `end`, along `larger` when it is
+    /// painted `by` times as large ([`Self::larger`]).
     fn section<'a>(
         &'a self,
         start: usize,
         end: usize,
         image: &'a TipImage,
         texture: Option<Texture<'a>>,
+        larger: Option<(&'a [RibbonPoint], f32)>,
     ) -> Section<'a> {
-        let tile = self.size * image.width() as f32 / image.height().max(1) as f32;
+        let (all, by) = larger.unwrap_or((&self.points, 1.0));
+        let tile = self.size * by * image.width() as f32 / image.height().max(1) as f32;
         let from = self.from(start);
         let through = (end + 1..self.points.len())
             .find(|&i| self.points[i].arc > self.points[end].arc + self.context())
             .unwrap_or(self.points.len() - 1);
-        let points = &self.points[from..=through];
+        let points = &all[from..=through];
         Section {
             points,
             painted: start - from..end - from,
@@ -364,6 +383,9 @@ impl PaintStroke {
         let paper = self.texture.as_ref().filter(|t| t.per_dab());
         let texture = paper.map(StrokeTexture::texture);
         let mut start = path.laid;
+        let by = f32::from(self.by);
+        let larger = (self.by != 1).then(|| path.larger(by));
+        let larger = larger.as_deref().map(|points| (points, by));
         match &mut self.target {
             Target::Coverage(buffer) => {
                 let mut painter = if tail {
@@ -372,7 +394,7 @@ impl PaintStroke {
                     buffer.committed()
                 };
                 if start < ready {
-                    let section = path.section(start, ready, image, texture);
+                    let section = path.section(start, ready, image, texture, larger);
                     let rect = section.bounds();
                     let area = (rect.x1 - rect.x0) as usize * (rect.y1 - rect.y0) as usize;
                     let runs = self.runs.min(area / WORTH_SHARING);
@@ -402,7 +424,7 @@ impl PaintStroke {
                     buffer.clear_tail();
                 }
                 if start < ready {
-                    let section = path.section(start, ready, image, texture);
+                    let section = path.section(start, ready, image, texture, larger);
                     buffer.fill_sampled(tail, &section, path.ink[start].color, |p| {
                         section.sample(p, true)
                     });
@@ -419,7 +441,7 @@ impl PaintStroke {
                             u64::MAX
                         };
                         while let Some(end) = path.wet_end(start, ready, at_end) {
-                            let section = path.section(start, end, image, texture);
+                            let section = path.section(start, end, image, texture, larger);
                             canvas.ribbon_section(
                                 ground,
                                 section.bounds(),

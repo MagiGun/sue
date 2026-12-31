@@ -11,11 +11,12 @@
 //! ([`TipBlend::Darken`]).
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use super::plan::Planned;
 use super::settings::TipBlend;
 use super::stamp::{Stamp, Tips};
-use crate::buffer::{AREA, Combine, TILE, TileKey};
+use crate::buffer::{AREA, Combine, TILE, TileKey, TileSet, held_to};
 use crate::raster::{PixelRect, Shape};
 use crate::texture::Texture;
 
@@ -72,6 +73,8 @@ pub struct ColorBuffer {
     tiles: BTreeMap<TileKey, ColorTile>,
     tail: BTreeSet<TileKey>,
     dirty: BTreeSet<TileKey>,
+    /// The tiles it takes paint in, when not all of them matter.
+    only: Option<Arc<TileSet>>,
 }
 
 impl ColorBuffer {
@@ -84,6 +87,12 @@ impl ColorBuffer {
             blend,
             ..Self::default()
         }
+    }
+
+    /// Takes paint in the tiles `only` from now on
+    /// ([`crate::buffer::StrokeBuffer::keep_to`]).
+    pub fn keep_to(&mut self, only: Option<Arc<TileSet>>) {
+        self.only = only;
     }
 
     /// `true` when nothing is painted.
@@ -170,7 +179,8 @@ impl ColorBuffer {
         fallback: [f32; 3],
         sample: impl Fn([f32; 2]) -> (f32, Option<[f32; 3]>),
     ) {
-        let rect = shape.bounds();
+        let only = self.only.clone();
+        let rect = held_to(shape.bounds(), only.as_deref());
         if rect.is_empty() {
             return;
         }
@@ -187,6 +197,10 @@ impl ColorBuffer {
                 let key = TileKey::of_pixel(x, y);
                 let [ox, oy] = key.origin();
                 let end = to.min(ox + TILE);
+                if only.as_ref().is_some_and(|only| !only.has(key)) {
+                    x = end;
+                    continue;
+                }
                 for px in x..end {
                     let (c, color) = sample([px as f32 + 0.5, cy]);
                     if c.is_nan() || c <= 0.0 {

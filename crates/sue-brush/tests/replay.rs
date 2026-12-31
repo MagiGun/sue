@@ -11,14 +11,17 @@
 //! at the stroke sheets; from the release on a change needs a new
 //! engine version (`sue_brush::replay::ENGINE`).
 
+use std::collections::BTreeMap;
+
+use sue_brush::buffer::{TILE, TileKey, TileSet};
 use sue_brush::input::{Device, Kind, Pipeline, Sample, Settings};
 use sue_brush::math;
-use sue_brush::paint::wet::RasterBackdrop;
+use sue_brush::paint::wet::{Backdrop, RasterBackdrop};
 use sue_brush::paint::{
     Behaviours, Colors, DualBrush, PaintStroke, PaperChoice, Resources, Spray, TextureChoice,
     WatercolorEdge,
 };
-use sue_brush::raster::TipImage;
+use sue_brush::raster::{PixelRect, TipImage};
 use sue_brush::replay::{self, ENGINE, Recorder, ReplayError, StoredStroke};
 use sue_brush::texture::{Paper, TextureSettings};
 use sue_core::{PixelFormat, RasterTile2D};
@@ -541,6 +544,137 @@ fn a_stroke_drawn_kept_saved_and_read_back_paints_the_same_bytes() {
             "{} paints",
             case.name
         );
+    }
+}
+
+/// A layer in tiles, as a mixing stroke reads and paints it.
+struct Tiles(BTreeMap<TileKey, RasterTile2D>);
+
+impl Tiles {
+    fn of(raster: &RasterTile2D) -> Self {
+        let mut out = BTreeMap::new();
+        let all = PixelRect {
+            x0: 0,
+            y0: 0,
+            x1: raster.width() as i32,
+            y1: raster.height() as i32,
+        };
+        for key in TileSet::of_rect(all).keys() {
+            let mut tile =
+                RasterTile2D::new(TILE as u32, TILE as u32, PixelFormat::Rgba8).expect("a tile");
+            tile.set_deep(raster.is_deep());
+            let [x, y] = key.origin();
+            let size = [
+                (raster.width() - x as u32).min(TILE as u32),
+                (raster.height() - y as u32).min(TILE as u32),
+            ];
+            let mut samples = Vec::new();
+            raster.read16([x as u32, y as u32, size[0], size[1]], &mut samples);
+            tile.write16([0, 0, size[0], size[1]], &samples);
+            out.insert(key, tile);
+        }
+        Self(out)
+    }
+
+    /// The pixels of `key` that lie on the layer.
+    fn cut(&self, key: TileKey, size: [u32; 2]) -> Vec<u16> {
+        let mut samples = Vec::new();
+        self.0[&key].read16([0, 0, size[0], size[1]], &mut samples);
+        samples
+    }
+}
+
+impl Backdrop for Tiles {
+    fn pixel(&self, x: i32, y: i32) -> [f32; 4] {
+        let key = TileKey::of_pixel(x, y);
+        if x >= W as i32 || y >= H as i32 {
+            return [0.0; 4];
+        }
+        self.0.get(&key).map_or([0.0; 4], |tile| {
+            RasterBackdrop {
+                raster: tile,
+                origin: key.origin(),
+            }
+            .pixel(x, y)
+        })
+    }
+}
+
+impl replay::Picture for Tiles {
+    fn tile(&mut self, key: TileKey) -> Option<&mut RasterTile2D> {
+        self.0.get_mut(&key)
+    }
+}
+
+#[test]
+fn a_stroke_painted_again_by_tiles_is_the_one_painted_whole() {
+    let mut all = cases();
+    // The edge that blurs the whole stroke, and the ones that do not.
+    let mut soft = Case::new("blurred watercolor", pen(34.0));
+    soft.behaviours.watercolor = Some(WatercolorEdge {
+        range: 6.0,
+        blur: 5.0,
+        ..WatercolorEdge::default()
+    });
+    soft.copies = vec![
+        [1.0, 0.0, 0.0, 1.0, 0.0, 0.0],
+        [-1.0, 0.0, 0.0, 1.0, W as f32, 0.0],
+    ];
+    all.push(soft);
+    let mut pooled = Case::new("pooling", pen(34.0));
+    pooled.behaviours.watercolor = Some(WatercolorEdge::default());
+    pooled.behaviours.pooling = 0.7;
+    all.push(pooled);
+    let mut two = Case::new("mixing twice", pen(20.0));
+    two.preset.mix = Some(Mixing::new(0.6));
+    two.under = true;
+    two.copies = vec![
+        [1.0, 0.0, 0.0, 1.0, 0.0, 0.0],
+        [1.0, 0.0, 0.0, -1.0, 0.0, H as f32],
+    ];
+    all.push(two);
+    for case in &all {
+        for deep in [false, true] {
+            let samples = wave(24.0, 232.0, 48.0, 0.3, 1.0);
+            let kept = draw_live(case, &samples, 3, &mut layer(case.under));
+            let mut whole = layer(case.under);
+            whole.set_deep(deep);
+            let under = Tiles::of(&whole);
+            let (preset, owned) = (case.brush(), Owned::of(case));
+            replay::paint(&kept, &preset, owned.resources(), &mut whole, [0, 0], false)
+                .expect("painted");
+            let whole = Tiles::of(&whole);
+            if replay::mixes(&preset) {
+                let mut tiles = Tiles(under.0.clone());
+                replay::wet(&kept, &preset, &owned.resources(), &mut tiles).expect("mixed");
+                assert_eq!(tiles.0, whole.0, "{}, deep {deep}", case.name);
+                continue;
+            }
+            let every = TileSet::new(under.0.keys().copied());
+            let some = TileSet::new(every.keys().filter(|key| (key.x + key.y) % 2 == 0));
+            for only in [None, Some(&every), Some(&some)] {
+                let dry = replay::dry(&kept, &preset, &owned.resources(), only).expect("dry");
+                let painted = TileSet::new(dry.keys().iter().copied());
+                assert!(!painted.is_empty(), "{}", case.name);
+                for (&key, below) in &under.0 {
+                    let size = [
+                        (W as i32 - key.origin()[0]).min(TILE) as u32,
+                        (H as i32 - key.origin()[1]).min(TILE) as u32,
+                    ];
+                    let what = format!("{}, deep {deep}, {key:?}", case.name);
+                    if only.is_some_and(|only| !only.has(key)) {
+                        assert!(!painted.has(key), "{what}: not asked for");
+                        continue;
+                    }
+                    let mut tile = below.clone();
+                    if painted.has(key) {
+                        dry.lay(key, &mut tile).expect("laid");
+                    }
+                    let tile = Tiles([(key, tile)].into());
+                    assert_eq!(tile.cut(key, size), whole.cut(key, size), "{what}");
+                }
+            }
+        }
     }
 }
 

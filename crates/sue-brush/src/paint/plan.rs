@@ -140,6 +140,17 @@ pub struct Planned {
     pub index: u64,
 }
 
+impl Planned {
+    /// The dab as it lies on a canvas `by` times as large.
+    pub(super) fn larger(&mut self, by: f32) {
+        self.disc.at = self.disc.at.map(|v| v * by);
+        self.disc.radius *= by;
+        if let Some(bristles) = &mut self.bristles {
+            bristles.by = by;
+        }
+    }
+}
+
 /// What a point brings to the plan.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Point {
@@ -530,6 +541,7 @@ impl Planner {
                     distance: (p.arc / base).max(0.0),
                     pressure: unit(p.pressure),
                     lean: (p.tilt[1] * c - p.tilt[0] * s).clamp(-1.0, 1.0),
+                    by: 1.0,
                 }),
                 disc: Disc::new(at, diameter * 0.5, strength),
                 aspect: p.aspect,

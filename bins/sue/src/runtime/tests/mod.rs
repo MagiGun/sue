@@ -82,6 +82,7 @@ mod paint_theme;
 mod paint_tools;
 mod paint_touch;
 mod paint_vector_3d;
+mod paint_vector_bench;
 mod paint_view;
 mod paint_window;
 mod save;

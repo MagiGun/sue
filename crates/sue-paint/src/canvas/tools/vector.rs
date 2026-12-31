@@ -4,10 +4,9 @@
 
 use egui::{Pos2, Rect};
 use sue_core::EntityId;
-use sue_wm::{AppletContext, ArenaEdit};
+use sue_wm::AppletContext;
 
 use super::Press;
-use crate::doc;
 use crate::studio::{Gesture, SuePaint};
 use crate::tools::SubTool;
 
@@ -30,22 +29,19 @@ impl SuePaint {
             size,
             ..
         } = *press;
-        let geometry = crate::vector::geometry(&cx.world.arena, layer);
-        let lines = crate::vector::lines(&geometry);
-        if !crate::vector::can_replay(&lines) {
+        let Some(mend) = crate::vector::Mend::begin(&cx.world.arena, layer) else {
+            return;
+        };
+        if !crate::vector::replayable(mend.start()) {
             cx.fail(tr!("lines-cannot-replay"));
             return;
         }
         self.gesture = Some(Gesture::VectorErase {
-            layer,
-            before: None,
-            lines,
-            geometry,
+            mend: Box::new(mend),
             last: [p.x - offset[0] as f32, p.y - offset[1] as f32],
             radius: (tip_size / 2.0).max(0.5),
             mode: crate::vector::Erase::of(sub.kind),
             offset,
-            changed: false,
             label: crate::localize(&sub.name),
         });
         self.vector_erase_drag(pos, viewport, size, cx);
@@ -66,64 +62,33 @@ impl SuePaint {
         };
         let p = view.to_picture(viewport, size, pos);
         let Some(Gesture::VectorErase {
-            layer,
-            before,
-            lines,
+            mend,
             last,
             radius,
             mode,
             offset,
-            changed,
             ..
         }) = self.gesture.as_mut()
         else {
             return;
         };
         let to = [p.x - offset[0] as f32, p.y - offset[1] as f32];
-        let erased = Self::erased_between(lines, *last, to, [0.0; 2], *radius, *mode);
+        let erased = Self::erased_between(mend.shown(), *last, to, [0.0; 2], *radius, *mode);
         *last = to;
         let Some(left) = erased else {
             return;
         };
-        // A gesture that misses every line needs no copy of the page.
-        if before.is_none() {
-            *before = doc::held(&cx.world.arena, *layer);
-        }
-        if before.is_none() {
-            return;
-        }
-        if !Self::paint_lines(cx, *layer, &left) {
-            return;
-        }
-        *lines = left;
-        *changed = true;
-        if let Some(doc) = self.docs.get_mut(self.active) {
-            doc.compositor
-                .refresh(&cx.world.arena, [0, 0, size[0], size[1]]);
-        }
+        let changed = mend.show(&mut cx.world.arena, left);
+        let layer = mend.layer();
+        self.refresh_lines(&cx.world.arena, layer, &changed);
     }
 
     /// The eraser lifted from a vector layer: the lines left and their
     /// pixels as one undo step.
     pub(super) fn vector_erase_release(&mut self, gesture: Gesture, cx: &mut AppletContext<'_>) {
-        let Gesture::VectorErase {
-            layer,
-            before,
-            geometry,
-            lines,
-            changed,
-            label,
-            ..
-        } = gesture
-        else {
+        let Gesture::VectorErase { mend, label, .. } = gesture else {
             return;
         };
-        if changed
-            && let Some(before) = before
-            && let Some(edit) =
-                Self::painted_edit(cx, layer, &before, geometry, &lines, &label, false)
-        {
-            cx.record(ArenaEdit(edit));
-        }
+        self.keep_mended(*mend, &label, cx);
     }
 }

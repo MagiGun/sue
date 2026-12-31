@@ -491,3 +491,117 @@ fn huge_canvas_frames_benchmark() {
         );
     }
 }
+
+/// What people do all day on a canvas of 15,095 by 16,517 pixels, step by
+/// step, and the longest frame of each: the window waits for that. Run it
+/// as the benchmark above.
+#[test]
+#[ignore = "a benchmark: prints the interface's longest frames"]
+fn huge_canvas_everyday_benchmark() {
+    let side = |key: &str, or: u32| {
+        let given = std::env::var(key).ok();
+        given.and_then(|side| side.parse().ok()).unwrap_or(or)
+    };
+    let (width, height) = (side("SUE_WIDE", 15_095), side("SUE_HIGH", 16_517));
+    sue_platform::serve_interface_first();
+    let (runtime, root) = runtime("huge-everyday");
+    last_canvas(&root, width, height);
+    let mut driver = PaintDriver::with(runtime, root);
+    driver.textures = Some(Box::new(Card::default()));
+    driver.command("view.fit");
+    driver.command("subtool.pen.G-pen");
+    driver.settle(6);
+    let middle = paint_middle(&driver.runtime);
+    // Steps, a frame each, then what follows by itself until a second of
+    // quiet frames: the longest of them, their sum and how many were long.
+    let timed = |driver: &mut PaintDriver, name: &str, steps: Vec<Vec<Event>>| {
+        let mut frames = Vec::new();
+        let count = steps.len();
+        for events in steps.into_iter().chain((0..60).map(|_| Vec::new())) {
+            let start = Instant::now();
+            driver.step(events);
+            let took = start.elapsed();
+            frames.push(took);
+            std::thread::sleep(Duration::from_millis(16).saturating_sub(took));
+        }
+        let ms = |time: Duration| time.as_secs_f64() * 1000.0;
+        let long = |time: &&Duration| ms(**time) > 34.0;
+        println!(
+            "{name:<34} longest {:>6.0} ms, {:>2} long frames, together {:>6.0} ms ({count} steps)",
+            ms(frames.iter().copied().max().unwrap_or_default()),
+            frames.iter().filter(long).count(),
+            ms(frames.iter().filter(long).sum::<Duration>()),
+        );
+    };
+    let dragged = |points: Vec<Pos2>| {
+        let (first, last) = (points[0], *points.last().unwrap());
+        let mut steps = vec![vec![Event::PointerMoved(first)], vec![button(first, true)]];
+        steps.extend(points[1..].iter().map(|&at| vec![Event::PointerMoved(at)]));
+        steps.push(vec![button(last, false)]);
+        steps
+    };
+    let command = |driver: &mut PaintDriver, name: &str| {
+        let start = Instant::now();
+        driver.command(name);
+        let first = start.elapsed().as_secs_f64() * 1000.0;
+        timed(
+            driver,
+            &format!("{name} ({first:.0} ms at once)"),
+            Vec::new(),
+        );
+    };
+    println!("{width}x{height}");
+    let mark = dragged(scribble(middle, vec2(200.0, 220.0), 40));
+    timed(&mut driver, "a line", mark.clone());
+    command(&mut driver, "edit.undo");
+    command(&mut driver, "edit.redo");
+    command(&mut driver, "layer.new");
+    timed(&mut driver, "a line on the new layer", mark);
+    command(&mut driver, "layer.toggle.visible");
+    command(&mut driver, "layer.toggle.visible");
+    command(&mut driver, "tool.selection");
+    let across = |reach: f32| {
+        let from = middle - vec2(reach, reach);
+        let along = move |k: u8| from + vec2(reach, reach) * 2.0 * (f32::from(k) / 20.0);
+        (0..=20).map(along).collect()
+    };
+    timed(&mut driver, "a rectangle selected", dragged(across(60.0)));
+    command(&mut driver, "edit.transform.scale");
+    let aside: Vec<Pos2> = (0..=20_u8)
+        .map(|k| middle + vec2(24.0, 14.0) + vec2(3.0, 2.0) * f32::from(k))
+        .collect();
+    timed(&mut driver, "the box moved", dragged(aside));
+    let enter = key(egui::Key::Enter, Modifiers::NONE);
+    timed(&mut driver, "the transform kept", vec![vec![enter.clone()]]);
+    command(&mut driver, "edit.undo");
+    command(&mut driver, "select.none");
+    command(&mut driver, "edit.transform.scale");
+    let aside: Vec<Pos2> = (0..=20_u8)
+        .map(|k| middle + vec2(24.0, 14.0) + vec2(3.0, 2.0) * f32::from(k))
+        .collect();
+    timed(&mut driver, "the whole layer's box moved", dragged(aside));
+    timed(&mut driver, "the whole layer's kept", vec![vec![enter]]);
+    for name in [
+        "edit.undo",
+        "layer.duplicate",
+        "layer.merge_down",
+        "tool.fill",
+    ] {
+        command(&mut driver, name);
+    }
+    timed(
+        &mut driver,
+        "a fill outside the lines",
+        dragged(vec![middle + vec2(-230.0, 0.0); 2]),
+    );
+    for name in [
+        "view.zoom_in",
+        "view.zoom_in",
+        "view.actual",
+        "view.fit",
+        "layer.mask.outside",
+        "file.save",
+    ] {
+        command(&mut driver, name);
+    }
+}

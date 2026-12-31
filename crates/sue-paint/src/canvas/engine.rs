@@ -1922,11 +1922,9 @@ impl SuePaint {
             // ends to the ends near them.
             let line = engine_line(keep, &transforms, &settings);
             let edit = edits.remove(0);
-            let old = crate::vector::geometry(&cx.world.arena, layer);
-            let lines = crate::vector::lines(&old);
-            let (lines, pixels) = self.magnet_stroke(cx, layer, line, lines, edit);
-            let edit = crate::vector::keep(&mut cx.world.arena, layer, old, &lines, pixels, &label);
+            let edit = self.keep_stroke(cx, layer, line, edit, &label);
             cx.record(ArenaEdit(edit));
+            self.refresh_lines(&cx.world.arena, layer, &[]);
             if !eraser {
                 self.recent.push(color);
             }

@@ -39,7 +39,7 @@ impl Sheet {
         self.rows[(y - top) as usize].get_or_init(|| {
             let mut row = Box::new([0.0; SIDE]);
             for (x, height) in (left..).zip(row.iter_mut()) {
-                *height = texture.height([x as f32 + 0.5, y as f32 + 0.5]);
+                *height = texture.under([x as f32 + 0.5, y as f32 + 0.5]);
             }
             row
         })
@@ -118,5 +118,37 @@ impl Texture<'_> {
             x += part.len() as i32;
             rest = after;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::paint::{PaperChoice, TextureChoice};
+    use crate::texture::{Paper, StrokeTexture, TextureSettings};
+
+    /// A row of pixels gets what each would by itself, also in a stroke
+    /// painted larger than it was drawn, and after it was made larger
+    /// nothing of the smaller one is left.
+    #[test]
+    fn a_row_is_the_pixels_one_by_one_at_every_size() {
+        let paper = Paper::builtin("grain").expect("the paper");
+        let choice = TextureChoice {
+            paper: PaperChoice::Builtin("grain".into()),
+            settings: TextureSettings::default(),
+        };
+        let mut stroke = StrokeTexture::new(paper.into(), &choice, 30.0, 5);
+        let mut rows = Vec::new();
+        for by in [1.0, 4.0] {
+            stroke.enlarge(by);
+            let texture = stroke.texture();
+            let mut row = [0.7_f32; 100];
+            texture.apply_all(-3, -40, &mut row);
+            for (x, &had) in (-40..).zip(&row) {
+                let alone = texture.apply(0.7, [x as f32 + 0.5, -2.5]);
+                assert_eq!(had.to_bits(), alone.to_bits(), "{x} at {by}");
+            }
+            rows.push(row);
+        }
+        assert_ne!(rows[0], rows[1]);
     }
 }

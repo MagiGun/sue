@@ -22,14 +22,17 @@
 //! Tiles are owned values in a sorted map, so the buffer can move to a
 //! worker and back (P3-6) and every walk over it goes the same way.
 
+mod set;
 mod tile;
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use sue_core::{PixelFormat, RasterTile2D};
 
 use crate::raster::kernel::{Channel, FULL, Ink, paint_row};
 use crate::raster::{Capsule, Dab, Disc, PixelRect, Ribbon, RoundTip, Shape};
+pub use set::TileSet;
 use tile::Tile;
 pub use tile::{AREA, Combine, TILE, TileKey};
 
@@ -85,6 +88,8 @@ pub struct StrokeBuffer {
     /// the pixels of it that may have changed.
     dirty: BTreeMap<TileKey, PixelRect>,
     counters: Counters,
+    /// The tiles it takes paint in, when not all of them matter.
+    only: Option<Arc<TileSet>>,
 }
 
 impl StrokeBuffer {
@@ -95,6 +100,12 @@ impl StrokeBuffer {
             combine,
             ..Self::default()
         }
+    }
+
+    /// Takes paint in the tiles `only` from now on: what a stroke lays
+    /// elsewhere is not worked out. What it lays in them is the same.
+    pub fn keep_to(&mut self, only: Option<Arc<TileSet>>) {
+        self.only = only;
     }
 
     /// How coverage adds up in this buffer.
@@ -452,7 +463,8 @@ impl Painter<'_> {
     /// bounding box.
     pub fn fill(&mut self, shape: &impl Shape) {
         const SIDE: usize = TILE as usize;
-        let rect = shape.bounds();
+        let only = self.buffer.only.clone();
+        let rect = held_to(shape.bounds(), only.as_deref());
         if rect.is_empty() {
             return;
         }
@@ -489,6 +501,9 @@ impl Painter<'_> {
             }
             for tx in least.div_euclid(TILE)..=(most - 1).div_euclid(TILE) {
                 let key = TileKey { x: tx, y: ty };
+                if only.as_ref().is_some_and(|only| !only.has(key)) {
+                    continue;
+                }
                 let left = tx * TILE;
                 // The part of the tile, out of the buffer meanwhile; made
                 // once something lands on it.
@@ -580,6 +595,21 @@ impl Shape for Covered<'_> {
     fn cover(&self, y: f32, x0: i32, out: &mut [f32]) {
         let from = self.at(x0, y.floor() as i32);
         out.copy_from_slice(&self.cover[from..from + out.len()]);
+    }
+}
+
+/// `rect` cut to the box around the tiles `only`.
+pub(crate) fn held_to(rect: PixelRect, only: Option<&TileSet>) -> PixelRect {
+    let Some(only) = only else {
+        return rect;
+    };
+    let all = only.rect();
+    let (x0, y0) = (rect.x0.max(all.x0), rect.y0.max(all.y0));
+    PixelRect {
+        x0,
+        y0,
+        x1: rect.x1.min(all.x1).max(x0),
+        y1: rect.y1.min(all.y1).max(y0),
     }
 }
 

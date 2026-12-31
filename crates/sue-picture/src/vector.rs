@@ -20,16 +20,30 @@ use sue_brush::raster::PixelRect;
 use sue_brush::raster::TipImage;
 use sue_brush::replay::{self, StoredStroke};
 use sue_brush::texture::Paper;
-use sue_core::txn::{RasterEdit, SetExtension};
+use sue_core::txn::RasterEdit;
 use sue_core::{Arena, EntityId, PixelFormat, RasterTile2D};
 use sue_model::brush::{ContentHash, InputSettings, PictureRef, TipSource};
-use sue_model::{AttributeData, BrushPreset, Domain, Geometry, PrimKind, Response};
+use sue_model::{BrushPreset, Geometry, Response};
 
 use crate::brush::{Copy2D, Finish, SAME, Sample, Stroke, Tip, TipShape};
 use crate::doc::Edit;
 
+#[cfg(test)]
+mod check;
+mod edit;
 pub mod fills;
+mod index;
+pub mod kept;
+mod mend;
+mod sharp;
+mod store;
 pub mod transform;
+
+use edit::LineEdit;
+pub use index::{bounds_of, controls, line_near, near, paths, replayable};
+pub use mend::Mend;
+pub use sharp::Sharp;
+pub use store::{changed, count, line, lines, some, to_geometry};
 
 /// The class of a vector layer.
 pub const CLASS: &str = "sue.paint.vector";
@@ -77,10 +91,12 @@ pub fn keep(
     pixels: Option<RasterEdit>,
     label: &str,
 ) -> Edit {
+    let now = to_geometry(lines);
+    let was = LineEdit::new(layer, &now, old);
     if let Ok(entity) = arena.get_by_id_mut(layer) {
-        entity.set_ext(Box::new(to_geometry(lines)));
+        entity.set_ext(Box::new(now));
     }
-    line_edit(layer, old, pixels, label)
+    step(was, pixels, label)
 }
 
 /// Like [`keep`] for an input adjustment alone. Reuse the layer's points,
@@ -94,31 +110,54 @@ pub fn keep_input(
     pixels: Option<RasterEdit>,
     label: &str,
 ) -> Edit {
-    let Some(geometry) = arena
-        .get_by_id_mut(layer)
-        .ok()
-        .and_then(|entity| entity.ext_mut::<Geometry>())
-        .filter(|geometry| geometry.prims().len() == lines.len())
-    else {
+    let before = self::lines(&old);
+    if before.len() != lines.len() || before.is_empty() {
         return keep(arena, layer, old, lines, pixels, label);
-    };
-    let mut input = EngineAttributes::default();
-    for line in lines {
-        input.prim(line.engine.as_ref());
     }
-    if input.any {
-        input.write_input(geometry);
-    }
-    line_edit(layer, old, pixels, label)
+    let reread: Vec<(usize, Line)> = before
+        .iter()
+        .zip(lines)
+        .enumerate()
+        .filter(|(_, (before, after))| before.engine != after.engine)
+        .map(|(at, (_, after))| (at, after.clone()))
+        .collect();
+    let geometry = store::reread(&old, &reread);
+    put(arena, layer, geometry, pixels, label)
 }
 
-fn line_edit(layer: EntityId, old: Geometry, pixels: Option<RasterEdit>, label: &str) -> Edit {
+/// Keeps `now` as the lines of the vector `layer` in place (its pixels,
+/// `pixels`, already painted), returning the edit that records both as
+/// one step named `label`. The step holds only the lines that changed.
+#[must_use]
+pub fn put(
+    arena: &mut Arena,
+    layer: EntityId,
+    now: Geometry,
+    pixels: Option<RasterEdit>,
+    label: &str,
+) -> Edit {
+    let old = geometry(arena, layer);
+    let lines = LineEdit::new(layer, &now, old);
+    if let Ok(entity) = arena.get_by_id_mut(layer) {
+        entity.set_ext(Box::new(now));
+    }
+    step(lines, pixels, label)
+}
+
+/// The lines of `geometry` with `line` over them.
+#[must_use]
+pub fn with_line(geometry: &Geometry, line: Line) -> Geometry {
+    let end = count(geometry);
+    changed(geometry, &[(end..end, vec![line])])
+}
+
+/// `lines` and `pixels`, both already in place, as one step.
+fn step(lines: LineEdit, pixels: Option<RasterEdit>, label: &str) -> Edit {
     let mut edit = Edit::new(label);
     if let Some(pixels) = pixels {
         edit = edit.then(pixels);
     }
-    // Already in place: undoing swaps the old geometry back in.
-    edit.then(SetExtension::set(layer, old))
+    edit.then(lines)
 }
 
 /// One line on a vector layer.
@@ -239,9 +278,34 @@ impl Line {
             engine.paint(self, raster);
             return;
         }
+        self.paint_legacy(raster, None);
+    }
+
+    /// Paints the line, of the legacy engine, on a part of a layer of
+    /// `size` pixels: `raster` holds it from the pixel `origin`, and only
+    /// the `tiles` (row, column) are painted, as [`Self::paint`] would.
+    fn paint_part(
+        &self,
+        raster: &mut RasterTile2D,
+        origin: [u32; 2],
+        size: [u32; 2],
+        tiles: &BTreeSet<(u32, u32)>,
+    ) {
+        self.paint_legacy(raster, Some((origin, size, tiles)));
+    }
+
+    #[allow(clippy::type_complexity)]
+    fn paint_legacy(
+        &self,
+        raster: &mut RasterTile2D,
+        part: Option<([u32; 2], [u32; 2], &BTreeSet<(u32, u32)>)>,
+    ) {
         let mut stroke = Stroke::new(EntityId::NIL, self.tip, self.colors[0], false);
         stroke.set_sub_color(self.colors[1]);
         stroke.set_copies(self.copies.clone());
+        if let Some((origin, size, tiles)) = part {
+            stroke.on_part(origin, size, tiles.clone());
+        }
         for sample in &self.samples {
             stroke.set_speed(sample.speed);
             stroke.set_tilt(sample.tilt);
@@ -316,30 +380,6 @@ impl Line {
                 ..self.finish
             },
         }
-    }
-}
-
-fn floats<'a>(geometry: &'a Geometry, domain: Domain, name: &str, width: u8) -> Option<&'a [f32]> {
-    match geometry.attribute(domain, name)? {
-        AttributeData::Float {
-            width: have,
-            values,
-        } if *have == width => Some(values),
-        _ => None,
-    }
-}
-
-fn ints<'a>(geometry: &'a Geometry, domain: Domain, name: &str) -> Option<&'a [i32]> {
-    match geometry.attribute(domain, name)? {
-        AttributeData::Int { width: 1, values } => Some(values),
-        _ => None,
-    }
-}
-
-fn texts<'a>(geometry: &'a Geometry, domain: Domain, name: &str) -> Option<&'a [String]> {
-    match geometry.attribute(domain, name)? {
-        AttributeData::Text(values) => Some(values),
-        _ => None,
     }
 }
 
@@ -639,232 +679,6 @@ fn simplify(points: &[([f32; 2], f32)], tolerance: f32) -> Vec<([f32; 2], f32)> 
     left
 }
 
-/// The lines kept in `geometry`.
-#[must_use]
-pub fn lines(geometry: &Geometry) -> Vec<Line> {
-    let points = geometry.points();
-    let count = points.len();
-    let pressure = floats(geometry, Domain::Point, "pressure", 1).filter(|v| v.len() == count);
-    let speed = floats(geometry, Domain::Point, "speed", 1).filter(|v| v.len() == count);
-    // Lines kept before tilt have none: upright.
-    let tilt = floats(geometry, Domain::Point, "tilt", 1).filter(|v| v.len() == count);
-    // And before Turn with pen tilt, no direction: dabs keep their turn.
-    let lean = floats(geometry, Domain::Point, "lean", 2).filter(|v| v.len() == count * 2);
-    let width = floats(geometry, Domain::Point, "width", 1).filter(|v| v.len() == count);
-    let alpha = floats(geometry, Domain::Point, "alpha", 1).filter(|v| v.len() == count);
-    let prims = geometry.prims().len();
-    let per = |name: &str, width: u8| {
-        floats(geometry, Domain::Primitive, name, width)
-            .filter(|v| v.len() == prims * usize::from(width))
-    };
-    let (colors, subs, flicks) = (per("color", 3), per("sub", 3), per("flick", 2));
-    let corrections = ints(geometry, Domain::Primitive, "correction").filter(|v| v.len() == prims);
-    let flicked = ints(geometry, Domain::Primitive, "flicked").filter(|v| v.len() == prims);
-    let single = ints(geometry, Domain::Primitive, "single").filter(|v| v.len() == prims);
-    let tips = texts(geometry, Domain::Primitive, "tip").filter(|v| v.len() == prims);
-    let marks = ints(geometry, Domain::Point, "mark").filter(|v| v.len() == count);
-    let copies = texts(geometry, Domain::Primitive, "copies").filter(|v| v.len() == prims);
-    let three = |values: Option<&[f32]>, at: usize, or: [f32; 3]| {
-        values.map_or(or, |values| {
-            [values[at * 3], values[at * 3 + 1], values[at * 3 + 2]]
-        })
-    };
-    let engines = EngineAttributes::read(geometry);
-    geometry
-        .prims()
-        .iter()
-        .enumerate()
-        .map(|(at, prim)| {
-            let mut samples: Vec<Sample> = geometry
-                .prim_points(prim)
-                .iter()
-                .map(|&point| {
-                    let index = point as usize;
-                    let [x, y, _] = points[index];
-                    Sample {
-                        at: [x as f32, y as f32],
-                        pressure: pressure.map_or(1.0, |values| values[index]),
-                        speed: speed.map_or(0.0, |values| values[index]),
-                        tilt: tilt.map_or(0.0, |values| values[index]),
-                        lean: lean.map_or([0.0; 2], |pairs| {
-                            std::array::from_fn(|axis| pairs[2 * index + axis])
-                        }),
-                        width: width.map_or(1.0, |values| values[index]),
-                        alpha: alpha.map_or(1.0, |values| values[index]),
-                    }
-                })
-                .collect();
-            let mut flags: Vec<u8> = marks
-                .map(|values| {
-                    geometry
-                        .prim_points(prim)
-                        .iter()
-                        .map(|&point| values[point as usize].clamp(0, 255) as u8)
-                        .collect()
-                })
-                .unwrap_or_default();
-            let one = single.is_some_and(|values| values[at] == 1);
-            if one {
-                samples.truncate(1);
-                flags.truncate(1);
-            }
-            let engine = engines.line(at, geometry.prim_points(prim), samples.len());
-            if let Some(engine) = &engine {
-                engine.show(&mut samples);
-            }
-            if flags.iter().all(|flag| *flag == 0) {
-                flags.clear();
-            }
-            let copies = copies
-                .map(|values| {
-                    values[at]
-                        .split(';')
-                        .filter_map(|copy| {
-                            let numbers: Vec<f32> = copy
-                                .split(',')
-                                .filter_map(|value| value.parse().ok())
-                                .collect();
-                            <[f32; 6]>::try_from(numbers.as_slice()).ok()
-                        })
-                        .collect::<Vec<_>>()
-                })
-                .filter(|copies| !copies.is_empty())
-                .unwrap_or_else(|| vec![SAME]);
-            Line {
-                samples,
-                tip: tips.map_or_else(Tip::default, |values| Tip::from_text(&values[at])),
-                colors: [three(colors, at, [0.0; 3]), three(subs, at, [1.0; 3])],
-                finish: Finish {
-                    correction: corrections.map_or(0, |values| values[at].max(0) as u32),
-                    flick: flicked
-                        .zip(flicks)
-                        .filter(|(on, _)| on[at] == 1)
-                        .map(|(_, values)| [values[at * 2], values[at * 2 + 1]]),
-                },
-                copies,
-                marks: flags,
-                engine,
-            }
-        })
-        .collect()
-}
-
-/// `lines` as geometry, to keep on a vector layer.
-#[must_use]
-pub fn to_geometry(lines: &[Line]) -> Geometry {
-    let mut geometry = Geometry::new();
-    let mut engines = EngineAttributes::default();
-    let (mut pressure, mut speed, mut tilt) = (Vec::new(), Vec::new(), Vec::new());
-    let mut lean: Vec<f32> = Vec::new();
-    let (mut width, mut alpha) = (Vec::new(), Vec::new());
-    let mut marks: Vec<i32> = Vec::new();
-    let (mut colors, mut subs, mut flicks) = (Vec::new(), Vec::new(), Vec::new());
-    let (mut corrections, mut flicked, mut single) = (Vec::new(), Vec::new(), Vec::new());
-    let (mut tips, mut copies) = (Vec::new(), Vec::new());
-    for line in lines.iter().filter(|line| !line.samples.is_empty()) {
-        marks.extend(
-            (0..line.samples.len()).map(|at| i32::from(line.marks.get(at).copied().unwrap_or(0))),
-        );
-        let raw = line
-            .engine
-            .as_ref()
-            .map(|engine| engine.pen_view(&line.samples));
-        let mut indices: Vec<u32> = line
-            .samples
-            .iter()
-            .enumerate()
-            .map(|(at, sample)| {
-                let part = raw.as_ref().map(|raw| raw[at]);
-                engines.point(part.as_ref());
-                match part {
-                    // A line of the brush engine keeps what the pen said.
-                    Some(part) => {
-                        pressure.push(part.pressure.unwrap_or(f32::NAN));
-                        let [x, y] = part.tilt.unwrap_or([f32::NAN; 2]);
-                        tilt.push((x * x + y * y).sqrt());
-                        lean.extend([x, y]);
-                    }
-                    None => {
-                        pressure.push(sample.pressure);
-                        tilt.push(sample.tilt);
-                        lean.extend(sample.lean);
-                    }
-                }
-                speed.push(sample.speed);
-                width.push(sample.width);
-                alpha.push(sample.alpha);
-                geometry.add_point([f64::from(sample.at[0]), f64::from(sample.at[1]), 0.0])
-            })
-            .collect();
-        // A dot is one sample: a polyline needs two points, so it doubles.
-        let dot = indices.len() == 1;
-        if dot {
-            marks.push(0);
-            let sample = line.samples[0];
-            engines.point(raw.as_ref().map(|raw| &raw[0]));
-            pressure.push(sample.pressure);
-            speed.push(sample.speed);
-            tilt.push(sample.tilt);
-            lean.extend(sample.lean);
-            width.push(sample.width);
-            alpha.push(sample.alpha);
-            indices.push(geometry.add_point([
-                f64::from(sample.at[0]),
-                f64::from(sample.at[1]),
-                0.0,
-            ]));
-        }
-        if geometry.add_prim(PrimKind::Polyline, &indices).is_err() {
-            continue;
-        }
-        engines.prim(line.engine.as_ref());
-        colors.extend(line.colors[0]);
-        subs.extend(line.colors[1]);
-        let flick = line.finish.flick;
-        flicks.extend(flick.unwrap_or([0.0; 2]));
-        flicked.push(i32::from(flick.is_some()));
-        corrections.push(line.finish.correction as i32);
-        single.push(i32::from(dot));
-        tips.push(line.tip.to_text());
-        copies.push(
-            line.copies
-                .iter()
-                .map(|copy| {
-                    copy.iter()
-                        .map(ToString::to_string)
-                        .collect::<Vec<_>>()
-                        .join(",")
-                })
-                .collect::<Vec<_>>()
-                .join(";"),
-        );
-    }
-    let float = |width: u8, values: Vec<f32>| AttributeData::Float { width, values };
-    let int = |values: Vec<i32>| AttributeData::Int { width: 1, values };
-    for (domain, name, data) in [
-        (Domain::Point, "pressure", float(1, pressure)),
-        (Domain::Point, "speed", float(1, speed)),
-        (Domain::Point, "tilt", float(1, tilt)),
-        (Domain::Point, "lean", float(2, lean)),
-        (Domain::Point, "width", float(1, width)),
-        (Domain::Point, "alpha", float(1, alpha)),
-        (Domain::Point, "mark", int(marks)),
-        (Domain::Primitive, "color", float(3, colors)),
-        (Domain::Primitive, "sub", float(3, subs)),
-        (Domain::Primitive, "flick", float(2, flicks)),
-        (Domain::Primitive, "flicked", int(flicked)),
-        (Domain::Primitive, "correction", int(corrections)),
-        (Domain::Primitive, "single", int(single)),
-        (Domain::Primitive, "tip", AttributeData::Text(tips)),
-        (Domain::Primitive, "copies", AttributeData::Text(copies)),
-    ] {
-        // Each holds one value an element, so this always fits.
-        let _ = geometry.set_attribute(domain, name, data);
-    }
-    engines.write(&mut geometry);
-    geometry
-}
-
 /// `lines` with the ones at `picked` moved by `by`.
 #[must_use]
 pub fn moved(lines: &[Line], picked: &[usize], by: [f32; 2]) -> Vec<Line> {
@@ -1082,60 +896,80 @@ pub fn erase(lines: &[Line], at: [f32; 2], radius: f32, mode: Erase) -> Option<V
             );
             touched = true;
         }
-        let total = arcs.last().copied().unwrap_or(0.0);
-        match mode {
-            Erase::Whole => {}
-            Erase::Intersection => {
-                let cuts: Vec<f32> = lines
-                    .iter()
-                    .enumerate()
-                    .filter(|(other, _)| *other != index)
-                    .flat_map(|(_, other)| crossings(&line.samples, &arcs, &other.samples))
-                    .collect();
-                let below = cuts
-                    .iter()
-                    .copied()
-                    .filter(|cut| *cut < hit)
-                    .reduce(f32::max);
-                let above = cuts
-                    .iter()
-                    .copied()
-                    .filter(|cut| *cut > hit)
-                    .reduce(f32::min);
-                if let Some(low) = below.filter(|low| *low > 0.5) {
-                    out.push(line.part(&arcs, 0.0, low, false));
-                }
-                if let Some(high) = above.filter(|high| total - *high > 0.5) {
-                    out.push(line.part(&arcs, high, total, true));
+        let crossed = || {
+            lines
+                .iter()
+                .enumerate()
+                .filter(|(other, _)| *other != index)
+                .flat_map(|(_, other)| crossings(&line.samples, &arcs, &other.samples))
+                .collect()
+        };
+        out.extend(left_of(line, &arcs, hit, at, reach, mode, crossed));
+    }
+    touched.then_some(out)
+}
+
+/// What is left of `line` once the eraser, which reaches `reach` from
+/// `at`, touched it `hit` along; `crossed` is where the other lines
+/// cross it.
+fn left_of(
+    line: &Line,
+    arcs: &[f32],
+    hit: f32,
+    at: [f32; 2],
+    reach: f32,
+    mode: Erase,
+    crossed: impl FnOnce() -> Vec<f32>,
+) -> Vec<Line> {
+    let mut out = Vec::new();
+    let total = arcs.last().copied().unwrap_or(0.0);
+    match mode {
+        Erase::Whole => {}
+        Erase::Intersection => {
+            let cuts = crossed();
+            let below = cuts
+                .iter()
+                .copied()
+                .filter(|cut| *cut < hit)
+                .reduce(f32::max);
+            let above = cuts
+                .iter()
+                .copied()
+                .filter(|cut| *cut > hit)
+                .reduce(f32::min);
+            if let Some(low) = below.filter(|low| *low > 0.5) {
+                out.push(line.part(arcs, 0.0, low, false));
+            }
+            if let Some(high) = above.filter(|high| total - *high > 0.5) {
+                out.push(line.part(arcs, high, total, true));
+            }
+        }
+        Erase::Touched => {
+            // Every stretch of the line outside the eraser stays, cut
+            // where it meets the eraser's edge.
+            let step = 0.5_f32;
+            let count = (total / step).ceil() as usize;
+            let mut start: Option<f32> = None;
+            for n in 0..=count {
+                let along = (n as f32 * step).min(total);
+                let outside = distance(at_arc(&line.samples, arcs, along).at, at) > reach;
+                match (outside, start) {
+                    (true, None) => start = Some(along),
+                    (false, Some(from)) => {
+                        if along - from > 0.5 {
+                            out.push(line.part(arcs, from, along, false));
+                        }
+                        start = None;
+                    }
+                    _ => {}
                 }
             }
-            Erase::Touched => {
-                // Every stretch of the line outside the eraser stays, cut
-                // where it meets the eraser's edge.
-                let step = 0.5_f32;
-                let count = (total / step).ceil() as usize;
-                let mut start: Option<f32> = None;
-                for n in 0..=count {
-                    let along = (n as f32 * step).min(total);
-                    let outside = distance(at_arc(&line.samples, &arcs, along).at, at) > reach;
-                    match (outside, start) {
-                        (true, None) => start = Some(along),
-                        (false, Some(from)) => {
-                            if along - from > 0.5 {
-                                out.push(line.part(&arcs, from, along, false));
-                            }
-                            start = None;
-                        }
-                        _ => {}
-                    }
-                }
-                if let Some(from) = start.filter(|from| total - *from > 0.5) {
-                    out.push(line.part(&arcs, from, total, true));
-                }
+            if let Some(from) = start.filter(|from| total - *from > 0.5) {
+                out.push(line.part(arcs, from, total, true));
             }
         }
     }
-    touched.then_some(out)
+    out
 }
 
 // ----- Lines of the brush engine ---------------------------------------------------
@@ -1582,324 +1416,6 @@ impl EngineLine {
     }
 }
 
-/// The hash as 64 hexadecimal digits.
-fn hex(bytes: &[u8]) -> String {
-    use std::fmt::Write as _;
-    bytes.iter().fold(String::new(), |mut out, byte| {
-        let _ = write!(out, "{byte:02x}");
-        out
-    })
-}
-
-/// The bytes `text` spells in hexadecimal digits.
-fn unhex(text: &str) -> Option<Vec<u8>> {
-    let text = text.trim();
-    if !text.len().is_multiple_of(2) || !text.is_ascii() {
-        return None;
-    }
-    (0..text.len())
-        .step_by(2)
-        .map(|at| u8::from_str_radix(&text[at..at + 2], 16).ok())
-        .collect()
-}
-
-fn hash_of(text: &str) -> Option<ContentHash> {
-    unhex(text)?.try_into().ok()
-}
-
-/// A pressure curve as text: its points, `x,y x,y ...`.
-fn curve_text(curve: &Response) -> String {
-    curve
-        .points()
-        .iter()
-        .map(|[x, y]| format!("{x},{y}"))
-        .collect::<Vec<_>>()
-        .join(" ")
-}
-
-fn curve_of(text: &str) -> Response {
-    let points: Vec<[f32; 2]> = text
-        .split_whitespace()
-        .filter_map(|pair| {
-            let (x, y) = pair.split_once(',')?;
-            Some([x.parse().ok()?, y.parse().ok()?])
-        })
-        .collect();
-    if points.len() < 2 {
-        Response::LINEAR
-    } else {
-        Response::new(&points)
-    }
-}
-
-/// The attributes lines of the brush engine add to a vector layer's
-/// geometry (`docs/stored-stroke-format.md`): written only when a line
-/// of the engine is there, so a layer of legacy lines keeps only the
-/// attributes of the legacy engine.
-#[derive(Default)]
-struct EngineAttributes {
-    any: bool,
-    engine: Vec<i32>,
-    seed: Vec<String>,
-    brush: Vec<String>,
-    device: Vec<f32>,
-    scale: Vec<f32>,
-    curve: Vec<String>,
-    time: Vec<f32>,
-    twist: Vec<f32>,
-    raw_pressure: Vec<f32>,
-    raw_lean: Vec<f32>,
-    brushes: Vec<(ContentHash, Arc<LineBrush>)>,
-}
-
-impl EngineAttributes {
-    /// One point; `part` for a point of a line of the brush engine.
-    fn point(&mut self, part: Option<&PenPart>) {
-        self.time.push(part.map_or(0.0, |p| p.time));
-        self.twist
-            .push(part.and_then(|p| p.twist).unwrap_or(f32::NAN));
-    }
-
-    /// One line; `engine` for a line of the brush engine.
-    fn prim(&mut self, engine: Option<&EngineLine>) {
-        match engine {
-            Some(e) => {
-                self.any = true;
-                self.engine
-                    .push(i32::try_from(e.engine).unwrap_or(i32::MAX));
-                self.seed.push(e.seed.to_string());
-                self.brush.push(hex(&e.brush_hash));
-                self.device.push(match e.device {
-                    Device::Pen => -1.0,
-                    Device::Constant(pressure) => pressure,
-                });
-                self.scale.push(e.scale);
-                self.curve.push(curve_text(&e.curve));
-                if let Some(brush) = &e.brush
-                    && !self.brushes.iter().any(|(hash, _)| *hash == e.brush_hash)
-                {
-                    self.brushes.push((e.brush_hash, Arc::clone(brush)));
-                }
-            }
-            None => {
-                self.engine.push(0);
-                self.seed.push(String::new());
-                self.brush.push(String::new());
-                self.device.push(-1.0);
-                self.scale.push(1.0);
-                self.curve.push(String::new());
-            }
-        }
-    }
-
-    /// The only attributes an adjustment of recorded input changes.
-    fn write_input(&mut self, geometry: &mut Geometry) {
-        let brushes = self
-            .brushes
-            .iter()
-            .map(|(_, brush)| hex(&brush.preset.to_bytes()))
-            .collect::<Vec<_>>()
-            .join("\n");
-        for (domain, name, values) in [
-            (Domain::Primitive, "brush", std::mem::take(&mut self.brush)),
-            (Domain::Primitive, "curve", std::mem::take(&mut self.curve)),
-            (Domain::Detail, "brushes", vec![brushes]),
-        ] {
-            let _ = geometry.set_attribute(domain, name, AttributeData::Text(values));
-        }
-    }
-
-    /// Writes the attributes into `geometry`, when a line needs them.
-    fn write(mut self, geometry: &mut Geometry) {
-        if !self.any {
-            return;
-        }
-        self.write_input(geometry);
-        let mut pictures: Vec<(ContentHash, &BrushPicture)> = Vec::new();
-        for (_, brush) in &self.brushes {
-            for (hash, picture) in &brush.pictures {
-                if !pictures.iter().any(|(known, _)| known == hash) {
-                    pictures.push((*hash, picture));
-                }
-            }
-        }
-        let pictures = pictures
-            .iter()
-            .map(|(hash, p)| {
-                let mut row = format!(
-                    "{} {} {} {}",
-                    hex(hash),
-                    p.width,
-                    p.height,
-                    hex(&p.coverage)
-                );
-                // Older readers stop after the mask. Preserve the first
-                // four fields byte-for-byte and append the optional RGB.
-                if let Some(rgb) = &p.rgb {
-                    row.push_str(" rgb8=");
-                    row.push_str(&hex(rgb));
-                }
-                row
-            })
-            .collect::<Vec<_>>()
-            .join("\n");
-        let float = |values: Vec<f32>| AttributeData::Float { width: 1, values };
-        for (domain, name, data) in [
-            (
-                Domain::Primitive,
-                "engine",
-                AttributeData::Int {
-                    width: 1,
-                    values: self.engine,
-                },
-            ),
-            (Domain::Primitive, "seed", AttributeData::Text(self.seed)),
-            (Domain::Primitive, "device", float(self.device)),
-            (Domain::Primitive, "scale", float(self.scale)),
-            (Domain::Point, "time", float(self.time)),
-            (Domain::Point, "twist", float(self.twist)),
-            (
-                Domain::Detail,
-                "pictures",
-                AttributeData::Text(vec![pictures]),
-            ),
-        ] {
-            // Each holds one value an element, so this always fits.
-            let _ = geometry.set_attribute(domain, name, data);
-        }
-    }
-
-    /// What a layer's `geometry` holds of lines of the brush engine.
-    fn read(geometry: &Geometry) -> Self {
-        let mut out = Self::default();
-        let prims = geometry.prims().len();
-        let count = geometry.points().len();
-        let Some(engine) = ints(geometry, Domain::Primitive, "engine").filter(|v| v.len() == prims)
-        else {
-            return out;
-        };
-        out.any = engine.iter().any(|e| *e > 0);
-        if !out.any {
-            return out;
-        }
-        out.engine = engine.to_vec();
-        let text = |name: &str| {
-            texts(geometry, Domain::Primitive, name)
-                .filter(|v| v.len() == prims)
-                .map(<[String]>::to_vec)
-                .unwrap_or_else(|| vec![String::new(); prims])
-        };
-        let float = |domain: Domain, name: &str, len: usize, or: f32| {
-            floats(geometry, domain, name, 1)
-                .filter(|v| v.len() == len)
-                .map_or_else(|| vec![or; len], <[f32]>::to_vec)
-        };
-        out.seed = text("seed");
-        out.brush = text("brush");
-        out.curve = text("curve");
-        out.device = float(Domain::Primitive, "device", prims, -1.0);
-        out.scale = float(Domain::Primitive, "scale", prims, 1.0);
-        out.time = float(Domain::Point, "time", count, 0.0);
-        out.twist = float(Domain::Point, "twist", count, f32::NAN);
-        out.raw_pressure = float(Domain::Point, "pressure", count, f32::NAN);
-        out.raw_lean = floats(geometry, Domain::Point, "lean", 2)
-            .filter(|v| v.len() == count * 2)
-            .map_or_else(|| vec![f32::NAN; count * 2], <[f32]>::to_vec);
-        let detail = |name: &str| {
-            texts(geometry, Domain::Detail, name)
-                .and_then(|v| v.first().map(String::as_str))
-                .unwrap_or_default()
-        };
-        let pictures: Vec<(ContentHash, BrushPicture)> = detail("pictures")
-            .lines()
-            .filter_map(|line| {
-                let mut words = line.split_whitespace();
-                let hash = hash_of(words.next()?)?;
-                let width: u32 = words.next()?.parse().ok()?;
-                let height: u32 = words.next()?.parse().ok()?;
-                let count = (width as usize).checked_mul(height as usize)?;
-                let coverage = words.next()?;
-                if count == 0 || coverage.len() != count.checked_mul(2)? {
-                    return None;
-                }
-                let rgb = match words.next().and_then(|word| word.strip_prefix("rgb8=")) {
-                    Some(bytes) if bytes.len() == count.checked_mul(6)? => {
-                        Some(unhex(bytes)?.into())
-                    }
-                    Some(_) => return None,
-                    None => None,
-                };
-                Some((
-                    hash,
-                    BrushPicture {
-                        width,
-                        height,
-                        coverage: unhex(coverage)?.into(),
-                        rgb,
-                    },
-                ))
-            })
-            .collect();
-        for line in detail("brushes").lines() {
-            let Some(preset) = unhex(line).and_then(|b| BrushPreset::from_bytes(&b).ok()) else {
-                continue;
-            };
-            let named = named_hashes(&preset);
-            let brush = LineBrush {
-                pictures: pictures
-                    .iter()
-                    .filter(|(hash, _)| named.contains(hash))
-                    .cloned()
-                    .collect(),
-                preset,
-            };
-            out.brushes.push((brush.hash(), Arc::new(brush)));
-        }
-        out
-    }
-
-    /// Line `at`, over `points`, cut to its first `len` samples, when it
-    /// is a line of the brush engine.
-    fn line(&self, at: usize, points: &[u32], len: usize) -> Option<EngineLine> {
-        let engine = u32::try_from(*self.engine.get(at)?)
-            .ok()
-            .filter(|e| *e > 0)?;
-        let brush_hash = hash_of(self.brush.get(at)?).unwrap_or([0; 32]);
-        let finite = |value: f32| value.is_finite().then_some(value);
-        let pen = points
-            .iter()
-            .take(len)
-            .map(|&point| {
-                let i = point as usize;
-                let tilt = [self.raw_lean[i * 2], self.raw_lean[i * 2 + 1]];
-                PenPart {
-                    time: self.time[i],
-                    pressure: finite(self.raw_pressure[i]),
-                    tilt: (tilt[0].is_finite() && tilt[1].is_finite()).then_some(tilt),
-                    twist: finite(self.twist[i]),
-                }
-            })
-            .collect();
-        Some(EngineLine {
-            engine,
-            seed: self.seed.get(at)?.parse().unwrap_or(0),
-            brush: self
-                .brushes
-                .iter()
-                .find(|(hash, _)| *hash == brush_hash)
-                .map(|(_, brush)| Arc::clone(brush)),
-            brush_hash,
-            device: match self.device[at] {
-                pressure if pressure >= 0.0 => Device::Constant(pressure),
-                _ => Device::Pen,
-            },
-            scale: self.scale[at],
-            curve: curve_of(&self.curve[at]),
-            pen,
-        })
-    }
-}
-
 /// The picture hashes `preset` names: its tip's, its dual brush's and its
 /// paper's.
 fn named_hashes(preset: &BrushPreset) -> Vec<ContentHash> {
@@ -2131,18 +1647,23 @@ pub fn relined(
     if !is_vector(arena, layer) {
         return None;
     }
-    let old = geometry(arena, layer);
-    let before = lines(&old);
+    let mut mend = Mend::begin(arena, layer)?;
+    let before = lines(mend.start());
     let after = change(&before)?;
-    let raster = crate::doc::raster_mut(arena, layer)?;
-    let painted = render_like(&after, raster)?;
-    if painted.format() != raster.format() {
-        return None;
-    }
-    let pixels = crate::depth::patch(raster, &painted)
-        .map(|patch| RasterEdit::new(layer, label, vec![patch]));
-    *raster = painted;
-    Some(keep(arena, layer, old, &after, pixels, label))
+    let to = if after.len() == before.len() {
+        let changes: Vec<_> = before
+            .iter()
+            .zip(&after)
+            .enumerate()
+            .filter(|(_, (before, after))| before != after)
+            .map(|(at, (_, after))| (at..at + 1, vec![after.clone()]))
+            .collect();
+        changed(mend.start(), &changes)
+    } else {
+        to_geometry(&after)
+    };
+    mend.show(arena, to);
+    mend.keep(arena, label).ok()
 }
 
 // ----- Editing lines: Tool Property, the Object tool's box, figures --------------
@@ -2822,6 +2343,7 @@ mod tests {
     use super::*;
     use crate::brush::{Dynamics, TaperMode};
     use sue_core::ReversibleTransaction as _;
+    use sue_model::{AttributeData, Domain};
 
     fn line(from: [f32; 2], to: [f32; 2]) -> Line {
         let samples = (0..=20)
@@ -3233,7 +2755,7 @@ mod tests {
                 .any(|p| p[2] > 230 && p[1] == 0 && p[3] > 160)
         );
         let geometry = to_geometry(&[stamp]);
-        let resources = texts(&geometry, Domain::Detail, "pictures").unwrap();
+        let resources = store::texts(&geometry, Domain::Detail, "pictures").unwrap();
         assert!(resources[0].contains(" rgb8="));
 
         // Simulate the same-named material being replaced after saving.
@@ -3373,7 +2895,7 @@ mod tests {
                 );
             }
             let geometry = to_geometry(&[stamp]);
-            let stored = texts(&geometry, Domain::Detail, "pictures").unwrap();
+            let stored = store::texts(&geometry, Domain::Detail, "pictures").unwrap();
             assert_eq!(stored[0].contains(" rgb8="), keep_colors);
             let again = render(&lines(&geometry), 96, 96).unwrap();
             assert_eq!(image.bytes(), again.bytes());

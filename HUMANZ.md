@@ -2253,8 +2253,8 @@ templates, cloning the requested editable settings. The four built-in paper
 mip chains are initialized individually on first use. The worker publishes
 an estimate of provisional work along with its committed progress. On lift
 the compositor can leave a long percent taper to the worker even when it
-covers a small area. Vector edits rebuild from the recorded samples and
-resources. See [stored strokes](docs/stored-stroke-format.md).
+covers a small area. Vector edits rebuild the tiles they change from the
+recorded samples and resources. See [stored strokes](docs/stored-stroke-format.md).
 
 **Dock and brush verification.** The optional snapshot group
 `SUE_SNAPSHOT_ONLY=gauntlet` exercises a tab move, branching history and
@@ -2831,14 +2831,13 @@ samples as drawn, with pressure and speed per point, and per primitive the
 brush (`Tip::to_text`, `key=value` pairs that skip unknown keys), the start
 and sub colors, the finish (post correction and flick) and the symmetry
 copies. A stroke on one is painted live as usual and kept as a line when the
-pen lifts, both in one undo step: the `RasterEdit` and a `SetExtension`
-holding the geometry from before, recorded after the new geometry is put in
-place. Painting a line again from its samples gives the same pixels, since
+pen lifts, both in one undo step: the `RasterEdit` and the lines the step
+took out and put in, nothing of the others. Painting a line again from its samples gives the same pixels, since
 strokes take their chances from their own path. The eraser on a vector
 layer takes lines away as its Vector setting says (Erase touched area cuts
 the line where the eraser meets it, Erase up to intersection cuts it at the
 nearest crossings with other lines either side, Whole line takes it all),
-paints the layer again from the lines left, and records one step on
+paints again what the lines it took covered, and records one step on
 release. Raster-only tools (fill, gradient, blend, filters, transform) say
 so on a vector layer. The Operation tool's Object picks vector lines (Shift
 adds or takes away), drags them and deletes them, each one step; Select
@@ -2856,7 +2855,7 @@ half its samples are inside the loop), `figure_line`, `snap_end` and
 `snap_ends` (Vector magnet, and closing a line), `path_reference` (Fill
 up to vector path: referred vector layers drawn as two pixel paths
 instead of their pixels), and `relined`, which changes a layer's lines
-and paints it again as one undoable step. `update_lines_kept` is the
+and paints what they covered again as one undoable step. `update_lines_kept` is the
 menu's Update Lines to New Brush Engine: engine 1 has no flick and no
 post correction, so a legacy line finished with either stays legacy and
 the count is reported. On the canvas, `sue_paint::canvas::lines` runs the
@@ -2864,9 +2863,35 @@ loop, the box's handles and the eraser over several layers as
 `Gesture::Lines`, and Tool Property's changes as a preview kept on
 release (`line_changes`, called once a frame by the Sub Tool palette).
 A pen stroke on a vector layer is painted in place; with Vector magnet
-on, `magnet_stroke` snaps its ends, takes the stroke's pixel edit back
-and paints the layer again from the lines, so the step holds the joined
-line and its pixels.
+on, `keep_stroke` snaps its ends, takes the stroke's pixel edit back
+and paints that line again, so the step holds the joined line and its
+pixels.
+
+**Vector layers of any length.** A change costs what lies near the pen,
+not how many lines the layer holds. `Geometry` keeps its lines in runs of a bounded
+number behind shared handles (`sue_model::geometry::Run`), so a copy is a
+few handles, a line lands in the last run, and `splice` takes out and puts
+in lines without touching the rest; a file holds the same bytes as before.
+`sue_picture::vector` works on the lines as they are kept:
+
+- `index` notes the box, the corridor and the brush reach of every line
+  once per run, and finds those near a point or on a set of tiles.
+- `kept` holds the tools (erase, move, restyle, correct, magnet), each
+  giving the changed geometry.
+- `Mend` is one gesture: `show` puts a changed geometry on the layer and
+  paints the 64 pixel tiles its changed lines touch, with every line that
+  touches them in order, and answers with the rectangles to refresh;
+  `keep` makes the undo step of the lines and pixels that changed,
+  `cancel` puts all back. A line whose brush mixes with the paint below
+  reads tiles around it, so those are painted with it.
+- `Sharp` paints a part of a layer 2 to 16 times as large for a view
+  closer than 100 %: the recorded dabs, grain and chance at that scale.
+  It answers `None` where the lines are not all the layer shows, or
+  where one is of the legacy engine, mixes, or is drawn in whole pixels.
+  `sue_brush::replay::larger` does the painting.
+
+`cargo test -p sue --lib -- --ignored --nocapture vector_layer_costs`
+prints what each tool costs on layers of 100 to 50,000 lines.
 
 **Correct Line.** Every brush sample carries a width and an opacity share
 (`Sample::width`, `Sample::alpha`, 1 as drawn) that scale its dab, so a
@@ -2883,8 +2908,8 @@ brush and can delete short lines; Connect vector lines joins the nearest
 ends; Adjust line width thickens, narrows, scales or fixes the width under
 the brush or for the whole line; Redraw vector line replaces the traced
 stretch with the trace; Redraw vector line width gives it the pen's
-pressure. Each drag paints the layer again from its lines and records one
-step. Remove dust clears specks no larger than the dust size from a raster
+pressure. Each drag paints what the changed lines cover again and records
+one step. Remove dust clears specks no larger than the dust size from a raster
 layer, in a dragged box or all of it.
 
 **Selections.** Beside rectangles, ellipses and lassos, the Selection tool

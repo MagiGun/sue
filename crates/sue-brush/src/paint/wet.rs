@@ -906,7 +906,7 @@ impl WetCanvas {
         if live && edge.after_stroke {
             return None;
         }
-        let pad = edge.pooling_apron(follow);
+        let pad = edge.pooling_apron(follow, 1);
         let side = (TILE + 2 * pad) as usize;
         let mut coverage = vec![0.0; side * side];
         let [ox, oy] = key.origin();
@@ -936,7 +936,15 @@ impl WetCanvas {
             super::finish::Rim::Standard
         };
         Some(PoolTile {
-            mask: super::finish::rim(&coverage, side, pad as usize, edge, [x0, y0], style, follow),
+            mask: super::finish::rim(
+                &coverage,
+                [side, pad as usize],
+                edge,
+                [x0, y0],
+                style,
+                follow,
+                1,
+            ),
             vivid,
             side,
             pad: pad as usize,
@@ -2009,12 +2017,12 @@ mod tests {
                     .collect();
                 let mask = super::super::finish::rim(
                     &coverage,
-                    136,
-                    0,
+                    [136, 0],
                     edge,
                     [0, 0],
                     super::super::finish::Rim::Pooling,
                     false,
+                    1,
                 );
                 for x in 62..=65 {
                     let pool = paint.pooled_tile(TileKey::of_pixel(x, 8), false).unwrap();

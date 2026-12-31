@@ -517,6 +517,7 @@ mod tests {
             distance: 4.5,
             pressure: 0.6,
             lean: 0.2,
+            by: 1.0,
         };
         let mut painted = 0;
         for tip in [None, Some(0)] {
@@ -568,6 +569,7 @@ mod tests {
             distance: 4.5,
             pressure: 0.6,
             lean: 0.,
+            by: 1.,
         };
         let strip = |hairs: Bristles, rotate: bool| {
             let mut p = planned([false; 2]);

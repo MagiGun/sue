@@ -2,10 +2,11 @@
 
 use sue_core::RasterTile2D;
 use sue_model::BrushPreset;
+use sue_model::brush::{Spacing, param};
 
 use super::ENGINE;
 use super::stroke::StoredStroke;
-use crate::buffer::MergeError;
+use crate::buffer::{MergeError, TileSet};
 use crate::input::{Kind, Pipeline, Sample};
 use crate::math::atan2;
 use crate::paint::finish::Field;
@@ -13,6 +14,19 @@ use crate::paint::lay::lay_field;
 use crate::paint::wet::{Backdrop, RasterBackdrop};
 use crate::paint::{Behaviours, PaintStroke, Resources};
 use crate::raster::PixelRect;
+
+/// Whether the dabs of `preset` lie so close that they run into one
+/// line, rather than show each on its own.
+fn lies_close(preset: &BrushPreset) -> bool {
+    /// The widest gap that does, as a share of the brush's size.
+    const CLOSE: f32 = 0.2;
+    let gap = preset.value(param::SPACING).unwrap_or(0.0);
+    match preset.spacing {
+        Spacing::Auto => true,
+        Spacing::Ratio => gap < CLOSE,
+        Spacing::Fixed => gap < CLOSE * preset.value(param::SIZE).unwrap_or(1.0),
+    }
+}
 
 /// Why a stored stroke cannot be painted.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -81,6 +95,21 @@ pub fn painted(
     copy: Option<&[f32; 6]>,
     backdrop: Option<&dyn Backdrop>,
 ) -> Result<PaintStroke, ReplayError> {
+    painted_in(stroke, preset, resources, copy, backdrop, None, 1)
+}
+
+/// [`painted`], working out only what it lays in the tiles `only` when
+/// some are given and the stroke can be cut there, `by` times as large
+/// as it was drawn (the tiles are those of the larger canvas).
+pub(super) fn painted_in(
+    stroke: &StoredStroke,
+    preset: &BrushPreset,
+    resources: Resources,
+    copy: Option<&[f32; 6]>,
+    backdrop: Option<&dyn Backdrop>,
+    only: Option<&TileSet>,
+    by: u16,
+) -> Result<PaintStroke, ReplayError> {
     if stroke.engine != ENGINE {
         return Err(ReplayError::Engine(stroke.engine));
     }
@@ -95,6 +124,12 @@ pub fn painted(
         pipeline.extra_keys(),
         stroke.scale,
     );
+    if by != 1 {
+        paint.enlarge(by, lies_close(preset));
+    }
+    if let Some(only) = only {
+        paint.keep_to(only);
+    }
     for sample in &stroke.samples {
         let sample = copy.map_or(*sample, |copy| through(sample, copy));
         pipeline.push(sample);

@@ -209,30 +209,33 @@ impl SuePaint {
                     .get_by_id(layer)
                     .map_or([0, 0], |entity| picture::LayerStyle::of(entity).offset);
                 let shift = |[x, y]: [f32; 2]| screen([x + offset[0] as f32, y + offset[1] as f32]);
-                for vector in crate::vector::lines(&crate::vector::geometry(arena, layer)) {
-                    let points: Vec<Pos2> = vector
-                        .samples
-                        .iter()
-                        .map(|sample| shift(sample.at))
-                        .collect();
-                    if points.len() > 1 {
-                        painter.add(Shape::line(points, line));
-                    }
-                    let marks: Vec<usize> = match self.view_marks.points {
-                        PointsOn::Off => Vec::new(),
-                        PointsOn::Ends => match vector.samples.len() {
-                            0 => Vec::new(),
-                            1 => vec![0],
-                            n => vec![0, n - 1],
-                        },
-                        PointsOn::All => vector.controls(),
-                    };
-                    for index in marks {
-                        let at = shift(vector.samples[index].at);
+                let [x, y] = offset.map(|value| value as f32);
+                let [x0, y0, x1, y1] = crate::canvas::lines::seen_in(&view, viewport, size);
+                let seen = [x0 - x, y0 - y, x1 - x, y1 - y];
+                let lines = crate::vector::geometry(arena, layer);
+                let mark = |at: Pos2| {
+                    if viewport.contains(at) {
                         let rect = Rect::from_center_size(at, vec2(5.0, 5.0));
                         painter.rect_filled(rect, 0.0, theme.panel);
                         painter.rect_stroke(rect, 0.0, line, egui::StrokeKind::Inside);
                     }
+                };
+                crate::vector::paths(&lines, seen, |_, points| {
+                    if points.len() > 1 {
+                        let path = crate::canvas::lines::traced(points, &shift);
+                        painter.add(Shape::line(path, line));
+                    }
+                    if self.view_marks.points == PointsOn::Ends
+                        && let [[x, y, _], rest @ ..] = points
+                    {
+                        mark(shift([*x as f32, *y as f32]));
+                        if let Some([x, y, _]) = rest.last() {
+                            mark(shift([*x as f32, *y as f32]));
+                        }
+                    }
+                });
+                if self.view_marks.points == PointsOn::All {
+                    crate::vector::controls(&lines, seen, |at, _| mark(shift(at)));
                 }
             }
         }

@@ -317,51 +317,37 @@ pub(crate) enum Gesture {
     World(Box<world::Arrange>),
     /// A brush stroke, on the brush engine (`canvas/engine.rs`).
     Engine(Box<crate::canvas::engine::EngineStroke>),
-    /// The eraser on a vector layer: its pixels and lines from before, the
-    /// lines now, and where the eraser last was (layer pixels).
+    /// The eraser on a vector layer: its lines as they change, and where
+    /// the eraser last was (layer pixels).
     VectorErase {
-        layer: EntityId,
-        /// `None` until it takes something away.
-        before: Option<RasterTile2D>,
-        geometry: sue_model::Geometry,
-        lines: Vec<crate::vector::Line>,
+        mend: Box<crate::vector::Mend>,
         last: [f32; 2],
         radius: f32,
         mode: crate::vector::Erase,
         offset: [i64; 2],
-        changed: bool,
         label: String,
     },
-    /// A Correct Line drag on vector `layer`: its pixels and lines from
-    /// before, the lines as the drag began and now, the control point or
-    /// place it holds (line, sample, distance along), where it began and
-    /// last was (layer pixels), the path traced with its pressure, and the
-    /// lines Process whole line has done.
+    /// A Correct Line drag on a vector layer: its lines as they change,
+    /// the control point or place it holds (line, sample, distance along)
+    /// and that line as the drag began, where it began and last was
+    /// (layer pixels), the path traced with its pressure, and the lines
+    /// Process whole line has done.
     Correct {
-        layer: EntityId,
-        before: RasterTile2D,
-        geometry: sue_model::Geometry,
-        base: Vec<crate::vector::Line>,
-        lines: Vec<crate::vector::Line>,
+        mend: Box<crate::vector::Mend>,
         grab: Option<(usize, usize, f32)>,
+        base: Option<Box<crate::vector::Line>>,
         start: [f32; 2],
         last: [f32; 2],
         path: Vec<([f32; 2], f32)>,
         done: Vec<usize>,
         offset: [i64; 2],
-        changed: bool,
         label: String,
     },
-    /// The Object tool moving vector lines: the layer's pixels and lines
-    /// from before, the lines as the drag began, where it began and how far
-    /// it has moved them (layer pixels).
+    /// The Object tool moving vector lines: the layer's lines as they
+    /// change, and where the drag began (layer pixels).
     MoveLines {
-        layer: EntityId,
-        before: RasterTile2D,
-        geometry: sue_model::Geometry,
-        base: Vec<crate::vector::Line>,
+        mend: Box<crate::vector::Mend>,
         start: [f32; 2],
-        by: [f32; 2],
         offset: [i64; 2],
     },
     /// Drawing a ruler with the Ruler Pen (picture pixels).
@@ -1147,8 +1133,6 @@ pub struct SuePaint {
     pub(crate) pending_lines: Option<crate::canvas::lines::LineChange>,
     /// The picked lines as they were while Tool Property shows a change.
     pub(crate) line_preview: Option<crate::canvas::lines::LinePreview>,
-    /// The lines Tool Property's change shows now.
-    pub(crate) line_lines_shown: Option<Vec<crate::vector::Line>>,
     /// The hex codes typed for the picked lines' main and sub color.
     pub(crate) line_hex: [String; 2],
     /// Fill, when it looks at vector layers, stops at their lines'
@@ -1448,7 +1432,6 @@ impl Default for SuePaint {
             vector_magnet: false,
             pending_lines: None,
             line_preview: None,
-            line_lines_shown: None,
             line_hex: [String::new(), String::new()],
             fill_vector_path: false,
             page_view: None,

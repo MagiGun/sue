@@ -168,18 +168,18 @@ impl<'a> Dab<'a> {
         )
     }
 
-    /// How far past its sides a picture `scale` pixels a texel large lays
-    /// paint. Bilinear reading spreads half a texel; a level up the
+    /// How far past its sides `image` lays paint, `scale` pixels a texel
+    /// large. Bilinear reading spreads half a texel; a level up the
     /// pyramid up to two pixels.
-    fn fringe(scale: f32) -> f32 {
-        2.0 + scale
+    fn fringe(image: &TipImage, scale: f32) -> f32 {
+        2.0 * image.blunt() + scale
     }
 
     fn picture_point(&self, image: &TipImage, ux: f32, uy: f32) -> [f32; 3] {
         let (scale, _) = self.picture_scale(image);
         let tx = ux / scale + image.width() as f32 * 0.5;
         let ty = uy / (scale * self.aspect) + image.height() as f32 * 0.5;
-        [tx, ty, 1.0 / (scale * self.aspect)]
+        [tx, ty, image.blunt() / (scale * self.aspect)]
     }
 
     pub(crate) fn colored_picture(&self) -> Option<(&'a TipImage, f32)> {
@@ -273,7 +273,7 @@ impl Shape for Dab<'_> {
             ],
             DabShape::Image(image) => {
                 let (scale, [hx, hy]) = self.picture_scale(image);
-                [hx, hy, Self::fringe(scale)]
+                [hx, hy, Self::fringe(image, scale)]
             }
         };
         let [ex, ey] = self.turn.extent(hx, hy);
@@ -300,8 +300,8 @@ impl Shape for Dab<'_> {
                 let (scale, [hx, hy]) = self.picture_scale(image);
                 // A flat tip is read from a level for its height, whose
                 // texels then lie far across (within the bounds).
-                let past = Self::fringe(scale) + 0.5;
-                band([hx + past + 1.0 / self.aspect, hy + past])?
+                let past = Self::fringe(image, scale) + 0.5;
+                band([hx + past + image.blunt() / self.aspect, hy + past])?
             }
             DabShape::Round(tip) => {
                 let rx = self.disc.radius;

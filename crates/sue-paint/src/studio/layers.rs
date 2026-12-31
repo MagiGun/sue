@@ -2,7 +2,7 @@
 
 use sue_core::{EntityId, Value};
 use sue_model::picture;
-use sue_wm::{AppletContext, ArenaEdit};
+use sue_wm::AppletContext;
 
 use super::SuePaint;
 use crate::doc;
@@ -68,40 +68,18 @@ impl SuePaint {
         let Some((layer, picked)) = self.picked_lines.take() else {
             return;
         };
-        let Some(before) = doc::held(&cx.world.arena, layer) else {
+        let Some(mut mend) = crate::vector::Mend::begin(&cx.world.arena, layer) else {
             return;
         };
-        let geometry = crate::vector::geometry(&cx.world.arena, layer);
-        let lines: Vec<crate::vector::Line> = crate::vector::lines(&geometry)
-            .into_iter()
-            .enumerate()
-            .filter(|(index, _)| !picked.contains(index))
-            .map(|(_, line)| line)
-            .collect();
-        let painted = crate::vector::render_like(&lines, &before);
-        let pixels = painted
-            .as_ref()
-            .and_then(|after| crate::depth::patch(&before, after))
-            .map(|patch| sue_core::txn::RasterEdit::new(layer, tr!("delete-lines"), vec![patch]));
-        let Some(raster) = doc::raster_mut(&mut cx.world.arena, layer) else {
+        let left = crate::vector::kept::without(mend.start(), &picked);
+        if !crate::vector::replayable(&left) {
+            self.picked_lines = Some((layer, picked));
+            cx.fail(tr!("lines-cannot-replay"));
             return;
-        };
-        if let Some(painted) = painted {
-            *raster = painted;
         }
-        let edit = crate::vector::keep(
-            &mut cx.world.arena,
-            layer,
-            geometry,
-            &lines,
-            pixels,
-            &tr!("delete-lines"),
-        );
-        cx.record(ArenaEdit(edit));
-        if let Some(doc) = self.doc_mut() {
-            doc.compositor
-                .refresh(&cx.world.arena, [0, 0, u32::MAX, u32::MAX]);
-        }
+        let changed = mend.show(&mut cx.world.arena, left);
+        self.refresh_lines(&cx.world.arena, layer, &changed);
+        self.keep_mended(mend, &tr!("delete-lines"), cx);
     }
 
     /// All layer ordering commands share folder placement with explicit drops.

@@ -202,6 +202,7 @@ pub struct StrokeTexture {
     surface: Surface,
     strength: Option<Box<strength::Strength>>,
     sheets: std::sync::Arc<sheet::Sheets>,
+    by: f32,
 }
 
 impl StrokeTexture {
@@ -260,7 +261,16 @@ impl StrokeTexture {
             surface,
             strength: None,
             sheets: std::sync::Arc::default(),
+            by: 1.0,
         }
+    }
+
+    /// Reads the paper for a stroke painted `by` times as large as it
+    /// was drawn: the same grain, larger.
+    pub(crate) fn enlarge(&mut self, by: f32) {
+        self.by = by;
+        // What was worked out lies elsewhere now.
+        self.sheets = std::sync::Arc::default();
     }
 
     pub(crate) fn enable_driver(&mut self, diameter: f32) {
@@ -291,6 +301,7 @@ impl StrokeTexture {
             grain,
             wash,
             sheets: Some(&self.sheets),
+            pixel: 1.0 / self.by,
             ..Texture::new(&self.paper, self.settings)
         }
     }
@@ -312,6 +323,9 @@ pub struct Texture<'a> {
     gain: f32,
     /// The heights already worked out under this stroke.
     sheets: Option<&'a sheet::Sheets>,
+    /// How many layer pixels wide a painted pixel is: 1, or less for a
+    /// stroke painted larger than it was drawn.
+    pixel: f32,
 }
 
 impl<'a> Texture<'a> {
@@ -348,6 +362,7 @@ impl<'a> Texture<'a> {
             strength: None,
             gain,
             sheets: None,
+            pixel: 1.0,
         }
     }
 
@@ -420,7 +435,7 @@ impl<'a> Texture<'a> {
     /// made of it there.
     fn strength_at(&self, p: [f32; 2]) -> f32 {
         self.strength.map_or(self.settings.strength, |field| {
-            field.at(p, self.settings.strength)
+            field.at(p.map(|v| v * self.pixel), self.settings.strength)
         })
     }
 
@@ -434,7 +449,12 @@ impl<'a> Texture<'a> {
     /// settings', for a strength a pen drives.
     #[must_use]
     pub fn apply_with(&self, coverage: f32, p: [f32; 2], strength: f32) -> f32 {
-        self.lay(coverage, strength, || self.height(p))
+        self.lay(coverage, strength, || self.under(p))
+    }
+
+    /// The paper's height under the painted pixel at `p`.
+    fn under(&self, p: [f32; 2]) -> f32 {
+        self.height(p.map(|v| v * self.pixel))
     }
 
     /// `coverage` where the paper is `height` high.

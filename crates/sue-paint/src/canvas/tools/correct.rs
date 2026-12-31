@@ -4,14 +4,16 @@
 
 use egui::{Pos2, Rect};
 use sue_core::Arena;
+use sue_model::Geometry;
 use sue_model::picture::{self, LayerStyle};
-use sue_wm::{AppletContext, ArenaEdit};
+use sue_wm::AppletContext;
 
 use super::Press;
 use crate::canvas::fill::AreaTarget;
 use crate::doc;
 use crate::studio::{Gesture, SuePaint};
 use crate::tools::{FILL_LEFTOVER, SELECT_GARBAGE, SubTool, Tool};
+use crate::vector::{self, Mend, kept};
 
 #[cfg(test)]
 mod dust_tests;
@@ -55,64 +57,74 @@ impl SuePaint {
                 cx.fail(tr!("not-vector-layer-correct-line-works", name = info.name));
                 return;
             }
-            let Some(before) = doc::held(&cx.world.arena, info.id) else {
+            let Some(mend) = Mend::begin(&cx.world.arena, info.id) else {
                 return;
             };
+            if !vector::replayable(mend.start()) {
+                cx.fail(tr!("lines-cannot-replay"));
+                return;
+            }
             let offset = info.style.offset;
             let local = [p.x - offset[0] as f32, p.y - offset[1] as f32];
             // Control points are small: a generous reach, as in CSP.
             let reach = 12.0 / doc.view.zoom.max(0.01);
-            let geometry = crate::vector::geometry(&cx.world.arena, info.id);
-            let mut lines = crate::vector::lines(&geometry);
+            let lines = mend.start();
             let mut grab = None;
-            let mut changed = false;
+            let mut changed = None;
             match (sub.mode, sub.kind) {
                 // Add control point, Split line: where the line is.
                 (0, 1 | 6) => {
-                    if let Some((line, along)) = crate::correct::line_at(&lines, local, reach) {
-                        if sub.kind == 1 {
-                            crate::correct::add_control(&mut lines[line], along);
-                            changed = true;
+                    if let Some((line, along)) = vector::line_near(lines, local, reach) {
+                        changed = if sub.kind == 1 {
+                            kept::with(lines, line, |line| {
+                                crate::correct::add_control(line, along);
+                                true
+                            })
                         } else {
-                            changed = crate::correct::split(&mut lines, line, along);
-                        }
+                            kept::split(lines, line, along)
+                        };
                     }
                 }
                 (0, kind) => {
-                    if let Some((line, index)) = crate::correct::control_at(&lines, local, reach) {
+                    if let Some((line, index)) = kept::control_at(lines, local, reach) {
                         match kind {
-                            2 => changed = crate::correct::delete_control(&mut lines[line], index),
+                            2 => {
+                                changed = kept::with(lines, line, |line| {
+                                    crate::correct::delete_control(line, index)
+                                });
+                            }
                             3 => {
-                                crate::correct::switch_corner(&mut lines[line], index);
-                                changed = true;
+                                changed = kept::with(lines, line, |line| {
+                                    crate::correct::switch_corner(line, index);
+                                    true
+                                });
                             }
                             _ => grab = Some((line, index, 0.0)),
                         }
                     }
                 }
                 (1, _) => {
-                    grab = crate::correct::line_at(&lines, local, reach)
+                    grab = vector::line_near(lines, local, reach)
                         .map(|(line, along)| (line, 0, along));
                 }
                 _ => {}
             }
+            let base = grab
+                .and_then(|(line, _, _)| vector::line(lines, line))
+                .map(Box::new);
             self.gesture = Some(Gesture::Correct {
-                layer: info.id,
-                before,
-                geometry,
-                base: lines.clone(),
-                lines,
+                mend: Box::new(mend),
                 grab,
+                base,
                 start: local,
                 last: local,
                 path: Vec::new(),
                 done: Vec::new(),
                 offset,
-                changed: false,
                 label: crate::localize(&sub.name),
             });
-            if changed {
-                self.correct_changed(cx);
+            if let Some(lines) = changed {
+                self.correct_changed(lines, cx);
             }
             if matches!(sub.mode, 2..=6) {
                 self.correct_to(local, cx);
@@ -120,24 +132,14 @@ impl SuePaint {
         }
     }
 
-    /// Paints the Correct Line gesture's layer again from its lines.
-    pub(super) fn correct_changed(&mut self, cx: &mut AppletContext<'_>) {
-        let Some(Gesture::Correct {
-            layer,
-            lines,
-            changed,
-            ..
-        }) = self.gesture.as_mut()
-        else {
+    /// Shows `lines` as the ones the Correct Line gesture made.
+    fn correct_changed(&mut self, lines: Geometry, cx: &mut AppletContext<'_>) {
+        let Some(Gesture::Correct { mend, .. }) = self.gesture.as_mut() else {
             return;
         };
-        *changed = true;
-        Self::paint_lines(cx, *layer, lines);
-        if let Some(doc) = self.docs.get_mut(self.active) {
-            // The whole picture: the compositor keeps it to the canvas.
-            doc.compositor
-                .refresh(&cx.world.arena, [0, 0, u32::MAX, u32::MAX]);
-        }
+        let changed = mend.show(&mut cx.world.arena, lines);
+        let layer = mend.layer();
+        self.refresh_lines(&cx.world.arena, layer, &changed);
     }
 
     /// A Correct Line press or drag at `local` (layer pixels): reworks the
@@ -147,7 +149,7 @@ impl SuePaint {
         let sub = self.toolbox.current().clone();
         let pressure = self.pressing_now();
         let Some(Gesture::Correct {
-            lines,
+            mend,
             base,
             grab,
             start,
@@ -159,70 +161,76 @@ impl SuePaint {
         else {
             return;
         };
+        let lines = mend.shown();
         let radius = (sub.tip.size / 2.0).max(1.0);
         let by = [local[0] - start[0], local[1] - start[1]];
-        let mut edited = false;
-        match sub.mode {
-            0 => {
-                if let Some((line, index, _)) = *grab {
-                    let mut fresh = base[line].clone();
+        let edited = match sub.mode {
+            0 | 1 => {
+                let (Some((line, index, along)), Some(base)) = (*grab, base.as_deref()) else {
+                    *last = local;
+                    return;
+                };
+                kept::with(lines, line, |line| {
+                    if sub.mode == 1 {
+                        *line = correct::pinch(
+                            base,
+                            along,
+                            by,
+                            sub.amount.max(1.0),
+                            sub.level,
+                            sub.kind,
+                        );
+                        return true;
+                    }
+                    *line = base.clone();
                     match sub.kind {
                         // Up widens (or makes more opaque), down narrows.
                         4 | 5 => correct::shape_control(
-                            &mut fresh,
+                            line,
                             index,
                             (-by[1] / 60.0).exp(),
                             sub.kind == 5,
                         ),
-                        _ => correct::move_control(&mut fresh, index, by),
+                        _ => correct::move_control(line, index, by),
                     }
-                    lines[line] = fresh;
-                    edited = true;
-                }
-            }
-            1 => {
-                if let Some((line, _, along)) = *grab {
-                    lines[line] = correct::pinch(
-                        &base[line],
-                        along,
-                        by,
-                        sub.amount.max(1.0),
-                        sub.level,
-                        sub.kind,
-                    );
-                    edited = true;
-                }
+                    true
+                })
             }
             2..=4 => {
                 // Every half brush along the way.
                 let step = (radius * 0.5).max(0.5);
                 let length = (local[0] - last[0]).hypot(local[1] - last[1]);
                 let count = (length / step).ceil().max(1.0) as usize;
-                for n in 1..=count {
-                    let t = n as f32 / count as f32;
-                    let at = [
-                        last[0] + (local[0] - last[0]) * t,
-                        last[1] + (local[1] - last[1]) * t,
-                    ];
-                    edited |= match sub.mode {
-                        2 => correct::simplify(lines, at, radius, sub.level, sub.whole),
-                        3 => correct::connect(lines, at, radius),
-                        _ => correct::adjust_width(
-                            lines,
-                            at,
-                            radius,
-                            Widen::of(sub.kind),
-                            sub.amount,
-                            sub.whole.then_some(&mut *done),
-                        ),
-                    };
+                let points: Vec<[f32; 2]> = (1..=count)
+                    .map(|n| {
+                        let t = n as f32 / count as f32;
+                        [
+                            last[0] + (local[0] - last[0]) * t,
+                            last[1] + (local[1] - last[1]) * t,
+                        ]
+                    })
+                    .collect();
+                match sub.mode {
+                    2 => kept::simplify(lines, &points, radius, sub.level, sub.whole),
+                    3 => kept::connect(lines, &points, radius),
+                    _ => kept::adjust_width(
+                        lines,
+                        &points,
+                        radius,
+                        Widen::of(sub.kind),
+                        sub.amount,
+                        sub.whole.then_some(&mut *done),
+                    ),
                 }
             }
-            _ => path.push((local, pressure)),
-        }
+            _ => {
+                path.push((local, pressure));
+                None
+            }
+        };
         *last = local;
-        if edited {
-            self.correct_changed(cx);
+        if let Some(lines) = edited {
+            self.correct_changed(lines, cx);
         }
     }
 
@@ -248,14 +256,10 @@ impl SuePaint {
     /// A Correct line drag let go: the lines it changed as one undo step.
     pub(super) fn correct_release(&mut self, gesture: Gesture, cx: &mut AppletContext<'_>) {
         let Gesture::Correct {
-            layer,
-            before,
-            geometry,
+            mut mend,
             base,
-            mut lines,
             grab,
             path,
-            mut changed,
             label,
             ..
         } = gesture
@@ -271,8 +275,10 @@ impl SuePaint {
                 .map_or(1.0, |doc| doc.view.zoom)
                 .max(0.01))
         .max(sub.tip.size / 2.0);
-        let mut traced = match sub.mode {
-            5 => {
+        // What letting go adds to what the drag did.
+        let mut last: Option<Geometry> = None;
+        match (sub.mode, grab) {
+            (5, _) => {
                 let points: Vec<[f32; 2]> = path.iter().map(|(point, _)| *point).collect();
                 // Simplify: the trace smoothed before it is laid.
                 let points = if sub.amount > 0.0 && points.len() > 2 {
@@ -280,67 +286,47 @@ impl SuePaint {
                 } else {
                     points
                 };
-                let redrawn = crate::correct::redraw(&mut lines, &points, reach, sub.kind == 1);
-                if redrawn && sub.connect {
-                    let at = crate::correct::line_at(&lines, points[points.len() - 1], reach)
-                        .map(|(line, _)| line);
-                    if let Some(line) = at {
-                        connect_ends(&mut lines, line, reach);
-                    }
+                last = kept::redraw(mend.shown(), &points, reach, sub.kind == 1);
+                if sub.connect
+                    && let (Some(redrawn), Some(end)) = (&last, points.last())
+                    && let Some((line, _)) = vector::line_near(redrawn, *end, reach)
+                    && let Some(joined) = kept::connect_ends(redrawn, line, reach)
+                {
+                    last = Some(joined);
                 }
-                redrawn
             }
-            6 => crate::correct::redraw_width(&mut lines, &path, reach),
-            _ => false,
-        };
-        // Pinch: a control point where it was pulled (Add control
-        // point), and its ends joined to lines they reach (Connect lines).
-        if sub.mode == 1
-            && changed
-            && let Some((line, _, along)) = grab
-            && line < lines.len()
-        {
-            if sub.add_points
-                && let Some(base) = base.get(line)
-            {
-                crate::correct::add_control_after(&mut lines[line], base, along);
-                traced = true;
+            (6, _) => last = kept::redraw_width(mend.shown(), &path, reach),
+            // Pinch: a control point where it was pulled (Add control
+            // point), and its ends joined to lines they reach (Connect
+            // lines).
+            (1, Some((line, _, along))) if mend.is_changed() => {
+                if sub.add_points
+                    && let Some(base) = base.as_deref()
+                {
+                    last = kept::with(mend.shown(), line, |line| {
+                        crate::correct::add_control_after(line, base, along);
+                        true
+                    });
+                }
+                if sub.connect
+                    && let Some(joined) =
+                        kept::connect_ends(last.as_ref().unwrap_or(mend.shown()), line, reach)
+                {
+                    last = Some(joined);
+                }
             }
-            if sub.connect {
-                traced |= connect_ends(&mut lines, line, reach);
+            // An end dragged onto the line's other end, or onto another
+            // line's end, joins it.
+            (0, Some((line, index, _))) if sub.kind == 0 && mend.is_changed() => {
+                last = kept::join_end(mend.shown(), line, index, reach);
             }
+            _ => {}
         }
-        // An end dragged onto the line's other end, or onto another
-        // line's end, joins it.
-        if sub.mode == 0
-            && sub.kind == 0
-            && changed
-            && let Some((line, index, _)) = grab
-        {
-            traced |= crate::canvas::lines::join_dragged_end(&mut lines, line, index, reach);
+        if let Some(lines) = last {
+            let changed = mend.show(&mut cx.world.arena, lines);
+            self.refresh_lines(&cx.world.arena, mend.layer(), &changed);
         }
-        if traced {
-            Self::paint_lines(cx, layer, &lines);
-            if let Some(doc) = self.docs.get_mut(self.active) {
-                doc.compositor
-                    .refresh(&cx.world.arena, [0, 0, u32::MAX, u32::MAX]);
-            }
-            changed = true;
-        }
-        if !changed {
-            return;
-        }
-        let pixels = doc::raster(&cx.world.arena, layer).and_then(|raster| {
-            let patch = crate::depth::patch(&before, raster)?;
-            Some(sue_core::txn::RasterEdit::new(
-                layer,
-                label.clone(),
-                vec![patch],
-            ))
-        });
-        let edit =
-            crate::vector::keep(&mut cx.world.arena, layer, geometry, &lines, pixels, &label);
-        cx.record(ArenaEdit(edit));
+        self.keep_mended(*mend, &label, cx);
     }
 
     /// Both corrections change coverage by definition, so neither can
@@ -500,32 +486,4 @@ impl SuePaint {
             Err(error) => cx.fail(error),
         }
     }
-}
-
-/// Connect lines: each end of `lines[line]` within `reach` of another
-/// line's end goes onto it and the two become one line. `true` when any
-/// did.
-fn connect_ends(lines: &mut Vec<crate::vector::Line>, line: usize, reach: f32) -> bool {
-    let mut joined = false;
-    let mut ends = Vec::new();
-    for at_start in [true, false] {
-        let Some(count) = lines.get(line).map(|found| found.samples.len()) else {
-            break;
-        };
-        if count == 0 {
-            break;
-        }
-        let index = if at_start { 0 } else { count - 1 };
-        let snapped = crate::canvas::lines::join_dragged_end(lines, line, index, reach);
-        let point = lines[line].samples[index].at;
-        // Onto its own other end closes the line: nothing to join.
-        let other = lines[line].samples[count - 1 - index].at;
-        if snapped && (point[0] - other[0]).hypot(point[1] - other[1]) > 0.5 {
-            ends.push(point);
-        }
-    }
-    for point in ends {
-        joined |= crate::correct::connect(lines, point, 0.5);
-    }
-    joined
 }

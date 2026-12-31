@@ -791,6 +791,10 @@ Writer and Sue VE are gone. Sue is now free software under the AGPL.
 - Wide brushes are quicker, above all watercolor, oil paint, gouache,
   pencils and everything with paper grain, and lifting a stroke of
   thousands of pixels is no longer felt. What they paint is the same.
+- Vector layers no longer slow down as they fill up. Drawing, the
+  vector eraser, Object, Correct line and Vector magnet work on the
+  lines near the pen only, so a layer can hold tens of thousands of
+  them, and an undo step keeps only the lines it changed.
 - Ribbon brushes (Rope, Braid, Vine, Film strip and the like) follow the
   pen without falling behind, also when they are wide. They are drawn
   many times faster than before, and what they paint is the same.
