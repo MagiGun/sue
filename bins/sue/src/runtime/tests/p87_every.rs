@@ -1,7 +1,8 @@
-//! Every command, on a canvas with a stroke and with a transform box open
-//! over it: undone all the way the picture is the blank one again, redone
-//! all the way it is what the command left. By hand, in parts:
-//! `SUE_PART=0/8 cargo test -p sue --lib every_command -- --ignored`.
+//! Every command on every kind of layer, and with a transform box open:
+//! undone all the way the picture is the blank one again, redone all the
+//! way it is what the command left. By hand, in parts, of one scene or
+//! all: `SUE_SCENE=vector SUE_PART=0/8 cargo test -p sue --lib
+//! every_command -- --ignored --nocapture`.
 
 use super::*;
 use egui::{Event, Key, Modifiers, PointerButton, pos2, vec2};
@@ -53,31 +54,101 @@ fn key(paint: &mut PaintDriver, key: Key) {
 }
 
 fn all_the_way(paint: &mut PaintDriver, command: &str) {
-    for _ in 0..8 {
+    for _ in 0..12 {
         paint.command(command);
         paint.settle(1);
     }
     paint.settle(2);
 }
 
-/// What went wrong with `command`, if anything did.
-fn tried(command: &str, boxed: bool, changed: &AtomicUsize) -> Option<String> {
-    let mut paint = PaintDriver::new(&format!("every-{command}-{boxed}"));
-    paint.settle(3);
-    let of = focus(&paint)?;
-    let blank = look(&paint, of);
+/// What is on the canvas when a command is tried.
+const SCENES: &[&str] = &[
+    "raster",
+    "box",
+    "vector",
+    "text",
+    "balloon",
+    "mask",
+    "folder",
+    "frame",
+    "ruler",
+    "correction",
+    "gradient",
+    "animation",
+    "figure",
+    "pages",
+];
+
+fn stroke(paint: &mut PaintDriver) {
     let (a, b) = (pos2(620.0, 400.0), pos2(760.0, 460.0));
     paint.drag(a, b, PointerButton::Primary);
     paint.settle(4);
-    if boxed {
-        paint.command("edit.transform.scale");
-        paint.settle(3);
-        let from = a + (b - a) * 0.3;
-        paint.drag(from, from + vec2(40.0, 60.0), PointerButton::Primary);
-    } else {
-        paint.command("select.all");
+}
+
+fn asked(paint: &mut PaintDriver, command: &str) {
+    paint.command(command);
+    paint.settle(4);
+    key(paint, Key::Enter);
+}
+
+/// Puts `scene` on a canvas that has a stroke.
+fn set(paint: &mut PaintDriver, scene: &str) {
+    if scene == "animation" {
+        paint.new_timeline();
     }
+    if scene == "vector" {
+        paint.command("layer.new.vector");
+        paint.settle(3);
+    }
+    stroke(paint);
+    match scene {
+        "raster" => paint.command("select.all"),
+        "box" => {
+            paint.command("edit.transform.scale");
+            paint.settle(3);
+            let from = pos2(662.0, 418.0);
+            paint.drag(from, from + vec2(40.0, 60.0), PointerButton::Primary);
+        }
+        "text" => {
+            paint.command("tool.text");
+            paint.settle(3);
+            let at = pos2(640.0, 520.0);
+            paint.drag(at, at, PointerButton::Primary);
+            paint.step(vec![Event::Text("Sue".into())]);
+            paint.settle(3);
+            key(paint, Key::Escape);
+        }
+        "balloon" => asked(paint, "layer.new.balloon"),
+        "mask" => {
+            paint.command("tool.selection");
+            paint.settle(2);
+            paint.drag(
+                pos2(640.0, 380.0),
+                pos2(720.0, 480.0),
+                PointerButton::Primary,
+            );
+            paint.command("layer.mask.outside");
+        }
+        "folder" => paint.command("layer.folder_insert"),
+        "frame" => asked(paint, "layer.new.frame"),
+        "ruler" => asked(paint, "layer.ruler.perspective"),
+        "correction" => asked(paint, "layer.correction.invert"),
+        "gradient" => asked(paint, "layer.new.gradient"),
+        "figure" => asked(paint, "layer.new.figure"),
+        "pages" => paint.command("story.add"),
+        _ => {}
+    }
+    paint.settle(4);
+}
+
+/// What went wrong with `command`, if anything did.
+fn tried(command: &str, scene: &str, changed: &AtomicUsize) -> Option<String> {
+    let mut paint = PaintDriver::new(&format!("every-{command}-{scene}"));
     paint.settle(3);
+    let first = focus(&paint)?;
+    let blank = look(&paint, first);
+    set(&mut paint, scene);
+    let of = focus(&paint)?;
     let before = look(&paint, of);
     paint.command(command);
     paint.settle(4);
@@ -86,17 +157,27 @@ fn tried(command: &str, boxed: bool, changed: &AtomicUsize) -> Option<String> {
     key(&mut paint, Key::Escape);
     key(&mut paint, Key::Escape);
     paint.settle(4);
+    if focus(&paint) != Some(of) {
+        // Another canvas came to the front, with a history of its own.
+        return None;
+    }
     let done = look(&paint, of);
     if done != before {
         changed.fetch_add(1, Ordering::Relaxed);
     }
     all_the_way(&mut paint, "edit.undo");
-    if look(&paint, of) != blank {
-        return Some("undo leaves something".to_owned());
+    let said = |paint: &PaintDriver| {
+        let message = paint.runtime.shell.message();
+        message.map_or_else(String::new, |(text, _)| text.to_owned())
+    };
+    if look(&paint, first) != blank {
+        let said = said(&paint);
+        return Some(format!("undo leaves something ({said})"));
     }
     all_the_way(&mut paint, "edit.redo");
     if look(&paint, of) != done {
-        return Some("redo gives something else".to_owned());
+        let said = said(&paint);
+        return Some(format!("redo gives something else ({said})"));
     }
     None
 }
@@ -114,17 +195,19 @@ fn every_command_undoes_and_redoes() {
         .map(|command| command.name)
         .filter(|name| !OUTSIDE.iter().any(|out| name.starts_with(out)))
         .collect();
+    let only = std::env::var("SUE_SCENE").unwrap_or_else(|_| SCENES.join(" "));
+    let scenes: Vec<&str> = only.split_whitespace().collect();
     let mut bad = 0;
     let changed = AtomicUsize::new(0);
     for command in commands.into_iter().skip(part).step_by(parts) {
-        for boxed in [false, true] {
-            let tried = std::panic::catch_unwind(|| tried(command, boxed, &changed));
+        for scene in &scenes {
+            let tried = std::panic::catch_unwind(|| tried(command, scene, &changed));
             let wrong = match tried {
                 Ok(wrong) => wrong,
                 Err(_) => Some("a crash".to_owned()),
             };
             if let Some(wrong) = wrong {
-                println!("WRONG {command} (box {boxed}): {wrong}");
+                println!("WRONG {scene}: {command}: {wrong}");
                 bad += 1;
             }
         }
