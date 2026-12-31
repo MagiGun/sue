@@ -33,6 +33,16 @@ pub(super) const DOC_ILLUSTRATION: Art = Art {
     solid: &[],
 };
 
+pub(super) const DOC_PORTRAIT: Art = Art {
+    keyline: Keyline::Square,
+    line: &[
+        Part::Stroke(TILE),
+        Part::Stroke("M12 7 A2.75 2.75 0 0 1 12 12.5 A2.75 2.75 0 0 1 12 7 Z"),
+        Part::Stroke("M6.75 20.25 A5.25 5 0 0 1 17.25 20.25"),
+    ],
+    solid: &[],
+};
+
 pub(super) const DOC_WEBTOON: Art = Art {
     keyline: Keyline::Square,
     line: &[

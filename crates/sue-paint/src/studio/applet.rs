@@ -781,7 +781,7 @@ impl SueApplet for SuePaint {
                         (name.to_owned(), Some(Icon::DocIllustration))
                     }
                     name if name == tr!("profile-picture") => {
-                        (name.to_owned(), Some(Icon::MaterialPose))
+                        (name.to_owned(), Some(Icon::DocPortrait))
                     }
                     name if name == tr!("banner") => (name.to_owned(), Some(Icon::Aspect)),
                     name if name == tr!("wallpaper") => (name.to_owned(), Some(Icon::Fullscreen)),

@@ -1094,6 +1094,8 @@ icons! {
     /// a smaller one still in the corner of that. A canvas that goes on
     /// however far one zooms in.
     DocEndless = "doc-endless" => documents::DOC_ENDLESS,
+    /// A square picture of a head and shoulders. A profile picture.
+    DocPortrait = "doc-portrait" => documents::DOC_PORTRAIT,
     /// A page cut into three panels: one across the top and two below it
     /// with a slanted gutter between them. A comic, a story of pages.
     DocComic = "doc-comic" => documents::DOC_COMIC,

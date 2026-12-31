@@ -599,7 +599,9 @@ impl Shell {
                         theme,
                     );
                 } else {
-                    let col = if mobile
+                    // A canvas with other words than its size has no shape
+                    // to show.
+                    let col = if (mobile || choice.detail.is_some())
                         && icon
                         && let Some(symbol) = choice.icon
                     {
@@ -607,7 +609,8 @@ impl Shell {
                             area.left_center() + Vec2::X * (pad + glyph_size / 2.),
                             Vec2::splat(glyph_size),
                         );
-                        crate::icons::paint(painter, glyph, symbol, theme.text);
+                        let ink = if mobile { theme.text } else { key };
+                        crate::icons::paint(painter, glyph, symbol, ink);
                         glyph.right() + pad
                     } else if icon {
                         let ratio = w.max(1) as f32 / h.max(1) as f32;

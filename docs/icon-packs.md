@@ -484,6 +484,7 @@ own files are. A twin marked "yes" also has a `<name>.solid.svg`.
 | `doc-illustration` |  | An easel: a canvas with one brush stroke on it, standing on two legs. An illustration, one picture. |
 | `doc-webtoon` |  | A tall narrow strip cut into three panels, and beside it an arrow that points down. A webtoon, one long picture to scroll. |
 | `doc-endless` |  | A square picture with a smaller one in its lower right corner, and a smaller one still in the corner of that. A canvas that goes on however far one zooms in. |
+| `doc-portrait` |  | A square picture of a head and shoulders. A profile picture. |
 | `doc-comic` |  | A page cut into three panels: one across the top and two below it with a slanted gutter between them. A comic, a story of pages. |
 | `doc-print-book` |  | A closed book seen from the front: a cover with a line of title, over the block of its pages, which curls round at the spine. Pages sized for a printed book. |
 | `doc-comic-settings` |  | A page with two panels across its top and a solid gear where its lower right corner would be. A comic with every setting shown. |
