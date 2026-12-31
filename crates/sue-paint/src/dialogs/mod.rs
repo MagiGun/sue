@@ -259,7 +259,7 @@ enum Width {
     Form,
     /// A form with a picture, a list or two columns.
     Wide,
-    /// Room for the New dialog's six kinds of work, as named tabs.
+    /// Room for the New dialog's seven kinds of work, as named tabs.
     Kinds,
     /// Two whole forms side by side, each with its labels and fields.
     Forms,
@@ -269,14 +269,14 @@ enum Width {
 
 impl Width {
     /// The width in points, in steps of the spacing scale: 320, 400,
-    /// 520, 560 and 880.
+    /// 520, 624 and 880.
     fn points(self, theme: &Theme) -> f32 {
         let unit = theme.space(Space::P8);
         match self {
             Self::Narrow => unit * 40.0,
             Self::Form => unit * 50.0,
             Self::Wide => unit * 65.0,
-            Self::Kinds => unit * 70.0,
+            Self::Kinds => unit * 78.0,
             Self::Forms => unit * 110.0,
             Self::Points(points) => points,
         }
