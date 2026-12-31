@@ -38,6 +38,11 @@ version:
 - **Together.** Review notes you send as one small file, and a Shared
   Folder several people draw in.
 
+**Known limits.** A long scribble with a wide brush that mixes colors, on
+a canvas of 15,000 pixels a side, can still fall half a minute behind on a
+computer with two cores. Lines on an Endless Canvas have no brush texture
+yet. It is new: tell us how it goes with your pen and tablet.
+
 **Before you update.** Projects of 0.0.83 open as they are. Animations
 of 0.0.82 and older do not: open and save them in 0.0.83 first. Sue
 Writer and Sue VE are gone. Sue is now free software under the AGPL.
