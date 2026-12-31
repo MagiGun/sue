@@ -136,6 +136,27 @@ fn around([x0, y0, x1, y1]: [u32; 4], by: f32, size: [u32; 2]) -> [u32; 4] {
     ]
 }
 
+/// A stretch of one row of a picture: from column `x0` to before `x1`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Run {
+    /// The row.
+    pub y: u32,
+    /// Its first column.
+    pub x0: u32,
+    /// The column after its last.
+    pub x1: u32,
+}
+
+impl Run {
+    /// Where it lies in the samples of a picture `width` wide, `channels`
+    /// a pixel.
+    #[must_use]
+    pub fn of(self, width: u32, channels: usize) -> std::ops::Range<usize> {
+        let row = self.y as usize * width as usize;
+        (row + self.x0 as usize) * channels..(row + self.x1 as usize) * channels
+    }
+}
+
 /// What a selection is made of tile by tile ([`Selection::made_of`]).
 pub(crate) enum Part {
     /// The same coverage everywhere.
@@ -332,6 +353,36 @@ impl Selection {
                     let count = (right - left) as usize;
                     row[(left - cell[0]) as usize..][..count]
                         .copy_from_slice(&part[from..from + count]);
+                }
+            })
+        })
+    }
+
+    /// The selection of a picture `width` by `height` that covers each
+    /// pixel (`x`, `y`) of `runs` as `cover` says, and nothing else. The
+    /// runs lie in the picture and go from its top left on.
+    #[must_use]
+    pub fn from_runs(
+        width: u32,
+        height: u32,
+        runs: &[Run],
+        cover: impl Fn(u32, u32) -> u8 + Sync,
+    ) -> Self {
+        debug_assert!(runs.is_sorted_by_key(|run| (run.y, run.x0)));
+        Self::made(width, height, |[x0, y0, x1, y1]| {
+            let first = runs.partition_point(|run| run.y < y0);
+            let mut rest = &runs[first..];
+            if rest.first().is_none_or(|run| run.y >= y1) {
+                return Cell::Even(0);
+            }
+            Self::cell_by_rows([x0, y0, x1, y1], |y, row| {
+                let (line, after) = rest.split_at(rest.partition_point(|run| run.y <= y));
+                rest = after;
+                let touched = &line[line.partition_point(|run| run.x1 <= x0)..];
+                for run in touched.iter().take_while(|run| run.x0 < x1) {
+                    for x in run.x0.max(x0)..run.x1.min(x1) {
+                        row[(x - x0) as usize] = cover(x, y);
+                    }
                 }
             })
         })
@@ -1202,6 +1253,32 @@ fn without(old: u8, gone: u8) -> u8 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn runs_cover_what_they_say() {
+        let run = |y, x0, x1| Run { y, x0, x1 };
+        let (w, h) = (150, 130);
+        let runs = [
+            run(0, 0, 1),
+            run(3, 60, 70),
+            run(3, 72, 73),
+            run(64, 10, 150),
+            run(129, 149, 150),
+        ];
+        let made = Selection::from_runs(w, h, &runs, |x, _| if x == 65 { 9 } else { 255 });
+        for (x, y) in (0..h).flat_map(|y| (0..w).map(move |x| (x, y))) {
+            let held = runs.iter().any(|r| r.y == y && (r.x0..r.x1).contains(&x));
+            let cover = if !held {
+                0
+            } else if x == 65 {
+                9
+            } else {
+                255
+            };
+            assert_eq!(made.value(x, y), cover, "{x} {y}");
+        }
+        assert_eq!(Selection::from_runs(w, h, &[], |_, _| 1).bounds(), None);
+    }
 
     /// Numbers that jump about, the same ones each time.
     struct Jump(u64);

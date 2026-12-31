@@ -208,6 +208,21 @@ impl Session {
         self.paint.settle(4);
     }
 
+    /// Has the strokes on their way land: inside a selection they show in
+    /// the layer itself, frame by frame, before their step is made.
+    fn land(&mut self) {
+        let mut was = look(&self.paint.runtime);
+        let mut still = 0;
+        while still < 3 {
+            // A wide brush lays its next part in this time.
+            std::thread::sleep(Duration::from_millis(60));
+            self.paint.settle(4);
+            let now = look(&self.paint.runtime);
+            still = if now == was { still + 1 } else { 0 };
+            was = now;
+        }
+    }
+
     /// The document against what it was at this step of the history.
     fn same(&mut self) -> Result<(), String> {
         let engine = &self.paint.runtime.engine;
@@ -248,6 +263,10 @@ fn session(seed: u64, commands: &[&'static str]) -> Result<[usize; 3], String> {
     };
     for _ in 0..30 {
         session.did(commands);
+        let drew = |did: &String| did.starts_with("drag") || did.starts_with("scribble");
+        if session.log.last().is_some_and(drew) {
+            session.land();
+        }
         // Only what is at rest is compared: an open box is its own.
         if session.paint.runtime.applets.holds_preview() {
             continue;

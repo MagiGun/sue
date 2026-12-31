@@ -5,8 +5,8 @@
 
 mod mask;
 
-pub use mask::Selection;
 pub(crate) use mask::{Part, cut};
+pub use mask::{Run, Selection};
 
 /// The Selection area tool's Shrink selection sub tool's mode: a lasso
 /// whose selection shrinks to what is drawn inside it.

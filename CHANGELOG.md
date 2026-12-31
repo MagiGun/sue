@@ -813,9 +813,9 @@ Writer and Sue VE are gone. Sue is now free software under the AGPL.
   memory it did. That goes for lines inside a selection, on a mask, with
   transparent pixels locked and with symmetry as well.
 - Selecting, transforming, filling, clearing, merging, masks, filters,
-  turning and flipping the canvas, Convert Layer, Lines and Tones, 3D
-  layers and exports to PSD and .clip no longer stop Sue on a very large
-  canvas. They look only at the part they need, on every core of your
+  turning and flipping the canvas, Convert Layer, Lines and Tones, Remove
+  Dust, 3D layers and exports to PSD and .clip no longer stop Sue on a
+  very large canvas. They look only at the part they need, on every core of your
   computer, and what still takes a while is worked out beside the
   canvas: you can look round and zoom meanwhile, the pointer shows that
   something is under way, and Esc gives it up. Go on before it is done

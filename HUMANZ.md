@@ -3086,7 +3086,11 @@ the brush or for the whole line; Redraw vector line replaces the traced
 stretch with the trace; Redraw vector line width gives it the pen's
 pressure. Each drag paints what the changed lines cover again and records
 one step. Remove dust clears specks no larger than the dust size from a raster
-layer, in a dragged box or all of it.
+layer of either depth, in a dragged box or all of it. `correct::specks` finds
+them in one pass over the rows, joining stretches of a row to those above, so
+a huge layer takes no more memory than its specks; on a large canvas it runs
+beside the interface like a fill (`SuePaint::later`), as do Fill leftover and
+Select garbage.
 
 **Selections.** Beside rectangles, ellipses and lassos, the Selection tool
 has Polyline (clicked corners, closed on the first or with Enter), Selection

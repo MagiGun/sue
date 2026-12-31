@@ -158,6 +158,29 @@ fn dust_and_leftover_follow_the_unlinked_gray_mask_and_keep_color_art_intact() {
 }
 
 #[test]
+fn a_picture_of_16_bits_loses_its_dust_and_keeps_its_fine_colors() {
+    let art = ink(|x, y| y == 10 && (x == 10 || (20..40).contains(&x)));
+    with_layers(vec![(art, false)], |paint, cx, layers| {
+        let layer = layers[0];
+        let picture = paint.picture().unwrap();
+        let deep = SetProperty::new(picture, picture::DEPTH, 16_i64);
+        assert!(SuePaint::apply(cx, deep));
+        let samples = |cx: &AppletContext<'_>| {
+            let raster = doc::raster_to_edit(&cx.world.arena, layer).unwrap();
+            raster.samples16().unwrap()
+        };
+        let before = samples(cx);
+        act(paint, cx, "Remove dust", None);
+        let mut expected = before.clone();
+        expected[index(10, 10) * 4..][..4].fill(0);
+        assert_ne!(expected, before);
+        assert_eq!(samples(cx), expected);
+        cx.history.undo(cx.world).unwrap();
+        assert_eq!(samples(cx), before);
+    });
+}
+
+#[test]
 fn locks_missing_mask_transparent_fill_and_empty_overlap_record_nothing() {
     let art = ink(|x, y| {
         (x == 10 && y == 10)

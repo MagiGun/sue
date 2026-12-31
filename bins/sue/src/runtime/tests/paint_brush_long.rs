@@ -516,6 +516,8 @@ fn huge_canvas_everyday_benchmark() {
     let (runtime, root) = runtime("huge-everyday");
     last_canvas(&root, width, height);
     let mut driver = PaintDriver::with(runtime, root);
+    // As people have it: what takes long is worked out beside the window.
+    sue_paint::wait_for_edits(sue_paint::Patience::Moment);
     driver.textures = Some(Box::new(Card::default()));
     driver.command("view.fit");
     driver.command("subtool.pen.G-pen");
