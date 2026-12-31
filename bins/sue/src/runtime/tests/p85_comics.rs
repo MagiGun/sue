@@ -219,10 +219,17 @@ fn p85_change_canvas_height_keeps_the_picture_at_the_top() {
     // Through the drawing: the dialog says so, and undo brings all back.
     paint.command("edit.canvas_height");
     paint.settle(4);
-    super::paint_anim::fill(&mut paint, "Height", "200");
-    paint.settle(4);
+    // While the number is still being typed, so nobody who clicks OK
+    // right after it misses it.
+    paint.click_text(&drawn.to_string());
+    paint.settle(2);
+    let every = key(egui::Key::A, egui::Modifiers::COMMAND);
+    paint.step(vec![every]);
+    paint.step(vec![egui::Event::Text("200".to_owned())]);
+    paint.settle(2);
     let reaches = format!("The drawing reaches down to {drawn} px");
     assert!(says(&mut paint, &reaches));
+    assert_eq!(canvas(&paint), [320, drawn]);
     paint.click_text("OK");
     paint.settle(8);
     assert_eq!(canvas(&paint), [320, 200]);
