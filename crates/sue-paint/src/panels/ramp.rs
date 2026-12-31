@@ -196,16 +196,23 @@ impl SuePaint {
         cx: &mut AppletContext<'_>,
         theme: &Theme,
     ) {
-        // The scroll bar goes in the margin, beside the colors.
+        // The scroll bar goes in the margin, beside the colors. One for
+        // fingers lies further in.
+        let margin = theme.space(Space::P8);
         let mut whole = body;
-        whole.max.x += theme.space(Space::P8);
+        whole.max.x += margin;
+        let width = if sue_wm::widgets::is_touch(ui.ctx()) {
+            body.width() - margin
+        } else {
+            body.width()
+        };
         let mut inner = super::child(ui, whole, "shading-ramp");
         ui::ScrollView::vertical("sue-paint-shading-ramp")
             .min_scrolled_height(0.0)
             .auto_shrink(false, true)
             .on(theme.panel)
             .show(&mut inner, theme, |ui| {
-                ui.set_max_width(body.width());
+                ui.set_max_width(width);
                 self.ramp_contents(ui, cx, theme);
             });
     }
@@ -427,13 +434,15 @@ fn ramp_swatches(
     let width = (strip.width() + gap) / tones.len() as f32;
     let radius = theme.radius(Radius::Xs);
     let mut picked = None;
+    // A dark ramp can hold one color twice: only the first is marked.
+    let marked = tones.iter().position(|tone| tone.rgb == drawing);
     for (index, tone) in tones.iter().enumerate() {
         let rect = Rect::from_min_size(
             pos2(strip.left() + index as f32 * width, strip.top()),
             vec2((width - gap).max(1.0), strip.height()),
         );
         let [r, g, b] = tone.rgb;
-        let chosen = tone.rgb == drawing;
+        let chosen = marked == Some(index);
         sue_wm::swatch(ui, rect, [r, g, b, u8::MAX], theme);
         if chosen {
             ui.painter()
