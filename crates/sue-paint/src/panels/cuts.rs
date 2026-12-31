@@ -267,6 +267,8 @@ pub(crate) struct CutsUi {
     /// was handed over.
     folder: Option<Pages>,
     handed: u64,
+    /// The files there were when New Cut asked for one more.
+    awaited: Option<BTreeSet<std::path::PathBuf>>,
     /// The list is on screen.
     pub open: bool,
 }
@@ -301,10 +303,25 @@ impl CutsUi {
 
     /// Takes in what the shared folder holds.
     pub(crate) fn see(&mut self, folder: Option<Pages>) {
-        if folder.is_some() || self.folder.is_some() {
-            self.folder = folder;
-            self.handed += 1;
+        if folder.is_none() && self.folder.is_none() {
+            return;
         }
+        // The file New Cut asked for.
+        let new = self.awaited.as_ref().and_then(|known| {
+            let all = &folder.as_ref()?.all;
+            all.iter().find(|seen| !known.contains(&seen.page.path))
+        });
+        if let Some(seen) = new {
+            let page = &seen.page;
+            let cuts = cuts::of_card(page.card.as_ref(), &page.name, &file(seen));
+            let cut = cuts.first().map(|cut| cut.id);
+            self.awaited = None;
+            self.show = Show::All;
+            cut.into_iter().for_each(|cut| self.pick_only(cut));
+            self.reveal = cut;
+        }
+        self.folder = folder;
+        self.handed += 1;
     }
 
     /// The cuts a change in `cut`'s row is for: every picked one of the
@@ -1292,7 +1309,17 @@ impl SuePaint {
 
     /// Puts a blank cut after `after`, one undo step together with the
     /// story it may begin.
+    ///
+    /// In a shared folder, where each cut is a file, it is a file too.
     fn new_cut(&mut self, cx: &mut AppletContext<'_>, after: EntityId) {
+        if let Some(folder) = &self.cuts.folder
+            && cuts::beside(&cx.world.arena, after).len() == 1
+        {
+            let known = folder.all.iter().map(|seen| seen.page.path.clone());
+            self.cuts.awaited = Some(known.collect());
+            cx.request(ShellRequest::Shared(SharedAsk::NewCut));
+            return;
+        }
         crate::commands::story::one_step(cx, tr!("cuts-new"), |cx| {
             let Some(story) = self.ensure_story(cx) else {
                 return;

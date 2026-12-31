@@ -749,6 +749,59 @@ fn the_cut_list_shows_every_file_of_the_folder_and_opens_them() {
 }
 
 #[test]
+fn a_new_cut_in_a_shared_folder_is_a_file_after_the_last_one() {
+    let folder = Folder::new("new-cut");
+    let mut ann = sue("Ann");
+    ann.new_timeline();
+    ann.runtime.save_project_to(&folder.page("c001")).unwrap();
+    ask(&mut ann, SharedAsk::Begin(folder.0.clone()));
+    ann.runtime.shell.close_shared();
+    ann.command("anim.cuts");
+    ann.settle(6);
+    wait(&mut ann, 0);
+    let was = ann.runtime.engine.world.arena.revision();
+    for (number, name) in [(2, "c002"), (3, "c003")] {
+        ann.click_text("New Cut");
+        wait(&mut ann, 0);
+        assert!(folder.page(name).exists(), "{name}: {:?}", ann.texts);
+        assert!(says(&ann, &[&format!("{number} cuts")]), "{:?}", ann.texts);
+        cell(&ann, "Name", number);
+    }
+    // The open cut is as it was.
+    assert_eq!(ann.runtime.engine.world.arena.revision(), was);
+    let picture = |ann: &PaintDriver| {
+        let pictures = ann.runtime.engine.world.arena.iter();
+        let mut pictures = pictures.filter(|(_, entity)| sue_model::picture::is_picture(entity));
+        let first = pictures.next().expect("a picture").1.id();
+        assert!(pictures.next().is_none(), "one picture");
+        first
+    };
+    let length = |ann: &PaintDriver| {
+        let picture = picture(ann);
+        sue_paint::cuts::Length::of(&ann.runtime.engine.world.arena, picture)
+    };
+    let own = length(&ann);
+    assert!(own.is_some());
+    open(&mut ann, &folder.page("c003"));
+    wait(&mut ann, 0);
+    assert_eq!(length(&ann), own);
+
+    // A file with several cuts takes the new one in, as every project does.
+    ann.command("anim.cuts");
+    ann.settle(6);
+    let page = picture(&ann);
+    let arena = &mut ann.runtime.engine.world.arena;
+    let story = story::story_of(arena, page).expect("a story");
+    let (mut edit, _) = sue_paint::cuts::new_cut(arena, story, page).unwrap();
+    edit.apply(arena).unwrap();
+    ann.settle(4);
+    ann.click_text("New Cut");
+    wait(&mut ann, 0);
+    assert!(says(&ann, &["5 cuts"]), "{:?}", ann.texts);
+    assert_eq!(folder.names(), ["c001", "c002", "c003"]);
+}
+
+#[test]
 fn a_cuts_stage_reaches_the_others_and_two_cuts_do_not_disturb_each_other() {
     use sue_paint::cuts::{self, Stage};
     let folder = Folder::new("cuts");

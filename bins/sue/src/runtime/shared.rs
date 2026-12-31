@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use sue_core::{Arena, JobHandle, JobPool, SueFile, pixels::PixelOptions};
+use sue_core::{Arena, EntityId, JobContext, JobHandle, JobPool, SueFile, pixels::PixelOptions};
 use sue_paint::story;
 use sue_platform::TextureUpload;
 use sue_platform::time::Instant;
@@ -523,6 +523,7 @@ impl Runtime {
                 self.show_shared_window(Some(root), now);
             }
             SharedAsk::PutIn(root) => self.put_in(root, now),
+            SharedAsk::NewCut => self.new_cut_beside(now),
             SharedAsk::Open(page) => self.open_path(&page, textures, now),
             SharedAsk::OpenAnyway(page) => self.open_file(&page, textures, now),
             SharedAsk::Earlier(page) => {
@@ -564,12 +565,73 @@ impl Runtime {
     /// a comic as a file of its own, so different people can draw them at
     /// the same time; anything else as one file. The project itself stays
     /// as it is.
+    /// Puts the open project into the folder `root`, a file for each page.
     fn put_in(&mut self, root: PathBuf, now: Instant) {
-        let (Some(folder), None, None) = (
-            SharedFolder::at(&root),
-            &self.together.putting,
-            &self.saving,
-        ) else {
+        let (title, _) = self.what_is_open();
+        let named = self.project.as_deref().and_then(Path::file_stem);
+        let title = named.map_or(title, |stem| stem.to_string_lossy().into_owned());
+        let label = tr!("shared-putting-in");
+        self.write_pages(&root, &label, now, move |job, arena, focus, put| {
+            let parts = parts(arena, focus, &title, put.folder);
+            let count = parts.len();
+            for (index, (name, part)) in parts.into_iter().enumerate() {
+                if job.is_cancelled() {
+                    return Err(tr!("the-save-stopped"));
+                }
+                match part {
+                    Some(page) => put.page(&name, &story::alone(arena, page))?,
+                    None => put.page(&name, arena)?,
+                }
+                job.set_progress((index + 1) as f32 / count as f32);
+            }
+            Ok(())
+        });
+    }
+
+    /// Puts a blank cut like the open one into its shared folder, as the
+    /// file after it.
+    fn new_cut_beside(&mut self, now: Instant) {
+        let Some(open) = self.project.clone() else {
+            return;
+        };
+        let Some(folder) = SharedFolder::of(&open) else {
+            self.shell.notify(tr!("shared-gone"), true);
+            return;
+        };
+        let root = folder.root().to_path_buf();
+        self.write_pages(&root, &tr!("cuts-new"), now, move |_, arena, focus, put| {
+            let Some(focus) = focus else {
+                return Ok(());
+            };
+            let pages = put.folder.pages().map_err(|error| error.to_string())?;
+            let files = pages.iter().map(|page| &*page.name).collect();
+            let stem = open.file_stem().unwrap_or_default().to_string_lossy();
+            let name = sue_paint::cuts::next_name(&stem, &files);
+            let cuts: Vec<String> = pages
+                .iter()
+                .flat_map(|page| sue_paint::cuts::names(page.card.as_ref()))
+                .collect();
+            let taken = cuts.iter().map(String::as_str).collect();
+            let number = sue_paint::cuts::number_of(&name).unwrap_or(1);
+            let part = sue_paint::cuts::new_file(arena, focus, number, &taken)?;
+            put.page(&name, &part)
+        });
+    }
+
+    /// Runs `work`, which writes pages made from the open project into the
+    /// folder `root`, beside the drawing.
+    fn write_pages(
+        &mut self,
+        root: &Path,
+        label: &str,
+        now: Instant,
+        work: impl FnOnce(&JobContext, &Arena, Option<EntityId>, &Put<'_>) -> Result<(), String>
+        + Send
+        + 'static,
+    ) {
+        let (Some(folder), None, None) =
+            (SharedFolder::at(root), &self.together.putting, &self.saving)
+        else {
             self.shell.notify(tr!("shared-busy"), true);
             return;
         };
@@ -578,52 +640,24 @@ impl Runtime {
         let arena = self.engine.world.arena.clone();
         let base = Arc::clone(&self.project_file);
         let me = self.me();
-        let (title, _) = self.what_is_open();
-        let named = self.project.as_deref().and_then(Path::file_stem);
-        let title = named.map_or(title, |stem| stem.to_string_lossy().into_owned());
         let focus = self.applets.iter().find_map(|(_, app)| app.focus());
-        let label = tr!("shared-putting-in");
         let running = Running::spawn(
             &mut self.transfers,
             TransferKind::Copy,
-            &label,
-            Some(root.clone()),
+            label,
+            Some(root.to_path_buf()),
             arena.revision(),
             move |job| {
-                let parts = parts(&arena, focus, &title, &folder);
-                let count = parts.len();
-                let mut result = Ok(());
-                for (index, (name, part)) in parts.into_iter().enumerate() {
-                    if job.is_cancelled() {
-                        result = Err(tr!("the-save-stopped"));
-                        break;
-                    }
-                    let part =
-                        part.map_or_else(|| arena.clone(), |page| story::alone(&arena, page));
-                    let mut file = SueFile::clone(&base);
-                    Saved::take_out(&mut file);
-                    save::fill(&mut file, &part, &PixelOptions::SAVE, None);
-                    if let Some(card) = save::card(&file, &part) {
-                        sue_wm::shared::put_card(&mut file, card);
-                    }
-                    let written = folder.save(
-                        &folder.root().join(format!("{name}.sue")),
-                        &mut file,
-                        None,
-                        &me,
-                        Session::begin().next_version(),
-                        &|path, expected, file| save::replace_sue(path, file, expected, None, None),
-                    );
-                    if let Err(error) = written {
-                        result = Err(error.to_string());
-                        break;
-                    }
-                    job.set_progress((index + 1) as f32 / count as f32);
-                }
+                let put = Put {
+                    folder: &folder,
+                    base: &base,
+                    me: &me,
+                };
+                let result = work(job, &arena, focus, &put);
                 (result.clone(), result)
             },
         );
-        self.together.putting = Some((running, root));
+        self.together.putting = Some((running, root.to_path_buf()));
         self.together.poll = Some(now + POLL);
         self.shell.touch();
     }
@@ -645,6 +679,35 @@ impl Runtime {
         }
         self.together.next = Some(now);
         true
+    }
+}
+
+/// Where new pages go.
+struct Put<'a> {
+    folder: &'a SharedFolder,
+    /// The project they are made from.
+    base: &'a SueFile,
+    me: &'a Me,
+}
+
+impl Put<'_> {
+    /// Writes `part` as the page `name`.
+    fn page(&self, name: &str, part: &Arena) -> Result<(), String> {
+        let mut file = SueFile::clone(self.base);
+        Saved::take_out(&mut file);
+        save::fill(&mut file, part, &PixelOptions::SAVE, None);
+        if let Some(card) = save::card(&file, part) {
+            sue_wm::shared::put_card(&mut file, card);
+        }
+        let written = self.folder.save(
+            &self.folder.root().join(format!("{name}.sue")),
+            &mut file,
+            None,
+            self.me,
+            Session::begin().next_version(),
+            &|path, expected, file| save::replace_sue(path, file, expected, None, None),
+        );
+        written.map(drop).map_err(|error| error.to_string())
     }
 }
 

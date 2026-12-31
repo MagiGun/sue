@@ -164,6 +164,8 @@ pub enum SharedAsk {
     Begin(PathBuf),
     /// To put the open project into this folder, a file for each page.
     PutIn(PathBuf),
+    /// A new cut like the open one, as a file of its own beside it.
+    NewCut,
     /// This page.
     Open(PathBuf),
     /// This page, though somebody has it open.

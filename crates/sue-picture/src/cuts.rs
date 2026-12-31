@@ -149,7 +149,7 @@ pub struct Cut {
 }
 
 /// The file of a cut that is not open here.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Elsewhere {
     /// The file.
     pub path: PathBuf,
@@ -263,6 +263,14 @@ pub fn of_card(card: Option<&Value>, name: &str, file: &Elsewhere) -> Vec<Cut> {
     }
     let plain = Value::Map(BTreeMap::from([("name".to_owned(), Value::from(name))]));
     Cut::load(&plain, file, 0).into_iter().collect()
+}
+
+/// The names of the cuts `card` tells of.
+#[must_use]
+pub fn names(card: Option<&Value>) -> Vec<String> {
+    let nowhere = Elsewhere::default();
+    let cuts = of_card(card, "", &nowhere).into_iter().map(|cut| cut.name);
+    cuts.filter(|name| !name.is_empty()).collect()
 }
 
 /// The cuts of `story` in their order.
@@ -506,10 +514,55 @@ pub fn new_cut(
     Ok((edit, id))
 }
 
+/// The project of a new cut that is a file of its own in a shared folder:
+/// a cut like the one of `picture`, by itself, with the page number
+/// `number`. `taken` are the names of the cuts in that folder.
+///
+/// # Errors
+/// If `picture` cannot be read.
+pub fn new_file(
+    arena: &Arena,
+    picture: EntityId,
+    number: i64,
+    taken: &BTreeSet<&str>,
+) -> Result<Arena, String> {
+    let why = |error: sue_core::TxnError| error.to_string();
+    let mut with = arena.clone();
+    let story = match story::story_of(arena, picture) {
+        Some(story) => story,
+        None => {
+            let (mut begin, story) = story::begin(arena, picture);
+            begin.apply(&mut with).map_err(why)?;
+            story
+        }
+    };
+    let (mut edit, cut) = new_cut(&with, story, picture)?;
+    edit.apply(&mut with).map_err(why)?;
+    let before = arena.get_by_id(picture).map_or("", |entity| entity.name());
+    Rename::new(cut, next_name(before, taken))
+        .apply(&mut with)
+        .map_err(why)?;
+    let mut file = story::alone(&with, cut);
+    if let Ok(story) = file.get_by_id_mut(story) {
+        story
+            .properties_mut()
+            .set(story::FIRST_NUMBER, Value::from(number));
+    }
+    Ok(file)
+}
+
+/// The number at the end of `name`, as in `Page 004`.
+#[must_use]
+pub fn number_of(name: &str) -> Option<i64> {
+    let stem = name.trim_end_matches(|c: char| c.is_ascii_digit());
+    name[stem.len()..].parse().ok()
+}
+
 /// The name after `name` that `taken` does not hold: the number at its
 /// end counted on, as wide as it was (`c009` to `c010`), or a 2 after a
 /// name without one.
-fn next_name(name: &str, taken: &BTreeSet<&str>) -> String {
+#[must_use]
+pub fn next_name(name: &str, taken: &BTreeSet<&str>) -> String {
     let stem = name.trim_end_matches(|c: char| c.is_ascii_digit());
     let digits = &name[stem.len()..];
     let (stem, width, mut number) = match digits.parse::<u64>() {
@@ -865,6 +918,29 @@ mod tests {
         edit.apply(&mut arena).unwrap();
         assert_eq!(cuts(&arena, story)[0].notes, 1);
         assert_eq!(cuts(&arena, story)[1].notes, 0);
+    }
+
+    #[test]
+    fn a_new_file_has_the_next_cut_by_itself() {
+        let (arena, _, _, pages) = episode();
+        let taken = BTreeSet::from(["c002", "c003", "c004"]);
+        for from in [pages[1], pages[0]] {
+            let file = new_file(&arena, from, 7, &taken).unwrap();
+            let page = file.iter().map(|(_, entity)| entity);
+            let page = page.filter(|entity| sue_model::picture::is_picture(entity));
+            let own = beside(&file, page.map(sue_core::Entity::id).next().unwrap());
+            let [cut] = &own[..] else {
+                panic!("one cut: {own:?}")
+            };
+            assert_eq!((&*cut.name, cut.stage, cut.notes), ("c005", None, 0));
+            assert_eq!(cut.length, Length::of(&arena, from));
+            let folio = story::Folio::of(&file, story::story_of(&file, cut.id).unwrap());
+            assert_eq!(folio.first, 7);
+            assert!(!pages.contains(&cut.id));
+        }
+        assert_eq!(number_of("Page 004"), Some(4));
+        assert_eq!(number_of("Page"), None);
+        assert_eq!(number_of("7 trees"), None);
     }
 
     #[test]

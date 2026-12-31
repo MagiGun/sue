@@ -3445,7 +3445,9 @@ has drawn on it yet. The artist stays.
 In a shared folder every cut is a file of its own, and the list shows all of
 them, with who has one open. Double click a row to open its file. You change
 the stage, the artist and the retake of the cut you have open. What the
-others change is in your list about a minute after they save. **Add to
+others change is in your list about a minute after they save. **New Cut**
+puts a blank cut of the same size and length into a new file, named after the
+last one. **Add to
 Queue** exports the cuts of the open file. A file you put into the folder by
 hand shows only its name until somebody saves it there.
 
