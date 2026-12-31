@@ -1092,3 +1092,110 @@ fn pictures_that_follow_each_other_are_right_on_their_own() {
             .is_none()
     );
 }
+
+/// Whatever a world is made of, a tile shows what the four tiles under it
+/// show, half as large.
+#[test]
+fn a_tile_looks_like_the_four_under_it() {
+    // A die of its own, the same each time.
+    let mut state = 0x9e37_79b9_7f4a_7c15_u64;
+    let mut die = move || {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        (state >> 11) as f64 / (1_u64 << 53) as f64
+    };
+    let mut most = (0, 0.0_f64);
+    for world in 0..24 {
+        let mut page = Page::new();
+        let home = Cell::new(0, 0, 0);
+        let mut told = Vec::new();
+        for _ in 0..6 {
+            let deep = (die() * 5.0) as u32;
+            let times = 2.0_f64.powi(deep as i32);
+            let at = [die(), die()].map(|v| (v * times) as i64);
+            let kind = match (die() * 5.0) as u32 {
+                0 => Kind::Shape,
+                1 => Kind::Erase,
+                _ => Kind::Ink,
+            };
+            let wide = 1.0 + die() * die() * 60.0;
+            let knots = (0..5)
+                .map(|_| Knot::new([die() * CELL, die() * CELL], wide * (0.5 + die())))
+                .collect();
+            let mut line = Line {
+                kind,
+                opacity: if die() < 0.5 {
+                    1.0
+                } else {
+                    0.3 + die() as f32 * 0.6
+                },
+                hardness: if die() < 0.5 { 1.0 } else { die() as f32 },
+                ..line([die(), die(), die()].map(|v| v as f32), knots)
+            };
+            if kind.is_filled() {
+                line.close();
+            }
+            told.push(format!(
+                "{deep} {kind:?} r {wide:.0} o {:.1} h {:.1}",
+                line.opacity, line.hardness
+            ));
+            page.put(&home.below(deep).beside(at), line);
+        }
+        for cell in [
+            home.above(1),
+            home.clone(),
+            home.below(1),
+            home.below(2).beside([1, 2]),
+        ] {
+            let whole = tile::paint(&page.world, &cell, None).pixels(WHOLE);
+            let four = halved(&page, &cell);
+            let (mut apart, mut sum) = (0, 0.0);
+            for y in 1..=CELL as usize {
+                for x in 1..=CELL as usize {
+                    let at = (y * SIDE + x) * 4;
+                    let far = (at..at + 3).map(|at| whole[at].abs_diff(four[at]));
+                    let far = far.max().unwrap_or(0);
+                    // One pixel here and there, at a tip or where two
+                    // rims meet in it.
+                    apart += usize::from(far > 48);
+                    sum += f64::from(far);
+                }
+            }
+            let mean = sum / (CELL * CELL);
+            if apart > 24 || mean > 0.5 {
+                shot("four-one", &whole);
+                shot("four-under", &four);
+                panic!(
+                    "world {world}, level {}: {apart} pixels, {mean:.3} on average: {told:?}",
+                    cell.level
+                );
+            }
+            most = (most.0.max(apart), most.1.max(mean));
+        }
+    }
+    println!("{most:?}");
+}
+
+/// `cell` as the four tiles under it show it, half as large (its rim is
+/// left white).
+fn halved(page: &Page, cell: &Cell) -> Vec<u8> {
+    let half = CELL as usize / 2;
+    let mut out = vec![255; SIDE * SIDE * 4];
+    for [right, down] in [[0, 0], [1, 0], [0, 1], [1, 1]] {
+        let under = cell.below(1).beside([right as i64, down as i64]);
+        let under = tile::paint(&page.world, &under, None).pixels(WHOLE);
+        for y in 0..half {
+            for x in 0..half {
+                let to = ((down * half + y + 1) * SIDE + right * half + x + 1) * 4;
+                for channel in 0..3 {
+                    let four = [[1, 1], [2, 1], [1, 2], [2, 2]].map(|[dx, dy]| {
+                        u32::from(under[((y * 2 + dy) * SIDE + x * 2 + dx) * 4 + channel])
+                    });
+                    out[to + channel] = ((four.iter().sum::<u32>() + 2) / 4) as u8;
+                }
+            }
+        }
+    }
+    out
+}
