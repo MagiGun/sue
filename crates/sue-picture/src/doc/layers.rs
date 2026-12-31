@@ -5,8 +5,8 @@ use sue_core::txn::{DespawnEntity, RasterEdit, RasterPatch, SetProperty, SpawnEn
 use sue_core::{
     Arena, CHILD, Color, Entity, EntityId, OrderKey, PixelFormat, RasterTile2D, Relation, Value,
 };
+use sue_model::class;
 use sue_model::picture::{self, LayerKind, LayerStyle};
-use sue_model::{BlendMode, class};
 
 use super::{Edit, LayerInfo, MEMBER, is_folder, landing, layers, raster, size_of};
 use crate::anim::cels::Bake;
@@ -632,7 +632,7 @@ fn merge_light<'a>(
         || source.and_then(Value::as_entity) != Some(below.id)
         || top.kind != LayerKind::Raster
         || !top.style.clip
-        || top.style.blend != BlendMode::Multiply
+        || top.style.blend != crate::shading::layer::blend(item)
         || below.style.clip
         || super::folder_of(arena, top.id) != super::folder_of(arena, below.id)
     {
@@ -806,7 +806,7 @@ impl Merge<'_> {
                         continue;
                     }
                     source[3] *= shown(light.shadow);
-                    crate::composite::shade(&mut out, source, style.opacity);
+                    crate::composite::shade(&mut out, source, style.blend, style.opacity);
                 } else {
                     source[3] *= style.opacity;
                     out = style.blend.composite(out, source);

@@ -2,6 +2,7 @@
 //! Keep the rendered pixels editable. Recalculate in place only when the
 //! last generated pixels are still intact.
 use super::*;
+use crate::ramp::Look;
 use miniz_oxide::{deflate::compress_to_vec_zlib, inflate::decompress_to_vec_zlib_with_limit};
 use sha2::{Digest, Sha256};
 use sue_core::{
@@ -18,7 +19,8 @@ const ORIGIN_Y: &str = "shade.y";
 const AREA: &str = "shade.selection";
 
 impl Settings {
-    /// Also used when recording and replaying a lighting action.
+    /// Also used when recording and replaying a lighting action. The look
+    /// of each color's own shadows stands at the end, when they are used.
     #[must_use]
     pub fn recipe(self) -> String {
         let Settings {
@@ -27,11 +29,15 @@ impl Settings {
             reach,
             strength,
             color: [r, g, b],
+            ramp,
             detail,
             bands,
             regions,
         } = self;
-        format!("v1,{angle},{elevation},{reach},{strength},{r},{g},{b},{detail},{bands},{regions}")
+        let ramp = ramp.map_or_else(String::new, |look| format!(",{}", look.to_text()));
+        format!(
+            "v1,{angle},{elevation},{reach},{strength},{r},{g},{b},{detail},{bands},{regions}{ramp}"
+        )
     }
 
     /// Reject incomplete settings and parameters from unknown versions.
@@ -53,6 +59,7 @@ impl Settings {
             detail,
             bands,
             regions,
+            ramp @ ..,
         ] = parts.as_slice()
         else {
             return None;
@@ -63,12 +70,18 @@ impl Settings {
         if bands > 8 {
             return None;
         }
+        let ramp = match ramp {
+            [] => None,
+            [look] => Some(Look::from_text(look)?),
+            _ => return None,
+        };
         Some(Settings {
             angle: number(angle, 0., 360.)?,
             elevation: number(elevation, 0., 90.)?,
             reach: number(reach, 1., 2048.)?,
             strength: number(strength, 0., 1.)?,
             color: [r.parse().ok()?, g.parse().ok()?, b.parse().ok()?],
+            ramp,
             detail: number(detail, 0., 1.)?,
             bands,
             regions: regions.parse().ok()?,
@@ -146,7 +159,7 @@ pub(super) fn find(
     if marked && layer != id
         || shadow.property(SOURCE).and_then(Value::as_entity) != Some(base)
         || shadow.property(VERSION).and_then(Value::as_i64) != Some(1)
-        || item.style.blend != BlendMode::Multiply
+        || item.style.blend != blend(shadow)
         || item.style.opacity <= 0.0
         || !anim::motion::key_times(arena, id).is_empty()
     {
@@ -308,11 +321,16 @@ impl Prepared {
             let label = tr!("shade-relight");
             let edit = doc::Edit::new(label.clone())
                 .then(ReplaceComponent::new(id, tile, label))
+                .then(SetProperty::new(
+                    id,
+                    picture::BLEND,
+                    settings.blend().name(),
+                ))
                 .then(SetProperty::new(id, picture::X, self.offset[0]))
                 .then(SetProperty::new(id, picture::Y, self.offset[1]));
             (edit, id, self.base)
         } else {
-            let (mut edit, id, base) = self.spawn(arena, tile)?;
+            let (mut edit, id, base) = self.spawn(arena, tile, settings.blend())?;
             if let Some(old) = &self.existing {
                 edit = edit.then(SetProperty::new(old.id, picture::VISIBLE, false));
             }
@@ -336,6 +354,14 @@ impl Prepared {
         }
         Ok((edit, id))
     }
+}
+
+/// The blending mode a generated shadow was made with. Its settings say.
+pub(crate) fn blend(item: &Entity) -> BlendMode {
+    item.property(SETTINGS)
+        .and_then(Value::as_str)
+        .and_then(Settings::from_recipe)
+        .map_or(BlendMode::Multiply, Settings::blend)
 }
 
 /// Lightweight metadata for a layer listing. No pixel reads are needed.

@@ -1178,7 +1178,11 @@ fn stack<'a>(
 pub(crate) fn has_clipped_layer(arena: &Arena, page: EntityId, base: EntityId) -> bool {
     fn used(rows: &[Layer<'_>], base: EntityId) -> bool {
         for (index, row) in rows.iter().enumerate() {
-            if row.id == Some(base) {
+            // A correction clipped to it wraps it in a group of no id.
+            let wrapped = matches!(&row.source, Source::Group(inner) if row.id.is_none()
+                && inner.first().is_some_and(|first| first.id == Some(base))
+                && !used(inner, base));
+            if row.id == Some(base) || wrapped {
                 return rows[index + 1..]
                     .iter()
                     .find(|later| !matches!(later.source, Source::Correction(_)))

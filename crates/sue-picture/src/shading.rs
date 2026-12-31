@@ -1,7 +1,14 @@
 //! Shading Assist for a transparent cel or selected silhouette. A rounded
 //! relief rises from its contours. Sweep from the light to find both the
 //! slopes that face away and the surfaces hidden behind higher ground.
-//! The result is straight RGBA for a separate Multiply layer.
+//! The result is straight RGBA for a separate layer: one shadow color to
+//! multiply with, or every flat color's own shadows (see [`crate::ramp`]).
+
+use sue_model::BlendMode;
+
+use crate::ramp::Look;
+
+mod own;
 
 /// Poster-sized images. Apart from the input and output, the main pass
 /// needs one 16-bit field per pixel and two scanlines, independent of reach.
@@ -17,8 +24,11 @@ pub struct Settings {
     pub reach: f32,
     /// Maximum opacity, 0..1.
     pub strength: f32,
-    /// Straight sRGB shadow color.
+    /// Straight sRGB shadow color, while [`Self::ramp`] is not used.
     pub color: [u8; 3],
+    /// Work out each flat color's own shadows from it, instead of one
+    /// shadow color for all.
+    pub ramp: Option<Look>,
     /// Extra relief from the image's luminance, 0..1.
     pub detail: f32,
     /// Zero for soft transitions, 1 for hard cel shadows, up to 8 steps.
@@ -35,6 +45,7 @@ impl Default for Settings {
             reach: 56.0,
             strength: 0.72,
             color: [92, 77, 133],
+            ramp: None,
             detail: 0.0,
             bands: 2,
             regions: true,
@@ -43,6 +54,17 @@ impl Default for Settings {
 }
 
 impl Settings {
+    /// How the shadow layer goes over the drawing: one shadow color
+    /// darkens it, each color's own shadows cover it.
+    #[must_use]
+    pub const fn blend(self) -> BlendMode {
+        if self.ramp.is_some() {
+            BlendMode::Normal
+        } else {
+            BlendMode::Multiply
+        }
+    }
+
     fn detail_height(self) -> f32 {
         self.detail * (self.reach * 0.35).min(32.0)
     }
@@ -411,6 +433,9 @@ fn illuminate(
         }
         refine_bands(src, heights, width, out, levels);
     }
+    let mut own = settings
+        .ramp
+        .map(|look| own::Shadows::new(look, settings.bands.min(8)));
     for (i, pixel) in out.iter_mut().enumerate() {
         let shade = if refine {
             f32::from(pixel[3]) / levels
@@ -423,8 +448,16 @@ fn illuminate(
             }
         };
         let coverage = f32::from(src[i][3]) * selection.map_or(1., |s| f32::from(s[i]) / 255.);
+        // One color darkens by its opacity. Each color's own shadow is
+        // the color to see, so it covers the drawing all the way.
+        let ([r, g, b], shade) = match &mut own {
+            Some(own) if shade > 0.0 => {
+                let [r, g, b, _] = src[i];
+                (own.of([r, g, b], shade), 1.0)
+            }
+            _ => (settings.color, shade),
+        };
         let alpha = (coverage * settings.strength * shade).round() as u8;
-        let [r, g, b] = settings.color;
         *pixel = if alpha > 0 { [r, g, b, alpha] } else { [0; 4] };
     }
 }
