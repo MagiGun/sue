@@ -155,18 +155,40 @@ impl GpuContext {
     }
 
     /// The headless device GPU tests run on: [`Self::headless`], or the
-    /// kind of GPU `SUE_GPU` names (`integrated` or `discrete`), so the
-    /// same tests can be run on every GPU of a machine (with
-    /// `WGPU_BACKEND` choosing its API).
+    /// kind of GPU `SUE_GPU` names (`integrated`, `discrete` or the
+    /// system's `software` one), so the same tests can be run on every
+    /// GPU of a machine (with `WGPU_BACKEND` choosing its API).
     ///
     /// # Errors
-    /// [`PlatformError::Gpu`] if no adapter or device is available.
+    /// [`PlatformError::Gpu`] if no adapter or device is available, or
+    /// only one Sue never shows a picture on ([`crate::canvas_suits`]).
     pub fn headless_for_tests() -> Result<Self, PlatformError> {
-        match std::env::var("SUE_GPU").as_deref() {
+        let gpu = match std::env::var("SUE_GPU").as_deref() {
             Ok("discrete") => Self::headless_on(GpuPreference::Discrete),
             Ok("integrated") => Self::headless_on(GpuPreference::Integrated),
+            Ok("software") => pollster::block_on(Self::software()),
             _ => Self::headless(),
+        }?;
+        if crate::paint::canvas_suits(&gpu.adapter.get_info()) {
+            Ok(gpu)
+        } else {
+            Err(PlatformError::Gpu(format!(
+                "no pictures are shown on {}",
+                gpu.adapter_label()
+            )))
         }
+    }
+
+    /// The GPU the system draws itself, as on a machine that has none.
+    async fn software() -> Result<Self, PlatformError> {
+        let instance = wgpu::Instance::new(headless_descriptor());
+        let options = wgpu::RequestAdapterOptions {
+            force_fallback_adapter: true,
+            ..Default::default()
+        };
+        let adapter = instance.request_adapter(&options).await;
+        let adapter = adapter.map_err(|error| PlatformError::Gpu(error.to_string()))?;
+        Self::opened(instance, adapter, Vec::new()).await
     }
 
     /// Picks an adapter compatible with `surface` (if any) by `preference`
@@ -226,6 +248,15 @@ impl GpuContext {
         }
         let adapter =
             adapter.ok_or_else(|| PlatformError::Gpu("no compatible GPU adapter".to_owned()))?;
+        Self::opened(instance, adapter, available).await
+    }
+
+    /// Opens a device on `adapter`.
+    async fn opened(
+        instance: wgpu::Instance,
+        adapter: wgpu::Adapter,
+        available: Vec<String>,
+    ) -> Result<Self, PlatformError> {
         let (device, queue) = adapter
             .request_device(&wgpu::DeviceDescriptor {
                 label: Some("sue"),

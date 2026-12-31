@@ -90,6 +90,12 @@ fn every_file_command_runs_on_a_canvas() {
         // Requires a textured model. paint_3d/library.rs exercises it.
         "file.export.textures",
         "file.show_in_folder",
+        // Scanners are asked through Windows only; the menu says so.
+        if cfg!(windows) {
+            ""
+        } else {
+            "file.import.scan"
+        },
     ];
     let mut silent = Vec::new();
     for command in &commands {

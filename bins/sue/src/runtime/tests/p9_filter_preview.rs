@@ -91,16 +91,15 @@ fn studio(tag: &str, on_gpu: bool) -> Option<(PaintDriver, sue_core::EntityId, O
             assert!(started.elapsed().as_secs() < 120, "the program is made");
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
-        for _ in 0..40 {
+        // By the clock, not by frames: a slow GPU still makes programs.
+        while key.is_none() && started.elapsed().as_secs() < 240 {
             paint.settle(1);
+            std::thread::sleep(std::time::Duration::from_millis(5));
             key = (1..64).find(|key| {
                 gpu(&mut paint)
                     .read(*key, [SIZE[0] - 1, SIZE[1] - 1, SIZE[0], SIZE[1]])
                     .is_ok()
             });
-            if key.is_some() {
-                break;
-            }
         }
         assert!(key.is_some(), "the GPU shows the picture");
         paint.settle(2);
@@ -174,7 +173,9 @@ fn drag_and_end(
             // The CPU's preview shows until the GPU's filter programs are
             // made beside the interface (longer on a busy machine).
             let started = sue_core::clock::Instant::now();
-            while pixels(paint, layer) != before && started.elapsed().as_secs() < 60 {
+            while (pixels(paint, layer) != before || Some(screen(paint, key)) == shown)
+                && started.elapsed().as_secs() < 240
+            {
                 paint.step(Vec::new());
                 std::thread::sleep(std::time::Duration::from_millis(5));
             }
@@ -190,7 +191,7 @@ fn drag_and_end(
         None => {
             // Made beside the interface: later on a busy machine.
             let started = sue_core::clock::Instant::now();
-            while pixels(paint, layer) == before && started.elapsed().as_secs() < 60 {
+            while pixels(paint, layer) == before && started.elapsed().as_secs() < 240 {
                 paint.step(Vec::new());
                 std::thread::sleep(std::time::Duration::from_millis(5));
             }

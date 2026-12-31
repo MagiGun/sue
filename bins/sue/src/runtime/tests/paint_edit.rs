@@ -947,7 +947,14 @@ fn sue_paint_pick_screen_color_sets_the_drawing_color() {
     // color is neither the drawing color a fresh studio has (black) nor
     // its sub color (white), so a pick that went wrong shows.
     let want = [37_u8, 142, 211];
-    let patch = sue_platform::screen::ScreenPatch::show(want, 240).expect("Sue's color patch");
+    let patch = match sue_platform::screen::ScreenPatch::show(want, 240) {
+        Ok(patch) => patch,
+        Err(sue_platform::screen::ScreenError::Unsupported) if !cfg!(windows) => {
+            println!("skipped: no color patch on this system");
+            return;
+        }
+        Err(error) => panic!("Sue's color patch: {error:?}"),
+    };
     let at = patch
         .spot(Duration::from_secs(5))
         .expect("a point of the patch shows its color");

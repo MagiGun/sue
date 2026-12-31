@@ -1070,15 +1070,20 @@ fn sue_paint_exports_an_mp4_with_its_sound_and_falls_back_to_avi() {
             "the fallback also includes audio"
         );
     }
-    // Where Windows has no H.264 encoder, the AVI is offered, and one line
-    // says what brings MP4.
+    // Where the system has no H.264 encoder, the AVI is offered, and one
+    // line says what brings MP4.
     sue_platform::movie::pretend_no_mp4_encoder(true);
     paint.command("file.export.movie");
     let texts = paint.settle(3);
+    let says = if cfg!(windows) {
+        "Media Feature Pack"
+    } else if sue_platform::movie::MP4_NEEDS_FFMPEG {
+        "Install ffmpeg"
+    } else {
+        "H.264 export is unavailable"
+    };
     assert!(
-        texts
-            .iter()
-            .any(|(text, _)| text.contains("Media Feature Pack")),
+        texts.iter().any(|(text, _)| text.contains(says)),
         "{texts:?}"
     );
     assert!(!texts.iter().any(|(text, _)| text == "MP4 (H.264)"));

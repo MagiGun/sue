@@ -108,15 +108,18 @@ fn big_figure_on_gpu(tag: &str) -> Option<(PaintDriver, sue_core::EntityId, u64)
         assert!(started.elapsed().as_secs() < 120, "the programs are made");
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
-    let mut found = None;
-    for _ in 0..40 {
+    // By the clock, not by frames: a slow GPU still makes programs.
+    let key = loop {
         paint.settle(1);
-        found = canvas_key(&mut paint);
-        if found.is_some() {
-            break;
+        if let Some(key) = canvas_key(&mut paint) {
+            break key;
         }
-    }
-    let key = found.expect("the GPU shows the picture");
+        assert!(
+            started.elapsed().as_secs() < 240,
+            "the GPU shows the picture"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    };
     paint.settle(2);
     Some((paint, layer, key))
 }
