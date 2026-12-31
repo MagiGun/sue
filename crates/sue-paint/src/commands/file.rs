@@ -412,6 +412,11 @@ fn export_cels(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
     paint.ask_export_cels(cx);
 }
 
+/// Fanzine Printing Data: the pages of the story for a printer.
+fn export_fanzine(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
+    paint.ask_fanzine(cx);
+}
+
 /// Batch export: a story's pages, else every open canvas.
 fn export_batch(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
     if paint.story_here(&cx.world.arena).is_some() {
@@ -867,6 +872,12 @@ pub(super) const COMMANDS: &[Command<SuePaint>] = &[
         "book",
         export_book,
     ),
+    c(
+        "file.export.fanzine",
+        "fanzine-ellipsis",
+        "book",
+        export_fanzine,
+    ),
     c("file.preflight", "preflight-ellipsis", "book", preflight),
     c(
         "file.export.webtoon",
@@ -1134,6 +1145,7 @@ mod tests {
             ("file.batch_convert", "Batch Convert Pictures..."),
             ("file.show_in_folder", "Show in Folder"),
             ("file.preflight", "Preflight..."),
+            ("file.export.fanzine", "Fanzine Printing Data..."),
         ] {
             assert_eq!(
                 crate::menus::label_of(&menus, name),

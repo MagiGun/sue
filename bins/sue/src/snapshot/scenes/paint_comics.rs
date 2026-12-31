@@ -1,5 +1,5 @@
 //! `SUE_SNAPSHOT_ONLY=comics`: a comic's pages on their way out: Export
-//! All Pages.
+//! All Pages, Fanzine Printing Data, Change Canvas Height and a tone.
 
 use super::super::Tour;
 use super::paint_dialogs::click;
@@ -45,6 +45,41 @@ pub(super) fn scenes(tour: &mut Tour<'_>) -> Result<(), String> {
     click(tour, "As shown now")?;
     click(tour, "Every layer comp")?;
     tour.shoot("comics-export-comps")?;
+    tour.paint_go(&["dialog/close"]);
+    tour.settle();
+    // For a printer: every page is looked at a little each frame.
+    tour.paint_command("file.export.fanzine");
+    for _ in 0..4 {
+        tour.settle();
+    }
+    tour.shoot("comics-fanzine")?;
+    tour.paint_go(&["dialog/close"]);
+    tour.settle();
+    // The canvas's height, cutting into the drawing of the first page.
+    tour.paint_command("story.first");
+    tour.settle();
+    tour.paint_command("edit.canvas_height");
+    tour.settle();
+    click(tour, "1,700")?;
+    let all = egui::Event::Key {
+        key: egui::Key::A,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: egui::Modifiers::COMMAND,
+    };
+    tour.camera.input.push(vec![all]);
+    let height = egui::Event::Text("1200".to_owned());
+    tour.camera.input.push(vec![height]);
+    tour.settle();
+    tour.shoot("comics-height")?;
+    tour.paint_go(&["dialog/close"]);
+    tour.settle();
+    // A tone in a selection.
+    tour.paint_command("select.all");
+    tour.paint_command("layer.new.tone");
+    tour.settle();
+    tour.shoot("comics-tone")?;
     tour.paint_go(&["dialog/close"]);
     tour.settle();
     Ok(())

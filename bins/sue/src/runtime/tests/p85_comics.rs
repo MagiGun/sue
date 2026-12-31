@@ -313,3 +313,86 @@ fn p85_a_tone_goes_into_the_layer_that_has_it() {
     let toned = top.property(sue_paint::effects::TONE);
     assert_eq!(toned.and_then(|value| value.as_bool()), Some(true));
 }
+
+#[test]
+fn p85_fanzine_printing_data_writes_what_a_printer_asks_for() {
+    let mut paint = book("p85-fanzine");
+    let depth = paint.runtime.engine.history.depth();
+    let opened = |paint: &mut PaintDriver| {
+        paint.command("file.export.fanzine");
+        paint.settle(12);
+    };
+    let saved = |paint: &mut PaintDriver, path: &Path| {
+        let purpose = &paint.runtime.pending_pick().expect("a save dialog").purpose;
+        assert_eq!(purpose, "story-fanzine");
+        answer(paint, path);
+    };
+    // As it is: one PDF, and the reasons a printer has against it.
+    opened(&mut paint);
+    for reason in [
+        "5 pages. A stapled book",
+        "The pages show no page numbers.",
+        "dpi is low.",
+    ] {
+        assert!(says(&mut paint, reason), "{reason}: {:?}", paint.settle(1));
+    }
+    paint.click_text("OK");
+    let dir = out(&paint, "fanzine-pdf");
+    saved(&mut paint, &dir.join("Book.pdf"));
+    assert_eq!(files(&dir), ["Book.pdf"]);
+
+    // A5 at 300 dpi in black ink, bound on the right, as pictures.
+    opened(&mut paint);
+    let drawn = paint
+        .settle(1)
+        .into_iter()
+        .map(|(text, _)| text)
+        .find(|text| text.starts_with("As drawn"))
+        .expect("the size the pages have");
+    paint.click_text(&drawn);
+    paint.settle(4);
+    paint.click_text("A5 (148 x 210 mm)");
+    super::paint_anim::fill(&mut paint, "Resolution", "300");
+    paint.click_text("Right");
+    paint.click_text("Full color");
+    paint.settle(4);
+    paint.click_text("Black and white");
+    paint.settle(4);
+    let shown = paint.settle(1);
+    assert!(
+        says(&mut paint, "154.0 x 216.0 mm, 1,819 x 2,551 px"),
+        "{:?}",
+        shown.iter().map(|(text, _)| text).collect::<Vec<_>>()
+    );
+    paint.click_text("OK");
+    let dir = out(&paint, "fanzine-black");
+    saved(&mut paint, &dir.join("Book.pdf"));
+
+    for (write, name, extension) in [
+        ("Numbered PNG files", "fanzine-png", "png"),
+        ("Numbered TIFF files", "fanzine-tiff", "tiff"),
+    ] {
+        // What was chosen for this story is still chosen.
+        opened(&mut paint);
+        let now = if extension == "png" {
+            "One PDF"
+        } else {
+            "Numbered PNG files"
+        };
+        paint.click_text(now);
+        paint.settle(4);
+        paint.click_text(write);
+        paint.settle(4);
+        paint.click_text("OK");
+        let dir = out(&paint, name);
+        saved(&mut paint, &dir.join(format!("Book.{extension}")));
+        let all: Vec<String> = (1..=5)
+            .map(|n| format!("Book-{n:03}.{extension}"))
+            .collect();
+        assert_eq!(files(&dir), all);
+        for file in all {
+            assert_eq!(size(&dir.join(file)), (1819, 2551));
+        }
+    }
+    assert_eq!(paint.runtime.engine.history.depth(), depth);
+}

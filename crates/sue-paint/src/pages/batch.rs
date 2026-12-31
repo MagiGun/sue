@@ -247,7 +247,7 @@ fn folder_names(names: &[String]) -> Vec<String> {
 /// The part of a page `size` pixels large that is written: `half` of two
 /// pages combined or all of it, up to the `trim` line when there is one.
 /// Left, top, width and height.
-fn area(size: [u32; 2], half: Option<usize>, trim: Option<[f32; 4]>) -> [u32; 4] {
+pub(super) fn area(size: [u32; 2], half: Option<usize>, trim: Option<[f32; 4]>) -> [u32; 4] {
     let [width, height] = size;
     let across = if half.is_some() { width / 2 } else { width };
     let left = match half {
@@ -266,7 +266,10 @@ fn area(size: [u32; 2], half: Option<usize>, trim: Option<[f32; 4]>) -> [u32; 4]
 }
 
 /// `flat` cut to `area`.
-fn cut(flat: &RasterTile2D, [left, top, width, height]: [u32; 4]) -> Option<RasterTile2D> {
+pub(super) fn cut(
+    flat: &RasterTile2D,
+    [left, top, width, height]: [u32; 4],
+) -> Option<RasterTile2D> {
     if [left, top, width, height] == [0, 0, flat.width(), flat.height()] {
         return Some(flat.clone());
     }
@@ -379,6 +382,45 @@ fn spread_size(picture: &mut PictureSettings) {
     }
 }
 
+/// The rows that choose the pages of a book of `total`: all, or from one
+/// to another.
+pub(super) fn range_rows(
+    form: &mut sue_wm::ui::FormGrid<'_, '_>,
+    salt: &str,
+    range: &mut Option<[usize; 2]>,
+    total: usize,
+    theme: &Theme,
+) {
+    if total < 2 {
+        return;
+    }
+    form.row(&bare(tr!("pages")), |ui| {
+        let options = [tr!("all"), tr!("export-pages-range")];
+        let chosen = Some(usize::from(range.is_some()));
+        let shown = segmented(salt, &options, chosen).show(ui, theme);
+        if let Some(picked) = shown.picked {
+            *range = (picked == 1).then_some([1, total]);
+        }
+    });
+    let Some(range) = range else {
+        return;
+    };
+    let rows = [
+        ("from", tr!("export-pages-from")),
+        ("to", tr!("export-pages-to")),
+    ];
+    for ((end, label), value) in rows.into_iter().zip(range) {
+        form.row(&label, |ui| {
+            let mut number = *value as f64;
+            number_field((salt, end), &mut number)
+                .range(1.0..=total as f64)
+                .label(&label)
+                .show(ui, theme);
+            *value = number.round() as usize;
+        });
+    }
+}
+
 /// The Export All Pages dialog.
 #[derive(Clone, Debug)]
 pub(crate) struct ExportPages {
@@ -454,7 +496,14 @@ impl ExportPages {
                     }
                 }
             });
-            self.pages_row(form, theme);
+            let total = self.book.total();
+            range_rows(
+                form,
+                "export-pages-range",
+                &mut self.settings.range,
+                total,
+                theme,
+            );
             if self.bleed && !layered {
                 form.row(&tr!("export-pages-area"), |ui| {
                     let options = [tr!("export-pages-whole"), tr!("export-pages-trim")];
@@ -515,38 +564,6 @@ impl ExportPages {
         );
         note(ui, &text, theme);
         Outcome::Open
-    }
-
-    fn pages_row(&mut self, form: &mut sue_wm::ui::FormGrid<'_, '_>, theme: &Theme) {
-        let total = self.book.total();
-        if total < 2 {
-            return;
-        }
-        form.row(&bare(tr!("pages")), |ui| {
-            let options = [tr!("all"), tr!("export-pages-range")];
-            let chosen = Some(usize::from(self.settings.range.is_some()));
-            let shown = segmented("export-pages-range", &options, chosen).show(ui, theme);
-            if let Some(picked) = shown.picked {
-                self.settings.range = (picked == 1).then_some([1, total]);
-            }
-        });
-        let Some(range) = &mut self.settings.range else {
-            return;
-        };
-        let rows = [
-            ("export-pages-from", tr!("export-pages-from")),
-            ("export-pages-to", tr!("export-pages-to")),
-        ];
-        for ((id, label), value) in rows.into_iter().zip(range) {
-            form.row(&label, |ui| {
-                let mut number = *value as f64;
-                number_field(id, &mut number)
-                    .range(1.0..=total as f64)
-                    .label(&label)
-                    .show(ui, theme);
-                *value = number.round() as usize;
-            });
-        }
     }
 
     fn comp_rows(&mut self, form: &mut sue_wm::ui::FormGrid<'_, '_>, theme: &Theme) {

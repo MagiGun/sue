@@ -5,6 +5,7 @@
 //! Preview for Binding, and exporting every page.
 
 pub(crate) mod batch;
+pub(crate) mod fanzine;
 pub(crate) mod publishing;
 
 use std::path::Path;

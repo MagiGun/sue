@@ -1279,6 +1279,7 @@ impl SuePaint {
             "save-as" => self.save_as_to(cx, path),
             "duplicate-clip" => self.duplicate_clip_to(cx, path),
             "story-pages" => self.export_pages(cx, path),
+            "story-fanzine" => self.export_fanzine(cx, path),
             "book-pdf" => self.export_book(cx, path, false),
             "book-epub" => self.export_book(cx, path, true),
             "anim-gif" => self.export_animation(cx, path, true),

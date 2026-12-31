@@ -49,7 +49,26 @@ impl SuePaint {
 }
 
 impl Preflight {
-    fn new(arena: &Arena, source: EntityId, all: bool) -> Self {
+    /// Looks at a little more of the book each time it is called, for the
+    /// list of another dialog: what was found so far with the page it is
+    /// about, and whether that is all.
+    pub(crate) fn listed(&mut self, arena: &Arena) -> (Vec<(EntityId, String)>, bool) {
+        // That dialog measures the resolution at its own size.
+        self.target = 0.0;
+        self.advance(arena, None);
+        let found = self
+            .pages
+            .iter()
+            .flat_map(|page| {
+                page.findings
+                    .iter()
+                    .map(|finding| (page.id, finding.message.clone()))
+            })
+            .collect();
+        (found, self.ready())
+    }
+
+    pub(crate) fn new(arena: &Arena, source: EntityId, all: bool) -> Self {
         let ids = story::story_of(arena, source)
             .map(|book| story::pages(arena, book))
             .filter(|pages| pages.contains(&source))

@@ -35,6 +35,7 @@ mod new;
 mod pattern;
 pub(crate) mod poses;
 mod preflight;
+pub(crate) use preflight::Preflight;
 mod pressure;
 mod recover_lettering;
 mod register;
@@ -108,6 +109,8 @@ pub(crate) enum Dialog {
     Pages(PagesDialog),
     /// Export All Pages (Clip Studio Paint EX).
     ExportPages(Box<crate::pages::batch::ExportPages>),
+    /// Fanzine Printing Data: the pages of a story for a printer.
+    Fanzine(Box<crate::pages::fanzine::Fanzine>),
     /// Layer Comps (Clip Studio Paint EX).
     Comps(CompsDialog),
     /// The exposure sheet (Clip Studio Paint EX).
@@ -509,6 +512,7 @@ impl Dialog {
             Dialog::Template(_) => Look::new(tr!("register-template"), Form, ok()),
             Dialog::WebtoonDisplay(_) => Look::new(tr!("webtoon-display-settings"), Form, ok()),
             Dialog::ExportPages(_) => Look::new(tr!("export-all-pages"), Form, ok()),
+            Dialog::Fanzine(_) => Look::new(tr!("fanzine-title"), Form, ok()),
             Dialog::SelectBy(kind, _) => Look::new(
                 match kind {
                     0 | 4 => tr!("expand-selected-area-2"),
@@ -937,6 +941,7 @@ impl SuePaint {
             Dialog::Gamut(tolerance, all) => gamut_ui(ui, tolerance, all, theme),
             Dialog::Webtoon(form) => form.show(ui, cx, theme),
             Dialog::ExportPages(form) => form.show(ui, theme),
+            Dialog::Fanzine(form) => form.show(ui, &cx.world.arena, theme),
             Dialog::DivideFrame(spec) => crate::comic::divide_frame_ui(ui, spec, theme),
             Dialog::Timeline(rate, length) => timeline_ui(ui, rate, length, theme),
             Dialog::Shape3D(kind) => shape_3d_ui(ui, kind, theme),
@@ -1096,6 +1101,7 @@ impl SuePaint {
             Dialog::Grid(picture, grid) => Self::grid_ok(cx, picture, grid),
             Dialog::Webtoon(form) => self.accept_webtoon(cx, form),
             Dialog::ExportPages(form) => self.export_pages_ok(cx, *form),
+            Dialog::Fanzine(form) => self.fanzine_ok(cx, *form),
             Dialog::DivideFrame(spec) => self.divide_frame_ok(cx, &spec),
             Dialog::Shape3D(kind) => self.shape_3d_ok(cx, kind),
             Dialog::Timeline(rate, length) => self.timeline_ok(cx, rate, length),
@@ -1171,6 +1177,7 @@ impl SuePaint {
             | Dialog::Gamut(..)
             | Dialog::Webtoon(..)
             | Dialog::ExportPages(_)
+            | Dialog::Fanzine(_)
             | Dialog::Timeline(..)
             | Dialog::Shape3D(_)
             | Dialog::Workspace(_)
