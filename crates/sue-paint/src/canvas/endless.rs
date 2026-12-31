@@ -36,7 +36,7 @@ mod tiles;
 
 /// What a frame may take to read lines from the document. A drawing of
 /// any size opens over a few frames, none of them long.
-const READING: Duration = Duration::from_millis(4);
+const READING: Duration = Duration::from_millis(2);
 
 /// How long the view takes to another place, for each level there is to
 /// go, and at the most.
@@ -87,6 +87,15 @@ impl Plane {
     /// Brings what is known of the lines in step with `arena`, some of it
     /// at a time; `true` once it is.
     fn follow(&mut self, arena: &Arena, picture: EntityId) -> bool {
+        let known = self.shared.world.try_read();
+        if known.is_ok_and(|world| world.is_up_to_date(arena) && world.stamp() == self.stamp) {
+            // Most frames: nothing to ask the workers for.
+            if !self.recent.is_empty() {
+                self.recent.clear();
+            }
+            self.tiles.forget();
+            return true;
+        }
         self.shared.wanted.store(true, Ordering::Relaxed);
         let Ok(mut world) = self.shared.world.try_write() else {
             // A worker is looking; it will not be long.

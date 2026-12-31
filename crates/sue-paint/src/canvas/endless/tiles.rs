@@ -16,7 +16,7 @@ use sue_core::clock::Instant;
 use sue_core::{EntityId, JobHandle, JobPool};
 use sue_picture::endless::live::{self, Live};
 use sue_picture::endless::tile::{self, RIM, SIDE, Shown, Tile};
-use sue_picture::endless::{CELL, Cell, Change, Gone, World};
+use sue_picture::endless::{CELL, Cell, Change, World};
 use sue_platform::TextureUpload;
 
 use super::place::{Place, SIZE};
@@ -30,6 +30,9 @@ const LOOK_AGAIN: Duration = Duration::from_millis(8);
 /// The memory the tiles of one canvas may take that are not in sight.
 const MEMORY: usize = 192 << 20;
 
+/// With more lines than this new at once every tile counts as old.
+const MANY: usize = 256;
+
 /// How many levels further out are looked for something to show in the
 /// place of a tile that is not there yet.
 const OUT: u32 = 12;
@@ -42,7 +45,7 @@ pub(super) fn pool() -> &'static JobPool {
 }
 
 /// Lets go of what takes long to let go of, elsewhere.
-pub(super) fn let_go(gone: Gone) {
+pub(super) fn let_go(gone: impl Send + 'static) {
     if pool().threads() > 0 {
         // Nobody asks how it went.
         let _ = pool().spawn("Endless canvas", move |_| {
@@ -371,11 +374,13 @@ impl Tiles {
     /// Takes in what is different about the lines, `stamp` being their
     /// state now.
     pub fn follow(&mut self, change: &Change, stamp: u64) {
+        // So many of them are not worth a look at each.
+        let all = change.lines.len() > MANY;
         for (cell, made) in &mut self.made {
-            made.stale |= change.shows_in(cell);
+            made.stale = made.stale || all || change.shows_in(cell);
         }
         for making in &mut self.making {
-            if change.shows_in(&making.cell) {
+            if all || change.shows_in(&making.cell) {
                 making.least = stamp;
             }
         }
@@ -709,10 +714,15 @@ impl Tiles {
     /// Lets the tiles go that were in sight the longest ago when there
     /// are too many, and takes the layers of those out of sight together.
     fn trim(&mut self, around: &[Cell]) {
-        for made in self.made.values_mut() {
-            if made.used + 120 < self.frame {
-                made.tile = None;
-            }
+        let old = |made: &&mut Made| made.used + 120 < self.frame;
+        let apart: Vec<Tile> = self
+            .made
+            .values_mut()
+            .filter(old)
+            .filter_map(|made| made.tile.take())
+            .collect();
+        if !apart.is_empty() {
+            let_go(apart);
         }
         let keep: HashSet<&Cell> = self.sight.iter().chain(around).collect();
         let mut rest: Vec<(u64, usize, Cell)> = self
@@ -726,13 +736,15 @@ impl Tiles {
             return;
         }
         rest.sort_by_key(|(used, ..)| *used);
+        let mut gone = Vec::new();
         for (_, size, cell) in rest {
             if bytes <= MEMORY / 2 {
                 break;
             }
-            self.made.remove(&cell);
+            gone.extend(self.made.remove(&cell));
             bytes = bytes.saturating_sub(size.max(1));
         }
+        let_go(gone);
     }
 
     /// What `look` shows, drawn; `true` when some of it is still to be

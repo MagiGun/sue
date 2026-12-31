@@ -75,6 +75,9 @@ pub(super) struct Layer {
     stamp: u64,
     lines: usize,
     far: Mutex<HashMap<Cell, Far>>,
+    /// The cells still to be read, the last one first, when there was no
+    /// time for all of them, and the state of the document they are of.
+    left: Option<(u64, Vec<EntityId>)>,
 }
 
 #[derive(Debug)]
@@ -171,6 +174,7 @@ impl Layer {
             stamp: 0,
             lines: 0,
             far: Mutex::default(),
+            left: None,
         }
     }
 
@@ -552,6 +556,29 @@ impl World {
 impl Layer {
     /// Reads the cells that are not as they were.
     fn follow(&mut self, arena: &Arena, late: &dyn Fn() -> bool, change: &mut Change) {
+        let mut left = match self.left.take() {
+            Some((revision, left)) if revision == arena.revision() => left,
+            _ => {
+                if !self.let_go(arena, late, change) {
+                    return;
+                }
+                let mut left = arena.relations().targets(self.id, store::CELLS);
+                left.reverse();
+                left
+            }
+        };
+        while let Some(id) = left.pop() {
+            if self.read(arena, id, change) && late() {
+                change.more = true;
+                break;
+            }
+        }
+        self.left = Some((arena.revision(), left));
+    }
+
+    /// Lets go of the cells that are gone; `false` when there was no time
+    /// for all of them.
+    fn let_go(&mut self, arena: &Arena, late: &dyn Fn() -> bool, change: &mut Change) -> bool {
         let now = arena.relations().targets(self.id, store::CELLS);
         let there: HashSet<EntityId> = now.iter().copied().collect();
         let gone: Vec<EntityId> = self
@@ -573,16 +600,11 @@ impl Layer {
                 }
                 if late() {
                     change.more = true;
-                    return;
+                    return false;
                 }
             }
         }
-        for id in now {
-            if self.read(arena, id, change) && late() {
-                change.more = true;
-                return;
-            }
-        }
+        true
     }
 
     /// Reads the cell `id` if it is not as it was; `true` when it did.

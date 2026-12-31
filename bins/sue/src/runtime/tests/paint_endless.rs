@@ -780,6 +780,7 @@ fn endless_cost() {
             ms(sharp.saturating_sub(moved))
         );
     };
+    run(&mut driver, "an empty one, at rest", vec![Vec::new(); 60]);
     let lines = many(levels);
     let arena = &driver.runtime.engine.world.arena;
     let layer = arena
@@ -848,5 +849,29 @@ fn endless_cost() {
     for name in ["edit.undo", "edit.redo", "edit.undo"] {
         command(&mut driver, name);
         run(&mut driver, name, Vec::new());
+    }
+    // One that never lifts, and the largest brush.
+    let scribble = |turns: f32, count: usize| {
+        let at = |step: usize| {
+            let t = step as f32 / count as f32;
+            let (sin, cos) = (t * turns * std::f32::consts::TAU).sin_cos();
+            middle + vec2(cos * 420.0 * (0.4 + t), sin * 300.0 * (0.4 + t))
+        };
+        let mut stroke = vec![
+            vec![Event::PointerMoved(at(0))],
+            vec![Eye::press(at(0), true)],
+        ];
+        stroke.extend((1..=count).map(|step| vec![Event::PointerMoved(at(step))]));
+        stroke.push(vec![Eye::press(at(count), false)]);
+        stroke
+    };
+    command(&mut driver, "subtool.pen.G-pen");
+    run(&mut driver, "a scribble of 15 s", scribble(20.0, 900));
+    // Each press is a fifth more, from 10 px.
+    for (name, presses) in [("a line 220 px wide", 17), ("one 2000 px wide", 13)] {
+        for _ in 0..presses {
+            command(&mut driver, "brush.bigger");
+        }
+        run(&mut driver, name, scribble(1.0, 90));
     }
 }
