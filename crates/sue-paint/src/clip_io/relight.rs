@@ -200,14 +200,14 @@ impl Checked {
         }
         let light = doc.layer_at(path)?;
         let base = doc.layer_at(&source)?;
+        let settings = shading::Settings::from_recipe(recipe.settings)?;
         if path.0.len() > MAX_DEPTH
             || !light.clipped()
             || base.clipped()
-            || light.composite != composite_of(BlendMode::Multiply)
+            || light.composite != composite_of(settings.blend())
             || !self.unique(doc, light)
             || !self.unique(doc, base)
             || recipe.stamp.len() != 32
-            || shading::Settings::from_recipe(recipe.settings).is_none()
             || recipe
                 .origin
                 .iter()

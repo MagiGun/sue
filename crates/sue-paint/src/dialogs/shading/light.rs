@@ -1,5 +1,5 @@
 //! Aim a distant light on a reduced copy. Hue and strength are applied
-//! in the same order as the clipped Multiply layer.
+//! in the same order as the clipped shadow layer.
 use egui::{ColorImage, Pos2, Rect, Sense, Stroke, TextureHandle, TextureOptions, Ui, Vec2, vec2};
 use std::sync::Arc;
 use sue_picture::shading::{self, Settings, layer::Prepared};
@@ -93,8 +93,13 @@ impl Input {
                 let alpha = ((u32::from(src[3]) * 255 + base / 2) / base).min(255);
                 let alpha = (alpha * u32::from(existing) + 127) / 255;
                 for k in 0..3 {
-                    let mix = 255 * 255 - alpha * (255 - u32::from(src[k]));
-                    dest[k] = ((u32::from(dest[k]) * mix + 32512) / 65025) as u8;
+                    let (under, over) = (u32::from(dest[k]), u32::from(src[k]));
+                    dest[k] = if settings.ramp.is_some() {
+                        ((under * (255 - alpha) + over * alpha + 127) / 255) as u8
+                    } else {
+                        let mix = 255 * 255 - alpha * (255 - over);
+                        ((under * mix + 32512) / 65025) as u8
+                    };
                 }
             }
         }

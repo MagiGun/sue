@@ -14,9 +14,9 @@ use sue_wm::ArenaEdit;
 pub(super) fn canvas_tool() -> Tool {
     tool(
         "sue_canvas",
-        "Create a picture or add a raster layer (both return its ID in layer), apply or adjust Shading Assist by layer UUID, or shade neighboring flat colors together or add a timeline to a still. Use seek with frame to stop and move the displayed playhead. Use exposures to list animation folders, then with layer to list held drawings. move_exposure shifts a single assignment inside its allowed range. For a ready-to-draw world use sue_action kind template with id world.",
+        "Create a picture or add a raster layer (both return its ID in layer), apply or adjust Shading Assist by layer UUID, or shade neighboring flat colors together or add a timeline to a still. Use ramp with color to read the colors a painter would shade it with. Use seek with frame to stop and move the displayed playhead. Use exposures to list animation folders, then with layer to list held drawings. move_exposure shifts a single assignment inside its allowed range. For a ready-to-draw world use sue_action kind template with id world.",
         json!({
-            "action":{"enum":["new","layer","timeline","shade","seek","exposures","move_exposure"]},"name":{"type":"string"},
+            "action":{"enum":["new","layer","timeline","shade","ramp","seek","exposures","move_exposure"]},"name":{"type":"string"},
             "width":{"type":"integer","minimum":1,"maximum":8192},"height":{"type":"integer","minimum":1,"maximum":8192},
             "transparent":{"type":"boolean"},
             "color_depth":{"enum":[8,16],"description":"Bits a channel of a new picture. Defaults to 8."},
@@ -32,7 +32,13 @@ pub(super) fn canvas_tool() -> Tool {
         "elevation":{"type":"number","minimum":0,"maximum":90},"reach":{"type":"number","minimum":1,"maximum":2048},
         "strength":{"type":"number","minimum":0,"maximum":1},"detail":{"type":"number","minimum":0,"maximum":1},
         "regions":{"type":"boolean"},"bands":{"type":"integer","minimum":0,"maximum":8,"description":"0 for smooth shading."},
-        "color":{"type":"string","pattern":"^#[0-9a-fA-F]{6}$"},
+        "color":{"type":"string","pattern":"^#[0-9a-fA-F]{6}$","description":"One shadow color for shade, or the base color of ramp."},
+        "ramp":{"description":"Shadow colors worked out from each flat color instead of one color. A name, or light (-1 cool to 1 warm), turn (degrees the shadow's hue turns) and depth.","anyOf":[
+            {"enum":["skin","hair","cloth","metal","leaves"]},
+            {"type":"object","properties":{"start":{"enum":["skin","hair","cloth","metal","leaves"]},
+                "light":{"type":"number","minimum":-1,"maximum":1},"turn":{"type":"number","minimum":0,"maximum":90},
+                "depth":{"type":"number","minimum":0,"maximum":1}},"additionalProperties":false}]},
+        "steps":{"type":"integer","minimum":0,"maximum":8,"description":"Ramp only. 0 for the six named tones, or 2 to 8 flat colors."},
             "frames":{"type":"integer","minimum":1,"maximum":100000}
         }),
         &["action"],
@@ -206,6 +212,7 @@ impl Session {
                 return Ok(result);
             }
             Some("shade") => return self.shade(a),
+            Some("ramp") => return shading::ramp(a),
             Some("layer") => {
                 let pic = self.picture()?;
                 let (spawn, layer) = doc::add_raster_layer(

@@ -499,7 +499,7 @@ fn sue_paint_palette_menu_sits_top_left_and_hides_its_palette() {
 }
 
 /// Every palette that can show in Sue Paint's dock, by key and name.
-const PALETTES: [(&str, &str); 21] = [
+const PALETTES: [(&str, &str); 22] = [
     ("sub_tool", "Sub Tool"),
     ("tool_property", "Tool Property"),
     ("brush_grid", "Brush Size"),
@@ -509,6 +509,7 @@ const PALETTES: [(&str, &str); 21] = [
     ("color_set", "Color Set"),
     ("intermediate_color", "Intermediate Color"),
     ("approximate_color", "Approximate Color"),
+    ("shading_ramp", "Shading Ramp"),
     ("color_history", "Color History"),
     ("navigator", "Navigator"),
     ("sub_view", "Sub View"),

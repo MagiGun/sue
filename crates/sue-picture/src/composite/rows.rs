@@ -116,13 +116,23 @@ pub(super) fn fold_picked(layers: &[Layer<'_>], picks: &[Pick], x: u32, y: u32) 
 }
 
 /// The base is already isolated. Interpolate its straight RGB toward
-/// Multiply by the light's own coverage only. Keep the base alpha for
-/// compositing the result over the backdrop and for later clips.
+/// Multiply (or the light's own color, a Normal one) by the light's own
+/// coverage only. Keep the base alpha for compositing the result over the
+/// backdrop and for later clips.
 #[inline]
-pub(crate) fn shade(color: &mut [f32; 4], light: [f32; 4], opacity: f32) {
+pub(crate) fn shade(
+    color: &mut [f32; 4],
+    light: [f32; 4],
+    blend: sue_model::BlendMode,
+    opacity: f32,
+) {
     let strength = light[3] * opacity;
     for channel in 0..3 {
-        let mixed = color[channel] * light[channel];
+        let mixed = if blend == sue_model::BlendMode::Normal {
+            light[channel]
+        } else {
+            color[channel] * light[channel]
+        };
         color[channel] += (mixed - color[channel]) * strength;
     }
 }
@@ -144,6 +154,7 @@ pub(super) fn lay(
             shade(
                 &mut state.color,
                 light,
+                layer.style.blend,
                 layer.effects.laid_opacity(layer.style.opacity),
             );
         }
@@ -776,7 +787,12 @@ fn lay_plain(
     };
     if layer.shade {
         if state.color[3] > 0.0 {
-            shade(&mut state.color, source, layer.style.opacity);
+            shade(
+                &mut state.color,
+                source,
+                layer.style.blend,
+                layer.style.opacity,
+            );
         }
         return;
     }

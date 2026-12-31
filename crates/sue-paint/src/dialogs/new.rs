@@ -92,6 +92,10 @@ pub(crate) fn new_presets() -> PresetLibrary {
         (tr!("square-post"), 2048, 2048, 72.0, true),
         (tr!("transparent-sprite"), 512, 512, 72.0, false),
         (tr!("webtoon-800-x-12800"), 800, 12800, 72.0, true),
+        (tr!("profile-picture"), 1000, 1000, 72.0, true),
+        (tr!("banner"), 1500, 500, 72.0, true),
+        (tr!("wallpaper"), 3840, 2160, 72.0, true),
+        (tr!("phone-wallpaper"), 1440, 3200, 72.0, true),
     ] {
         library.add(Preset::new(
             name,
@@ -1934,6 +1938,18 @@ mod tests {
         let spec = dialog.spec();
         assert_eq!((spec.width, spec.height, spec.paper), (512, 512, None));
         assert!(library.for_target(NEW_PRESET_TARGET).count() >= 5);
+        for (name, width, height) in [
+            ("Profile Picture", 1000, 1000),
+            ("Banner", 1500, 500),
+            ("Wallpaper", 3840, 2160),
+            ("Phone Wallpaper", 1440, 3200),
+        ] {
+            let mut dialog = NewDialog::new(&NewPicture::default());
+            dialog.apply_preset(library.get(NEW_PRESET_TARGET, name).unwrap());
+            let spec = dialog.spec();
+            assert_eq!((spec.width, spec.height), (width, height), "{name}");
+            assert!(spec.paper.is_some() && spec.dpi == 72.0, "{name}");
+        }
         for (name, width, height, dpi) in SIZES.iter().skip(1) {
             assert!(*width > 0 && *height > 0 && *dpi > 0.0, "{name}");
         }

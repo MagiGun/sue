@@ -1,5 +1,6 @@
 //! Capture one drawing for Shading Assist, render off the UI thread and
-//! insert a clipped Multiply layer. No arena or history goes to the worker.
+//! insert a clipped layer: Multiply for one shadow color, Normal for each
+//! color's own. No arena or history goes to the worker.
 
 use sue_core::txn::SpawnEntity;
 use sue_core::{
@@ -12,9 +13,12 @@ use super::{MAX_PIXELS, Settings};
 use crate::{anim, doc, select::Selection, three::world};
 
 mod group;
+#[cfg(test)]
+mod own_tests;
 mod recipe;
 #[cfg(test)]
 mod tests;
+pub(crate) use recipe::blend;
 pub use recipe::{Rendered, link, valid_selection};
 
 /// The input shared by preview and final render. The source and mask
@@ -428,7 +432,8 @@ impl Prepared {
         if self.existing.is_some() {
             return Err(tr!("shade-light-edited"));
         }
-        self.spawn(arena, shadow).map(|(edit, id, _)| (edit, id))
+        self.spawn(arena, shadow, BlendMode::Multiply)
+            .map(|(edit, id, _)| (edit, id))
     }
 
     fn validate(&self, arena: &Arena, shadow: &RasterTile2D) -> Result<(), String> {
@@ -446,6 +451,7 @@ impl Prepared {
         &self,
         arena: &Arena,
         shadow: RasterTile2D,
+        blend: BlendMode,
     ) -> Result<(doc::Edit, EntityId, EntityId), String> {
         let stale = || tr!("shade-layer-stale");
         let (page, source) = (self.picture, self.base);
@@ -453,7 +459,7 @@ impl Prepared {
         let name = tr!("shade-layer-name");
         let entity = Entity::new(&name, shadow)
             .with_class(class::LAYER)
-            .with_property(picture::BLEND, BlendMode::Multiply.name())
+            .with_property(picture::BLEND, blend.name())
             .with_property(picture::CLIP, true)
             .with_property(picture::X, self.offset[0])
             .with_property(picture::Y, self.offset[1])
@@ -463,26 +469,37 @@ impl Prepared {
         if !self.bundle.is_empty() || doc::is_folder(arena, source) {
             return group::add(self, arena, entity, edit);
         }
-        let edit = if anim::cel_folder(arena, source).is_some() {
-            let (wrap, folder) = doc::new_folder(arena, page, Some(source), true);
-            let keys = anim::cels::wrap_cel(arena, page, source, folder).ok_or_else(stale)?;
-            // new_folder uses the midpoint above the source. Insert the
-            // shadow between them in that same transaction.
-            let low = &arena
-                .relations()
-                .get(page, CHILD, source)
-                .ok_or_else(stale)?
-                .order;
-            let high = doc::key_above(arena, page, Some(source));
-            let order = OrderKey::between(Some(low), Some(&high));
-            let spawn = SpawnEntity::new(entity)
-                .with_relation(Relation::new(page, CHILD, id).ordered(order))
-                .with_relation(Relation::new(folder, doc::MEMBER, id));
-            edit.then(wrap).then(keys).then(spawn)
-        } else {
-            let added = edit.then(doc::landed(arena, page, Some(source), entity));
-            super::timing::expose(arena, page, self.shadow().unwrap_or(source), id, added)
-        };
+        let shown = self.shadow().unwrap_or(source);
+        let edit = above(arena, page, source, shown, entity, edit).ok_or_else(stale)?;
         Ok((edit, id, source))
     }
+}
+
+/// Puts the clipped `entity` right above `source`, shown whenever `shown`
+/// is. A cel becomes a folder cel holding both, with the same exposures
+/// and drawing mark; `None` when it cannot, as one no frame shows.
+pub(crate) fn above(
+    arena: &Arena,
+    page: EntityId,
+    source: EntityId,
+    shown: EntityId,
+    entity: Entity,
+    edit: doc::Edit,
+) -> Option<doc::Edit> {
+    let id = entity.id();
+    if anim::cel_folder(arena, source).is_none() {
+        let added = edit.then(doc::landed(arena, page, Some(source), entity));
+        return Some(super::timing::expose(arena, page, shown, id, added));
+    }
+    let (wrap, folder) = doc::new_folder(arena, page, Some(source), true);
+    let keys = anim::cels::wrap_cel(arena, page, source, folder)?;
+    // new_folder uses the midpoint above the source. Insert the layer
+    // between them in that same transaction.
+    let low = &arena.relations().get(page, CHILD, source)?.order;
+    let high = doc::key_above(arena, page, Some(source));
+    let order = OrderKey::between(Some(low), Some(&high));
+    let spawn = SpawnEntity::new(entity)
+        .with_relation(Relation::new(page, CHILD, id).ordered(order))
+        .with_relation(Relation::new(folder, doc::MEMBER, id));
+    Some(edit.then(wrap).then(keys).then(spawn))
 }

@@ -4,7 +4,7 @@
 
 use egui::{CornerRadius, Id, Rect, Sense, Ui, UiBuilder, pos2, vec2};
 use sue_wm::ui::{self, Density, Radius, Space};
-use sue_wm::{Theme, WheelColor};
+use sue_wm::{AppletContext, Theme, WheelColor};
 
 use crate::color::{self, Hsv};
 use crate::colorsets::SliderMode;
@@ -119,13 +119,20 @@ impl SuePaint {
         self.transparent = false;
     }
 
-    pub(crate) fn color_panel(&mut self, ui: &mut Ui, rect: Rect, theme: &Theme) {
+    pub(crate) fn color_panel(
+        &mut self,
+        ui: &mut Ui,
+        rect: Rect,
+        cx: &mut AppletContext<'_>,
+        theme: &Theme,
+    ) {
         // The wheel is this palette's own; the rest can be torn off.
         let tabs = [
             (Palette::Color.title(), Palette::Color.symbol(), true, None),
             tearable(Palette::ColorSlider),
             tearable(Palette::Intermediate),
             tearable(Palette::Approximate),
+            tearable(Palette::Ramp),
         ];
         let (body, tab) = self.torn_header(ui, rect, &tabs, self.color_tab, theme);
         self.color_tab = tab;
@@ -134,6 +141,7 @@ impl SuePaint {
             0 => self.color_wheel(ui, body, theme),
             2 => self.intermediate_colors(ui, body, theme),
             3 => self.approximate_colors(ui, body, theme),
+            4 => self.ramp_panel(ui, body, cx, theme),
             _ => {
                 let mut inner = child(ui, body, "color-sliders");
                 self.color_sliders(&mut inner, theme);

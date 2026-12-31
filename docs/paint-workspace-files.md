@@ -50,7 +50,7 @@ newer Sue opens in an older one.
 Palettes are named by their keys: `command_bar`, `tool`, `sub_tool`,
 `tool_property`, `brush_grid` (Brush Size), `brush_size` (Tool
 Sliders), `color` (Color Wheel), `color_slider`, `color_set`,
-`intermediate_color`, `approximate_color`, `color_history`,
+`intermediate_color`, `approximate_color`, `shading_ramp`, `color_history`,
 `navigator`, `sub_view`, `layer`, `layer_property`, `history`,
 `animation_cels`, `timeline`, `auto_action`, `item_bank`, `info`,
 `material`.

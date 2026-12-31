@@ -9,6 +9,8 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
 use super::{Dialog, Footer, Outcome};
+use crate::panels::ramp;
+use crate::ramp::Look;
 use crate::studio::SuePaint;
 use egui::Ui;
 use sue_core::{JobError, JobHandle, JobPool};
@@ -231,6 +233,17 @@ impl SuePaint {
     }
 }
 
+/// One shadow color for all, or each color's own. Its own color covers
+/// what is under it, so it starts at full strength.
+fn from_each(settings: &mut Settings, own: bool) {
+    settings.ramp = own.then(Look::default);
+    settings.strength = if own {
+        1.0
+    } else {
+        Settings::default().strength
+    };
+}
+
 fn controls(ui: &mut Ui, settings: &mut Settings, reach: f32, theme: &Theme) {
     let defaults = Settings {
         reach,
@@ -335,12 +348,46 @@ fn controls(ui: &mut Ui, settings: &mut Settings, reach: f32, theme: &Theme) {
         }
         settings.bands = bands as u8;
         form.row(&tr!("shade-color"), |ui| {
-            let [r, g, b] = settings.color;
-            let mut rgba = [r, g, b, 255];
-            if sue_wm::color_button(ui, "shade-color", &mut rgba, false, theme).changed {
-                settings.color = [rgba[0], rgba[1], rgba[2]];
+            let mut own = usize::from(settings.ramp.is_some());
+            let names = [tr!("shade-one-color"), tr!("shade-own-colors")];
+            let response = ui::dropdown("shade-source", &mut own, &names)
+                .label(&tr!("shade-color"))
+                .show(ui, theme);
+            let changed = response.changed();
+            ui::tooltip(
+                response,
+                &ui::Tip::new(&tr!("shade-color")).help(&tr!("shade-own-help")),
+                theme,
+            );
+            if changed {
+                from_each(settings, own == 1);
             }
         });
+        if let Some(look) = &mut settings.ramp {
+            form.row(&tr!("ramp-start"), |ui| {
+                let width = ui.available_width();
+                ramp::start_menu(ui, look, width, theme);
+            });
+            for bar in ramp::LookBar::all(*look) {
+                form.row(&bar.name, |ui| {
+                    let mut value = bar.value;
+                    let response = bar.slider(&mut value).show(ui, theme);
+                    let changed = response.changed();
+                    ui::tooltip(response, &ui::Tip::new(&bar.name).help(&bar.help), theme);
+                    if changed {
+                        bar.put(look, value);
+                    }
+                });
+            }
+        } else {
+            form.row(&tr!("color-2"), |ui| {
+                let [r, g, b] = settings.color;
+                let mut rgba = [r, g, b, 255];
+                if sue_wm::color_button(ui, "shade-color", &mut rgba, false, theme).changed {
+                    settings.color = [rgba[0], rgba[1], rgba[2]];
+                }
+            });
+        }
         form.wide(|ui| {
             ui.horizontal_wrapped(|ui| {
                 if ui::checkbox("shade-regions", &tr!("shade-region"), settings.regions)
@@ -353,7 +400,9 @@ fn controls(ui: &mut Ui, settings: &mut Settings, reach: f32, theme: &Theme) {
                     .show(ui, theme)
                     .clicked()
                 {
+                    let own = settings.ramp.is_some();
                     *settings = defaults;
+                    from_each(settings, own);
                 }
             });
         });
