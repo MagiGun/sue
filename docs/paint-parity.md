@@ -487,7 +487,7 @@ decorations. Light and heavy pressure and a flick need a tablet.
 
 | Feature | Clip Studio | Sue | Notes |
 | --- | --- | --- | --- |
-| Vector layers | Layer > New Layer > Vector Layer | done | Lines kept as lines |
+| Vector layers | Layer > New Layer > Vector Layer | done | Lines kept as lines; zoomed in, they show as sharp as the screen (View > Sharp Vector Lines) |
 | Vector eraser: touch, up to a crossing, whole lines | Tool | done | Cleaning up crossing lines is one tap |
 | Object tool: select, move and delete lines | Tool | done | Shift picks more |
 | Control Point: add, delete, corner, widen, fade, split | Tool | done | |

@@ -18,6 +18,7 @@ use sue_platform::time::Instant;
 use sue_wm::{AppletContext, Call, Command, Facts, Flags, ItemState, Theme};
 
 use super::{flag, when};
+use crate::canvas::crisp::SHARP_LINES;
 use crate::dialogs::Dialog;
 use crate::doc;
 use crate::studio::{Readout, ReadoutOf, SuePaint};
@@ -491,6 +492,20 @@ fn reset_display(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) 
     reset_view(paint, cx, true);
 }
 
+/// View, Sharp Vector Lines: a setting, undone like any setting. The
+/// canvas follows on the next frame.
+fn sharp_lines(_: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
+    let on = cx.rice().get_bool(SHARP_LINES).unwrap_or(true);
+    let set = sue_rice::SetRiceValue::new(SHARP_LINES, sue_rice::RiceValue::Bool(!on));
+    if let Err(error) = cx.edit_rice(set) {
+        cx.fail(error.to_string());
+    }
+}
+
+fn sharp_lines_on(_: &SuePaint, facts: &Facts<'_>, _: Call<'_>) -> ItemState {
+    flag(facts.rice.get_bool(SHARP_LINES).unwrap_or(true))
+}
+
 fn paper_toggle(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
     if let Some(paper) = paper(paint, &cx.world.arena) {
         SuePaint::apply(
@@ -784,6 +799,13 @@ pub(super) const COMMANDS: &[Command<SuePaint>] = &[
     .state(page_image_on),
     c("view.paper", "paper-2", "layer-paper", paper_toggle).state(paper_on),
     c("view.tone_area", "show-tone-area", "tone", tone_area).state(tone_area_on),
+    c(
+        "view.sharp_lines",
+        "sharp-vector-lines",
+        "layer-new-vector",
+        sharp_lines,
+    )
+    .state(sharp_lines_on),
     c("view.snap_ruler", "snap-to-ruler", "snap-ruler", snap_ruler)
         .keys("Ctrl+1")
         .state(snap_ruler_on),

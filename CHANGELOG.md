@@ -803,6 +803,10 @@ Writer and Sue VE are gone. Sue is now free software under the AGPL.
   vector eraser, Object, Correct line and Vector magnet work on the
   lines near the pen only, so a layer can hold tens of thousands of
   them, and an undo step keeps only the lines it changed.
+- Zoomed in, the lines of vector layers show as sharp as the screen
+  instead of as blocks of pixels, a moment after the view rests. View,
+  Sharp Vector Lines turns it off. The picture and its exports are the
+  same as before.
 - Ribbon brushes (Rope, Braid, Vine, Film strip and the like) follow the
   pen without falling behind, also when they are wide. They are drawn
   many times faster than before, and what they paint is the same.

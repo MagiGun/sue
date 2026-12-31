@@ -10,6 +10,7 @@
 //! drawn, only the painted rectangle.
 
 mod bend;
+mod crisp;
 #[cfg(test)]
 mod folders_tests;
 mod gather;
@@ -41,6 +42,7 @@ mod view;
 mod window;
 
 pub use bend::{PinWarp, SampleMap};
+pub use crisp::{Crisp, CrispLayers, CrispPart};
 pub(crate) use gather::{Artwork, ArtworkSampler, Floats, has_clipped_layer};
 pub use painted::painted_in;
 pub use prepared::PreparedFrame;

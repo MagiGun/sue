@@ -146,7 +146,7 @@ pub use os::{
     poll_picks, reveal_file, reveal_folder, shown_path, shown_place, stays_in_cache, user_name,
     web_url,
 };
-pub use paint::{EguiPainter, NoTextures, TextureUpload};
+pub use paint::{EguiPainter, FinerPart, FinerView, NoTextures, TextureUpload};
 pub use paths::{PlatformPaths, font_dirs, system_font_dirs};
 pub use threads::serve_interface_first;
 pub use windows::{HeadlessWindows, Screen, WindowSet, WindowSpec, WindowSupport};

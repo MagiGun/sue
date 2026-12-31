@@ -263,8 +263,8 @@ fn decode_file(path: &Path, bytes: &[u8]) -> Result<sue_core::RasterTile2D, Stri
 }
 
 impl SuePaint {
-    /// The settings of Layer Settings' palette colors, Webtoon Display
-    /// Settings and the interface color's density.
+    /// The settings of Layer Settings' palette colors, Sharp Vector Lines,
+    /// Webtoon Display Settings and the interface color's density.
     pub(crate) fn asset_declarations() -> Vec<sue_rice::RiceDeclaration> {
         use sue_rice::{RiceDeclaration, RiceParameter};
         vec![
@@ -280,6 +280,12 @@ impl SuePaint {
                 "Each layer with a palette color shows its drawing in that color on the canvas; the picture itself is unchanged (Layer, Layer Settings)",
             )
             .labeled("Palette colors on canvas"),
+            RiceDeclaration::new(
+                crate::canvas::crisp::SHARP_LINES,
+                RiceParameter::Bool { value: true },
+                "Closer than 100 %, the lines of vector layers show as sharp as the screen; off, as the pixels they are in the picture (View)",
+            )
+            .labeled("Sharp vector lines"),
             RiceDeclaration::new(
                 crate::dialogs::assets::WEBTOON_GUIDES,
                 RiceParameter::Bool { value: false },

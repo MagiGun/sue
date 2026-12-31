@@ -165,6 +165,7 @@ pub(crate) fn page(title: &str) -> SettingsPage {
                     "sue_paint.selection_layer_opacity",
                     crate::commands::PALETTE_IN_FOLDER,
                     crate::commands::PALETTE_ON_CANVAS,
+                    crate::canvas::crisp::SHARP_LINES,
                 ]),
             ),
             group(

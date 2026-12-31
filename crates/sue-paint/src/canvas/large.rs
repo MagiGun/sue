@@ -10,6 +10,7 @@ use egui::{Pos2, Rect, Shape, Stroke, Ui};
 use sue_core::EntityId;
 use sue_wm::{AppletContext, Theme};
 
+use super::crisp::Drawn;
 use super::view::{on_screen, picture_part};
 use crate::composite::{Compositor, Look, WindowImage};
 use crate::studio::{Doc, SuePaint, texture_key};
@@ -148,14 +149,15 @@ impl SuePaint {
         };
         let still = still && doc.playing.is_none();
         let view = doc.view;
-        if doc.look(
+        let more = doc.look(
             &cx.world.arena,
             &view,
             viewport,
             size,
             ui.ctx().pixels_per_point(),
             still,
-        ) {
+        );
+        if more {
             ui.ctx().request_repaint();
         }
         let painter = ui.painter().with_clip_rect(viewport);
@@ -194,6 +196,15 @@ impl SuePaint {
         };
         if let Some(texture) = texture {
             painter.add(window_quad(texture, &image, corners, size, self.cover));
+            // From farther away its samples are not the picture's pixels.
+            if image.step() == 1 {
+                let drawn = Drawn {
+                    texture,
+                    origin: (image.uv([0.0, 0.0])[0] * image.size()[0] as f32).round() as u32,
+                    still: still && !more,
+                };
+                painter.extend(self.sharp_lines(ui, viewport, size, &drawn, cx));
+            }
         }
         painter.add(Shape::closed_line(
             corners.to_vec(),

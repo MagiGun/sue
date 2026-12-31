@@ -2758,6 +2758,7 @@ select-overlapping-vectors = Select Overlapping Vectors
 select-vectors-within-area = Select Vectors Within Area
 no-vector-line-in-the-selected-area = No vector line of this layer is in the selected area
 safety-margin = Safety Margin
+sharp-vector-lines = Sharp Vector Lines
 show-vector-paths = Show Vector Paths
 show-vector-paths-on-selected-layers = Show Vector Paths on Selected Layers
 show-all-vector-paths-on-vector-layers = Show All Vector Paths on Vector Layers

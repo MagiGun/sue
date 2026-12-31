@@ -12,6 +12,7 @@
 mod brushes;
 mod canvas_feedback;
 mod conveniences;
+mod crisp;
 mod dials;
 mod fit;
 mod flight;
@@ -198,6 +199,11 @@ pub(super) fn run(tour: &mut Tour<'_>) -> Result<(), String> {
     // out alone.
     if std::env::var("SUE_SNAPSHOT_ONLY").as_deref() == Ok("comics") {
         return paint_comics::scenes(tour);
+    }
+    // `SUE_SNAPSHOT_ONLY=crisp` shoots vector lines close by, as pixels
+    // and as sharp as the screen.
+    if std::env::var("SUE_SNAPSHOT_ONLY").as_deref() == Ok("crisp") {
+        return crisp::scenes(tour);
     }
     // `SUE_SNAPSHOT_ONLY=gpu` compares the canvas composited on the
     // graphics card with the processor's, on the README's pictures.

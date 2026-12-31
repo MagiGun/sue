@@ -36,7 +36,7 @@ const TILE_MEMORY: usize = 96 << 20;
 pub(super) const SMALL_CHANGE: usize = 256;
 
 /// `a` then `b` as one number, never 0 (0 stands for nothing shown).
-fn mix(a: u64, b: u64) -> u64 {
+pub(super) fn mix(a: u64, b: u64) -> u64 {
     let mut x = (a ^ 0x9E37_79B9_7F4A_7C15).wrapping_mul(0xBF58_476D_1CE4_E5B9) ^ b;
     x ^= x >> 31;
     x = x.wrapping_mul(0x94D0_49BB_1331_11EB);
@@ -54,7 +54,7 @@ pub(super) fn own_key(arena: &Arena, layer: &Layer<'_>) -> u64 {
 
 /// [`own_key`], without what its own pixels are when `pixels` is `false`
 /// (see [`Pixels`], which tells them tile by tile).
-fn key_of(arena: &Arena, layer: &Layer<'_>, pixels: bool) -> u64 {
+pub(super) fn key_of(arena: &Arena, layer: &Layer<'_>, pixels: bool) -> u64 {
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     let stamp = |raster: &RasterTile2D, hasher: &mut std::collections::hash_map::DefaultHasher| {
         (raster.width(), raster.height()).hash(hasher);
