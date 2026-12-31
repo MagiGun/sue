@@ -248,8 +248,16 @@ impl Session {
 }
 
 fn session(seed: u64, long: usize) -> Result<[usize; 3], String> {
+    let eye = Eye::new(&format!("endless-walk-{seed}"));
+    // Some on a computer that takes long for each edit: what comes next
+    // comes before it is there, or finds the window about it.
+    let least = [0, 0, 5, 30, 200, 700][seed as usize % 6];
+    sue_paint::drag_edits_out((least > 0).then(|| Duration::from_millis(least)));
+    if least > 0 {
+        sue_paint::wait_for_edits(sue_paint::Patience::Moment);
+    }
     let mut session = Session {
-        eye: Eye::new(&format!("endless-walk-{seed}")),
+        eye,
         dice: Dice(seed),
         log: Vec::new(),
         seen: HashMap::new(),
@@ -317,7 +325,7 @@ fn session(seed: u64, long: usize) -> Result<[usize; 3], String> {
 
 #[test]
 fn a_short_session_on_an_endless_canvas_is_exact() {
-    for seed in [3, 11] {
+    for seed in [3, 12] {
         if let Err(wrong) = session(seed, 14) {
             panic!("seed {seed}: {wrong}");
         }

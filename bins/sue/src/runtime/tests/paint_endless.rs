@@ -114,6 +114,9 @@ impl Eye {
     }
 
     fn with(mut driver: PaintDriver) -> Self {
+        // Edits are worked out beside the interface, as in Sue, and the
+        // next step finds them done.
+        sue_paint::wait_for_edits(sue_paint::Patience::NextStep);
         let textures = Textures::default();
         driver.textures = Some(Box::new(Kept(Arc::clone(&textures))));
         driver.command("file.new_endless");
@@ -1059,6 +1062,8 @@ fn endless_cost() {
     driver.command("subtool.pen.G-pen");
     driver.settle(4);
     let mut host = Real::new(&gpu);
+    // What people get: no frame waits for an edit.
+    sue_paint::wait_for_edits(sue_paint::Patience::Moment);
     // The frames so far went nowhere: this painter starts with its own.
     driver.ctx = egui::Context::default();
     for _ in 0..60 {

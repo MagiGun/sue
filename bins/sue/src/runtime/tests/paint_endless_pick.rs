@@ -173,6 +173,41 @@ fn picked_lines_are_moved_and_come_back() {
     assert!(there(&eye) == drawn && steps(&eye) == depth);
 }
 
+/// On a slow computer a move is still worked out after it lifted. The
+/// lines show at their new place all the time, and Escape puts them back.
+#[test]
+fn a_move_that_takes_long_shows_at_once_and_escape_stops_it() {
+    let _english = sue_lang::scope(sue_lang::ENGLISH);
+    let mut eye = Eye::new("endless-pick-slow");
+    let middle = eye.middle;
+    eye.stroke(&wave(middle, 300.0));
+    eye.driver.command("subtool.operation.Object");
+    let before = eye.rest();
+    let depth = steps(&eye);
+    let (from, by) = (wave(middle, 300.0)[30], vec2(48.0, 96.0));
+    click(&mut eye, from, Modifiers::NONE);
+    eye.rest();
+    let around = Rect::from_center_size(middle, vec2(340.0, 120.0));
+    let expected = moved(&before, around, by);
+    sue_paint::wait_for_edits(sue_paint::Patience::Moment);
+    sue_paint::drag_edits_out(Some(Duration::from_secs(20)));
+    drag(&mut eye, from, by);
+    for _ in 0..30 {
+        std::thread::sleep(Duration::from_millis(4));
+        let now = eye.frame(Vec::new());
+        assert!(now.unlike(&expected, 24).1 < 30, "it stays where it is");
+    }
+    assert_eq!(steps(&eye), depth, "not in the document yet");
+    eye.driver.step(vec![key(Key::Escape, Modifiers::NONE)]);
+    assert_eq!(eye.rest().unlike(&before, 0).1, 0, "back where it was");
+    assert_eq!(steps(&eye), depth);
+    // It is still in the hand, and can be moved once more.
+    sue_paint::drag_edits_out(None);
+    drag(&mut eye, from, by);
+    assert_eq!(eye.rest().unlike(&expected, 24).1, 0, "moved after all");
+    assert_eq!(steps(&eye), depth + 1);
+}
+
 #[test]
 fn a_way_round_lines_picks_them_for_the_handles_and_delete() {
     let _english = sue_lang::scope(sue_lang::ENGLISH);
