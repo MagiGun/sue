@@ -4,10 +4,11 @@
 //!
 //! What a layer shows is its pixels, and the lines only stand in for them
 //! where they paint exactly those: not where a line was laid by the
-//! legacy engine or mixes with what is under it, not where its brush draws
-//! in whole pixels or is not known, and not where something else was painted on the layer. No
-//! mark on the layer says the last, so the part asked for is painted from
-//! the lines as large as it is too, and compared with the layer.
+//! legacy engine or mixes with what is under it, not where its brush
+//! draws in whole pixels or is not known, and not where something else
+//! was painted on the layer. No mark on the layer says the last, so the
+//! part asked for is painted from the lines as large as it is too, and
+//! compared with the layer.
 
 use sue_brush::buffer::TileSet;
 use sue_brush::raster::PixelRect;
@@ -18,7 +19,6 @@ use sue_model::brush::AntiAlias;
 use super::index::{Found, Near, Way, in_runs};
 use super::mend::{key_rect, painted, write};
 use super::store::library;
-
 use crate::doc::raster;
 
 /// The most pixels one part is painted with.
