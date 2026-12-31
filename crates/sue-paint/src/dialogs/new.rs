@@ -188,24 +188,29 @@ pub(crate) enum Project {
     ComicAll,
     /// A picture with a timeline.
     Animation,
+    /// A drawing without an edge ([`sue_picture::endless`]).
+    Endless,
 }
 
 impl Project {
-    /// Every project, in the order of Clip Studio Paint's Project row.
-    pub(crate) const ALL: [Self; 6] = [
+    /// Every project, in the order of Clip Studio Paint's Project row,
+    /// Sue's own after them.
+    pub(crate) const ALL: [Self; 7] = [
         Self::Illustration,
         Self::Webtoon,
         Self::Comic,
         Self::Fanzine,
         Self::ComicAll,
         Self::Animation,
+        Self::Endless,
     ];
 
-    /// Its name on the New dialog's tab: short, so the six fit a row.
+    /// Its name on the New dialog's tab: short, so all of them fit a row.
     fn tab(self) -> String {
         match self {
             Self::Fanzine => tr!("new-kind-fanzine"),
             Self::ComicAll => tr!("new-kind-comic-all"),
+            Self::Endless => tr!("new-kind-endless"),
             _ => self.label(),
         }
     }
@@ -218,6 +223,7 @@ impl Project {
             Self::Fanzine => tr!("printing-of-fanzine"),
             Self::ComicAll => tr!("show-all-comic-settings"),
             Self::Animation => tr!("animation"),
+            Self::Endless => tr!("endless-canvas"),
         }
     }
 
@@ -235,6 +241,7 @@ impl Project {
             Self::Fanzine => "fanzine",
             Self::ComicAll => "comic_all",
             Self::Animation => "animation",
+            Self::Endless => "endless",
         }
     }
 
@@ -470,6 +477,10 @@ impl NewDialog {
             Project::Comic | Project::ComicAll => (4299, 6070, 600.0, tr!("comic")),
             Project::Fanzine => (2039, 2894, 350.0, tr!("comic")),
             Project::Animation => (1920, 1080, 72.0, tr!("animation")),
+            Project::Endless => {
+                let [width, height] = crate::canvas::endless::place::SIZE;
+                (width, height, 72.0, tr!("endless-canvas"))
+            }
         };
         self.width = width;
         self.height = height;
@@ -879,14 +890,11 @@ fn details_form(ui: &mut Ui, new: &mut NewDialog, theme: &Theme) {
 /// The main form: file name, preset, the canvas (an animation's output
 /// frame), its expression color and paper, and the size it takes.
 fn canvas_form(ui: &mut Ui, new: &mut NewDialog, theme: &Theme) {
+    if new.project == Project::Endless {
+        return endless_form(ui, new, theme);
+    }
     form_grid(ui, "sue-paint-new-canvas", theme, |form| {
-        let name = bare(tr!("file-name"));
-        form.row(&name, |ui| {
-            let response = text_field("sue-paint-new-name", &mut new.name)
-                .label(&name)
-                .show(ui, theme);
-            tip(response, &name, "", theme);
-        });
+        name_row(form, new, theme);
         if layout::compact(form.ui()) {
             layout::compact_preset(form.ui(), new, theme);
             form.row(&bare(tr!("unit")), |ui| unit_list(ui, new, theme));
@@ -918,6 +926,27 @@ fn canvas_form(ui: &mut Ui, new: &mut NewDialog, theme: &Theme) {
             blank_space_ui(form, new, theme);
         }
         more_rows(form, new, theme);
+    });
+}
+
+fn name_row(form: &mut FormGrid<'_, '_>, new: &mut NewDialog, theme: &Theme) {
+    let name = bare(tr!("file-name"));
+    form.row(&name, |ui| {
+        let response = text_field("sue-paint-new-name", &mut new.name)
+            .label(&name)
+            .show(ui, theme);
+        tip(response, &name, "", theme);
+    });
+}
+
+/// All there is to say about an endless canvas: it has no size.
+fn endless_form(ui: &mut Ui, new: &mut NewDialog, theme: &Theme) {
+    form_grid(ui, "sue-paint-new-endless", theme, |form| {
+        name_row(form, new, theme);
+        form.row(&bare(tr!("paper-color")), |ui| {
+            paper_button(ui, new, theme);
+        });
+        form.wide(|ui| note(ui, &tr!("new-endless-note"), theme));
     });
 }
 
@@ -1108,15 +1137,17 @@ fn canvas_ui(form: &mut FormGrid<'_, '_>, new: &mut NewDialog, theme: &Theme) {
                 ui.add_space(theme.space(Space::P8));
                 ui.spacing_mut().interact_size.y = Density::Touch.control_height();
             }
-            let [r, g, b] = new.paper_color;
-            let mut rgba = [r, g, b, 255];
-            if sue_wm::color_button(ui, "sue-paint-new-paper-color", &mut rgba, false, theme)
-                .changed
-            {
-                new.paper_color = [rgba[0], rgba[1], rgba[2]];
-            }
+            paper_button(ui, new, theme);
         });
     });
+}
+
+fn paper_button(ui: &mut Ui, new: &mut NewDialog, theme: &Theme) {
+    let [r, g, b] = new.paper_color;
+    let mut rgba = [r, g, b, 255];
+    if sue_wm::color_button(ui, "sue-paint-new-paper-color", &mut rgba, false, theme).changed {
+        new.paper_color = [rgba[0], rgba[1], rgba[2]];
+    }
 }
 
 /// Width, height (with the paper sizes and the swap button) and
@@ -1798,6 +1829,13 @@ impl SuePaint {
                 self.make_story(cx, &spec, new.pages as usize, new.right_bound);
             }
             Project::Animation => self.make_animation(cx, &spec, new.frames, new.rate),
+            Project::Endless => {
+                self.make_endless(cx, &spec.name, new.paper_color);
+                if self.picture() != before {
+                    self.keep_last_canvas(cx, new.to_preset(spec.name));
+                }
+                return;
+            }
         }
         // Nothing more when the work could not be made.
         let Some(picture) = self.picture().filter(|now| Some(*now) != before) else {

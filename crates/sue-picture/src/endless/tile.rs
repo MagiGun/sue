@@ -60,6 +60,15 @@ impl Shown {
         }
     }
 
+    /// The same with nothing under the lines.
+    #[must_use]
+    pub fn without_paper(self) -> Self {
+        Self {
+            paper: Paint::NONE,
+            ..self
+        }
+    }
+
     /// How many lines there are to look at.
     #[must_use]
     pub fn items(&self) -> usize {

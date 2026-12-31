@@ -432,6 +432,18 @@ impl Compositor {
         self.rough.clear();
     }
 
+    /// The picture is one that is shown elsewhere and never here (an
+    /// endless canvas), and what it shows there became something else: the
+    /// version goes on, as for every change.
+    pub fn changed_elsewhere(&mut self) {
+        self.park();
+        self.display = Vec::new();
+        self.version = next_version();
+        self.content = self.version;
+        self.forgotten = self.version;
+        self.changes.clear();
+    }
+
     /// Whether another compositor shows the picture (see [`Self::park`]).
     #[must_use]
     pub fn is_parked(&self) -> bool {

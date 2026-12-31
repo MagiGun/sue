@@ -47,6 +47,16 @@ pub(super) const DOC_WEBTOON: Art = Art {
     solid: &[],
 };
 
+pub(super) const DOC_ENDLESS: Art = Art {
+    keyline: Keyline::Square,
+    line: &[
+        Part::Stroke(TILE),
+        Part::Stroke("M20.25 9.75 H11.75 A2 2 0 0 0 9.75 11.75 V20.25"),
+        Part::Stroke("M20.25 14.25 H16.25 A2 2 0 0 0 14.25 16.25 V20.25"),
+    ],
+    solid: &[],
+};
+
 pub(super) const DOC_COMIC: Art = Art {
     keyline: Keyline::Tall,
     line: &[

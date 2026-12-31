@@ -171,13 +171,25 @@ fn studio_new_all_projects_fit_phones_including_more_and_animation_options() {
     for width in [320., 360., 412., 430.] {
         let mut screen = Screen::new(vec2(width, 712.), true);
         let mut new = NewDialog::new(&NewPicture::default());
-        for project in Project::ALL {
+        // The endless canvas first, as it has none of the settings below.
+        for project in Project::ALL.into_iter().rev() {
             let before = screen.settle(&mut new);
             let tab = before.control(Role::Tab, &project.tab());
             assert!(tab.height() >= Density::Touch.min_hit());
             assert!(tab.width() >= Density::Touch.min_hit());
             screen.click(&mut new, tab.center());
             assert_eq!(new.project, project);
+            if project == Project::Endless {
+                // It has no size: a name and the color of its paper.
+                let frame = screen.settle(&mut new);
+                assert!(
+                    frame
+                        .nodes
+                        .iter()
+                        .all(|(role, ..)| { !matches!(role, Role::ComboBox | Role::RadioButton) })
+                );
+                continue;
+            }
             new.more = true;
             new.moving = true;
             new.expression = Expression::Monochrome;
@@ -199,6 +211,10 @@ fn studio_new_all_projects_fit_phones_including_more_and_animation_options() {
             assert_eq!(new.rate, Rate::new(30_000, 1001));
             assert_eq!(new.frames, 95);
         }
+        let tab = screen
+            .settle(&mut new)
+            .control(Role::Tab, &tr!("animation"));
+        screen.click(&mut new, tab.center());
         assert_eq!(new.preset, Some(animation_presets()[2].name()));
         new.overflow = Some(([2400, 1500], 4));
         let frame = screen.settle(&mut new);

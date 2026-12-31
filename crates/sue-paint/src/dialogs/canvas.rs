@@ -374,7 +374,7 @@ fn resolution_field(ui: &mut Ui, salt: &str, dpi: &mut f64, theme: &Theme) -> bo
 }
 
 /// Radio buttons, one per option, in a row; `chosen` follows a click.
-fn radios<T: Copy + PartialEq>(
+pub(crate) fn radios<T: Copy + PartialEq>(
     ui: &mut Ui,
     salt: &str,
     chosen: &mut T,

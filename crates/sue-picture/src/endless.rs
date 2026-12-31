@@ -26,6 +26,7 @@ mod paint;
 mod reach;
 pub mod store;
 pub mod tile;
+pub mod view;
 
 #[cfg(test)]
 mod tests;

@@ -271,7 +271,13 @@ impl SuePaint {
         erased.cell = place.cell.clone();
         let to = place.view.to_picture(viewport, SIZE, pos);
         let to = [to.x, to.y].map(f64::from);
-        let hit = plane.touched(&cx.world.arena, erased.layer, &place.cell, [last, to], erased.radius);
+        let hit = plane.touched(
+            &cx.world.arena,
+            erased.layer,
+            &place.cell,
+            [last, to],
+            erased.radius,
+        );
         // Not looked at yet: the next step starts from the same place.
         let Some(hit) = hit else {
             erased.last = last;

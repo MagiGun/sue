@@ -350,6 +350,9 @@ impl SuePaint {
         let paper = info
             .as_ref()
             .is_some_and(|info| info.kind == LayerKind::Paper);
+        if self.endless_bars(arena, command) {
+            return tr!("why-not-on-an-endless-canvas");
+        }
         match command {
             "layer.collapse_all" => tr!("why-no-open-layer-folders"),
             _ if info.is_none() => tr!("why-pick-a-layer"),

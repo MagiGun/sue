@@ -11,9 +11,9 @@ use std::collections::HashSet;
 
 use egui::{Pos2, Rect};
 use sue_brush::input::{Device, Kind as Phase, Pipeline, Sample, Settings, StrokePoint};
+use sue_core::EntityId;
 use sue_model::BrushPreset;
 use sue_model::brush::{BrushRegistry, param};
-use sue_core::EntityId;
 use sue_picture::endless::live::Live;
 use sue_picture::endless::{Cell, Kind, Knot, Line, fitted, store};
 use sue_platform::stylus::{PenKind, PenSample, PenSource};
@@ -139,8 +139,7 @@ impl Stroke {
 
     /// Works the line out again from its samples.
     fn again(&mut self) {
-        let mut pipeline =
-            Pipeline::new(&self.preset, &BrushRegistry::standard(), self.settings);
+        let mut pipeline = Pipeline::new(&self.preset, &BrushRegistry::standard(), self.settings);
         pipeline.push_all(&self.raw);
         let points = pipeline.take_committed();
         self.pipeline = pipeline;
@@ -521,13 +520,7 @@ fn point_of(pos: Pos2, place: &Place, home: &Cell, scale: f64, viewport: Rect) -
     at.map(|v| (v * scale) as f32)
 }
 
-fn sample_of(
-    sample: &PenSample,
-    place: &Place,
-    home: &Cell,
-    scale: f64,
-    viewport: Rect,
-) -> Sample {
+fn sample_of(sample: &PenSample, place: &Place, home: &Cell, scale: f64, viewport: Rect) -> Sample {
     Sample {
         pos: point_of(Pos2::from(sample.pos), place, home, scale, viewport),
         time: sample.time,

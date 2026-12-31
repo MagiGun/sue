@@ -14,6 +14,7 @@ mod canvas_feedback;
 mod conveniences;
 mod crisp;
 mod dials;
+mod endless;
 mod fit;
 mod flight;
 mod gallery;
@@ -210,6 +211,10 @@ pub(super) fn run(tour: &mut Tour<'_>) -> Result<(), String> {
     // and as sharp as the screen.
     if std::env::var("SUE_SNAPSHOT_ONLY").as_deref() == Ok("crisp") {
         return crisp::scenes(tour);
+    }
+    // `SUE_SNAPSHOT_ONLY=endless` shoots an endless canvas at four depths.
+    if std::env::var("SUE_SNAPSHOT_ONLY").as_deref() == Ok("endless") {
+        return endless::scenes(tour);
     }
     // `SUE_SNAPSHOT_ONLY=gpu` compares the canvas composited on the
     // graphics card with the processor's, on the README's pictures.

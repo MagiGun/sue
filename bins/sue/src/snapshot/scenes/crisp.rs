@@ -72,7 +72,7 @@ pub(super) fn scenes(tour: &mut Tour<'_>) -> Result<(), String> {
 
 /// Lets the view rest until the lines have been painted: by the clock, as
 /// other threads do it.
-fn rest(tour: &mut Tour<'_>) {
+pub(super) fn rest(tour: &mut Tour<'_>) {
     for _ in 0..150 {
         let output = tour.camera.frame(&mut tour.runtime);
         tour.camera.painter.apply_textures(output.textures_delta);
@@ -81,7 +81,7 @@ fn rest(tour: &mut Tour<'_>) {
 }
 
 /// Draws a curve with the pen, one frame a move.
-fn draw(tour: &mut Tour<'_>, middle: Pos2, index: usize) {
+pub(super) fn draw(tour: &mut Tour<'_>, middle: Pos2, index: usize) {
     let turn = index as f32 * 0.7;
     let points: Vec<Pos2> = (0..=70)
         .map(|step| {

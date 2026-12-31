@@ -212,6 +212,10 @@ pub fn sampled_view(
     let scale = (f64::from(side) / f64::from(w.max(h))).min(1.0);
     let scaled = |n| ((f64::from(n) * scale).round() as u32).max(1);
     let [width, height] = [scaled(w), scaled(h)];
+    if crate::endless::is_endless(arena, picture) {
+        let size = [width, height];
+        return crate::endless::view::whole(arena, picture, size, options.paper, &|_| false);
+    }
     let layers = gather_view(arena, picture, options, view);
     let mut tile = sue_core::RasterTile2D::new(width, height, sue_core::PixelFormat::Rgba8).ok()?;
     let rows = tile.bytes_mut()?.chunks_exact_mut(width as usize * 4);

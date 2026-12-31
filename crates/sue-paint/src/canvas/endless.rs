@@ -14,8 +14,9 @@ use std::time::Duration;
 use egui::{Id, Pos2, Rect, Sense, Ui};
 use sue_core::clock::Instant;
 use sue_core::{Arena, EntityId};
-use sue_picture::endless::store::takes_lines;
+use sue_picture::endless::store::{self, takes_lines};
 use sue_picture::endless::{CELL, Cell, Change, Map, is_endless};
+use sue_platform::TextureUpload;
 use sue_wm::{AppletContext, Theme};
 
 use super::Column;
@@ -24,6 +25,8 @@ use crate::view::View;
 use place::Place;
 use tiles::{Look, Shared, Tiles};
 
+pub(crate) mod export;
+pub(crate) mod gate;
 pub(crate) mod pen;
 pub(crate) mod place;
 pub(crate) mod shapes;
@@ -48,9 +51,15 @@ pub(crate) struct Plane {
     shared: Arc<Shared>,
     /// The state of the lines ([`sue_picture::endless::World::stamp`]).
     stamp: u64,
+    /// The state the document's own mark of what is not saved yet knows.
+    marked: u64,
+    /// The scale of the screen it is on.
+    pixels_per_point: f32,
     tiles: Tiles,
     /// On the way to another place, since when.
     flight: Option<(Place, Place, Option<Instant>)>,
+    /// All of the drawing is to be shown, once it is known as it is now.
+    fit: bool,
     /// All of it, as the Navigator shows it.
     map: Option<Box<Overview>>,
     /// The last number given to a line of each layer, and the cells lines
@@ -63,8 +72,9 @@ pub(crate) struct Plane {
 #[derive(Debug, Default)]
 struct Overview {
     place: Place,
-    /// The state of the lines it was laid out for.
+    /// The state of the lines and the room it was laid out for.
     stamp: u64,
+    room: egui::Vec2,
     paper: Option<sue_core::Color>,
     tiles: Tiles,
 }
@@ -93,6 +103,7 @@ impl Plane {
         self.learn(&change, stamp);
         if whole {
             self.recent.clear();
+            self.tiles.forget();
         }
         whole
     }
@@ -108,6 +119,49 @@ impl Plane {
         }
     }
 
+    /// Shows all of the drawing in `area`, and works on what is missing
+    /// of it if there is `time`.
+    fn overview(
+        &mut self,
+        ui: &Ui,
+        area: Rect,
+        time: bool,
+        textures: &mut dyn TextureUpload,
+    ) -> Option<&Overview> {
+        let laid = |map: &Overview| map.stamp == self.stamp && map.room == area.size();
+        if time
+            && !self.map.as_deref().is_some_and(laid)
+            && let Ok(world) = self.shared.world.try_read()
+        {
+            let place = world
+                .extent()
+                .and_then(|extent| Place::around(&extent, area))
+                .unwrap_or_default();
+            let map = self.map.get_or_insert_default();
+            (map.stamp, map.room) = (self.stamp, area.size());
+            map.paper = world.paper();
+            map.place = place;
+        }
+        let map = self.map.as_mut()?;
+        let painter = ui.painter().with_clip_rect(area);
+        if let Some(paper) = map.paper {
+            painter.rect_filled(area, egui::CornerRadius::ZERO, screen(paper));
+        }
+        let look = Look::new(&map.place, area, ui.ctx().pixels_per_point());
+        let level = look.level();
+        let again = time
+            .then(|| map.tiles.work(&look, level, None, &self.shared, self.stamp))
+            .flatten();
+        let (shapes, more) = map.tiles.draw(&look, level, 1.0, textures);
+        painter.extend(shapes);
+        if more {
+            ui.ctx().request_repaint();
+        } else if let Some(again) = again {
+            ui.ctx().request_repaint_after(again);
+        }
+        Some(map)
+    }
+
     /// The number the next line of `layer` gets.
     fn next(&self, layer: EntityId) -> i64 {
         let known = self
@@ -115,7 +169,9 @@ impl Plane {
             .world
             .read()
             .map_or(1, |world| world.next(layer));
-        self.given.get(&layer).map_or(known, |last| known.max(last + 1))
+        self.given
+            .get(&layer)
+            .map_or(known, |last| known.max(last + 1))
     }
 
     /// The entity with the lines of `layer` in `cell`, if there is one,
@@ -224,6 +280,30 @@ impl Plane {
 }
 
 impl SuePaint {
+    /// Makes an endless canvas and puts it in front.
+    pub(crate) fn make_endless(
+        &mut self,
+        cx: &mut AppletContext<'_>,
+        name: &str,
+        [r, g, b]: [u8; 3],
+    ) {
+        match store::create(name, sue_core::Color::srgb8(r, g, b)) {
+            Ok((edit, picture)) => {
+                if Self::apply(cx, edit) {
+                    self.activate_new_drawing(&cx.world.arena, picture);
+                }
+            }
+            Err(error) => cx.fail(error),
+        }
+    }
+
+    /// An endless canvas with nothing asked: a white one.
+    pub(crate) fn new_endless(&mut self, cx: &mut AppletContext<'_>) {
+        self.start_work(cx, |paint, cx| {
+            paint.make_endless(cx, &tr!("endless-canvas"), [255; 3]);
+        });
+    }
+
     /// Whether the picture in front is an endless canvas.
     pub(crate) fn endless(&self, arena: &Arena) -> bool {
         self.picture()
@@ -275,17 +355,25 @@ impl SuePaint {
     /// Fit on an endless canvas: all of the drawing. `false` on any other
     /// picture, which fits its own way.
     pub(crate) fn endless_fit(&mut self) -> bool {
-        let Some(now) = self.endless_place() else {
-            return false;
-        };
-        let mut all = self.endless_all(self.viewport);
-        let like = crate::view::View {
-            rotation: 0.0,
-            ..now.view
-        };
-        all.look_as(&like, self.viewport);
-        self.endless_fly(all);
-        true
+        let plane = self.doc_mut().and_then(|doc| doc.endless.as_mut());
+        plane.map(|plane| plane.fit = true).is_some()
+    }
+
+    /// Sets out to where all of the drawing shows, if that was asked for.
+    fn endless_go_and_fit(&mut self, viewport: Rect) {
+        let asked = self
+            .doc_mut()
+            .and_then(|doc| doc.endless.as_mut())
+            .is_some_and(|plane| std::mem::take(&mut plane.fit));
+        if let Some(now) = self.endless_place().filter(|_| asked) {
+            let mut all = self.endless_all(viewport);
+            let like = View {
+                rotation: 0.0,
+                ..now.view
+            };
+            all.look_as(&like, viewport);
+            self.endless_fly(all);
+        }
     }
 
     /// The whole drawing in the Navigator, and where the view is on it. A
@@ -312,45 +400,9 @@ impl SuePaint {
         };
         let painter = ui.painter().with_clip_rect(area);
         // Not while a line is drawn: that would take the threads from it.
-        if plane
-            .map
-            .as_ref()
-            .is_none_or(|map| map.stamp != plane.stamp)
-            && !drawing
-            && let Ok(world) = plane.shared.world.try_read()
-        {
-            let place = world
-                .extent()
-                .and_then(|extent| Place::around(&extent, area))
-                .unwrap_or_default();
-            let map = plane.map.get_or_insert_default();
-            map.stamp = plane.stamp;
-            map.paper = world.paper();
-            if map.place != place {
-                map.place = place;
-            }
-        }
-        let Some(map) = plane.map.as_mut() else {
+        let Some(map) = plane.overview(ui, area, !drawing, cx.textures) else {
             return;
         };
-        if let Some(paper) = map.paper {
-            painter.rect_filled(area, egui::CornerRadius::ZERO, screen(paper));
-        }
-        let look = Look::new(&map.place, area, ui.ctx().pixels_per_point());
-        let level = look.level();
-        let again = (!drawing)
-            .then(|| {
-                map.tiles
-                    .work(&look, level, None, &plane.shared, plane.stamp)
-            })
-            .flatten();
-        let (shapes, more) = map.tiles.draw(&look, level, 1.0, cx.textures);
-        painter.extend(shapes);
-        if more {
-            ui.ctx().request_repaint();
-        } else if let Some(again) = again {
-            ui.ctx().request_repaint_after(again);
-        }
         // Where the view is: its frame, or when that is too small to see
         // two lines that cross there.
         let corners = [
@@ -398,6 +450,31 @@ impl SuePaint {
             plane.flight = None;
             self.set_endless_place(to);
         }
+    }
+
+    /// The canvas `index`, which is not the one in front, in `area`: all
+    /// of its drawing. `false` when it is no endless canvas.
+    pub(super) fn endless_beside(
+        &mut self,
+        ui: &Ui,
+        index: usize,
+        area: Rect,
+        cx: &mut AppletContext<'_>,
+    ) -> bool {
+        let drawing = self.gesture.is_some();
+        let Some(doc) = self.docs.get_mut(index) else {
+            return false;
+        };
+        if !is_endless(&cx.world.arena, doc.picture) {
+            return false;
+        }
+        let picture = doc.picture;
+        let plane = doc.endless.get_or_insert_default();
+        if !drawing && !plane.follow(&cx.world.arena, picture) {
+            ui.ctx().request_repaint();
+        }
+        plane.overview(ui, area, !drawing, cx.textures);
+        true
     }
 
     /// Shows an endless canvas `zoom` times as close as it started.
@@ -505,12 +582,23 @@ impl SuePaint {
         if !whole {
             ui.ctx().request_repaint();
         }
+        if whole
+            && let Some(doc) = self.doc_mut()
+            && let Some(plane) = doc.endless.as_mut()
+            && plane.marked != plane.stamp
+        {
+            plane.marked = plane.stamp;
+            doc.compositor.changed_elsewhere();
+        }
         if whole && !ready(self) {
             let all = self.endless_all(viewport);
             self.set_endless_place(all);
             if let Some(plane) = self.doc_mut().and_then(|doc| doc.endless.as_mut()) {
                 plane.ready = true;
             }
+        }
+        if whole {
+            self.endless_go_and_fit(viewport);
         }
         self.endless_draw(ui, viewport, cx);
         self.overlays(ui, viewport, place::SIZE, &response, cx, theme);
@@ -584,7 +672,8 @@ impl SuePaint {
         if !plane.ready {
             return;
         }
-        let look = Look::new(&place, viewport, ui.ctx().pixels_per_point());
+        plane.pixels_per_point = ui.ctx().pixels_per_point();
+        let look = Look::new(&place, viewport, plane.pixels_per_point);
         let level = look.level();
         plane.tiles.wet();
         let again = plane
@@ -592,18 +681,11 @@ impl SuePaint {
             .work(&look, level, layer, &plane.shared, plane.stamp);
         let (shapes, more) = plane.tiles.draw(&look, level, cover, cx.textures);
         painter.extend(shapes);
-        if more {
+        if more || plane.flight.is_some() {
             ui.ctx().request_repaint();
         } else if let Some(again) = again {
             ui.ctx().request_repaint_after(again);
         }
-    }
-
-    /// Whether everything in sight is painted as it should be.
-    pub(crate) fn endless_is_sharp(&self) -> bool {
-        self.doc()
-            .and_then(|doc| doc.endless.as_ref())
-            .is_some_and(|plane| plane.ready && plane.tiles.is_ready())
     }
 }
 

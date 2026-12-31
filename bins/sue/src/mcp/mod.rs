@@ -450,6 +450,24 @@ impl Session {
         {
             return Err("Open the Paint workspace before editing.".into());
         }
+        // An endless canvas holds lines of its own kind. The commands know
+        // what works there, these tools do not.
+        let knows = match name {
+            "sue_state" | "sue_catalog" | "sue_action" | "sue_batch" | "sue_ui" => true,
+            "sue_canvas" => args["action"] == "new",
+            "sue_file" => matches!(
+                args["action"].as_str(),
+                Some("list" | "open" | "save" | "answer" | "cancel")
+            ),
+            _ => false,
+        };
+        if !knows
+            && self.picture().is_ok_and(|id| {
+                sue_paint::endless::is_endless(&self.runtime.engine.world.arena, id)
+            })
+        {
+            return Err("An endless canvas is in front, which only commands can edit. Open another picture first.".into());
+        }
         let mut clean = args.clone();
         if let Some(obj) = clean.as_object_mut() {
             obj.remove("if_revision");

@@ -218,6 +218,7 @@ timeline-new
 animation-folder
 doc-illustration
 doc-webtoon
+doc-endless
 doc-comic
 doc-print-book
 doc-comic-settings

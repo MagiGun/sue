@@ -75,6 +75,7 @@ use story::{page_settings_ui, story_info_ui};
 use text::text_ui;
 
 pub(crate) use crate::gradient_bar::GradientLibrary;
+pub(crate) use canvas::radios;
 pub(crate) use canvas::{
     CanvasDialog, CanvasProperties, ConvertDialog, PerspectiveDialog, ResolutionDialog,
 };
@@ -205,6 +206,8 @@ pub(crate) enum Dialog {
     Poses(Box<poses::Library>),
     /// Orbit the selected object from four independent viewpoints.
     Views(Box<views::Inspector>),
+    /// Export the view of an endless canvas: how large.
+    ViewExport(crate::canvas::endless::export::ViewExport),
     /// View, Grid Settings: the picture and its grid as set so far.
     Grid(EntityId, crate::grid::Grid),
     /// Layer, Ruler/Frame, Divide Frame Border Equally.
@@ -420,7 +423,11 @@ impl Dialog {
                 } else {
                     Width::Kinds
                 },
-                ok().with_extra(tr!("register-preset")),
+                if new.project == Project::Endless {
+                    ok()
+                } else {
+                    ok().with_extra(tr!("register-preset"))
+                },
             ),
             // The gallery keeps one title (and so one window) whatever look
             // is picked.
@@ -598,6 +605,14 @@ impl Dialog {
             Dialog::SceneSnapshot(review) => {
                 Look::new(tr!("scene-snapshot"), Form, review.footer())
             }
+            Dialog::ViewExport(_) => Look::new(
+                tr!("endless-export"),
+                Narrow,
+                Footer {
+                    accept: Some(tr!("export")),
+                    ..ok()
+                },
+            ),
             Dialog::Grid(..) => Look::new(tr!("grid-settings"), Narrow, ok()),
             // These draw their own buttons.
             Dialog::DivideFrame(_) => {
@@ -942,6 +957,7 @@ impl SuePaint {
             Dialog::Poses(library) => library.show(ui, theme),
             Dialog::Views(inspector) => inspector.show(ui, theme),
             Dialog::SceneSnapshot(review) => review.show(ui, theme),
+            Dialog::ViewExport(export) => export.show(ui, theme),
             Dialog::Grid(_, grid) => grid_ui(ui, grid, theme),
             Dialog::Message(_, paragraphs) => message_ui(ui, paragraphs, room, theme),
             Dialog::Gamut(tolerance, all) => gamut_ui(ui, tolerance, all, theme),
@@ -1116,6 +1132,7 @@ impl SuePaint {
             Dialog::Poses(library) => self.use_pose_library(cx, *library),
             Dialog::Views(inspector) => self.use_3d_camera(cx, *inspector),
             Dialog::SceneSnapshot(review) => self.place_scene_snapshot(cx, review),
+            Dialog::ViewExport(export) => self.endless_export_ok(cx, &export),
             Dialog::Grid(picture, grid) => Self::grid_ok(cx, picture, grid),
             Dialog::Webtoon(form) => self.accept_webtoon(cx, form),
             Dialog::ExportPages(form) => self.export_pages_ok(cx, *form),
@@ -1214,6 +1231,7 @@ impl SuePaint {
             | Dialog::Views(_)
             | Dialog::Poses(_)
             | Dialog::SceneSnapshot(_)
+            | Dialog::ViewExport(_)
             | Dialog::Grid(..)
             | Dialog::Shortcuts
             | Dialog::Fonts(_)

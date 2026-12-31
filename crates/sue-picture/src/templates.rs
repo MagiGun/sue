@@ -48,6 +48,8 @@ pub enum Make {
     FromMovie,
     /// The full New dialog, to choose every setting.
     Custom,
+    /// A canvas without an edge ([`crate::endless`]).
+    Endless,
 }
 
 /// One template card.
@@ -89,7 +91,7 @@ impl CanvasTemplate {
                 )
             }
             Make::Screen => (screen[0], screen[1], 72.0),
-            Make::FromImage | Make::FromMovie | Make::Custom => return None,
+            Make::FromImage | Make::FromMovie | Make::Custom | Make::Endless => return None,
         };
         let name = if self.name.is_empty() {
             match self.work {
@@ -126,6 +128,7 @@ impl CanvasTemplate {
                 ..
             } => tr!("template-mm", width = width, height = height),
             Make::Screen => tr!("template-px", width = screen[0], height = screen[1]),
+            Make::Endless => tr!("endless-canvas-size"),
             Make::FromImage | Make::FromMovie | Make::Custom => String::new(),
         }
     }
@@ -173,7 +176,7 @@ impl CanvasTemplates {
             unit: Unit::Mm,
             dpi: 350.0,
         };
-        let own: [(&str, &str, &str, Make, Work); 12] = [
+        let own: [(&str, &str, &str, Make, Work); 13] = [
             (
                 "from_image",
                 ILLUSTRATION,
@@ -193,6 +196,13 @@ impl CanvasTemplates {
                 ILLUSTRATION,
                 "Screen size",
                 Make::Screen,
+                Work::Illustration,
+            ),
+            (
+                "endless",
+                ILLUSTRATION,
+                "Endless Canvas",
+                Make::Endless,
                 Work::Illustration,
             ),
             (
@@ -316,7 +326,7 @@ mod tests {
     fn templates_register_by_category_and_make_their_sizes() {
         let mut all = CanvasTemplates::builtin();
         assert_eq!(all.categories().len(), 4);
-        assert_eq!(all.of(ILLUSTRATION).count(), 3);
+        assert_eq!(all.of(ILLUSTRATION).count(), 4);
         assert_eq!(all.of(WEBTOON).count(), 3);
         // A4 at 350 dpi.
         let a4 = all
@@ -367,7 +377,7 @@ mod tests {
             })
             .is_err()
         );
-        assert_eq!(all.of(ILLUSTRATION).count(), 4);
+        assert_eq!(all.of(ILLUSTRATION).count(), 5);
         assert!(all.register_category(COMIC, "Comic").is_err());
     }
 }

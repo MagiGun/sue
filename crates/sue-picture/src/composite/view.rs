@@ -438,6 +438,10 @@ pub fn flatten_view(
 ) -> Option<RasterTile2D> {
     let [width, height] = picture::size(arena.get_by_id(picture).ok()?)?;
     let rect = [0, 0, width, height];
+    if crate::endless::is_endless(arena, picture) {
+        let size = [width, height];
+        return crate::endless::view::whole(arena, picture, size, options.paper, &|_| false);
+    }
     if let Some(view) = view.filter(|view| view.graph.is_some()) {
         return crate::nodes::Renderer::new(arena, picture, options).flatten(view);
     }

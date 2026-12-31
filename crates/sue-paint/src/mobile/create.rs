@@ -385,6 +385,7 @@ fn preset(ui: &Ui, card: Rect, template: &CanvasTemplate, screen: [u32; 2], them
             let icon = match template.make {
                 Make::FromMovie => Icon::Film,
                 Make::FromImage => Icon::Picture,
+                Make::Endless => Icon::DocEndless,
                 _ => Icon::Plus,
             };
             icons::paint(

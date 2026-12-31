@@ -50,8 +50,7 @@ impl World {
                         .map(|piece| piece.map(|knot| knot.mapped(&map)))
                         .any(|piece| meets(&piece, &tip, HALVES));
                     if hit
-                        || line.kind.is_filled()
-                            && holds(&line, |knot| knot.mapped(&map).at, from)
+                        || line.kind.is_filled() && holds(&line, |knot| knot.mapped(&map).at, from)
                     {
                         out.push((home, line));
                     }

@@ -2517,6 +2517,7 @@ head-to-body-ratio = Head to body ratio
 reset-body-shape = Reset body shape
 cm = {" "}cm
 paint-window-title = { $name }{ $unsaved } ({ $width } x { $height }px { $dpi }dpi { $zoom }%{ $profile }) - Sue
+paint-window-title-endless = { $name }{ $unsaved } ({ $zoom }) - Sue
 paint-window-title-profile = { " " }: CMYK:{ $profile }
 paint-window-title-empty = Sue
 show-palettes = Show palettes
@@ -7670,12 +7671,25 @@ fanzine-low-page = Its drawing has only { $dpi } dpi at this size, below { $leas
 fanzine-tones = Its tones are resized and can show a pattern. Keep its own size and resolution to avoid that.
 
 # The endless canvas.
+endless-canvas = Endless Canvas
+endless-canvas-size = No edge
+new-kind-endless = Endless
+new-endless-canvas = New Endless Canvas
+endless-saves-sue = Only a Sue project (.sue) can hold an endless canvas: other files need a size.
+endless-export = Export View
+endless-export-as-large = Size
+endless-export-size = { $times }x: { $width } x { $height } px
+endless-export-note = Exports what the canvas shows now as a PNG picture.
+new-endless-note = Zoom in and out for as long as you like. Lines stay sharp.
 endless-thousand = { $value } thousand
 endless-million = { $value } million
 endless-billion = { $value } billion
 endless-closer = x { $size }
 endless-farther = 1 : { $size }
 endless-tool = { $tool } does not work on an endless canvas.
+endless-command = { $command } does not work on an endless canvas.
+endless-only-lines = An endless canvas holds lines only, no pictures or models.
+why-not-on-an-endless-canvas = Not on an endless canvas.
 ## ramp.rs: shading ramps
 
 ramp-skin = Skin

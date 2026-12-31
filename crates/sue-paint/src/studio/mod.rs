@@ -32,7 +32,7 @@ pub(crate) use assets::{FILE_OBJECT, THEME_DENSITY};
 mod clipboard;
 mod edit;
 pub(crate) mod exports;
-mod files;
+pub(crate) mod files;
 mod frame;
 pub(crate) mod import_many;
 pub(crate) mod inks;

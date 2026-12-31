@@ -368,22 +368,6 @@ impl Tiles {
         }
     }
 
-    /// The memory it takes.
-    #[cfg(test)]
-    pub fn bytes(&self) -> usize {
-        self.made.values().map(Made::bytes).sum()
-    }
-
-    /// Whether every tile in sight is there as it should be.
-    pub fn is_ready(&self) -> bool {
-        self.wet.is_empty()
-            && !self.sight.is_empty()
-            && self
-                .sight
-                .iter()
-                .all(|cell| self.made.get(cell).is_some_and(|made| !made.stale))
-    }
-
     /// Takes in what is different about the lines, `stamp` being their
     /// state now.
     pub fn follow(&mut self, change: &Change, stamp: u64) {
@@ -417,6 +401,19 @@ impl Tiles {
                 _ => {}
             }
             at += 1;
+        }
+    }
+
+    /// All there is in the document is known now. A line that went there
+    /// and was never told of is gone again: it was undone in between.
+    pub fn forget(&mut self) {
+        while let Some(at) = self
+            .wet
+            .iter()
+            .position(|wet| matches!(wet.state, State::Kept(..)))
+        {
+            let gone = self.wet.remove(at);
+            self.without(&gone.live);
         }
     }
 
