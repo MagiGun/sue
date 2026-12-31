@@ -59,6 +59,14 @@ project file and one undo history for everything you make.
   correct after drawing them.
 - Shading Assist, which turns a movable light into a shadow layer you can edit.
 
+### Draw a world without an edge
+
+<img src="docs/media/endless.webp" alt="One drawing at four depths: a house, a flower in its window, a ladybug on the flower and a night sky in one of its spots" width="100%">
+
+- An Endless Canvas that you zoom into for as long as you like. Every line
+  stays sharp, and what you drew is still there when you come back out.
+- Places to return to, and a movie of the flight from one to another.
+
 ### Make comics
 
 <img src="docs/media/comic.webp" alt="A comic page with frames, balloons, tones and text" width="100%">

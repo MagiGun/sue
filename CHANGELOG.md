@@ -15,10 +15,14 @@ Sue is one application now, for drawing, comics and animation, from the
 first sketch to the file a studio or a printer asks for. The short
 version:
 
-- **Drawing.** Lines follow the pen without waiting, in wet paint too.
-  New pencils, chalks, oils and watercolors, twenty four Decoration
-  brushes with walls, fences and a skyline, dials for zoom and rotation,
-  scanning on Windows, and a canvas composited on the graphics card.
+- **Drawing.** Lines follow the pen without waiting, in wet paint too,
+  and very large canvases no longer hold you up. An Endless Canvas you
+  can zoom into without losing a line, vector layers that are sharp at
+  every zoom, new pencils, chalks, oils and watercolors, twenty four
+  Decoration brushes with walls, fences and a skyline, shading ramps,
+  dials for zoom and rotation, presets for profile pictures, banners and
+  wallpapers, scanning on Windows, and a canvas composited on the
+  graphics card.
 - **Comics.** Text that fits its balloon, mixed styles in one text, a
   Story Editor, booklets, printing data for a fanzine, PDFs whose words
   can be searched, and `.clip` pages that keep more of their lettering.
