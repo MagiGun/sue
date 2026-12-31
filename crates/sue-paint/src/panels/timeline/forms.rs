@@ -9,7 +9,7 @@ use sue_io::{MovieFormat, MovieQuality};
 use crate::anim;
 
 mod preflight;
-pub(crate) use preflight::MoviePlan;
+pub(crate) use preflight::{MoviePlan, duration};
 
 /// The frames an export covers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

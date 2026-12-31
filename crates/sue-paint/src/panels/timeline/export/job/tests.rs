@@ -68,6 +68,7 @@ fn every_kind_of_export_reads_back_as_it_was_written() {
             frames: 12..340,
             camera: false,
             kind,
+            after: vec![(EntityId::new(), 0..24), (EntityId::new(), 6..30)],
         };
         let text = export.to_text().unwrap();
         let back = Export::from_text(&text).unwrap_or_else(|| panic!("unread: {text}"));

@@ -797,7 +797,7 @@ fn write_lantern_trial() {
         let tile = frames.render(index).unwrap();
         assert!(tile == check.render(index).unwrap());
         let cel = cels::held(&check.arena, picture, fish, index as u32).unwrap();
-        doc::raster_mut(&mut check.arena, cel)
+        doc::raster_mut(std::sync::Arc::make_mut(&mut check.arena), cel)
             .unwrap()
             .bytes_mut()
             .unwrap()

@@ -97,12 +97,13 @@ fn overlay_seeks_and_camera_changes_match_fresh_transparent_and_cropped_frames()
             .unwrap();
     }
     let frames = Frames {
-        arena,
+        arena: arena.into(),
         picture,
         frames: 0..10,
         camera: true,
         output: Some([-2, 1, 92, 67]),
         sequence,
+        after: Vec::new(),
     };
 
     let first = frames.view(0).unwrap();

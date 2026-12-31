@@ -266,7 +266,7 @@ impl AnimDialog {
             Self::Movie(..) => 11.5,
             Self::Sequence(_) => 16.0,
             Self::Animated(_) => 9.0,
-            Self::Cuts(export) => return export.settings.size() + egui::Vec2::Y * row * 2.0,
+            Self::Cuts(export) => return export.settings.size() + egui::Vec2::Y * row * 3.0,
             Self::CutsReplace(_) => 4.0,
             Self::Cels(_) => return egui::Vec2::new(row * 19.0, row * 11.0),
             Self::AudioClip(_) => return egui::Vec2::new(row * 18.0, row * 20.0),
@@ -293,7 +293,19 @@ impl AnimDialog {
             Self::Sequence(form) => sequence_ui(ui, form, theme),
             Self::Animated(form) => animated_ui(ui, form, theme),
             Self::Cuts(export) => {
-                for note in export.notes() {
+                if export.may_join() {
+                    wm_ui::form_grid(ui, "cuts-queue-form", theme, |grid| {
+                        grid.row(&tr!("cuts-queue-files"), |ui| {
+                            let ways = [tr!("cuts-queue-each"), tr!("cuts-queue-joined")];
+                            let now = usize::from(export.joined);
+                            let strip = wm_ui::segmented("cuts-queue-files", &ways, Some(now));
+                            if let Some(way) = strip.show(ui, theme).picked {
+                                export.joined = way == 1;
+                            }
+                        });
+                    });
+                }
+                for note in export.notes(arena) {
                     help(ui, &note, theme);
                 }
                 export.settings.ui(ui, theme, arena)

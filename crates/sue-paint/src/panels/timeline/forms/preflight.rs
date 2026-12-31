@@ -34,7 +34,7 @@ pub(crate) struct Output {
     pub needs_aac: bool,
 }
 
-fn duration(count: usize, rate: Rate) -> String {
+pub(crate) fn duration(count: usize, rate: Rate) -> String {
     let ticks = count as u128 * u128::from(rate.denominator()) * 1000;
     let per_second = u128::from(rate.numerator());
     let ms = (ticks + per_second / 2) / per_second;

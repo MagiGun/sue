@@ -3417,6 +3417,10 @@ the whole length.
   picture of every cut in the list, or of the picked ones when there are
   several. You choose the settings and the folder once. The files have the
   names of the cuts. A cut without a timeline is left out.
+- For a movie, **Files, One movie** puts all the cuts one after another into
+  one file with the name of the story, each with its own sound. All of them
+  play at the frame rate you choose. A cut of another shape keeps it, with
+  black beside it.
 - The button beside it copies the list as a table for a spreadsheet.
 
 A copy of a page starts without a stage and without a retake, since nobody

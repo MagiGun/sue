@@ -204,6 +204,8 @@ pub(super) fn scenes(tour: &mut Tour<'_>) -> Result<(), String> {
     tour.shoot("cuts-3-formats")?;
     click(tour, "Movie...")?;
     tour.shoot("cuts-4-movie")?;
+    click(tour, "One movie")?;
+    tour.shoot("cuts-4-one-movie")?;
     click(tour, "Cancel")?;
     // Only the retakes.
     let all = texts(tour)

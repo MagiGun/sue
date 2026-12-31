@@ -12,7 +12,7 @@ use sue_wm::{AppletContext, FilePick, ShellRequest};
 use super::{Export, Frames, Kind, animation_format};
 use crate::anim;
 use crate::dialogs::{AnimDialog, Dialog};
-use crate::panels::timeline::forms::Range;
+use crate::panels::timeline::forms::{Range, duration, retimed};
 use crate::studio::SuePaint;
 
 /// The longest a file is named, without its ending. A folder and a number
@@ -30,14 +30,43 @@ pub(crate) struct CutsExport {
     pub shown: String,
     /// The names of those left out: they have no timeline.
     pub left_out: Vec<String>,
+    /// One movie of all of them, one after another.
+    pub joined: bool,
 }
 
 impl CutsExport {
+    /// Whether they can be one file: they are movies, and several.
+    pub(crate) fn may_join(&self) -> bool {
+        self.cuts.len() > 1 && matches!(self.settings, AnimDialog::Movie(..))
+    }
+
+    /// Whether they become one file.
+    fn joins(&self) -> bool {
+        self.joined && self.may_join()
+    }
+
     /// What the dialog says over its settings.
-    pub(crate) fn notes(&self) -> Vec<String> {
-        let mut notes = vec![tr!("cuts-queue-count", count = self.cuts.len())];
-        if self.cuts.len() > 1 {
-            notes.push(tr!("cuts-queue-shown", name = self.shown));
+    pub(crate) fn notes(&self, arena: &Arena) -> Vec<String> {
+        let mut notes = Vec::new();
+        if self.joins()
+            && let AnimDialog::Movie(form, _) = &self.settings
+        {
+            let frames = self.cuts.iter().filter_map(|cut| {
+                let rate = anim::timeline(arena, *cut)?.rate;
+                let frames = frames_of(arena, *cut, form.range).len() as u32;
+                Some(retimed(frames, rate, form.rate).len())
+            });
+            notes.push(tr!(
+                "cuts-queue-joined-count",
+                count = self.cuts.len(),
+                time = duration(frames.sum(), form.rate)
+            ));
+            notes.push(tr!("cuts-queue-joined-shown", name = self.shown));
+        } else {
+            notes.push(tr!("cuts-queue-count", count = self.cuts.len()));
+            if self.cuts.len() > 1 {
+                notes.push(tr!("cuts-queue-shown", name = self.shown));
+            }
         }
         if !self.left_out.is_empty() {
             notes.push(tr!("cuts-queue-left-out", names = some(&self.left_out)));
@@ -161,6 +190,50 @@ fn kind_for(settings: &AnimDialog, arena: &Arena, cut: EntityId) -> Option<(Kind
     })
 }
 
+/// The frames of `cut` that `range` stands for.
+fn frames_of(arena: &Arena, cut: EntityId, range: Range) -> std::ops::Range<u32> {
+    let length = anim::length(arena, cut);
+    let played = anim::setup::Settings::of(arena, cut).range(length);
+    range.frames(length, played)
+}
+
+/// The job that makes one movie of `cuts` in `folder`, named after their
+/// story. It has the size and the frame rate the dialog was left with.
+fn joined(
+    arena: &Arena,
+    folder: &Path,
+    settings: &AnimDialog,
+    cuts: &[EntityId],
+) -> Option<CutsJobs> {
+    let (AnimDialog::Movie(form, _), [first, rest @ ..]) = (settings, cuts) else {
+        return None;
+    };
+    let story = crate::story::story_of(arena, *first).unwrap_or(*first);
+    let name = arena.get_by_id(story).map_or("", |story| story.name());
+    let format = form.chosen();
+    let target = folder.join(format!("{}.{}", plain_name(name), format.extension()));
+    let taken = fs::exists(&target).then(|| {
+        let file = target.file_name().unwrap_or_default();
+        file.to_string_lossy().into_owned()
+    });
+    let export = Export {
+        target: target.clone(),
+        picture: *first,
+        frames: frames_of(arena, *first, form.range),
+        camera: form.camera,
+        kind: Kind::Movie(format, form.settings()),
+        after: rest
+            .iter()
+            .map(|cut| (*cut, frames_of(arena, *cut, form.range)))
+            .collect(),
+    };
+    Some(CutsJobs {
+        folder: folder.to_path_buf(),
+        jobs: vec![(export, target)],
+        taken: taken.into_iter().collect(),
+    })
+}
+
 /// The jobs that make `cuts` in `folder`. A sequence gets a folder of its
 /// own there, a new one, since its pictures never replace any.
 fn jobs(
@@ -184,8 +257,6 @@ fn jobs(
         let Some(sequence) = anim::timeline(arena, *cut).cloned() else {
             continue;
         };
-        let length = anim::length(arena, *cut);
-        let played = anim::setup::Settings::of(arena, *cut).range(length);
         let (target, new) = match &kind {
             Kind::Movie(format, _) => {
                 (folder.join(format!("{name}.{}", format.extension())), false)
@@ -215,19 +286,21 @@ fn jobs(
         let export = Export {
             target,
             picture: *cut,
-            frames: range.frames(length, played),
+            frames: frames_of(arena, *cut, range),
             camera,
             kind,
+            after: Vec::new(),
         };
         // Only the names and the count are asked of these frames: they
         // need no copy of the project.
         let frames = Frames {
-            arena: Arena::new(),
+            arena: Arena::new().into(),
             picture: *cut,
             frames: export.frames.clone(),
             camera,
             output: None,
             sequence,
+            after: Vec::new(),
         };
         let first = export.first(&frames)?;
         out.jobs.push((export, first));
@@ -295,6 +368,7 @@ impl SuePaint {
             shown: named(shown),
             left_out: without.into_iter().map(named).collect(),
             cuts,
+            joined: false,
         };
         let dialog = AnimDialog::Cuts(Box::new(export));
         self.dialog = Some(Dialog::Anim(Box::new(dialog)));
@@ -327,7 +401,13 @@ impl SuePaint {
         let Some(export) = self.anim_ui.pending.cuts.take() else {
             return;
         };
-        match jobs(&cx.world.arena, folder, &export.settings, &export.cuts) {
+        let arena = &cx.world.arena;
+        let one = match export.joins() {
+            true => joined(arena, folder, &export.settings, &export.cuts),
+            false => None,
+        };
+        let jobs = one.map_or_else(|| jobs(arena, folder, &export.settings, &export.cuts), Ok);
+        match jobs {
             Ok(jobs) if jobs.taken.is_empty() => self.queue_cuts(cx, jobs),
             Ok(jobs) => {
                 let dialog = AnimDialog::CutsReplace(Box::new(jobs));

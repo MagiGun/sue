@@ -447,7 +447,8 @@ impl SuePaint {
     }
 
     /// Puts the export of one of several cuts in the queue, with nothing
-    /// but that cut of `arena`. `false` when it could not.
+    /// but that cut of `arena`, or that of one movie of them all. `false`
+    /// when it could not.
     pub(crate) fn add_cut_to_queue(
         &mut self,
         cx: &mut AppletContext<'_>,
@@ -459,9 +460,10 @@ impl SuePaint {
             cx.fail(tr!("queue-no-folder"));
             return false;
         };
+        let alone = export.after.is_empty();
         let added = self
             .queue
-            .add(&root, Arc::clone(arena), export, first, true);
+            .add(&root, Arc::clone(arena), export, first, alone);
         if let Err(error) = &added {
             cx.fail(super::exports::cannot(error));
         }

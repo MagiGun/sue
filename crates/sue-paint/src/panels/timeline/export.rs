@@ -4,6 +4,7 @@
 //! settings dialog kept waits on the studio until the file is picked.
 
 use std::path::Path;
+use std::sync::Arc;
 
 use sue_core::{EntityId, PixelFormat, RasterTile2D, Rate};
 use sue_wm::{AppletContext, FilePick, FileType, ShellRequest};
@@ -78,6 +79,54 @@ fn scaled(tile: RasterTile2D, size: [u32; 2]) -> RasterTile2D {
         .unwrap_or(tile)
 }
 
+/// `tile` as large as it fits into `size`, in the middle of it. What
+/// stays free beside it is black, or clear unless it is `solid`.
+fn fitted(tile: RasterTile2D, size: [u32; 2], solid: bool) -> RasterTile2D {
+    fn placed<T: Copy>(from: &[T], own: [usize; 2], size: [usize; 2], free: [T; 4]) -> Vec<T> {
+        let mut all = free.repeat(size[0] * size[1]);
+        let (left, top) = ((size[0] - own[0]) / 2, (size[1] - own[1]) / 2);
+        for (y, row) in from.chunks_exact(own[0] * 4).enumerate() {
+            let at = ((top + y) * size[0] + left) * 4;
+            all[at..at + row.len()].copy_from_slice(row);
+        }
+        all
+    }
+    let size = size.map(|side| side.max(1));
+    let own = [tile.width(), tile.height()].map(|side| side.max(1));
+    // Side `at` when the other one fills `size`.
+    let side = |at: usize| {
+        let (own, other) = (u64::from(own[at]), u64::from(own[1 - at]));
+        let side = (own * u64::from(size[1 - at]) + other / 2) / other;
+        side.clamp(1, u64::from(u32::MAX)) as u32
+    };
+    // A pixel more or less is only rounding.
+    let own = match [side(0), side(1)] {
+        [_, high] if high.abs_diff(size[1]) <= 1 => size,
+        [_, high] if high < size[1] => [size[0], high],
+        [wide, _] => [wide.min(size[0]), size[1]],
+    };
+    let tile = scaled(tile, own);
+    if own == size {
+        return tile;
+    }
+    let (inside, all) = (
+        own.map(|side| side as usize),
+        size.map(|side| side as usize),
+    );
+    let pixels = match depth::Samples::of(&tile) {
+        Some(depth::Samples::Bytes(from)) => {
+            let free = [0, 0, 0, if solid { u8::MAX } else { 0 }];
+            depth::Samples::Bytes(placed(&from, inside, all, free))
+        }
+        Some(depth::Samples::Deep(from)) => {
+            let free = [0, 0, 0, if solid { u16::MAX } else { 0 }];
+            depth::Samples::Deep(placed(&from, inside, all, free))
+        }
+        None => return tile,
+    };
+    pixels.into_raster(size, PixelFormat::Rgba8).unwrap_or(tile)
+}
+
 use crate::anim::setup::cropped;
 
 /// The frames of an export: a snapshot of the document, and which of its
@@ -85,7 +134,7 @@ use crate::anim::setup::cropped;
 /// them ([`SuePaint::export_frames`]).
 pub(crate) struct Frames {
     /// The document as it was when the export began.
-    arena: sue_core::Arena,
+    arena: Arc<sue_core::Arena>,
     picture: EntityId,
     /// The timeline frames written (from 0).
     frames: std::ops::Range<u32>,
@@ -95,6 +144,8 @@ pub(crate) struct Frames {
     output: Option<[i64; 4]>,
     /// The timeline, for its exact frame rate and sound.
     sequence: sue_model::Sequence,
+    /// The timelines that follow in the same movie, one after another.
+    after: Vec<Frames>,
 }
 
 impl Frames {
@@ -106,6 +157,21 @@ impl Frames {
     /// The first frame written (from 0).
     pub(crate) fn first(&self) -> u32 {
         self.frames.start
+    }
+
+    /// The timelines of a movie of `rate`, each with the output frame it
+    /// begins at, and how many output frames there are.
+    fn parts(&self, rate: Rate) -> (Vec<(&Self, usize)>, usize) {
+        let mut total = 0;
+        let parts = std::iter::once(self)
+            .chain(&self.after)
+            .map(|part| {
+                let begin = total;
+                total += retimed(part.len() as u32, part.sequence.rate, rate).len();
+                (part, begin)
+            })
+            .collect();
+        (parts, total)
     }
 
     /// A single frame with a fresh renderer for reference comparisons.
@@ -248,64 +314,94 @@ fn movie_frames<'a>(
     ),
     String,
 > {
-    let target = Rate::new(settings.rate.0.max(1), settings.rate.1.max(1));
-    let order = retimed(frames.len() as u32, frames.sequence.rate, target);
-    let total = order.len();
+    let target = output_rate(settings);
+    let (parts, total) = frames.parts(target);
     // Preserve the previous bound (a full timeline at 1 fps exported at
     // 240 fps), without speeding up a slower source to fit that bound.
     if total > anim::MAX_TIMELINE_FRAMES as usize * 240 {
         return Err(tr!("movie-output-limit"));
     }
-    let mut render = frames.renderer(frames.output, paper);
-    let mut last: Option<(usize, composite::FrameView, RasterTile2D)> = None;
-    let pictures = order.enumerate().skip(from).map(move |(at, index)| {
-        let index = index as usize;
-        steps.go_on()?;
-        steps.part(at, total, 0.95);
-        if let Some((was, _, frame)) = &last
-            && *was == index
-        {
-            return Ok((at, frame.clone(), false));
-        }
-        let unavailable = || {
-            tr!(
-                "movie-frame-unavailable",
-                number = frames.first() as usize + index + 1
-            )
-        };
-        // Only the view varies within this immutable export. Compare
-        // every input to flatten, including clips, cameras, pins,
-        // motion and opacity even while a cel stays on screen.
-        let view = frames.view(index).ok_or_else(unavailable)?;
-        if let Some((was, previous, frame)) = &mut last
-            && *previous == view
-        {
-            *was = index;
-            return Ok((at, frame.clone(), false));
-        }
-        let frame = render(&view).ok_or_else(unavailable)?;
-        let frame = scaled(frame, [settings.width, settings.height]);
-        last = Some((index, view, frame.clone()));
-        Ok((at, frame, true))
+    let size = [settings.width, settings.height];
+    let several = parts.len() > 1;
+    let pictures = parts.into_iter().flat_map(move |(frames, begin)| {
+        let mut render = frames.renderer(frames.output, paper);
+        let mut last: Option<(usize, composite::FrameView, RasterTile2D)> = None;
+        let order = retimed(frames.len() as u32, frames.sequence.rate, target);
+        order
+            .enumerate()
+            .skip(from.saturating_sub(begin))
+            .map(move |(at, index)| {
+                let at = begin + at;
+                let index = index as usize;
+                steps.go_on()?;
+                steps.part(at, total, 0.95);
+                if let Some((was, _, frame)) = &last
+                    && *was == index
+                {
+                    return Ok((at, frame.clone(), false));
+                }
+                let unavailable = || {
+                    tr!(
+                        "movie-frame-unavailable",
+                        number = frames.first() as usize + index + 1
+                    )
+                };
+                // Only the view varies within this immutable export. Compare
+                // every input to flatten, including clips, cameras, pins,
+                // motion and opacity even while a cel stays on screen.
+                let view = frames.view(index).ok_or_else(unavailable)?;
+                if let Some((was, previous, frame)) = &mut last
+                    && *previous == view
+                {
+                    *was = index;
+                    return Ok((at, frame.clone(), false));
+                }
+                let frame = render(&view).ok_or_else(unavailable)?;
+                // A cut of another shape keeps it. A picture alone is made
+                // exactly the size asked for.
+                let frame = if several {
+                    fitted(frame, size, paper)
+                } else {
+                    scaled(frame, size)
+                };
+                last = Some((index, view, frame.clone()));
+                Ok((at, frame, true))
+            })
     });
     Ok((total, pictures))
 }
 
-/// The timeline's sound under output frame `at`, read under the retimed
-/// output clock: each block advances once, whatever picture is held.
-fn movie_sound(
-    frames: &Frames,
-    settings: sue_io::MovieSettings,
-    mix: Option<&anim::audio::Mixer>,
-    at: usize,
-    sound: &mut Vec<f32>,
-) {
-    if let Some(mix) = mix {
+/// The sound of a movie, a timeline's at a time.
+struct Sound<'a> {
+    parts: Vec<(&'a Frames, usize)>,
+    /// The mix of the part it is at, and which that is.
+    mix: Option<(usize, anim::audio::Mixer)>,
+}
+
+impl Sound<'_> {
+    /// The sound under output frame `at`, read under the retimed output
+    /// clock: each block advances once, whatever picture is held. A part
+    /// begins with its first picture and is cut off with its last.
+    fn under(&mut self, settings: sue_io::MovieSettings, at: usize, sound: &mut Vec<f32>) {
+        let index = self.parts.partition_point(|(_, begin)| *begin <= at) - 1;
+        let (frames, first) = self.parts[index];
+        let mix = match &mut self.mix {
+            Some((was, mix)) if *was == index => mix,
+            other => {
+                let mix = anim::audio::Mixer::new(&frames.arena, &frames.sequence);
+                &mut other.insert((index, mix)).1
+            }
+        };
         let begin = settings.sound_frames(at);
         let count = (settings.sound_frames(at + 1) - begin) as usize;
         sound.resize(count * 2, 0.0);
-        frames.sound_block(mix, begin, sound);
+        frames.sound_block(mix, begin - settings.sound_frames(first), sound);
     }
+}
+
+/// The frame rate of a movie of `settings`.
+fn output_rate(settings: sue_io::MovieSettings) -> Rate {
+    Rate::new(settings.rate.0.max(1), settings.rate.1.max(1))
 }
 
 /// Encodes the frames of a format Sue writes itself, from output frame
@@ -333,17 +429,23 @@ fn movie_packets(
     Ok(total)
 }
 
-/// The timeline's sound for a movie, unless there is none in its frames.
-/// `settings` have no sound then either.
-fn movie_mix(frames: &Frames, settings: &mut sue_io::MovieSettings) -> Option<anim::audio::Mixer> {
-    let mix = settings
-        .sound
-        .map(|_| anim::audio::Mixer::new(&frames.arena, &frames.sequence))
-        .filter(|mix| mix.intersects(frames.samples()));
+/// The sound for a movie, unless there is none in its frames. `settings`
+/// have no sound then either.
+fn movie_sound<'a>(frames: &'a Frames, settings: &mut sue_io::MovieSettings) -> Option<Sound<'a>> {
+    let (parts, _) = frames.parts(output_rate(*settings));
+    let mix = settings.sound.and_then(|_| {
+        parts.iter().enumerate().find_map(|(index, (part, _))| {
+            let mix = anim::audio::Mixer::new(&part.arena, &part.sequence);
+            mix.intersects(part.samples()).then_some((index, mix))
+        })
+    });
     if mix.is_none() {
         settings.sound = None;
     }
-    mix
+    mix.map(|mix| Sound {
+        parts,
+        mix: Some(mix),
+    })
 }
 
 /// The system's MP4 encoder gives the whole file at the end. In a browser
@@ -354,7 +456,7 @@ async fn write_mp4(
     mut settings: sue_io::MovieSettings,
     steps: Steps<'_>,
 ) -> Result<(Done, bool), String> {
-    let mix = movie_mix(frames, &mut settings);
+    let mut mix = movie_sound(frames, &mut settings);
     let mut movie = sue_platform::movie::Mp4::begin(settings)
         .await
         .map_err(movie_error)?;
@@ -362,7 +464,9 @@ async fn write_mp4(
     let (total, pictures) = movie_frames(frames, settings, true, 0, steps)?;
     for picture in pictures {
         let (at, frame, _) = picture?;
-        movie_sound(frames, settings, mix.as_ref(), at, &mut sound);
+        if let Some(mix) = &mut mix {
+            mix.under(settings, at, &mut sound);
+        }
         movie.add(&frame, &sound).await.map_err(movie_error)?;
     }
     steps.go_on()?;
@@ -392,8 +496,7 @@ fn write_movie_output(
         return sue_platform::movie::now(write_mp4(target, frames, settings, steps))
             .unwrap_or_else(|| Err(movie_error(sue_io::MovieError::NoEncoder)));
     }
-    let mix = movie_mix(frames, &mut settings);
-    let mix = mix.as_ref();
+    let mut mix = movie_sound(frames, &mut settings);
     let mut done = Done {
         files: 1,
         ..Done::default()
@@ -412,8 +515,8 @@ fn write_movie_output(
         let mut movie = sue_io::MovieFile::begin(format, settings, out).map_err(movie_error)?;
         let mut sound = Vec::new();
         let mut add = |at: usize, packet: &[u8]| {
-            movie_sound(frames, settings, mix, at, &mut sound);
-            if !sound.is_empty() {
+            if let Some(mix) = &mut mix {
+                mix.under(settings, at, &mut sound);
                 movie.write_sound(&sound).map_err(movie_error)?;
             }
             movie.write_packet(packet).map_err(movie_error)
@@ -519,12 +622,13 @@ impl SuePaint {
         }
         settings.check(format).map_err(movie_error)?;
         let frames = Frames {
-            arena: arena.clone(),
+            arena: arena.clone().into(),
             picture,
             frames: range,
             camera,
             output: anim::setup::OutputFrame::of(arena, picture).map(|frame| frame.rect()),
             sequence: sequence.clone(),
+            after: Vec::new(),
         };
         write_movie_output(target, &frames, format, settings, None, Steps::NOW)
             .map(|(done, sound)| (done.frames, sound))
@@ -759,6 +863,7 @@ impl SuePaint {
             frames: frames.frames.clone(),
             camera,
             kind,
+            after: Vec::new(),
         };
         let first = match export.first(&frames) {
             Ok(first) => first,
@@ -799,12 +904,13 @@ impl SuePaint {
         let played = anim::setup::Settings::of(arena, picture).range(length);
         Some(Frames {
             // Shares every raster (D21): a reference count, not a copy.
-            arena: arena.clone(),
+            arena: arena.clone().into(),
             picture,
             frames: range.frames(length, played),
             camera,
             output: anim::setup::OutputFrame::of(arena, picture).map(|frame| frame.rect()),
             sequence,
+            after: Vec::new(),
         })
     }
 
@@ -915,12 +1021,13 @@ mod tests {
         sequence.tracks.push(track);
         let full = anim::mix(&arena, &sequence).unwrap();
         let mut movie = super::Frames {
-            arena,
+            arena: arena.into(),
             picture: EntityId::new(),
             frames: 0..2,
             camera: false,
             output: None,
             sequence,
+            after: Vec::new(),
         };
         let render = |movie: &super::Frames| {
             let mixer = anim::audio::Mixer::new(&movie.arena, &movie.sequence);

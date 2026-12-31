@@ -6,6 +6,7 @@
 use std::io::{self, BufReader, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
+use std::sync::Arc;
 
 use sue_core::codec::crc32;
 use sue_core::{Arena, EntityId, Rate};
@@ -31,6 +32,9 @@ pub(crate) struct Export {
     /// Seen through the 2D camera folders.
     pub camera: bool,
     pub kind: Kind,
+    /// The pictures whose timelines follow in the same movie, and which
+    /// of their frames.
+    pub after: Vec<(EntityId, std::ops::Range<u32>)>,
 }
 
 /// What is made, with its settings.
@@ -67,16 +71,27 @@ impl Export {
 
     /// The export of `arena`'s frames, or nothing when it has no such
     /// timeline.
-    pub(crate) fn frames(&self, arena: Arena) -> Option<Frames> {
-        let sequence = anim::timeline(&arena, self.picture)?.clone();
-        let output = anim::setup::OutputFrame::of(&arena, self.picture).map(|frame| frame.rect());
+    pub(crate) fn frames(&self, arena: impl Into<Arc<Arena>>) -> Option<Frames> {
+        let arena = arena.into();
+        let part = |picture: EntityId, frames: &std::ops::Range<u32>| {
+            let output = anim::setup::OutputFrame::of(&arena, picture);
+            Some(Frames {
+                sequence: anim::timeline(&arena, picture)?.clone(),
+                arena: Arc::clone(&arena),
+                picture,
+                frames: frames.clone(),
+                camera: self.camera,
+                output: output.map(|frame| frame.rect()),
+                after: Vec::new(),
+            })
+        };
+        let after = self
+            .after
+            .iter()
+            .map(|(picture, frames)| part(*picture, frames));
         Some(Frames {
-            arena,
-            picture: self.picture,
-            frames: self.frames.clone(),
-            camera: self.camera,
-            output,
-            sequence,
+            after: after.collect::<Option<_>>()?,
+            ..part(self.picture, &self.frames)?
         })
     }
 
@@ -186,6 +201,9 @@ impl Export {
             format!("frames={} {}", self.frames.start, self.frames.end),
             format!("camera={}", self.camera),
         ];
+        for (picture, frames) in &self.after {
+            lines.push(format!("then={picture} {} {}", frames.start, frames.end));
+        }
         match &self.kind {
             Kind::Movie(format, settings) => {
                 lines.extend([
@@ -291,7 +309,14 @@ impl Export {
             })
         };
         let [start, end] = pair(get("frames")?)?;
+        let after = text.lines().filter_map(|line| line.strip_prefix("then="));
+        let after = after.map(|then| {
+            let (picture, frames) = then.split_once(' ')?;
+            let [start, end] = pair(frames)?;
+            Some((picture.parse().ok()?, start..end))
+        });
         Some(Self {
+            after: after.collect::<Option<_>>()?,
             target: get("target")?.into(),
             picture: get("picture")?.parse().ok()?,
             frames: start..end,

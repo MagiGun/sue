@@ -40,6 +40,7 @@ impl Bench {
             frames: 0..36,
             camera: true,
             kind,
+            after: Vec::new(),
         }
     }
 

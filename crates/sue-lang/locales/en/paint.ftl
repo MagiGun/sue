@@ -7368,13 +7368,18 @@ cuts-rename = Rename Cut
 cuts-new = New Cut
 cuts-copy = Copy as Table
 cuts-queue = Add to Queue...
-cuts-queue-help = Exports the cuts below, or the picked ones when there are several, one file for each cut.
+cuts-queue-help = Exports the cuts below, or the picked ones when there are several, one file for each cut. Movies can also be one file with all cuts in it.
 cuts-queue-count =
     { $count ->
         [one] One cut, one file.
        *[other] { $count } cuts, one file for each.
     }
 cuts-queue-shown = The numbers below are those of { $name }. The other cuts keep their own size, frame rate and length, and change by as much as you change these.
+cuts-queue-files = Files
+cuts-queue-each = One for each cut
+cuts-queue-joined = One movie
+cuts-queue-joined-count = { $count } cuts, one after another in one movie of { $time }.
+cuts-queue-joined-shown = The numbers below are those of { $name }. Every cut plays at this frame rate and is fitted into this size.
 cuts-queue-left-out = Left out, because they have no timeline: { $names }.
 cuts-queue-none = None of these cuts has a timeline to export.
 cuts-queue-folder = Folder for the Cuts

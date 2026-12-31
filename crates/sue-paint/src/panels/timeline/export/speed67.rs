@@ -195,12 +195,13 @@ fn scene(size: [u32; 2], count: u32, effect: &str) -> Shot {
     }
     Shot {
         frames: Frames {
-            arena,
+            arena: arena.into(),
             picture: page,
             frames: 0..count,
             camera: true,
             output: None,
             sequence,
+            after: Vec::new(),
         },
         cels,
         exposure,
@@ -223,7 +224,6 @@ fn verify_movie(frames: &Frames, [w, h]: [u32; 2], hashes: &[u64]) {
     let total = encode_movie(
         frames,
         sue_io::MovieSettings::new(w, h, 60),
-        None,
         true,
         Steps::NOW,
         |tile, _| {

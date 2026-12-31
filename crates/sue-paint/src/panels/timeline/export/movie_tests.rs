@@ -3,10 +3,11 @@
 mod world;
 
 use super::{
-    Done, Frames, MovieForm, MoviePlan, Range, Steps, movie_error, movie_frames, movie_sound,
-    scaled, write_movie_output,
+    Done, Frames, MovieForm, MoviePlan, Range, Steps, fitted, movie_error, movie_frames,
+    movie_sound, scaled, write_movie_output,
 };
 use crate::{anim, doc};
+use std::sync::Arc;
 use sue_core::{Arena, Color, EntityId, PCMFloat1D, Rate, ReversibleTransaction, SueFile, Time};
 use sue_io::MovieSettings;
 use sue_platform::time::Instant;
@@ -25,16 +26,19 @@ fn write_movie(
 pub(super) fn encode_movie(
     frames: &Frames,
     settings: MovieSettings,
-    mix: Option<&anim::audio::Mixer>,
     paper: bool,
     steps: Steps<'_>,
     mut send: impl FnMut(&sue_core::RasterTile2D, &[f32]) -> Result<(), sue_io::MovieError>,
 ) -> Result<usize, String> {
+    let mut settings = settings;
+    let mut mix = movie_sound(frames, &mut settings);
     let mut sound = Vec::new();
     let (total, pictures) = movie_frames(frames, settings, paper, 0, steps)?;
     for picture in pictures {
         let (at, frame, _) = picture?;
-        movie_sound(frames, settings, mix, at, &mut sound);
+        if let Some(mix) = &mut mix {
+            mix.under(settings, at, &mut sound);
+        }
         send(&frame, &sound).map_err(movie_error)?;
     }
     steps.go_on()?;
@@ -47,11 +51,12 @@ fn movie(arena: Arena, picture: EntityId) -> Frames {
     assert_eq!(sequence.rate, sue_core::Rate::new(24, 1));
     Frames {
         output: anim::setup::OutputFrame::of(&arena, picture).map(|output| output.rect()),
-        arena,
+        arena: arena.into(),
         picture,
         frames: 0..36,
         camera: true,
         sequence,
+        after: Vec::new(),
     }
 }
 
@@ -88,7 +93,7 @@ fn two_holds(width: u32, height: u32) -> (Frames, EntityId) {
 /// The pictures of [`two_holds`] on their own.
 pub(crate) fn two_holds_arena(width: u32, height: u32) -> (Arena, EntityId) {
     let frames = two_holds(width, height).0;
-    (frames.arena, frames.picture)
+    (Arc::unwrap_or_clone(frames.arena), frames.picture)
 }
 
 #[test]
@@ -157,11 +162,11 @@ fn slow_movie_sources_keep_their_duration_with_a_bounded_output() {
     frames.frames = 0..1;
     let settings = MovieSettings::new(8, 8, 24);
     frames.sequence.rate = Rate::new(1, 2);
-    let count = encode_movie(&frames, settings, None, true, Steps::NOW, |_, _| Ok(())).unwrap();
+    let count = encode_movie(&frames, settings, true, Steps::NOW, |_, _| Ok(())).unwrap();
     assert_eq!(count, 48);
     frames.sequence.rate = Rate::new(1, u32::MAX);
     assert!(
-        encode_movie(&frames, settings, None, true, Steps::NOW, |_, _| {
+        encode_movie(&frames, settings, true, Steps::NOW, |_, _| {
             panic!("an unbounded export reached the sink")
         })
         .is_err()
@@ -173,7 +178,7 @@ fn movie_review_follows_the_exact_edges_of_the_mix() {
     let (mut frames, _) = two_holds(64, 48);
     let pcm = PCMFloat1D::new(48_000, 1, vec![0.25; 24_000]).unwrap();
     let (mut edit, _) = anim::add_audio(frames.picture, &frames.sequence, "Line", pcm, 0);
-    edit.apply(&mut frames.arena).unwrap();
+    edit.apply(Arc::make_mut(&mut frames.arena)).unwrap();
     let sequence = anim::timeline(&frames.arena, frames.picture).unwrap();
     let plan = MoviePlan::new(
         36,
@@ -197,7 +202,7 @@ fn fractional_movie_cuts_align_holds_and_audio_at_both_edges() {
     let source = Rate::FPS_29_97;
     anim::edit_timeline_at_rate(&frames.arena, frames.picture, source, 36)
         .unwrap()
-        .apply(&mut frames.arena)
+        .apply(Arc::make_mut(&mut frames.arena))
         .unwrap();
     let pcm = PCMFloat1D::new(
         48_000,
@@ -207,14 +212,13 @@ fn fractional_movie_cuts_align_holds_and_audio_at_both_edges() {
     .unwrap();
     let sequence = anim::timeline(&frames.arena, frames.picture).unwrap();
     let (mut edit, _) = anim::add_audio(frames.picture, sequence, "Ramp", pcm, 0);
-    edit.apply(&mut frames.arena).unwrap();
+    edit.apply(Arc::make_mut(&mut frames.arena)).unwrap();
     frames.sequence = anim::timeline(&frames.arena, frames.picture)
         .unwrap()
         .clone();
     let range = Range::Frames(17, 21);
     frames.frames = range.frames(36, (0, 35));
     assert_eq!(frames.samples(), 25_625..33_633);
-    let mixer = anim::audio::Mixer::new(&frames.arena, &frames.sequence);
     let full = anim::mix(&frames.arena, &frames.sequence).unwrap();
     let selected = &full.samples()[25_625 * 2..33_633 * 2];
     for (rate, expected) in [
@@ -263,18 +267,11 @@ fn fractional_movie_cuts_align_holds_and_audio_at_both_edges() {
         let settings = form.settings();
         let mut avi = sue_io::MjpegAvi::sink(settings).unwrap();
         let mut audio = Vec::new();
-        let n = encode_movie(
-            &frames,
-            settings,
-            Some(&mixer),
-            true,
-            Steps::NOW,
-            |tile, sound| {
-                audio.extend_from_slice(sound);
-                avi.write_sound(sound)?;
-                avi.write_frame(tile)
-            },
-        )
+        let n = encode_movie(&frames, settings, true, Steps::NOW, |tile, sound| {
+            audio.extend_from_slice(sound);
+            avi.write_sound(sound)?;
+            avi.write_frame(tile)
+        })
         .unwrap();
         assert_eq!(n, expected);
         assert_eq!(audio.len(), settings.sound_frames(n) as usize * 2);
@@ -288,6 +285,81 @@ fn fractional_movie_cuts_align_holds_and_audio_at_both_edges() {
     }
 }
 
+/// Cuts of other rates and shapes follow one another in one movie: each
+/// begins with its own first picture and its own sound.
+#[test]
+fn several_timelines_make_one_movie_in_a_row() {
+    let noted = |mut frames: Frames, level: f32| {
+        let pcm = PCMFloat1D::new(48_000, 1, vec![level; 96_000]).unwrap();
+        let (mut edit, _) = anim::add_audio(frames.picture, &frames.sequence, "Note", pcm, 0);
+        let arena = Arc::make_mut(&mut frames.arena);
+        edit.apply(arena).unwrap();
+        frames.sequence = anim::timeline(arena, frames.picture).unwrap().clone();
+        frames
+    };
+    let mut first = noted(two_holds(8, 8).0, 0.25);
+    first.frames = 0..12;
+    // Twice as wide, at half the rate: ten frames are twenty.
+    let mut wide = two_holds(16, 8).0;
+    wide.sequence.rate = Rate::new(12, 1);
+    wide.frames = 13..23;
+    let mut last = noted(two_holds(8, 8).0, 0.5);
+    last.frames = 18..24;
+    let mut settings = MovieSettings::new(8, 8, 24);
+    settings.sound = Some(sue_io::MovieSound {
+        rate: anim::MIX_RATE,
+        channels: 2,
+    });
+    let alone = |frames: &Frames| {
+        let (mut pictures, mut sound) = (Vec::new(), Vec::new());
+        encode_movie(frames, settings, true, Steps::NOW, |tile, block| {
+            pictures.push(tile.clone());
+            sound.extend_from_slice(block);
+            Ok(())
+        })
+        .unwrap();
+        (pictures, sound)
+    };
+    let (one, three) = (alone(&first), alone(&last));
+    let two: Vec<_> = (0..10).map(|index| wide.render(index).unwrap()).collect();
+    first.after = vec![wide, last];
+    let (pictures, sound) = alone(&first);
+    assert_eq!(pictures.len(), 12 + 20 + 6);
+    assert_eq!(pictures[..12], one.0);
+    assert_eq!(pictures[32..], three.0);
+    assert_ne!(one.0[0], three.0[0]);
+    for (index, tile) in pictures[12..32].iter().enumerate() {
+        // It keeps its shape between two black bars.
+        assert_eq!(*tile, fitted(two[index / 2].clone(), [8, 8], true));
+        let (rows, _) = tile.bytes().unwrap().as_chunks::<{ 8 * 4 }>();
+        for bar in [0, 1, 6, 7] {
+            assert_eq!(rows[bar].to_vec(), [0, 0, 0, 255].repeat(8), "row {bar}");
+        }
+        let own = scaled(two[index / 2].clone(), [8, 4]);
+        assert!(rows[2][..] == own.bytes().unwrap()[..32]);
+    }
+    let block = 2_000 * 2;
+    assert_eq!(sound.len(), 38 * block);
+    assert_eq!(sound[..12 * block], one.1);
+    assert!(
+        sound[12 * block..32 * block]
+            .iter()
+            .all(|level| *level == 0.0)
+    );
+    assert_eq!(sound[32 * block..], three.1);
+    assert!(sound[33 * block] > sound[6 * block] && sound[6 * block] > 0.1);
+
+    // Kept frames go on where they were, in the middle of a cut too.
+    for from in [5, 12, 20, 35] {
+        let (total, rest) = movie_frames(&first, settings, true, from, Steps::NOW).unwrap();
+        let rest: Vec<_> = rest.map(|picture| picture.unwrap()).collect();
+        assert_eq!((total, rest.len()), (38, 38 - from));
+        for (at, tile, _) in rest {
+            assert_eq!(tile, pictures[at], "{at} from {from}");
+        }
+    }
+}
+
 #[test]
 fn held_cels_reuse_the_scaled_tile_while_audio_and_keys_advance() {
     let (mut frames, folder) = two_holds(8, 8);
@@ -298,11 +370,10 @@ fn held_cels_reuse_the_scaled_tile_while_audio_and_keys_advance() {
     )
     .unwrap();
     let (mut edit, _) = anim::add_audio(frames.picture, &frames.sequence, "Ramp", pcm, 0);
-    edit.apply(&mut frames.arena).unwrap();
+    edit.apply(Arc::make_mut(&mut frames.arena)).unwrap();
     frames.sequence = anim::timeline(&frames.arena, frames.picture)
         .unwrap()
         .clone();
-    let mixer = anim::audio::Mixer::new(&frames.arena, &frames.sequence);
     let mut sent = Vec::new();
     let mut audio = Vec::new();
     let mut settings = MovieSettings::new(4, 4, 24);
@@ -310,18 +381,11 @@ fn held_cels_reuse_the_scaled_tile_while_audio_and_keys_advance() {
         rate: anim::MIX_RATE,
         channels: 2,
     });
-    let n = encode_movie(
-        &frames,
-        settings,
-        Some(&mixer),
-        true,
-        Steps::NOW,
-        |tile, sound| {
-            sent.push(tile.clone());
-            audio.extend_from_slice(sound);
-            Ok(())
-        },
-    )
+    let n = encode_movie(&frames, settings, true, Steps::NOW, |tile, sound| {
+        sent.push(tile.clone());
+        audio.extend_from_slice(sound);
+        Ok(())
+    })
     .unwrap();
     assert_eq!(n, 36);
     assert_eq!(audio.len(), 72_000 * 2);
@@ -348,7 +412,7 @@ fn held_cels_reuse_the_scaled_tile_while_audio_and_keys_advance() {
             &[(anim::motion::OPACITY, alpha)],
             anim::motion::Ease::Linear,
         )
-        .apply(&mut frames.arena)
+        .apply(Arc::make_mut(&mut frames.arena))
         .unwrap();
     }
     frames.frames = 4..12;
@@ -356,7 +420,6 @@ fn held_cels_reuse_the_scaled_tile_while_audio_and_keys_advance() {
     encode_movie(
         &frames,
         MovieSettings::new(8, 8, 48),
-        None,
         true,
         Steps::NOW,
         |tile, _| {
@@ -428,8 +491,10 @@ fn movie_36_frames_1080p_24fps() {
     let start = Instant::now();
     let count = encode_movie(
         &frames,
-        form.settings(),
-        None,
+        MovieSettings {
+            sound: None,
+            ..form.settings()
+        },
         true,
         Steps::NOW,
         |tile, _| {
@@ -498,7 +563,6 @@ fn movie_changes_with_a_3d_orbit_and_reuses_only_the_final_hold() {
     encode_movie(
         &frames,
         MovieSettings::new(112, 84, 24),
-        None,
         true,
         Steps::NOW,
         |pixels, _| {
@@ -645,7 +709,7 @@ fn a_cropped_or_scaled_sequence_keeps_16_bits() {
     let mut frames = two_holds(24, 18).0;
     let picture = frames.picture;
     let mut deep = crate::depth::convert(&frames.arena, picture, true).unwrap();
-    deep.apply(&mut frames.arena).unwrap();
+    deep.apply(Arc::make_mut(&mut frames.arena)).unwrap();
     let cel = doc::layers(&frames.arena, picture)
         .into_iter()
         .map(|layer| layer.id)
@@ -656,7 +720,7 @@ fn a_cropped_or_scaled_sequence_keeps_16_bits() {
     let samples: Vec<u16> = (0..24 * 18)
         .flat_map(|at| [slope(at % 24, at / 24), 0, 0, u16::MAX])
         .collect();
-    let raster = doc::raster_mut(&mut frames.arena, cel).unwrap();
+    let raster = doc::raster_mut(Arc::make_mut(&mut frames.arena), cel).unwrap();
     assert!(raster.write16([0, 0, 24, 18], &samples));
     frames.output = Some([4, 3, 16, 12]);
     frames.frames = 0..1;
@@ -691,8 +755,8 @@ fn openexr_sequence_names_every_frame_and_carries_layers_and_passes() {
     let mut frames = two_holds(24, 18).0;
     let picture = frames.picture;
     let (mut world, camera) = crate::three::world::create(&frames.arena, picture, None).unwrap();
-    world.apply(&mut frames.arena).unwrap();
-    let mut film = movie(frames.arena, picture);
+    world.apply(Arc::make_mut(&mut frames.arena)).unwrap();
+    let mut film = movie(Arc::unwrap_or_clone(frames.arena), picture);
     film.frames = 16..20;
     film.output = Some([4, 3, 16, 12]);
     let write = |form: &super::SequenceForm, from| {

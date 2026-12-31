@@ -6355,3 +6355,8 @@ a made-up ink model, only for tests and snapshot pictures.
   for each cut unless they were changed in the dialog; then every cut changes
   by as much. `Queue::add` stores for each of them only that page and the
   pages its linked layers take their picture from (`cuts::alone`).
+- One movie of several cuts is one job: `Export::after` names the pictures
+  that follow the first, and `Frames::after` holds their timelines.
+  `movie_frames` retimes each of them by itself, and `Sound` mixes the part
+  the movie is at, so a cut begins with its own picture and its own sound.
+  The project is stored once and shared by all parts.
