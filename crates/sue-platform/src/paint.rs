@@ -9,6 +9,12 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use crate::GpuContext;
 use crate::gpu_canvas::{CanvasGpu, GpuCanvas};
 
+// The browser has no threads to make finer parts on, and there the
+// drawing's own objects may not wait in a shape.
+#[cfg_attr(target_arch = "wasm32", expect(dead_code, reason = "see above"))]
+mod finer;
+pub use finer::{FinerPart, FinerView};
+
 /// Hands borrowed pixels to the GPU so egui can draw them, without copying
 /// media buffers between modules: the arena's bytes go straight into a
 /// texture upload (backbone rule 5).
@@ -105,6 +111,21 @@ pub trait TextureUpload {
     ) -> Option<egui::TextureId> {
         let _ = (canvas, changed, nearest);
         None
+    }
+
+    /// Whether [`Self::finer`] draws anything here, so parts of a picture
+    /// in more detail are worth making.
+    fn draws_finer(&self) -> bool {
+        false
+    }
+
+    /// Parts of a picture in more detail than its texture has, as a shape
+    /// to add right after the picture: every picture pixel that shows
+    /// something else by now is left out of them. Also whether some wait
+    /// to be sent on the next frame.
+    fn finer(&mut self, view: &FinerView<'_>) -> (Option<egui::Shape>, bool) {
+        let _ = view;
+        (None, false)
     }
 }
 
@@ -677,6 +698,12 @@ pub struct EguiPainter {
     /// The composite programs its GPU canvases share (the screen's and
     /// the measurement's).
     programs: crate::gpu_canvas::Programs,
+    /// What it draws into.
+    #[cfg(not(target_arch = "wasm32"))]
+    format: wgpu::TextureFormat,
+    /// Draws parts of pictures in more detail, made when first asked for.
+    #[cfg(not(target_arch = "wasm32"))]
+    finer: Option<finer::Finer>,
 }
 
 impl std::fmt::Debug for EguiPainter {
@@ -719,6 +746,10 @@ impl EguiPainter {
                 lost
             },
             managed: HashMap::new(),
+            #[cfg(not(target_arch = "wasm32"))]
+            format,
+            #[cfg(not(target_arch = "wasm32"))]
+            finer: None,
         }
     }
 
@@ -869,6 +900,10 @@ impl EguiPainter {
     /// one, every frame the dialog was open; with a comic page that is
     /// over a hundred megabytes a frame.
     fn sweep(&mut self, now: crate::time::Instant) {
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(finer) = &mut self.finer {
+            finer.sweep(now);
+        }
         let renderer = &mut self.renderer;
         // A canvas the compositor gave back goes from egui too.
         let canvas = self.canvas.as_ref();
@@ -913,6 +948,26 @@ impl EguiPainter {
         textures: egui::TexturesDelta,
         pixels_per_point: f32,
     ) -> Result<Vec<u8>, String> {
+        let format = wgpu::TextureFormat::Rgba8UnormSrgb;
+        self.paint_into(format, ctx, size, clear, shapes, textures, pixels_per_point)
+    }
+
+    /// [`Self::paint_offscreen`] into a target of `format`, the one it was
+    /// made for, 4 bytes a pixel.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "one frame's parts, as egui hands them over"
+    )]
+    fn paint_into(
+        &mut self,
+        format: wgpu::TextureFormat,
+        ctx: &egui::Context,
+        size: [u32; 2],
+        clear: egui::Color32,
+        shapes: Vec<egui::epaint::ClippedShape>,
+        textures: egui::TexturesDelta,
+        pixels_per_point: f32,
+    ) -> Result<Vec<u8>, String> {
         let [width, height] = size;
         let extent = wgpu::Extent3d {
             width,
@@ -925,7 +980,7 @@ impl EguiPainter {
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::Rgba8UnormSrgb,
+            format,
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
             view_formats: &[],
         });
@@ -1025,6 +1080,25 @@ impl TextureUpload for EguiPainter {
 
     fn canvas_gpu_kind(&self) -> Option<&'static str> {
         Some(self.kind)
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn draws_finer(&self) -> bool {
+        true
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn finer(&mut self, view: &FinerView<'_>) -> (Option<egui::Shape>, bool) {
+        let shown = self.images.values().map(|image| (image.id, &image.texture));
+        let canvases = self.canvas_images.values();
+        let shown = shown.chain(canvases.map(|image| (image.id, &image.texture)));
+        let Some((_, picture)) = shown.into_iter().find(|(id, _)| *id == view.picture) else {
+            return (None, false);
+        };
+        let (device, format) = (&self.device, self.format);
+        self.finer
+            .get_or_insert_with(|| finer::Finer::new(device, format))
+            .shape(device, &self.queue, picture, view)
     }
 
     fn canvas_texture(
