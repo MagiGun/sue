@@ -277,15 +277,12 @@ pub(super) fn scenes(tour: &mut Tour<'_>) -> Result<(), String> {
 
 /// A timeline of four seconds on the sample picture.
 pub(super) fn timeline(tour: &mut Tour<'_>) -> Result<(), String> {
+    let paint = sue_wm::AppletId::new(sue_paint::ID).map_err(|error| error.to_string())?;
+    let shown = tour.runtime.applets.get(&paint);
+    let picture = shown.and_then(|paint| paint.focus()).ok_or("no picture")?;
     tour.runtime
         .with_context(&mut tour.camera.painter, tour.camera.now, |cx| {
-            let arena = &cx.world.arena;
-            let picture = arena
-                .iter()
-                .find(|(_, entity)| sue_model::picture::size(entity).is_some())
-                .map(|(_, entity)| entity.id())
-                .ok_or("no picture")?;
-            let edit = anim::new_timeline(arena, picture, 24, 96);
+            let edit = anim::new_timeline(&cx.world.arena, picture, 24, 96);
             cx.apply(sue_wm::ArenaEdit(edit))
                 .map(|_| ())
                 .map_err(|error| error.to_string())

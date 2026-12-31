@@ -1021,6 +1021,10 @@ Writer and Sue VE are gone. Sue is now free software under the AGPL.
   as Enter does. Before, Undo could leave pixels behind.
 - `Esc` answers a question such as "Do you want to save it?" while the
   Render Queue is open. It used to close the Render Queue behind it.
+- Long dialogs such as Gradient Map take the room there is, in the
+  browser, on tablets and inside Sue's window. They were cut off after
+  400 points and had to be scrolled. Manage Fonts lost the empty strip
+  under its buttons.
 - The Cut List goes by the arrow keys once you clicked a cut: up, down,
   `Home` and `End`, with `Shift` for several, and `Enter` opens the cut.
 - Undo and Redo run through Add Page and New Cut. Undone, the page you

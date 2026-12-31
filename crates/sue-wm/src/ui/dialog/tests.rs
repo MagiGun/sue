@@ -603,6 +603,26 @@ fn a_window_of_its_own_blocks_its_parent_and_never_outgrows_the_screen() {
 }
 
 #[test]
+fn a_long_body_takes_the_room_there_is_and_follows_when_it_grows() {
+    let mut bench = Bench::with(vec2(1000.0, 1000.0), &[]);
+    let body = std::cell::Cell::new(560.0);
+    let draw = |ui: &mut Ui, theme: &Theme| {
+        let long = |ui: &mut Ui| ui.allocate_space(vec2(100.0, body.get()));
+        plain(theme).show(ui.ctx(), long).rect.height()
+    };
+    let first = bench.frames(4, draw);
+    assert!(first > 560.0, "{first}");
+    body.set(700.0);
+    let grown = bench.frames(4, draw);
+    assert!((grown - first - 140.0).abs() < 1.0, "{first} to {grown}");
+    // Never past the screen; then it scrolls.
+    body.set(4000.0);
+    assert!(bench.frames(4, draw) <= 1000.0);
+    body.set(200.0);
+    assert!(bench.frames(4, draw) < 400.0);
+}
+
+#[test]
 fn escape_answers_the_question_and_not_the_window_behind_it() {
     let mut bench = Bench::new();
     let asks = std::cell::Cell::new(true);
