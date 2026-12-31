@@ -161,8 +161,8 @@ fn a_whole_motion_goes_on_the_timeline_in_one_step() {
             assert!(off.min(360. - off) < 0.6, "frame {frame}: {now} {pose}");
         }
         let by = clip.root_delta(wanted, &body).unwrap_or_default();
-        for i in 0..3 {
-            let off = now.place.position[i] - body.place.position[i] - by[i];
+        for (i, by) in by.into_iter().enumerate() {
+            let off = now.place.position[i] - body.place.position[i] - by;
             assert!(off.abs() < 1e-3, "frame {frame}: {off}");
         }
     }

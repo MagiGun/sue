@@ -34,3 +34,8 @@ threads-required = "num-cpus"
 [[profile.default.overrides]]
 filter = 'package(sue-brush) & test(a_1000_px_soft_brush_keeps_up_with_the_frames)'
 threads-required = "num-cpus"
+
+# The same for this one: a single frame of the drag has a time limit.
+[[profile.default.overrides]]
+filter = 'package(sue-picture) & test(a_frame_of_an_opacity_drag_on_a_big_picture_stays_within_its_time)'
+threads-required = "num-cpus"
