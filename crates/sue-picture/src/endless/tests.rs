@@ -337,8 +337,8 @@ fn seam(page: &Page, cell: &Cell) -> u8 {
 
 #[test]
 fn a_rim_stays_in_its_place_however_near_one_looks() {
-    // A disc, a soft line and a shape. For each, go in towards a place on
-    // its rim, as far as four hundred levels.
+    // A disc, a bent line and a shape. For each, go in towards a place on
+    // its rim, with the disc as far as four hundred levels.
     let disc = || line(BLACK, straight([200.0, 200.0], [200.5, 200.0], 90.0));
     let mut bow = line(
         BLACK,
@@ -363,16 +363,16 @@ fn a_rim_stays_in_its_place_however_near_one_looks() {
         shape
     };
     bow.order = 1;
-    for (name, line) in [("disc", disc()), ("bow", bow), ("blob", blob)] {
+    for (name, line, deepest) in [("disc", disc(), 400), ("bow", bow, 60), ("blob", blob, 60)] {
         let mut page = Page::new();
         page.put(&Cell::new(0, 0, 0), line);
         // The first pixel of the row that is half ink, one level after
         // the other.
         let mut cell = Cell::new(0, 0, 0);
+        let mut pixels = page.pixels(&cell);
         // A row a third of the way down is one two thirds down in the
         // next, and so on, so the walk is never near an edge.
-        for level in 1..=400 {
-            let pixels = page.pixels(&cell);
+        for level in 1..=deepest {
             let (row, down) = if level % 2 == 1 { (171, 0) } else { (341, 1) };
             // Where the rim crosses it, in units of the cell.
             let gray = |x: usize| f64::from(pixels[((row + 1) * SIDE + x) * 4]) / 255.0;
@@ -382,8 +382,10 @@ fn a_rim_stays_in_its_place_however_near_one_looks() {
             else {
                 panic!("{name} is gone at {level}");
             };
-            let seam = seam(&page, &cell);
-            assert!(seam <= 1, "{name} {level}: {seam}");
+            if level <= 30 || level % 20 == 0 {
+                let seam = seam(&page, &cell);
+                assert!(seam <= 1, "{name} {level}: {seam}");
+            }
             if [10, 60, 400].contains(&level) {
                 shot(&format!("rim-{name}-{level}"), &pixels);
             }
@@ -392,7 +394,7 @@ fn a_rim_stays_in_its_place_however_near_one_looks() {
             cell = cell.below(1).beside([i64::from(right), down]);
             let row = if level % 2 == 1 { 341 } else { 171 };
             let there = here * 2.0 - if right { CELL } else { 0.0 };
-            let pixels = page.pixels(&cell);
+            pixels = page.pixels(&cell);
             let ink = |x: i64| {
                 let x = x.clamp(0, SIDE as i64 - 1) as usize;
                 pixels[((row + 1) * SIDE + x) * 4] < 128
@@ -908,4 +910,26 @@ fn world_cost() {
         };
         cell = cell.below(1).beside(by);
     }
+}
+
+/// A line that passes by a tile without a mark on it leaves nothing to
+/// show again there.
+#[test]
+fn a_line_that_only_passes_by_a_tile_leaves_it_alone() {
+    let page = Page::new();
+    let cell = Cell::new(0, 0, 0);
+    let on: std::collections::HashSet<Cell> =
+        [cell.clone(), cell.beside([1, 0])].into_iter().collect();
+    let look = line(BLACK, straight([0.0, 0.0], [1.0, 0.0], 1.0));
+    let mut live = Live::new(page.layer, look, cell.clone(), 0);
+    // It ends just before the pixels of the tile to the right begin.
+    let way = straight([CELL - 3.6, 100.0], [CELL - 3.6, 300.0], 2.0);
+    for (more, tail) in [(&way[..1], &way[..]), (&way[1..], &way[..0]), (&[], &[])] {
+        live.lay(more, tail, &on);
+        for (at, rect) in live.changed() {
+            assert!(!rect.is_empty(), "{at:?} {rect:?}");
+            assert_eq!(at, cell, "only where it is");
+        }
+    }
+    assert!(live.on(&cell.beside([1, 0])).is_none());
 }

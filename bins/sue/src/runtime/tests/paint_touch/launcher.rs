@@ -89,7 +89,7 @@ fn touch_start_offers_only_canvas_presets_even_after_visiting_projects() {
         let mut d = TouchDriver::launcher(&format!("blank-home-{form}-{mode}"), form, mode, size);
         home(&mut d);
         let expected = d.runtime.shell.start_templates().to_vec();
-        assert_eq!(expected.len(), 12);
+        assert_eq!(expected.len(), 13);
         assert!(expected.iter().all(|(key, _)| !key.starts_with("sample.")));
         let first = expected
             .iter()
@@ -152,7 +152,7 @@ fn touch_start_routes_fingers_without_drawing_through_the_navigation_bar() {
         assert!(d.find("Settings").is_some());
         assert!(d.find("Show Sue START at launch").is_some());
         press(&mut d, 3, "Home");
-        assert_eq!(d.runtime.shell.start_templates().len(), 12);
+        assert_eq!(d.runtime.shell.start_templates().len(), 13);
         d.size = vec2(700., 320.);
         d.settle(10);
         let before = d.rect("Draw");
@@ -192,7 +192,7 @@ fn high_scale_still_has_a_route_to_home_open_and_settings() {
     home(&mut d);
     press(&mut d, 1, "Projects");
     press(&mut d, 2, "Home");
-    assert_eq!(d.runtime.shell.start_templates().len(), 12);
+    assert_eq!(d.runtime.shell.start_templates().len(), 13);
     press(&mut d, 3, "More");
     assert!(d.find("Open").is_some());
     press(&mut d, 4, "Home");

@@ -470,13 +470,28 @@ fn sharp_vector_lines_is_in_the_view_menu() {
 }
 
 /// The painter the window has, and what finer parts it was given.
-struct Real {
+pub(super) struct Real {
     painter: sue_platform::EguiPainter,
     keys: Vec<u64>,
     view: egui::Rect,
     bytes: usize,
     /// The longest a frame took to send parts and set up their drawing.
     sending: Duration,
+}
+
+impl Real {
+    pub(super) fn new(gpu: &GpuContext) -> Self {
+        Self {
+            painter: sue_platform::EguiPainter::new(
+                gpu,
+                sue_platform::wgpu::TextureFormat::Rgba8UnormSrgb,
+            ),
+            keys: Vec::new(),
+            view: egui::Rect::ZERO,
+            bytes: 0,
+            sending: Duration::ZERO,
+        }
+    }
 }
 
 impl TextureUpload for Real {
@@ -541,7 +556,11 @@ impl TextureUpload for Real {
 /// One frame of a window with a canvas of about 1920 by 1080, painted by
 /// the graphics card, at 60 frames a second: what the interface's thread
 /// took to make it.
-fn real_frame(driver: &mut PaintDriver, host: &mut Real, events: Vec<Event>) -> Duration {
+pub(super) fn real_frame(
+    driver: &mut PaintDriver,
+    host: &mut Real,
+    events: Vec<Event>,
+) -> Duration {
     const SIZE: [u32; 2] = [2600, 1330];
     let raw = egui::RawInput {
         screen_rect: Some(egui::Rect::from_min_size(
@@ -570,7 +589,7 @@ fn real_frame(driver: &mut PaintDriver, host: &mut Real, events: Vec<Event>) -> 
 
 /// A command, without the frame [`PaintDriver::command`] has painted by
 /// nobody.
-fn real_command(driver: &mut PaintDriver, host: &mut Real, command: &str) {
+pub(super) fn real_command(driver: &mut PaintDriver, host: &mut Real, command: &str) {
     let request = ShellRequest::AppletCommand {
         applet: AppletId::new(sue_paint::ID).unwrap(),
         command: command.to_owned(),
@@ -612,16 +631,7 @@ fn sharp_lines_cost() {
         driver.step(Vec::new());
     }
     super::paint_vector_bench::fill(&mut driver, 5_000, [side, side]);
-    let mut host = Real {
-        painter: sue_platform::EguiPainter::new(
-            &gpu,
-            sue_platform::wgpu::TextureFormat::Rgba8UnormSrgb,
-        ),
-        keys: Vec::new(),
-        view: egui::Rect::ZERO,
-        bytes: 0,
-        sending: Duration::ZERO,
-    };
+    let mut host = Real::new(&gpu);
     // The frames so far went nowhere: this painter starts with its own.
     driver.ctx = egui::Context::default();
     for _ in 0..60 {

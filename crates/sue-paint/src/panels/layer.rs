@@ -2219,6 +2219,18 @@ impl SuePaint {
             return;
         }
         let key = texture_key(id, 0x7448_554d_4253);
+        if let Ok(pixels) = self.endless_thumb(ui, &cx.world.arena, id) {
+            ui.painter().rect_filled(rect, 0.0, theme.void);
+            if let Some((version, size, pixels)) = pixels
+                && let Some(texture) = cx.textures.texture(key, version, size, 4, pixels, false)
+            {
+                let whole = Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0));
+                ui.painter().image(texture, rect, whole, Color32::WHITE);
+            }
+            ui.painter()
+                .rect_stroke(rect, 0.0, theme.hairline(), StrokeKind::Outside);
+            return;
+        }
         let arena = &cx.world.arena;
         let entity = arena.get_by_id(id).ok();
         let material = entity.is_some_and(|entity| entity.class() == doc::MATERIAL_LAYER);

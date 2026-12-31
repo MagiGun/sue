@@ -8,6 +8,7 @@ use std::cell::RefCell;
 use std::f64::consts::PI;
 
 use sue_core::EntityId;
+use sue_model::picture::LayerStyle;
 
 use super::CELL;
 use super::cell::{Cell, Map};
@@ -56,7 +57,21 @@ impl Shown {
         });
         Self {
             paper,
-            sheets: world.sheets(cell),
+            sheets: world.sheets(cell, None),
+        }
+    }
+
+    /// What `cell` has of the lines of `layer`, shown or not, as if there
+    /// was nothing else.
+    #[must_use]
+    pub fn of_layer(world: &World, cell: &Cell, layer: EntityId) -> Self {
+        let mut sheets = world.sheets(cell, Some(layer));
+        for sheet in &mut sheets {
+            sheet.style = LayerStyle::default();
+        }
+        Self {
+            paper: Paint::NONE,
+            sheets,
         }
     }
 

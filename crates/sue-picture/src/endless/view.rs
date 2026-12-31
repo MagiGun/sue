@@ -7,7 +7,7 @@ use sue_core::{Arena, EntityId, PixelFormat, RasterTile2D};
 
 use super::tile::{Shown, WHOLE};
 use super::{CELL, Cell, Extent, Map, World};
-use crate::composite::split;
+use crate::composite::{preview, split};
 
 /// How many pixels of a tile there are at least for one of the picture,
 /// along each side, so that rims stay smooth when it is made smaller.
@@ -86,6 +86,18 @@ impl Frame {
         paper: bool,
         stop: &(dyn Fn(f32) -> bool + Sync),
     ) -> Option<RasterTile2D> {
+        self.paint_tiles(stop, |cell| {
+            let shown = Shown::of(world, cell);
+            if paper { shown } else { shown.without_paper() }
+        })
+    }
+
+    /// Paints it from what `shown` says the cells show.
+    fn paint_tiles(
+        &self,
+        stop: &(dyn Fn(f32) -> bool + Sync),
+        shown: impl Fn(&Cell) -> Shown + Sync,
+    ) -> Option<RasterTile2D> {
         let [width, height] = self.size.map(|v| v as usize);
         let sight = self.sight()?;
         let mut out = RasterTile2D::new(self.size[0], self.size[1], PixelFormat::Rgba8).ok()?;
@@ -109,8 +121,7 @@ impl Frame {
                 .collect();
             let halt = || stop(top as f32 / height as f32);
             let made = split(&new, |at| {
-                let shown = Shown::of(world, &sight.first.beside(*at));
-                let shown = if paper { shown } else { shown.without_paper() };
+                let shown = shown(&sight.first.beside(*at));
                 shown.paint(None, &halt).map(|tile| match tile.flat() {
                     Some([r, g, b, a]) => {
                         let share = f32::from(a) / 255.0;
@@ -301,4 +312,26 @@ pub fn whole(
         down: [0.0, 1.0],
     });
     frame.paint(&world, paper, stop)
+}
+
+/// All of the lines of `layer` in a picture `side` pixels a side, over the
+/// checkerboard, as the Layer palette shows it: as large as they fit in,
+/// however far in they were drawn. `None` when there are none, or `stop`
+/// says nobody waits for it any more.
+#[must_use]
+pub fn thumbnail(
+    world: &World,
+    layer: EntityId,
+    side: u32,
+    stop: &(dyn Fn(f32) -> bool + Sync),
+) -> Option<Vec<u8>> {
+    let frame = Frame::around(&world.extent_of(layer)?, [side; 2])?;
+    let tile = frame.paint_tiles(stop, |cell| Shown::of_layer(world, cell, layer))?;
+    let mut out = Vec::with_capacity(tile.bytes()?.len());
+    for (index, px) in tile.bytes()?.as_chunks::<4>().0.iter().enumerate() {
+        let (x, y) = (index as u32 % side, index as u32 / side);
+        let color = px.map(|v| f32::from(v) / 255.0);
+        out.extend(preview::over_checks(x, y, color));
+    }
+    Some(out)
 }

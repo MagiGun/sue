@@ -14,6 +14,7 @@ use std::time::Duration;
 use egui::{Id, Pos2, Rect, Sense, Ui};
 use sue_core::clock::Instant;
 use sue_core::{Arena, EntityId};
+use sue_model::picture::LayerKind;
 use sue_picture::endless::store::{self, takes_lines};
 use sue_picture::endless::{CELL, Cell, Change, Map, is_endless};
 use sue_platform::TextureUpload;
@@ -30,6 +31,7 @@ pub(crate) mod gate;
 pub(crate) mod pen;
 pub(crate) mod place;
 pub(crate) mod shapes;
+pub(crate) mod thumbs;
 mod tiles;
 
 /// What a frame may take to read lines from the document. A drawing of
@@ -62,6 +64,8 @@ pub(crate) struct Plane {
     fit: bool,
     /// All of it, as the Navigator shows it.
     map: Option<Box<Overview>>,
+    /// Its layers, as the Layer palette shows them.
+    thumbs: thumbs::Thumbs,
     /// The last number given to a line of each layer, and the cells lines
     /// went to that [`Shared::world`] does not know of yet.
     given: HashMap<EntityId, i64>,
@@ -152,7 +156,7 @@ impl Plane {
         let again = time
             .then(|| map.tiles.work(&look, level, None, &self.shared, self.stamp))
             .flatten();
-        let (shapes, more) = map.tiles.draw(&look, level, 1.0, textures);
+        let (shapes, more) = map.tiles.draw_tiles(&look, level, 1.0, textures);
         painter.extend(shapes);
         if more {
             ui.ctx().request_repaint();
@@ -270,12 +274,12 @@ impl Plane {
         let within = [0, 1].map(|axis| at[axis] - by[axis] * CELL);
         let [r, g, b, a] = self.tiles.color(&tile, within)?;
         let paper = self.shared.world.read().ok()?.paper().map(screen);
-        let under = paper.unwrap_or(egui::Color32::WHITE);
+        let under = paper.map_or([u8::MAX; 3], |paper| [paper.r(), paper.g(), paper.b()]);
         let mix = |over: u8, under: u8| {
             let (over, under, a) = (u32::from(over), u32::from(under), u32::from(a));
             ((over * a + under * (255 - a) + 127) / 255) as u8
         };
-        Some([mix(r, under.r()), mix(g, under.g()), mix(b, under.b())])
+        Some([mix(r, under[0]), mix(g, under[1]), mix(b, under[2])])
     }
 }
 
@@ -450,6 +454,37 @@ impl SuePaint {
             plane.flight = None;
             self.set_endless_place(to);
         }
+    }
+
+    /// What `layer` of the canvas in front holds, for the Layer palette:
+    /// what a texture is made from. `None` when
+    /// there is no line on it; `Err` when the canvas is not endless.
+    pub(crate) fn endless_thumb(
+        &mut self,
+        ui: &Ui,
+        arena: &Arena,
+        layer: EntityId,
+    ) -> Result<Option<thumbs::Pixels<'_>>, ()> {
+        let there = arena
+            .get_by_id(layer)
+            .is_ok_and(|entity| LayerKind::of(entity) == LayerKind::Raster);
+        if !there || !self.endless(arena) {
+            return Err(());
+        }
+        let drawing = self.gesture.is_some();
+        let Some(plane) = self.doc_mut().and_then(|doc| doc.endless.as_mut()) else {
+            return Ok(None);
+        };
+        if drawing {
+            plane.thumbs.stop();
+        }
+        // The canvas goes first.
+        let time = !drawing && !plane.tiles.is_busy();
+        let (pixels, again) = plane.thumbs.of(layer, &plane.shared, time);
+        if let Some(again) = again.filter(|_| !drawing) {
+            ui.ctx().request_repaint_after(again);
+        }
+        Ok(pixels)
     }
 
     /// The canvas `index`, which is not the one in front, in `area`: all
@@ -679,7 +714,7 @@ impl SuePaint {
         let again = plane
             .tiles
             .work(&look, level, layer, &plane.shared, plane.stamp);
-        let (shapes, more) = plane.tiles.draw(&look, level, cover, cx.textures);
+        let (shapes, more) = plane.tiles.draw_tiles(&look, level, cover, cx.textures);
         painter.extend(shapes);
         if more || plane.flight.is_some() {
             ui.ctx().request_repaint();
@@ -703,5 +738,6 @@ pub(super) fn tip_seen(view: View, endless: bool, mask: bool) -> (View, bool) {
 fn screen(color: sue_core::Color) -> egui::Color32 {
     let color = color.to_space(sue_core::ColorSpace::Srgb);
     let [r, g, b] = crate::color::bytes(color.rgb);
-    egui::Color32::from_rgb(r, g, b).gamma_multiply(color.alpha.clamp(0.0, 1.0))
+    let alpha = color.alpha.clamp(0.0, 1.0);
+    egui::Color32::from_rgb(r, g, b).gamma_multiply(alpha)
 }

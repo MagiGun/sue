@@ -1,8 +1,12 @@
 //! How far a drawing reaches, over all its levels.
 
+use std::collections::BTreeMap;
+
+use sue_core::EntityId;
+
 use super::CELL;
 use super::cell::Cell;
-use super::index::World;
+use super::index::{Held, World};
 
 /// A box anywhere on the plane: in units of a cell near it, however large
 /// or small the box is.
@@ -115,13 +119,38 @@ impl World {
     /// there is nothing.
     #[must_use]
     pub fn extent(&self) -> Option<Extent> {
-        self.held()
-            .filter_map(|held| {
-                Some(Extent {
-                    cell: (*held.home).clone(),
-                    rect: held.rect?,
-                })
-            })
-            .reduce(|all, one| all.with(&one))
+        around(self.held(None))
     }
+
+    /// The box around all of `layer`, shown or not.
+    #[must_use]
+    pub fn extent_of(&self, layer: EntityId) -> Option<Extent> {
+        around(self.held(Some(layer)))
+    }
+}
+
+/// The box around what cells hold. First those of each level, whose
+/// numbers need no more than moving over, then the few levels there are.
+fn around<'a>(cells: impl Iterator<Item = &'a Held>) -> Option<Extent> {
+    let mut levels: BTreeMap<i64, Extent> = BTreeMap::new();
+    for held in cells {
+        let Some(rect) = held.rect else {
+            continue;
+        };
+        let Some(all) = levels.get_mut(&held.home.level) else {
+            let cell = (*held.home).clone();
+            levels.insert(cell.level, Extent { cell, rect });
+            continue;
+        };
+        let by = [
+            held.home.x.about_less(&all.cell.x),
+            held.home.y.about_less(&all.cell.y),
+        ];
+        for axis in 0..2 {
+            let shift = by[axis] * CELL;
+            all.rect[axis] = all.rect[axis].min(rect[axis] + shift);
+            all.rect[axis + 2] = all.rect[axis + 2].max(rect[axis + 2] + shift);
+        }
+    }
+    levels.into_values().reduce(|all, one| all.with(&one))
 }

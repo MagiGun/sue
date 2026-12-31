@@ -98,6 +98,12 @@ impl Rect {
     /// The box around both.
     #[must_use]
     pub fn with(self, other: Self) -> Self {
+        if self.is_empty() {
+            return other;
+        }
+        if other.is_empty() {
+            return self;
+        }
         Self {
             x0: self.x0.min(other.x0),
             y0: self.y0.min(other.y0),

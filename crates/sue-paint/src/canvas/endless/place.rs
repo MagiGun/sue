@@ -21,6 +21,13 @@ pub(crate) const SIZE: [u32; 2] = [CELL as u32; 2];
 const CLOSER: f32 = 1.5;
 const FARTHER: f32 = 0.7;
 
+/// How far a new canvas is moved, so that what is drawn there is not cut
+/// up by the borders of the cells further out.
+const START: f32 = CELL as f32 / 6.0;
+
+/// The least room a drawing is fitted into.
+const LEAST_ROOM: f32 = 16.0;
+
 /// A view of an endless canvas.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Place {
@@ -31,14 +38,13 @@ pub(crate) struct Place {
 
 impl Default for Place {
     /// Where a new canvas starts: at 100 %, in the middle of nowhere in
-    /// particular, so that what is drawn there is not cut up by the
-    /// borders of the cells further out.
+    /// particular.
     fn default() -> Self {
         let mut view = View {
             fitted: true,
             ..View::default()
         };
-        view.pan = vec2(1.0, 1.0) * (CELL as f32 / 6.0);
+        view.pan = Vec2::splat(START);
         Self {
             cell: Cell::new(0, 0, 0),
             view,
@@ -101,7 +107,7 @@ impl Place {
         let extent = extent.settled(CELL)?;
         let [left, top, right, bottom] = extent.rect.map(|v| v as f32);
         let margin = (viewport.width().min(viewport.height()) * 0.09).clamp(12.0, 48.0);
-        let room = (viewport.size() - Vec2::splat(margin)).max(vec2(16.0, 16.0));
+        let room = (viewport.size() - Vec2::splat(margin)).max(Vec2::splat(LEAST_ROOM));
         let zoom = (room.x / (right - left).max(1e-3)).min(room.y / (bottom - top).max(1e-3));
         let mut view = View {
             zoom: zoom.clamp(ZOOM_RANGE.0, ZOOM_RANGE.1),

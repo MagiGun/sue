@@ -159,9 +159,7 @@ impl Live {
                     part.seen = Some(part.seen.map_or(at, |seen| seen.with(at)));
                     at
                 };
-                if !at.is_empty() {
-                    part.mark(at);
-                }
+                part.mark(at);
             }
         }
     }
@@ -221,6 +219,10 @@ pub fn pixels(tile: Option<&Tile>, lives: &[&Live], cell: &Cell, rect: Rect) -> 
 
 impl Part {
     fn mark(&mut self, at: Rect) {
+        // A tile it only passes by has nothing to show again.
+        if at.is_empty() {
+            return;
+        }
         self.dirty = Some(self.dirty.map_or(at, |was| was.with(at)));
     }
 }

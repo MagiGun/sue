@@ -28,7 +28,7 @@ mod gpu_tests;
 mod layer_ops_tests;
 mod painted;
 mod prepared;
-mod preview;
+pub(crate) mod preview;
 mod reader;
 #[cfg(test)]
 mod reader_tests;

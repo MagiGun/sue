@@ -71,6 +71,8 @@ pub(super) struct Layer {
     places: HashMap<Cell, EntityId>,
     /// The number of the last line.
     last: i64,
+    /// Goes up when its lines are not as they were.
+    stamp: u64,
     lines: usize,
     far: Mutex<HashMap<Cell, Far>>,
 }
@@ -166,6 +168,7 @@ impl Layer {
             cells: HashMap::new(),
             places: HashMap::new(),
             last: 0,
+            stamp: 0,
             lines: 0,
             far: Mutex::default(),
         }
@@ -394,7 +397,9 @@ impl World {
                     };
                     change.all |= layer.style != style;
                     layer.style = style;
+                    let before = change.lines.len();
                     layer.follow(arena, late, &mut change);
+                    layer.stamp += u64::from(change.lines.len() > before);
                     self.layers.push(layer);
                 }
                 _ => {}
@@ -427,6 +432,7 @@ impl World {
         let layer = self.layers.iter_mut().find(|known| known.id == layer)?;
         let mut change = Change::default();
         layer.read(arena, cell, &mut change);
+        layer.stamp += u64::from(!change.is_empty());
         self.revision = Some(arena.revision());
         self.stamp += u64::from(!change.is_empty());
         Some(change)
@@ -468,6 +474,13 @@ impl World {
         self.layer(layer).map_or(1, |layer| layer.last + 1)
     }
 
+    /// Goes up when the lines of `layer` are not as they were; `None`
+    /// when it is not one of the layers.
+    #[must_use]
+    pub fn layer_stamp(&self, layer: EntityId) -> Option<u64> {
+        self.layer(layer).map(|layer| layer.stamp)
+    }
+
     /// The entity that holds the lines of `layer` in `cell`.
     #[must_use]
     pub fn entity(&self, layer: EntityId, cell: &Cell) -> Option<EntityId> {
@@ -488,11 +501,11 @@ impl World {
             .flat_map(|held| held.lines.iter().map(|line| (&held.home, line)))
     }
 
-    /// The cells of the layers that show.
-    pub(super) fn held(&self) -> impl Iterator<Item = &Held> {
+    /// The cells of one layer, or of all that show.
+    pub(super) fn held(&self, one: Option<EntityId>) -> impl Iterator<Item = &Held> {
         self.layers
             .iter()
-            .filter(|layer| layer.style.visible)
+            .filter(move |layer| one.map_or(layer.style.visible, |id| layer.id == id))
             .flat_map(|layer| layer.cells.values())
     }
 
@@ -512,11 +525,12 @@ impl World {
         out
     }
 
-    /// What `tile` shows, layer by layer from the bottom.
-    pub(super) fn sheets(&self, tile: &Cell) -> Vec<Sheet> {
+    /// What `tile` shows, layer by layer from the bottom: of all that
+    /// show or of one alone.
+    pub(super) fn sheets(&self, tile: &Cell, one: Option<EntityId>) -> Vec<Sheet> {
         self.layers
             .iter()
-            .filter(|layer| layer.style.visible)
+            .filter(|layer| one.map_or(layer.style.visible, |id| layer.id == id))
             .map(|layer| {
                 let mut items: Vec<Item> =
                     layer.far(tile).iter().cloned().map(Item::Deep).collect();

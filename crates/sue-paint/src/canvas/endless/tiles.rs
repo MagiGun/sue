@@ -36,7 +36,7 @@ const OUT: u32 = 12;
 
 /// The threads tiles are painted on: all cores but the one the interface
 /// has. None in the browser.
-fn pool() -> &'static JobPool {
+pub(super) fn pool() -> &'static JobPool {
     static POOL: OnceLock<JobPool> = OnceLock::new();
     POOL.get_or_init(|| JobPool::new(sue_core::cores().saturating_sub(1).clamp(1, 6)))
 }
@@ -73,7 +73,7 @@ pub(super) struct Shared {
 
 impl Shared {
     /// Looks at the world for a moment, letting the interface go first.
-    fn look<T>(&self, look: impl FnOnce(&World) -> T) -> T {
+    pub fn look<T>(&self, look: impl FnOnce(&World) -> T) -> T {
         // Not for long: the canvas may have gone out of sight meanwhile.
         for _ in 0..100 {
             if !self.wanted.load(Ordering::Relaxed) {
@@ -417,6 +417,11 @@ impl Tiles {
         }
     }
 
+    /// Whether tiles are being painted.
+    pub fn is_busy(&self) -> bool {
+        !self.making.is_empty()
+    }
+
     /// The level of the tiles in sight.
     pub fn level(&self) -> i64 {
         self.level
@@ -732,7 +737,7 @@ impl Tiles {
 
     /// What `look` shows, drawn; `true` when some of it is still to be
     /// sent to the graphics card.
-    pub fn draw(
+    pub fn draw_tiles(
         &mut self,
         look: &Look<'_>,
         level: i64,

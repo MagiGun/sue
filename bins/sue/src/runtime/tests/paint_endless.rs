@@ -9,8 +9,10 @@ use std::time::Duration;
 
 use egui::{Event, Modifiers, PointerButton, Pos2, Rect, TextureId, vec2};
 use sue_core::clock::Instant;
+use sue_paint::endless::{self, CELL, Cell, Kind, Knot, Line, World, fitted, store};
 use sue_platform::TextureUpload;
 
+use super::paint_crisp::{Real, real_frame};
 use super::*;
 
 type Textures = Arc<Mutex<HashMap<u64, ([u32; 2], u64, Vec<u8>)>>>;
@@ -522,15 +524,15 @@ fn the_view_is_exported_at_any_size() {
 }
 
 /// All lines that show, in their order, and the cells they are in.
-fn lines(arena: &sue_core::Arena) -> Vec<(sue_paint::endless::Cell, sue_paint::endless::Line)> {
+fn lines(arena: &sue_core::Arena) -> Vec<(Cell, Line)> {
     let Some(picture) = arena
         .iter()
         .map(|(_, entity)| entity.id())
-        .find(|id| sue_paint::endless::is_endless(arena, *id))
+        .find(|id| endless::is_endless(arena, *id))
     else {
         return Vec::new();
     };
-    let mut world = sue_paint::endless::World::default();
+    let mut world = World::default();
     world.follow(arena, picture);
     let mut lines: Vec<_> = world
         .shown()
@@ -560,9 +562,7 @@ fn no_command_harms_a_world() {
         let runtime = &eye.driver.runtime;
         let arena = &runtime.engine.world.arena;
         let applet = runtime.applets.get(&paint)?;
-        applet
-            .focus()
-            .filter(|id| sue_paint::endless::is_endless(arena, *id))
+        applet.focus().filter(|id| endless::is_endless(arena, *id))
     };
     let mut eye = begin();
     let world = lines(&eye.driver.runtime.engine.world.arena);
@@ -617,5 +617,236 @@ fn no_command_harms_a_world() {
         eye.driver.settle(2);
         let there = lines(&eye.driver.runtime.engine.world.arena);
         assert!(there == world, "{name}: {} lines after it", there.len());
+    }
+}
+
+/// A layer's copy has lines of its own, and goes with them.
+#[test]
+fn a_copied_layer_has_its_own_lines() {
+    let mut eye = Eye::new("endless-copy");
+    let middle = eye.middle;
+    eye.stroke(&wave(middle, 300.0));
+    eye.zoom(middle, 2.0, 4);
+    eye.stroke(&wave(middle, 200.0));
+    let arena = |eye: &Eye| eye.driver.runtime.engine.world.arena.clone();
+    let one = arena(&eye);
+    eye.driver.command("layer.duplicate");
+    let two = lines(&arena(&eye));
+    assert_eq!(two.len(), 4);
+    // The copy is in front now: a line more goes to it alone.
+    eye.stroke(&wave(middle + vec2(0.0, 40.0), 200.0));
+    assert_eq!(lines(&arena(&eye)).len(), 5);
+    eye.driver.command("layer.delete");
+    eye.driver.settle(2);
+    let there = arena(&eye);
+    assert_eq!(lines(&there), lines(&one));
+    assert_eq!(there.iter().count(), one.iter().count(), "no cell is left");
+    eye.driver.command("edit.undo");
+    assert_eq!(lines(&arena(&eye)).len(), 5);
+}
+
+/// Beside another canvas it shows all of its drawing, not a blank page.
+#[test]
+fn beside_another_canvas_it_shows_its_drawing() {
+    let room = |eye: &Eye| {
+        let paint = AppletId::new(sue_paint::ID).unwrap();
+        let applet = eye.driver.runtime.applets.get(&paint).unwrap();
+        applet.notice_room().unwrap()
+    };
+    let mut eye = Eye::new("endless-beside");
+    let middle = eye.middle;
+    eye.stroke(&wave(middle, 300.0));
+    eye.driver.command("file.new_endless");
+    let full = room(&eye);
+    assert_eq!(eye.rest().dark(eye.area), 0, "the new one is empty");
+    eye.driver.command("window.tile");
+    eye.rest();
+    // The rest of the canvas area is the others' (the driver's own empty
+    // canvas has a part of it too).
+    let own = room(&eye);
+    assert!(own.width() * own.height() < full.width() * full.height() * 0.8);
+    let mut dark = 0;
+    for x in 0..6 {
+        for y in 0..6 {
+            let at = full.lerp_inside(vec2(x as f32 + 0.5, y as f32 + 0.5) / 6.0);
+            if own.contains(at) {
+                continue;
+            }
+            (eye.middle, eye.area) = (at, Rect::from_center_size(at, full.size() / 6.0));
+            dark += eye.frame(Vec::new()).dark(eye.area);
+        }
+    }
+    assert!(dark > 300, "the drawing shows beside: {dark}");
+}
+
+/// 100,000 lines over many levels, some places full of them.
+fn many(levels: u32) -> HashMap<Cell, Vec<Line>> {
+    let mut chance = 5_u64;
+    let mut next = || {
+        chance = chance
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        (chance >> 40) as f64 / f64::from(1 << 24)
+    };
+    let mut lines: HashMap<Cell, Vec<Line>> = HashMap::new();
+    for order in 0..100_000_i64 {
+        let mut cell = Cell::new(0, 0, 0);
+        for step in 0..(next() * f64::from(levels)) as i64 {
+            let by = [i64::from(step % 2 == 0), i64::from(step % 3 == 0)];
+            cell = cell.below(1).beside(by);
+        }
+        let cell = cell.beside([(next() * 4.0) as i64 - 1, (next() * 4.0) as i64 - 1]);
+        let (x, y, long) = (next() * CELL, next() * CELL, 10.0 + next() * 200.0);
+        let (turn, bow) = (next() * 6.3, next() * 3.0 - 1.5);
+        let path: Vec<Knot> = (0..24)
+            .map(|at| {
+                let t = f64::from(at) / 23.0;
+                let way = turn + bow * t;
+                Knot::new(
+                    [x + long * t * way.cos(), y + long * t * way.sin()],
+                    1.0 + 3.0 * t,
+                )
+            })
+            .collect();
+        let (cell, line) = store::settled(
+            &cell,
+            Line {
+                order,
+                kind: Kind::Ink,
+                color: [next() as f32, next() as f32, 0.5],
+                opacity: 1.0,
+                hardness: 1.0,
+                knots: fitted(&path),
+            },
+        );
+        lines.entry(cell).or_default().push(line);
+    }
+    lines
+}
+
+/// What a world of 100,000 lines costs on a canvas of about 1920 by 1080:
+/// the longest frame of opening, zooming, moving, drawing and undoing, and
+/// how long until all is sharp. Run it as on a computer of two cores
+/// (`SUE_CORES=2`, bound to two of them, `--ignored --nocapture
+/// endless_cost`); `SUE_ENDLESS_LEVELS=1` puts all of them in one place.
+#[test]
+#[ignore = "a benchmark: prints what an endless canvas costs"]
+fn endless_cost() {
+    let _english = sue_lang::scope(sue_lang::ENGLISH);
+    // As the window's own loop does.
+    sue_platform::serve_interface_first();
+    let gpu = sue_platform::GpuContext::quick_for_tests().expect("a graphics card");
+    let levels = std::env::var("SUE_ENDLESS_LEVELS").ok();
+    let levels = levels.and_then(|v| v.parse().ok()).unwrap_or(40);
+    let mut driver = PaintDriver::new("endless-cost");
+    driver.command("file.new_endless");
+    driver.command("subtool.pen.G-pen");
+    driver.settle(4);
+    let mut host = Real::new(&gpu);
+    // The frames so far went nowhere: this painter starts with its own.
+    driver.ctx = egui::Context::default();
+    for _ in 0..60 {
+        real_frame(&mut driver, &mut host, Vec::new());
+    }
+    println!(
+        "on {}, {} cores, {levels} levels",
+        gpu.adapter_label(),
+        sue_core::cores()
+    );
+    let ms = |time: Duration| format!("{:.1}", time.as_secs_f64() * 1000.0);
+    // Frames with what `events` has for them, then until all is there.
+    let mut run = |driver: &mut PaintDriver, name: &str, events: Vec<Vec<Event>>| {
+        let began = Instant::now();
+        let mut frames: Vec<Duration> = Vec::new();
+        for events in events {
+            frames.push(real_frame(driver, &mut host, events));
+        }
+        let (moved, mut still, mut sharp) = (began.elapsed(), 0, began.elapsed());
+        while still < 20 && began.elapsed() < Duration::from_secs(60) {
+            frames.push(real_frame(driver, &mut host, Vec::new()));
+            if driver.ctx.has_requested_repaint() {
+                (still, sharp) = (0, began.elapsed());
+            } else {
+                still += 1;
+            }
+        }
+        frames.sort();
+        let count = frames.len();
+        println!(
+            "{name}: longest frame {} ms, 99 of 100 under {}, half under {}; sharp {} ms after it ended",
+            ms(frames[count - 1]),
+            ms(frames[count * 99 / 100]),
+            ms(frames[count / 2]),
+            ms(sharp.saturating_sub(moved))
+        );
+    };
+    let lines = many(levels);
+    let arena = &driver.runtime.engine.world.arena;
+    let layer = arena
+        .iter()
+        .map(|(_, entity)| entity.id())
+        .find(|id| endless::is_endless(arena, *id))
+        .into_iter()
+        .flat_map(|picture| sue_model::picture::layers(arena, picture))
+        .find(|layer| store::takes_lines(arena, *layer))
+        .expect("a layer");
+    let mut edit = sue_paint::doc::Edit::new("Lines");
+    for (cell, lines) in &lines {
+        edit = store::add(edit, layer, None, cell, lines).0;
+    }
+    let engine = &mut driver.runtime.engine;
+    let edit = sue_wm::ArenaEdit(edit);
+    engine.history.apply(&mut engine.world, edit).unwrap();
+    println!("{} cells", lines.len());
+    drop(lines);
+    run(&mut driver, "read and shown", Vec::new());
+    let command = |driver: &mut PaintDriver, command: &str| {
+        let request = ShellRequest::AppletCommand {
+            applet: AppletId::new(sue_paint::ID).unwrap(),
+            command: command.to_owned(),
+        };
+        driver.runtime.request(request, &mut NoTextures, driver.now);
+    };
+    command(&mut driver, "view.fit");
+    run(&mut driver, "all of it (Fit)", Vec::new());
+    let middle = paint_middle(&driver.runtime);
+    let at = |x: f32, y: f32| middle + vec2(x, y);
+    let zoom = |times: f32, count: usize| -> Vec<Vec<Event>> {
+        std::iter::once(vec![Event::PointerMoved(at(7.0, 11.0))])
+            .chain((0..count).map(|_| vec![Event::Zoom(times)]))
+            .collect()
+    };
+    run(&mut driver, "zooming in for 4 s", zoom(1.06, 240));
+    run(&mut driver, "zooming out for 4 s", zoom(1.0 / 1.06, 240));
+    run(&mut driver, "zooming in for 1 s", zoom(1.06, 60));
+    let wheel = |x: f32| Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Point,
+        delta: vec2(x, 6.0),
+        modifiers: Modifiers::ALT,
+        phase: egui::TouchPhase::Move,
+        source: egui::MouseWheelSource::Wheel,
+    };
+    let there = (0..180).map(|step| vec![wheel(if step < 90 { 24.0 } else { -24.0 })]);
+    run(&mut driver, "moving the view for 3 s", there.collect());
+    for (name, tool) in [
+        ("a line", "subtool.pen.G-pen"),
+        ("an eraser line", "tool.eraser"),
+    ] {
+        command(&mut driver, tool);
+        let points = wave(middle, 500.0);
+        let mut stroke = vec![
+            vec![Event::PointerMoved(points[0])],
+            vec![Eye::press(points[0], true)],
+        ];
+        for pair in points.windows(2) {
+            stroke.push(vec![Event::PointerMoved(pair[0].lerp(pair[1], 0.5))]);
+            stroke.push(vec![Event::PointerMoved(pair[1])]);
+        }
+        stroke.push(vec![Eye::press(points[points.len() - 1], false)]);
+        run(&mut driver, name, stroke);
+    }
+    for name in ["edit.undo", "edit.redo", "edit.undo"] {
+        command(&mut driver, name);
+        run(&mut driver, name, Vec::new());
     }
 }
