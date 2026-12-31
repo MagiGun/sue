@@ -51,6 +51,8 @@ rfd.workspace = true
 # Android starts Sue as a native activity; the system's file pickers are
 # reached in Java, through Sue's activity.
 [target.'cfg(target_os = "android")'.dependencies]
+# `setpriority`, for the workers' place behind the interface.
+rustix.workspace = true
 jni.workspace = true
 winit = { workspace = true, features = ["android-native-activity"] }
 

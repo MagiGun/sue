@@ -650,9 +650,12 @@ projects and people.
 ### 1.12 Background jobs and shared buffers
 
 `JobPool` runs long work (render, export, transcode, simulate, index, infer)
-on worker threads that sleep when idle (`for_this_machine` leaves one core for
-the interface). A job gets a `JobContext` to report progress and notice
-cancellation; a panic inside a job becomes `JobError::Panicked` instead of
+on worker threads that sleep when idle (`for_this_machine`: as many as the
+computer has cores up to four, one fewer with more, at most eight). A job may
+hand out parts of its work to its own pool and `wait` for them: a worker that
+waits for a job nobody has begun does it itself, so jobs never wait for each
+other, however many there are (mirrored strokes are a job each). A job gets a
+`JobContext` to report progress and notice cancellation; a panic inside a job becomes `JobError::Panicked` instead of
 taking Sue down. Jobs read data through `Shared<T>` handles (reference counted,
 copy-on-write: a write copies only while someone else still holds the buffer),
 and hand back a result that the interface applies as a transaction, so undo
@@ -2600,7 +2603,10 @@ leaves free. The calling thread always does part of the work itself, so
 on two cores nothing is started at all. At the start
 `sue_platform::serve_interface_first` has the system run the interface's
 thread first when both want one core (one step of priority on Windows, a niceness of 3
-for the pool on Linux, nothing elsewhere). What a finished stroke held is
+for the pool on Linux and Android, nothing elsewhere), so on a computer of up to four
+cores the pool uses all of them and the interface still gets its part of
+one. Nothing long happens under a lock the interface takes: the live view
+(`worker::LiveView`) has its tiles copied before and freed after it. What a finished stroke held is
 freed on the pool. `SUE_CORES=n` has Sue believe the machine has `n`
 cores, and the ignored test `huge_canvas_frames_benchmark` prints how
 long each frame of a stroke takes on a canvas of `SUE_WIDE` by `SUE_HIGH`

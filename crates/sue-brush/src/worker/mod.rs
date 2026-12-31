@@ -70,9 +70,9 @@ const SLICE: std::time::Duration = std::time::Duration::from_millis(12);
 /// the pool's threads.
 const SHARED_TILES: usize = 256;
 
-/// The pool painting shares with compositing: made on first use, one
-/// core left for the interface (at most eight threads), and kept for the
-/// life of the program. Where no thread can start it has none, and work
+/// The pool painting shares with compositing: made on first use, as large
+/// as the computer has use for beside the interface (at most eight
+/// threads), and kept for the life of the program. Where no thread can start it has none, and work
 /// runs on the caller's thread.
 #[must_use]
 pub fn shared_pool() -> Arc<JobPool> {
@@ -1306,6 +1306,47 @@ mod tests {
         assert_eq!(keys, stroke.edit_keys());
         let refused = stroke.edit_apart(&gray, EntityId::NIL, "pen").err();
         assert_eq!(refused, Some(MergeError::Format(PixelFormat::Gray8)));
+    }
+
+    /// A wide pen mirrored by a symmetry ruler: a stroke for each copy,
+    /// as many as the pool has workers or more, and each hands out bands
+    /// to the same pool.
+    #[test]
+    fn mirrored_strokes_of_a_wide_pen_all_finish_on_a_small_computer() {
+        let mut preset = crate::presets::find("sue.pen.g_pen").unwrap();
+        preset.set(param::SIZE, 700.0);
+        let brush = Brush::new(preset, [0.0; 3]);
+        let (say, heard) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let pool = Arc::new(JobPool::new(3));
+            let mut copies: Vec<_> = (0..6)
+                .map(|_| {
+                    StrokeWorker::start(Arc::clone(&pool), &brush, Settings::new(Device::MOUSE))
+                })
+                .collect();
+            for i in 0..40 {
+                let kind = if i == 0 { Kind::Down } else { Kind::Move };
+                let at = [i as f32 * 60.0, 900.0 + (i % 5) as f32 * 90.0];
+                for copy in &mut copies {
+                    copy.push(Sample::new(kind, at, f64::from(i) * 0.008));
+                    copy.poll();
+                }
+            }
+            let lift = Sample::new(Kind::Up, [2340.0, 1260.0], 0.33);
+            let bounds: Vec<_> = copies
+                .into_iter()
+                .map(|mut copy| {
+                    copy.push(lift);
+                    copy.finish().and_then(|stroke| stroke.live().bounds())
+                })
+                .collect();
+            say.send(bounds).unwrap();
+        });
+        let bounds = heard
+            .recv_timeout(std::time::Duration::from_secs(60))
+            .expect("the copies wait for each other");
+        assert!(bounds[0].is_some());
+        assert!(bounds.iter().all(|other| *other == bounds[0]));
     }
 
     #[test]

@@ -243,7 +243,9 @@ fn until_steps(driver: &mut PaintDriver, steps: usize, frames: &mut Vec<Duration
             started.elapsed() < Duration::from_secs(60),
             "a brush contact never landed"
         );
-        std::thread::sleep(Duration::from_millis(2));
+        // As often as a window draws: without a pause the frames would
+        // take a core of their own from the stroke.
+        std::thread::sleep(Duration::from_millis(16).saturating_sub(start.elapsed()));
     }
     assert_eq!(driver.runtime.engine.history.depth(), steps);
 }
