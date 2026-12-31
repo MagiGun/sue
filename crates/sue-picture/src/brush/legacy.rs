@@ -1206,6 +1206,17 @@ impl PictureDab {
     }
 }
 
+/// A part of a layer a stroke is painted on alone.
+#[derive(Clone, Debug)]
+struct Part {
+    /// The layer pixel of the raster's first one.
+    origin: [u32; 2],
+    /// The size of the layer.
+    layer: [u32; 2],
+    /// The tiles (row, column) that are painted.
+    tiles: std::collections::BTreeSet<(u32, u32)>,
+}
+
 /// A stroke in progress on one layer.
 #[derive(Clone, Debug)]
 pub struct Stroke {
@@ -1258,6 +1269,8 @@ pub struct Stroke {
     /// While only part of the stroke is drawn again (its tapered ends
     /// when the pen lifts): the tiles that may change; the rest stay.
     clip: Option<std::collections::BTreeSet<(u32, u32)>>,
+    /// Where the raster lies when it holds only a part of the layer.
+    part: Option<std::sync::Arc<Part>>,
     /// Draw the whole stroke again when the pen lifts (to check the quick
     /// way against).
     #[cfg(test)]
@@ -1301,9 +1314,33 @@ impl Stroke {
             ended: None,
             falloff: Falloff::of(&tip).map(std::sync::Arc::new),
             clip: None,
+            part: None,
             #[cfg(test)]
             whole: false,
         }
+    }
+
+    /// Paints on a part of the layer only: the raster holds the pixels
+    /// from `origin` (whole tiles of [`TILE`]) of a layer of `layer`
+    /// pixels, and of those the `tiles` (row, column) are painted, as
+    /// they would be on the whole layer. A brush that picks up color
+    /// ([`Tip::mix`]) sees only what the raster holds.
+    pub(crate) fn on_part(
+        &mut self,
+        origin: [u32; 2],
+        layer: [u32; 2],
+        tiles: std::collections::BTreeSet<(u32, u32)>,
+    ) {
+        self.part = Some(std::sync::Arc::new(Part {
+            origin,
+            layer,
+            tiles,
+        }));
+    }
+
+    /// The layer pixel of the raster's first one.
+    fn origin(&self) -> [u32; 2] {
+        self.part.as_ref().map_or([0, 0], |part| part.origin)
     }
 
     /// Paints every sample once through each of `copies` (symmetry rulers;
@@ -1321,6 +1358,7 @@ impl Stroke {
     /// nothing (and no undo step).
     fn put_back(&mut self, raster: &mut RasterTile2D) {
         let stride = raster.width() as usize * 4;
+        let [ox, oy] = self.origin();
         let Some(bytes) = raster.bytes_mut() else {
             return;
         };
@@ -1328,7 +1366,7 @@ impl Stroke {
             let [x, y, w, h] = tile.rect;
             let row = w as usize * 4;
             for line in 0..h as usize {
-                let at = (y as usize + line) * stride + x as usize * 4;
+                let at = ((y - oy) as usize + line) * stride + (x - ox) as usize * 4;
                 bytes[at..at + row].copy_from_slice(&tile.before[line * row..(line + 1) * row]);
             }
             tile.fresh = Some([x, y, x + w, y + h]);
@@ -1734,6 +1772,7 @@ impl Stroke {
             return Vec::new();
         };
         let stride = raster.width() as usize * 4;
+        let [ox, oy] = self.origin();
         self.tiles
             .iter()
             .map(|(key, tile)| {
@@ -1741,7 +1780,7 @@ impl Stroke {
                 let row = w as usize * 4;
                 let mut pixels = Vec::with_capacity(row * h as usize);
                 for line in 0..h as usize {
-                    let at = (y as usize + line) * stride + x as usize * 4;
+                    let at = ((y - oy) as usize + line) * stride + (x - ox) as usize * 4;
                     pixels.extend_from_slice(&bytes[at..at + row]);
                 }
                 (*key, pixels, tile.fresh)
@@ -1761,6 +1800,7 @@ impl Stroke {
             return;
         };
         let stride = raster.width() as usize * 4;
+        let [ox, oy] = self.origin();
         for (key, pixels, untold) in shown {
             let Some(tile) = self.tiles.get_mut(&key) else {
                 continue;
@@ -1769,7 +1809,7 @@ impl Stroke {
             let row = w as usize * 4;
             let mut differs: Option<[u32; 4]> = untold;
             for line in 0..h as usize {
-                let at = (y as usize + line) * stride + x as usize * 4;
+                let at = ((y - oy) as usize + line) * stride + (x - ox) as usize * 4;
                 let now = &bytes[at..at + row];
                 let then = &pixels[line * row..(line + 1) * row];
                 if now == then {
@@ -1864,6 +1904,7 @@ impl Stroke {
         only: Option<&std::collections::BTreeSet<(u32, u32)>>,
     ) {
         let stride = raster.width() as usize * 4;
+        let [ox, oy] = self.origin();
         if let Some(bytes) = raster.bytes_mut() {
             for (key, tile) in &mut self.tiles {
                 if only.is_some_and(|only| !only.contains(key)) {
@@ -1872,7 +1913,7 @@ impl Stroke {
                 let [x, y, w, h] = tile.rect;
                 let row = w as usize * 4;
                 for line in 0..h as usize {
-                    let at = (y as usize + line) * stride + x as usize * 4;
+                    let at = ((y - oy) as usize + line) * stride + (x - ox) as usize * 4;
                     bytes[at..at + row].copy_from_slice(&tile.before[line * row..(line + 1) * row]);
                 }
                 tile.mask.fill(0.0);
@@ -2240,7 +2281,7 @@ impl Stroke {
                 .last_dab
                 .map_or(radius, |last| distance(last, sample.at));
             self.last_dab = Some(sample.at);
-            if let Some((under, alpha)) = average(raster, sample.at, radius) {
+            if let Some((under, alpha)) = average(raster, self.origin(), sample.at, radius) {
                 let pick = self.tip.mix * alpha;
                 let rate = 1.0 - (-2.0 * moved / (radius * 2.0).max(1.0)).exp();
                 for ((carried, under), own) in self.carried.iter_mut().zip(under).zip(self.color) {
@@ -2367,15 +2408,20 @@ impl Stroke {
         span: impl Fn(f32) -> Option<(f32, f32)> + Sync,
         amount: impl Fn(f32, f32) -> f32 + Sync,
     ) {
-        let (width, height) = (raster.width(), raster.height());
-        let x0 = rect[0].floor().max(0.0) as u32;
-        let y0 = rect[1].floor().max(0.0) as u32;
-        let x1 = (rect[2].ceil().max(0.0) as u32).min(width);
-        let y1 = (rect[3].ceil().max(0.0) as u32).min(height);
+        // The layer's size, and the part of it the raster holds.
+        let [ox, oy] = self.origin();
+        let [width, height] = self
+            .part
+            .as_ref()
+            .map_or([raster.width(), raster.height()], |part| part.layer);
+        let x0 = (rect[0].floor().max(0.0) as u32).max(ox);
+        let y0 = (rect[1].floor().max(0.0) as u32).max(oy);
+        let x1 = (rect[2].ceil().max(0.0) as u32).min(ox + raster.width());
+        let y1 = (rect[3].ceil().max(0.0) as u32).min(oy + raster.height());
         if x0 >= x1 || y0 >= y1 {
             return;
         }
-        let stride = width as usize * 4;
+        let stride = raster.width() as usize * 4;
         let (tip, color, alpha_lock) = (self.tip, self.color, self.alpha_lock);
         // A pixel the stroke covers fully is the paint itself (or nothing,
         // for an eraser): written straight, without blending.
@@ -2389,13 +2435,18 @@ impl Stroke {
         let (tx0, tx1) = (x0 / TILE, (x1 - 1) / TILE);
         let (ty0, ty1) = (y0 / TILE, (y1 - 1) / TILE);
         // Drawing part of the stroke again: only the tiles being redrawn.
-        let clip = self.clip.take();
-        let inside = |key: &(u32, u32)| clip.as_ref().is_none_or(|clip| clip.contains(key));
-        if clip.as_ref().is_some_and(|clip| {
-            !clip
+        let (clip, part) = (self.clip.take(), self.part.clone());
+        let kept = part.as_ref().map(|part| &part.tiles);
+        let inside = |key: &(u32, u32)| {
+            clip.as_ref().is_none_or(|clip| clip.contains(key))
+                && kept.is_none_or(|kept| kept.contains(key))
+        };
+        let missed = |tiles: &std::collections::BTreeSet<(u32, u32)>| {
+            !tiles
                 .range((ty0, 0)..=(ty1, u32::MAX))
                 .any(|(_, tx)| (tx0..=tx1).contains(tx))
-        }) {
+        };
+        if clip.as_ref().is_some_and(missed) || kept.is_some_and(missed) {
             self.clip = clip;
             return;
         }
@@ -2418,7 +2469,8 @@ impl Stroke {
                     ];
                     let mut before = Vec::with_capacity(rect[2] as usize * rect[3] as usize * 4);
                     for line in 0..rect[3] as usize {
-                        let at = (rect[1] as usize + line) * stride + rect[0] as usize * 4;
+                        let at =
+                            ((rect[1] - oy) as usize + line) * stride + (rect[0] - ox) as usize * 4;
                         before.extend_from_slice(&bytes[at..at + rect[2] as usize * 4]);
                     }
                     TileState {
@@ -2433,8 +2485,8 @@ impl Stroke {
         }
         // One band per row of tiles: its rows of pixels and its tiles.
         let mut bands: Vec<Band<'_>> = Vec::new();
-        let band_start = (ty0 * TILE) as usize * stride;
-        let band_end = (((ty1 + 1) * TILE).min(height)) as usize * stride;
+        let band_start = (ty0 * TILE - oy) as usize * stride;
+        let band_end = (((ty1 + 1) * TILE).min(height) - oy) as usize * stride;
         let mut rest = &mut bytes[band_start..band_end];
         for ty in ty0..=ty1 {
             let rows = (TILE.min(height - ty * TILE)) as usize;
@@ -2447,7 +2499,7 @@ impl Stroke {
                 bands[(ty - ty0) as usize].2.push(state);
             }
         }
-        self.clip = clip.clone();
+        self.clip.clone_from(&clip);
         let max = matches!(mode, Mode::Max);
         let picture = self.picture.clone();
         let work = |band_y: u32, band: &mut [u8], tiles: &mut [&mut TileState]| {
@@ -2506,7 +2558,7 @@ impl Stroke {
                         if !max {
                             cover *= shade;
                         }
-                        let at = line + x as usize * 4;
+                        let at = line + (x - ox) as usize * 4;
                         let pixel = match mode {
                             Mode::Max | Mode::Accumulate => {
                                 let mask = &mut state.mask[local];
@@ -2729,12 +2781,21 @@ fn length(path: &[Sample]) -> f32 {
 }
 
 /// The average color (straight sRGB) and alpha of the pixels under a disc.
-fn average(raster: &RasterTile2D, center: [f32; 2], radius: f32) -> Option<([f32; 3], f32)> {
+/// `raster` holds the layer from pixel `origin`.
+fn average(
+    raster: &RasterTile2D,
+    origin: [u32; 2],
+    center: [f32; 2],
+    radius: f32,
+) -> Option<([f32; 3], f32)> {
     let bytes = raster.bytes()?;
     let (width, height) = (raster.width() as i64, raster.height() as i64);
     let step = ((radius / 4.0).floor() as i64).max(1);
     let reach = radius.ceil() as i64;
-    let (cx, cy) = (center[0] as i64, center[1] as i64);
+    let (cx, cy) = (
+        center[0] as i64 - i64::from(origin[0]),
+        center[1] as i64 - i64::from(origin[1]),
+    );
     let mut sum = [0.0_f32; 4];
     let mut count = 0.0;
     let mut y = cy - reach;

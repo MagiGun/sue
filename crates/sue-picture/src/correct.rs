@@ -484,6 +484,16 @@ pub fn simplify(lines: &mut Vec<Line>, at: [f32; 2], radius: f32, level: u32, sh
 /// Connect vector lines: the two nearest ends of different lines within
 /// `radius` of `at` join into one line, the first one's brush.
 pub fn connect(lines: &mut Vec<Line>, at: [f32; 2], radius: f32) -> bool {
+    connected(lines, at, radius).is_some()
+}
+
+/// [`connect`], with which two lines it joined: the first holds both, the
+/// second is gone.
+pub(crate) fn connected(
+    lines: &mut Vec<Line>,
+    at: [f32; 2],
+    radius: f32,
+) -> Option<(usize, usize)> {
     let ends: Vec<(usize, bool, [f32; 2])> = lines
         .iter()
         .enumerate()
@@ -510,9 +520,7 @@ pub fn connect(lines: &mut Vec<Line>, at: [f32; 2], radius: f32) -> bool {
             }
         }
     }
-    let Some(((first, first_start), (second, second_start), _)) = best else {
-        return false;
-    };
+    let ((first, first_start), (second, second_start), _) = best?;
     let mut joined = lines[first].clone();
     let mut tail = lines[second].clone();
     joined.fix_marks();
@@ -530,7 +538,7 @@ pub fn connect(lines: &mut Vec<Line>, at: [f32; 2], radius: f32) -> bool {
     joined.finish.flick = None;
     lines[first] = joined;
     lines.remove(second);
-    true
+    Some((first, second))
 }
 
 /// How Adjust line width changes a width.
