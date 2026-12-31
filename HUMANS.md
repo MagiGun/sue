@@ -1206,21 +1206,23 @@ Once a canvas is open:
   unit first. A layer has one opacity control, its bar.
 - **Every brush setting, in its place:** Sub Tool Detail sorts a brush's
   settings into Brush Size, Ink, Anti-aliasing, Brush Shape, Brush Tip,
-  Spraying Effect, Stroke, Texture, Watercolor edge, Dual brush,
-  Starting and Ending, Erase, Color Jitter, Correction and Anti-overflow,
-  with every slider, field and list lined up in one column. A brush has
-  its own blending mode; a mixing brush its amount and density of paint,
+  Spraying Effect, Stroke, Texture, Watercolor edge, Dual brush, Starting
+  and Ending, Erase, Color Jitter, Correction and Anti-overflow, with
+  every slider, field and list lined up in one column. A brush has its
+  own blending mode; a mixing brush its amount and density of paint,
   color stretch and blur. Its tip is round or a strip of pictures you
   pick from your brush tips, searching by name or tag, made thinner in
-  one direction, flipped, and with a density of its own. The Spray
-  sprays particles of a size, number, spread and direction you set, and
-  keeps spraying while the pen holds still if you ask it to. Gap
-  presets space the dabs; Sharp angles, post correction by speed, by
-  scale or as Bezier curves, and Enable snapping shape the line; an
-  eraser can erase every layer; anti-overflow keeps the paint inside a
-  reference layer's lines. Save all settings as default keeps a sub tool
-  as it is (Reset brings it back), and brush shapes you register, in a
-  brush file you can share.
+  one direction, flipped, and with a density of its own. A tip of three
+  or more pictures that go **Back and forth** (Repeat method) can also
+  **Flip on reversed strokes**: it shows its other side while the
+  pictures go back. The Spray sprays particles of a size, number, spread
+  and direction you set, and keeps spraying while the pen holds still if
+  you ask it to. Gap presets space the dabs; Sharp angles, post
+  correction by speed, by scale or as Bezier curves, and Enable snapping
+  shape the line; an eraser can erase every layer; anti-overflow keeps
+  the paint inside a reference layer's lines. Save all settings as
+  default keeps a sub tool as it is (Reset brings it back), and brush
+  shapes you register, in a brush file you can share.
 - **Selection pen and tones:** the Selection pen has hardness, density
   and stabilization; tones in Layer Property also come in ellipse, heart
   and flower dots, and Noise has a grain size and a factor.
@@ -1378,12 +1380,22 @@ Once a canvas is open:
   **Hatching** group shades a comic page by hand: Cross hatching, Gauze
   and Rope hatching. **Nature** has Grass, Foliage, Vine, Clouds and Rain
   for backgrounds, and **Ribbon** a Braid for hair and a Zipper. Splatter
-  throws ink. Tool Property
-  sets how each shape turns, how far it scatters and how much its size
-  and turn vary, for any brush with a shape. **Turn with pen tilt** turns
-  each shape the way your pen leans, so a flat or chisel tip follows your
-  hand as a real one would; with the pen upright, or a mouse, the shape
-  turns along the line if that is on, and otherwise stays as set.
+  throws ink. **Building** draws the street behind your figures: Brick
+  wall, Cobbles, Roof tiles, Windows, Wooden fence, Chain-link fence,
+  Railing, Power lines and Distant city. Draw from left to right, so the
+  top is up; the brush size is the height of the wall or the fence.
+  Strokes under each other make a higher wall, a larger roof or a house
+  of several floors. Hold the pen still at the end for a straight line.
+  Distant city sets other houses each time, with some windows lit; fill
+  the ground below it with your color. **Texture** roughens a surface:
+  Concrete and Rust turn by chance and can be painted over and over, Bark
+  goes along a trunk or a branch, and Cloth lays a woven band. Tool
+  Property sets how each shape turns, how far it scatters and how much
+  its size and turn vary, for any brush with a shape. **Turn with pen
+  tilt** turns each shape the way your pen leans, so a flat or chisel tip
+  follows your hand as a real one would; with the pen upright, or a
+  mouse, the shape turns along the line if that is on, and otherwise
+  stays as set.
 - **3D drawing figures:** Layer, New Layer, 3D Drawing Figure puts a
   posable figure on a 3D layer: a smooth body with the guide lines of an
   artist's mannequin. With the Object tool, drag a hand or a foot and

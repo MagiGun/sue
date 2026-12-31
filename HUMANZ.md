@@ -6363,3 +6363,34 @@ a made-up ink model, only for tests and snapshot pictures.
   `movie_frames` retimes each of them by itself, and `Sound` mixes the part
   the movie is at, so a cut begins with its own picture and its own sound.
   The project is stored once and shared by all parts.
+
+### Building brushes and flipped tips
+
+- `sue_brush::paint::Flip::Reversed` (`paint.flip_x`, `paint.flip_y` =
+  `reversed`) flips a dab while `TipOrder::BackAndForth` takes the pictures
+  back. An older Sue reads it as off.
+- `.sut`: `BrushPatternReverseHorizontal` and `BrushPatternReverseVertical`
+  are 0 off, 1 always, 2 random, 3 on reversed strokes (docs/brush-files.md).
+- `TipShape::long`: how many squares a tip is long. A band's repeat can be
+  longer than it is high; everything else is 1 and paints as before. A shared
+  brush keeps it in the high half of the tip's side.
+- A band (a tip longer than it is high) starts and ends square: the brush
+  engine leaves out the hook of a few pixels a pen makes as it lands and
+  lifts, and a rest on the last place
+  (`crates/sue-brush/src/paint/stroke/ribbon.rs`, `straight_end`). Ribbons
+  with a square picture end as they did, byte for byte; a rest on the last
+  place still rounds their end.
+- `Ribbon` (`crates/sue-brush/src/raster/ribbon.rs`) finds a pixel's nearest
+  segment among boxes around pieces of the path, four segments at a time, and
+  big pieces are worked out on the job pool (`Section::cover_shared`). The
+  answer is the one a look at every segment gives, to the last bit; tests hold
+  it to that, and `strips_benchmark` in `crates/sue-brush/tests/perf.rs`
+  prints what a frame costs.
+- The registry of tip shapes draws a shape when it is first asked for
+  (`register_shapes_later`), so the building and
+  texture tips cost nothing at the start.
+- Building art: `crates/sue-picture/src/decoration/drawing.rs` (a sheet to
+  draw on with a pen), `building.rs` and `texture.rs` (what is drawn).
+- `SUE_SNAPSHOT_ONLY=brushes` draws a street with them and shows their groups.
+- `crates/sue-picture/tests/brush_ledger.rs` compares every built-in brush
+  between two builds and draws sheets of decorations (both ignored).

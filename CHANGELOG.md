@@ -16,19 +16,21 @@ first sketch to the file a studio or a printer asks for. The short
 version:
 
 - **Drawing.** Lines follow the pen without waiting, in wet paint too.
-  New pencils, chalks, oils and watercolors, eleven Decoration brushes,
-  dials for zoom and rotation, and a canvas composited on the graphics
-  card.
+  New pencils, chalks, oils and watercolors, twenty four Decoration
+  brushes with walls, fences and a skyline, dials for zoom and rotation,
+  scanning on Windows, and a canvas composited on the graphics card.
 - **Comics.** Text that fits its balloon, mixed styles in one text, a
-  Story Editor, booklets, and `.clip` pages that keep more of their
-  lettering.
+  Story Editor, booklets, printing data for a fanzine, PDFs whose words
+  can be searched, and `.clip` pages that keep more of their lettering.
 - **Animation.** Inbetweens, Auto Paint Frames, limbs and lip sync,
-  sound on the timeline, storyboards with transitions, and a World Space
-  to place drawings and models in front of a moving camera.
+  sound on the timeline, storyboards with transitions, a Cut List for an
+  episode, and a World Space to place drawings and models in front of a
+  moving camera. Characters and motions from Mixamo, Maya and Blender
+  (FBX) can be posed and played there.
 - **For a studio.** 16 bits a channel, OpenEXR with layers and passes,
-  movies for editing programs, a Render Queue, an Audio Mixer, edit
-  lists to Premiere, Resolve and Avid and back, a Node Compositor, and
-  files for a printer in CMYK.
+  movies for editing programs, a Render Queue, an Audio Mixer with
+  effects, edit lists to Premiere, Resolve and Avid and back, a Node
+  Compositor, and files for a printer in CMYK.
 - **Together.** Review notes you send as one small file, and a Shared
   Folder several people draw in.
 
@@ -37,6 +39,15 @@ of 0.0.82 and older do not: open and save them in 0.0.83 first. Sue
 Writer and Sue VE are gone. Sue is now free software under the AGPL.
 
 ### Added
+
+- Nine building brushes for the Decoration tool, in a group of their
+  own: Brick wall, Cobbles, Roof tiles, Windows, Wooden fence,
+  Chain-link fence, Railing, Power lines and Distant city. All in pen
+  lines, in your drawing color.
+- Four texture brushes beside them: Concrete, Rust, Bark and Cloth.
+- Flip Horizontal and Flip Vertical of a brush tip have a fourth choice,
+  Flip on reversed strokes: a tip whose pictures go back and forth shows
+  its other side on the way back.
 
 - Cut List (Animation, Cut List): every page of a story as a cut of an
   episode, with its length, stage, retake, artist and open notes. Change
@@ -765,6 +776,10 @@ Writer and Sue VE are gone. Sue is now free software under the AGPL.
 
 ### Changed
 
+- Ribbon brushes (Rope, Braid, Vine, Film strip and the like) follow the
+  pen without falling behind, also when they are wide. They are drawn
+  many times faster than before, and what they paint is the same.
+
 - Node Compositor: a click on the file name in a Picture File node
   exchanges the picture. On a phone or tablet a graph opens whole when
   it can be read that way.
@@ -956,6 +971,10 @@ Writer and Sue VE are gone. Sue is now free software under the AGPL.
   name and its control across the whole row, so it wraps less.
 
 ### Fixed
+
+- Brushes from Clip Studio Paint (.sut) keep the flip they have. Sue
+  turned every flip into a random one, and wrote them all as the same
+  one.
 
 - Two pages combined now count as two pages everywhere: page numbers,
   the Page Manager, Print, Preflight and the names of exported files.

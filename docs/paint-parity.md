@@ -43,7 +43,7 @@ rows are at the end.
 | Comics: frames, balloons and webtoons | 15 | 0 | 0 | 100 |
 | Story: multi-page works (EX) | 13 | 1 | 0 | 96 |
 | Animation | 29 | 0 | 0 | 100 |
-| Tools and drawing | 42 | 4 | 1 | 94 |
+| Tools and drawing | 44 | 3 | 0 | 97 |
 | Text | 10 | 0 | 0 | 100 |
 | Vector | 13 | 0 | 0 | 100 |
 | 3D | 21 | 7 | 1 | 84 |
@@ -55,7 +55,7 @@ rows are at the end.
 | Preferences and settings | 7 | 0 | 0 | 100 |
 | File formats | 9 | 5 | 0 | 82 |
 | Sue's own, beyond Clip Studio | 9 | 0 | 0 | 100 |
-| **All of Sue Paint** | 394 | 19 | 3 | 97 |
+| **All of Sue Paint** | 396 | 18 | 2 | 97 |
 
 A row counts 1 as `done`, half as `partial` and 0 as `missing`:
 percent = (done + partial / 2) / (done + partial + missing) x 100,
@@ -394,7 +394,7 @@ The order of work is the plan at the end.
 | Sketch tools: Pencil, Mechanical pencil, Charcoal, Crayon, Pastel, Chalk | Tool > Sketch | done | Clip Studio's six sketch tools |
 | Brush tools with color mixing | Tools | done | Gouache, oil paint, pastel and the wet wash pick up and drag the color underneath, covering as fully as the pen presses; the watercolor brushes pool at their edge instead |
 | Airbrush | Tools | done | A soft sub tool |
-| Decoration tool | Tool | done | Twenty nine sub tools on Sue's brush, drawn by Sue: scattered shapes (stars, hearts, sparkles, bubbles, ink splatter), shapes along the line (chain, lace, stitches, dotted and dashed lines), hatching (cross hatching, gauze, rope hatching), nature (grass, foliage, leaves, vine, flowers, clouds, rain, snow) and ribbons bent along the stroke (rope, braid, zipper, rickrack, film strip, checkered band, stitched ribbon, lace ribbon). Tool Property has Lay as a ribbon, Turn along the line, Angle, Scatter, Size jitter and Turn jitter. Downloaded decorations come in with Add from downloads |
+| Decoration tool | Tool | done | Forty two sub tools on Sue's brush, drawn by Sue: scattered shapes (stars, hearts, sparkles, bubbles, ink splatter), shapes along the line (chain, lace, stitches, dotted and dashed lines), hatching (cross hatching, gauze, rope hatching), nature (grass, foliage, leaves, vine, flowers, clouds, rain, snow), buildings (brick wall, cobbles, roof tiles, windows, wooden fence, chain-link fence, railing, power lines, distant city), textures (concrete, rust, bark, cloth) and ribbons bent along the stroke (rope, braid, zipper, rickrack, film strip, checkered band, stitched ribbon, lace ribbon). Tool Property has Lay as a ribbon, Turn along the line, Angle, Scatter, Size jitter and Turn jitter. Downloaded decorations come in with Add from downloads |
 | Tool palette in Clip Studio Paint 4's order, with the main and sub colors and the transparent color beneath | Tool palette | done | Move holds hand, zoom and move layer; Comic holds frame border and balloon |
 | Eraser with Vector modes | Tool | done | Only where it touches, up to where lines cross, or whole lines |
 | Blend: Blur, Finger Tip, Liquify | Tool | done | Liquify has its own slot in Clip Studio's order; it pushes, swells, pinches and twirls |
@@ -417,7 +417,7 @@ The order of work is the plan at the end.
 | Eyedropper, and Move with hand, zoom and move layer | Tools | done | Click again to step through Move's tools |
 | Object tool (Operation) | Tool | done | Vector lines, 3D layers and camera folders in one tool |
 | Correct Line and Control Point tools | Tool | done | Reshape, pinch, smooth, join, thicken, redraw, give pen pressure |
-| Sub tool library breadth | Tools | partial | Clip Studio's eleven pens and six sketch tools are there, and hatching, plants and weather in the Decoration tool; buildings and more textures to come |
+| Sub tool library breadth | Tools | done | Clip Studio's eleven pens and six sketch tools are there, and hatching, plants, weather, buildings and textures in the Decoration tool |
 | Sub Tool palette: each brush's own stroke preview, Add from downloads and the Downloads folder | Sub Tool palette | done | Add from downloads imports Clip Studio sub tools (.sut), Photoshop (.abr), GIMP (.gbr, .gih) and pictures as sub tools, their tips kept in the materials location; tried on real downloaded files |
 | A tap with the pen leaves a dot the size of the brush | Drawing | done | Pens no longer start thin with a mouse either |
 | Tool Property: size, opacity, hardness, smoothing, pressure | Palette | done | Changes stick to the sub tool |
@@ -432,7 +432,7 @@ The order of work is the plan at the end.
 | Brush tip settings: spray, ribbon, direction from line | Advanced Tool Settings | done | Spraying effect, Lay as a ribbon and Turn along the line in Advanced Tool Settings |
 | Watercolor edge, with the 5.1 Vivid style | Tool Property, Layer Property | done | Layer Property: width, darkness, and Vivid with its vividness |
 | Extract line effect | Layer Property | done | Edge threshold and line width; the drawing never changes |
-| Double-sided brush tips | Advanced Tool Settings | missing | |
+| Double-sided brush tips | Advanced Tool Settings | done | Clip Studio's manual has no setting of this name. The one that gives a tip two sides is Flip on reversed strokes, beside the tip's flips; .sut files bring it |
 | Pen Pressure Settings | File > Pen Pressure Settings | done | Draw to fit your hand, Stronger and Lighter |
 | Windows Ink and WinTab tablets | Peripherals | done | Huion, XP-Pen and Wacom work either way |
 | Linux pen tablets: Wayland (tablet-v2) and X11 (XInput2) | Peripherals | partial | Position, pressure, tilt, barrel buttons and the eraser end; XWayland when a compositor has no tablet protocol. Verify on niri, KDE, GNOME and X11 |
