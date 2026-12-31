@@ -40,6 +40,9 @@ Writer and Sue VE are gone. Sue is now free software under the AGPL.
 
 ### Added
 
+- Four more canvas sizes in New and on Sue START: Profile Picture
+  (1000 x 1000), Banner (1500 x 500), Wallpaper (3840 x 2160) and Phone
+  Wallpaper (1440 x 3200).
 - About Sue lists the people who helped make it: who wrote code, and
   who reported problems and had ideas.
 - Nine building brushes for the Decoration tool, in a group of their

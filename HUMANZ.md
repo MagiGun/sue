@@ -2215,7 +2215,7 @@ register its own:
 
 | Applet | Role | Templates | What it does |
 | --- | --- | --- | --- |
-| Sue Paint | Studio | Picture: Illustration, Print A4, Full HD, Square Post, Sprite, Custom... | The painting studio (§3.7) |
+| Sue Paint | Studio | Picture: Illustration, Print A4, Full HD, Square Post, Sprite, Webtoon, Profile Picture, Banner, Wallpaper, Phone Wallpaper, Custom... | The painting studio (§3.7) |
 | Settings | Window | n/a | Preferences by category (§4.3) |
 
 ### 3.7 Sue Paint (`sue-paint`)
