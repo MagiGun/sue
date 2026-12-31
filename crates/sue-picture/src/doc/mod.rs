@@ -21,6 +21,7 @@ pub mod pattern;
 mod picked;
 #[cfg(test)]
 mod picked_tests;
+mod source;
 pub mod swatches;
 mod tones;
 

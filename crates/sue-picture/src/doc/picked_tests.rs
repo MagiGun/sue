@@ -1155,6 +1155,112 @@ fn a_new_canvas_size_moves_what_a_layer_is_drawn_from() {
     assert_eq!(read(picture::Y).as_i64(), Some(0));
 }
 
+/// The pixels a vector layer shows and those its lines draw.
+fn shown_and_drawn(arena: &Arena, layer: EntityId) -> (Vec<u8>, Vec<u8>) {
+    let shown = raster(arena, layer).unwrap();
+    let lines = crate::vector::layer_lines(arena, layer);
+    let drawn = crate::vector::render_like(&lines, shown).unwrap();
+    let cover = |tile: &RasterTile2D| {
+        let (pixels, _) = tile.bytes().unwrap().as_chunks::<4>();
+        pixels.iter().map(|pixel| pixel[3]).collect()
+    };
+    (cover(shown), cover(&drawn))
+}
+
+#[test]
+fn vector_lines_draw_the_same_after_the_canvas_changes() {
+    let (mut arena, picture, mut history, _) = picture_of(60, 40);
+    // Painted through a mirror, on a layer moved off the corner.
+    let tip = crate::brush::Tip {
+        size: 9.0,
+        ..Default::default()
+    };
+    let points = [[8.0, 8.0], [20.0, 30.0]];
+    let mut line = crate::vector::figure_line(&points, tip, [[0.0; 3]; 2], true);
+    line.copies = vec![crate::brush::SAME, [-1.0, 0.0, 0.0, 1.0, 60.0, 0.0]];
+    let (spawn, lines) =
+        add_vector_lines(&arena, picture, None, "Ink".to_owned(), &[line]).unwrap();
+    history.apply(&mut arena, spawn).unwrap();
+    let edit = move_layers(&arena, picture, &[lines], [3, -2]).unwrap();
+    history.apply(&mut arena, edit).unwrap();
+    let close = |arena: &Arena, step: &str| {
+        let (shown, drawn) = shown_and_drawn(arena, lines);
+        let ink = shown.iter().filter(|cover| **cover > 127).count();
+        let pairs = shown.iter().zip(&drawn);
+        let apart = pairs.filter(|(a, b)| a.abs_diff(**b) > 110).count();
+        assert!(ink > 100, "{step}: {ink} pixels of ink");
+        assert!(apart * 25 < ink, "{step}: {apart} of {ink} pixels differ");
+    };
+    close(&arena, "as drawn");
+    let edit = rotate_canvas(&arena, picture, true).unwrap();
+    undo_pair(&mut arena, &mut history, edit);
+    close(&arena, "turned right");
+    let edit = flip_canvas(&arena, picture, true, false, "Flip").unwrap();
+    undo_pair(&mut arena, &mut history, edit);
+    close(&arena, "mirrored");
+    let edit = rotate_canvas(&arena, picture, false).unwrap();
+    undo_pair(&mut arena, &mut history, edit);
+    close(&arena, "turned left");
+    let edit = resize_canvas(&arena, picture, [70, 50], [4, 6]).unwrap();
+    undo_pair(&mut arena, &mut history, edit);
+    close(&arena, "widened");
+    let edit = resample(&arena, picture, [210, 150], 300.0).unwrap();
+    undo_pair(&mut arena, &mut history, edit);
+    close(&arena, "three times as fine");
+    let kept = crate::vector::layer_lines(&arena, lines);
+    assert!((kept[0].tip.size - 27.0).abs() < 0.01);
+}
+
+#[test]
+fn a_new_resolution_scales_words_borders_and_effect_lines() {
+    let (mut arena, picture, mut history, first) = picture_of(40, 30);
+    let lines = crate::manga::EffectLines {
+        speed: true,
+        a: [2.0, 4.0],
+        b: [20.0, 10.0],
+        count: 12,
+        line: 1.5,
+        seed: 3,
+        rgb: [0; 3],
+        style: crate::manga::EffectStyle::speed(),
+    };
+    let layer = sue_core::Entity::new("Words", raster(&arena, first).unwrap().clone())
+        .with_class("sue.paint.text")
+        .with_property("text.x", 10.0)
+        .with_property("text.y", 6.0)
+        .with_property("text.size", 12.0)
+        .with_property("text.path", "1,2;3,4")
+        .with_property("text.fit", "14,12;3:20")
+        .with_property(crate::manga::BORDER, 3.0)
+        .with_property(crate::manga::EFFECT_SPEC, lines.encode())
+        .with_property(crate::effects::BORDER, true)
+        .with_property(crate::effects::WATERCOLOR_WIDTH, 5.0);
+    let layer = {
+        let id = layer.id();
+        let spawn = landed(&arena, picture, None, layer);
+        history.apply(&mut arena, spawn).unwrap();
+        id
+    };
+    let edit = resample(&arena, picture, [80, 60], 144.0).unwrap();
+    undo_pair(&mut arena, &mut history, edit);
+    let entity = arena.get_by_id(layer).unwrap();
+    let number = |key: &str| entity.property(key).and_then(Value::as_f64);
+    let text = |key: &str| entity.property(key).and_then(Value::as_str);
+    assert_eq!(number("text.x"), Some(20.0));
+    assert_eq!(number("text.y"), Some(12.0));
+    assert_eq!(number("text.size"), Some(24.0));
+    assert_eq!(text("text.path"), Some("2,4;6,8"));
+    assert_eq!(text("text.fit"), Some("28,24;3:20"));
+    assert_eq!(number(crate::manga::BORDER), Some(6.0));
+    // An effect that is on at its usual width, and one that is off.
+    assert_eq!(number(crate::effects::BORDER_WIDTH), Some(8.0));
+    assert_eq!(number(crate::effects::WATERCOLOR_WIDTH), Some(10.0));
+    let spec = text(crate::manga::EFFECT_SPEC).unwrap();
+    let spec = crate::manga::EffectLines::decode(spec).unwrap();
+    assert_eq!((spec.a, spec.b), ([4.0, 8.0], [40.0, 20.0]));
+    assert!((spec.line - 3.0).abs() < 1e-6);
+}
+
 #[test]
 fn the_lowest_drawing_is_found_on_any_layer() {
     let (mut arena, picture, mut history, first) = picture_of(20, 30);

@@ -955,6 +955,11 @@ Writer and Sue VE are gone. Sue is now free software under the AGPL.
   place when they are edited again after the layer was moved.
 - Rulers and guides go with the picture when the canvas is cut, widened,
   turned, flipped or scaled. They stayed where they were.
+- Change Image Resolution scales what a layer is drawn from: vector
+  lines, words, frame borders, effect lines and border effects. Editing
+  them afterwards drew them at their old size. Vector lines also keep
+  their brush's angle and their symmetry when the canvas is turned or
+  flipped.
 
 - Undo in a new or opened canvas stops where it started. One step too
   many used to close it.

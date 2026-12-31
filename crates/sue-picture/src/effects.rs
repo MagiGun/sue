@@ -186,6 +186,27 @@ fn number(entity: &Entity, key: &str, or: f64) -> f64 {
     entity.property(key).and_then(Value::as_f64).unwrap_or(or)
 }
 
+/// What of `entity`'s effects is measured in pixels, times `by`: for a
+/// picture whose resolution changes.
+pub(crate) fn scaled(entity: &Entity, by: f64) -> Vec<(&'static str, f64)> {
+    let mut out = Vec::new();
+    for (effect, key, usual) in [
+        (BORDER, BORDER_WIDTH, 4.0),
+        (WATERCOLOR, WATERCOLOR_WIDTH, 6.0),
+        (EXTRACT, EXTRACT_WIDTH, 1.0),
+        (TONE, TONE_DOT_X, 0.0),
+        (TONE, TONE_DOT_Y, 0.0),
+        (TONE, TONE_NOISE_SIZE, 1.0),
+    ] {
+        let kept = entity.property(key).is_some();
+        let value = number(entity, key, usual);
+        if value != 0.0 && (kept || on(entity, effect)) {
+            out.push((key, value * by));
+        }
+    }
+    out
+}
+
 /// An index below `count` stored at `key` (0 when missing or out of
 /// range).
 fn small(entity: &Entity, key: &str, count: usize) -> u8 {

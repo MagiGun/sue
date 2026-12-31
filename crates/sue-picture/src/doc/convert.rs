@@ -5,6 +5,7 @@ use sue_core::txn::{Relate, SetProperty, SpawnEntity};
 use sue_core::{Arena, CHILD, Depth, Entity, EntityId, PixelFormat, RasterTile2D, Relation, Value};
 use sue_model::picture::{self, LayerStyle};
 
+use super::source::{lines_carried, source_carried};
 use super::{
     Edit, MAX_SIDE, MEMBER, delete, folder_of, key_above, layers, mask_of, raster, size_of,
 };
@@ -275,7 +276,9 @@ pub fn resize_canvas(
                 .then(SetProperty::new(info.id, picture::X, 0_i64))
                 .then(SetProperty::new(info.id, picture::Y, 0_i64));
         }
-        edit = source_moved(arena, info.id, edit, at);
+        let by = at.map(|value| value as f32);
+        edit = lines_carried(arena, info.id, edit, |[x, y]| [x + by[0], y + by[1]]);
+        edit = source_carried(arena, info.id, edit, by, [1.0, 1.0]);
     }
     let map = Map::moved(shift.map(|value| value as f32));
     edit = follow(arena, picture, edit, &map, true);
@@ -325,98 +328,6 @@ fn last_drawn<S: Depth>(tile: &RasterTile2D) -> Option<usize> {
     };
     let ground = color(pixels.last()?);
     pixels.iter().rposition(|pixel| color(pixel) != ground)
-}
-
-/// `edit` followed by moving what `layer`'s pixels are drawn from by `by`
-/// with them: the lines of a vector layer, the place of words, effect
-/// lines, frames and balloons. All of these are kept in the layer's own
-/// pixels, so an edit draws them again where they were.
-fn source_moved(arena: &Arena, layer: EntityId, mut edit: Edit, by: [i64; 2]) -> Edit {
-    let Ok(entity) = arena.get_by_id(layer) else {
-        return edit;
-    };
-    if by == [0, 0] {
-        return edit;
-    }
-    let shift = by.map(|value| value as f32);
-    if crate::vector::is_vector(arena, layer) {
-        let lines = crate::vector::lines(&crate::vector::geometry(arena, layer));
-        let all: Vec<usize> = (0..lines.len()).collect();
-        let lines = crate::vector::moved(&lines, &all, shift);
-        edit = edit.then(sue_core::txn::SetExtension::set(
-            layer,
-            crate::vector::to_geometry(&lines),
-        ));
-    }
-    if entity.class() == super::TEXT {
-        for (key, axis) in [("text.x", 0), ("text.y", 1)] {
-            if let Some(at) = entity.property(key).and_then(Value::as_f64) {
-                edit = edit.then(SetProperty::new(layer, key, at + by[axis] as f64));
-            }
-        }
-        for key in ["text.path", "text.box"] {
-            if let Some(points) = entity.property(key).and_then(Value::as_str) {
-                edit = edit.then(SetProperty::new(layer, key, points_moved(points, shift)));
-            }
-        }
-    }
-    if let Some(mut lines) = entity
-        .property(crate::manga::EFFECT_SPEC)
-        .and_then(Value::as_str)
-        .and_then(crate::manga::EffectLines::decode)
-    {
-        for point in [&mut lines.a, &mut lines.b] {
-            *point = [point[0] + shift[0], point[1] + shift[1]];
-        }
-        edit = edit.then(SetProperty::new(
-            layer,
-            crate::manga::EFFECT_SPEC,
-            lines.encode(),
-        ));
-    }
-    shapes_moved(arena, layer, edit, shift, [1.0, 1.0])
-}
-
-/// `points`, numbers apart by `,` and `;`, x and y in turn, moved by `by`.
-fn points_moved(points: &str, by: [f32; 2]) -> String {
-    points
-        .split(';')
-        .map(|group| {
-            group
-                .split(',')
-                .enumerate()
-                .map(|(index, number)| match number.trim().parse::<f32>() {
-                    Ok(value) => (value + by[index % 2]).to_string(),
-                    Err(_) => number.to_owned(),
-                })
-                .collect::<Vec<_>>()
-                .join(",")
-        })
-        .collect::<Vec<_>>()
-        .join(";")
-}
-
-/// `edit` followed by moving a frame's or balloon layer's shapes too.
-fn shapes_moved(
-    arena: &Arena,
-    layer: EntityId,
-    mut edit: Edit,
-    shift: [f32; 2],
-    scale: [f32; 2],
-) -> Edit {
-    let Ok(entity) = arena.get_by_id(layer) else {
-        return edit;
-    };
-    for key in [crate::manga::PANELS, crate::manga::SHAPES] {
-        if let Some(text) = entity.property(key).and_then(Value::as_str) {
-            edit = edit.then(SetProperty::new(
-                layer,
-                key,
-                move_shapes(text, shift, scale),
-            ));
-        }
-    }
-    edit
 }
 
 /// A raster whose samples lie elsewhere than in the one it comes from.
@@ -613,6 +524,7 @@ pub fn resample(
         .then(SetProperty::new(picture, picture::DPI, dpi));
     for info in layers(arena, picture) {
         edit = live_moved(arena, info.id, edit, [0.0, 0.0], scale);
+        edit = source_carried(arena, info.id, edit, [0.0, 0.0], scale);
         // A raster layer's mask is remade over the layer's pixels, scaled
         // with them, so it sits where the layer does and has its size, as
         // painting a mask expects; any other layer's over the canvas.
@@ -677,7 +589,12 @@ pub fn resample(
                     (info.style.offset[1] as f32 * scale[1]).round() as i64,
                 ));
         }
-        edit = shapes_moved(arena, info.id, edit, [0.0, 0.0], scale);
+        // The lines as the pixels were, whose sizes are whole numbers.
+        let own = [
+            to[0] as f32 / raster.width() as f32,
+            to[1] as f32 / raster.height() as f32,
+        ];
+        edit = lines_carried(arena, info.id, edit, |[x, y]| [x * own[0], y * own[1]]);
     }
     Ok(follow(arena, picture, edit, &Map::scaled(scale), false))
 }
@@ -773,25 +690,12 @@ pub fn rotate_canvas(arena: &Arena, picture: EntityId, clockwise: bool) -> Resul
             };
             edit = place(mask, own, turned);
         }
-        if crate::vector::is_vector(arena, info.id) {
-            // Lines are kept in the layer's own pixels.
-            let [lw, lh] = raster(arena, info.id)
-                .map_or([width, height], |pixels| [pixels.width(), pixels.height()]);
-            let mut lines = crate::vector::lines(&crate::vector::geometry(arena, info.id));
-            for line in &mut lines {
-                for sample in &mut line.samples {
-                    let [x, y] = sample.at;
-                    sample.at = if clockwise {
-                        [lh as f32 - y, x]
-                    } else {
-                        [y, lw as f32 - x]
-                    };
-                }
-            }
-            edit = edit.then(sue_core::txn::SetExtension::set(
-                info.id,
-                crate::vector::to_geometry(&lines),
-            ));
+        // Lines are kept in the layer's own pixels.
+        if let Some(pixels) = raster(arena, info.id) {
+            let [w, h] = [pixels.width() as f32, pixels.height() as f32];
+            edit = lines_carried(arena, info.id, edit, |[x, y]| {
+                if clockwise { [h - y, x] } else { [y, w - x] }
+            });
         }
     }
     let map = Map::turned([width, height], clockwise);
@@ -889,25 +793,16 @@ pub fn flip_canvas(
             };
             edit = place(mask, own, mirrored);
         }
-        if crate::vector::is_vector(arena, info.id) {
-            // Lines are kept in the layer's own pixels: mirrored within
-            // the layer, whose place moved above.
-            let [lw, lh] = raster(arena, info.id)
-                .map_or([width, height], |pixels| [pixels.width(), pixels.height()]);
-            let mut lines = crate::vector::lines(&crate::vector::geometry(arena, info.id));
-            for line in &mut lines {
-                for sample in &mut line.samples {
-                    let [x, y] = sample.at;
-                    sample.at = [
-                        if flip_h { lw as f32 - x } else { x },
-                        if flip_v { lh as f32 - y } else { y },
-                    ];
-                }
-            }
-            edit = edit.then(sue_core::txn::SetExtension::set(
-                info.id,
-                crate::vector::to_geometry(&lines),
-            ));
+        // Lines are kept in the layer's own pixels: mirrored within the
+        // layer, whose place moved above.
+        if let Some(pixels) = raster(arena, info.id) {
+            let [w, h] = [pixels.width() as f32, pixels.height() as f32];
+            edit = lines_carried(arena, info.id, edit, |[x, y]| {
+                [
+                    if flip_h { w - x } else { x },
+                    if flip_v { h - y } else { y },
+                ]
+            });
         }
     }
     let map = Map::flipped([width, height], flip_h, flip_v);
