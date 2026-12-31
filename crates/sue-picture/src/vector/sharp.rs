@@ -93,6 +93,19 @@ impl Sharp {
         })
     }
 
+    /// Whether no line lies there. What the layer shows there then, if it
+    /// shows anything, is not of its lines.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.found.is_empty()
+    }
+
+    /// The layer's pixels in the part, as they were when it was asked for.
+    #[must_use]
+    pub fn pixels(&self) -> &RasterTile2D {
+        &self.pixels
+    }
+
     /// Paints it: straight color, 8 bits a channel, `scale` pixels wide
     /// and high for each pixel of the part. `None` when the lines do not
     /// give the pixels the layer has there (something else was painted on
@@ -102,15 +115,21 @@ impl Sharp {
     /// touch the part twice.
     #[must_use]
     pub fn render(&self) -> Option<RasterTile2D> {
-        let same = self.painted(1, self.pixels.is_deep())?;
-        if !alike(same.bytes()?, self.pixels.bytes()?) {
+        self.render_until(&|| false)
+    }
+
+    /// [`Self::render`], given up with `None` soon after `stop` says so.
+    #[must_use]
+    pub fn render_until(&self, stop: &dyn Fn() -> bool) -> Option<RasterTile2D> {
+        let same = self.painted(1, self.pixels.is_deep(), stop)?;
+        if stop() || !alike(same.bytes()?, self.pixels.bytes()?) {
             return None;
         }
-        self.painted(self.scale, false)
+        self.painted(self.scale, false, stop).filter(|_| !stop())
     }
 
     /// The part painted from the lines, `by` times as large.
-    fn painted(&self, by: u16, deep: bool) -> Option<RasterTile2D> {
+    fn painted(&self, by: u16, deep: bool, stop: &dyn Fn() -> bool) -> Option<RasterTile2D> {
         let [x0, y0, x1, y1] = self.rect.map(|v| v * u32::from(by));
         let mut out = RasterTile2D::new(x1 - x0, y1 - y0, PixelFormat::Rgba8).ok()?;
         out.set_deep(deep);
@@ -120,7 +139,14 @@ impl Sharp {
         let size = self.size.map(|v| v * u32::from(by));
         let tiles = TileSet::of_rect(pixels(self.rect, by));
         let library = library(&self.lines);
-        let (tiles, _) = painted(&self.lines, &library, &self.found, &tiles, size, deep, by);
+        let (tiles, _) = painted(
+            &self.lines,
+            &library,
+            &self.found,
+            &tiles,
+            (size, deep, by),
+            stop,
+        );
         for (key, tile) in tiles {
             let Some([x, y, w, h]) = key_rect(key, size) else {
                 continue;

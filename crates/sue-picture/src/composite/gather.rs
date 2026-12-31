@@ -22,6 +22,7 @@ pub(crate) use artwork::{Artwork, ArtworkSampler};
 
 /// A correction layer's change, ready for every pixel: a table a channel
 /// for corrections that treat channels apart, else the filter itself.
+#[derive(Clone)]
 pub(super) enum Correction {
     Table(Box<[[u8; 256]; 3]>),
     Pixel(Box<crate::filters::Filter>),

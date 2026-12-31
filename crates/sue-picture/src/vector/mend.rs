@@ -340,13 +340,20 @@ fn repaint(
     if joined.is_empty() {
         for part in parts(&tiles) {
             let found = near.touching(&part);
-            done(&painted(geometry, &library, &found, &part, size, deep, 1).0);
+            done(
+                &painted(geometry, &library, &found, &part, (size, deep, 1), &|| {
+                    false
+                })
+                .0,
+            );
         }
         return;
     }
     // A brush may read a little past its own paint.
     for _ in 0..4 {
-        let (out, missed) = painted(geometry, &library, &found, &tiles, size, deep, 1);
+        let (out, missed) = painted(geometry, &library, &found, &tiles, (size, deep, 1), &|| {
+            false
+        });
         if missed.is_empty() {
             done(&out);
             return;
@@ -354,7 +361,12 @@ fn repaint(
         tiles = TileSet::new(tiles.keys().chain(missed));
         found = near.touching(&tiles);
     }
-    done(&painted(geometry, &library, &found, &tiles, size, deep, 1).0);
+    done(
+        &painted(geometry, &library, &found, &tiles, (size, deep, 1), &|| {
+            false
+        })
+        .0,
+    );
 }
 
 /// `tiles` in parts of about [`TILES`], each of tiles close together.
@@ -418,15 +430,15 @@ impl Picture for Scratch {
 /// tiles of the layer one of them read that are not among them. More
 /// than 1 for `by` paints them as many times as large as they are, on
 /// tiles of a layer of that `size`; only lines that are [`Way::Dry`] can
-/// be.
+/// be. `stop` is asked now and then: once it says so, the rest is left
+/// out.
 pub(super) fn painted(
     geometry: &Geometry,
     library: &Library,
     found: &[Found],
     tiles: &TileSet,
-    size: [u32; 2],
-    deep: bool,
-    by: u16,
+    (size, deep, by): ([u32; 2], bool, u16),
+    stop: &dyn Fn() -> bool,
 ) -> (Vec<(TileKey, RasterTile2D)>, BTreeSet<TileKey>) {
     let mut scratch = Scratch {
         tiles: tiles
@@ -440,6 +452,9 @@ pub(super) fn painted(
     // A larger line takes as much more room while it is worked out.
     let batch = (BATCH / usize::from(by).pow(2)).max(LEAST);
     for batch in found.chunks(batch) {
+        if stop() {
+            break;
+        }
         let places: Vec<usize> = batch.iter().map(|found| found.at).collect();
         let lines = some(geometry, &places);
         let lines: Vec<(Found, &Line)> = batch
