@@ -834,7 +834,8 @@ Writer and Sue VE are gone. Sue is now free software under the AGPL.
   The last two always stay.
 - Wide brushes are quicker, above all watercolor, oil paint, gouache,
   pencils and everything with paper grain, and lifting a stroke of
-  thousands of pixels is no longer felt. What they paint is the same.
+  thousands of pixels is no longer felt. Brushes that mix colors need
+  about half the memory while you paint. What they paint is the same.
   On a computer with two cores they work with both, so soft and rough
   brushes stay about twice as close to the pen.
 - Vector layers no longer slow down as they fill up. Drawing, the

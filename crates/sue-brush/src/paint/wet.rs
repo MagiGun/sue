@@ -255,27 +255,63 @@ pub fn blender(name: &str) -> Option<Wet> {
 }
 
 /// A tile of the canvas: premultiplied RGBA floats, and which pixels the
-/// stroke changed.
+/// stroke changed. A stroke over a large canvas loads tens of thousands
+/// of them, so a tile keeps nothing the rest of it says already.
 #[derive(Clone, Debug)]
 struct WetTile {
+    /// The picture; empty on a capped canvas that does not smear, whose
+    /// picture is always [`laid_on`] of the other three.
     pixels: Box<[f32]>,
     touched: Box<[bool]>,
     /// Coverage for edge pooling on a build-up stroke. On a capped
     /// brush, the strongest share a dab has laid on each pixel (see
     /// [`WetCanvas::capped`]).
     held: Box<[f32]>,
-    /// For a capped canvas, each pixel as the stroke found it and the
-    /// paint the stroke's dabs have left on it (premultiplied); empty
-    /// otherwise.
+    /// For a capped canvas, each pixel as the stroke found it (empty
+    /// where it found nothing at all) and the paint the stroke's dabs
+    /// have left on it (premultiplied); empty otherwise.
     base: Box<[f32]>,
     paint: Box<[f32]>,
+}
+
+/// `paint` over `base`, as strongly as `held`.
+fn laid_on(base: [f32; 4], paint: [f32; 4], held: f32) -> [f32; 4] {
+    std::array::from_fn(|k| base[k] + (paint[k] - base[k]) * held)
 }
 
 impl WetTile {
     /// Pixel `i` of the tile, premultiplied.
     fn pixel(&self, i: usize) -> [f32; 4] {
-        let p = &self.pixels[i * 4..i * 4 + 4];
-        [p[0], p[1], p[2], p[3]]
+        let mut pixel = [[0.0; 4]];
+        self.row(i, &mut pixel);
+        pixel[0]
+    }
+
+    /// The pixels from `from` on, premultiplied, as many as `out` takes.
+    fn row(&self, from: usize, out: &mut [[f32; 4]]) {
+        let span = from..from + out.len();
+        if !self.pixels.is_empty() {
+            out.copy_from_slice(&self.pixels.as_chunks::<4>().0[span]);
+            return;
+        }
+        let paint = &self.paint.as_chunks::<4>().0[span.clone()];
+        let laid = out.iter_mut().zip(paint).zip(&self.held[span.clone()]);
+        if self.base.is_empty() {
+            for ((out, paint), held) in laid {
+                *out = laid_on([0.0; 4], *paint, *held);
+            }
+        } else {
+            let base = &self.base.as_chunks::<4>().0[span];
+            for (((out, paint), held), base) in laid.zip(base) {
+                *out = laid_on(*base, *paint, *held);
+            }
+        }
+    }
+
+    /// What the stroke found at pixel `i` of a capped canvas.
+    fn found(&self, i: usize) -> [f32; 4] {
+        let base = self.base.as_chunks::<4>().0;
+        base.get(i).copied().unwrap_or_default()
     }
 }
 
@@ -515,15 +551,16 @@ impl DabWork {
                                 continue;
                             }
                             let w = t / now;
-                            let j = i * 4;
-                            let mut laid = [0.0; 4];
-                            for k in 0..4 {
-                                let p = tile.paint[j + k] + (target[k] - tile.paint[j + k]) * w;
-                                tile.paint[j + k] = p;
-                                laid[k] = tile.base[j + k] + (p - tile.base[j + k]) * now;
-                            }
+                            let paint = &mut tile.paint.as_chunks_mut::<4>().0[i];
+                            *paint = laid_on(*paint, target, w);
+                            let paint = *paint;
                             tile.held[i] = now;
-                            laid
+                            if tile.pixels.is_empty() {
+                                tile.touched[i] = true;
+                                any = true;
+                                continue;
+                            }
+                            laid_on(tile.found(i), paint, now)
                         } else {
                             if self.pooling {
                                 let held = tile.held[i];
@@ -789,10 +826,18 @@ impl WetCanvas {
             }
         }
         let at = band.tiles.len() as u32;
+        let blank = pixels.iter().all(|sample| sample.to_bits() == 0);
+        let (pixels, base) = match (capped, self.wet.smear > 0.0) {
+            (false, _) => (pixels, Box::default()),
+            (true, true) if blank => (pixels, Box::default()),
+            (true, true) => (pixels.clone(), pixels),
+            (true, false) if blank => (Box::default(), Box::default()),
+            (true, false) => (Box::default(), pixels),
+        };
         band.tiles.push(WetTile {
             touched: vec![false; AREA].into_boxed_slice(),
             held: vec![0.0; AREA].into_boxed_slice(),
-            base: if capped { pixels.clone() } else { Box::new([]) },
+            base,
             paint: vec![0.0; if capped { AREA * 4 } else { 0 }].into_boxed_slice(),
             pixels,
         });
@@ -1281,12 +1326,11 @@ impl WetCanvas {
                 let slot = self.slot(backdrop, key, &mut grid);
                 let tile = &self.bands[self.band_of(key)].tiles[slot as usize];
                 let (x0, x1) = (outer.x0.max(ox), outer.x1.min(ox + TILE));
-                let pixels = tile.pixels.as_chunks::<4>().0;
                 for y in outer.y0.max(oy)..outer.y1.min(oy + TILE) {
                     let from = ((y - oy) * TILE + (x0 - ox)) as usize;
                     let to = (y - outer.y0) as usize * ow + (x0 - outer.x0) as usize;
                     let n = (x1 - x0) as usize;
-                    work.under[to..to + n].copy_from_slice(&pixels[from..from + n]);
+                    tile.row(from, &mut work.under[to..to + n]);
                 }
             }
         }
@@ -1658,7 +1702,7 @@ impl WetCanvas {
                     if rx < 0 || ry < 0 || rx >= w || ry >= h {
                         continue;
                     }
-                    let p = &tile.pixels[i * 4..i * 4 + 4];
+                    let p = tile.pixel(i);
                     let a = p[3].clamp(0.0, 1.0);
                     let wet = if a > 0.0 {
                         [p[0] / a, p[1] / a, p[2] / a, a]
@@ -1928,6 +1972,82 @@ mod tests {
 
     fn red_at(canvas: &WetCanvas, backdrop: &dyn Backdrop, x: i32) -> f32 {
         canvas.pixel(backdrop, x, 16)[0]
+    }
+
+    /// A tile keeps only what cannot be worked out from the rest of it.
+    /// Painted beside one that keeps all of its picture, over a picture,
+    /// over half of one and over nothing, it is the same to the bit.
+    #[test]
+    fn a_tile_that_keeps_less_shows_the_same_picture() {
+        let picture = halves();
+        let clear = RasterTile2D::new(256, 32, PixelFormat::Rgba8).expect("a raster");
+        let mut half = clear.clone();
+        let half_bytes = half.bytes_mut().expect("bytes");
+        for pixel in half_bytes.as_chunks_mut::<4>().0.iter_mut().step_by(3) {
+            *pixel = [40, 120, 200, 90];
+        }
+        let tips = Tips::round(1.0);
+        for (raster, blank) in [(&picture, false), (&half, false), (&clear, true)] {
+            let backdrop = RasterBackdrop {
+                raster,
+                origin: [0, 0],
+            };
+            let ground = Ground::layer(&backdrop);
+            let keys: Vec<TileKey> = (-1..=1).map(|x| TileKey { x, y: 0 }).collect();
+            for (capped, smear, blur) in [
+                (true, 0.0, 0.0),
+                (true, 0.0, 0.4),
+                (true, 0.6, 0.2),
+                (false, 0.0, 0.2),
+                (false, 0.6, 0.0),
+            ] {
+                let wet = Wet {
+                    pickup: 0.8,
+                    amount: 0.4,
+                    stretch: 0.5,
+                    blur,
+                    density: 0.7,
+                    smear,
+                };
+                let new = || WetCanvas::new(wet, [0.9, 0.2, 0.1]).capped(capped);
+                let (mut less, mut all) = (new(), new());
+                for key in &keys {
+                    let at = all.load(ground, *key) as usize;
+                    let tile = &mut all.bands[0].tiles[at];
+                    let mut kept = vec![[0.0; 4]; AREA];
+                    tile.row(0, &mut kept);
+                    tile.pixels = kept.as_flattened().into();
+                }
+                for (from, to) in [(4.0, 60.0), (30.0, 90.0), (12.0, 40.0)] {
+                    let run = dabs(from, to, 9.0);
+                    less.stamp(&backdrop, &run, &tips, None);
+                    all.stamp(&backdrop, &run, &tips, None);
+                }
+                assert_eq!(less.take_dirty(), all.take_dirty());
+                for key in &keys {
+                    let Some(tile) = less.tile(*key) else {
+                        continue;
+                    };
+                    let whole = all.tile(*key).expect("loaded");
+                    let bits = |i: usize, tile: &WetTile| tile.pixel(i).map(f32::to_bits);
+                    for i in 0..AREA {
+                        assert_eq!(bits(i, tile), bits(i, whole), "{key:?} {i}");
+                    }
+                    assert_eq!(tile.touched, whole.touched);
+                    // And it does keep less.
+                    assert_eq!(tile.pixels.is_empty(), capped && smear == 0.0);
+                    if key.x == 0 {
+                        assert_eq!(tile.base.is_empty(), blank || !capped);
+                    }
+                }
+                let mut merged = [raster.clone(), raster.clone()];
+                let [one, two] = &mut merged;
+                let rects = less.merge(one, [0, 0], None, None, false);
+                assert_eq!(rects, all.merge(two, [0, 0], None, None, false));
+                assert_eq!(one.bytes(), two.bytes());
+                assert_ne!(one.bytes(), raster.bytes(), "it painted");
+            }
+        }
     }
 
     #[test]
