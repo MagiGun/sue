@@ -386,7 +386,8 @@ impl Session {
         {
             return Err("A file picker is open. Use sue_file to answer or cancel.".into());
         }
-        let data_edit = matches!(name, "sue_canvas" | "sue_action" | "sue_path")
+        let data_edit = matches!(name, "sue_action" | "sue_path")
+            || (name == "sue_canvas" && args["action"] != "ramp")
             || (name == "sue_avatar"
                 && matches!(
                     args["action"].as_str(),
@@ -444,7 +445,7 @@ impl Session {
             return Err("Finish the active edit or dismiss its dialog with sue_ui first.".into());
         }
         if name == "sue_canvas"
-            && args["action"] != "new"
+            && !matches!(args["action"].as_str(), Some("new" | "ramp"))
             && self.runtime.shell.page() != Some(&self.paint)
         {
             return Err("Open the Paint workspace before editing.".into());

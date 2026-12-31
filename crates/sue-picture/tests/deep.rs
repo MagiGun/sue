@@ -176,13 +176,26 @@ fn airbrush_blur_and_scaling_stay_smooth() {
         let blurred = levels(&page.raster());
         // Scaled to half its width and back up: read between the pixels.
         let raster = doc::raster_to_edit(&page.arena, page.layer).unwrap();
-        let edit = doc::rewrite_deep(&page.arena, page.layer, "Scale", |pixels, w, h| {
+        let mut scaled = raster.clone();
+        let mut carried = transform::Carried::lift(&raster, None).unwrap();
+        carried.bare(&mut scaled, false);
+        let (wide, high) = (raster.width() as f32 * 1.37, raster.height() as f32);
+        let quad = [
+            [-100.0, 0.0],
+            [wide - 100.0, 0.0],
+            [wide - 100.0, high],
+            [-100.0, high],
+        ];
+        let render = carried.render(
+            &scaled,
+            transform::Placement::Quad(quad),
+            transform::Interpolation::Smooth,
+        );
+        let made = render.run(1, &|| false).unwrap();
+        carried.put(&mut scaled, made);
+        let edit = doc::rewrite_deep(&page.arena, page.layer, "Scale", |pixels, _, _| {
             at_depth!(pixels, pixels => {
-                let (rect, piece, rest) = transform::lift(pixels, w, h, None).unwrap();
-                let size = [rect[2] - rect[0], rect[3] - rect[1]];
-                let (wide, high) = (w as f32 * 1.37, h as f32);
-                let quad = [[-100.0, 0.0], [wide - 100.0, 0.0], [wide - 100.0, high], [-100.0, high]];
-                pixels.copy_from_slice(&transform::place(&rest, w, h, &piece, size, &quad));
+                pixels.copy_from_slice(&sue_core::Depth::read(&scaled).unwrap());
             });
         })
         .unwrap()

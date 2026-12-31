@@ -1437,11 +1437,10 @@ fn transform_case(name: &str, scene: &mut Scene, gpu: &mut Option<Gpu>) {
     let (mut compositor, _) = compositor(scene, gpu);
     let layer = scene.painted;
     let size = scene.size;
-    let original = doc::raster(&scene.arena, layer)
-        .and_then(sue_core::RasterTile2D::bytes)
-        .expect("pixels")
-        .to_vec();
-    let (rect, piece, rest) = transform::lift(&original, size[0], size[1], None).expect("a piece");
+    let original = doc::raster(&scene.arena, layer).expect("pixels").clone();
+    let mut carried = transform::Carried::lift(&original, None).expect("a piece");
+    drop(original);
+    let rect = carried.rect();
     let piece_size = [rect[2] - rect[0], rect[3] - rect[1]];
     let center = [
         (rect[0] + rect[2]) as f32 / 2.0,
@@ -1468,24 +1467,18 @@ fn transform_case(name: &str, scene: &mut Scene, gpu: &mut Option<Gpu>) {
                 old[3].max(reach[3]),
             ]
         });
-        let bytes = doc::raster_mut(&mut scene.arena, layer)
-            .and_then(sue_core::RasterTile2D::bytes_mut)
-            .expect("pixels");
-        let stride = size[0] as usize * 4;
-        for y in dirty[1]..dirty[3] {
-            let from = y as usize * stride + dirty[0] as usize * 4;
-            let to = y as usize * stride + dirty[2] as usize * 4;
-            bytes[from..to].copy_from_slice(&rest[from..to]);
-        }
-        transform::place_into(
-            bytes,
-            size,
-            &piece,
-            piece_size,
-            &quad,
+        let raster = doc::raster_mut(&mut scene.arena, layer).expect("pixels");
+        carried.bare(raster, false);
+        let render = carried.render(
+            raster,
+            transform::Placement::Quad(quad),
             transform::Interpolation::Smooth,
-            dirty,
         );
+        let made = render
+            .run(sue_core::threads_to_share(), &|| false)
+            .expect("not stopped");
+        drop(render);
+        carried.put(raster, made);
         shown = Some(reach);
         parts.other = ms(start);
         let start = Instant::now();

@@ -179,6 +179,10 @@ screen-full-hd = Screen (Full HD)
 square-post = Square Post
 transparent-sprite = Transparent Sprite
 webtoon-800-x-12800 = Webtoon (800 x 12800)
+profile-picture = Profile Picture
+banner = Banner
+wallpaper = Wallpaper
+phone-wallpaper = Phone Wallpaper
 new-2 = New
 keyboard-shortcuts = Keyboard Shortcuts
 page-manager = Page Manager
@@ -1003,6 +1007,7 @@ color-slider = Color Slider
 color-history = Color History
 intermediate-color = Intermediate Color
 approximate-color = Approximate Color
+shading-ramp = Shading Ramp
 sub-view = Sub View
 history = History
 animation-cels = Animation Cels
@@ -5784,7 +5789,10 @@ shade-detail = Light from values
 shade-region = Separate flat colors
 shade-original = Show original
 shade-reset = Reset light
-shade-note = The new Multiply layer follows the selection. The original artwork stays editable.
+shade-one-color = One color
+shade-own-colors = From each color
+shade-own-help = From each color gives every flat color a shadow of its own, worked out from that color.
+shade-note = The new layer follows the selection. The original artwork stays editable.
 shade-drag = Drag to aim the light. Hold Shift to snap to 15 degree angles.
 
 brush-share-invalid = This file is not a complete Sue brush set or contains invalid brush settings.
@@ -6036,7 +6044,7 @@ shade-relight = Update shadow
 shade-variation = Add variation
 shade-keep = Keep the previous shadow as a hidden layer
 shade-light-keep = You changed this shadow. Adding a variation keeps those edits on a hidden layer.
-shade-light-unlinked = This light no longer sits directly above its source. Put it back as a clipped Multiply layer to adjust it.
+shade-light-unlinked = This light no longer sits directly above its source. Clip it to its source again, in the blending mode it was made with, to adjust it.
 shade-light-edited = This shadow has edits. Choose a variation to keep the existing layer.
 shade-light-selection-size = The saved selection no longer fits. Select the area to shade again.
 shade-flats-select = Select neighboring, visible raster layers in Normal mode in the same folder. Leave out clipped layers, cels and motion tracks.
@@ -7668,3 +7676,45 @@ endless-billion = { $value } billion
 endless-closer = x { $size }
 endless-farther = 1 : { $size }
 endless-tool = { $tool } does not work on an endless canvas.
+## ramp.rs: shading ramps
+
+ramp-skin = Skin
+ramp-hair = Hair
+ramp-cloth = Cloth
+ramp-metal = Metal
+ramp-leaves = Leaves
+ramp-highlight = Highlight
+ramp-light-tone = Light
+ramp-light-number = Light { $number }
+ramp-base = Base
+ramp-half-tone = Half tone
+ramp-shadow = Shadow
+ramp-deep-shadow = Deep shadow
+ramp-shadow-number = Shadow { $number }
+
+## doc/grays.rs: Color Grays
+
+grays-name = Shading Ramp
+grays-layer = Select a layer that is not clipped, paper or a correction. Its grays take the ramp.
+grays-world = World Space colors its own models. Select a layer outside it.
+grays-cel = Assign this cel to a frame before coloring its grays.
+
+## panels/ramp.rs: the Shading Ramp palette
+
+ramp-name = Ramp
+ramp-custom = Custom
+ramp-start = Start from
+ramp-base-color = Base color
+ramp-take = Take the drawing color as the base
+ramp-ball = Lit ball
+ramp-light = Light
+ramp-light-help = Below 0 the light is cool and shadows turn warm. Above 0 it is warm and shadows turn cool.
+ramp-turn = Hue turn
+ramp-turn-help = How far the hue of the deepest shadow turns
+ramp-depth = Depth
+ramp-depth-help = How dark the shadow and how bright the highlight get
+ramp-steps-help = 0 is smooth. 2 to 8 give flat colors.
+ramp-add-to-set = Add to Color Set
+ramp-color-grays = Color Grays
+ramp-color-grays-help = Colors the current layer's grays with the ramp, in the selection if there is one. The layer itself stays gray.
+phone-nearby = Nearby

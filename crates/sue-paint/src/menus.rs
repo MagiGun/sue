@@ -280,6 +280,7 @@ const WINDOW_PALETTES: [&[(&str, Palette)]; 5] = [
         ("window.color_set", Palette::ColorSet),
         ("window.intermediate", Palette::Intermediate),
         ("window.approximate", Palette::Approximate),
+        ("window.shading_ramp", Palette::Ramp),
         ("window.color_history", Palette::ColorHistory),
     ],
     &[

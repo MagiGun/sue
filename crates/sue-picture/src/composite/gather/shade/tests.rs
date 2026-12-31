@@ -255,3 +255,34 @@ fn painting_either_member_updates_the_live_composite_and_cancel_restores_it() {
         assert_eq!(screen.pixel(0, 0), Some(before));
     }
 }
+
+#[test]
+fn a_correction_clipped_to_a_drawing_leaves_what_is_under_it_alone() {
+    let (mut arena, page, mut history) = picture(3, 1, None);
+    let under = [[0, 200, 0, 255]; 3];
+    add(&mut arena, &mut history, page, &under);
+    let ink = [[100, 40, 20, 255], [100, 40, 20, 128], [0; 4]];
+    let base = add(&mut arena, &mut history, page, &ink);
+    let (edit, id) = doc::new_correction(&arena, page, Some(base), "Reverse", "invert");
+    history.apply(&mut arena, edit).unwrap();
+    // Unclipped, it changes everything below.
+    let shown = |arena: &Arena| render(arena, page, [0, 0, 3, 1], RenderOptions::default());
+    assert_eq!(shown(&arena)[8..], [255, 55, 255, 255]);
+    set(&mut arena, &mut history, id, picture::CLIP, true);
+    let half = |over: u8, below: u8| {
+        ((f32::from(over) * 128.0 + f32::from(below) * 127.0) / 255.0).round() as u8
+    };
+    let edge = [half(155, 0), half(215, 200), half(235, 0), 255];
+    check(&arena, page, &[[155, 215, 235, 255], edge, under[2]]);
+    assert!(!crate::composite::has_clipped_layer(&arena, page, base));
+    // An ordinary layer clipped after it still clips to the drawing.
+    let top = add(&mut arena, &mut history, page, &[[9, 9, 9, 255]; 3]);
+    set(&mut arena, &mut history, top, picture::CLIP, true);
+    let [r, g, b, a] = edge;
+    let edge = [half(9, r), half(9, g), half(9, b), a];
+    check(&arena, page, &[[9, 9, 9, 255], edge, under[2]]);
+    assert!(crate::composite::has_clipped_layer(&arena, page, base));
+    // Hiding the drawing hides its correction with it.
+    set(&mut arena, &mut history, base, picture::VISIBLE, false);
+    assert_eq!(shown(&arena), under.concat());
+}

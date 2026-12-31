@@ -331,20 +331,16 @@ fn gamut(paint: &mut SuePaint, _: &mut AppletContext<'_>, _: Call<'_>) {
 
 /// Adds the current layer's pixels to the selection, or takes them away.
 fn layer_pixels(paint: &mut SuePaint, cx: &AppletContext<'_>, op: Op) {
-    let Some(raster) = paint
-        .layer()
-        .and_then(|layer| doc::raster(&cx.world.arena, layer))
-    else {
+    let Some(from) = paint.layer_shape(&cx.world.arena) else {
         return;
     };
-    let from = Selection::from_alpha(raster);
     if let Some(doc) = paint.doc_mut() {
         let [width, height] = from.size();
         let mut selection = doc
             .selection
             .clone()
             .unwrap_or_else(|| Selection::new(width, height));
-        selection.apply_mask(from.mask(), op);
+        selection.apply(&from, op);
         doc.set_selection(Some(selection));
     }
 }
@@ -369,15 +365,7 @@ fn to_layer(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
     ) else {
         return;
     };
-    let [width, height] = selection.size();
-    let pixels: Vec<u8> = selection
-        .mask()
-        .iter()
-        .flat_map(|alpha| [60, 200, 90, *alpha])
-        .collect();
-    let Ok(raster) =
-        sue_core::RasterTile2D::from_bytes(width, height, sue_core::PixelFormat::Rgba8, pixels)
-    else {
+    let Ok(raster) = selection.painted([60, 200, 90]) else {
         return;
     };
     match doc::add_layer_pixels(
@@ -437,34 +425,9 @@ fn launcher(paint: &mut SuePaint, _: &mut AppletContext<'_>, _: Call<'_>) {
 /// Layer, Selection from Layer, Create Selection: the current layer's
 /// pixels where they lie on the canvas.
 fn from_layer(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
-    let arena = &cx.world.arena;
-    let Some(info) = paint.layer_info(arena) else {
-        return;
-    };
-    let Some(size) = paint
-        .picture()
-        .and_then(|picture| arena.get_by_id(picture).ok())
-        .and_then(picture::size)
-    else {
-        return;
-    };
-    let selection = doc::raster(arena, info.id).map(|raster| {
-        let alpha = Selection::from_alpha(raster);
-        let mut mask = vec![0_u8; size[0] as usize * size[1] as usize];
-        let [ox, oy] = info.style.offset;
-        for y in 0..raster.height() {
-            for x in 0..raster.width() {
-                let (px, py) = (i64::from(x) + ox, i64::from(y) + oy);
-                if px >= 0 && py >= 0 && px < i64::from(size[0]) && py < i64::from(size[1]) {
-                    mask[(py as u32 * size[0] + px as u32) as usize] =
-                        (alpha.at(x, y) * 255.0).round() as u8;
-                }
-            }
-        }
-        Selection::from_mask(size[0], size[1], mask)
-    });
+    let selection = paint.layer_shape(&cx.world.arena);
     if let Some(doc) = paint.doc_mut() {
-        doc.set_selection(selection.flatten());
+        doc.set_selection(selection);
     }
 }
 

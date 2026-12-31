@@ -6,8 +6,17 @@
 //! quad, worked backwards so every pixel of the result samples the piece
 //! with premultiplied bilinear filtering.
 
+mod carry;
+mod lay;
+mod lift;
+
+pub(crate) use carry::blocks;
+pub use carry::{Carried, Kept, PieceWork, Rect, Render, Rendered};
+pub(crate) use lay::{PieceLookup, faces_over, straight_move};
+pub use lay::{Placement, Source, lay};
+pub use lift::{Shape, ink};
+
 use crate::depth::Depth;
-use crate::select::Selection;
 
 /// A quad's corners: top left, top right, bottom right, bottom left.
 pub type Quad = [[f32; 2]; 4];
@@ -367,46 +376,6 @@ impl Lattice {
     }
 }
 
-/// The piece to transform: the part of a layer (RGBA8) under `selection`
-/// (in the layer's pixels), or all of its pixels. Returns the piece's
-/// rectangle `[x0, y0, x1, y1]`, its pixels and the layer without it.
-#[must_use]
-pub fn lift<S: Depth>(
-    pixels: &[S],
-    width: u32,
-    height: u32,
-    selection: Option<&Selection>,
-) -> Option<([u32; 4], Vec<S>, Vec<S>)> {
-    let cover = |x: u32, y: u32| selection.map_or(1.0, |selection| selection.at(x, y));
-    let mut bounds: Option<[u32; 4]> = None;
-    for y in 0..height {
-        for x in 0..width {
-            if pixels[((y * width + x) * 4 + 3) as usize] == S::ZERO || cover(x, y) <= 0.0 {
-                continue;
-            }
-            bounds = Some(match bounds {
-                None => [x, y, x + 1, y + 1],
-                Some([x0, y0, x1, y1]) => [x0.min(x), y0.min(y), x1.max(x + 1), y1.max(y + 1)],
-            });
-        }
-    }
-    let [x0, y0, x1, y1] = bounds?;
-    let (w, h) = (x1 - x0, y1 - y0);
-    let mut piece = vec![S::ZERO; (w * h * 4) as usize];
-    let mut rest = pixels.to_vec();
-    for y in y0..y1 {
-        for x in x0..x1 {
-            let at = ((y * width + x) * 4) as usize;
-            let to = (((y - y0) * w + (x - x0)) * 4) as usize;
-            let share = cover(x, y);
-            piece[to..to + 4].copy_from_slice(&pixels[at..at + 4]);
-            piece[to + 3] = S::round(pixels[at + 3].level() * share);
-            rest[at + 3] = S::round(pixels[at + 3].level() * (1.0 - share));
-        }
-    }
-    Some(([x0, y0, x1, y1], piece, rest))
-}
-
 /// How a transform samples the piece it moves (Interpolation method):
 /// each pixel of the result reads the piece between its pixels.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -442,21 +411,22 @@ impl Interpolation {
         Self::ALL.into_iter().find(|choice| choice.id() == id)
     }
 
-    /// The pixel of `source` (`width` by `height`, straight RGBA8) at
-    /// `x`, `y` (pixel centres at halves), transparent outside it.
+    /// The pixel of `source` at `x`, `y` (pixel centres at halves),
+    /// transparent outside it.
+    #[inline]
     #[must_use]
-    pub fn sample<S: Depth>(self, source: &[S], width: u32, height: u32, x: f32, y: f32) -> [S; 4] {
+    pub fn sample<S: Depth>(self, source: &Source<'_, S>, x: f32, y: f32) -> [S; 4] {
         match self {
-            Self::Smooth => crate::warp::sample(source, width, height, x, y),
+            Self::Smooth => crate::warp::sample_in(source, x, y),
             Self::Nearest => {
+                let [width, height] = source.size().map(|side| side as f32);
                 let (nx, ny) = (x.floor(), y.floor());
-                if nx < 0.0 || ny < 0.0 || nx >= width as f32 || ny >= height as f32 {
+                if nx < 0.0 || ny < 0.0 || nx >= width || ny >= height {
                     return [S::ZERO; 4];
                 }
-                let at = ((ny as u32 * width + nx as u32) * 4) as usize;
-                [source[at], source[at + 1], source[at + 2], source[at + 3]]
+                source.pixel(nx as u32, ny as u32)
             }
-            Self::Bicubic => bicubic(source, width, height, x, y),
+            Self::Bicubic => bicubic(source, x, y),
         }
     }
 }
@@ -475,7 +445,8 @@ fn cubic_weight(t: f32) -> f32 {
 
 /// Bicubic (Catmull-Rom) sampling over premultiplied colors, so a clear
 /// pixel's color never bleeds in; outside the source is clear.
-fn bicubic<S: Depth>(source: &[S], width: u32, height: u32, x: f32, y: f32) -> [S; 4] {
+fn bicubic<S: Depth>(source: &Source<'_, S>, x: f32, y: f32) -> [S; 4] {
+    let [width, height] = source.size();
     let (x, y) = (x - 0.5, y - 0.5);
     let (x0, y0) = (x.floor(), y.floor());
     let (fx, fy) = (x - x0, y - y0);
@@ -492,11 +463,11 @@ fn bicubic<S: Depth>(source: &[S], width: u32, height: u32, x: f32, y: f32) -> [
             if wx == 0.0 || px < 0 || px >= i64::from(width) {
                 continue;
             }
-            let at = ((py as u32 * width + px as u32) * 4) as usize;
+            let pixel = source.pixel(px as u32, py as u32);
             let weight = wx * wy;
-            let a = source[at + 3].level() / 255.0;
+            let a = pixel[3].level() / 255.0;
             for channel in 0..3 {
-                sum[channel] += source[at + channel].level() * a * weight;
+                sum[channel] += pixel[channel].level() * a * weight;
             }
             sum[3] += a * weight;
         }
@@ -513,56 +484,7 @@ fn bicubic<S: Depth>(source: &[S], width: u32, height: u32, x: f32, y: f32) -> [
     ]
 }
 
-/// `rest` (the layer without the piece, `width` by `height`) with `piece`
-/// (`size` pixels) laid over it on `quad`, straight RGBA8, sampled
-/// smoothly.
-#[must_use]
-pub fn place<S: Depth>(
-    rest: &[S],
-    width: u32,
-    height: u32,
-    piece: &[S],
-    size: [u32; 2],
-    quad: &Quad,
-) -> Vec<S> {
-    place_with(
-        rest,
-        width,
-        height,
-        piece,
-        size,
-        quad,
-        Interpolation::Smooth,
-    )
-}
-
-/// [`place`], sampling the piece as `interpolation` says.
-#[must_use]
-#[allow(clippy::too_many_arguments, reason = "place and how it samples")]
-pub fn place_with<S: Depth>(
-    rest: &[S],
-    width: u32,
-    height: u32,
-    piece: &[S],
-    size: [u32; 2],
-    quad: &Quad,
-    sampling: Interpolation,
-) -> Vec<S> {
-    let whole_layer = [0, 0, width, height];
-    let mut layer = rest.to_vec();
-    place_into(
-        &mut layer,
-        [width, height],
-        piece,
-        size,
-        quad,
-        sampling,
-        whole_layer,
-    );
-    layer
-}
-
-/// The pixels [`place_with`] could change for `quad` on a layer of
+/// The pixels a piece laid on `quad` can change on a layer of
 /// `size`: `[x0, y0, x1, y1]`, `None` when none.
 #[must_use]
 pub fn reach(quad: &Quad, [width, height]: [u32; 2]) -> Option<[u32; 4]> {
@@ -580,146 +502,37 @@ pub fn reach(quad: &Quad, [width, height]: [u32; 2]) -> Option<[u32; 4]> {
     (rect[0] < rect[2] && rect[1] < rect[3]).then_some(rect)
 }
 
-/// [`place_with`] in place: `piece` laid over `out` (`layer` pixels, the
-/// layer without the piece) on `quad`, touching only the pixels inside
-/// `clip` (`[x0, y0, x1, y1]`), so a preview redraws only what changed.
-pub fn place_into<S: Depth>(
-    out: &mut [S],
-    layer: [u32; 2],
-    piece: &[S],
-    size: [u32; 2],
-    quad: &Quad,
-    interpolation: Interpolation,
-    clip: [u32; 4],
-) {
-    let Some(lookup) = PieceLookup::new(quad, size) else {
-        return;
-    };
-    let Some(bounds) = reach(quad, layer) else {
-        return;
-    };
-    let left = bounds[0].max(clip[0]);
-    let top = bounds[1].max(clip[1]);
-    let right = bounds[2].min(clip[2]).min(layer[0]);
-    let bottom = bounds[3].min(clip[3]).min(layer[1]);
-    if right <= left || bottom <= top {
-        return;
-    }
-    let stride = layer[0] as usize * 4;
-    let paint_row = |y: u32, row: &mut [S]| {
-        let cy = f64::from(y) + 0.5;
-        for x in left..right {
-            let Some([u, v]) = lookup.uv(f64::from(x) + 0.5, cy) else {
-                continue;
-            };
-            let colour = interpolation.sample(
-                piece,
-                size[0],
-                size[1],
-                (u * f64::from(size[0])) as f32,
-                (v * f64::from(size[1])) as f32,
-            );
-            let start = x as usize * 4;
-            lay_over(&mut row[start..start + 4], colour);
-        }
-    };
-    let rows = &mut out[top as usize * stride..bottom as usize * stride];
-    let tall = (bottom - top) as usize;
-    let small = (right - left) as usize * tall < 1 << 16;
-    let workers = if small {
-        1
-    } else {
-        crate::composite::workers().clamp(1, 32)
-    };
-    if workers == 1 {
-        for (y, row) in (top..).zip(rows.chunks_mut(stride)) {
-            paint_row(y, row);
-        }
-        return;
-    }
-    // Hand each thread one contiguous band of whole rows.
-    let band_rows = tall.div_ceil(workers);
-    std::thread::scope(|threads| {
-        let mut first_row = top;
-        for band in rows.chunks_mut(band_rows * stride) {
-            let paint_row = &paint_row;
-            let band_top = first_row;
-            threads.spawn(move || {
-                for (offset, row) in band.chunks_mut(stride).enumerate() {
-                    paint_row(band_top + offset as u32, row);
-                }
-            });
-            first_row += band_rows as u32;
-        }
-    });
-}
-
-/// Maps layer positions back onto the piece's unit square for one quad.
-struct PieceLookup {
-    /// The layer-to-square projective matrix.
-    back: Matrix,
-    /// The sign the homogeneous w takes on the quad's own side of its
-    /// horizon. Points where w has the other sign are the quad's mirror
-    /// image under the projection and are never drawn.
-    facing: f64,
-    /// How far outside the unit square still samples, one source pixel
-    /// along each axis, so the edge feathers out rather than clipping.
-    slack: [f64; 2],
-}
-
-impl PieceLookup {
-    fn new(quad: &Quad, size: [u32; 2]) -> Option<Self> {
-        let back = invert(&square_to_quad(quad))?;
-        let centre = middle(quad);
-        let facing = homogeneous_w(&back, f64::from(centre[0]), f64::from(centre[1])).signum();
-        let slack = [
-            f64::from(size[0].max(1)).recip(),
-            f64::from(size[1].max(1)).recip(),
-        ];
-        Some(Self {
-            back,
-            facing,
-            slack,
-        })
-    }
-
-    /// The square coordinates for the layer point, or `None` when it lies
-    /// past the horizon or outside the square plus its slack.
-    fn uv(&self, x: f64, y: f64) -> Option<[f64; 2]> {
-        if homogeneous_w(&self.back, x, y) * self.facing <= 0.0 {
-            return None;
-        }
-        let [u, v] = apply(&self.back, [x, y]);
-        let inside = |t: f64, pad: f64| t >= -pad && t <= 1.0 + pad;
-        (inside(u, self.slack[0]) && inside(v, self.slack[1])).then_some([u, v])
-    }
-}
-
 /// The third homogeneous coordinate `m` gives the point, whose sign says
 /// which side of the projective horizon it falls on.
 fn homogeneous_w(m: &Matrix, x: f64, y: f64) -> f64 {
     m[6] * x + m[7] * y + m[8]
 }
 
-/// Source-over: `top` (straight alpha) composited onto the pixel `dst`.
-fn lay_over<S: Depth>(dst: &mut [S], top: [S; 4]) {
-    let cover = top[3].level() / 255.0;
-    if cover <= 0.0 {
-        return;
-    }
-    let below = dst[3].level() / 255.0;
-    let through = 1.0 - cover;
-    let result = cover + below * through;
-    for (value, fresh) in dst.iter_mut().zip(top).take(3) {
-        let blend = fresh.level() * cover + value.level() * below * through;
-        *value = S::round(blend / result);
-    }
-    dst[3] = S::round(result * 255.0);
-}
-
 #[cfg(test)]
 mod tests {
+    use sue_core::{PixelFormat, RasterTile2D};
+
     use super::*;
+    use crate::select::Selection;
+
+    /// `piece` laid on an empty layer.
+    fn placed(
+        layer: [u32; 2],
+        piece: &[u8],
+        size: [u32; 2],
+        quad: Quad,
+        interpolation: Interpolation,
+    ) -> Vec<u8> {
+        let mut out = vec![0; (layer[0] * layer[1] * 4) as usize];
+        lay(
+            &mut out,
+            [0, 0, layer[0], layer[1]],
+            &Source::new(piece, size),
+            &Placement::Quad(quad),
+            interpolation,
+        );
+        out
+    }
 
     fn close(a: [f32; 2], b: [f32; 2]) -> bool {
         (a[0] - b[0]).abs() < 1e-3 && (a[1] - b[1]).abs() < 1e-3
@@ -755,15 +568,18 @@ mod tests {
                 pixels[((y * width + x) * 4) as usize..][..4].copy_from_slice(&[200, 30, 30, 255]);
             }
         }
-        let (rect, piece, rest) = lift(&pixels, width, height, None).unwrap();
-        assert_eq!(rect, [10, 10, 20, 20]);
-        assert!(
-            rest.as_chunks::<4>().0.iter().all(|pixel| pixel[3] == 0),
-            "lifted off"
-        );
+        let layer = RasterTile2D::from_bytes(width, height, PixelFormat::Rgba8, pixels).unwrap();
+        let mut shown = layer.clone();
+        let mut carried = Carried::lift(&layer, None).unwrap();
+        assert_eq!(carried.rect(), [10, 10, 20, 20]);
+        carried.bare(&mut shown, false);
+        assert_eq!(ink(&shown, None), None, "lifted off");
         // Twice as big, from 5 to 25.
         let quad = rotated([15.0, 15.0], 10.0, 10.0, [2.0, 2.0], 0.0);
-        let out = place(&rest, width, height, &piece, [10, 10], &quad);
+        let render = carried.render(&shown, Placement::Quad(quad), Interpolation::Smooth);
+        let made = render.run(1, &|| false).unwrap();
+        carried.put(&mut shown, made);
+        let out = shown.bytes().unwrap();
         let alpha = |x: u32, y: u32| out[((y * width + x) * 4 + 3) as usize];
         assert_eq!(alpha(6, 6), 255);
         assert_eq!(alpha(23, 23), 255);
@@ -775,14 +591,13 @@ mod tests {
         // With a selection only the selected part lifts.
         let mut selection = Selection::new(width, height);
         selection.rect([10, 10, 15, 20], crate::select::Op::Replace);
-        let (rect, _, rest) = lift(&pixels, width, height, Some(&selection)).unwrap();
-        assert_eq!(rect, [10, 10, 15, 20]);
-        assert_eq!(
-            rest[((12 * width + 17) * 4 + 3) as usize],
-            255,
-            "the rest stays"
-        );
-        assert!(lift(&[0_u8; 64], 4, 4, None).is_none(), "nothing to lift");
+        let mut part = Carried::lift(&layer, Some((&selection, [0, 0]))).unwrap();
+        assert_eq!(part.rect(), [10, 10, 15, 20]);
+        let mut shown = layer.clone();
+        part.bare(&mut shown, false);
+        assert_eq!(ink(&shown, None), Some([15, 10, 20, 20]), "the rest stays");
+        let empty = RasterTile2D::blank(4, 4, PixelFormat::Rgba8).unwrap();
+        assert!(Carried::lift(&empty, None).is_none(), "nothing to lift");
     }
 
     /// A square piece turned by half a radian and doubled still fills its
@@ -791,10 +606,9 @@ mod tests {
     fn turning_a_piece_keeps_it_within_its_quad() {
         const SIDE: u32 = 24;
         let solid = [255_u8; 6 * 6 * 4];
-        let empty = vec![0_u8; (SIDE * SIDE * 4) as usize];
         let turned = rotated([12.0, 12.0], 6.0, 6.0, [2.0, 2.0], 0.5);
-        let placed = place(&empty, SIDE, SIDE, &solid, [6, 6], &turned);
-        let cover = |x: u32, y: u32| placed[(4 * (x + y * SIDE) + 3) as usize];
+        let out = placed([SIDE; 2], &solid, [6, 6], turned, Interpolation::Smooth);
+        let cover = |x: u32, y: u32| out[(4 * (x + y * SIDE) + 3) as usize];
         assert_eq!(cover(12, 12), 255, "the middle is covered");
         for (x, y) in [(0, 0), (SIDE - 1, 0)] {
             assert_eq!(cover(x, y), 0, "corner {x}, {y} stays clear");
@@ -808,9 +622,8 @@ mod tests {
     fn a_folded_quad_draws_nothing_past_its_horizon() {
         const SIDE: u32 = 64;
         let solid = [255_u8; 8 * 8 * 4];
-        let empty = vec![0_u8; (SIDE * SIDE * 4) as usize];
         let folded: Quad = [[17.0, 8.0], [32.0, 15.0], [63.0, 57.0], [60.0, 48.0]];
-        let placed = place(&empty, SIDE, SIDE, &solid, [8, 8], &folded);
+        let out = placed([SIDE; 2], &solid, [8, 8], folded, Interpolation::Smooth);
         let to_square = invert(&square_to_quad(&folded)).unwrap();
         let centre = middle(&folded);
         let own_side = homogeneous_w(&to_square, centre[0].into(), centre[1].into()) > 0.0;
@@ -823,50 +636,17 @@ mod tests {
             let uv = apply(&to_square, [cx, cy]);
             if uv.iter().all(|t| (0.0..=1.0).contains(t)) {
                 mirrored += 1;
-                assert_eq!(placed[(index * 4 + 3) as usize], 0, "pixel {index}");
+                assert_eq!(out[(index * 4 + 3) as usize], 0, "pixel {index}");
             }
         }
         assert!(mirrored > 0, "some mirror pixels fall inside the bounds");
     }
 
-    /// Placing with a clip changes exactly the clipped pixels, and they
-    /// come out as the unclipped placement has them, for every sampling
-    /// mode and on a piece large enough to use several threads.
     #[test]
-    fn a_piece_placed_in_part_matches_the_whole_and_spares_the_rest() {
-        let layer = [400_u32, 300_u32];
-        let piece_size = [120_u32, 80_u32];
-        let piece: Vec<u8> = (0..piece_size[0] * piece_size[1])
-            .flat_map(|n: u32| [(n % 251) as u8, (n / 7 % 256) as u8, 90, 255])
-            .collect();
-        let base = vec![10_u8; (layer[0] * layer[1] * 4) as usize];
+    fn a_quad_reaches_the_pixels_round_it() {
         let quad: Quad = [[20.0, 30.0], [380.0, 10.0], [360.0, 290.0], [5.0, 250.0]];
-        let clip = [100, 50, 250, 200];
-        for mode in Interpolation::ALL {
-            let full = place_with(&base, layer[0], layer[1], &piece, piece_size, &quad, mode);
-            let mut part = base.clone();
-            place_into(&mut part, layer, &piece, piece_size, &quad, mode, clip);
-            let width = layer[0] as usize;
-            for (index, (got, (whole, before))) in part
-                .as_chunks::<4>()
-                .0
-                .iter()
-                .zip(
-                    full.as_chunks::<4>()
-                        .0
-                        .iter()
-                        .zip(base.as_chunks::<4>().0.iter()),
-                )
-                .enumerate()
-            {
-                let (x, y) = ((index % width) as u32, (index / width) as u32);
-                let clipped = x >= clip[0] && x < clip[2] && y >= clip[1] && y < clip[3];
-                let want = if clipped { whole } else { before };
-                assert_eq!(got, want, "{mode:?} at {x}, {y}");
-            }
-        }
-        assert_eq!(reach(&quad, layer), Some([5, 10, 381, 291]));
-        assert_eq!(reach(&[[-9.0, -9.0]; 4], layer), None);
+        assert_eq!(reach(&quad, [400, 300]), Some([5, 10, 381, 291]));
+        assert_eq!(reach(&[[-9.0, -9.0]; 4], [400, 300]), None);
     }
 
     fn near(a: [f32; 2], b: [f32; 2]) -> bool {
@@ -977,10 +757,9 @@ mod tests {
             piece[index * 4..index * 4 + 4].copy_from_slice(&[value, value, value, 255]);
         }
         let (width, height) = (16, 16);
-        let rest = vec![0_u8; (width * height * 4) as usize];
         let quad = rotated([8.0, 8.0], 2.0, 2.0, [8.0, 8.0], 0.0);
         let shades = |interpolation: Interpolation| {
-            let out = place_with(&rest, width, height, &piece, [2, 2], &quad, interpolation);
+            let out = placed([width, height], &piece, [2, 2], quad, interpolation);
             let mut seen: Vec<u8> = (0..width * height)
                 .map(|index| out[(index * 4) as usize])
                 .collect();
@@ -995,7 +774,7 @@ mod tests {
         assert!(shades(Interpolation::Bicubic).len() > 4);
         // Bicubic keeps more contrast near a pixel's middle than bilinear.
         let at = |interpolation: Interpolation| {
-            let out = place_with(&rest, width, height, &piece, [2, 2], &quad, interpolation);
+            let out = placed([width, height], &piece, [2, 2], quad, interpolation);
             out[((5 * width + 5) * 4) as usize]
         };
         assert!(at(Interpolation::Bicubic) <= at(Interpolation::Smooth));

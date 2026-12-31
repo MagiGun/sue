@@ -811,6 +811,8 @@ pub(crate) struct ColorUi {
     pub set_menu: sue_wm::ui::MenuState,
     /// The cell being dragged to another place in the set, if any.
     pub dragging: Option<usize>,
+    /// The Shading Ramp palette.
+    pub ramp: crate::panels::ramp::RampUi,
 }
 
 /// Sue Paint's data folder, where the color sets live.

@@ -688,10 +688,7 @@ impl RasterTile2D {
     }
 
     /// [`Self::bytes_mut_in`] for a write inside any of `rects`.
-    pub(crate) fn bytes_mut_over(
-        &mut self,
-        rects: impl Iterator<Item = [u32; 4]>,
-    ) -> Option<&mut [u8]> {
+    pub fn bytes_mut_over(&mut self, rects: impl Iterator<Item = [u32; 4]>) -> Option<&mut [u8]> {
         let PixelStorage::U8(bytes) = &mut self.pixels else {
             return None;
         };

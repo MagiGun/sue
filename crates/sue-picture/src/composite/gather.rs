@@ -66,6 +66,7 @@ impl Correction {
     }
 }
 
+#[derive(Clone)]
 pub(super) enum Source<'a> {
     Paper([f32; 3]),
     /// A correction layer: it changes the picture below it.
@@ -127,6 +128,7 @@ fn placed_image<'a>(image: Cow<'a, RasterTile2D>, entity: &sue_core::Entity) -> 
     }
 }
 
+#[derive(Clone)]
 pub(super) struct Layer<'a> {
     /// The layer's entity (none for a stand-in or a render-only group).
     pub(super) id: Option<EntityId>,
@@ -303,7 +305,12 @@ impl Occupancy {
             from as usize..to as usize
         };
         let across = within(tx, offset[0], raster.width());
-        within(ty, offset[1], raster.height()).any(|y| {
+        let down = within(ty, offset[1], raster.height());
+        let rect = [across.start, down.start, across.end, down.end];
+        if raster.is_blank_over(rect.map(|value| value as u32)) {
+            return false;
+        }
+        down.into_iter().any(|y| {
             let row = y * stride + across.start * 4..y * stride + across.end * 4;
             bytes[row.clone()].as_chunks::<4>().0.iter().any(|p| p[3] != 0)
                 // Paint of 16 bits may be too thin for a byte to show.
@@ -1279,7 +1286,11 @@ fn stack<'a>(
 pub(crate) fn has_clipped_layer(arena: &Arena, page: EntityId, base: EntityId) -> bool {
     fn used(rows: &[Layer<'_>], base: EntityId) -> bool {
         for (index, row) in rows.iter().enumerate() {
-            if row.id == Some(base) {
+            // A correction clipped to it wraps it in a group of no id.
+            let wrapped = matches!(&row.source, Source::Group(inner) if row.id.is_none()
+                && inner.first().is_some_and(|first| first.id == Some(base))
+                && !used(inner, base));
+            if row.id == Some(base) || wrapped {
                 return rows[index + 1..]
                     .iter()
                     .find(|later| !matches!(later.source, Source::Correction(_)))

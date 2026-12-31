@@ -150,9 +150,11 @@ impl Fit {
             let mut sx = base[0] + y as f64 * dy[0];
             let mut sy = base[1] + y as f64 * dy[1];
             for pixel in row.as_chunks_mut::<4>().0 {
-                pixel.copy_from_slice(
-                    &sampler.sample(pixels, reduced[0], reduced[1], sx as f32, sy as f32),
-                );
+                pixel.copy_from_slice(&sampler.sample(
+                    &crate::transform::Source::new(pixels, reduced),
+                    sx as f32,
+                    sy as f32,
+                ));
                 sx += dx[0];
                 sy += dx[1];
             }

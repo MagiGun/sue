@@ -336,6 +336,16 @@ pub fn contour_places(mask: &[u8], size: [u32; 2], width: f32) -> Vec<Option<f32
         .collect()
 }
 
+/// The places [`contour_places`] tells of the pixels of `area`: those of
+/// its bounds, row by row, and the bounds.
+#[must_use]
+pub fn contour_of(area: &crate::select::Selection, width: f32) -> ([u32; 4], Vec<Option<f32>>) {
+    let bounds = area.bounds().unwrap_or_default();
+    let [x0, y0, x1, y1] = bounds;
+    let mask = area.part(bounds.map(i64::from));
+    (bounds, contour_places(&mask, [x1 - x0, y1 - y0], width))
+}
+
 /// The squared distance transform of one line of samples (0 at a source,
 /// large elsewhere), by the lower envelope of parabolas (Felzenszwalb and
 /// Huttenlocher).

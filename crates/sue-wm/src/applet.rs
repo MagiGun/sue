@@ -1150,6 +1150,12 @@ pub trait SueApplet: Send {
         let _ = cx;
     }
 
+    /// Undo or Redo was asked for: an edit made but still being worked
+    /// out is kept first, so that it is the step they take.
+    fn before_history(&mut self, cx: &mut AppletContext<'_>) {
+        let _ = cx;
+    }
+
     /// Receives the file a [`FilePick`] this applet sent asked for.
     fn picked(&mut self, pick: &FilePick, path: &Path, cx: &mut AppletContext<'_>) {
         let _ = (pick, path, cx);

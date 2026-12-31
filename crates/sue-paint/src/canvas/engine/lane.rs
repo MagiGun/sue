@@ -98,6 +98,7 @@ impl SuePaint {
         if self.engine_pending() {
             self.engine_settle(cx);
         }
+        self.settle_later(cx);
     }
 
     /// A press outside this view can go directly to a palette or a tab

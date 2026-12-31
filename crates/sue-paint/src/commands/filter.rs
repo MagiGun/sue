@@ -13,6 +13,7 @@ use sue_wm::{AppletContext, Call, Command, Facts, Flags, ItemState};
 
 use super::when;
 use crate::dialogs::Dialog;
+use crate::dialogs::filter::Filtered;
 use crate::doc;
 use crate::filters::Filter;
 use crate::studio::SuePaint;
@@ -79,49 +80,16 @@ fn grayscale(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
     };
     let arena = &cx.world.arena;
     let selection = paint.doc().and_then(|doc| doc.selection.clone());
-    let picked = paint
-        .doc()
-        .map(|doc| doc.picked.clone())
-        .unwrap_or_default();
-    let others: Vec<doc::LayerInfo> = paint
-        .picture()
-        .map(|picture| doc::layers(arena, picture))
-        .unwrap_or_default()
-        .into_iter()
-        .filter(|info| {
-            info.id != current.id
-                && picked.contains(&info.id)
-                && info.kind == sue_model::picture::LayerKind::Raster
-                && !info.locked
-                && !doc::is_folder(arena, info.id)
-        })
-        .collect();
-    let mut edit = doc::Edit::new(label.clone());
-    let mut changed = false;
-    for info in std::iter::once(current).chain(others) {
-        let offset = info.style.offset;
-        let made = doc::rewrite_deep(arena, info.id, &label, |pixels, width, height| {
-            crate::at_depth!(pixels, pixels => {
-                GRAY.apply(pixels, width, height, selection.as_ref(), offset);
-            });
-        });
-        match made {
-            Ok(Some(step)) => {
-                edit = edit.then(step);
-                changed = true;
-            }
-            Ok(None) => {}
-            Err(error) => {
-                cx.fail(error);
-                return;
-            }
-        }
-    }
-    if changed {
-        SuePaint::apply(cx, edit);
-    } else {
-        cx.notify(tr!("nothing-changed", label = label));
-    }
+    let Some(held) = doc::held(arena, current.id) else {
+        return;
+    };
+    let mut layers = vec![Filtered {
+        id: current.id,
+        held,
+        offset: current.style.offset,
+    }];
+    layers.extend(paint.picked_too(arena, current.id));
+    paint.filter_layers(cx, (GRAY, label), layers, selection, None);
 }
 
 /// The group, in the order of Edit, Tonal Correction and of the Filter

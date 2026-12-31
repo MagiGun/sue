@@ -41,6 +41,7 @@ pub(super) fn run(tour: &mut Tour<'_>) -> Result<(), String> {
             ("window.color_slider", "color_slider"),
             ("window.intermediate", "intermediate_color"),
             ("window.approximate", "approximate_color"),
+            ("window.shading_ramp", "shading_ramp"),
             ("window.color_history", "color_history"),
             ("window.sub_tool_detail", "sub_tool_detail"),
             ("window.material", "material"),

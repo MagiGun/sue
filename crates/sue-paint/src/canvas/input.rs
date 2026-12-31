@@ -580,6 +580,7 @@ impl SuePaint {
             // The worker is still laying a lifted stroke: a quiet mark.
             ctx.set_cursor_icon(egui::CursorIcon::Progress);
         }
+        self.later_cursor(&ctx);
         if self.gesture.is_some() {
             ctx.request_repaint();
         } else if let Some(doc) = self.docs.get_mut(self.active) {

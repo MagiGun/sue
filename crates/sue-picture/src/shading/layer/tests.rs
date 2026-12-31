@@ -397,7 +397,7 @@ fn relight_uses_the_same_layer_and_preserves_the_feathered_selection_and_mask() 
     let input = prepare(&arena, page, shadow, None).unwrap();
     assert!(!input.edited());
     assert_eq!(input.settings(), Some(light()));
-    assert_eq!(input.selection(), Some(selection.mask()));
+    assert_eq!(input.selection(), Some(selection.mask().as_slice()));
     assert!((input.shadow_at(11, 6) - 0.3125).abs() < 0.003);
     assert_eq!(
         prepare(&arena, page, base, None).unwrap().shadow(),

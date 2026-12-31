@@ -10,7 +10,9 @@ use sue_wm::AppletContext;
 use super::Press;
 use super::corners::clicks_corners;
 use crate::brush::AntiAlias;
+use crate::canvas::fill::bounds_of;
 use crate::select::{Aspect, Op, SHRINK_SELECTION, Selection};
+use crate::studio::later::takes_long;
 use crate::studio::{Gesture, SelectTurn, SuePaint};
 use crate::tools::{SubTool, Tool};
 
@@ -197,12 +199,11 @@ impl SuePaint {
             return;
         };
         let [width, height] = shape.size();
-        let mask = crate::fill::antialias(shape.mask(), width, height, aa);
         let mut selection = doc
             .selection
             .clone()
             .unwrap_or_else(|| Selection::new(width, height));
-        selection.apply_mask(&mask, op);
+        selection.apply(&shape.softened(aa), op);
         doc.set_selection(Some(selection));
     }
 
@@ -286,14 +287,18 @@ impl SuePaint {
         }
         let mut lasso = Selection::new(size[0], size[1]);
         lasso.polygon(&points, Op::Replace);
-        let Some(reference) = self.fill_reference(&sub, size, &cx.world.arena) else {
+        let Some(sight) = self.fill_sight(&sub, size, &cx.world.arena) else {
             return;
         };
-        let drawn = crate::select::shrink_to_drawn(lasso.mask(), &reference, size);
-        let Some(shape) = Selection::from_mask(size[0], size[1], drawn) else {
-            return;
-        };
-        self.select_shape(&shape, op, sub.area_aa);
+        let (long, aa) = (takes_long(bounds_of(&lasso)), sub.area_aa);
+        self.later(cx, &tr!("select"), long, move |arena, _| {
+            let shape = (sight.look(arena)).map(|look| crate::fill::drawn_in(&look, &lasso));
+            Ok(Box::new(move |paint, _| {
+                if let Some(shape) = shape {
+                    paint.select_shape(&shape, op, aa);
+                }
+            }))
+        });
     }
 
     /// The anti-aliasing of the Selection sub tool picked (none for the

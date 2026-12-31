@@ -57,6 +57,7 @@ mod paint_nodes;
 mod paint_palettes;
 mod paint_polish;
 mod paint_print;
+mod paint_ramp;
 mod paint_redesign_b;
 mod paint_saving;
 mod paint_start;
@@ -194,6 +195,11 @@ pub(super) fn run(tour: &mut Tour<'_>) -> Result<(), String> {
     // files alone.
     if std::env::var("SUE_SNAPSHOT_ONLY").as_deref() == Ok("print") {
         return paint_print::scenes(tour);
+    }
+    // `SUE_SNAPSHOT_ONLY=ramp` runs the Shading Ramp palette's and the
+    // Shading dialog's scenes alone.
+    if std::env::var("SUE_SNAPSHOT_ONLY").as_deref() == Ok("ramp") {
+        return paint_ramp::scenes(tour);
     }
     // `SUE_SNAPSHOT_ONLY=comics` runs the scenes of a comic's pages going
     // out alone.

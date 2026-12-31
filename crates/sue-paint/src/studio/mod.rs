@@ -36,6 +36,7 @@ mod files;
 mod frame;
 pub(crate) mod import_many;
 pub(crate) mod inks;
+pub(crate) mod later;
 mod layers;
 mod materials;
 mod media;
@@ -992,6 +993,8 @@ pub struct SuePaint {
     pub(crate) timelapse_export: crate::timelapse::Export,
     /// Scale/Rotate or Free Transform, while it is on.
     pub(crate) transform: Option<crate::transform_ui::TransformSession>,
+    /// An edit too large for one frame, being worked out.
+    pub(super) later: Option<later::Later>,
     /// Words being typed on the canvas with the Text tool.
     pub(crate) typing: Option<crate::lettering::Typing>,
     /// The picked text layer Tool Property shows.
@@ -1350,6 +1353,7 @@ impl Default for SuePaint {
             timelapse: HashMap::new(),
             timelapse_export: crate::timelapse::Export::default(),
             transform: None,
+            later: None,
             typing: None,
             text_follow: None,
             modifiers: egui::Modifiers::NONE,
@@ -1804,7 +1808,7 @@ impl SuePaint {
         &mut self,
         cx: &mut AppletContext<'_>,
         label: &str,
-        change: impl FnOnce(crate::depth::Pixels<'_>, u32, u32),
+        change: impl Fn(crate::depth::Pixels<'_>, u32, u32) + Send + Sync + 'static,
     ) {
         let info = match self.paintable(&cx.world.arena) {
             Ok(info) => info,
@@ -1813,13 +1817,14 @@ impl SuePaint {
                 return;
             }
         };
-        match doc::rewrite_deep(&cx.world.arena, info.id, label, change) {
-            Ok(Some(edit)) => {
-                Self::apply(cx, edit);
-            }
-            Ok(None) => cx.notify(tr!("nothing-changed", label = label)),
-            Err(error) => cx.fail(error),
-        }
+        let size = doc::raster(&cx.world.arena, info.id)
+            .map_or([0; 2], |raster| [raster.width(), raster.height()]);
+        let long = later::takes_long(later::pixels(size));
+        let name = label.to_owned();
+        self.later(cx, label, long, move |arena, _| {
+            let edit = doc::rewrite_whole(arena, info.id, &name, &change)?;
+            Ok(Self::kept(edit, name.clone()))
+        });
     }
 
     /// Changes the view of the current tab.

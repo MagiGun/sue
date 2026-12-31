@@ -8,13 +8,15 @@ use sue_core::{Arena, CHILD, Depth, Entity, EntityId, PixelFormat, RasterTile2D,
 use sue_model::picture;
 use sue_wm::{AppletContext, ArenaEdit};
 
+use super::later::{Done, takes_long};
 use super::{SuePaint, WarpSession};
+use crate::canvas::fill::{AreaTarget, bounds_of};
 use crate::color;
 use crate::composite::{self, RenderOptions};
 use crate::dialogs::{ColorizeDialog, Dialog, FilterDialog};
 use crate::doc;
 use crate::filters::Filter;
-use crate::select::Selection;
+use crate::select::{Op, Selection};
 
 impl SuePaint {
     /// Edit, Advanced Fill with its settings: in the selection (or the
@@ -30,7 +32,7 @@ impl SuePaint {
         } else {
             crate::fill::Refer::Editing
         };
-        let Some(reference) = self.area_reference(
+        let Some(sight) = self.area_sight(
             refer,
             settings.exclude,
             settings.vector_path,
@@ -40,11 +42,6 @@ impl SuePaint {
         ) else {
             return;
         };
-        let region: Vec<u8> = (0..size[1])
-            .flat_map(|y| (0..size[0]).map(move |x| (x, y)))
-            .map(|(x, y)| (selection.at(x, y) * 255.0).round() as u8)
-            .collect();
-        let mask = crate::fill::advanced_mask(&reference, size, &region, &settings.area);
         let color = match settings.color {
             0 => Some(self.main),
             1 => Some(self.sub),
@@ -52,24 +49,44 @@ impl SuePaint {
             _ => Some(settings.rgb),
         }
         .map(|rgb| rgb.map(|value| f32::from(value) / 255.0));
-        let (offset, alpha_lock) = self
-            .layer_info(&cx.world.arena)
-            .map_or(([0, 0], false), |info| {
-                (info.style.offset, info.alpha_locked)
-            });
-        self.rewrite(cx, &tr!("advanced-fill"), |pixels, width, height| {
-            crate::at_depth!(pixels, pixels => crate::fill::paint_blended(
-                pixels,
-                [width, height],
-                offset,
-                &mask,
-                size,
-                color,
-                settings.opacity / 100.0,
-                settings.blend,
-                alpha_lock,
-            ));
+        let info = match self.paintable(&cx.world.arena) {
+            Ok(info) => info,
+            Err(error) => {
+                cx.fail(error);
+                return;
+            }
+        };
+        let target = AreaTarget {
+            id: info.id,
+            offset: info.style.offset,
+            color,
+            alpha_lock: info.alpha_locked,
+            mask: false,
+        };
+        let paint = (settings.opacity / 100.0, settings.blend);
+        let label = tr!("advanced-fill");
+        let long = takes_long(bounds_of(&selection));
+        self.later(cx, &label.clone(), long, move |arena, _| {
+            let edit = match sight.look(arena) {
+                Some(look) => {
+                    let area = crate::fill::advanced_area(&look, &selection, &settings.area);
+                    target.lay(arena, &area, paint, &label)?
+                }
+                None => None,
+            };
+            Ok(Self::kept(edit, label.clone()))
         });
+    }
+
+    /// Keeps `edit` as one undo step named `label`, or says that nothing
+    /// changed.
+    pub(crate) fn kept(edit: Option<doc::Edit>, label: String) -> Done {
+        Box::new(move |_, cx| match edit {
+            Some(edit) => {
+                Self::apply(cx, edit);
+            }
+            None => cx.notify(tr!("nothing-changed", label = label)),
+        })
     }
 
     /// Starts puppet warp on the current layer.
@@ -242,23 +259,9 @@ impl SuePaint {
         else {
             return;
         };
-        let alpha: Vec<u8> = self
-            .doc()
-            .and_then(|doc| doc.selection.as_ref())
-            .map_or_else(
-                || vec![0; (size[0] * size[1]) as usize],
-                |selection| selection.mask().to_vec(),
-            );
-        let pixels: Vec<u8> = alpha
-            .iter()
-            .flat_map(|alpha| [230, 40, 40, *alpha])
-            .collect();
-        let Ok(raster) = sue_core::RasterTile2D::from_bytes(
-            size[0],
-            size[1],
-            sue_core::PixelFormat::Rgba8,
-            pixels,
-        ) else {
+        let selection = self.doc().and_then(|doc| doc.selection.clone());
+        let selection = selection.unwrap_or_else(|| Selection::new(size[0], size[1]));
+        let Ok(raster) = selection.painted([230, 40, 40]) else {
             return;
         };
         let top = doc::layers(&cx.world.arena, picture)
@@ -305,7 +308,7 @@ impl SuePaint {
         let offset = self
             .layer_info(&cx.world.arena)
             .map_or([0, 0], |info| info.style.offset);
-        self.rewrite(cx, &filter.label(), |pixels, width, height| {
+        self.rewrite(cx, &filter.label(), move |pixels, width, height| {
             crate::at_depth!(pixels, pixels => {
                 filter.apply(pixels, width, height, selection.as_ref(), offset);
             });
@@ -334,6 +337,15 @@ impl SuePaint {
             )
             .with_colors(self.main, self.sub),
         ));
+    }
+
+    /// The current layer's pixels where they lie on the canvas, as a
+    /// selection of the picture.
+    pub(crate) fn layer_shape(&self, arena: &Arena) -> Option<Selection> {
+        let info = self.layer_info(arena)?;
+        let size = picture::size(arena.get_by_id(self.picture()?).ok()?)?;
+        let raster = doc::raster(arena, info.id)?;
+        Some(Selection::from_alpha(raster).placed(info.style.offset, size))
     }
 
     /// The selection, or everything when nothing is selected.
@@ -374,26 +386,28 @@ impl SuePaint {
             return;
         };
         let half = (width / 2.0).max(0.5);
-        let outer = selection.expanded(half);
-        let inner = selection.shrunk(half);
-        let size = selection.size();
-        let mask: Vec<u8> = outer
-            .mask()
-            .iter()
-            .zip(inner.mask())
-            .map(|(out, inside)| out.saturating_sub(*inside))
-            .collect();
-        let rgb = color::unit(self.drawing_color());
-        let alpha_lock = self
-            .layer_info(&cx.world.arena)
-            .is_some_and(|info| info.alpha_locked);
-        let offset = self
-            .layer_info(&cx.world.arena)
-            .map_or([0, 0], |info| info.style.offset);
-        self.rewrite(cx, &tr!("outline-selection"), |pixels, w, h| {
-            crate::at_depth!(pixels, pixels => {
-                crate::fill::paint_mask(pixels, [w, h], offset, &mask, size, rgb, 1.0, alpha_lock);
-            });
+        let info = match self.paintable(&cx.world.arena) {
+            Ok(info) => info,
+            Err(error) => {
+                cx.fail(error);
+                return;
+            }
+        };
+        let target = AreaTarget {
+            id: info.id,
+            offset: info.style.offset,
+            color: Some(color::unit(self.drawing_color())),
+            alpha_lock: info.alpha_locked,
+            mask: false,
+        };
+        let label = tr!("outline-selection");
+        let long = takes_long(bounds_of(&selection));
+        self.later(cx, &label.clone(), long, move |arena, _| {
+            let mut line = selection.expanded(half);
+            line.apply(&selection.shrunk(half), Op::Subtract);
+            let how = (1.0, sue_model::BlendMode::Normal);
+            let edit = target.lay(arena, &line, how, &label)?;
+            Ok(Self::kept(edit, label.clone()))
         });
     }
 
@@ -410,25 +424,32 @@ impl SuePaint {
         if let Ok(target) = self.area_target(&cx.world.arena)
             && target.mask
         {
-            let offset = target.offset;
-            match crate::doc::rewrite_deep(&cx.world.arena, target.id, label, |pixels, width, _| {
-                crate::at_depth!(pixels, pixels => {
-                    clear_selected(pixels, width, offset, &selection);
-                });
-            }) {
-                Ok(Some(edit)) => {
-                    Self::apply(cx, edit);
-                }
-                Ok(None) => cx.notify(tr!("nothing-changed", label = label)),
-                Err(error) => cx.fail(error),
-            }
+            self.clear_on(cx, (target.id, target.offset), selection, label);
             return;
         }
-        let offset = self
-            .layer_info(&cx.world.arena)
-            .map_or([0, 0], |info| info.style.offset);
-        self.rewrite(cx, label, |pixels, width, _| {
-            crate::at_depth!(pixels, pixels => clear_selected(pixels, width, offset, &selection));
+        let info = match self.paintable(&cx.world.arena) {
+            Ok(info) => info,
+            Err(error) => {
+                cx.fail(error);
+                return;
+            }
+        };
+        self.clear_on(cx, (info.id, info.style.offset), selection, label);
+    }
+
+    /// Clears what `selection` covers of `layer`, which starts at `offset`
+    /// in the picture.
+    fn clear_on(
+        &mut self,
+        cx: &mut AppletContext<'_>,
+        (layer, offset): (EntityId, [i64; 2]),
+        selection: Selection,
+        label: &str,
+    ) {
+        let (long, name) = (takes_long(bounds_of(&selection)), label.to_owned());
+        self.later(cx, label, long, move |arena, _| {
+            let edit = clear_selected(arena, layer, &name, offset, &selection)?;
+            Ok(Self::kept(edit, name.clone()))
         });
     }
 
@@ -669,26 +690,18 @@ fn colorize_edit(
     Ok((edit, id))
 }
 
-/// Takes away as much of each pixel's alpha (straight RGBA8, rows
-/// `width` wide, the top left at `offset` in the picture) as `selection`
-/// covers it.
-fn clear_selected<S: Depth>(
-    pixels: &mut [S],
-    width: u32,
+/// Takes away as much of the alpha of each pixel of `layer`, which starts
+/// at `offset` in the picture, as `selection` covers it.
+fn clear_selected(
+    arena: &Arena,
+    layer: EntityId,
+    label: &str,
     offset: [i64; 2],
-    selection: &crate::select::Selection,
-) {
-    for (index, pixel) in pixels.as_chunks_mut::<4>().0.iter_mut().enumerate() {
-        let (x, y) = (index as u32 % width.max(1), index as u32 / width.max(1));
-        let (px, py) = (i64::from(x) + offset[0], i64::from(y) + offset[1]);
-        if px < 0 || py < 0 {
-            continue;
-        }
-        let cover = selection.at(px as u32, py as u32);
-        if cover > 0.0 {
-            pixel[3] = S::round(pixel[3].level() * (1.0 - cover));
-        }
-    }
+    selection: &Selection,
+) -> Result<Option<doc::Edit>, String> {
+    doc::rewrite_where(arena, layer, label, offset, selection, |pixels, over| {
+        crate::at_depth!(pixels, pixels => crate::fill::clear_mask(pixels, over.size, over.mask));
+    })
 }
 
 /// What of `layer`, which lies at `[ox, oy]` in the picture, `selection`

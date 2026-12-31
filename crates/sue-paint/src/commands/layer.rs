@@ -10,8 +10,9 @@ use super::{doc_open, flag, when};
 use crate::dialogs::{ConvertDialog, Dialog, PerspectiveDialog};
 use crate::doc;
 use crate::filters::Filter;
-use crate::select::{Op, Selection};
+use crate::select::Op;
 use crate::studio::SuePaint;
+use crate::studio::later::{pixels, takes_long};
 
 // How the items look.
 
@@ -286,6 +287,31 @@ fn apply_and_pick(
     {
         doc.layer = Some(id);
     }
+}
+
+/// Works out an edit of whole layers, apart from the interface on a large
+/// canvas, and makes the layer it gives the current one.
+fn merged(
+    paint: &mut SuePaint,
+    cx: &mut AppletContext<'_>,
+    label: &str,
+    work: impl Fn(&Arena) -> Result<(doc::Edit, EntityId), String> + Send + Sync + 'static,
+) {
+    let long = whole_takes_long(paint, &cx.world.arena);
+    paint.later(cx, label, long, move |arena, _| {
+        let (edit, id) = work(arena)?;
+        Ok(Box::new(move |paint, cx| {
+            apply_and_pick(paint, cx, edit, id)
+        }))
+    });
+}
+
+/// Whether work on all of the canvas takes longer than a frame has.
+fn whole_takes_long(paint: &SuePaint, arena: &Arena) -> bool {
+    let size = (paint.picture())
+        .and_then(|picture| arena.get_by_id(picture).ok())
+        .and_then(picture::size);
+    takes_long(size.map_or(0, pixels))
 }
 
 /// New Layer from Selection: what is selected, copied onto a layer of
@@ -734,27 +760,18 @@ fn new_mask(paint: &mut SuePaint, cx: &mut AppletContext<'_>, inside: bool) {
         cx.fail(tr!("select-what-to-hide-first"));
         return;
     }
-    let show = |x: i64, y: i64| {
-        let cover = selection.as_ref().map_or(1.0, |selection| {
-            if x < 0 || y < 0 {
-                0.0
-            } else {
-                selection.at(x as u32, y as u32)
-            }
-        });
-        if inside { 1.0 - cover } else { cover }
-    };
-    match doc::new_mask(&cx.world.arena, layer, show) {
-        Ok((edit, _)) => {
+    let long = whole_takes_long(paint, &cx.world.arena);
+    paint.later(cx, &tr!("new-layer-mask"), long, move |arena, _| {
+        let (edit, _) = doc::new_mask_of(arena, layer, selection.as_ref(), inside)?;
+        Ok(Box::new(|paint, cx| {
             SuePaint::apply(cx, edit);
             // As in Clip Studio Paint, the new mask is what the tools
             // draw on next: transparent hides, a color shows.
             if let Some(doc) = paint.doc_mut() {
                 doc.mask_edit = true;
             }
-        }
-        Err(error) => cx.fail(error),
-    }
+        }))
+    });
 }
 
 fn mask_outside(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
@@ -779,15 +796,16 @@ fn mask_delete(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
 
 fn mask_apply(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
     if let Some(layer) = paint.layer() {
-        match doc::apply_mask(&cx.world.arena, layer) {
-            Ok(edit) => {
+        let long = whole_takes_long(paint, &cx.world.arena);
+        paint.later(cx, &tr!("apply-mask-to-layer"), long, move |arena, _| {
+            let edit = doc::apply_mask(arena, layer)?;
+            Ok(Box::new(|paint, cx| {
                 SuePaint::apply(cx, edit);
                 if let Some(doc) = paint.doc_mut() {
                     doc.mask_edit = false;
                 }
-            }
-            Err(error) => cx.fail(error),
-        }
+            }))
+        });
     }
 }
 
@@ -1017,53 +1035,19 @@ fn fold_layers(paint: &mut SuePaint, cx: &mut AppletContext<'_>, call: Call<'_>)
     paint.reveal_layer_row(&cx.world.arena);
 }
 
-/// What a layer whose pixels start at `offset` covers on a canvas of
-/// `size`: one byte per canvas pixel, its alpha where it lies and 0
-/// elsewhere.
-fn on_canvas(alpha: &Selection, [ox, oy]: [i64; 2], [width, height]: [u32; 2]) -> Vec<u8> {
-    let [layer_width, layer_height] = alpha.size();
-    let mut drawn = vec![0_u8; width as usize * height as usize];
-    for y in 0..layer_height {
-        for x in 0..layer_width {
-            let (px, py) = (i64::from(x) + ox, i64::from(y) + oy);
-            if px >= 0 && py >= 0 && px < i64::from(width) && py < i64::from(height) {
-                drawn[py as usize * width as usize + px as usize] =
-                    alpha.mask()[y as usize * layer_width as usize + x as usize];
-            }
-        }
-    }
-    drawn
-}
-
 /// Select Overlapping Area (Selection from Layer): the selection keeps
 /// only where the current layer has something drawn, as much as it is
 /// drawn there. The layer's pixels are read where the layer lies on the
 /// canvas.
 fn select_overlapping(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
-    let arena = &cx.world.arena;
-    let Some(info) = paint.layer_info(arena) else {
+    let Some(drawn) = paint.layer_shape(&cx.world.arena) else {
         return;
     };
-    let Some([width, height]) = paint
-        .picture()
-        .and_then(|picture| arena.get_by_id(picture).ok())
-        .and_then(picture::size)
-    else {
-        return;
-    };
-    let Some(raster) = doc::raster(arena, info.id) else {
-        return;
-    };
-    let drawn = on_canvas(
-        &Selection::from_alpha(raster),
-        info.style.offset,
-        [width, height],
-    );
     if let Some(doc) = paint.doc_mut()
         && let Some(mut selection) = doc.selection.clone()
-        && selection.size() == [width, height]
+        && selection.size() == drawn.size()
     {
-        selection.apply_mask(&drawn, Op::Intersect);
+        selection.apply(&drawn, Op::Intersect);
         doc.set_selection(Some(selection));
     }
 }
@@ -1086,15 +1070,10 @@ fn order_back(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
 
 fn merge_down(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
     if let (Some(picture), Some(layer)) = (paint.picture(), paint.layer()) {
-        match doc::merge_down_at(
-            &cx.world.arena,
-            picture,
-            layer,
-            paint.doc().map_or(0, |d| d.frame),
-        ) {
-            Ok((edit, into)) => apply_and_pick(paint, cx, edit, into),
-            Err(error) => cx.fail(error),
-        }
+        let frame = paint.doc().map_or(0, |d| d.frame);
+        merged(paint, cx, &tr!("merge-2"), move |arena| {
+            doc::merge_down_at(arena, picture, layer, frame)
+        });
     }
 }
 
@@ -1184,9 +1163,7 @@ fn empty_candidate(arena: &Arena, id: EntityId) -> bool {
 fn empty_layer(arena: &Arena, id: EntityId) -> bool {
     empty_candidate(arena, id)
         && doc::raster(arena, id).is_some_and(|raster| {
-            raster
-                .bytes()
-                .is_some_and(|bytes| bytes.iter().skip(3).step_by(4).all(|a| *a == 0))
+            raster.bytes().is_some() && crate::transform::ink(raster, None).is_none()
         })
 }
 
@@ -1335,20 +1312,26 @@ fn merge_visible_here(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<
     let Some(picture) = paint.picture() else {
         return;
     };
-    match doc::merge_visible_here_at(&cx.world.arena, picture, paint.doc().map_or(0, |d| d.frame)) {
-        Ok((edit, id)) => apply_and_pick(paint, cx, edit, id),
-        Err(error) => cx.fail(error),
-    }
+    let frame = paint.doc().map_or(0, |d| d.frame);
+    merged(paint, cx, &tr!("merge-visible-layers"), move |arena| {
+        doc::merge_visible_here_at(arena, picture, frame)
+    });
 }
 
 fn transfer_down(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
     if let (Some(picture), Some(layer)) = (paint.picture(), paint.layer()) {
-        match doc::transfer_down(&cx.world.arena, picture, layer) {
-            Ok((edit, _)) => {
-                SuePaint::apply(cx, edit);
-            }
-            Err(error) => cx.fail(error),
-        }
+        let long = whole_takes_long(paint, &cx.world.arena);
+        paint.later(
+            cx,
+            &tr!("transfer-to-lower-layer"),
+            long,
+            move |arena, _| {
+                let (edit, _) = doc::transfer_down(arena, picture, layer)?;
+                Ok(Box::new(|_, cx| {
+                    SuePaint::apply(cx, edit);
+                }))
+            },
+        );
     }
 }
 
@@ -1356,18 +1339,16 @@ fn transfer_down(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) 
 /// layer merged into one.
 fn merge_all(paint: &mut SuePaint, cx: &mut AppletContext<'_>, flatten: bool) {
     if let Some(picture) = paint.picture() {
-        let arena = &cx.world.arena;
-        let result = if let Some(doc) = paint.doc()
-            && crate::anim::timeline(arena, picture).is_some()
-        {
-            doc::merge_visible_at(arena, picture, doc.frame, flatten)
-        } else {
-            doc::merge_visible(arena, picture, flatten)
-        };
-        match result {
-            Ok((edit, id)) => apply_and_pick(paint, cx, edit, id),
-            Err(error) => cx.fail(error),
-        }
+        let frame = paint.doc().map(|doc| doc.frame);
+        merged(
+            paint,
+            cx,
+            &tr!("merge-visible-layers"),
+            move |arena| match frame.filter(|_| crate::anim::timeline(arena, picture).is_some()) {
+                Some(frame) => doc::merge_visible_at(arena, picture, frame, flatten),
+                None => doc::merge_visible(arena, picture, flatten),
+            },
+        );
     }
 }
 
@@ -1416,17 +1397,19 @@ fn merge_selected(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>)
     };
     let mut ids = doc.picked.clone();
     ids.extend(folder_cel_around(paint, &cx.world.arena).or(doc.layer));
-    match doc::merge_layers_at(&cx.world.arena, picture, &ids, doc.frame) {
-        Ok((edit, into)) => {
+    let frame = doc.frame;
+    let long = whole_takes_long(paint, &cx.world.arena);
+    paint.later(cx, &tr!("merge-2"), long, move |arena, _| {
+        let (edit, into) = doc::merge_layers_at(arena, picture, &ids, frame)?;
+        Ok(Box::new(move |paint, cx| {
             if SuePaint::apply(cx, edit)
                 && let Some(doc) = paint.doc_mut()
             {
                 doc.layer = Some(into);
                 doc.picked.clear();
             }
-        }
-        Err(error) => cx.fail(error),
-    }
+        }))
+    });
 }
 
 /// Change Palette Color: the offered color the command is named after
@@ -1827,7 +1810,7 @@ pub(super) const COMMANDS: &[Command<SuePaint>] = &[
 
 #[cfg(test)]
 mod tests {
-    use super::{COMMANDS, on_canvas};
+    use super::COMMANDS;
     use crate::select::{Op, Selection};
     use crate::{anim, doc};
     use sue_core::{Arena, EntityId, ReversibleTransaction};
@@ -2061,11 +2044,11 @@ mod tests {
         // A layer of 2 by 2 pixels, one empty and one half drawn, lying
         // one pixel in from the top left of a 3 by 3 canvas.
         let alpha = Selection::from_mask(2, 2, vec![255, 0, 128, 255]).expect("a mask");
-        let drawn = on_canvas(&alpha, [1, 1], [3, 3]);
-        assert_eq!(drawn, [0, 0, 0, 0, 255, 0, 0, 128, 255]);
+        let drawn = alpha.placed([1, 1], [3, 3]);
+        assert_eq!(drawn.mask(), [0, 0, 0, 0, 255, 0, 0, 128, 255]);
         // Pushed off the canvas, only what still lies on it counts.
         assert_eq!(
-            on_canvas(&alpha, [-1, 1], [3, 3]),
+            alpha.placed([-1, 1], [3, 3]).mask(),
             [0, 0, 0, 0, 0, 0, 255, 0, 0]
         );
         // The selection (its middle column at half) keeps the overlap,
@@ -2073,7 +2056,7 @@ mod tests {
         let mut selection =
             Selection::from_mask(3, 3, vec![255, 128, 255, 255, 128, 255, 255, 128, 255])
                 .expect("a selection");
-        selection.apply_mask(&drawn, Op::Intersect);
+        selection.apply(&drawn, Op::Intersect);
         assert_eq!(selection.mask(), [0, 0, 0, 0, 128, 0, 0, 128, 255]);
     }
 

@@ -11,11 +11,12 @@ use sue_core::{Arena, EntityId};
 use sue_wm::AppletContext;
 
 use crate::color;
-use crate::composite::{self, FrameView, RenderOptions};
+use crate::composite::FrameView;
 use crate::doc;
-use crate::fill;
+use crate::fill::{self, Look};
 use crate::select::{Op, Selection};
 use crate::studio::SuePaint;
+use crate::studio::later::{Done, Stop, pixels, takes_long};
 use crate::tools::SubTool;
 
 /// Where a fill, a lasso fill or a gradient lays its color.
@@ -34,68 +35,143 @@ pub(crate) struct AreaTarget {
     pub(crate) mask: bool,
 }
 
-/// The pixels of raster `id` laid at `offset` on a picture of `size`
-/// (straight RGBA8), clear around them.
-fn placed(
-    arena: &Arena,
-    id: EntityId,
-    offset: [i64; 2],
-    size: [u32; 2],
-) -> Option<std::borrow::Cow<'_, [u8]>> {
-    let raster = doc::raster(arena, id)?;
-    let (width, height) = (raster.width(), raster.height());
-    // A gray mask reads as white whose alpha is how much shows.
-    let bytes: std::borrow::Cow<'_, [u8]> = if raster.format() == sue_core::PixelFormat::Gray8 {
-        raster
-            .bytes()?
-            .iter()
-            .flat_map(|value| [u8::MAX, u8::MAX, u8::MAX, *value])
-            .collect::<Vec<u8>>()
-            .into()
-    } else {
-        raster.bytes()?.into()
-    };
-    if offset == [0, 0] && [width, height] == size {
-        return Some(bytes);
+impl AreaTarget {
+    /// The raster written, as a fill looks at it.
+    fn look<'a>(&self, arena: &'a Arena, size: [u32; 2]) -> Option<Look<'a>> {
+        Look::layer(doc::raster(arena, self.id)?, self.offset, size)
     }
-    let mut out = vec![0_u8; size[0] as usize * size[1] as usize * 4];
-    for y in 0..height {
-        let py = i64::from(y) + offset[1];
-        if py < 0 || py >= i64::from(size[1]) {
-            continue;
-        }
-        for x in 0..width {
-            let px = i64::from(x) + offset[0];
-            if px < 0 || px >= i64::from(size[0]) {
-                continue;
-            }
-            let from = ((y * width + x) * 4) as usize;
-            let to = ((py as u32 * size[0] + px as u32) * 4) as usize;
-            out[to..to + 4].copy_from_slice(&bytes[from..from + 4]);
-        }
+
+    /// The edit that lays the color (or clears) at an opacity, mixed by a
+    /// blending mode, over the picture pixels `shape` covers.
+    pub(crate) fn lay(
+        &self,
+        arena: &Arena,
+        shape: &Selection,
+        (opacity, blend): (f32, sue_model::BlendMode),
+        label: &str,
+    ) -> Result<Option<doc::Edit>, String> {
+        let normal = blend == sue_model::BlendMode::Normal;
+        let (color, lock) = (self.color, self.alpha_lock);
+        doc::rewrite_where(arena, self.id, label, self.offset, shape, |pixels, over| {
+            let doc::Covered { size, mask, .. } = over;
+            let at = [0, 0];
+            crate::at_depth!(pixels, pixels => match color {
+                Some(rgb) if normal => {
+                    fill::paint_mask(pixels, size, at, mask, size, rgb, opacity, lock);
+                }
+                _ => {
+                    let blend = if color.is_some() { blend } else { Default::default() };
+                    fill::paint_blended(
+                        pixels, size, at, mask, size, color, opacity, blend, lock,
+                    );
+                }
+            });
+        })
     }
-    Some(out.into())
 }
 
-/// `true` if pixel `b` of `reference` (straight RGBA8) is like pixel `a`
-/// within `tolerance` (0 to 1), compared premultiplied as a fill compares.
-fn like(reference: &[u8], a: usize, b: usize, tolerance: f32) -> bool {
-    let premultiplied = |index: usize| {
-        reference.get(index * 4..index * 4 + 4).map(|p| {
-            let alpha = u32::from(p[3]);
-            [
-                u32::from(p[0]) * alpha / 255,
-                u32::from(p[1]) * alpha / 255,
-                u32::from(p[2]) * alpha / 255,
-                alpha,
-            ]
-        })
-    };
-    let limit = (tolerance.clamp(0.0, 1.0) * 255.0).round() as u32;
-    match (premultiplied(a), premultiplied(b)) {
-        (Some(a), Some(b)) => a.iter().zip(b).all(|(a, b)| a.abs_diff(b) <= limit),
-        _ => false,
+/// What a fill or a selection by color looks at, told once, so that a
+/// worker can look at it too.
+#[derive(Clone, Debug)]
+pub(crate) struct Sight {
+    picture: EntityId,
+    size: [u32; 2],
+    refer: fill::Refer,
+    exclude: fill::Exclude,
+    /// The layer or the mask edited.
+    editing: Option<AreaTarget>,
+    layer: Option<EntityId>,
+    picked: Vec<EntityId>,
+    /// Vector layers as their lines' middles.
+    paths: bool,
+    frame: Option<FrameView>,
+}
+
+impl Sight {
+    /// Its pixels in the document as it is.
+    pub(crate) fn look<'a>(&self, arena: &'a Arena) -> Option<Look<'a>> {
+        if self.refer == fill::Refer::Editing {
+            return self.editing?.look(arena, self.size);
+        }
+        if self.paths {
+            let pixels = crate::vector::path_reference(
+                arena,
+                self.picture,
+                self.size,
+                self.layer,
+                &self.picked,
+                self.refer,
+                self.exclude,
+            )?;
+            return Look::pixels(pixels, self.size);
+        }
+        Look::referring(
+            arena,
+            self.picture,
+            self.size,
+            self.layer,
+            &self.picked,
+            self.refer,
+            self.exclude,
+            self.frame.as_ref(),
+        )
     }
+}
+
+/// `true` if the colors `a` and `b` are alike within `tolerance` (0 to
+/// 1), compared premultiplied as a fill compares.
+fn like(a: [u8; 4], b: [u8; 4], tolerance: f32) -> bool {
+    let limit = (tolerance.clamp(0.0, 1.0) * 255.0).round() as u32;
+    let laid = |pixel: [u8; 4], channel: usize| {
+        let alpha = if channel == 3 {
+            255
+        } else {
+            u32::from(pixel[3])
+        };
+        u32::from(pixel[channel]) * alpha / 255
+    };
+    (0..4).all(|channel| laid(a, channel).abs_diff(laid(b, channel)) <= limit)
+}
+
+/// The area a flood fill from each of `seeds` (picture pixels) reaches
+/// together. A seed inside the area already taken adds nothing.
+pub(in crate::canvas) fn flooded(
+    look: &Look<'_>,
+    seeds: &[[u32; 2]],
+    settings: &fill::AreaSettings,
+    stop: Stop<'_>,
+) -> Option<Selection> {
+    // A drag fills the areas like the one it started in: crossing a line
+    // on the way to the next area leaves the line alone.
+    let first = look.at(*seeds.first()?);
+    let mut taken: Option<Selection> = None;
+    for seed in seeds {
+        let in_it = |area: &Selection| area.value(seed[0], seed[1]) > 0;
+        if taken.as_ref().is_some_and(in_it) || !like(first, look.at(*seed), settings.tolerance) {
+            continue;
+        }
+        let area = fill::area(look, *seed, settings, stop)?;
+        match &mut taken {
+            None => taken = Some(area),
+            Some(taken) => taken.apply(&area, Op::Add),
+        }
+    }
+    taken
+}
+
+/// The pixels of a picture of `size` that `seeds` lie in.
+pub(in crate::canvas) fn seeds_in(seeds: &[[f32; 2]], size: [u32; 2]) -> Vec<[u32; 2]> {
+    let inside = |p: &&[f32; 2]| {
+        p[0] >= 0.0 && p[1] >= 0.0 && p[0] < size[0] as f32 && p[1] < size[1] as f32
+    };
+    let places = seeds.iter().filter(inside);
+    places.map(|p| [p[0] as u32, p[1] as u32]).collect()
+}
+
+/// How many pixels an area looks at.
+pub(crate) fn bounds_of(area: &Selection) -> u64 {
+    let [x0, y0, x1, y1] = area.bounds().unwrap_or_default();
+    pixels([x1 - x0, y1 - y0])
 }
 
 impl SuePaint {
@@ -141,15 +217,15 @@ impl SuePaint {
         Some(view)
     }
 
-    /// What Fill and Auto Select look at, as straight RGBA8 picture
-    /// pixels: the editing layer (or the mask being edited) alone, or the
-    /// layers `sub` refers to as the frame shown shows them.
-    pub(in crate::canvas) fn fill_reference(
+    /// What Fill and Auto Select look at: the editing layer (or the mask
+    /// being edited) alone, or the layers `sub` refers to as the frame
+    /// shown shows them.
+    pub(in crate::canvas) fn fill_sight(
         &self,
         sub: &SubTool,
         size: [u32; 2],
         arena: &Arena,
-    ) -> Option<Vec<u8>> {
+    ) -> Option<Sight> {
         let closing =
             sub.tool == crate::tools::Tool::Fill && sub.mode == crate::tools::CLOSE_AND_FILL;
         let mut exclude = sub.exclude;
@@ -159,13 +235,13 @@ impl SuePaint {
             exclude.editing = true;
         }
         let paths = self.fill_vector_path && sub.tool == crate::tools::Tool::Fill;
-        self.area_reference(sub.referred(), exclude, paths, closing, size, arena)
+        self.area_sight(sub.referred(), exclude, paths, closing, size, arena)
     }
 
-    /// What `refer` names, less what `exclude` leaves out, as picture-sized
-    /// pixels: with `paths`, vector layers as their lines' middles, and with
-    /// `frame`, always as the frame out shows them.
-    pub(crate) fn area_reference(
+    /// What `refer` names, less what `exclude` leaves out: with `paths`,
+    /// vector layers as their lines' middles, and with `frame`, always as
+    /// the frame out shows them.
+    pub(crate) fn area_sight(
         &self,
         refer: fill::Refer,
         exclude: fill::Exclude,
@@ -173,20 +249,15 @@ impl SuePaint {
         frame: bool,
         size: [u32; 2],
         arena: &Arena,
-    ) -> Option<Vec<u8>> {
-        let picture_id = self.picture()?;
-        if refer == fill::Refer::Editing {
-            return match self.area_target(arena) {
-                Ok(target) if target.mask => {
-                    placed(arena, target.id, target.offset, size).map(|p| p.into_owned())
-                }
-                _ => self.layer_on_picture(arena, size),
-            };
-        }
-        let picked = self
-            .doc()
-            .map(|doc| doc.picked.as_slice())
-            .unwrap_or_default();
+    ) -> Option<Sight> {
+        let on_layer = |info: doc::LayerInfo| AreaTarget {
+            id: info.id,
+            offset: info.style.offset,
+            color: None,
+            alpha_lock: false,
+            mask: false,
+        };
+        let mask = self.area_target(arena).ok().filter(|target| target.mask);
         // Static vector paths omit animation transforms and hidden
         // cels. Keep the displayed frame as the lasso's reference.
         let frame = if frame || !paths {
@@ -194,156 +265,36 @@ impl SuePaint {
         } else {
             None
         };
-        if paths && frame.is_none() {
-            return crate::vector::path_reference(
-                arena,
-                picture_id,
-                size,
-                self.layer(),
-                picked,
-                refer,
-                exclude,
-            );
-        }
-        fill::reference_in(
-            arena,
-            picture_id,
+        Some(Sight {
+            picture: self.picture()?,
             size,
-            self.layer(),
-            picked,
             refer,
             exclude,
-            frame.as_ref(),
-        )
+            editing: mask.or_else(|| self.layer_info(arena).map(on_layer)),
+            layer: self.layer(),
+            picked: self.doc().map(|doc| doc.picked.clone()).unwrap_or_default(),
+            paths: paths && frame.is_none(),
+            frame,
+        })
     }
 
-    /// The area a flood fill from each of `seeds` (picture pixels)
-    /// reaches together, as a picture-sized mask; `clip` keeps it inside
-    /// the selection (a fill does, Auto Select makes the next selection).
-    /// A seed inside the area already taken adds nothing.
-    pub(in crate::canvas) fn flood_mask(
-        &self,
-        seeds: &[[f32; 2]],
-        sub: &SubTool,
-        size: [u32; 2],
-        arena: &Arena,
-        clip: bool,
-    ) -> Option<Vec<u8>> {
-        let inside = |p: &&[f32; 2]| {
-            p[0] >= 0.0 && p[1] >= 0.0 && p[0] < size[0] as f32 && p[1] < size[1] as f32
-        };
-        let seeds: Vec<[u32; 2]> = seeds
-            .iter()
-            .filter(inside)
-            .map(|p| [p[0] as u32, p[1] as u32])
-            .collect();
-        if seeds.is_empty() {
-            return None;
-        }
-        let reference = self.fill_reference(sub, size, arena)?;
-        let settings = sub.area();
-        // A drag fills the areas like the one it started in: crossing a
-        // line on the way to the next area leaves the line alone.
-        let first = (seeds[0][1] * size[0] + seeds[0][0]) as usize;
-        let mut mask: Option<Vec<u8>> = None;
-        for seed in seeds {
-            let index = (seed[1] * size[0] + seed[0]) as usize;
-            if mask.as_ref().is_some_and(|mask| mask[index] > 0)
-                || !like(&reference, first, index, settings.tolerance)
+    /// The selection a fill keeps to. Its edge never becomes an ink line
+    /// or opens an otherwise closed area.
+    pub(in crate::canvas) fn fill_within(&self) -> Option<Selection> {
+        self.doc().and_then(|doc| doc.selection.clone())
+    }
+
+    /// Keeps what was filled as one undo step.
+    fn laid(target: AreaTarget, edit: Option<doc::Edit>) -> Done {
+        Box::new(move |paint, cx| {
+            if let Some(edit) = edit
+                && Self::apply(cx, edit)
+                && target.color.is_some()
+                && !target.mask
             {
-                continue;
+                paint.recent.push(paint.drawing_color());
             }
-            let area = fill::area(&reference, size, seed, &settings);
-            match mask.as_mut() {
-                None => mask = Some(area),
-                Some(mask) => {
-                    for (into, value) in mask.iter_mut().zip(area) {
-                        *into = (*into).max(value);
-                    }
-                }
-            }
-        }
-        let mut mask = mask?;
-        if clip {
-            self.clip_area(&mut mask, size);
-        }
-        Some(mask)
-    }
-
-    /// A selection limits the result. Its edge never becomes an ink
-    /// line or opens an otherwise closed area.
-    fn clip_area(&self, mask: &mut [u8], size: [u32; 2]) {
-        if let Some(selection) = self.doc().and_then(|doc| doc.selection.as_ref()) {
-            for (index, value) in mask.iter_mut().enumerate() {
-                let (x, y) = (index as u32 % size[0], index as u32 / size[0]);
-                *value = (f32::from(*value) * selection.at(x, y)).round() as u8;
-            }
-        }
-    }
-
-    /// Lays `target`'s color (or clears) at an opacity, mixed by a
-    /// blending mode, over the picture pixels `mask` covers, as one undo
-    /// step named `label`.
-    fn lay_area(
-        &mut self,
-        target: AreaTarget,
-        mask: &[u8],
-        size: [u32; 2],
-        (opacity, blend): (f32, sue_model::BlendMode),
-        label: &str,
-        cx: &mut AppletContext<'_>,
-    ) {
-        let AreaTarget {
-            id,
-            offset,
-            color,
-            alpha_lock,
-            mask: on_mask,
-        } = target;
-        match doc::rewrite_deep(&cx.world.arena, id, label, |pixels, width, height| {
-            crate::at_depth!(pixels, pixels => match color {
-                Some(rgb) if blend != sue_model::BlendMode::Normal => fill::paint_blended(
-                    pixels,
-                    [width, height],
-                    offset,
-                    mask,
-                    size,
-                    Some(rgb),
-                    opacity,
-                    blend,
-                    alpha_lock,
-                ),
-                Some(rgb) => fill::paint_mask(
-                    pixels,
-                    [width, height],
-                    offset,
-                    mask,
-                    size,
-                    rgb,
-                    opacity,
-                    alpha_lock,
-                ),
-                None => fill::paint_blended(
-                    pixels,
-                    [width, height],
-                    offset,
-                    mask,
-                    size,
-                    None,
-                    opacity,
-                    sue_model::BlendMode::Normal,
-                    alpha_lock,
-                ),
-            })
-        }) {
-            Ok(Some(edit)) => {
-                if Self::apply(cx, edit) && color.is_some() && !on_mask {
-                    self.recent.push(self.drawing_color());
-                }
-            }
-            Ok(None) => {}
-            Err(error) => cx.fail(error),
-        }
+        })
     }
 
     /// The paint bucket: the areas a click (or a drag, every area it
@@ -362,29 +313,34 @@ impl SuePaint {
                 return;
             }
         };
-        let Some(mask) = self.flood_mask(seeds, sub, size, &cx.world.arena, true) else {
+        let Some(sight) = self.fill_sight(sub, size, &cx.world.arena) else {
             return;
         };
+        let (seeds, settings) = (seeds_in(seeds, size), sub.area());
         let paint = (sub.tip.opacity, sue_model::BlendMode::Normal);
-        self.lay_area(target, &mask, size, paint, &tr!("fill"), cx);
+        let (within, label) = (self.fill_within(), tr!("fill"));
+        let long = takes_long(pixels(size));
+        self.later(cx, &label.clone(), long, move |arena, stop| {
+            let area = (sight.look(arena))
+                .and_then(|look| flooded(&look, &seeds, &settings, stop))
+                .map(|area| held(area, within.as_ref()));
+            let edit = match area {
+                Some(area) => target.lay(arena, &area, paint, &label)?,
+                None => None,
+            };
+            Ok(Self::laid(target, edit))
+        });
     }
 
-    /// Close and fill finds the areas in the chosen references, then
-    /// consults the editing pixels after growth and antialiasing. A
-    /// one-pixel tuck can go under ink on another layer, but must never
-    /// paint over the same layer's lines.
-    fn enclosed_mask(
-        &self,
-        sub: &SubTool,
-        target: &AreaTarget,
-        lasso: &[u8],
-        size: [u32; 2],
-        arena: &Arena,
-    ) -> Option<Vec<u8>> {
-        let reference = self.fill_reference(sub, size, arena)?;
-        let mut mask = fill::enclosed_with(&reference, size, lasso, &sub.area());
+    /// How Close and fill keeps to what `sub` says it may paint on. It
+    /// finds the areas in the chosen references, then consults the
+    /// editing pixels after growth and antialiasing. A one-pixel tuck can
+    /// go under ink on another layer, but must never paint over the same
+    /// layer's lines.
+    fn closing(&self, sub: &SubTool, target: &AreaTarget, arena: &Arena) -> Option<Closing> {
         let recolor = sub.close_target != fill::Target::All;
         let mut protect = sub.referred() == fill::Refer::Editing;
+        let mut beside_ink = false;
         if !recolor && !protect && !target.mask {
             let layers = fill::ReferLayer::of_picture(arena, self.picture()?);
             let refs = fill::referred(
@@ -404,26 +360,15 @@ impl SuePaint {
             } else {
                 // The color layer sits above the ink. A one-pixel
                 // overlap here would hide a thin outline completely.
-                for (value, pixel) in mask.iter_mut().zip(reference.as_chunks::<4>().0) {
-                    if pixel[3] != 0 {
-                        *value = 0;
-                    }
-                }
+                beside_ink = true;
             }
         }
-        drop(reference);
-        if protect || recolor {
-            let editing = placed(arena, target.id, target.offset, size)?;
-            for (value, pixel) in mask.iter_mut().zip(editing.as_chunks::<4>().0) {
-                if *value > 0
-                    && ((protect && pixel[3] != 0)
-                        || !sub.close_target.matches(*pixel, sub.tolerance))
-                {
-                    *value = 0;
-                }
-            }
-        }
-        Some(mask)
+        Some(Closing {
+            settings: sub.area(),
+            beside_ink,
+            protect,
+            recolor: recolor.then_some((sub.close_target, sub.tolerance)),
+        })
     }
 
     /// Lasso fill and Close and fill: the area drawn round (or, closing,
@@ -440,42 +385,30 @@ impl SuePaint {
         if points.len() < 3 {
             return;
         }
-        let Ok(target) = self.area_target(&cx.world.arena) else {
+        let arena = &cx.world.arena;
+        let Ok(target) = self.area_target(arena) else {
             return;
         };
-        let Some(picture_id) = self.picture() else {
+        let how = if !close {
+            Some(Lasso::Whole)
+        } else if sub.mode == crate::tools::PAINT_UNPAINTED {
+            // Every layer as it shows, but the paper.
+            let exclude = fill::Exclude {
+                paper: true,
+                ..fill::Exclude::default()
+            };
+            self.area_sight(fill::Refer::All, exclude, false, true, size, arena)
+                .map(Lasso::Unpainted)
+        } else {
+            (self.fill_sight(sub, size, arena))
+                .zip(self.closing(sub, &target, arena))
+                .map(|(sight, closing)| Lasso::Closed(sight, closing))
+        };
+        let Some(how) = how else {
             return;
         };
         let mut shape = Selection::new(size[0], size[1]);
         shape.polygon(points, Op::Replace);
-        let mut mask = if !close {
-            shape.mask().to_vec()
-        } else if sub.mode == crate::tools::PAINT_UNPAINTED {
-            let reference = composite::render_view(
-                &cx.world.arena,
-                picture_id,
-                [0, 0, size[0], size[1]],
-                RenderOptions {
-                    paper: false,
-                    drafts: true,
-                },
-                self.frame_view(&cx.world.arena).as_ref(),
-            );
-            let Some(layer) = placed(&cx.world.arena, target.id, target.offset, size) else {
-                return;
-            };
-            fill::unpainted(&layer, &reference, size, shape.mask())
-        } else {
-            let Some(mask) = self.enclosed_mask(sub, &target, shape.mask(), size, &cx.world.arena)
-            else {
-                return;
-            };
-            mask
-        };
-        self.clip_area(&mut mask, size);
-        if mask.iter().all(|value| *value == 0) {
-            return;
-        }
         let label = crate::localize(&sub.name);
         // Lasso fill mixes with what is under it as its Blending mode
         // says.
@@ -484,7 +417,30 @@ impl SuePaint {
         } else {
             sue_model::BlendMode::Normal
         };
-        self.lay_area(target, &mask, size, (sub.tip.opacity, blend), &label, cx);
+        let paint = (sub.tip.opacity, blend);
+        let within = self.fill_within();
+        let long = takes_long(bounds_of(&shape));
+        self.later(cx, &label.clone(), long, move |arena, _| {
+            let area = match &how {
+                Lasso::Whole => Some(shape.clone()),
+                Lasso::Unpainted(sight) => {
+                    let open = |pixel: [u8; 4]| pixel[3] < 128;
+                    (target.look(arena, size))
+                        .zip(sight.look(arena))
+                        .map(|(layer, all)| {
+                            fill::kept(&fill::kept(&shape, &layer, open), &all, open)
+                        })
+                }
+                Lasso::Closed(sight, closing) => (sight.look(arena))
+                    .and_then(|look| closing.area(&look, &target.look(arena, size)?, &shape)),
+            };
+            let area = area.map(|area| held(area, within.as_ref()));
+            let edit = match area.filter(|area| !area.is_empty()) {
+                Some(area) => target.lay(arena, &area, paint, &label)?,
+                None => None,
+            };
+            Ok(Self::laid(target, edit))
+        });
     }
 
     /// The auto select tool: a flood fill that makes a selection.
@@ -496,17 +452,71 @@ impl SuePaint {
         size: [u32; 2],
         cx: &mut AppletContext<'_>,
     ) {
-        let Some(mask) = self.flood_mask(&[[p.x, p.y]], sub, size, &cx.world.arena, false) else {
+        let Some(sight) = self.fill_sight(sub, size, &cx.world.arena) else {
             return;
         };
-        if let Some(doc) = self.doc_mut() {
-            let mut selection = doc
-                .selection
-                .clone()
-                .unwrap_or_else(|| Selection::new(size[0], size[1]));
-            selection.apply_mask(&mask, op);
-            doc.set_selection(Some(selection));
+        let (seeds, settings) = (seeds_in(&[[p.x, p.y]], size), sub.area());
+        let picture = sight.picture;
+        let long = takes_long(pixels(size));
+        self.later(cx, &tr!("auto-select"), long, move |arena, stop| {
+            let area = (sight.look(arena)).and_then(|look| flooded(&look, &seeds, &settings, stop));
+            Ok(Box::new(move |paint, _| {
+                let doc = paint.docs.iter_mut().find(|doc| doc.picture == picture);
+                if let (Some(area), Some(doc)) = (area, doc) {
+                    let mut selection = doc
+                        .selection
+                        .clone()
+                        .unwrap_or_else(|| Selection::new(size[0], size[1]));
+                    selection.apply(&area, op);
+                    doc.set_selection(Some(selection));
+                }
+            }))
+        });
+    }
+}
+
+/// `area` within the selection.
+pub(in crate::canvas) fn held(mut area: Selection, within: Option<&Selection>) -> Selection {
+    if let Some(within) = within {
+        area.hold_to(within);
+    }
+    area
+}
+
+/// What a lasso fills.
+enum Lasso {
+    Whole,
+    /// What nothing was painted on.
+    Unpainted(Sight),
+    /// What lines close off.
+    Closed(Sight, Closing),
+}
+
+/// How Close and fill finds its areas, and where it may paint.
+struct Closing {
+    settings: fill::AreaSettings,
+    /// Not on the ink it looks at.
+    beside_ink: bool,
+    /// Not on what the layer painted has.
+    protect: bool,
+    /// Only on what of the layer painted is of a kind.
+    recolor: Option<(fill::Target, f32)>,
+}
+
+impl Closing {
+    fn area(&self, look: &Look<'_>, editing: &Look<'_>, lasso: &Selection) -> Option<Selection> {
+        let mut area = fill::enclosed_area(look, lasso, &self.settings);
+        if self.beside_ink {
+            area = fill::kept(&area, look, |pixel| pixel[3] == 0);
         }
+        if self.protect || self.recolor.is_some() {
+            area = fill::kept(&area, editing, |pixel| {
+                let of_kind =
+                    |(target, tolerance): (fill::Target, f32)| target.matches(pixel, tolerance);
+                !(self.protect && pixel[3] != 0) && self.recolor.is_none_or(of_kind)
+            });
+        }
+        Some(area)
     }
 }
 

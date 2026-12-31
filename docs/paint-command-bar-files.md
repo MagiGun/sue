@@ -54,7 +54,7 @@ The first line says what the file is and its version. Then:
 | `tool <id>` | A button that picks a tool: `zoom`, `hand`, `operation`, `move_layer`, `selection`, `auto_select`, `eyedropper`, `pen`, `pencil`, `brush`, `airbrush`, `decoration`, `eraser`, `blend`, `fill`, `gradient`, `figure`, `frame_border`, `ruler`, `text`, `balloon`, `correct_line` |
 | `sub-tool <tool id> <name>` | A button that picks the sub tool of that tool with that name (the rest of the line, spaces and all). It is grayed while no sub tool has the name |
 | `color #rrggbb` | A drawing color: the button makes it the color brushes paint with |
-| `popup <palette>` | A button that pops a palette up under itself: `color`, `color_slider`, `color_set`, `intermediate_color`, `approximate_color`, `color_history`, `sub_tool`, `tool_property`, `brush_grid`, `layer`, `layer_property`, `navigator`, `history` |
+| `popup <palette>` | A button that pops a palette up under itself: `color`, `color_slider`, `color_set`, `intermediate_color`, `approximate_color`, `shading_ramp`, `color_history`, `sub_tool`, `tool_property`, `brush_grid`, `layer`, `layer_property`, `navigator`, `history` |
 | `auto-action <name>` | A button that plays the Auto Action of that name |
 | `separator` | A line between two groups of buttons |
 | `group` ... `end` | One button holding the buttons between: it shows and runs the first, and the mark at its corner opens a list of all of them (Insert into Group). A group holds no lines and no groups; one left with a single button becomes that button |

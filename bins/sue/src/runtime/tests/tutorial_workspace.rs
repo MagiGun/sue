@@ -411,7 +411,7 @@ impl Walk {
 }
 
 /// Every palette name a person can read in the dock, by its key.
-const PALETTES: [(&str, &str); 21] = [
+const PALETTES: [(&str, &str); 22] = [
     ("sub_tool", "Sub Tool"),
     ("tool_property", "Tool Property"),
     ("brush_grid", "Brush Size"),
@@ -421,6 +421,7 @@ const PALETTES: [(&str, &str); 21] = [
     ("color_set", "Color Set"),
     ("intermediate_color", "Intermediate Color"),
     ("approximate_color", "Approximate Color"),
+    ("shading_ramp", "Shading Ramp"),
     ("color_history", "Color History"),
     ("navigator", "Navigator"),
     ("sub_view", "Sub View"),
@@ -1836,6 +1837,7 @@ fn b05_every_palette_is_in_the_window_menu() {
         "Color Set",
         "Intermediate Color",
         "Approximate Color",
+        "Shading Ramp",
         "Color History",
         "Layer",
         "Layer Property",

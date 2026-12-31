@@ -997,6 +997,8 @@ icons! {
     /// A square cut into three by three cells, the middle one solid: colors close to the current
     /// one.
     PaletteApproximate = "palette-approximate" => palettes::PALETTE_APPROXIMATE,
+    /// A ball with a solid crescent at its lower right: the colors that shade a form.
+    PaletteShadingRamp = "palette-shading-ramp" => palettes::PALETTE_SHADING_RAMP,
     /// An arrow pointing back to the left over a row of three color chips, the first one solid:
     /// the colors used before.
     PaletteColorHistory = "palette-color-history" => palettes::PALETTE_COLOR_HISTORY,

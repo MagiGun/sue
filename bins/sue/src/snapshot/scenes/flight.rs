@@ -37,8 +37,8 @@ fn bird(cx: &mut AppletContext<'_>, sky: EntityId) -> Option<EntityId> {
             };
             mask.polygon(&shape.points, Op::Replace);
             for (rgba, alpha) in pixels.as_chunks_mut::<4>().0.iter_mut().zip(mask.mask()) {
-                if *alpha > 0 {
-                    rgba.copy_from_slice(&[r, g, b, *alpha]);
+                if alpha > 0 {
+                    rgba.copy_from_slice(&[r, g, b, alpha]);
                 }
             }
         }

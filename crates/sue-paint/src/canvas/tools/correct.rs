@@ -452,9 +452,12 @@ impl SuePaint {
         }
         let label = crate::localize(&sub.name);
         if let Some(selection) = self.doc().and_then(|doc| doc.selection.as_ref()) {
+            let size = selection.size();
             for (i, value) in mask.iter_mut().enumerate() {
                 if *value != 0 {
-                    *value = placed(i, selection.size()).map_or(0, |at| selection.mask()[at]);
+                    *value = placed(i, size).map_or(0, |at| {
+                        selection.value(at as u32 % size[0], at as u32 / size[0])
+                    });
                 }
             }
             if !mask.iter().any(|&value| value != 0) {

@@ -764,6 +764,12 @@ impl SueApplet for SuePaint {
                     name if name == tr!("illustration") => {
                         (name.to_owned(), Some(Icon::DocIllustration))
                     }
+                    name if name == tr!("profile-picture") => {
+                        (name.to_owned(), Some(Icon::MaterialPose))
+                    }
+                    name if name == tr!("banner") => (name.to_owned(), Some(Icon::Aspect)),
+                    name if name == tr!("wallpaper") => (name.to_owned(), Some(Icon::Fullscreen)),
+                    name if name == tr!("phone-wallpaper") => (name.to_owned(), Some(Icon::Page)),
                     name => (name.to_owned(), None),
                 };
                 let mut template = sue_wm::FileTemplate::new(tr!("picture"), label, &preset.name);
@@ -875,6 +881,11 @@ impl SueApplet for SuePaint {
 
     fn settle(&mut self, cx: &mut AppletContext<'_>) {
         Self::settle(self, cx);
+    }
+
+    fn before_history(&mut self, cx: &mut AppletContext<'_>) {
+        self.engine_before_edit(cx);
+        self.settle_transform(cx);
     }
 
     fn captures_keys(&self) -> bool {
@@ -1070,6 +1081,7 @@ impl SueApplet for SuePaint {
                     ("color", 1) => Some(Palette::ColorSlider),
                     ("color", 2) => Some(Palette::Intermediate),
                     ("color", 3) => Some(Palette::Approximate),
+                    ("color", 4) => Some(Palette::Ramp),
                     _ => None,
                 };
                 if let Some(own) = own.filter(|_| self.sheet.is_none()) {

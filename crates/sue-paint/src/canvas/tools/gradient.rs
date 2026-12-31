@@ -13,15 +13,26 @@ use sue_core::{EntityId, ReversibleTransaction};
 use sue_wm::AppletContext;
 
 use super::Press;
+use crate::canvas::fill::{bounds_of, flooded, held, seeds_in};
 use crate::canvas::shape::line_constrained;
 use crate::doc;
 use crate::gradient::{Lay, Look};
+use crate::studio::later::{Done, pixels, takes_long};
 use crate::studio::{Gesture, SuePaint};
 use crate::tools::{CONTOUR_FILL, SubTool};
 
 /// How near to one of a gradient layer's ends, in screen points, a press
 /// takes that end.
 const END_REACH: f32 = 10.0;
+
+/// Keeps `edit` as one undo step.
+fn laid(edit: Option<doc::Edit>) -> Done {
+    Box::new(|_, cx| {
+        if let Some(edit) = edit {
+            SuePaint::apply(cx, edit);
+        }
+    })
+}
 
 impl SuePaint {
     /// The Gradient tool pressed.
@@ -181,31 +192,42 @@ impl SuePaint {
             .stops()
             .iter()
             .any(|stop| stop.color == crate::gradient_map::StopColor::Drawing);
-        let selection = self.doc().and_then(|doc| doc.selection.clone());
-        let how = Lay {
-            selection: selection.as_ref(),
-            opacity: sub.tip.opacity,
-            blend: if target.mask {
-                sue_model::BlendMode::Normal
-            } else {
-                sub.blend
-            },
-            alpha_lock: target.alpha_lock,
-            clear: target.color.is_none() && takes_drawing,
+        let within = self.fill_within();
+        let opacity = sub.tip.opacity;
+        let blend = if target.mask {
+            sue_model::BlendMode::Normal
+        } else {
+            sub.blend
         };
-        let offset = target.offset;
-        if let Ok(Some(edit)) = doc::rewrite_deep(
-            &cx.world.arena,
-            target.id,
-            &tr!("gradient"),
-            |pixels, width, height| {
-                crate::at_depth!(pixels, pixels => {
-                    crate::gradient::lay(pixels, [width, height], offset, line, &look, &how);
-                });
-            },
-        ) {
-            Self::apply(cx, edit);
-        }
+        let clear = target.color.is_none() && takes_drawing;
+        let long = takes_long(match (&within, doc::raster(&cx.world.arena, target.id)) {
+            (Some(within), _) => bounds_of(within),
+            (None, Some(raster)) => pixels([raster.width(), raster.height()]),
+            _ => 0,
+        });
+        let label = tr!("gradient");
+        self.later(cx, &label.clone(), long, move |arena, _| {
+            let how = Lay {
+                selection: within.as_ref(),
+                opacity,
+                blend,
+                alpha_lock: target.alpha_lock,
+                clear,
+            };
+            let edit = doc::rewrite_over(
+                arena,
+                target.id,
+                &label,
+                target.offset,
+                within.as_ref(),
+                |pixels, over| {
+                    crate::at_depth!(pixels, pixels => {
+                        crate::gradient::lay(pixels, over.size, over.at, line, &look, &how);
+                    });
+                },
+            );
+            Ok(laid(edit.ok().flatten()))
+        });
     }
 
     /// Where to create, New gradient layer: a gradient layer of the sub
@@ -284,51 +306,64 @@ impl SuePaint {
                 return;
             }
         };
-        let Some(mask) = self.flood_mask(seeds, sub, size, &cx.world.arena, true) else {
+        let Some(sight) = self.fill_sight(sub, size, &cx.world.arena) else {
             return;
         };
-        let places = crate::gradient::contour_places(&mask, size, sub.contour_width);
         let look = self.gradient_look_now(sub, target.mask);
         let takes_drawing = sub
             .gradient
             .stops()
             .iter()
             .any(|stop| stop.color == crate::gradient_map::StopColor::Drawing);
-        let how = Lay {
-            selection: None,
-            opacity: sub.tip.opacity,
-            blend: if target.mask {
-                sue_model::BlendMode::Normal
-            } else {
-                sub.blend
-            },
-            alpha_lock: target.alpha_lock,
-            clear: target.color.is_none() && takes_drawing,
+        let opacity = sub.tip.opacity;
+        let blend = if target.mask {
+            sue_model::BlendMode::Normal
+        } else {
+            sub.blend
         };
-        let offset = target.offset;
+        let clear = target.color.is_none() && takes_drawing;
         let label = crate::localize(&sub.name);
-        if let Ok(Some(edit)) = doc::rewrite_deep(
-            &cx.world.arena,
-            target.id,
-            &label,
-            |pixels, width, height| {
-                let color_at = |px: i64, py: i64| {
-                    if px < 0 || py < 0 || px >= i64::from(size[0]) || py >= i64::from(size[1]) {
-                        return None;
-                    }
-                    let index = (py as u32 * size[0] + px as u32) as usize;
-                    let t = places.get(index).copied().flatten()?;
-                    let mut color = look.color_at(t);
-                    color[3] *= f32::from(mask[index]) / 255.0;
-                    Some(color)
-                };
-                crate::at_depth!(pixels, pixels => {
-                    crate::gradient::lay_each(pixels, [width, height], offset, &how, color_at);
-                });
-            },
-        ) {
-            Self::apply(cx, edit);
-        }
+        let within = self.fill_within();
+        let (seeds, settings, width) = (seeds_in(seeds, size), sub.area(), sub.contour_width);
+        let long = takes_long(pixels(size));
+        self.later(cx, &label.clone(), long, move |arena, stop| {
+            let area = (sight.look(arena))
+                .and_then(|look| flooded(&look, &seeds, &settings, stop))
+                .map(|area| held(area, within.as_ref()));
+            let Some(area) = area else {
+                return Ok(laid(None));
+            };
+            let (bounds, places) = crate::gradient::contour_of(&area, width);
+            let how = Lay {
+                selection: Some(&area),
+                opacity,
+                blend,
+                alpha_lock: target.alpha_lock,
+                clear,
+            };
+            let color_at = |px: i64, py: i64| {
+                let [x0, y0, x1, _] = bounds.map(i64::from);
+                let index = usize::try_from((py - y0) * (x1 - x0) + px - x0).ok()?;
+                places
+                    .get(index)
+                    .copied()
+                    .flatten()
+                    .map(|t| look.color_at(t))
+            };
+            let edit = doc::rewrite_where(
+                arena,
+                target.id,
+                &label,
+                target.offset,
+                &area,
+                |pixels, over| {
+                    crate::at_depth!(pixels, pixels => {
+                        crate::gradient::lay_each(pixels, over.size, over.at, &how, color_at);
+                    });
+                },
+            );
+            Ok(laid(edit.ok().flatten()))
+        });
     }
 
     /// A gradient layer changed from Tool Property: shown at once while a

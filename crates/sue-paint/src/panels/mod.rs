@@ -25,6 +25,7 @@ mod material;
 mod navigator;
 pub(crate) mod nodes;
 pub(crate) mod quick_access;
+pub(crate) mod ramp;
 mod review;
 pub(crate) mod run_button;
 mod search_layer;
@@ -385,6 +386,7 @@ impl SuePaint {
             }
             Palette::Intermediate => self.intermediate_colors(ui, body.shrink(pad), theme),
             Palette::Approximate => self.approximate_colors(ui, body.shrink(pad), theme),
+            Palette::Ramp => self.ramp_panel(ui, body.shrink(pad), cx, theme),
             Palette::ColorHistory => self.drawn_as_tab(
                 |paint| &mut paint.set_tab,
                 1,

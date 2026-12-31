@@ -494,7 +494,9 @@ fn huge_canvas_frames_benchmark() {
 
 /// What people do all day on a canvas of 15,095 by 16,517 pixels, step by
 /// step, and the longest frame of each: the window waits for that. Run it
-/// as the benchmark above.
+/// as the benchmark above; `SUE_STEPS` picks groups of steps (`lines`,
+/// `select`, `transform`, `whole`, `merge`, `fill`, `view`, `mask`,
+/// `save`), all of them without it.
 #[test]
 #[ignore = "a benchmark: prints the interface's longest frames"]
 fn huge_canvas_everyday_benchmark() {
@@ -503,6 +505,11 @@ fn huge_canvas_everyday_benchmark() {
         given.and_then(|side| side.parse().ok()).unwrap_or(or)
     };
     let (width, height) = (side("SUE_WIDE", 15_095), side("SUE_HIGH", 16_517));
+    let picked = std::env::var("SUE_STEPS").ok();
+    let wanted = |group: &str| {
+        let picked = picked.as_deref();
+        picked.is_none_or(|picked| picked.split_whitespace().any(|name| name == group))
+    };
     sue_platform::serve_interface_first();
     let (runtime, root) = runtime("huge-everyday");
     last_canvas(&root, width, height);
@@ -512,11 +519,11 @@ fn huge_canvas_everyday_benchmark() {
     driver.command("subtool.pen.G-pen");
     driver.settle(6);
     let middle = paint_middle(&driver.runtime);
+    let ms = |time: Duration| time.as_secs_f64() * 1000.0;
     // Steps, a frame each, then what follows by itself until a second of
-    // quiet frames: the longest of them, their sum and how many were long.
+    // quiet frames: the longest frame, and what the quiet ones cost.
     let timed = |driver: &mut PaintDriver, name: &str, steps: Vec<Vec<Event>>| {
         let mut frames = Vec::new();
-        let count = steps.len();
         for events in steps.into_iter().chain((0..60).map(|_| Vec::new())) {
             let start = Instant::now();
             driver.step(events);
@@ -524,13 +531,14 @@ fn huge_canvas_everyday_benchmark() {
             frames.push(took);
             std::thread::sleep(Duration::from_millis(16).saturating_sub(took));
         }
-        let ms = |time: Duration| time.as_secs_f64() * 1000.0;
-        let long = |time: &&Duration| ms(**time) > 34.0;
+        let longest = |frames: &[Duration]| ms(frames.iter().copied().max().unwrap_or_default());
+        let mut rest = frames[frames.len() - 20..].to_vec();
+        rest.sort_unstable();
         println!(
-            "{name:<34} longest {:>6.0} ms, {:>2} long frames, together {:>6.0} ms ({count} steps)",
-            ms(frames.iter().copied().max().unwrap_or_default()),
-            frames.iter().filter(long).count(),
-            ms(frames.iter().filter(long).sum::<Duration>()),
+            "{name:<40} longest {:>6.0} ms, {:>2} over 34 ms, at rest {:>4.0} ms",
+            longest(&frames),
+            frames.iter().filter(|time| ms(**time) > 34.0).count(),
+            ms(rest[10]),
         );
     };
     let dragged = |points: Vec<Pos2>| {
@@ -543,65 +551,81 @@ fn huge_canvas_everyday_benchmark() {
     let command = |driver: &mut PaintDriver, name: &str| {
         let start = Instant::now();
         driver.command(name);
-        let first = start.elapsed().as_secs_f64() * 1000.0;
+        let first = ms(start.elapsed());
         timed(
             driver,
             &format!("{name} ({first:.0} ms at once)"),
             Vec::new(),
         );
     };
-    println!("{width}x{height}");
-    let mark = dragged(scribble(middle, vec2(200.0, 220.0), 40));
-    timed(&mut driver, "a line", mark.clone());
-    command(&mut driver, "edit.undo");
-    command(&mut driver, "edit.redo");
-    command(&mut driver, "layer.new");
-    timed(&mut driver, "a line on the new layer", mark);
-    command(&mut driver, "layer.toggle.visible");
-    command(&mut driver, "layer.toggle.visible");
-    command(&mut driver, "tool.selection");
-    let across = |reach: f32| {
-        let from = middle - vec2(reach, reach);
-        let along = move |k: u8| from + vec2(reach, reach) * 2.0 * (f32::from(k) / 20.0);
-        (0..=20).map(along).collect()
+    let aside = || -> Vec<Pos2> {
+        let by = |k: u8| vec2(24.0, 14.0) + vec2(3.0, 2.0) * f32::from(k);
+        (0..=20).map(|k| middle + by(k)).collect()
     };
-    timed(&mut driver, "a rectangle selected", dragged(across(60.0)));
-    command(&mut driver, "edit.transform.scale");
-    let aside: Vec<Pos2> = (0..=20_u8)
-        .map(|k| middle + vec2(24.0, 14.0) + vec2(3.0, 2.0) * f32::from(k))
-        .collect();
-    timed(&mut driver, "the box moved", dragged(aside));
-    let enter = key(egui::Key::Enter, Modifiers::NONE);
-    timed(&mut driver, "the transform kept", vec![vec![enter.clone()]]);
-    command(&mut driver, "edit.undo");
-    command(&mut driver, "select.none");
-    command(&mut driver, "edit.transform.scale");
-    let aside: Vec<Pos2> = (0..=20_u8)
-        .map(|k| middle + vec2(24.0, 14.0) + vec2(3.0, 2.0) * f32::from(k))
-        .collect();
-    timed(&mut driver, "the whole layer's box moved", dragged(aside));
-    timed(&mut driver, "the whole layer's kept", vec![vec![enter]]);
-    for name in [
-        "edit.undo",
-        "layer.duplicate",
-        "layer.merge_down",
-        "tool.fill",
-    ] {
-        command(&mut driver, name);
+    let enter = || vec![vec![key(egui::Key::Enter, Modifiers::NONE)]];
+    let mark = dragged(scribble(middle, vec2(200.0, 220.0), 40));
+    let select = |driver: &mut PaintDriver| {
+        driver.command("tool.selection");
+        let along = |k: u8| middle + vec2(60.0, 60.0) * (f32::from(k) / 10.0 - 1.0);
+        let across = dragged((0..=20).map(along).collect());
+        timed(driver, "a rectangle selected", across);
+    };
+    println!("{width}x{height}");
+    timed(&mut driver, "a line", mark.clone());
+    if wanted("lines") {
+        command(&mut driver, "edit.undo");
+        command(&mut driver, "edit.redo");
+        command(&mut driver, "layer.new");
+        timed(&mut driver, "a line on the new layer", mark.clone());
+        command(&mut driver, "layer.toggle.visible");
+        command(&mut driver, "layer.toggle.visible");
     }
-    timed(
-        &mut driver,
-        "a fill outside the lines",
-        dragged(vec![middle + vec2(-230.0, 0.0); 2]),
-    );
-    for name in [
-        "view.zoom_in",
-        "view.zoom_in",
-        "view.actual",
-        "view.fit",
-        "layer.mask.outside",
-        "file.save",
-    ] {
-        command(&mut driver, name);
+    if wanted("select") {
+        select(&mut driver);
+        command(&mut driver, "subtool.pen.G-pen");
+        timed(&mut driver, "a line held to the selection", mark.clone());
+        for name in ["edit.undo", "select.invert", "select.all", "edit.clear"] {
+            command(&mut driver, name);
+        }
+        command(&mut driver, "edit.undo");
+        command(&mut driver, "select.none");
+    }
+    if wanted("transform") {
+        select(&mut driver);
+        command(&mut driver, "edit.transform.scale");
+        timed(&mut driver, "the box moved", dragged(aside()));
+        timed(&mut driver, "the transform kept", enter());
+        command(&mut driver, "edit.undo");
+        command(&mut driver, "select.none");
+    }
+    if wanted("whole") {
+        command(&mut driver, "edit.transform.scale");
+        timed(&mut driver, "the whole layer's box moved", dragged(aside()));
+        timed(&mut driver, "the whole layer's kept", enter());
+        command(&mut driver, "edit.undo");
+        command(&mut driver, "select.none");
+    }
+    if wanted("merge") {
+        command(&mut driver, "layer.duplicate");
+        command(&mut driver, "layer.merge_down");
+    }
+    if wanted("fill") {
+        command(&mut driver, "tool.fill");
+        let outside = vec![middle + vec2(-230.0, 0.0); 2];
+        timed(&mut driver, "a fill outside the lines", dragged(outside));
+        command(&mut driver, "edit.undo");
+    }
+    if wanted("view") {
+        for name in ["view.zoom_in", "view.zoom_in", "view.actual", "view.fit"] {
+            command(&mut driver, name);
+        }
+    }
+    if wanted("mask") {
+        select(&mut driver);
+        command(&mut driver, "layer.mask.outside");
+        command(&mut driver, "select.none");
+    }
+    if wanted("save") {
+        command(&mut driver, "file.save");
     }
 }

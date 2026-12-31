@@ -197,8 +197,28 @@ impl SuePaint {
                 self.set_tab = previous;
             }
             (Sheet::Color, 4) => self.intermediate_colors(&mut inner, body, theme),
-            (Sheet::Color, 5) => self.approximate_colors(&mut inner, body, theme),
+            (Sheet::Color, 5) => self.touch_shades(&mut inner, body, cx, theme),
             _ => {}
+        }
+    }
+
+    /// Colors to shade with: those near the drawing color, or the ramp of
+    /// one. A seventh page would leave the buttons too small to press.
+    fn touch_shades(&mut self, ui: &mut Ui, body: Rect, cx: &mut AppletContext<'_>, theme: &Theme) {
+        let names = [tr!("phone-nearby"), tr!("ramp-name")];
+        let ramp = self.color_ui.ramp.on_phone;
+        let picked = ui::segmented("phone-shades", &names, Some(usize::from(ramp)))
+            .full_width()
+            .show(ui, theme)
+            .picked;
+        let ramp = picked.map_or(ramp, |index| index == 1);
+        self.color_ui.ramp.on_phone = ramp;
+        let top = ui.min_rect().bottom() + theme.space(Space::P8);
+        let body = Rect::from_min_max(pos2(body.left(), top.min(body.bottom())), body.max);
+        if ramp {
+            self.ramp_panel(ui, body, cx, theme);
+        } else {
+            self.approximate_colors(ui, body, theme);
         }
     }
 }

@@ -406,8 +406,7 @@ impl SuePaint {
     /// are as one undo step.
     pub(super) fn move_lift_release(&mut self, cx: &mut AppletContext<'_>) {
         // The undo step is named for the move while the flag is up.
-        self.finish_transform(cx, true);
-        self.move_lift = false;
+        self.accept_transform(cx);
     }
 
     /// The name of the undo step a transform ends in: Move Layer for

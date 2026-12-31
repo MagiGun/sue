@@ -184,6 +184,18 @@ pub(super) const PALETTE_APPROXIMATE: Art = Art {
     solid: &[],
 };
 
+pub(super) const PALETTE_SHADING_RAMP: Art = Art {
+    keyline: Keyline::Circle,
+    line: &[
+        Part::Stroke(
+            "M12 2.75 A9.25 9.25 0 0 1 21.25 12 A9.25 9.25 0 0 1 12 21.25 A9.25 9.25 0 0 1 2.75 12 \
+            A9.25 9.25 0 0 1 12 2.75 Z",
+        ),
+        Part::Fill("M18.5 5.5 A9.2 9.2 0 0 1 5.5 18.5 A10.5 10.5 0 0 0 18.5 5.5 Z"),
+    ],
+    solid: &[],
+};
+
 pub(super) const PALETTE_COLOR_HISTORY: Art = Art {
     keyline: Keyline::Square,
     line: &[

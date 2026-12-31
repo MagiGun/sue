@@ -1151,7 +1151,7 @@ Once a canvas is open:
 - **Correction layers** (Layer, New Correction Layer): the same corrections
   as a layer that changes everything under it while leaving those layers
   alone. Hide it or lower its opacity to weaken it, and double-click it to
-  change its settings.
+  change its settings. Clip it to the layer below to change only that one.
 - **Fill that stays inside:** the fill bucket's **Close gap** keeps the paint
   inside lines with small breaks, and **Area scaling** spreads it a little
   under the lines so no white edge is left. **Close and fill** fills by
@@ -1596,6 +1596,18 @@ Once a canvas is open:
 - **More color palettes:** **Intermediate Color** blends four colors you set
   at its corners, and **Approximate Color** shows the shades near your
   color, as in Clip Studio Paint.
+- **Shading Ramp** (Window, Shading Ramp opens it as a tab beside the
+  other color palettes) gives you the colors to shade one color with.
+  Shadows turn toward blue under warm light and toward red under cool
+  light, as a painter mixes them. Click a swatch or a spot on the ball
+  to draw with that color. Start from Skin, Hair, Cloth, Metal or
+  Leaves, then change Light, Hue turn, Depth and Steps. The palette
+  keeps its base color while you pick from it. The arrow button takes
+  your drawing color as the new base. **Add to Color Set** keeps the
+  colors. **Color Grays** colors a layer you painted in grays, or only
+  the selected part of it. The layer itself stays gray, so you can go on
+  painting in gray. Press the button again after a change to update the
+  colors. On a phone it is under Color, Shades, Ramp.
 - **Layer comps** (Layer, Layer Comps): set your layers as you want them
   (which show, how strongly, how they blend), then New Layer Comp keeps
   that as a named version, such as day and night or with and without the
@@ -2522,11 +2534,14 @@ Switching to Simple releases any held shortcut keys.
 ### Light and color on separate layers
 
 Open Edit > Shading Assist with a transparent drawing or an opaque photo
-selected. Drag the light around the preview. The center raises the light.
-Hold Shift to snap its direction. Choose Cel for stepped tones or Photo
-for smooth shading. Adjust reach, strength, color and surface detail.
-Show original compares the preview with the starting layer. Add shadow
-layer puts a clipped Multiply layer above the art. The effect also
+selected. Drag the light around the preview. The center raises the
+light. Hold Shift to snap its direction. Choose Cel for stepped tones or
+Photo for smooth shading. Adjust reach, strength, color and surface
+detail. Show original compares the preview with the starting layer. Add
+shadow layer puts a clipped shadow layer above the art. Under Shadow,
+One color darkens everything with the same color. From each color gives
+every flat color a shadow of its own, so skin, hair and cloth on one
+layer each turn the way a painter would shade them. The effect also
 respects a selection. Hide it, paint on it or undo to return to the
 original. A single exposed drawing becomes a folder cel so the shadow
 travels with it.

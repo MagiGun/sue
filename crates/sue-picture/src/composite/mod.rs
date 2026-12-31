@@ -29,6 +29,9 @@ mod layer_ops_tests;
 mod painted;
 mod prepared;
 mod preview;
+mod reader;
+#[cfg(test)]
+mod reader_tests;
 mod rows;
 mod scene;
 mod stroke;
@@ -47,6 +50,7 @@ pub use preview::{
     preview, preview_auto_paint, preview_auto_paint_at, preview_frame, preview_rows, reduced_view,
     sampled, sampled_view, signature, thumbnail,
 };
+pub use reader::Reader;
 pub(crate) use rows::{checker, shade};
 pub use stroke::view_step;
 pub use stroke::{BrushLive, share_brush_pool};

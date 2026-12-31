@@ -27,7 +27,7 @@ mod camera_frame;
 pub(crate) mod crisp;
 pub(crate) mod endless;
 pub(crate) mod engine;
-mod fill;
+pub(crate) mod fill;
 #[cfg(test)]
 pub(crate) use fill::tests::with_layers as with_test_layers;
 pub(crate) mod gpu;

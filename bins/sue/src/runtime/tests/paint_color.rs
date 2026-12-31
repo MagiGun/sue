@@ -7,7 +7,7 @@ use egui::{Event, Modifiers, PointerButton, Rect};
 
 /// Runs one frame and returns every control that named itself to
 /// assistive technology, with its rect.
-fn look(paint: &mut PaintDriver) -> Vec<(String, Rect)> {
+pub(super) fn look(paint: &mut PaintDriver) -> Vec<(String, Rect)> {
     paint.ctx.enable_accesskit();
     let raw = egui::RawInput {
         screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1440.0, 900.0))),
@@ -44,7 +44,7 @@ fn look(paint: &mut PaintDriver) -> Vec<(String, Rect)> {
 
 /// The rect of the last control named `name` (the topmost layer draws
 /// last), after a frame to look.
-fn control(paint: &mut PaintDriver, name: &str) -> Rect {
+pub(super) fn control(paint: &mut PaintDriver, name: &str) -> Rect {
     let named = look(paint);
     named
         .iter()
@@ -92,7 +92,7 @@ fn press(at: Pos2, button: PointerButton, pressed: bool) -> Event {
 }
 
 /// A click of `button` at `at`; what the frames after draw.
-fn click(paint: &mut PaintDriver, at: Pos2, button: PointerButton) {
+pub(super) fn click(paint: &mut PaintDriver, at: Pos2, button: PointerButton) {
     paint.step(vec![Event::PointerMoved(at)]);
     paint.step(vec![press(at, button, true)]);
     paint.step(vec![press(at, button, false)]);
@@ -110,14 +110,14 @@ fn double_click(paint: &mut PaintDriver, at: Pos2) {
 }
 
 /// Replaces what the focused field holds with `text`.
-fn type_over(paint: &mut PaintDriver, text: &str) {
+pub(super) fn type_over(paint: &mut PaintDriver, text: &str) {
     paint.step(vec![key(egui::Key::A, Modifiers::COMMAND)]);
     paint.step(vec![Event::Text(text.to_owned())]);
     paint.settle(2);
 }
 
 /// The color set file in the test's data folder.
-fn sets_file(paint: &PaintDriver) -> String {
+pub(super) fn sets_file(paint: &PaintDriver) -> String {
     std::fs::read_to_string(paint.root.join("data").join("paint").join("color_sets.txt"))
         .unwrap_or_default()
 }
@@ -555,7 +555,7 @@ fn a_double_click_on_a_color_circle_opens_color_settings() {
 
 /// The drawing color's hex code, as Color Settings opened on it shows it
 /// (the dialog is closed again).
-fn drawing_hex(paint: &mut PaintDriver) -> String {
+pub(super) fn drawing_hex(paint: &mut PaintDriver) -> String {
     paint.command("color.settings");
     paint.settle(4);
     let hex = paint

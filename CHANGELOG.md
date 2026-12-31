@@ -40,6 +40,17 @@ Writer and Sue VE are gone. Sue is now free software under the AGPL.
 
 ### Added
 
+- Four more canvas sizes in New and on Sue START: Profile Picture
+  (1000 x 1000), Banner (1500 x 500), Wallpaper (3840 x 2160) and Phone
+  Wallpaper (1440 x 3200).
+- Shading ramps: from one color, the shadows and highlights a painter
+  would mix for it. Shadows turn cool under warm light and warm under
+  cool light, and get darker without going gray. The new Shading Ramp
+  palette (Window, Shading Ramp) shows them on a lit ball and as
+  swatches to draw with, puts them in your color set, and colors a layer
+  painted in grays without changing it. Shading Assist can give every
+  flat color its own shadow the same way (Shadow, From each color). From
+  an idea by kurohe.
 - About Sue lists the people who helped make it: who wrote code, and
   who reported problems and had ideas.
 - Nine building brushes for the Decoration tool, in a group of their
@@ -787,7 +798,15 @@ Writer and Sue VE are gone. Sue is now free software under the AGPL.
   to work on the whole picture for each move of the pen and to send it
   whole to the graphics card. Now it works on what your screen shows, and
   only on what the pen touched. A canvas that large takes about half the
-  memory it did.
+  memory it did. That goes for lines inside a selection, on a mask, with
+  transparent pixels locked and with symmetry as well.
+- Selecting, transforming, filling, clearing, merging, masks, filters
+  and flips no longer stop Sue on a very large canvas. They look only at
+  the part they need, on every core of your computer, and what still
+  takes a while is worked out beside the canvas: you can look round and
+  zoom meanwhile, the pointer shows that something is under way, and Esc
+  gives it up. A new stroke, a command or Undo waits for it, so nothing
+  gets out of order.
 - Wide brushes are quicker, above all watercolor, oil paint, gouache,
   pencils and everything with paper grain, and lifting a stroke of
   thousands of pixels is no longer felt. What they paint is the same.
@@ -995,6 +1014,8 @@ Writer and Sue VE are gone. Sue is now free software under the AGPL.
 
 ### Fixed
 
+- A correction layer clipped to the layer below changes only that layer.
+  It used to change everything under it.
 - Brushes from Clip Studio Paint (.sut) keep the flip they have. Sue
   turned every flip into a random one, and wrote them all as the same
   one.
