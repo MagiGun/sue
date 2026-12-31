@@ -1,9 +1,9 @@
 //! `SUE_SNAPSHOT_ONLY=endless`: a small world on an endless canvas, seen
 //! at four depths, each 32 times as close as the one before: a house on a
 //! hill, the flower in its window, the ladybug on the flower and the
-//! night in one of its spots. Then a line drawn with the pen down there,
-//! all of it again by Fit, two canvases side by side, the New dialog and
-//! the question of the export.
+//! night in one of its spots. Then lines drawn with the pen down there,
+//! all of it again by Fit, the question of the export, the New dialog
+//! and Sue START.
 
 use std::collections::HashMap;
 use std::f64::consts::{PI, TAU};
@@ -14,6 +14,7 @@ use sue_wm::ArenaEdit;
 
 use super::super::Tour;
 use super::crisp::{rest, stroke};
+use super::p6_tools_b::click_text;
 
 /// How many levels lie between two of the sheets.
 const LEVELS: u32 = 5;
@@ -452,5 +453,14 @@ pub(super) fn scenes(tour: &mut Tour<'_>) -> Result<(), String> {
     tour.shoot("endless-6-all")?;
     tour.paint_command("file.export.png");
     rest(tour);
-    tour.shoot("endless-7-export")
+    tour.shoot("endless-7-export")?;
+    tour.paint_go(&["dialog/close", "dialog/new"]);
+    rest(tour);
+    click_text(tour, "Endless")?;
+    rest(tour);
+    tour.shoot("endless-8-new")?;
+    tour.paint_go(&["dialog/close"]);
+    super::to_the_hub(tour);
+    rest(tour);
+    tour.shoot("endless-9-start")
 }

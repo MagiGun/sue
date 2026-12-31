@@ -144,10 +144,11 @@ impl SuePaint {
         }
         // Webtoon Display Settings: where each screen of the reader's
         // device ends, numbered.
-        if cx
-            .rice()
-            .get_bool(crate::dialogs::assets::WEBTOON_GUIDES)
-            .unwrap_or(false)
+        if !endless
+            && cx
+                .rice()
+                .get_bool(crate::dialogs::assets::WEBTOON_GUIDES)
+                .unwrap_or(false)
         {
             let tall = crate::dialogs::assets::screen_height(
                 cx.rice().get_str(crate::dialogs::assets::WEBTOON_SCREEN),

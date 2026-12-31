@@ -271,6 +271,8 @@ impl SuePaint {
                         _ if crate::vector::is_vector(&cx.world.arena, info.id) => {
                             tr!("vector-layer")
                         }
+                        // It holds lines, whatever its zoom.
+                        LayerKind::Raster if self.endless(&cx.world.arena) => tr!("vector-layer"),
                         LayerKind::Raster => tr!("raster-layer"),
                         LayerKind::Paper => tr!("paper-2"),
                         LayerKind::Other => tr!("layer-kind-sue-cannot-edit-yet"),
