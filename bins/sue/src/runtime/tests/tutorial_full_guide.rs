@@ -130,7 +130,11 @@ fn named_where(
         .into_iter()
         .filter(|(label, _, rect)| label == name && pick(rect) && rect.width() > 0.0)
         .map(|(_, _, rect)| rect)
-        .min_by(|a, b| a.top().total_cmp(&b.top()))
+        // Controls come in no order; two may share a row.
+        .min_by(|a, b| {
+            let top = a.top().total_cmp(&b.top());
+            top.then(a.left().total_cmp(&b.left()))
+        })
 }
 
 /// Where the control named `name` is drawn now.
@@ -495,15 +499,19 @@ fn step_00_05_12_layer_opacity_and_the_flag_switches() {
         |paint| click_named(paint, &reference),
         move |paint| sue_paint::doc::is_reference(&paint.runtime.engine.world.arena, layer),
     );
-    // The opacity bar beside the blending mode: a click and the number
-    // typed, one step.
+    // The opacity's number beside the blending mode and its slider: a
+    // click and the number typed, one step.
     let opacity =
         |paint: &PaintDriver| sue_model::picture::LayerStyle::of(entity(paint, layer)).opacity;
     let blend = named(&mut paint, "Blending mode");
-    let field = named_where(&mut paint, "Opacity", |rect| {
-        (rect.center().y - blend.center().y).abs() < 10.0
-    })
-    .expect("the opacity bar");
+    let number = paint
+        .texts
+        .iter()
+        .find(|(text, at)| text == "100" && (at.center().y - blend.center().y).abs() < 10.0)
+        .map(|(_, at)| at.center())
+        .expect("the opacity's number");
+    let field = named_where(&mut paint, "Opacity", |rect| rect.contains(number))
+        .expect("the opacity's number box");
     undo_pair(
         &mut paint,
         "opacity",
