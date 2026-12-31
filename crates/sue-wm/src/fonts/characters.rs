@@ -180,17 +180,8 @@ pub fn characters_ui(
 ) -> Option<char> {
     let all = characters(name, bold, italic);
     let hint = tr!("font-characters-search");
-    // A field asks for its caret to be scrolled into sight. This list is
-    // over a palette or a sheet, which must not scroll away under it.
-    let field = egui::ScrollArea::neither()
-        .show(ui, |ui| {
-            ui::search_field("sue-font-characters-search", &mut list.query)
-                .hint(&hint)
-                .label(&hint)
-                .width(ui.available_width())
-                .show(ui, theme)
-        })
-        .inner;
+    let id = egui::Id::unique("sue-font-characters-search");
+    let field = super::search_over(ui, id, &mut list.query, &hint, theme);
     // On touch the keyboard waits for a tap on the field.
     if !list.shown && Density::of(ui) != Density::Touch {
         field.request_focus();

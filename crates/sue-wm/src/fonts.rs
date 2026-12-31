@@ -706,6 +706,27 @@ fn rows_ui(
     picked
 }
 
+/// The search of a list that lies over a palette or a sheet. A field asks
+/// for its caret to be scrolled into sight; what is behind the list must
+/// not scroll away under it.
+fn search_over(
+    ui: &mut egui::Ui,
+    id: egui::Id,
+    query: &mut String,
+    hint: &str,
+    theme: &crate::Theme,
+) -> egui::Response {
+    egui::ScrollArea::neither()
+        .show(ui, |ui| {
+            crate::ui::search_field(id, query)
+                .hint(hint)
+                .label(hint)
+                .width(ui.available_width())
+                .show(ui, theme)
+        })
+        .inner
+}
+
 /// A font menu: a search field, `default` (the font used when none is
 /// picked), the families picked of late and every installed one, each name
 /// drawn in its own font and `selected` marked. Enter takes the first font
@@ -728,11 +749,7 @@ pub fn menu_ui(
         query.clear();
     }
     let hint = tr!("search-fonts");
-    let field = crate::ui::search_field(id.with("search"), &mut query)
-        .hint(&hint)
-        .label(&hint)
-        .width(ui.available_width())
-        .show(ui, theme);
+    let field = search_over(ui, id.with("search"), &mut query, &hint, theme);
     // On touch the keyboard waits for a tap on the field.
     if opened && crate::ui::Density::of(ui) != crate::ui::Density::Touch {
         field.request_focus();
