@@ -6,7 +6,8 @@
 //! --ignored --nocapture`; `SUE_SEED=17` repeats one session. With
 //! `SUE_SLOW=1` every edit is worked out beside the interface and takes up
 //! to 0.7 s, as on a slow computer with a huge canvas, and what is done
-//! next does not wait for it to end.
+//! next does not wait for it to end. `SUE_CORES=2` runs them as on a
+//! computer with two cores.
 
 use std::collections::{BTreeMap, HashMap};
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -120,6 +121,15 @@ fn key(paint: &mut PaintDriver, key: Key) {
     paint.settle(2);
 }
 
+fn press(pos: egui::Pos2, pressed: bool) -> Event {
+    Event::PointerButton {
+        pos,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    }
+}
+
 struct Session {
     paint: PaintDriver,
     dice: Dice,
@@ -133,10 +143,33 @@ impl Session {
     fn did(&mut self, commands: &[&'static str]) {
         let paint = &mut self.paint;
         match self.dice.up_to(20) {
-            0..=6 => {
+            0..=3 => {
                 let (from, to) = (self.dice.at(), self.dice.at());
                 self.log.push(format!("drag {from:?} to {to:?}"));
                 paint.drag(from, to, PointerButton::Primary);
+            }
+            4..=5 => {
+                // One stroke or more, the next before the last has landed.
+                let strokes = 1 + self.dice.up_to(3);
+                self.log.push(format!("scribble {strokes}"));
+                for _ in 0..strokes {
+                    let from = self.dice.at();
+                    paint.step(vec![Event::PointerMoved(from), press(from, true)]);
+                    let mut at = from;
+                    for _ in 0..2 + self.dice.up_to(12) {
+                        at = self.dice.at();
+                        paint.step(vec![Event::PointerMoved(at)]);
+                    }
+                    paint.step(vec![press(at, false)]);
+                }
+            }
+            6 => {
+                let command = ["brush.bigger", "brush.smaller"][self.dice.up_to(2)];
+                let times = 5 + self.dice.up_to(40);
+                self.log.push(format!("{command} {times}"));
+                for _ in 0..times {
+                    paint.command(command);
+                }
             }
             7..=8 => {
                 let tool = TOOLS[self.dice.up_to(TOOLS.len())];

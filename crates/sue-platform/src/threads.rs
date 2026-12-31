@@ -11,24 +11,24 @@
 ///
 /// - Windows: this thread goes one step above the ordinary priority; the
 ///   workers keep theirs, so other programs do not hold up the brush.
-/// - Linux: a program may only step back, so the workers do, by a few
-///   steps of niceness.
-/// - Elsewhere the system knows the main thread by itself (macOS, iOS,
-///   Android), has no priority for one thread (the BSDs) or no threads
-///   (the browser): nothing to do.
+/// - Linux and Android: a program may only step back, so the workers do,
+///   by a few steps of niceness.
+/// - Elsewhere the system knows the main thread by itself (macOS, iOS),
+///   has no priority for one thread (the BSDs) or no threads (the
+///   browser): nothing to do.
 pub fn serve_interface_first() {
     #[cfg(target_os = "windows")]
     let _ = sue_windows::threads::serve_first();
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "android"))]
     sue_core::before_first_job(|| {
         // No process id means the calling thread, on Linux.
         let _ = rustix::process::setpriority_process(None, WORKERS_STEP_BACK);
     });
 }
 
-/// How far the workers step back on Linux: about half the share of a
+/// How far the workers step back there: about half the share of a
 /// busy core another thread gets, so they are never starved.
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "android"))]
 const WORKERS_STEP_BACK: i32 = 3;
 
 #[cfg(test)]
@@ -37,7 +37,7 @@ mod tests {
     fn the_interface_goes_first_and_work_still_runs() {
         super::serve_interface_first();
         let pool = sue_core::JobPool::new(2);
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "android"))]
         {
             let step = || rustix::process::getpriority_process(None).ok();
             let here = step();

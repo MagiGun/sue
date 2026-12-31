@@ -2603,7 +2603,7 @@ leaves free. The calling thread always does part of the work itself, so
 on two cores nothing is started at all. At the start
 `sue_platform::serve_interface_first` has the system run the interface's
 thread first when both want one core (one step of priority on Windows, a niceness of 3
-for the pool on Linux, nothing elsewhere), so on a computer of up to four
+for the pool on Linux and Android, nothing elsewhere), so on a computer of up to four
 cores the pool uses all of them and the interface still gets its part of
 one. Nothing long happens under a lock the interface takes: the live view
 (`worker::LiveView`) has its tiles copied before and freed after it. What a finished stroke held is
