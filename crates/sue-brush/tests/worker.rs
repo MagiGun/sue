@@ -11,7 +11,8 @@ use sue_core::clock::Instant;
 
 use sue_brush::buffer::TILE;
 use sue_brush::input::{Device, Kind, Sample, Settings};
-use sue_brush::worker::{Brush, SLICE_PIXELS, Stroke, StrokeWorker, shared_pool};
+use sue_brush::raster::PixelRect;
+use sue_brush::worker::{Brush, LiveView, SLICE_PIXELS, Stroke, StrokeWorker, shared_pool};
 use sue_core::txn::RasterEdit;
 use sue_core::{
     Arena, ComponentData, ComponentKind, EntityId, JobPool, PixelFormat, RasterTile2D, UndoStack,
@@ -263,6 +264,53 @@ fn pixels_are_the_same_for_one_two_and_eight_threads() {
     }
 }
 
+/// Asserts that `live` held still over parts of the layer `under` reads as
+/// it does itself, and lays on whole rows exactly what the merge gave.
+fn held_still(live: &LiveView, under: &RasterTile2D, merged: &RasterTile2D) {
+    let (width, height) = (merged.width() as i32, merged.height() as i32);
+    let (under, merged) = (under.bytes().unwrap(), merged.bytes().unwrap());
+    let mut touched = 0;
+    // The whole layer with more round it, and parts that cut tiles.
+    for [x0, y0, x1, y1] in [
+        [-70, -9, width + 90, height + 70],
+        [0, 0, width / 2 + 5, height],
+        [width / 3, 50, width, height - 41],
+    ] {
+        let still = live.still(PixelRect { x0, y0, x1, y1 });
+        for y in y0.max(0)..y1.min(height) {
+            let (from, to) = (x0.max(0), x1.min(width));
+            let at = |x: i32| ((y * width + x) * 4) as usize;
+            let mut row = under[at(from)..at(to)].to_vec();
+            still.lay_row(from, y, &mut row);
+            assert_eq!(row, merged[at(from)..at(to)], "row {y} from {from}");
+            for x in (from..to).step_by(7) {
+                let before = [0, 1, 2, 3].map(|c| f32::from(under[at(x) + c]) / 255.0);
+                assert_eq!(
+                    still.over(i64::from(x), i64::from(y), before),
+                    live.over(i64::from(x), i64::from(y), before),
+                    "({x}, {y})"
+                );
+            }
+        }
+        for y in (y0..y1).step_by(64) {
+            for x in (x0..x1).step_by(64) {
+                let tile = PixelRect {
+                    x0: x,
+                    y0: y,
+                    x1: (x + 64).min(x1),
+                    y1: (y + 64).min(y1),
+                };
+                let inked = (tile.y0..tile.y1).any(|y| {
+                    (tile.x0..tile.x1).any(|x| live.coverage(i64::from(x), i64::from(y)) > 0)
+                });
+                assert!(still.touches(tile) || !inked, "{tile:?}");
+                touched += usize::from(still.touches(tile));
+            }
+        }
+    }
+    assert!(touched > 3, "{touched}");
+}
+
 #[test]
 fn the_live_stroke_shows_what_the_merge_lays() {
     let samples = wave([20.0, 80.0], [400.0, 120.0], 0.4, 30.0);
@@ -292,6 +340,7 @@ fn the_live_stroke_shows_what_the_merge_lays() {
         }
     }
     assert!(covered > 5000, "{covered}");
+    held_still(&live, &white(440, 200), &raster);
     shoot("live-and-merged", &raster, &live_picture(&stroke, 440, 200));
 }
 
@@ -477,7 +526,8 @@ fn median(mut times: Vec<Duration>) -> Duration {
 /// A 1,000 px soft brush drawn at a steady 1,500 px a second, a frame of
 /// 60 a second at a time (about 3 packets): the stroke must keep up with
 /// the screen. The hard bound is loose (other work shares the machine
-/// while the tests run); `brush_latency_table` prints the numbers.
+/// while the tests run) and looser on fewer threads than eight, which
+/// share the same work; `brush_latency_table` prints the numbers.
 #[test]
 fn a_1000_px_soft_brush_keeps_up_with_the_frames() {
     let pool = shared_pool();
@@ -485,8 +535,9 @@ fn a_1000_px_soft_brush_keeps_up_with_the_frames() {
     let samples = wave([0.0, 600.0], [1_500.0, 700.0], 1.0, 80.0);
     let times = frame_times(&pool, &brush, &samples, 3);
     let typical = median(times[10..].to_vec());
+    let bound = Duration::from_millis(40) * 8 / pool.threads().clamp(1, 8) as u32;
     assert!(
-        typical < Duration::from_millis(40),
+        typical < bound,
         "a 1,000 px soft brush takes {typical:?} a frame on {} threads",
         pool.threads()
     );
@@ -827,6 +878,7 @@ fn a_brush_with_paint_behaviours_shows_what_it_lays_and_replays() {
             );
         }
     }
+    held_still(&live, &layer, &merged);
     // Painted again from what was kept.
     let kept = recorder.finish();
     let mut again = layer.clone();

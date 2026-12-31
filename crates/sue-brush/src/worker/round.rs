@@ -237,6 +237,14 @@ impl Shape for Swept {
     fn coverage(&self, p: [f32; 2]) -> f32 {
         self.capsule.coverage(p)
     }
+
+    fn even(&self, y: f32, from: f32, to: f32) -> Option<f32> {
+        self.capsule.even(y, from, to)
+    }
+
+    fn cover(&self, y: f32, x0: i32, out: &mut [f32]) {
+        self.capsule.cover(y, x0, out);
+    }
 }
 
 /// Turns stroke points into the capsules of a round tip.

@@ -18,6 +18,7 @@
 
 mod generate;
 mod paper;
+mod sheet;
 mod strength;
 mod tooth;
 mod wet;
@@ -200,6 +201,7 @@ pub struct StrokeTexture {
     origin: [f32; 2],
     surface: Surface,
     strength: Option<Box<strength::Strength>>,
+    sheets: std::sync::Arc<sheet::Sheets>,
 }
 
 impl StrokeTexture {
@@ -257,6 +259,7 @@ impl StrokeTexture {
             origin,
             surface,
             strength: None,
+            sheets: std::sync::Arc::default(),
         }
     }
 
@@ -287,6 +290,7 @@ impl StrokeTexture {
             strength: self.strength.as_deref(),
             grain,
             wash,
+            sheets: Some(&self.sheets),
             ..Texture::new(&self.paper, self.settings)
         }
     }
@@ -306,6 +310,8 @@ pub struct Texture<'a> {
     wash: Option<&'a Wash>,
     strength: Option<&'a strength::Strength>,
     gain: f32,
+    /// The heights already worked out under this stroke.
+    sheets: Option<&'a sheet::Sheets>,
 }
 
 impl<'a> Texture<'a> {
@@ -341,6 +347,7 @@ impl<'a> Texture<'a> {
             wash: None,
             strength: None,
             gain,
+            sheets: None,
         }
     }
 
@@ -406,16 +413,32 @@ impl<'a> Texture<'a> {
     /// with the settings' strength.
     #[must_use]
     pub fn apply(&self, coverage: f32, p: [f32; 2]) -> f32 {
-        let strength = self.strength.map_or(self.settings.strength, |field| {
+        self.apply_with(coverage, p, self.strength_at(p))
+    }
+
+    /// The strength at pixel center `p`: the settings', or what the pen
+    /// made of it there.
+    fn strength_at(&self, p: [f32; 2]) -> f32 {
+        self.strength.map_or(self.settings.strength, |field| {
             field.at(p, self.settings.strength)
-        });
-        self.apply_with(coverage, p, strength)
+        })
+    }
+
+    /// [`Self::apply`] to the coverage of the pixels of layer row `y`
+    /// from column `x0` on.
+    pub(crate) fn apply_all(&self, y: i32, x0: i32, cover: &mut [f32]) {
+        self.apply_row(y, x0, cover, |p| self.strength_at(p));
     }
 
     /// [`Self::apply`] with `strength` (0 to 1) in place of the
     /// settings', for a strength a pen drives.
     #[must_use]
     pub fn apply_with(&self, coverage: f32, p: [f32; 2], strength: f32) -> f32 {
+        self.lay(coverage, strength, || self.height(p))
+    }
+
+    /// `coverage` where the paper is `height` high.
+    fn lay(&self, coverage: f32, strength: f32, height: impl FnOnce() -> f32) -> f32 {
         let c = unit(coverage);
         if c == 0.0 {
             return 0.0;
@@ -427,7 +450,7 @@ impl<'a> Texture<'a> {
         if s == 0.0 {
             return c;
         }
-        let mut t = self.height(p);
+        let mut t = height();
         if let Some(deposit) = self.grain.and_then(|grain| grain.deposit) {
             t = deposit.contact(self.settings.mode, t, c);
         }

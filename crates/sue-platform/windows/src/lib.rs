@@ -28,6 +28,7 @@
 //!   for File, Import, Scan.
 //! - [`screen`]: the colour of a pixel on the screen, and a pick that
 //!   waits for a click anywhere, for Edit, Obtain Screen Color.
+//! - [`threads`]: the interface's thread served before the others.
 //!
 //! On every other system this library is empty.
 
@@ -55,3 +56,5 @@ pub mod memory;
 pub mod scan;
 #[cfg(target_os = "windows")]
 pub mod screen;
+#[cfg(target_os = "windows")]
+pub mod threads;

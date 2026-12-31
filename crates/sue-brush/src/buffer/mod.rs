@@ -442,120 +442,108 @@ impl Painter<'_> {
     /// values combined the same way, for coverage that was worked out
     /// on several threads.
     pub fn fill_cover(&mut self, rect: PixelRect, cover: &[f32]) {
-        if rect.is_empty() {
-            return;
-        }
-        let combine = self.buffer.combine;
-        let width = (rect.x1 - rect.x0) as usize;
-        let mut values = [0_u16; TILE as usize];
-        let mut worked = 0_u64;
-        for (y, row) in (rect.y0..rect.y1).zip(cover.chunks(width)) {
-            worked += width as u64;
-            let mut x0 = rect.x0;
-            while x0 < rect.x1 {
-                let key = TileKey::of_pixel(x0, y);
-                let [ox, oy] = key.origin();
-                let x1 = rect.x1.min(ox + TILE);
-                let mut any = false;
-                for x in x0..x1 {
-                    let q = quantize(row[(x - rect.x0) as usize]);
-                    values[(x - x0) as usize] = q;
-                    any |= q > 0;
-                }
-                if any {
-                    let tile = self.buffer.tiles.entry(key).or_default();
-                    let slot = match self.part {
-                        Part::Committed => &mut tile.committed,
-                        Part::Tail => &mut tile.tail,
-                    };
-                    let part = Tile::part(slot);
-                    let at = ((y - oy) * TILE) as usize;
-                    for (x, &q) in (x0..x1).zip(&values) {
-                        let i = at + (x - ox) as usize;
-                        part[i] = combine.apply(part[i], q);
-                    }
-                    let run = PixelRect {
-                        x0,
-                        y0: y,
-                        x1,
-                        y1: y + 1,
-                    };
-                    if self.part == Part::Tail {
-                        mark(&mut self.buffer.tail, key, run);
-                    }
-                    mark(&mut self.buffer.dirty, key, run);
-                }
-                x0 = x1;
-            }
-        }
-        self.buffer.counters.pixels += worked;
-        if self.part == Part::Tail {
-            self.buffer.counters.tail_pixels += worked;
-        }
+        self.fill(&Covered { rect, cover });
     }
 
     /// Lays `shape`'s coverage, pixel by pixel within its bounds and row
-    /// spans, combining it with what the part holds. The work is row by
-    /// row over each row's span only, so a long thin shape at a slant
-    /// costs its pixels, not the tiles of its bounding box.
+    /// spans, combining it with what the part holds. The work is tile by
+    /// tile and in each row by row over the row's span only, so a long
+    /// thin shape at a slant costs its pixels, not the tiles of its
+    /// bounding box.
     pub fn fill(&mut self, shape: &impl Shape) {
+        const SIDE: usize = TILE as usize;
         let rect = shape.bounds();
         if rect.is_empty() {
             return;
         }
         let combine = self.buffer.combine;
-        let mut values = [0_u16; TILE as usize];
+        let mut cover = [0.0_f32; SIDE];
+        let mut values = [0_u16; SIDE];
         let mut worked = 0_u64;
-        for y in rect.y0..rect.y1 {
-            let cy = y as f32 + 0.5;
-            let Some((lo, hi)) = shape.span(cy) else {
-                continue;
-            };
-            // Pixels whose centers lie within the span.
-            let from = rect.x0.max(clamp_to_i32((lo - 0.5).ceil()));
-            let to = rect
-                .x1
-                .min(clamp_to_i32((hi - 0.5).floor()).saturating_add(1));
-            if from >= to {
+        for ty in rect.y0.div_euclid(TILE)..=(rect.y1 - 1).div_euclid(TILE) {
+            // The columns the shape can reach in each row of these tiles.
+            let top = ty * TILE;
+            let mut spans = [(0, 0); SIDE];
+            let (mut least, mut most) = (i32::MAX, i32::MIN);
+            for (y, span) in (top..).zip(&mut spans) {
+                if y < rect.y0 || y >= rect.y1 {
+                    continue;
+                }
+                let Some((lo, hi)) = shape.span(y as f32 + 0.5) else {
+                    continue;
+                };
+                // Pixels whose centers lie within the span.
+                let from = rect.x0.max(clamp_to_i32((lo - 0.5).ceil()));
+                let to = rect
+                    .x1
+                    .min(clamp_to_i32((hi - 0.5).floor()).saturating_add(1));
+                if from < to {
+                    *span = (from, to);
+                    least = least.min(from);
+                    most = most.max(to);
+                    worked += (to - from) as u64;
+                }
+            }
+            if least >= most {
                 continue;
             }
-            worked += (to - from) as u64;
-            // The span cut at tile borders.
-            let mut x0 = from;
-            while x0 < to {
-                let key = TileKey::of_pixel(x0, y);
-                let [ox, oy] = key.origin();
-                let x1 = to.min(ox + TILE);
-                let mut any = false;
-                for x in x0..x1 {
-                    let q = quantize(shape.coverage([x as f32 + 0.5, cy]));
-                    values[(x - x0) as usize] = q;
-                    any |= q > 0;
-                }
-                if any {
-                    let tile = self.buffer.tiles.entry(key).or_default();
-                    let slot = match self.part {
-                        Part::Committed => &mut tile.committed,
-                        Part::Tail => &mut tile.tail,
-                    };
-                    let part = Tile::part(slot);
-                    let row = ((y - oy) * TILE) as usize;
-                    for (x, &q) in (x0..x1).zip(&values) {
-                        let i = row + (x - ox) as usize;
-                        part[i] = combine.apply(part[i], q);
+            for tx in least.div_euclid(TILE)..=(most - 1).div_euclid(TILE) {
+                let key = TileKey { x: tx, y: ty };
+                let left = tx * TILE;
+                // The part of the tile, out of the buffer meanwhile; made
+                // once something lands on it.
+                let which = self.part;
+                let slot = |tile: &mut Tile| match which {
+                    Part::Committed => std::mem::take(&mut tile.committed),
+                    Part::Tail => std::mem::take(&mut tile.tail),
+                };
+                let mut part = self.buffer.tiles.get_mut(&key).and_then(slot);
+                let mut changed: Option<PixelRect> = None;
+                for (y, &(from, to)) in (top..).zip(&spans) {
+                    let (x0, x1) = (from.max(left), to.min(left + TILE));
+                    if x0 >= x1 {
+                        continue;
                     }
-                    let run = PixelRect {
+                    let cy = y as f32 + 0.5;
+                    let count = (x1 - x0) as usize;
+                    let values = &mut values[..count];
+                    if let Some(even) = shape.even(cy, x0 as f32 + 0.5, x1 as f32 - 0.5) {
+                        values.fill(quantize(even));
+                    } else {
+                        let cover = &mut cover[..count];
+                        shape.cover(cy, x0, cover);
+                        for (value, cover) in values.iter_mut().zip(cover) {
+                            *value = quantize(*cover);
+                        }
+                    }
+                    if values.iter().fold(0, |any, value| any | value) == 0 {
+                        continue;
+                    }
+                    let at = (y - top) as usize * SIDE + (x0 - left) as usize;
+                    combine.lay(&mut Tile::part(&mut part)[at..at + count], values);
+                    let all = changed.get_or_insert(PixelRect {
                         x0,
                         y0: y,
                         x1,
                         y1: y + 1,
-                    };
-                    if self.part == Part::Tail {
-                        mark(&mut self.buffer.tail, key, run);
-                    }
-                    mark(&mut self.buffer.dirty, key, run);
+                    });
+                    all.x0 = all.x0.min(x0);
+                    all.x1 = all.x1.max(x1);
+                    all.y1 = y + 1;
                 }
-                x0 = x1;
+                if part.is_some() {
+                    let tile = self.buffer.tiles.entry(key).or_default();
+                    match which {
+                        Part::Committed => tile.committed = part,
+                        Part::Tail => tile.tail = part,
+                    }
+                }
+                if let Some(changed) = changed {
+                    if which == Part::Tail {
+                        mark(&mut self.buffer.tail, key, changed);
+                    }
+                    mark(&mut self.buffer.dirty, key, changed);
+                }
             }
         }
         self.buffer.counters.pixels += worked;
@@ -565,7 +553,36 @@ impl Painter<'_> {
     }
 }
 
-/// Coverage 0 to 1 as 16 bits, rounded to nearest; not a number is none.
+/// A shape whose coverage of every pixel of its bounds is known, row by
+/// row.
+struct Covered<'a> {
+    rect: PixelRect,
+    cover: &'a [f32],
+}
+
+impl Covered<'_> {
+    /// Where pixel `(x, y)` is in the coverage.
+    fn at(&self, x: i32, y: i32) -> usize {
+        let wide = (self.rect.x1 - self.rect.x0) as usize;
+        (y - self.rect.y0) as usize * wide + (x - self.rect.x0) as usize
+    }
+}
+
+impl Shape for Covered<'_> {
+    fn bounds(&self) -> PixelRect {
+        self.rect
+    }
+
+    fn coverage(&self, [x, y]: [f32; 2]) -> f32 {
+        self.cover[self.at(x.floor() as i32, y.floor() as i32)]
+    }
+
+    fn cover(&self, y: f32, x0: i32, out: &mut [f32]) {
+        let from = self.at(x0, y.floor() as i32);
+        out.copy_from_slice(&self.cover[from..from + out.len()]);
+    }
+}
+
 /// Notes that the pixels of `rect` in tile `key` changed.
 fn mark(tiles: &mut BTreeMap<TileKey, PixelRect>, key: TileKey, rect: PixelRect) {
     tiles
@@ -579,11 +596,11 @@ fn mark(tiles: &mut BTreeMap<TileKey, PixelRect>, key: TileKey, rect: PixelRect)
         .or_insert(rect);
 }
 
+/// Coverage 0 to 1 as 16 bits, rounded to nearest; not a number is none
+/// (as a cast makes it). Through 32 bits, which a processor does several
+/// of at a time.
 fn quantize(c: f32) -> u16 {
-    if c.is_nan() {
-        return 0;
-    }
-    (c.clamp(0.0, 1.0) * f32::from(FULL) + 0.5) as u16
+    (c.clamp(0.0, 1.0) * f32::from(FULL) + 0.5) as i32 as u16
 }
 
 /// A float pixel coordinate as an `i32`, held to its range.

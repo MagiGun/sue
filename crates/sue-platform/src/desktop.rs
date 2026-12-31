@@ -1827,6 +1827,7 @@ pub fn run_desktop<A: DesktopApp + 'static>(
     app: A,
     options: DesktopOptions,
 ) -> Result<(), PlatformError> {
+    crate::serve_interface_first();
     #[cfg(target_os = "android")]
     let event_loop = {
         use winit::platform::android::EventLoopBuilderExtAndroid;

@@ -417,6 +417,10 @@ pub struct RasterTile2D {
     /// Whether 16-bit samples are to be kept here.
     deep: bool,
     revisions: Vec<u64>,
+    /// The revision the tiles got when the raster was made all zero, 0
+    /// for one made of other pixels: a tile that still has it was never
+    /// written ([`Self::is_blank_tile`]).
+    zero: u64,
 }
 
 impl PartialEq for RasterTile2D {
@@ -510,6 +514,7 @@ impl RasterTile2D {
                 PixelStorage::F32(Shared::new(vec![0.0; len]))
             }
         };
+        let revisions = new_revisions(width, height);
         Ok(Self {
             width,
             height,
@@ -517,7 +522,8 @@ impl RasterTile2D {
             pixels,
             fine: None,
             deep: false,
-            revisions: new_revisions(width, height),
+            zero: revisions[0],
+            revisions,
         })
     }
 
@@ -536,6 +542,7 @@ impl RasterTile2D {
             return Self::new(width, height, format);
         }
         let len = Self::sample_count(width, height, format)?;
+        let revisions = new_revisions(width, height);
         Ok(Self {
             width,
             height,
@@ -543,7 +550,8 @@ impl RasterTile2D {
             pixels: PixelStorage::U8(blank_bytes(len)?),
             fine: None,
             deep: false,
-            revisions: new_revisions(width, height),
+            zero: revisions[0],
+            revisions,
         })
     }
 
@@ -573,6 +581,7 @@ impl RasterTile2D {
             fine: None,
             deep: false,
             revisions: new_revisions(width, height),
+            zero: 0,
         })
     }
 
@@ -592,6 +601,7 @@ impl RasterTile2D {
             fine: None,
             deep: false,
             revisions: new_revisions(width, height),
+            zero: 0,
         })
     }
 
@@ -649,8 +659,11 @@ impl RasterTile2D {
     pub fn bytes_mut(&mut self) -> Option<&mut [u8]> {
         match &mut self.pixels {
             PixelStorage::U8(bytes) => {
+                let written = Written::of(&self.revisions, self.zero, self.width);
+                let channels = self.format.channels();
+                let bytes = written.detach(bytes, channels);
                 self.revisions.fill(fresh_revision());
-                Some(bytes.make_mut().as_mut_slice())
+                Some(bytes)
             }
             PixelStorage::F32(_) => None,
         }
@@ -664,11 +677,30 @@ impl RasterTile2D {
     pub fn bytes_mut_in(&mut self, rect: [u32; 4]) -> Option<&mut [u8]> {
         match &mut self.pixels {
             PixelStorage::U8(bytes) => {
+                let written = Written::of(&self.revisions, self.zero, self.width);
+                let channels = self.format.channels();
+                let bytes = written.detach(bytes, channels);
                 mark_tiles(&mut self.revisions, self.width, self.height, rect);
-                Some(bytes.make_mut().as_mut_slice())
+                Some(bytes)
             }
             PixelStorage::F32(_) => None,
         }
+    }
+
+    /// [`Self::bytes_mut_in`] for a write inside any of `rects`.
+    pub(crate) fn bytes_mut_over(
+        &mut self,
+        rects: impl Iterator<Item = [u32; 4]>,
+    ) -> Option<&mut [u8]> {
+        let PixelStorage::U8(bytes) = &mut self.pixels else {
+            return None;
+        };
+        let written = Written::of(&self.revisions, self.zero, self.width);
+        let bytes = written.detach(bytes, self.format.channels());
+        for rect in rects {
+            mark_tiles(&mut self.revisions, self.width, self.height, rect);
+        }
+        Some(bytes)
     }
 
     /// The revision of each 256 px tile ([`crate::pixels::TILE_SIZE`]), in
@@ -678,6 +710,74 @@ impl RasterTile2D {
     #[must_use]
     pub fn tile_revisions(&self) -> &[u64] {
         &self.revisions
+    }
+
+    /// `true` when 256 px tile `index` (as [`Self::tile_revisions`]
+    /// counts them) was never written since the raster was made all zero:
+    /// it holds only zeros, known without reading it. `false` says
+    /// nothing.
+    #[must_use]
+    pub fn is_blank_tile(&self, index: usize) -> bool {
+        self.zero != 0 && self.revisions.get(index) == Some(&self.zero)
+    }
+
+    /// [`Self::is_blank_tile`] for every tile the pixels `[x0, y0, x1, y1]`
+    /// lie in. Memory never written is slow to read the first time: the
+    /// system hands out each of its pages then.
+    #[must_use]
+    pub fn is_blank_over(&self, [x0, y0, x1, y1]: [u32; 4]) -> bool {
+        if self.zero == 0 {
+            return false;
+        }
+        let size = crate::pixels::TILE_SIZE;
+        let columns = self.width.div_ceil(size);
+        (y0 / size..y1.div_ceil(size)).all(|ty| {
+            (x0 / size..x1.div_ceil(size))
+                .all(|tx| tx >= columns || self.is_blank_tile((ty * columns + tx) as usize))
+        })
+    }
+
+    /// Has the system hand out the memory of the 256 px tiles the pixels
+    /// `[x0, y0, x1, y1]` lie in, where they were never written: writing
+    /// there for the first time waits for that, page by page. For a
+    /// thread that has the time, before the one that has not writes.
+    pub fn warm(&self, [x0, y0, x1, y1]: [u32; 4]) {
+        let side = crate::pixels::TILE_SIZE;
+        let (x0, y0) = (x0 / side * side, y0 / side * side);
+        let x1 = x1.min(self.width).next_multiple_of(side).min(self.width);
+        let y1 = y1.min(self.height).next_multiple_of(side).min(self.height);
+        if x0 >= x1 || y0 >= y1 || !self.is_blank_over([x0, y0, x1, y1]) {
+            return;
+        }
+        let Some(bytes) = self.bytes() else {
+            return;
+        };
+        // The smallest page of any system Sue runs on.
+        const PAGE: usize = 4096;
+        let pixel = self.format.bytes_per_pixel();
+        let stride = self.width as usize * pixel;
+        let mut any = 0;
+        for y in y0 as usize..y1 as usize {
+            let row = y * stride + x0 as usize * pixel..y * stride + x1 as usize * pixel;
+            for at in row.clone().step_by(PAGE).chain([row.end - 1]) {
+                any |= bytes[at];
+            }
+        }
+        std::hint::black_box(any);
+    }
+
+    /// Notes that the 256 px tiles `tiles` hold only zeros, as a reader
+    /// that filled the others knows.
+    pub(crate) fn set_blank_tiles(&mut self, tiles: &std::collections::BTreeSet<usize>) {
+        if tiles.is_empty() || self.zero != 0 {
+            return;
+        }
+        self.zero = fresh_revision();
+        for tile in tiles {
+            if let Some(revision) = self.revisions.get_mut(*tile) {
+                *revision = self.zero;
+            }
+        }
     }
 
     /// Float channel data, if the tile is `RgbaF32`.
@@ -732,6 +832,71 @@ impl RasterTile2D {
             (PixelStorage::F32(a), PixelStorage::F32(b)) => Shared::ptr_eq(a, b),
             _ => false,
         }
+    }
+}
+
+/// Which tiles of a raster hold anything, for giving it a buffer of its
+/// own: the zeros of a layer nothing was drawn on yet are shared
+/// ([`RasterTile2D::blank`]), and so is a layer a save still reads.
+struct Written<'a> {
+    revisions: &'a [u64],
+    zero: u64,
+    width: u32,
+}
+
+impl<'a> Written<'a> {
+    const fn of(revisions: &'a [u64], zero: u64, width: u32) -> Self {
+        Self {
+            revisions,
+            zero,
+            width,
+        }
+    }
+
+    /// `buffer` (`channels` samples a pixel), mutably. When another
+    /// handle shares it, only the tiles ever written are copied to a new
+    /// one: the first line on a layer of 250 megapixels copied a gigabyte
+    /// of zeros, and took a gigabyte of memory with them, while the pen
+    /// was going down.
+    fn detach<'b, T: Copy + Default + Send + Sync>(
+        &self,
+        buffer: &'b mut Shared<Vec<T>>,
+        channels: usize,
+    ) -> &'b mut [T] {
+        let blank = |tile: &u64| self.zero != 0 && *tile == self.zero;
+        let large = size_of::<T>() * buffer.len() >= crate::pixels::LARGE;
+        if !buffer.is_shared() || !(large || self.revisions.iter().any(blank)) {
+            return buffer.make_mut().as_mut_slice();
+        }
+        // Zeroed memory comes from the system untouched: a page is only
+        // taken once something is written to it.
+        let mut own = vec![T::default(); buffer.len()];
+        let size = crate::pixels::TILE_SIZE as usize;
+        let stride = self.width as usize * channels;
+        let columns = (self.width as usize).div_ceil(size).max(1);
+        let from: &[T] = buffer;
+        let rows = |band: usize, own: &mut [T]| {
+            let Some(tiles) = self.revisions.chunks(columns).nth(band) else {
+                return;
+            };
+            let from = &from[band * size * stride..][..own.len()];
+            for (column, _) in tiles.iter().enumerate().filter(|(_, tile)| !blank(tile)) {
+                let part = column * size * channels..((column + 1) * size * channels).min(stride);
+                for (own, from) in own.chunks_mut(stride).zip(from.chunks(stride)) {
+                    own[part.clone()].copy_from_slice(&from[part.clone()]);
+                }
+            }
+        };
+        if large {
+            crate::pixels::in_bands(&mut own, size * stride, rows);
+        } else {
+            for (band, own) in own.chunks_mut(size * stride).enumerate() {
+                rows(band, own);
+            }
+        }
+        let copied = self.revisions.iter().any(|tile| !blank(tile));
+        buffer.replace(own, copied);
+        buffer.make_mut().as_mut_slice()
     }
 }
 
@@ -1338,7 +1503,7 @@ mod tests {
         assert_ne!(first.tile_revisions(), second.tile_revisions());
         let copies = crate::shared::copies();
         first.bytes_mut().unwrap()[0] = 255;
-        assert_eq!(crate::shared::copies(), copies + 1, "copied on write");
+        assert_eq!(crate::shared::copies(), copies, "zeros are not copied");
         assert!(!first.shares_pixels_with(&second));
         assert!(second.shares_pixels_with(&third));
         assert!(second.bytes().unwrap().iter().all(|byte| *byte == 0));
@@ -1358,6 +1523,34 @@ mod tests {
         let small = RasterTile2D::blank(8, 8, PixelFormat::Rgba8).unwrap();
         let other = RasterTile2D::blank(8, 8, PixelFormat::Rgba8).unwrap();
         assert!(!small.shares_pixels_with(&other));
+    }
+
+    /// A layer a save still holds is written without copying the parts
+    /// nothing was ever drawn on, and the save keeps what it held.
+    #[test]
+    fn a_shared_raster_copies_only_what_was_drawn() {
+        let (width, height) = (700, 600);
+        let mut raster = RasterTile2D::new(width, height, PixelFormat::Rgba8).unwrap();
+        let at = |x: usize, y: usize| (y * width as usize + x) * 4;
+        raster.bytes_mut_in([300, 300, 10, 10]).unwrap()[at(301, 302)] = 7;
+        assert!(raster.is_blank_tile(0) && !raster.is_blank_tile(4));
+        let kept = raster.clone();
+        let copies = crate::shared::copies();
+        raster.bytes_mut_in([600, 0, 100, 100]).unwrap()[at(699, 3)] = 9;
+        assert_eq!(crate::shared::copies(), copies + 1);
+        assert!(!raster.shares_pixels_with(&kept));
+        assert_eq!(raster.bytes().unwrap()[at(301, 302)], 7, "copied");
+        assert_eq!(kept.bytes().unwrap()[at(699, 3)], 0, "as it was");
+        let mut same = kept.clone();
+        same.bytes_mut_in([600, 0, 100, 100]).unwrap()[at(699, 3)] = 9;
+        assert_eq!(same, raster);
+        // The fine part of 16 bits goes the same way.
+        raster.set_deep(true);
+        raster.parts_mut_in([0, 0, 4, 4]).unwrap().1.unwrap()[2] = 3;
+        let kept = raster.clone();
+        raster.parts_mut_in([0, 0, 4, 4]).unwrap().1.unwrap()[2] = 5;
+        assert_eq!((kept.fine().unwrap()[2], raster.fine().unwrap()[2]), (3, 5));
+        assert_eq!(raster.bytes(), kept.bytes());
     }
 
     /// A raster there is no memory for is an error, not the end of the

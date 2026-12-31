@@ -141,15 +141,14 @@ impl RoundTip {
         // The fade's integral from the center out to `s` (odd in `s`).
         let integral = |s: f32| {
             let u = s.abs();
-            let value = if u <= inner {
-                u
-            } else if u >= radius {
-                inner + fade * 0.5
-            } else {
-                let v = (u - inner) / fade;
-                // The integral of 1 - (3 v^2 - 2 v^3) from 0 to v.
-                inner + fade * (v - v * v * v + 0.5 * v * v * v * v)
-            };
+            // The integral of 1 - (3 v^2 - 2 v^3) from 0 to v. Worked out
+            // whichever part `u` lies in, so a row of pixels has nothing
+            // to branch on.
+            let v = (u - inner) / fade;
+            let within = inner + fade * (v - v * v * v + 0.5 * v * v * v * v);
+            let beyond = inner + fade * 0.5;
+            let value = if u >= radius { beyond } else { within };
+            let value = if u <= inner { u } else { value };
             if s < 0.0 { -value } else { value }
         };
         let half = Self::PIXEL * 0.5;

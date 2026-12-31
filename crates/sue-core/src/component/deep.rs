@@ -18,7 +18,9 @@
 //! pixel's bytes changed and its fine part did not, the fine part becomes
 //! zero.
 
-use super::{PixelFormat, PixelStorage, RasterTile2D, fits_in_memory, mark_tiles, new_revisions};
+use super::{
+    PixelFormat, PixelStorage, RasterTile2D, Written, fits_in_memory, mark_tiles, new_revisions,
+};
 use crate::{CoreError, Shared};
 
 /// The 16-bit value of a sample from its byte and its fine part.
@@ -124,6 +126,7 @@ impl RasterTile2D {
         let deep = deep && self.format != PixelFormat::RgbaF32;
         if !deep && self.fine.take().is_some() {
             self.revisions = new_revisions(self.width, self.height);
+            self.zero = 0;
         }
         self.deep = deep;
     }
@@ -151,22 +154,27 @@ impl RasterTile2D {
         let PixelStorage::U8(bytes) = &mut self.pixels else {
             return None;
         };
-        mark_tiles(&mut self.revisions, self.width, self.height, rect);
         if self.deep && self.fine.is_none() {
             self.fine = Some(Shared::new(vec![0; bytes.len()]));
         }
+        let written = Written::of(&self.revisions, self.zero, self.width);
+        let channels = self.format.channels();
         let fine = self
             .fine
             .as_mut()
-            .map(|fine| fine.make_mut().as_mut_slice());
-        Some((bytes.make_mut().as_mut_slice(), fine))
+            .map(|fine| written.detach(fine, channels));
+        let bytes = written.detach(bytes, channels);
+        mark_tiles(&mut self.revisions, self.width, self.height, rect);
+        Some((bytes, fine))
     }
 
     /// The fine part alone, mutably, when there is one.
     pub(crate) fn fine_mut_in(&mut self, rect: [u32; 4]) -> Option<&mut [i8]> {
         let fine = self.fine.as_mut()?;
+        let written = Written::of(&self.revisions, self.zero, self.width);
+        let fine = written.detach(fine, self.format.channels());
         mark_tiles(&mut self.revisions, self.width, self.height, rect);
-        Some(fine.make_mut().as_mut_slice())
+        Some(fine)
     }
 
     /// The rows of `[x, y, width, height]`, if it lies in a raster of
@@ -271,10 +279,16 @@ impl RasterTile2D {
     pub fn cut(&self, rect: [u32; 4]) -> Option<Self> {
         let rows = self.rows(rect)?;
         let bytes = self.bytes()?;
-        let mut out = Vec::with_capacity(rows.len * rows.count);
-        for row in 0..rows.count {
-            out.extend_from_slice(&bytes[rows.at(row)]);
-        }
+        let [x, y, w, h] = rect;
+        let out = if self.is_blank_over([x, y, x + w, y + h]) {
+            vec![0; rows.len * rows.count]
+        } else {
+            let mut out = Vec::with_capacity(rows.len * rows.count);
+            for row in 0..rows.count {
+                out.extend_from_slice(&bytes[rows.at(row)]);
+            }
+            out
+        };
         let mut part = Self::from_bytes(rect[2], rect[3], self.format, out).ok()?;
         part.fine = self.read_fine(rect).map(Shared::new);
         part.deep = self.deep;

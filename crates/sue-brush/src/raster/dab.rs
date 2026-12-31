@@ -1,6 +1,6 @@
 //! One stamp of the tip, and the walk that spaces stamps along a path.
 
-use super::{Disc, PixelRect, RoundTip, Shape, TipImage};
+use super::{Disc, PixelRect, RUN, RoundTip, Run, Shape, TipImage, solve_band};
 
 /// A turn of the tip, as its cosine and sine. The engine takes a turn
 /// this way, not as an angle, so no platform's `sin` and `cos` reach a
@@ -68,6 +68,27 @@ impl Turn {
 impl Default for Turn {
     fn default() -> Self {
         Self::NONE
+    }
+}
+
+/// Where a run of a row's pixels reads the tip, and how strongly what
+/// it reads there is laid.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Places {
+    pub(crate) x: Run,
+    pub(crate) y: Run,
+    pub(crate) share: Run,
+}
+
+impl Places {
+    /// Each at its own place, at the columns `x` of the row at `y`.
+    #[inline]
+    pub(crate) fn straight(x: &Run, y: f32) -> Self {
+        Self {
+            x: *x,
+            y: [y; RUN],
+            share: [1.0; RUN],
+        }
     }
 }
 
@@ -147,6 +168,13 @@ impl<'a> Dab<'a> {
         )
     }
 
+    /// How far past its sides a picture `scale` pixels a texel large lays
+    /// paint. Bilinear reading spreads half a texel; a level up the
+    /// pyramid up to two pixels.
+    fn fringe(scale: f32) -> f32 {
+        2.0 + scale
+    }
+
     fn picture_point(&self, image: &TipImage, ux: f32, uy: f32) -> [f32; 3] {
         let (scale, _) = self.picture_scale(image);
         let tx = ux / scale + image.width() as f32 * 0.5;
@@ -158,6 +186,68 @@ impl<'a> Dab<'a> {
         match self.shape {
             DabShape::Image(image) if image.has_color() => Some((image, self.aspect)),
             _ => None,
+        }
+    }
+
+    /// A round tip's distance from the middle at `(ux, uy)` in its own
+    /// frame, as a share of the way to its rim there. It is a norm, so
+    /// between two places of a row it is no larger than at one of them.
+    fn share(&self, ux: f32, uy: f32) -> f32 {
+        let rx = self.disc.radius;
+        let (nx, ny) = (ux / rx, uy / (rx * self.aspect));
+        (nx * nx + ny * ny).sqrt()
+    }
+
+    /// The coverage of the pixels from column `x0` on into `out`, each
+    /// read at the place `place` gives for its center's column (a tip
+    /// whose hairs bend reads elsewhere) and laid as strongly as that
+    /// says: bit for bit [`Shape::coverage`] there, times that strength.
+    #[inline(always)]
+    pub(crate) fn cover_at(&self, place: impl Fn(&Run) -> Places, x0: i32, out: &mut [f32]) {
+        let at = self.disc.at;
+        let strength = self.disc.strength;
+        let footprint = match self.shape {
+            DabShape::Image(image) => self.picture_point(image, 0.0, 0.0)[2],
+            DabShape::Round(_) => 1.0,
+        };
+        for (from, out) in (x0..).step_by(RUN).zip(out.chunks_mut(RUN)) {
+            let places = place(&std::array::from_fn(|i| (from + i as i32) as f32 + 0.5));
+            let mut read = [0.0; RUN];
+            if let DabShape::Round(tip) = self.shape
+                && tip.is_hard()
+            {
+                for (i, out) in out.iter_mut().enumerate() {
+                    *out = self.coverage([places.x[i], places.y[i]]) * places.share[i];
+                }
+                continue;
+            }
+            let (mut ux, mut uy) = ([0.0; RUN], [0.0; RUN]);
+            for i in 0..RUN {
+                [ux[i], uy[i]] = self.turn.back([places.x[i] - at[0], places.y[i] - at[1]]);
+            }
+            match self.shape {
+                DabShape::Round(tip) if self.aspect >= 1.0 => {
+                    for i in 0..RUN {
+                        let away = (ux[i] * ux[i] + uy[i] * uy[i]).sqrt();
+                        read[i] = tip.soft_at(away, self.disc.radius);
+                    }
+                }
+                DabShape::Round(tip) => {
+                    let ry = self.disc.radius * self.aspect;
+                    for i in 0..RUN {
+                        read[i] = tip.soft_at(self.share(ux[i], uy[i]) * ry, ry);
+                    }
+                }
+                DabShape::Image(image) => {
+                    for i in 0..RUN {
+                        [ux[i], uy[i], _] = self.picture_point(image, ux[i], uy[i]);
+                    }
+                    image.sample_run(&ux, &uy, footprint, &mut read);
+                }
+            }
+            for ((out, read), share) in out.iter_mut().zip(read).zip(places.share) {
+                *out = read * strength * share;
+            }
         }
     }
 
@@ -183,9 +273,7 @@ impl Shape for Dab<'_> {
             ],
             DabShape::Image(image) => {
                 let (scale, [hx, hy]) = self.picture_scale(image);
-                // Bilinear reading spreads half a texel; a level up the
-                // pyramid up to two pixels.
-                [hx, hy, 2.0 + scale]
+                [hx, hy, Self::fringe(scale)]
             }
         };
         let [ex, ey] = self.turn.extent(hx, hy);
@@ -194,6 +282,75 @@ impl Shape for Dab<'_> {
             [at[0] - ex - margin, at[1] - ey - margin],
             [at[0] + ex + margin, at[1] + ey + margin],
         )
+    }
+
+    fn span(&self, y: f32) -> Option<(f32, f32)> {
+        // The tip lies in its own frame between two lines each way, which
+        // cut the row; a round one also within its rim.
+        let at = self.disc.at;
+        let (dy, [cos, sin]) = (y - at[1], [self.turn.cos, self.turn.sin]);
+        let band = |reach: [f32; 2]| {
+            let across = solve_band(cos, sin * dy, -reach[0], reach[0])?;
+            let down = solve_band(-sin, cos * dy, -reach[1], reach[1])?;
+            let (from, to) = (across.0.max(down.0), across.1.min(down.1));
+            (from <= to).then_some((from, to))
+        };
+        let (from, to) = match self.shape {
+            DabShape::Image(image) => {
+                let (scale, [hx, hy]) = self.picture_scale(image);
+                // A flat tip is read from a level for its height, whose
+                // texels then lie far across (within the bounds).
+                let past = Self::fringe(scale) + 0.5;
+                band([hx + past + 1.0 / self.aspect, hy + past])?
+            }
+            DabShape::Round(tip) => {
+                let rx = self.disc.radius;
+                let ry = rx * self.aspect;
+                // Nothing is laid at a larger share of the way (see
+                // `coverage`: the slope there is at most `1 / ry`).
+                let share = 1.0 + (tip.reach() + 0.5) / ry;
+                let (px, py) = (1.0 / (rx * rx), 1.0 / (ry * ry));
+                let a = cos * cos * px + sin * sin * py;
+                let b = cos * sin * dy * (px - py);
+                let c = dy * dy * (sin * sin * px + cos * cos * py) - share * share;
+                let root = b * b - a * c;
+                if root.is_nan() {
+                    return Some((f32::NEG_INFINITY, f32::INFINITY));
+                }
+                // A flat ellipse at a slant is a difference of large
+                // numbers: room for what rounding does to it.
+                let root = (root + b * b * 1.0e-5).max(0.0).sqrt();
+                if root == 0.0 && c > 0.0 {
+                    return None;
+                }
+                ((-b - root) / a, (-b + root) / a)
+            }
+        };
+        Some((at[0] + from - 0.5, at[0] + to + 0.5))
+    }
+
+    fn even(&self, y: f32, from: f32, to: f32) -> Option<f32> {
+        let DabShape::Round(tip) = self.shape else {
+            return None;
+        };
+        if !tip.is_hard() {
+            return None;
+        }
+        // How far inside the rim, at least (see `coverage`: the slope is
+        // at most one over the narrower half). Between the two ends the
+        // pixels lie as deep as one of them. The quarter of a pixel is
+        // far more than rounding makes.
+        let ry = self.disc.radius * self.aspect;
+        let at = self.disc.at;
+        let inside = |x: f32| {
+            let [ux, uy] = self.turn.back([x - at[0], y - at[1]]);
+            (1.0 - self.share(ux, uy)) * ry > tip.reach() + 0.25
+        };
+        (inside(from) && inside(to)).then_some(self.disc.strength)
+    }
+
+    fn cover(&self, y: f32, x0: i32, out: &mut [f32]) {
+        self.cover_at(|x| Places::straight(x, y), x0, out);
     }
 
     fn coverage(&self, p: [f32; 2]) -> f32 {
@@ -207,7 +364,7 @@ impl Shape for Dab<'_> {
                     tip.disc_at((ux * ux + uy * uy).sqrt(), rx)
                 } else {
                     let (nx, ny) = (ux / rx, uy / ry);
-                    let share = (nx * nx + ny * ny).sqrt();
+                    let share = self.share(ux, uy);
                     if !tip.is_hard() {
                         // In pixels across the narrower side.
                         tip.soft_at(share * ry, ry)
@@ -295,6 +452,73 @@ impl DabWalker {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_row_at_once_is_each_pixel_on_its_own() {
+        let mut pixels = 0_u32;
+        let noise = |i: usize| ((i * 7919) % 251) as u8;
+        let picture = |w: usize, h: usize| {
+            let bytes: Vec<u8> = (0..w * h).map(noise).collect();
+            TipImage::from_coverage(w, h, &bytes).expect("a picture")
+        };
+        let pictures = [
+            picture(9, 9),
+            picture(64, 40),
+            picture(1, 5),
+            picture(300, 300),
+        ];
+        let mut shapes: Vec<DabShape<'_>> = pictures.iter().map(DabShape::Image).collect();
+        for (hardness, edge) in [(0.0, 0.9), (0.5, 0.9), (1.0, 0.0), (1.0, 0.9), (1.0, 2.5)] {
+            shapes.push(DabShape::Round(RoundTip::new(hardness, edge)));
+        }
+        for shape in shapes {
+            for (radius, aspect) in [
+                (0.7, 1.0),
+                (4.3, 1.0),
+                (37.0, 1.0),
+                (37.0, 0.6),
+                (60.0, 0.1),
+                (60.0, 0.01),
+            ] {
+                for (cos, sin) in [
+                    (1.0, 0.0),
+                    (0.0, -1.0),
+                    (0.8, 0.6),
+                    (-0.3, 1.0),
+                    (1.0, 0.01),
+                ] {
+                    let disc = Disc::new([-3.3, 21.7], radius, 0.83);
+                    let dab = Dab::new(disc, aspect, Turn::new(cos, sin), shape);
+                    let bounds = dab.bounds();
+                    let (from, to) = (bounds.x0 - 5, bounds.x1 + 5);
+                    let mut row = vec![0.0; (to - from) as usize];
+                    for y in bounds.y0 - 3..bounds.y1 + 3 {
+                        let y = y as f32 + 0.5;
+                        dab.cover(y, from, &mut row);
+                        let span = dab.span(y);
+                        for (x, &c) in (from..).zip(&row) {
+                            let x = x as f32 + 0.5;
+                            let alone = dab.coverage([x, y]);
+                            assert_eq!(c.to_bits(), alone.to_bits(), "{dab:?} at {x}, {y}");
+                            if c > 0.0 && bounds.x0 as f32 <= x && x <= bounds.x1 as f32 {
+                                pixels += 1;
+                                let (lo, hi) = span.expect("a row with paint");
+                                assert!(lo <= x && x <= hi, "{dab:?}: {x}, {y} in {span:?}");
+                            }
+                        }
+                        // The solid middle, from any pixel to any other.
+                        for (a, b) in [(0, row.len() - 1), (row.len() / 3, row.len() / 2)] {
+                            let center = |k: usize| from as f32 + k as f32 + 0.5;
+                            if let Some(even) = dab.even(y, center(a), center(b)) {
+                                assert!(row[a..=b].iter().all(|&c| c == even), "{dab:?} at {y}");
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assert!(pixels > 100_000, "{pixels}");
+    }
 
     #[test]
     fn dabs_fall_at_the_same_places_however_the_path_is_cut() {

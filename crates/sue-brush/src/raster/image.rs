@@ -10,6 +10,12 @@ struct Level {
     texels: Vec<f32>,
 }
 
+/// How many pixels of a row are read from a picture together.
+pub(crate) const RUN: usize = 16;
+
+/// A number for each of them.
+pub(crate) type Run = [f32; RUN];
+
 /// The whole number at or below `v`. A processor without an instruction
 /// for [`f32::floor`] spends more on that than on the rest of a pixel.
 pub(super) fn floor(v: f32) -> i64 {
@@ -51,6 +57,54 @@ impl Level {
         };
         let row = |y: i64| mix(at(ix, y), at(next, y));
         row(iy) * (1.0 - wy) + row(iy + 1) * wy
+    }
+
+    /// [`Self::sample`] at many places at once, not repeating: `x` and `y`
+    /// in the whole picture's texels, of which `across` and `down` of this
+    /// level's make one. Only finding the texels is done one by one.
+    fn sample_row(&self, [across, down]: [f32; 2], x: &Run, y: &Run, out: &mut Run) {
+        let whole = |v: f32| {
+            let whole = v as i32;
+            whole.wrapping_sub(i32::from(whole as f32 > v))
+        };
+        let (mut ix, mut iy) = ([0_i32; RUN], [0_i32; RUN]);
+        let (mut wx, mut wy): (Run, Run) = ([0.0; RUN], [0.0; RUN]);
+        for i in 0..RUN {
+            let (fx, fy) = (x[i] * across - 0.5, y[i] * down - 0.5);
+            (ix[i], iy[i]) = (whole(fx), whole(fy));
+            (wx[i], wy[i]) = (fx - ix[i] as f32, fy - iy[i] as f32);
+        }
+        let (inner, lower) = (self.width as u32 - 1, self.height as u32 - 1);
+        let mut texels = [[0.0_f32; RUN]; 4];
+        let mut apart = false;
+        for i in 0..RUN {
+            if (ix[i] as u32) < inner && (iy[i] as u32) < lower {
+                let at = iy[i] as usize * self.width + ix[i] as usize;
+                let (top, bottom) = (
+                    &self.texels[at..at + 2],
+                    &self.texels[at + self.width..][..2],
+                );
+                (texels[0][i], texels[1][i]) = (top[0], top[1]);
+                (texels[2][i], texels[3][i]) = (bottom[0], bottom[1]);
+            } else {
+                // At the edge, or so far outside that there is nothing.
+                let near = |v: i32, side: u32| v >= -1 && v <= side as i32;
+                apart |= near(ix[i], inner) && near(iy[i], lower);
+            }
+        }
+        for i in 0..RUN {
+            let mix = |a: f32, b: f32| a * (1.0 - wx[i]) + b * wx[i];
+            out[i] = mix(texels[0][i], texels[1][i]) * (1.0 - wy[i])
+                + mix(texels[2][i], texels[3][i]) * wy[i];
+        }
+        if apart {
+            // At the picture's edge.
+            for i in 0..RUN {
+                if (ix[i] as u32) >= inner || (iy[i] as u32) >= lower {
+                    out[i] = self.sample(x[i] * across, y[i] * down, false);
+                }
+            }
+        }
     }
 
     /// The next level: half the size (rounded up), spanning exactly the
@@ -258,9 +312,11 @@ impl TipImage {
         (alpha, color)
     }
 
-    fn sample_channel(levels: &[Level], x: f32, y: f32, footprint: f32, wrap: bool) -> f32 {
+    /// The levels a footprint of `footprint` texels is read from: the
+    /// first, and the next with its share when both are.
+    fn choice(levels: &[Level], footprint: f32) -> (usize, Option<f32>) {
         if footprint.is_nan() || footprint <= 1.0 {
-            return levels[0].sample(x, y, wrap);
+            return (0, None);
         }
         let mut level = 0;
         let mut scale = 1.0_f32;
@@ -268,18 +324,44 @@ impl TipImage {
             level += 1;
             scale *= 2.0;
         }
-        let here = Self::read(levels, level, x, y, wrap);
-        if level + 1 == levels.len() {
-            return here;
-        }
         // Between this level (texels of about `scale`) and the next
         // (about twice).
         let blend = ((footprint - scale) / scale).clamp(0.0, 1.0);
-        if blend <= 0.0 {
+        let between = level + 1 < levels.len() && blend > 0.0;
+        (level, between.then_some(blend))
+    }
+
+    fn sample_channel(levels: &[Level], x: f32, y: f32, footprint: f32, wrap: bool) -> f32 {
+        let (level, blend) = Self::choice(levels, footprint);
+        let here = Self::read(levels, level, x, y, wrap);
+        let Some(blend) = blend else {
             return here;
-        }
+        };
         let next = Self::read(levels, level + 1, x, y, wrap);
         here + (next - here) * blend
+    }
+
+    /// [`Self::sample`] at many places at once, with one footprint for
+    /// all and the picture once: bit for bit the same.
+    pub(super) fn sample_run(&self, x: &Run, y: &Run, footprint: f32, out: &mut Run) {
+        let (level, blend) = Self::choice(&self.levels, footprint);
+        let base = &self.levels[0];
+        let read = |level: usize, out: &mut Run| {
+            let this = &self.levels[level];
+            let ratio = [
+                this.width as f32 / base.width as f32,
+                this.height as f32 / base.height as f32,
+            ];
+            this.sample_row(ratio, x, y, out);
+        };
+        read(level, out);
+        if let Some(blend) = blend {
+            let mut next = [0.0; RUN];
+            read(level + 1, &mut next);
+            for (here, next) in out.iter_mut().zip(next) {
+                *here += (next - *here) * blend;
+            }
+        }
     }
 
     /// Level `level` read at `(x, y)` in the picture's own texels: every

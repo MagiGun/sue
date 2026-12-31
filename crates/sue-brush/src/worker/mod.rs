@@ -35,6 +35,7 @@ mod paint;
 pub mod round;
 
 use std::collections::VecDeque;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
 
 use sue_core::txn::{RasterEdit, RasterPatch};
@@ -49,7 +50,7 @@ use crate::raster::PixelRect;
 use crate::raster::kernel::{Ink, paint_row};
 
 use self::bands::{Bands, MOST_BANDS, Work};
-pub use self::live::LiveView;
+pub use self::live::{LiveView, Still};
 pub use self::paint::Canvas;
 use self::paint::Painter;
 use self::round::Round;
@@ -64,6 +65,10 @@ pub const SLICE_PIXELS: u64 = 1 << 18;
 /// it laid and goes on with the rest: most of a frame, so a stroke the
 /// worker is behind on still grows on the screen frame by frame.
 const SLICE: std::time::Duration = std::time::Duration::from_millis(12);
+
+/// How many tiles a stroke has to cover for its merge to be shared by
+/// the pool's threads.
+const SHARED_TILES: usize = 256;
 
 /// The pool painting shares with compositing: made on first use, one
 /// core left for the interface (at most eight threads), and kept for the
@@ -205,7 +210,7 @@ pub struct Landing {
 /// The immutable part each tile reads during a layer commit.
 #[derive(Clone, Copy)]
 enum TileSource<'a> {
-    Round(&'a RoundStroke, Ink),
+    Round(&'a Bands, Ink),
     Paint(&'a paint::Core),
 }
 
@@ -267,9 +272,99 @@ impl Stroke {
     /// Lets go of the stroke's snapshot of the layer, as
     /// [`Self::let_go_of_layer`] does.
     pub fn prepare(&mut self, raster: &RasterTile2D, layer: EntityId, label: &str) {
-        let edit = self.edit_apart(raster, layer, label);
+        self.prepare_on(None, raster, layer, label);
+    }
+
+    /// [`Self::prepare`], with a long stroke's tiles merged by `pool`'s
+    /// threads: the same patches in the same order.
+    fn prepare_on(
+        &mut self,
+        pool: Option<&JobPool>,
+        raster: &RasterTile2D,
+        layer: EntityId,
+        label: &str,
+    ) {
+        let edit = match pool.and_then(|pool| self.merge_shared(pool, raster)) {
+            Some(patches) => Ok(RasterEdit::new(layer, label, patches)),
+            None => self.edit_apart(raster, layer, label),
+        };
+        // The interface writes the patches: not to memory it still has
+        // to wait for.
+        if pool.is_some()
+            && let Ok(edit) = &edit
+        {
+            let side = sue_core::pixels::TILE_SIZE;
+            let mut parts: Vec<_> = edit
+                .patches()
+                .iter()
+                .map(|patch| (patch.y / side, patch.x / side))
+                .collect();
+            parts.sort_unstable();
+            parts.dedup();
+            for (y, x) in parts {
+                raster.warm([x * side, y * side, (x + 1) * side, (y + 1) * side]);
+            }
+        }
         self.let_go_of_layer();
         self.ready = Some(edit);
+    }
+
+    /// The patches of a round tip's stroke, merged by `pool`'s threads
+    /// and this one. `None` when it is too short to share, or when a job
+    /// failed: it has touched only copies, so one thread can try again.
+    fn merge_shared(&mut self, pool: &JobPool, raster: &RasterTile2D) -> Option<Vec<RasterPatch>> {
+        let Painting::Round(round) = &mut self.painting else {
+            // The paint behaviours share theirs in `edit_apart`.
+            return None;
+        };
+        let keys = round.bands.keys();
+        if pool.threads() < 2 || keys.len() < SHARED_TILES {
+            return None;
+        }
+        let ink = self.live.ink();
+        let hold = Bands::new(Combine::default(), 1);
+        let bands = Arc::new(std::mem::replace(&mut round.bands, hold));
+        let keys = Arc::new(keys);
+        let next = Arc::new(AtomicUsize::new(0));
+        // One thread's share: pieces of the stroke, with their places.
+        let share = {
+            let (bands, raster) = (Arc::clone(&bands), raster.clone());
+            move || -> Result<Vec<(usize, Vec<RasterPatch>)>, MergeError> {
+                let mut done = Vec::new();
+                loop {
+                    let piece = next.fetch_add(1, Ordering::Relaxed);
+                    let Some(keys) = keys.chunks(SHARED_TILES / 4).nth(piece) else {
+                        return Ok(done);
+                    };
+                    let mut part = Vec::with_capacity(keys.len());
+                    let source = TileSource::Round(&bands, ink);
+                    Self::merge_tiles(source, &raster, keys.iter().copied(), &mut part)?;
+                    done.push((piece, part));
+                }
+            }
+        };
+        let jobs: Vec<_> = (1..pool.threads())
+            .map(|_| {
+                let share = share.clone();
+                pool.spawn("brush merge", move |_| {
+                    share().map_err(|error| error.to_string())
+                })
+            })
+            .collect();
+        let mut pieces = share();
+        for job in jobs {
+            match (&mut pieces, job.wait()) {
+                (Ok(pieces), Ok(more)) => pieces.extend(more),
+                (_, Ok(_)) => {}
+                (_, Err(_)) => pieces = Err(MergeError::Format(raster.format())),
+            }
+        }
+        // Every job let go of the coverage before it answered.
+        drop(share);
+        round.bands = Arc::unwrap_or_clone(bands);
+        let mut pieces = pieces.ok()?;
+        pieces.sort_unstable_by_key(|(piece, _)| *piece);
+        Some(pieces.into_iter().flat_map(|(_, part)| part).collect())
     }
 
     /// The edit [`Self::prepare`] worked out, once: `None` when none
@@ -303,7 +398,7 @@ impl Stroke {
         patches: &mut Vec<RasterPatch>,
     ) -> Result<(), MergeError> {
         let source = match &self.painting {
-            Painting::Round(round) => TileSource::Round(round, self.live.ink()),
+            Painting::Round(round) => TileSource::Round(&round.bands, self.live.ink()),
             Painting::Paint(painter) => TileSource::Paint(painter),
         };
         Self::merge_tiles(source, raster, keys, patches)
@@ -341,8 +436,8 @@ impl Stroke {
             let before =
                 RasterPatch::read(raster, x, y, width, height).ok_or(MergeError::Format(format))?;
             let after = match source {
-                TileSource::Round(round, ink) => {
-                    if !round.bands.tile_coverage(key, &mut coverage) {
+                TileSource::Round(bands, ink) => {
+                    if !bands.tile_coverage(key, &mut coverage) {
                         continue;
                     }
                     let mut after = before.clone();
@@ -391,8 +486,8 @@ impl Stroke {
         let mut after = before.clone();
         let whole = [0, 0, width, height];
         match source {
-            TileSource::Round(round, ink) => {
-                if !round.bands.tile_coverage(key, coverage) {
+            TileSource::Round(bands, ink) => {
+                if !bands.tile_coverage(key, coverage) {
                     return Ok(None);
                 }
                 let mut samples = Vec::new();
@@ -1110,7 +1205,8 @@ impl StrokeWorker {
                 }
             }
             if let (true, Some(landing)) = (stroke.is_done(), landing) {
-                stroke.prepare(&landing.raster, landing.layer, &landing.label);
+                let (raster, label) = (&landing.raster, &landing.label);
+                stroke.prepare_on(Some(&pool), raster, landing.layer, label);
                 // The job's hold on the layer's pixels goes before the
                 // stroke comes back, so writing the layer copies nothing.
                 drop(landing);
@@ -1171,6 +1267,46 @@ mod tests {
     use super::*;
     use crate::input::{Device, Kind};
     use sue_model::brush::param;
+
+    #[test]
+    fn sharing_a_pen_stroke_keeps_each_patch_and_its_coverage() {
+        let mut base = RasterTile2D::blank(1500, 1300, PixelFormat::Rgba8).unwrap();
+        let part = base.bytes_mut_in([300, 200, 700, 500]).unwrap();
+        for (i, pixel) in part.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+            let (x, y) = (i % 1500, i / 1500);
+            if (300..1000).contains(&x) && (200..700).contains(&y) {
+                *pixel = [i as u8, (i >> 3) as u8, 120, (i >> 8) as u8];
+            }
+        }
+        let mut preset = crate::presets::find("sue.pen.g_pen").unwrap();
+        preset.set(param::SIZE, 420.0);
+        let brush = Brush::new(preset, [0.1, 0.4, 0.8]);
+        let mut path = VecDeque::new();
+        for i in 0..40 {
+            let x = i as f32;
+            path.push_back(Sample::new(
+                if i == 0 { Kind::Down } else { Kind::Move },
+                [-40.0 + x * 40.0, 650.0 + 500.0 * (x * 0.4).sin()],
+                f64::from(x) * 0.009,
+            ));
+        }
+        path.push_back(Sample::new(Kind::Up, [1540.0, 640.0], 0.4));
+        let mut stroke = Stroke::new(&brush, Settings::new(Device::MOUSE), 3);
+        stroke.update(&mut path, None, None).unwrap();
+        let alone = stroke.edit_apart(&base, EntityId::NIL, "pen").unwrap();
+        assert!(alone.patches().len() >= SHARED_TILES);
+        let keys = stroke.edit_keys();
+        let pool = JobPool::new(3);
+        let shared = stroke.merge_shared(&pool, &base).expect("long enough");
+        assert_eq!(alone.patches(), shared);
+        assert_eq!(keys, stroke.edit_keys(), "the coverage came back");
+        // A layer without color: said as one thread says it.
+        let gray = RasterTile2D::blank(1500, 1300, PixelFormat::Gray8).unwrap();
+        assert_eq!(stroke.merge_shared(&pool, &gray), None);
+        assert_eq!(keys, stroke.edit_keys());
+        let refused = stroke.edit_apart(&gray, EntityId::NIL, "pen").err();
+        assert_eq!(refused, Some(MergeError::Format(PixelFormat::Gray8)));
+    }
 
     #[test]
     fn sharing_the_final_wash_keeps_each_patch_byte_and_tile_in_order() {

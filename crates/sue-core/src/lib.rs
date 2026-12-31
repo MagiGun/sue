@@ -57,7 +57,9 @@ pub use file::{Chunk, SueFile};
 pub use format::{Bundle, FormatError, FormatHandler, FormatInfo, FormatRegistry, InsertBundle};
 pub use handle::AssetHandle;
 pub use id::{EntityId, seed_entity_ids};
-pub use jobs::{JobContext, JobError, JobHandle, JobPool};
+pub use jobs::{
+    JobContext, JobError, JobHandle, JobPool, before_first_job, cores, threads_to_share,
+};
 pub use operator::{FnOperator, Operator, OperatorRegistry, Plan, Preset, PresetLibrary};
 pub use projection::{Projection, ProjectionMask};
 pub use registry::{

@@ -39,7 +39,7 @@ use super::overflow::Region;
 use super::plan::Planned;
 use super::settings::{VividEdge, WatercolorEdge};
 pub use super::stamp::SharedTips;
-use super::stamp::{Pigment, Stamp, Tips, WORTH_SHARING, cover_shared};
+use super::stamp::{self, Pigment, Stamp, Tips, WORTH_SHARING, cover_shared};
 use crate::buffer::{AREA, MergeError, TILE, TileKey};
 use crate::raster::{PixelRect, Shape};
 use crate::texture::{StrokeTexture, Texture};
@@ -550,11 +550,9 @@ impl DabWork {
 
 /// The coverage of rows `rows` of `rect` by `shape`, row by row.
 fn cover_rows(shape: &impl Shape, rect: PixelRect, rows: std::ops::Range<i32>, out: &mut [f32]) {
-    let w = (rect.x1 - rect.x0) as usize;
-    for (row, py) in out.chunks_mut(w.max(1)).zip(rows) {
-        for (c, px) in row.iter_mut().zip(rect.x0..rect.x1) {
-            *c = unit(shape.coverage([px as f32 + 0.5, py as f32 + 0.5]));
-        }
+    stamp::cover_rows(shape, rect, rows, out);
+    for c in out {
+        *c = unit(*c);
     }
 }
 
@@ -938,7 +936,7 @@ impl WetCanvas {
             super::finish::Rim::Standard
         };
         Some(PoolTile {
-            mask: super::finish::rim(&coverage, side, edge, [x0, y0], style, follow),
+            mask: super::finish::rim(&coverage, side, pad as usize, edge, [x0, y0], style, follow),
             vivid,
             side,
             pad: pad as usize,
@@ -974,7 +972,8 @@ impl WetCanvas {
         {
             wet = pool.apply(i, tile.held[i], before, wet);
         }
-        settle(before, wet, share(region, paper, x, y), keep_alpha)
+        let through = paper.map(|t| t.apply(1.0, [x as f32 + 0.5, y as f32 + 0.5]));
+        settle(before, wet, share(region, through, x, y), keep_alpha)
     }
 
     /// [`Self::laid`] for every pixel of tile `key` the stroke changed,
@@ -996,6 +995,7 @@ impl WetCanvas {
         };
         let [ox, oy] = key.origin();
         let pool = self.pooled_tile(key, true);
+        let paper = paper.map(|t| (t, t.sheet(key)));
         for (i, _) in tile.touched.iter().enumerate().filter(|(_, t)| **t) {
             let (x, y) = (ox + (i as i32 % TILE), oy + (i as i32 / TILE));
             let before = backdrop.pixel(x, y);
@@ -1003,9 +1003,10 @@ impl WetCanvas {
             if let Some(pool) = &pool {
                 wet = pool.apply(i, tile.held[i], before, wet);
             }
+            let through = paper.as_ref().map(|(t, on)| t.apply_on(on, 1.0, x, y));
             each(
                 i,
-                settle(before, wet, share(region, paper, x, y), keep_alpha),
+                settle(before, wet, share(region, through, x, y), keep_alpha),
             );
         }
         true
@@ -1638,6 +1639,7 @@ impl WetCanvas {
             let [ox, oy] = key.origin();
             let mut rect: Option<PixelRect> = None;
             let pool = self.pooled_tile(key, false);
+            let paper = paper.map(|t| (t, t.sheet(key)));
             for y in 0..TILE {
                 for x in 0..TILE {
                     let i = (y * TILE + x) as usize;
@@ -1662,7 +1664,8 @@ impl WetCanvas {
                     if let Some(pool) = &pool {
                         wet = pool.apply(i, tile.held[i], before, wet);
                     }
-                    let straight = settle(before, wet, share(region, paper, lx, ly), keep_alpha);
+                    let through = paper.as_ref().map(|(t, on)| t.apply_on(on, 1.0, lx, ly));
+                    let straight = settle(before, wet, share(region, through, lx, ly), keep_alpha);
                     if straight == before {
                         continue;
                     }
@@ -1785,14 +1788,13 @@ fn straight(p: [f32; 4]) -> [f32; 4] {
 }
 
 /// How much of the wet paint layer pixel `(x, y)` takes: `region`'s
-/// share where anti-overflow holds the stroke, times what `paper` lets
+/// share where anti-overflow holds the stroke, times what the paper lets
 /// through there. A paper laid once on the whole stroke (not by dab)
 /// holds the paint back from its valleys however many dabs pass, as it
 /// does for a stroke that does not mix; laid by dab, dabs that mix fill
 /// the valleys one after another. `None`: all of it.
-fn share(region: Option<&Region>, paper: Option<&Texture<'_>>, x: i32, y: i32) -> Option<f32> {
+fn share(region: Option<&Region>, let_through: Option<f32>, x: i32, y: i32) -> Option<f32> {
     let held = region.map(|r| r.at(x, y));
-    let let_through = paper.map(|t| t.apply(1.0, [x as f32 + 0.5, y as f32 + 0.5]));
     match (held, let_through) {
         (None, None) => None,
         (a, b) => Some(a.unwrap_or(1.0) * b.unwrap_or(1.0)),
@@ -2008,6 +2010,7 @@ mod tests {
                 let mask = super::super::finish::rim(
                     &coverage,
                     136,
+                    0,
                     edge,
                     [0, 0],
                     super::super::finish::Rim::Pooling,

@@ -45,6 +45,8 @@ windows = { workspace = true, features = [
     "Win32_Graphics_Dxgi_Common",
     # The module memory: the physical memory, for the GPU canvas's budget.
     "Win32_System_SystemInformation",
+    # The module threads: the interface's thread goes first.
+    "Win32_System_Threading",
 ] }
 
 # Media Foundation is COM, and every COM call is unsafe in the windows

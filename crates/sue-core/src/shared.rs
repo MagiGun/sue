@@ -107,6 +107,16 @@ impl<T: Clone> Shared<T> {
         Arc::make_mut(&mut self.0)
     }
 
+    /// Lets go of the buffer for `value`, which holds the same; `copied`
+    /// says whether any of it was copied to make it (counted in
+    /// [`copies`] then).
+    pub(crate) fn replace(&mut self, value: T, copied: bool) {
+        if copied {
+            count_copy();
+        }
+        self.0 = Arc::new(value);
+    }
+
     /// The buffer itself, copied only if other handles exist (and counted
     /// in [`copies`] then).
     #[must_use]

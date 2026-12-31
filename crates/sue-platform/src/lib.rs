@@ -77,6 +77,7 @@ pub mod stylus;
     )
 )]
 mod tablets;
+mod threads;
 pub mod time;
 pub mod update;
 #[cfg_attr(
@@ -147,6 +148,7 @@ pub use os::{
 };
 pub use paint::{EguiPainter, NoTextures, TextureUpload};
 pub use paths::{PlatformPaths, font_dirs, system_font_dirs};
+pub use threads::serve_interface_first;
 pub use windows::{HeadlessWindows, Screen, WindowSet, WindowSpec, WindowSupport};
 
 static AGENT_SESSION: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);

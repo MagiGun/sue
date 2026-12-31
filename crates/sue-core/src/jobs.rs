@@ -8,12 +8,65 @@
 
 use std::fmt;
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::thread::JoinHandle;
 
 type Work = Box<dyn FnOnce() + Send>;
+
+/// What each worker does once before its first job.
+static AT_START: OnceLock<fn()> = OnceLock::new();
+
+/// Workers, of any pool, that are at a job now.
+static BUSY: AtomicUsize = AtomicUsize::new(0);
+
+std::thread_local! {
+    /// Whether this thread is a pool's worker.
+    static WORKER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// How many cores this computer has; `SUE_CORES` says otherwise, to see
+/// how Sue does on a smaller one.
+#[must_use]
+pub fn cores() -> usize {
+    static CORES: OnceLock<usize> = OnceLock::new();
+    *CORES.get_or_init(|| {
+        std::env::var("SUE_CORES")
+            .ok()
+            .and_then(|count| count.parse().ok())
+            .filter(|count| *count > 0)
+            .unwrap_or_else(|| std::thread::available_parallelism().map_or(1, usize::from))
+    })
+}
+
+/// How many threads, the calling one among them, may share work it then
+/// waits for: as many as there are cores. While a worker is at a job (the
+/// brush, an export), only the cores [`JobPool::for_this_machine`] leaves
+/// free: one more thread would stand in line for a core, and whoever
+/// waits for it with it, a whole time slice of the system, where the
+/// calling thread alone is done at once. A worker itself may always take
+/// them all: nobody watches it.
+#[must_use]
+pub fn threads_to_share() -> usize {
+    if WORKER.get() || BUSY.load(Ordering::Relaxed) == 0 {
+        cores()
+    } else {
+        cores().saturating_sub(for_this_machine()).max(1)
+    }
+}
+
+/// How many workers [`JobPool::for_this_machine`] has.
+fn for_this_machine() -> usize {
+    cores().saturating_sub(1).clamp(1, 8)
+}
+
+/// Has every worker of every pool run `step` once, before its next job:
+/// how the platform tells the system that the interface goes before
+/// them. The first step given stays.
+pub fn before_first_job(step: fn()) {
+    let _ = AT_START.set(step);
+}
 
 /// Why a job produced no result.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -178,14 +231,25 @@ impl JobPool {
                 std::thread::Builder::new()
                     .name(format!("sue-job-{index}"))
                     .spawn(move || {
+                        WORKER.set(true);
+                        let mut started = false;
                         loop {
                             // Blocks (sleeps) until work arrives or the pool drops.
                             let next = receiver
                                 .lock()
                                 .unwrap_or_else(PoisonError::into_inner)
                                 .recv();
+                            if !started && let Some(step) = AT_START.get() {
+                                step();
+                                started = true;
+                            }
                             match next {
-                                Ok(work) => work(),
+                                Ok(work) => {
+                                    BUSY.fetch_add(1, Ordering::Relaxed);
+                                    // A panic in it is caught in there.
+                                    work();
+                                    BUSY.fetch_sub(1, Ordering::Relaxed);
+                                }
                                 Err(_) => break,
                             }
                         }
@@ -214,8 +278,7 @@ impl JobPool {
     /// A pool that leaves one core for the interface.
     #[must_use]
     pub fn for_this_machine() -> Self {
-        let cores = std::thread::available_parallelism().map_or(2, usize::from);
-        Self::new(cores.saturating_sub(1).clamp(1, 8))
+        Self::new(for_this_machine())
     }
 
     /// Number of workers.
@@ -282,6 +345,42 @@ impl Drop for JobPool {
 mod tests {
     use super::*;
     use crate::Shared;
+
+    #[test]
+    fn every_worker_takes_the_first_step_once() {
+        static STEPS: AtomicU32 = AtomicU32::new(0);
+        thread_local! {
+            static MINE: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+        }
+        before_first_job(|| {
+            STEPS.fetch_add(1, Ordering::Relaxed);
+            MINE.set(MINE.get() + 1);
+        });
+        before_first_job(|| panic!("only the first step counts"));
+        let pool = JobPool::new(1);
+        for _ in 0..3 {
+            assert_eq!(pool.spawn("mine", |_| Ok(MINE.get())).wait(), Ok(1));
+        }
+        assert!(STEPS.load(Ordering::Relaxed) >= 1);
+    }
+
+    #[test]
+    fn who_waits_shares_only_with_free_cores() {
+        let (say, heard) = mpsc::channel();
+        let (go, wait) = mpsc::channel::<()>();
+        let pool = JobPool::new(1);
+        let job = pool.spawn("busy", move |_| {
+            say.send(threads_to_share()).unwrap();
+            wait.recv().unwrap();
+            Ok(())
+        });
+        // The worker itself may take every core.
+        assert_eq!(heard.recv(), Ok(cores()));
+        let free = cores().saturating_sub(for_this_machine()).max(1);
+        assert_eq!(threads_to_share(), free);
+        go.send(()).unwrap();
+        assert_eq!(job.wait(), Ok(()));
+    }
 
     #[test]
     fn jobs_run_report_and_fail_safely() {

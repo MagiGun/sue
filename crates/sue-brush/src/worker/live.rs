@@ -6,7 +6,7 @@
 use std::collections::HashMap;
 use std::hash::{BuildHasherDefault, Hasher};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{PoisonError, RwLock};
+use std::sync::{Arc, PoisonError, RwLock};
 
 use crate::buffer::{AREA, TILE, TileKey};
 use crate::raster::PixelRect;
@@ -37,8 +37,8 @@ impl Hasher for KeyHasher {
     }
 }
 
-type Tiles = HashMap<TileKey, Box<[u16]>, BuildHasherDefault<KeyHasher>>;
-type PixelTiles = HashMap<TileKey, Box<[u8]>, BuildHasherDefault<KeyHasher>>;
+type Tiles = HashMap<TileKey, Arc<[u16]>, BuildHasherDefault<KeyHasher>>;
+type PixelTiles = HashMap<TileKey, Arc<[u8]>, BuildHasherDefault<KeyHasher>>;
 
 #[derive(Debug, Default)]
 struct Shown {
@@ -120,7 +120,7 @@ impl LiveView {
         for &key in keys {
             let mut coverage = vec![0_u16; AREA];
             let any = bands.tile_coverage(key, &mut coverage) && coverage.iter().any(|&c| c > 0);
-            fresh.push((key, any.then(|| coverage.into_boxed_slice())));
+            fresh.push((key, any.then(|| Arc::<[u16]>::from(coverage))));
         }
         let bounds = bands.bounds();
         let mut shown = self.shown.write().unwrap_or_else(PoisonError::into_inner);
@@ -157,7 +157,7 @@ impl LiveView {
         for (key, pixels) in tiles {
             match pixels {
                 Some(pixels) => {
-                    shown.pixels.insert(key, pixels);
+                    shown.pixels.insert(key, pixels.into());
                 }
                 None => {
                     shown.pixels.remove(&key);
@@ -169,12 +169,20 @@ impl LiveView {
 
     /// Stops showing the stroke: from now on it covers nothing.
     pub fn end(&self) {
+        drop(self.end_apart());
+    }
+
+    /// [`Self::end`]. What it showed goes with what this answers, on the
+    /// thread that drops it: a stroke over a huge canvas is thousands of
+    /// tiles to free, longer than a frame has.
+    #[must_use = "drop it where nobody waits"]
+    pub fn end_apart(&self) -> impl Send + 'static + use<> {
         let mut shown = self.shown.write().unwrap_or_else(PoisonError::into_inner);
-        shown.ended = true;
-        shown.tiles.clear();
-        shown.pixels.clear();
-        shown.fresh.clear();
-        shown.bounds = None;
+        let ended = Shown {
+            ended: true,
+            ..Shown::default()
+        };
+        std::mem::replace(&mut *shown, ended)
     }
 
     /// The tiles the worker has shown anew since the last call, in
@@ -278,6 +286,53 @@ impl LiveView {
         }
     }
 
+    /// The stroke as it is now over the layer pixels `rect`, for a
+    /// compositor that reads many of them: one read of the view, where
+    /// [`Self::over`] asks for each pixel and waits its turn among all
+    /// the threads that do.
+    #[must_use]
+    pub fn still(&self, rect: PixelRect) -> Still {
+        let shown = self.shown.read().unwrap_or_else(PoisonError::into_inner);
+        // Only where the stroke is.
+        let rect = shown.bounds.map(|bounds| PixelRect {
+            x0: rect.x0.max(bounds.x0),
+            y0: rect.y0.max(bounds.y0),
+            x1: rect.x1.min(bounds.x1),
+            y1: rect.y1.min(bounds.y1),
+        });
+        let Some(rect) = rect.filter(|rect| rect.x0 < rect.x1 && rect.y0 < rect.y1) else {
+            return Still {
+                ink: self.ink,
+                first: [0, 0],
+                columns: 0,
+                coverage: Vec::new(),
+                pixels: Vec::new(),
+            };
+        };
+        let first = [rect.x0.div_euclid(TILE), rect.y0.div_euclid(TILE)];
+        let last = [
+            (rect.x1 - 1).div_euclid(TILE),
+            (rect.y1 - 1).div_euclid(TILE),
+        ];
+        let keys = (first[1]..=last[1])
+            .flat_map(|y| (first[0]..=last[0]).map(move |x| [x * TILE, y * TILE]))
+            .map(|[x, y]| TileKey::of_pixel(x, y));
+        let pixels = if shown.pixels.is_empty() {
+            Vec::new()
+        } else {
+            keys.clone()
+                .map(|key| shown.pixels.get(&key).cloned())
+                .collect()
+        };
+        Still {
+            ink: self.ink,
+            first,
+            columns: last[0] - first[0] + 1,
+            coverage: keys.map(|key| shown.tiles.get(&key).cloned()).collect(),
+            pixels,
+        }
+    }
+
     /// Layer pixel `(x, y)` with the stroke on it: `under` (straight RGBA
     /// from 0 to 1) with the ink laid by the coverage there, through the
     /// same row kernel the merge uses, so what is shown is what the merge
@@ -294,5 +349,96 @@ impl LiveView {
         let mut pixel = under;
         paint_row(&mut pixel, &[coverage], self.ink);
         pixel
+    }
+}
+
+/// A stroke as [`LiveView`] showed it at one moment, over a part of its
+/// layer (see [`LiveView::still`]): read without a lock, from as many
+/// threads as there are.
+#[derive(Clone, Debug)]
+pub struct Still {
+    ink: Ink,
+    /// The first tile held, and how many there are in a row.
+    first: [i32; 2],
+    columns: i32,
+    /// Row by row from the first tile; none where the stroke lays nothing.
+    coverage: Vec<Option<Arc<[u16]>>>,
+    /// The same for laid pixels; empty for a stroke of one ink.
+    pixels: Vec<Option<Arc<[u8]>>>,
+}
+
+impl Still {
+    /// The tile layer pixel `(x, y)` is in, by its place in the lists, and
+    /// the pixel's place in it.
+    #[inline]
+    fn place(&self, x: i32, y: i32) -> Option<(usize, usize)> {
+        let (tx, ty) = (
+            x.div_euclid(TILE) - self.first[0],
+            y.div_euclid(TILE) - self.first[1],
+        );
+        if tx < 0 || ty < 0 || tx >= self.columns {
+            return None;
+        }
+        let tile = (ty * self.columns + tx) as usize;
+        let at = (y.rem_euclid(TILE) * TILE + x.rem_euclid(TILE)) as usize;
+        (tile < self.coverage.len()).then_some((tile, at))
+    }
+
+    /// As [`LiveView::over`].
+    #[must_use]
+    pub fn over(&self, x: i64, y: i64, under: [f32; 4]) -> [f32; 4] {
+        let (Ok(x), Ok(y)) = (i32::try_from(x), i32::try_from(y)) else {
+            return under;
+        };
+        let Some((tile, at)) = self.place(x, y) else {
+            return under;
+        };
+        if let Some(Some(pixels)) = self.pixels.get(tile) {
+            return [0, 1, 2, 3].map(|c| f32::from(pixels[at * 4 + c]) / 255.0);
+        }
+        let coverage = self.coverage[tile].as_ref().map_or(0, |tile| tile[at]);
+        if coverage == 0 {
+            return under;
+        }
+        let mut pixel = under;
+        paint_row(&mut pixel, &[coverage], self.ink);
+        pixel
+    }
+
+    /// Lays the stroke on `row`, the layer's own straight RGBA8 pixels
+    /// from `(x, y)` to the right, as the merge will.
+    pub fn lay_row(&self, x: i32, y: i32, row: &mut [u8]) {
+        let count = (row.len() / 4) as i32;
+        let mut done = 0;
+        while done < count {
+            let at = x + done;
+            let span = (TILE - at.rem_euclid(TILE)).min(count - done);
+            if let Some((tile, from)) = self.place(at, y) {
+                let to = &mut row[done as usize * 4..(done + span) as usize * 4];
+                let from = from..from + span as usize;
+                if let Some(Some(pixels)) = self.pixels.get(tile) {
+                    to.copy_from_slice(&pixels[from.start * 4..from.end * 4]);
+                } else if let Some(coverage) = &self.coverage[tile] {
+                    let coverage = &coverage[from];
+                    if coverage.iter().any(|cover| *cover > 0) {
+                        paint_row(to, coverage, self.ink);
+                    }
+                }
+            }
+            done += span;
+        }
+    }
+
+    /// Whether the stroke lays anything on the layer pixels `rect`.
+    #[must_use]
+    pub fn touches(&self, rect: PixelRect) -> bool {
+        (rect.y0.div_euclid(TILE)..=(rect.y1 - 1).div_euclid(TILE)).any(|ty| {
+            (rect.x0.div_euclid(TILE)..=(rect.x1 - 1).div_euclid(TILE)).any(|tx| {
+                self.place(tx * TILE, ty * TILE).is_some_and(|(tile, _)| {
+                    self.coverage[tile].is_some()
+                        || self.pixels.get(tile).is_some_and(Option::is_some)
+                })
+            })
+        })
     }
 }

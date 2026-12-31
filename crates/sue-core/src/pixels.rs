@@ -42,7 +42,8 @@
 //! Samples are little-endian bytes, as in an inline raster.
 
 use std::cell::Cell;
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
+use std::sync::{Mutex, PoisonError};
 
 use miniz_oxide::deflate::compress_to_vec;
 use miniz_oxide::inflate::decompress_to_vec_with_limit;
@@ -230,15 +231,21 @@ enum Samples {
     F32(Vec<f32>),
 }
 
+/// One buffer of a raster as it was read: its samples, none when every
+/// tile is empty, and which tiles are empty.
+type ReadPart = (Option<Samples>, BTreeSet<usize>);
+
 /// A zeroed buffer of `len` samples, or an error when there is no memory
 /// for it (a damaged size must not abort the program).
 fn zeroed<T: Clone + Default>(len: usize, input: &Reader<'_>) -> Result<Vec<T>, CodecError> {
-    let mut buffer = Vec::new();
+    let mut buffer = Vec::<T>::new();
     buffer
         .try_reserve_exact(len)
         .map_err(|_| input.error(format!("a picture of {len} samples does not fit in memory")))?;
-    buffer.resize(len, T::default());
-    Ok(buffer)
+    drop(buffer);
+    // Zeroed by the system as it is written to, so the empty parts of a
+    // huge picture take no memory.
+    Ok(vec![T::default(); len])
 }
 
 enum Class {
@@ -394,12 +401,42 @@ fn decode_blob(blob: &BlobView<'_>, format: PixelFormat) -> Result<Decoded, Stri
     }
 }
 
-/// Runs `work` over `items` on as many threads as the machine has, in
+/// The bytes a write has to be for it to go to several cores: under it
+/// starting them costs more than it saves.
+pub(crate) const LARGE: usize = 8 << 20;
+
+/// Splits `data` into bands of `size` and has `work` fill each (told its
+/// place among them), on as many threads as may share it now, this one
+/// among them: where no other can start, it does them all.
+pub(crate) fn in_bands<T: Send>(
+    data: &mut [T],
+    size: usize,
+    work: impl Fn(usize, &mut [T]) + Sync,
+) {
+    let count = data.len().div_ceil(size.max(1));
+    let threads = crate::threads_to_share().min(count).min(8);
+    let bands = Mutex::new(data.chunks_mut(size.max(1)).enumerate());
+    let take = || bands.lock().unwrap_or_else(PoisonError::into_inner).next();
+    let run = || {
+        while let Some((index, band)) = take() {
+            work(index, band);
+        }
+    };
+    std::thread::scope(|scope| {
+        for _ in 1..threads {
+            let helper = std::thread::Builder::new().name("sue-pixels".to_owned());
+            if helper.spawn_scoped(scope, run).is_err() {
+                break;
+            }
+        }
+        run();
+    });
+}
+
+/// Runs `work` over `items` on as many threads as may share it now, in
 /// order. Where no thread can start (a browser), it runs here.
 fn parallel_map<I: Sync, O: Send>(items: &[I], work: impl Fn(&I) -> O + Sync) -> Vec<O> {
-    let threads = std::thread::available_parallelism()
-        .map_or(1, usize::from)
-        .min(items.len().div_ceil(4));
+    let threads = crate::threads_to_share().min(items.len().div_ceil(4));
     if threads <= 1 {
         return items.iter().map(&work).collect();
     }
@@ -603,12 +640,15 @@ impl<'a> PixelReader<'a> {
                 .ok_or_else(|| input.error("the decoded pixels exceed the preview limit"))?;
             self.remaining.set(Some(left));
         }
-        let Some(samples) = self.read_part(input, [width, height], format, Part::Samples)? else {
+        let Some((samples, mut blank)) =
+            self.read_part(input, [width, height], format, Part::Samples)?
+        else {
             return Ok(None);
         };
         let fine = if deep {
             match self.read_part(input, [width, height], format, Part::Fine)? {
-                Some(Some(Samples::U8(fine))) => {
+                Some((Some(Samples::U8(fine)), empty)) => {
+                    blank.retain(|tile| empty.contains(tile));
                     Some(fine.into_iter().map(|part| part as i8).collect())
                 }
                 Some(_) => None,
@@ -641,27 +681,35 @@ impl<'a> PixelReader<'a> {
             Some(Samples::F32(samples)) => RasterTile2D::from_f32(width, height, samples),
         };
         raster
-            .map(Some)
+            .map(|mut raster| {
+                if self.header.tile_size == TILE_SIZE {
+                    raster.set_blank_tiles(&blank);
+                }
+                Some(raster)
+            })
             .map_err(|error| input.error(error.to_string()))
     }
 
     /// Reads the tiles of one buffer of a raster of `format`: `None` for
-    /// something this build does not know, `Some(None)` when every tile is
-    /// empty.
+    /// something this build does not know, else the samples (none when
+    /// every tile is empty) and which tiles are empty.
     fn read_part(
         &self,
         input: &mut Reader<'_>,
         [width, height]: [u32; 2],
         format: PixelFormat,
         part: Part,
-    ) -> Result<Option<Option<Samples>>, CodecError> {
+    ) -> Result<Option<ReadPart>, CodecError> {
         let bpp = format.bytes_per_pixel();
         let key_width = usize::from(self.header.key_width);
         let mut solids = Vec::new();
         let mut blobs = Vec::new();
-        for rect in tiles(width, height, self.header.tile_size) {
+        let mut empty = BTreeSet::new();
+        for (index, rect) in tiles(width, height, self.header.tile_size).enumerate() {
             match input.u8()? {
-                TILE_EMPTY => {}
+                TILE_EMPTY => {
+                    empty.insert(index);
+                }
                 TILE_SOLID => solids.push((rect, input.raw(bpp)?)),
                 TILE_BLOB => {
                     let key = key_of(input.raw(key_width)?);
@@ -680,7 +728,7 @@ impl<'a> PixelReader<'a> {
             }
         }
         if solids.is_empty() && blobs.is_empty() {
-            return Ok(Some(None));
+            return Ok(Some((None, empty)));
         }
         let decoded = parallel_map(&blobs, |(_, blob)| decode_blob(blob, format));
         let len = (width as usize)
@@ -701,7 +749,7 @@ impl<'a> PixelReader<'a> {
                 Decoded::Unknown => return Ok(None),
             }
         }
-        Ok(Some(Some(samples)))
+        Ok(Some((Some(samples), empty)))
     }
 }
 

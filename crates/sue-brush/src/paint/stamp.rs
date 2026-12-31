@@ -9,7 +9,7 @@ use sue_core::JobPool;
 use super::bristles::Fan;
 use super::plan::Planned;
 use crate::buffer::Painter;
-use crate::raster::{Dab, DabShape, Disc, PixelRect, RoundTip, Shape, TipImage, Turn};
+use crate::raster::{Dab, DabShape, Disc, PixelRect, Places, RoundTip, Run, Shape, TipImage, Turn};
 use crate::texture::{StrokeTexture, Texture};
 
 /// What dabs are stamped with, owned, so a dab's coverage can be worked
@@ -31,11 +31,31 @@ pub(crate) const WORTH_SHARING: usize = 96 * 96;
 
 /// What `shape` answers for the center of every pixel of rows `rows`
 /// of `rect`, row by row.
-fn cover_rows(shape: &impl Shape, rect: PixelRect, rows: std::ops::Range<i32>, out: &mut [f32]) {
+pub(super) fn cover_rows(
+    shape: &impl Shape,
+    rect: PixelRect,
+    rows: std::ops::Range<i32>,
+    out: &mut [f32],
+) {
     let w = (rect.x1 - rect.x0) as usize;
     for (row, py) in out.chunks_mut(w.max(1)).zip(rows) {
-        for (c, px) in row.iter_mut().zip(rect.x0..rect.x1) {
-            *c = shape.coverage([px as f32 + 0.5, py as f32 + 0.5]);
+        let y = py as f32 + 0.5;
+        // The columns the shape can reach in this row.
+        let (mut from, mut to) = (0, 0);
+        if let Some((lo, hi)) = shape.span(y) {
+            let column = |x: f32| (x as i64 - i64::from(rect.x0)).clamp(0, w as i64) as usize;
+            from = column((lo - 0.5).ceil());
+            to = column((hi - 0.5).floor() + 1.0).max(from);
+        }
+        row[..from].fill(0.0);
+        row[to..].fill(0.0);
+        if from < to {
+            let x = rect.x0 + from as i32;
+            let part = &mut row[from..to];
+            match shape.even(y, x as f32 + 0.5, (x + part.len() as i32) as f32 - 0.5) {
+                Some(even) => part.fill(even),
+                None => shape.cover(y, x, part),
+            }
         }
     }
 }
@@ -300,6 +320,55 @@ impl Shape for Stamp<'_> {
         let (q, share) = self.contact(p);
         self.textured(self.dab.coverage(q) * share, p)
     }
+
+    fn span(&self, y: f32) -> Option<(f32, f32)> {
+        // A mirror in the tip's frame keeps its outline; hairs reach
+        // where they bend to.
+        if self.bristles.is_some() {
+            let bounds = self.bounds();
+            return Some((bounds.x0 as f32, bounds.x1 as f32));
+        }
+        self.dab.span(y)
+    }
+
+    fn even(&self, y: f32, from: f32, to: f32) -> Option<f32> {
+        let plain = self.texture.is_none() && self.bristles.is_none() && self.flip == [false; 2];
+        plain.then(|| self.dab.even(y, from, to)).flatten()
+    }
+
+    fn cover(&self, y: f32, x0: i32, out: &mut [f32]) {
+        match (&self.bristles, self.flip) {
+            (None, [false, false]) => self.dab.cover(y, x0, out),
+            (None, _) => {
+                let place = |x: &Run| {
+                    let mut places = Places::straight(x, y);
+                    for (i, &x) in x.iter().enumerate() {
+                        [places.x[i], places.y[i]] = self.mirrored([x, y]);
+                    }
+                    places
+                };
+                self.dab.cover_at(place, x0, out);
+            }
+            (Some(fan), [false, false]) => {
+                let at = self.dab.disc().at;
+                let place = |x: &Run| fan.contacts(x, y, at, self.turn);
+                self.dab.cover_at(place, x0, out);
+            }
+            (Some(_), _) => {
+                let place = |x: &Run| {
+                    let mut places = Places::straight(x, y);
+                    for (i, &x) in x.iter().enumerate() {
+                        ([places.x[i], places.y[i]], places.share[i]) = self.contact([x, y]);
+                    }
+                    places
+                };
+                self.dab.cover_at(place, x0, out);
+            }
+        }
+        if let Some((texture, strength)) = self.texture {
+            texture.apply_row(y.floor() as i32, x0, out, |_| strength);
+        }
+    }
 }
 
 /// Stamps `dabs` into `painter`'s part of a stroke buffer.
@@ -428,6 +497,61 @@ mod tests {
             bristles: None,
             index: 0,
         }
+    }
+
+    #[test]
+    fn rows_of_a_stamp_are_its_pixels_one_by_one() {
+        use super::super::plan::Bristles;
+        use crate::texture::{Paper, TextureSettings};
+
+        let bytes: Vec<u8> = (0..48 * 32).map(|i| (i * 7919 % 251) as u8).collect();
+        let tips = Tips {
+            pictures: &[TipImage::from_coverage(48, 32, &bytes).unwrap()],
+            edge: 0.9,
+        };
+        let paper = Paper::builtin("grain").unwrap();
+        let texture = Texture::new(&paper, TextureSettings::default());
+        let hairs = Bristles {
+            seed: 7,
+            amount: 0.8,
+            distance: 4.5,
+            pressure: 0.6,
+            lean: 0.2,
+        };
+        let mut painted = 0;
+        for tip in [None, Some(0)] {
+            for flip in [[false; 2], [true, false], [true; 2]] {
+                for bristles in [None, Some(hairs)] {
+                    for texture in [None, Some(&texture)] {
+                        for hardness in [0.2, 1.0] {
+                            let planned = Planned {
+                                disc: Disc::new([20.3, 19.6], 31.0, 0.7),
+                                aspect: 0.7,
+                                turn: Turn::along(2.0, 1.0),
+                                tip,
+                                bristles,
+                                hardness,
+                                texture_strength: 0.8,
+                                ..planned(flip)
+                            };
+                            let stamp = Stamp::new(&planned, &tips, texture);
+                            let rect = stamp.bounds();
+                            let wide = (rect.x1 - rect.x0) as usize;
+                            let mut rows = vec![9.0; wide * (rect.y1 - rect.y0) as usize];
+                            cover_rows(&stamp, rect, rect.y0..rect.y1, &mut rows);
+                            for (i, &c) in rows.iter().enumerate() {
+                                let x = rect.x0 + (i % wide) as i32;
+                                let y = rect.y0 + (i / wide) as i32;
+                                let alone = stamp.coverage([x as f32 + 0.5, y as f32 + 0.5]);
+                                assert_eq!(c, alone, "{planned:?} at {x}, {y}");
+                                painted += u32::from(c > 0.0);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assert!(painted > 50_000, "{painted}");
     }
 
     #[test]

@@ -51,6 +51,23 @@ pub trait TextureUpload {
         self.texture(key, version, size, channels, pixels, nearest)
     }
 
+    /// [`Self::texture_changed`] for an RGBA image drawn at about its own
+    /// size whose edges meet: past its last column comes its first, and
+    /// likewise down, so a view that moves over something larger sends
+    /// only what comes into sight. It keeps no smaller levels. Hosts
+    /// that only store images take it as any other.
+    fn texture_wrapped(
+        &mut self,
+        key: u64,
+        version: u64,
+        size: [u32; 2],
+        pixels: &[u8],
+        nearest: bool,
+        changed: &dyn Fn(u64) -> Option<Vec<[u32; 4]>>,
+    ) -> Option<egui::TextureId> {
+        self.texture_changed(key, version, size, 4, pixels, nearest, changed)
+    }
+
     /// The GPU that composites pictures for the screen, on the device
     /// this host draws with; `None` without one.
     fn canvas_gpu(&mut self) -> Option<&mut dyn CanvasGpu> {
@@ -550,6 +567,8 @@ struct NativeImage {
     version: u64,
     size: [u32; 2],
     nearest: bool,
+    /// Its edges meet, and it has no smaller levels.
+    wrapped: bool,
     texture: wgpu::Texture,
     /// The prepared passes that refill its smaller mip levels.
     mips: Vec<MipStep>,
@@ -603,11 +622,15 @@ fn upload_pixels(
 /// nearest when `nearest` asks for hard pixel edges (painting at 800%).
 /// Shrinking always blends between mip levels, the only way a picture shown
 /// small stays faithful to what each screen pixel covers.
-fn image_sampler(nearest: bool) -> wgpu::SamplerDescriptor<'static> {
+fn image_sampler(nearest: bool, wrapped: bool) -> wgpu::SamplerDescriptor<'static> {
     let mut sampler = wgpu::SamplerDescriptor {
         label: Some("sue-image"),
         ..Default::default()
     };
+    if wrapped {
+        sampler.address_mode_u = wgpu::AddressMode::Repeat;
+        sampler.address_mode_v = wgpu::AddressMode::Repeat;
+    }
     if !nearest {
         sampler.mag_filter = wgpu::FilterMode::Linear;
     }
@@ -1027,7 +1050,7 @@ impl TextureUpload for EguiPainter {
             let id = self.renderer.register_native_texture_with_sampler_options(
                 &self.device,
                 &view,
-                image_sampler(nearest),
+                image_sampler(nearest, false),
             );
             let mips = self.mips.steps(&self.device, texture);
             self.canvas_images.insert(
@@ -1058,20 +1081,75 @@ impl TextureUpload for EguiPainter {
         nearest: bool,
         changed: &dyn Fn(u64) -> Option<Vec<[u32; 4]>>,
     ) -> Option<egui::TextureId> {
+        self.upload(
+            key,
+            version,
+            size,
+            channels,
+            pixels,
+            (nearest, false),
+            changed,
+        )
+    }
+
+    fn texture_wrapped(
+        &mut self,
+        key: u64,
+        version: u64,
+        size: [u32; 2],
+        pixels: &[u8],
+        nearest: bool,
+        changed: &dyn Fn(u64) -> Option<Vec<[u32; 4]>>,
+    ) -> Option<egui::TextureId> {
+        self.upload(key, version, size, 4, pixels, (nearest, true), changed)
+    }
+
+    fn texture(
+        &mut self,
+        key: u64,
+        version: u64,
+        size: [u32; 2],
+        channels: u8,
+        pixels: &[u8],
+        nearest: bool,
+    ) -> Option<egui::TextureId> {
+        self.upload_whole(key, version, size, channels, pixels, (nearest, false))
+    }
+}
+
+impl EguiPainter {
+    /// Image `key` as a texture, sending only the rectangles `changed`
+    /// answers where it can; `look` is whether magnified pixels stay
+    /// crisp, and whether its edges meet (see
+    /// [`TextureUpload::texture_wrapped`]).
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the arguments of `texture_changed`, passed straight on"
+    )]
+    fn upload(
+        &mut self,
+        key: u64,
+        version: u64,
+        size: [u32; 2],
+        channels: u8,
+        pixels: &[u8],
+        look: (bool, bool),
+        changed: &dyn Fn(u64) -> Option<Vec<[u32; 4]>>,
+    ) -> Option<egui::TextureId> {
         // Only the changed rectangles go up when the texture holds this
         // picture at full size already: a stroke sends what it painted,
         // not the whole canvas every frame.
         let [width, height] = size;
         let partial = self.images.get(&key).and_then(|image| {
             let fits = image.size == size
-                && image.nearest == nearest
+                && (image.nearest, image.wrapped) == look
                 && channels == 4
                 && image.version != version
                 && pixels.len() >= width as usize * height as usize * 4;
             fits.then(|| changed(image.version)).flatten()
         });
         let Some(rects) = partial else {
-            return self.texture(key, version, size, channels, pixels, nearest);
+            return self.upload_whole(key, version, size, channels, pixels, look);
         };
         let image = self.images.get_mut(&key)?;
         let changed_rects = rects.clone();
@@ -1103,27 +1181,33 @@ impl TextureUpload for EguiPainter {
         }
         // The full size level just changed under the smaller ones: what
         // the rectangles reach of them is drawn again.
-        self.queue.submit(
-            self.mips
-                .encode(&self.device, &image.mips, size, Some(&changed_rects)),
-        );
+        if !image.mips.is_empty() {
+            self.queue.submit(self.mips.encode(
+                &self.device,
+                &image.mips,
+                size,
+                Some(&changed_rects),
+            ));
+        }
         image.version = version;
         image.used = true;
         Some(image.id)
     }
 
-    fn texture(
+    /// [`Self::upload`] of the whole image, unless it holds `version`.
+    fn upload_whole(
         &mut self,
         key: u64,
         version: u64,
         size: [u32; 2],
         channels: u8,
         pixels: &[u8],
-        nearest: bool,
+        look: (bool, bool),
     ) -> Option<egui::TextureId> {
+        let (nearest, wrapped) = look;
         if let Some(image) = self.images.get_mut(&key)
             && image.version == version
-            && image.nearest == nearest
+            && (image.nearest, image.wrapped) == look
         {
             image.used = true;
             return Some(image.id);
@@ -1134,10 +1218,9 @@ impl TextureUpload for EguiPainter {
             height: upload_size[1],
             depth_or_array_layers: 1,
         };
-        let reuse = self
-            .images
-            .get(&key)
-            .is_some_and(|image| image.size == upload_size && image.nearest == nearest);
+        let reuse = self.images.get(&key).is_some_and(|image| {
+            image.size == upload_size && (image.nearest, image.wrapped) == look
+        });
         if !reuse {
             if let Some(old) = self.images.remove(&key) {
                 self.renderer.free_texture(&old.id);
@@ -1145,7 +1228,7 @@ impl TextureUpload for EguiPainter {
             let texture = self.device.create_texture(&wgpu::TextureDescriptor {
                 label: Some("sue-image"),
                 size: extent,
-                mip_level_count: level_count(upload_size),
+                mip_level_count: if wrapped { 1 } else { level_count(upload_size) },
                 sample_count: 1,
                 dimension: wgpu::TextureDimension::D2,
                 // As egui's own textures: egui's shader takes what it samples
@@ -1160,7 +1243,7 @@ impl TextureUpload for EguiPainter {
             let texture_id = self.renderer.register_native_texture_with_sampler_options(
                 &self.device,
                 &view,
-                image_sampler(nearest),
+                image_sampler(nearest, wrapped),
             );
             let mips = self.mips.steps(&self.device, &texture);
             self.images.insert(
@@ -1169,6 +1252,7 @@ impl TextureUpload for EguiPainter {
                     version,
                     size: upload_size,
                     nearest,
+                    wrapped,
                     texture,
                     mips,
                     id: texture_id,
@@ -1194,10 +1278,12 @@ impl TextureUpload for EguiPainter {
             extent,
         );
         // Derive the smaller levels from the pixels just written.
-        self.queue.submit(
-            self.mips
-                .encode(&self.device, &image.mips, upload_size, None),
-        );
+        if !image.mips.is_empty() {
+            self.queue.submit(
+                self.mips
+                    .encode(&self.device, &image.mips, upload_size, None),
+            );
+        }
         image.version = version;
         image.used = true;
         Some(image.id)
@@ -1352,6 +1438,62 @@ mod tests {
         for (got, want) in middle.iter().zip([128_u8, 64, 200]) {
             assert!(got.abs_diff(want) <= 2, "{middle:?}");
         }
+    }
+
+    /// An image whose edges meet goes on from its other side when drawn
+    /// past them, and takes only the rectangles told to have changed.
+    #[test]
+    fn a_wrapped_picture_goes_on_from_its_other_side() {
+        let Ok(gpu) = crate::gpu::GpuContext::headless() else {
+            return;
+        };
+        let mut painter = EguiPainter::new(&gpu, wgpu::TextureFormat::Rgba8UnormSrgb);
+        let half = |left: [u8; 4], right: [u8; 4]| [left.repeat(8), right.repeat(8)].concat();
+        let (red, blue, green) = ([200, 0, 0, 255], [0, 0, 200, 255], [0, 200, 0, 255]);
+        let mut pixels = half(red, blue).repeat(16);
+        let show = |painter: &mut EguiPainter, id| {
+            let ctx = egui::Context::default();
+            let output = ctx.run_ui(egui::RawInput::default(), |ui| {
+                ui.painter().image(
+                    id,
+                    egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(16.0, 16.0)),
+                    egui::Rect::from_min_max(egui::pos2(0.5, 2.0), egui::pos2(1.5, 3.0)),
+                    egui::Color32::WHITE,
+                );
+            });
+            let shot = painter
+                .paint_offscreen(
+                    &ctx,
+                    [16, 16],
+                    egui::Color32::BLACK,
+                    output.shapes,
+                    output.textures_delta,
+                    1.0,
+                )
+                .unwrap();
+            [4, 12].map(|x| <[u8; 4]>::try_from(&shot[(8 * 16 + x) * 4..][..4]).unwrap())
+        };
+        let id = painter
+            .texture_wrapped(1, 1, [16, 16], &pixels, false, &|_| None)
+            .unwrap();
+        let near = |got: [[u8; 4]; 2], want: [[u8; 4]; 2]| {
+            let off = got.as_flattened().iter().zip(want.as_flattened());
+            assert!(
+                off.clone().all(|(a, b)| a.abs_diff(*b) <= 2),
+                "{got:?}, not {want:?}"
+            );
+        };
+        near(show(&mut painter, id), [blue, red]);
+        // Only the rectangle told goes up: the rest stays as it was.
+        pixels = half(green, green).repeat(16);
+        let again = painter
+            .texture_wrapped(1, 2, [16, 16], &pixels, false, &|since| {
+                assert_eq!(since, 1);
+                Some(vec![[0, 0, 8, 16]])
+            })
+            .unwrap();
+        assert_eq!(id, again);
+        near(show(&mut painter, id), [blue, green]);
     }
 
     /// A frame that does not draw a picture (a dialog's, in its own

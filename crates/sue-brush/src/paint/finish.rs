@@ -391,10 +391,8 @@ impl Finish<'_> {
             }
         }
         if let Some(texture) = &self.texture {
-            for (i, a) in field.alpha.iter_mut().enumerate() {
-                if *a > 0.0 {
-                    *a = texture.apply(*a, center(i));
-                }
+            for (y, row) in (rect.y0..).zip(field.alpha.chunks_mut(width.max(1))) {
+                texture.apply_all(y, rect.x0, row);
             }
         }
         if let Some(region) = self.overflow {
@@ -418,6 +416,7 @@ impl Finish<'_> {
                 field.dark = rim(
                     &field.alpha,
                     width,
+                    0,
                     edge,
                     [rect.x0, rect.y0],
                     style,
@@ -508,10 +507,12 @@ pub(super) enum Rim {
 /// this is zero. Where the wash covers only half a window it reaches
 /// one, regardless of pen pressure. The two moments also find soft
 /// edges, where coverage may equal the local mean. Only soften this
-/// mask, so pigment never spills onto empty pixels.
+/// mask, so pigment never spills onto empty pixels. The outer `pad`
+/// pixels are only looked at: what the mask holds there is not finished.
 pub(super) fn rim(
     alpha: &[f32],
     width: usize,
+    pad: usize,
     edge: WatercolorEdge,
     origin: [i32; 2],
     style: Rim,
@@ -567,13 +568,17 @@ pub(super) fn rim(
     }
     // Pooling follows the tooth of the paper. Sample in canvas space:
     // wet and dry strokes, tile edges, preview and replay must agree.
-    for (i, value) in mask.iter_mut().enumerate() {
-        if *value > 0.0 && alpha[i] > 0.0 {
-            let x = origin[0] + (i % width) as i32;
-            let y = origin[1] + (i / width) as i32;
-            let tide = tooth(x, y, 16) * 0.75 + tooth(x, y, 4) * 0.34;
-            let spread = *value * (1.0 - *value);
-            *value = unit(*value * (0.94 + 0.18 * tide) + spread * tide * 0.82);
+    let height = mask.len() / width;
+    for y in pad..height.saturating_sub(pad) {
+        for x in pad..width.saturating_sub(pad) {
+            let i = y * width + x;
+            let value = &mut mask[i];
+            if *value > 0.0 && alpha[i] > 0.0 {
+                let (x, y) = (origin[0] + x as i32, origin[1] + y as i32);
+                let tide = tooth(x, y, 16) * 0.75 + tooth(x, y, 4) * 0.34;
+                let spread = *value * (1.0 - *value);
+                *value = unit(*value * (0.94 + 0.18 * tide) + spread * tide * 0.82);
+            }
         }
     }
     mask
@@ -627,31 +632,85 @@ fn tooth(x: i32, y: i32, pitch: i32) -> f32 {
     across(y) * (1.0 - v) + across(y + 1) * v
 }
 
-/// Transpose on each pass. Accumulate coverage in double precision so
-/// sliding in from another tile does not leave a tint on a light wash.
+/// The mean over `radius` pixels each way, across and then down. The sums
+/// are in double precision, so that sliding in from another tile does not
+/// leave a tint on a light wash. Each pass keeps several sums side by
+/// side: of rows next to each other, then of a whole row of columns.
 fn smooth(values: &mut [f32], width: usize, radius: usize, scratch: &mut [f32]) {
     if radius == 0 || values.is_empty() {
         return;
     }
-    let pass = |src: &[f32], dst: &mut [f32], w: usize| {
-        let h = src.len() / w;
-        let span = (radius * 2 + 1) as f64;
-        for (y, row) in src.chunks_exact(w).enumerate() {
-            let mut sum: f64 = row.iter().take(radius).copied().map(f64::from).sum();
-            for x in 0..w {
-                if x + radius < w {
-                    sum += f64::from(row[x + radius]);
-                }
-                dst[x * h + y] = (sum / span) as f32;
-                if x >= radius {
-                    sum -= f64::from(row[x - radius]);
-                }
+    let span = (radius * 2 + 1) as f64;
+    let mut above = values.chunks_exact(width);
+    let mut below = scratch.chunks_exact_mut(width);
+    loop {
+        let from: [_; 4] = std::array::from_fn(|_| above.next());
+        let to: [_; 4] = std::array::from_fn(|_| below.next());
+        if let [Some(a), Some(b), Some(c), Some(d)] = from
+            && let [Some(e), Some(f), Some(g), Some(h)] = to
+        {
+            slide([a, b, c, d], [e, f, g, h], radius);
+            continue;
+        }
+        for (from, to) in from.into_iter().zip(to) {
+            if let (Some(from), Some(to)) = (from, to) {
+                slide([from], [to], radius);
             }
         }
-    };
-    pass(values, scratch, width);
+        break;
+    }
     let height = values.len() / width;
-    pass(scratch, values, height);
+    let row = |y: usize| &scratch[y * width..(y + 1) * width];
+    let mut sums = vec![0.0_f64; width];
+    let add = |sums: &mut [f64], row: &[f32]| {
+        for (sum, &value) in sums.iter_mut().zip(row) {
+            *sum += f64::from(value);
+        }
+    };
+    for y in 0..radius.min(height) {
+        add(&mut sums, row(y));
+    }
+    for (y, out) in values.chunks_exact_mut(width).enumerate() {
+        if y + radius < height {
+            add(&mut sums, row(y + radius));
+        }
+        for (out, sum) in out.iter_mut().zip(&sums) {
+            *out = (sum / span) as f32;
+        }
+        if y >= radius {
+            for (sum, &value) in sums.iter_mut().zip(row(y - radius)) {
+                *sum -= f64::from(value);
+            }
+        }
+    }
+}
+
+/// The mean over `radius` pixels each way along `N` rows at once.
+fn slide<const N: usize>(from: [&[f32]; N], to: [&mut [f32]; N], radius: usize) {
+    let width = from[0].len();
+    let span = (radius * 2 + 1) as f64;
+    let mut sums = [0.0_f64; N];
+    let add = |sums: &mut [f64; N], x: usize| {
+        for (sum, row) in sums.iter_mut().zip(from) {
+            *sum += f64::from(row[x]);
+        }
+    };
+    for x in 0..radius.min(width) {
+        add(&mut sums, x);
+    }
+    for x in 0..width {
+        if x + radius < width {
+            add(&mut sums, x + radius);
+        }
+        for k in 0..N {
+            to[k][x] = (sums[k] / span) as f32;
+        }
+        if x >= radius {
+            for (sum, row) in sums.iter_mut().zip(from) {
+                *sum -= f64::from(row[x - radius]);
+            }
+        }
+    }
 }
 
 /// Mix toward a concentrated stain, using the brightest channel as

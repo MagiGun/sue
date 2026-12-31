@@ -50,6 +50,14 @@ impl<S: Shape> Shape for InBand<'_, S> {
     fn coverage(&self, p: [f32; 2]) -> f32 {
         self.shape.coverage(p)
     }
+
+    fn even(&self, y: f32, from: f32, to: f32) -> Option<f32> {
+        self.shape.even(y, from, to)
+    }
+
+    fn cover(&self, y: f32, x0: i32, out: &mut [f32]) {
+        self.shape.cover(y, x0, out);
+    }
 }
 
 /// The pixels `shape`'s bounds hold.

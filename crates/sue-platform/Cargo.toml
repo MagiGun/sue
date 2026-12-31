@@ -79,7 +79,8 @@ sue-windows = { path = "windows" }
 # own; pure Rust, the x11rb winit already uses.
 # Under Wayland, pen tablets through the tablet-v2 protocol on winit's own
 # connection, joined by the one audited call in crates/sue-platform/wayland;
-# rustix's safe `poll` to wait on its socket.
+# rustix's safe `poll` to wait on its socket, and its `setpriority` for
+# the workers' place behind the interface.
 [target.'cfg(any(target_os = "linux", target_os = "freebsd", target_os = "openbsd", target_os = "netbsd", target_os = "dragonfly"))'.dependencies]
 rustix.workspace = true
 x11rb.workspace = true

@@ -196,6 +196,92 @@ mod tests {
         }
     }
 
+    /// How much of one core each built-in brush takes for a second of a
+    /// quick line (3,000 px): over 100 % it falls behind the pen there.
+    /// Then what one frame of it costs, its moving end drawn anew.
+    /// `SUE_BRUSH=<part of a name>` measures only those.
+    #[test]
+    #[ignore = "a benchmark: prints a table"]
+    fn how_long_every_brush_takes_on_one_core() {
+        use sue_brush::input::{Device, Kind, Sample, Settings};
+        use sue_brush::worker::{Brush, Canvas, StrokeWorker};
+        const FRAMES: u32 = 60;
+        let only = std::env::var("SUE_BRUSH").unwrap_or_default();
+        let sizes: Vec<f32> = std::env::var("SUE_SIZE")
+            .map(|text| text.split(' ').filter_map(|s| s.parse().ok()).collect())
+            .unwrap_or_else(|_| vec![0.0, 100.0, 400.0]);
+        let pool = Arc::new(sue_core::JobPool::new(1));
+        let toolbox = Toolbox::default();
+        let layer = RasterTile2D::blank(4096, 4096, sue_core::PixelFormat::Rgba8).expect("a layer");
+        let samples: Vec<Sample> = (0..FRAMES * 4)
+            .map(|k| {
+                let t = f64::from(k) / f64::from(FRAMES * 4);
+                let (x, y) = (550.0 + 3000.0 * t, 2000.0 + 300.0 * (t * 7.0).sin());
+                let kind = if k == 0 { Kind::Down } else { Kind::Move };
+                let pressure = (0.3 + 0.6 * (t * 3.1).sin()) as f32;
+                Sample::new(kind, [x as f32, y as f32], 1.0 + t).pressing(pressure)
+            })
+            .collect();
+        let mut rows = Vec::new();
+        for (tool, key) in [
+            (Tool::Pen, "pen"),
+            (Tool::Pencil, "pencil"),
+            (Tool::Brush, "brush"),
+            (Tool::Airbrush, "airbrush"),
+            (Tool::Decoration, "decoration"),
+            (Tool::Eraser, "eraser"),
+        ] {
+            for sub in toolbox.subs(tool) {
+                if !format!("{key}.{}", sub.name).contains(&only) {
+                    continue;
+                }
+                let base = builtin(key, &sub.name).expect("a built-in preset");
+                for size in &sizes {
+                    let mut tip = sub.tip;
+                    if *size > 0.0 {
+                        tip.size = *size;
+                    }
+                    let line = line_brush(&tip, Some(&base));
+                    let brush = Brush::new(line.preset.clone(), [0.1, 0.2, 0.5])
+                        .with(line.resources(), [0.9, 0.6, 0.1]);
+                    // `per` samples a frame, each frame waited for.
+                    let took = |per: usize| {
+                        let canvas = Canvas {
+                            snapshot: Some(layer.clone()),
+                            ..Canvas::default()
+                        };
+                        let start = sue_core::clock::Instant::now();
+                        let mut worker = StrokeWorker::start_on(
+                            Arc::clone(&pool),
+                            &brush,
+                            Settings::new(Device::Pen),
+                            canvas,
+                        );
+                        for frame in samples.chunks(per) {
+                            worker.push_all(frame);
+                            let _ = worker.poll();
+                            while worker.is_busy() || worker.waiting() > 0 {
+                                std::thread::sleep(std::time::Duration::from_micros(100));
+                                let _ = worker.poll();
+                            }
+                        }
+                        let took = start.elapsed().as_secs_f64();
+                        worker.abandon();
+                        took
+                    };
+                    let (all, framed) = (took(samples.len()), took(4));
+                    let frame = framed * 1000.0 / f64::from(FRAMES);
+                    let name = format!("{key}.{} {} px", sub.name, tip.size);
+                    rows.push((all * 100.0, frame, name));
+                }
+            }
+        }
+        rows.sort_by(|a, b| b.0.total_cmp(&a.0));
+        for (share, frame, name) in rows {
+            println!("{share:>7.0} % {frame:>7.1} ms  {name}");
+        }
+    }
+
     #[test]
     fn a_changed_tip_keeps_the_behaviours_it_has_no_word_for() {
         let base = sue_brush::presets::builtin()

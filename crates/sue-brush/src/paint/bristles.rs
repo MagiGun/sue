@@ -5,7 +5,7 @@
 //! not reset the fan.
 
 use super::math::{chance, smoothstep, unit};
-use crate::raster::Turn;
+use crate::raster::{Places, RUN, Run, Turn};
 
 /// What the planner carries to a stamp. Distance is in original brush
 /// diameters, independent of the pressure and taper of the current dab.
@@ -111,6 +111,35 @@ impl Bristles {
 }
 
 impl Fan {
+    /// [`Self::contact`] of the pixels at the columns `x` of the row at
+    /// `y`: bit for bit the same, with only the hairs looked up one by
+    /// one.
+    #[inline]
+    pub(super) fn contacts(&self, x: &Run, y: f32, center: [f32; 2], turn: Turn) -> Places {
+        let (c, s) = (turn.cos(), turn.sin());
+        let dy = y - center[1];
+        let (mut v, mut index) = ([0.0; RUN], [0.0; RUN]);
+        for i in 0..RUN {
+            v[i] = ((c * dy - s * (x[i] - center[0])) / self.width).clamp(-1.0, 1.0);
+            index[i] = (1.0 + v[i]) * (BINS as f32 * 0.5);
+        }
+        let mut share = [0.0; RUN];
+        for i in 0..RUN {
+            let k = (index[i] as usize).min(BINS - 1);
+            let (a, b) = (f32::from(self.reach[k]), f32::from(self.reach[k + 1]));
+            share[i] = (a + (b - a) * (index[i] - k as f32)) / 255.0;
+        }
+        let mut places = Places::straight(x, y);
+        for i in 0..RUN {
+            let side = self.width * (1.0 - v[i] * v[i]) * (self.skew + self.spread * v[i]);
+            let length = (c * (x[i] - center[0]) + s * dy) * self.trim * (1.0 - share[i]);
+            places.x[i] = x[i] + c * length - s * side;
+            places.y[i] = y + s * length + c * side;
+        }
+        places.share = share;
+        places
+    }
+
     /// Bend the contact in the transverse direction. Receding hairs
     /// leave less color and have shorter tips at both ends of a mark.
     /// The original bounding box remains sufficient.

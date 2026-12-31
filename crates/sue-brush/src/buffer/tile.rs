@@ -66,7 +66,31 @@ impl Combine {
                 let (a, b, full) = (old as u32, new as u32, FULL as u32);
                 // a + b (1 - a), rounded up so that dabs repeated over
                 // one place do reach full; never above full.
-                (a + (b * (full - a)).div_ceil(full)) as u16
+                // The division by 65,535 as shifts, which is exact for
+                // every product of two such numbers and has the processor
+                // do several pixels at a time.
+                let up = b * (full - a) + (full - 1);
+                (a + ((up + 1 + (up >> 16)) >> 16)) as u16
+            }
+        }
+    }
+}
+
+impl Combine {
+    /// Each of `new` combined into `old`, as [`Self::apply`] does.
+    pub(super) fn lay(self, old: &mut [u16], new: &[u16]) {
+        // A loop of its own for each, so the plain one is done several
+        // pixels at a time.
+        match self {
+            Self::Max => {
+                for (old, new) in old.iter_mut().zip(new) {
+                    *old = (*old).max(*new);
+                }
+            }
+            Self::BuildUp => {
+                for (old, new) in old.iter_mut().zip(new) {
+                    *old = self.apply(*old, *new);
+                }
             }
         }
     }
@@ -91,9 +115,8 @@ impl Tile {
         let out = &mut out[..AREA];
         match (&self.committed, &self.tail) {
             (Some(c), Some(t)) => {
-                for ((o, &c), &t) in out.iter_mut().zip(c.iter()).zip(t.iter()) {
-                    *o = combine.apply(c, t);
-                }
+                out.copy_from_slice(c);
+                combine.lay(out, t);
             }
             (Some(only), None) | (None, Some(only)) => out.copy_from_slice(only),
             (None, None) => out.fill(0),
@@ -115,6 +138,18 @@ mod tests {
         assert_eq!(TileKey::of_pixel(0, 63), TileKey { x: 0, y: 0 });
         assert_eq!(TileKey::of_pixel(-1, 64), TileKey { x: -1, y: 1 });
         assert_eq!(TileKey::of_pixel(-64, -65).origin(), [-64, -128]);
+    }
+
+    #[test]
+    fn build_up_rounds_every_share_up_exactly() {
+        let full = u64::from(FULL);
+        for old in (0..=FULL).step_by(257).chain([1, 2, FULL - 1]) {
+            for new in 0..=FULL {
+                let left = u64::from(new) * (full - u64::from(old));
+                let expected = u64::from(old) + left.div_ceil(full);
+                assert_eq!(u64::from(Combine::BuildUp.apply(old, new)), expected);
+            }
+        }
     }
 
     #[test]

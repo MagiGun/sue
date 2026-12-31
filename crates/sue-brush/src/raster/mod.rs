@@ -35,8 +35,10 @@ mod ribbon;
 mod tip;
 
 pub use capsule::Capsule;
+pub(crate) use dab::Places;
 pub use dab::{Dab, DabShape, DabWalker, Turn};
 pub use image::TipImage;
+pub(crate) use image::{RUN, Run};
 pub use ribbon::{Ribbon, RibbonPoint};
 pub use tip::RoundTip;
 
@@ -168,6 +170,23 @@ pub trait Shape {
 
     /// The coverage at the pixel center `p`, 0 to 1.
     fn coverage(&self, p: [f32; 2]) -> f32;
+
+    /// The coverage every pixel center of the row at `y` from `from` to
+    /// `to` (both included) has, when it is the same all along and a
+    /// look at the two ends shows it: the solid middle of a big brush.
+    fn even(&self, y: f32, from: f32, to: f32) -> Option<f32> {
+        let _ = (y, from, to);
+        None
+    }
+
+    /// [`Self::coverage`] at the center of each pixel of the row at `y`,
+    /// from column `x0` on, into `out`: bit for bit the same, but in one
+    /// loop the processor can do several pixels of at a time.
+    fn cover(&self, y: f32, x0: i32, out: &mut [f32]) {
+        for (x, out) in (x0..).zip(out) {
+            *out = self.coverage([x as f32 + 0.5, y]);
+        }
+    }
 }
 
 /// `lo <= c * x + e <= hi` as a range of `x`; the whole line when `c` is

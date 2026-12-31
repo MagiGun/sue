@@ -938,6 +938,9 @@ impl RasterPatch {
     #[must_use]
     pub fn read(raster: &RasterTile2D, x: u32, y: u32, width: u32, height: u32) -> Option<Vec<u8>> {
         let (stride, pixel, row) = patch_layout(raster, x, y, width, height)?;
+        if raster.is_blank_over([x, y, x + width, y + height]) {
+            return Some(vec![0; row * height as usize]);
+        }
         let bytes = raster.bytes()?;
         let mut out = Vec::with_capacity(row * height as usize);
         for line in 0..height as usize {
@@ -1161,6 +1164,9 @@ impl RasterEdit {
             patch_layout(raster, patch.x, patch.y, patch.width, patch.height)
                 .ok_or_else(|| TxnError::new("the patch does not fit the raster"))?;
         }
+        if self.write_wide(raster, after) {
+            return Ok(());
+        }
         if after {
             for patch in &mut self.patches {
                 patch.heal(raster);
@@ -1172,6 +1178,70 @@ impl RasterEdit {
             }
         }
         Ok(())
+    }
+}
+
+impl RasterEdit {
+    /// Writes a large edit (a stroke of a big brush over a big canvas) on
+    /// several cores, each a band of the raster's rows. `false`, and
+    /// nothing done, for a small one and for one with 16-bit samples.
+    /// Every patch was checked to fit `raster`.
+    fn write_wide(&self, raster: &mut RasterTile2D, after: bool) -> bool {
+        let (stride, pixel) = (
+            raster.width() as usize * raster.format().bytes_per_pixel(),
+            raster.format().bytes_per_pixel(),
+        );
+        let source = |patch: &'_ RasterPatch| -> usize {
+            if after {
+                patch.after.len()
+            } else {
+                patch.before.len()
+            }
+        };
+        let whole = |patch: &RasterPatch| {
+            patch.fine.is_none()
+                && source(patch) == patch.width as usize * patch.height as usize * pixel
+        };
+        if self.patches.iter().map(source).sum::<usize>() < crate::pixels::LARGE
+            || raster.fine().is_some()
+            || !self.patches.iter().all(whole)
+        {
+            return false;
+        }
+        let Some(bytes) = raster.bytes_mut_over(self.patches.iter().map(RasterPatch::rect)) else {
+            return false;
+        };
+        let rows = crate::pixels::TILE_SIZE as usize;
+        // The patches each band has a part of, in order.
+        let mut parts = vec![Vec::new(); bytes.len().div_ceil(rows * stride)];
+        for (index, patch) in self.patches.iter().enumerate() {
+            let (top, end) = (patch.y as usize, (patch.y + patch.height) as usize);
+            for part in &mut parts[top / rows..end.div_ceil(rows)] {
+                part.push(index);
+            }
+        }
+        crate::pixels::in_bands(bytes, rows * stride, |index, band| {
+            let top = index * rows;
+            let end = top + band.len() / stride;
+            // In the order one core would write them: where patches lie on
+            // each other the last one stays.
+            let write = |index: &usize| {
+                let patch = &self.patches[*index];
+                let source = if after { &patch.after } else { &patch.before };
+                let (y, row) = (patch.y as usize, patch.width as usize * pixel);
+                for line in y.max(top)..(y + patch.height as usize).min(end) {
+                    let at = (line - top) * stride + patch.x as usize * pixel;
+                    let from = (line - y) * row;
+                    band[at..at + row].copy_from_slice(&source[from..from + row]);
+                }
+            };
+            if after {
+                parts[index].iter().for_each(write);
+            } else {
+                parts[index].iter().rev().for_each(write);
+            }
+        });
+        true
     }
 }
 
@@ -1270,6 +1340,75 @@ mod tests {
                 .apply(&mut arena, ReplaceComponent::new(text_id, wide, "Oops"))
                 .is_err()
         );
+    }
+
+    /// A large edit goes to several cores and leaves what one would: where
+    /// patches lie on each other the last stays, undo restores every
+    /// byte, and only the tiles written count as changed.
+    #[test]
+    fn a_large_edit_writes_and_undoes_exactly() {
+        let [width, height] = [2000_u32, 1700];
+        let blank = RasterTile2D::blank(width, height, PixelFormat::Rgba8).unwrap();
+        let first = RasterPatch::read(&blank, 1990, 1690, 10, 10).unwrap();
+        assert!(first.iter().all(|byte| *byte == 0));
+        let mut arena = Arena::new();
+        let layer = arena.spawn("layer", blank);
+        let id = arena.get(layer).unwrap().id();
+        let raster = |arena: &Arena| {
+            let entity = arena.get(layer).unwrap();
+            let part = entity.component(ComponentKind::RasterTile2D).unwrap();
+            part.as_raster().unwrap().clone()
+        };
+        let patch = |[x, y, w, h]: [u32; 4], before: u8, after: u8| RasterPatch {
+            x,
+            y,
+            width: w,
+            height: h,
+            before: vec![before; (w * h * 4) as usize],
+            after: vec![after; (w * h * 4) as usize],
+            fine: None,
+        };
+        let patches = vec![
+            patch([0, 0, 1600, 1500], 0, 7),
+            patch([700, 250, 900, 1300], 7, 9),
+            // Below the first: 1,500 is its last row.
+            patch([3, 1600, 10, 90], 0, 11),
+        ];
+        assert!(patches.iter().map(|p| p.after.len()).sum::<usize>() > crate::pixels::LARGE);
+        let start = raster(&arena);
+        let mut expected = vec![0_u8; (width * height * 4) as usize];
+        for patch in &patches {
+            for y in patch.y..patch.y + patch.height {
+                let at = ((y * width + patch.x) * 4) as usize;
+                expected[at..at + patch.width as usize * 4].fill(patch.after[0]);
+            }
+        }
+        let mut edit = RasterEdit::new(id, "Stroke", patches);
+        edit.apply(&mut arena).unwrap();
+        let painted = raster(&arena);
+        assert!(painted.bytes().unwrap() == expected);
+        assert!(!painted.is_blank_over([0, 0, 300, 300]));
+        assert!(painted.is_blank_over([1800, 0, 2000, 1700]));
+        // `painted` still holds the pixels, as a save does: undo writes a
+        // copy of its own.
+        edit.revert(&mut arena).unwrap();
+        assert!(painted.bytes().unwrap() == expected);
+        // 1,500 to 1,550 of the second patch was clear before it.
+        let undone = raster(&arena);
+        for y in 0..height {
+            for x in (0..width).step_by(13) {
+                let at = ((y * width + x) * 4) as usize;
+                let was = if (700..1600).contains(&x) && (1500..1550).contains(&y) {
+                    7
+                } else {
+                    0
+                };
+                assert_eq!(undone.bytes().unwrap()[at], was, "{x}, {y}");
+            }
+        }
+        assert_eq!(start.tile_revisions().len(), undone.tile_revisions().len());
+        edit.apply(&mut arena).unwrap();
+        assert!(raster(&arena).bytes().unwrap() == expected);
     }
 
     #[test]

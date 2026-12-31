@@ -347,7 +347,7 @@ impl HardwareCapabilities {
         #[cfg(target_arch = "wasm32")]
         let logical_cores = crate::web::page::logical_cores();
         #[cfg(not(target_arch = "wasm32"))]
-        let logical_cores = std::thread::available_parallelism().map_or(1, usize::from);
+        let logical_cores = sue_core::cores();
         Self {
             logical_cores,
             display_refresh_hz: Self::DEFAULT_REFRESH_HZ,
