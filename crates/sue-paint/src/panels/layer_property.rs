@@ -898,15 +898,17 @@ impl SuePaint {
         only.sub_color = None;
         let [ox, oy] = info_offset(entity);
         let label = tr!("apply-expression-color");
-        let shown = doc::rewrite_deep(arena, id, &label, |pixels, width, _| {
+        let shown = doc::rewrite_over(arena, id, &label, [ox, oy], None, |pixels, over| {
             crate::at_depth!(pixels, pixels => {
-                for (index, pixel) in pixels.as_chunks_mut::<4>().0.iter_mut().enumerate() {
-                    if pixel[3] == 0 {
-                        continue;
+                let rows = pixels.chunks_mut(over.size[0] as usize * 4);
+                for (row, y) in rows.zip(over.at[1]..) {
+                    for (pixel, x) in row.as_chunks_mut::<4>().0.iter_mut().zip(over.at[0]..) {
+                        if pixel[3] == 0 {
+                            continue;
+                        }
+                        let [x, y] = [x, y].map(|at| at.max(0) as u32);
+                        *pixel = doc::samples_of(only.apply(doc::unit_of(pixel), x, y));
                     }
-                    let x = (index as i64 % i64::from(width) + ox).max(0) as u32;
-                    let y = (index as i64 / i64::from(width) + oy).max(0) as u32;
-                    *pixel = doc::samples_of(only.apply(doc::unit_of(pixel), x, y));
                 }
             });
         });
@@ -923,13 +925,11 @@ impl SuePaint {
         };
         Self::apply(
             cx,
-            doc::Edit::new(&label)
-                .then(pixels)
-                .then(sue_core::txn::SetProperty::new(
-                    id,
-                    effects::EXPRESSION,
-                    0_i64,
-                )),
+            pixels.then(sue_core::txn::SetProperty::new(
+                id,
+                effects::EXPRESSION,
+                0_i64,
+            )),
         );
     }
 

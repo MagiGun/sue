@@ -2728,7 +2728,7 @@ fn step_00_52_47_material_palette_search_and_tags() {
     let thumbs = material_thumbnails(&mut paint);
     assert!(thumbs.len() > 4, "Sue Paint's own materials: {thumbs:?}");
     let seen = names(&mut paint);
-    shows_all(&seen, &["Search names and tags"], "Material");
+    shows_all(&seen, &["Search materials"], "Material");
     // A material picked shows its tags.
     let (_, first) = thumbs[0].clone();
     click_with(&mut paint, first.center(), egui::Modifiers::NONE);

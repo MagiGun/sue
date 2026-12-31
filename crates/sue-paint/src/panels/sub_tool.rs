@@ -26,7 +26,8 @@ pub(crate) use sample::StrokeSamples;
 /// The height of Tool Property's sample stroke.
 const STROKE_PREVIEW: f32 = 48.0;
 
-/// The width of a sub tool's sample stroke in the Sub Tool list.
+/// The width of a sub tool's sample stroke in the Sub Tool list, where
+/// the names leave that much.
 const SAMPLE_WIDTH: f32 = 88.0;
 
 /// How tall the Sub Tool palette's list shows in `room`: all of it when
@@ -54,6 +55,27 @@ fn landing(rows: &[(usize, Rect)], pointer: Pos2) -> Option<usize> {
         .find(|(_, rect)| pointer.y < rect.center().y)
         .map(|(index, _)| *index)
         .or(Some(first.0))
+}
+
+/// Tabs that want to be `wants` wide in a bar of `width`, from its top
+/// left corner: side by side, and in a row below where one does not fit.
+/// With them how many rows there are.
+fn tab_rows(wants: &[f32], width: f32, tall: f32) -> (Vec<Rect>, usize) {
+    let mut at = Pos2::ZERO;
+    let tabs = wants.iter().map(|want| {
+        let want = want.min(width);
+        if at.x > 0.0 && at.x + want > width {
+            at = pos2(0.0, at.y + tall);
+        }
+        let tab = Rect::from_min_size(at, vec2(want, tall));
+        at.x = tab.right();
+        tab
+    });
+    let tabs: Vec<Rect> = tabs.collect();
+    let rows = tabs
+        .last()
+        .map_or(1, |tab| (tab.top() / tall).round() as usize + 1);
+    (tabs, rows)
 }
 
 fn followed_sub_tool(slot: usize, group: usize) -> Id {
@@ -150,20 +172,12 @@ impl SuePaint {
         let released = inner.ctx().input(|input| input.pointer.any_released());
         let dragging = egui::DragAndDrop::payload::<ToolDrag>(inner.ctx()).map(|drag| *drag);
         // The group tabs: flat tabs on a bar, the shown group's in the
-        // panel's fill.
+        // panel's fill. Those that do not fit go on in a row below.
         let mut chips: Vec<(usize, Rect)> = Vec::new();
         let mut menu_on_group = None;
         let groups = entry.groups();
         if !groups.is_empty() {
-            let (strip, _) = inner
-                .allocate_exact_size(vec2(inner.available_width(), density.row()), Sense::hover());
             let painter = inner.painter().clone();
-            painter.rect_filled(strip, egui::CornerRadius::ZERO, theme.pill);
-            painter.hline(
-                strip.x_range(),
-                sue_wm::ui::snap_line(strip.bottom() - sue_wm::ui::hairline_width()),
-                theme.hairline(),
-            );
             let names: Vec<String> = groups
                 .iter()
                 .map(|found| crate::localize(&found.name))
@@ -179,18 +193,21 @@ impl SuePaint {
                         + pad * 2.0
                 })
                 .collect();
-            // Tabs too wide for the bar share it evenly, their names cut.
-            let total: f32 = wants.iter().sum();
-            let share = strip.width() / names.len() as f32;
-            let mut left = strip.left();
+            let tall = density.row();
+            let (tabs, lines) = tab_rows(&wants, inner.available_width(), tall);
+            let (strip, _) = inner.allocate_exact_size(
+                vec2(inner.available_width(), tall * lines as f32),
+                Sense::hover(),
+            );
+            painter.rect_filled(strip, egui::CornerRadius::ZERO, theme.pill);
+            painter.hline(
+                strip.x_range(),
+                sue_wm::ui::snap_line(strip.bottom() - sue_wm::ui::hairline_width()),
+                theme.hairline(),
+            );
             for (group, name) in names.iter().enumerate() {
-                let width = if total <= strip.width() {
-                    wants[group]
-                } else {
-                    share
-                };
-                let tab = Rect::from_min_size(pos2(left, strip.top()), vec2(width, strip.height()));
-                left += width;
+                let tab = tabs[group].translate(strip.min.to_vec2());
+                let width = tab.width();
                 let chosen = group == shown_group;
                 let response = inner.interact(
                     tab,
@@ -302,6 +319,23 @@ impl SuePaint {
             inner.spacing().item_spacing.y,
             inner.available_height(),
         );
+        // In a narrow palette the samples make room for the longest name,
+        // in steps: a palette being resized does not draw them all anew
+        // at every point.
+        let strong = theme.text_font(TextRole::BodyStrong);
+        let longest = names
+            .iter()
+            .map(|name| {
+                let words = inner.painter();
+                let words = words.layout_no_wrap(name.clone(), strong.clone(), theme.text);
+                words.size().x
+            })
+            .fold(0.0_f32, f32::max);
+        let scroll = inner.spacing().scroll.allocated_width();
+        let room = inner.available_width() - scroll - half_pad * 2.0 - pad;
+        let step = SAMPLE_WIDTH / 8.0;
+        let sample_width =
+            (((room - longest) / step).floor() * step).clamp(SAMPLE_WIDTH / 2.0, SAMPLE_WIDTH);
         egui::ScrollArea::vertical()
             .id_salt(("sue-paint-subs", slot, shown_group))
             .auto_shrink([false, false])
@@ -369,7 +403,7 @@ impl SuePaint {
                         // Drawn at the display's own pixels, so the
                         // stroke is as sharp at 2.0 scale as at 1.0.
                         let scale = ui.ctx().pixels_per_point();
-                        let points = vec2(SAMPLE_WIDTH, tall - half_pad - half_pad);
+                        let points = vec2(sample_width, tall - half_pad - half_pad);
                         let size = [
                             ((points.x * scale).round() as u32).clamp(40, 1800),
                             ((points.y * scale).round() as u32).max(8),
@@ -394,7 +428,7 @@ impl SuePaint {
                                 },
                             );
                         }
-                        name_left += SAMPLE_WIDTH + pad;
+                        name_left += sample_width + pad;
                     }
                     let font = if chosen {
                         theme.text_font(TextRole::BodyStrong)
@@ -962,6 +996,24 @@ fn sub_tool_menu() -> Vec<MenuItem> {
 mod tests {
     use super::*;
     use crate::tools::{Tool, Toolbox};
+
+    #[test]
+    fn group_tabs_that_do_not_fit_go_on_in_a_row_below() {
+        let (tabs, rows) = tab_rows(&[60.0, 80.0, 50.0], 200.0, 24.0);
+        assert_eq!(rows, 1);
+        assert_eq!(
+            tabs[2],
+            Rect::from_min_size(pos2(140.0, 0.0), vec2(50.0, 24.0))
+        );
+        let (tabs, rows) = tab_rows(&[60.0, 80.0, 70.0, 300.0], 200.0, 24.0);
+        assert_eq!(rows, 3);
+        assert_eq!(tabs[2].min, pos2(0.0, 24.0));
+        // One wider than the bar has a row of its own and is cut.
+        assert_eq!(
+            tabs[3],
+            Rect::from_min_size(pos2(0.0, 48.0), vec2(200.0, 24.0))
+        );
+    }
 
     /// The columns of a `width` wide sample between the first and the
     /// last inked one that hold no ink at all: a stroke drawn in one go

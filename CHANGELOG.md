@@ -1030,6 +1030,12 @@ Writer and Sue VE are gone. Sue is now free software under the AGPL.
   as Enter does. Before, Undo could leave pixels behind.
 - `Esc` answers a question such as "Do you want to save it?" while the
   Render Queue is open. It used to close the Render Queue behind it.
+- Names fit where they are shown. The groups of a tool (Decoration has
+  six) go on in a second row instead of shrinking to one letter, brush
+  samples make room for long names, and setting names are written a
+  little smaller before they are cut.
+- New stays where it is when you pick another kind of project. It
+  jumped to the top of the window.
 - Long dialogs such as Gradient Map take the room there is, in the
   browser, on tablets and inside Sue's window. They were cut off after
   400 points and had to be scrolled. Manage Fonts lost the empty strip

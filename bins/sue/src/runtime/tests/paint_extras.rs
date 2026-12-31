@@ -1077,7 +1077,7 @@ fn materials_are_searched_tagged_and_dragged_onto_the_canvas() {
     kept.step(vec![egui::Event::Text("sky, night".to_owned())]);
     kept.key(egui::Key::Enter, Modifiers::NONE);
     kept.settle(4);
-    kept.click("Search names and tags", None);
+    kept.click("Search materials", None);
     kept.step(vec![egui::Event::Text("night".to_owned())]);
     kept.settle(4);
     let found: Vec<String> = kept

@@ -178,8 +178,8 @@ pub(super) fn row_label(ui: &Ui, theme: &Theme, rect: Rect, label: &str, ink: Co
 }
 
 /// Paints a row's `label` in Body, in `ink`, its capitals centered on
-/// `rect` and cut short with an ellipsis where it is wider. `true` when
-/// it was cut.
+/// `rect`; in Caption where only that fits, and cut short with an ellipsis
+/// where it is wider still. `true` when it was cut.
 pub(super) fn paint_row_label(
     painter: &Painter,
     theme: &Theme,
@@ -190,8 +190,15 @@ pub(super) fn paint_row_label(
     if label.is_empty() || rect.width() <= 0.0 {
         return false;
     }
-    let font = theme.text_font(TextRole::Body);
-    let galley = super::input::line(painter, label, font.clone(), rect.width());
+    let mut font = theme.text_font(TextRole::Body);
+    let mut galley = super::input::line(painter, label, font.clone(), rect.width());
+    if galley.elided {
+        let small = theme.text_font(TextRole::Caption);
+        let smaller = super::input::line(painter, label, small.clone(), rect.width());
+        if !smaller.elided {
+            (font, galley) = (small, smaller);
+        }
+    }
     let cut = galley.elided;
     painter.galley(
         pos2(

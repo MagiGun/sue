@@ -862,7 +862,7 @@ fn sue_paint_object_tool_loops_boxes_and_restyles_vector_lines() {
 
     // Mode: Free transform; the bottom right corner dragged right moves
     // only that corner, so the top line keeps its length.
-    d.click_text("Free Transform");
+    d.click_text("Free");
     let [_, _, right, bottom] = sue_paint::vector::bounds(&stretched, &[0, 1]).unwrap();
     let corner = screen([right, bottom]);
     d.drag(

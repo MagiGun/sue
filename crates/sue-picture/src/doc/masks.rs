@@ -17,6 +17,7 @@ use sue_model::picture::{self, LayerStyle};
 
 use super::{Edit, raster, size_of};
 use crate::select::Selection;
+use crate::transform::blocks;
 
 /// The relation from a layer to its mask.
 pub const MASK: &str = "sue.paint.mask";
@@ -241,26 +242,20 @@ pub fn delete_mask(arena: &Arena, layer: EntityId) -> Option<Edit> {
     Some(Edit::new(tr!("delete-mask")).then(DespawnEntity::new(mask)))
 }
 
-/// `tile` with its alpha cut down by the mask `shape`, which sits at
-/// minus `shift` from it.
-fn masked<S: Depth>(
-    tile: &RasterTile2D,
-    shape: &RasterTile2D,
-    shift: [i64; 2],
-) -> Result<RasterTile2D, String> {
-    let mut pixels = S::read(tile)
-        .ok_or(tr!("the-layer-has-no-pixels"))?
-        .into_owned();
-    let width = tile.width() as usize;
+/// Cuts the alpha of `pixels`, `width` wide and starting at `at` of the
+/// mask `shape`, down by it.
+fn cut_down<S: Depth>(pixels: &mut [S], width: u32, shape: &RasterTile2D, at: [i64; 2]) {
     let full = u64::from(S::FULL.raw());
-    for (index, pixel) in pixels.as_chunks_mut::<4>().0.iter_mut().enumerate() {
-        let (x, y) = ((index % width) as i64, (index / width) as i64);
-        let shown = S::of_unit(cover(shape, x + shift[0], y + shift[1]));
-        let alpha = u64::from(pixel[3].raw()) * u64::from(shown.raw());
-        pixel[3] = S::of_raw(((alpha + full / 2) / full) as u32);
+    for (row, y) in pixels.chunks_mut(width as usize * 4).zip(at[1]..) {
+        for (pixel, x) in row.as_chunks_mut::<4>().0.iter_mut().zip(at[0]..) {
+            if pixel[3].raw() == 0 {
+                continue;
+            }
+            let shown = S::of_unit(cover(shape, x, y));
+            let alpha = u64::from(pixel[3].raw()) * u64::from(shown.raw());
+            pixel[3] = S::of_raw(((alpha + full / 2) / full) as u32);
+        }
     }
-    S::raster(tile.width(), tile.height(), PixelFormat::Rgba8, pixels)
-        .map_err(|error| error.to_string())
 }
 
 /// The edit that applies `layer`'s mask to its pixels, then deletes it.
@@ -285,18 +280,16 @@ pub fn apply_mask(arena: &Arena, layer: EntityId) -> Result<Edit, String> {
         .unwrap_or_default();
     let at = mask_offset(arena, layer).unwrap_or(base);
     let shift = [base[0] - at[0], base[1] - at[1]];
-    let applied = if crate::depth::is_deep(arena, layer) {
-        masked::<u16>(tile, shape, shift)
-    } else {
-        masked::<u8>(tile, shape, shift)
-    }?;
-    Ok(Edit::new(tr!("apply-mask-to-layer"))
-        .then(sue_core::txn::ReplaceComponent::new(
-            layer,
-            applied,
-            tr!("apply-mask-to-layer"),
-        ))
-        .then(DespawnEntity::new(mask)))
+    let label = tr!("apply-mask-to-layer");
+    let size = [tile.width(), tile.height()];
+    let tiles = blocks([0, 0, size[0], size[1]], size).collect();
+    let cut = super::rewrite::change_tiles(tile, layer, &label, tiles, |pixels, rect| {
+        let at = [0, 1].map(|i| i64::from(rect[i]) + shift[i]);
+        crate::at_depth!(pixels, pixels => cut_down(pixels, rect[2] - rect[0], shape, at));
+    });
+    // Nothing to cut where the mask shows all there is.
+    let cut = cut.unwrap_or_else(|| Edit::new(&label));
+    Ok(cut.then(DespawnEntity::new(mask)))
 }
 
 #[cfg(test)]
@@ -345,5 +338,65 @@ mod tests {
         assert_eq!(shown(&arena, picture), vec![255, 128, 0, 255]);
         history.undo(&mut arena).unwrap();
         assert_eq!(mask_of(&arena, layer), None, "undo takes it away");
+    }
+
+    /// Over more than one tile, of both depths, with a mask that is not
+    /// where its layer is: each pixel is cut by what the mask shows there,
+    /// and undo brings all of it back.
+    #[test]
+    fn an_applied_mask_cuts_every_tile_as_it_showed() {
+        for deep in [false, true] {
+            let mut arena = Arena::new();
+            let mut history: sue_core::UndoStack<Arena> = sue_core::UndoStack::new();
+            let (edit, picture) = create(&NewPicture {
+                width: 700,
+                height: 600,
+                paper: None,
+                deep,
+                ..NewPicture::default()
+            })
+            .unwrap();
+            history.apply(&mut arena, edit).unwrap();
+            let layer = layers(&arena, picture)[0].id;
+            let edit = crate::doc::rewrite_deep(&arena, layer, "paint", |pixels, width, _| {
+                crate::at_depth!(pixels, pixels => {
+                    let full = pixels.len();
+                    for (index, pixel) in pixels.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+                        let share = (index % width as usize) as f32 / 700.0;
+                        *pixel = crate::doc::samples_of([share, 0.5, 1.0 - share, share]);
+                    }
+                    assert_eq!(full, 700 * 600 * 4);
+                });
+            });
+            history
+                .apply(&mut arena, Edit::new("paint").then(edit.unwrap().unwrap()))
+                .unwrap();
+            let show = |x: i64, y: i64| ((x / 7 + y / 5) % 11) as f32 / 10.0;
+            let (edit, mask) = new_mask(&arena, layer, show).unwrap();
+            history.apply(&mut arena, edit).unwrap();
+            let place = Edit::new("move")
+                .then(SetProperty::new(mask, "layer.x", 37_i64))
+                .then(SetProperty::new(mask, "layer.y", -21_i64));
+            history.apply(&mut arena, place).unwrap();
+            let before = raster(&arena, layer).unwrap().clone();
+            let shape = raster(&arena, mask).unwrap().clone();
+            assert_eq!(before.is_deep(), deep);
+            let edit = apply_mask(&arena, layer).unwrap();
+            history.apply(&mut arena, edit).unwrap();
+            assert_eq!(mask_of(&arena, layer), None);
+            let after = raster(&arena, layer).unwrap();
+            // Two roundings: of what the mask shows and of the product.
+            let step = if deep { 2.0 / 65535.0 } else { 1.01 / 255.0 };
+            for y in 0..600_i64 {
+                for x in 0..700_i64 {
+                    let want = cover(&before, x, y) * cover(&shape, x - 37, y + 21);
+                    let is = cover(after, x, y);
+                    assert!((is - want).abs() <= step, "{x} {y}: {is}, not {want}");
+                }
+            }
+            history.undo(&mut arena).unwrap();
+            assert_eq!(raster(&arena, layer), Some(&before));
+            assert_eq!(mask_of(&arena, layer), Some(mask));
+        }
     }
 }
