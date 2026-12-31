@@ -12,7 +12,7 @@ use sue_core::{Arena, EntityId, PixelFormat, RasterTile2D};
 use sue_platform::CanvasGpu;
 
 use super::gpu::{GpuCompositor, LayerFilter};
-use super::gpu_tests::{noise, picture, with_own_canvas};
+use super::gpu_tests::{noise, picture, with_quick_canvas};
 use super::{RenderOptions, render_view};
 use crate::doc;
 use crate::filters::Filter;
@@ -85,7 +85,7 @@ fn check(filters: &[(Filter, f64, u8, f64)]) {
         x < 120 && y < 90
     });
     let mut compositor = GpuCompositor::new(11);
-    with_own_canvas(|canvas| {
+    with_quick_canvas(|canvas| {
         let mut render = |compositor: &mut GpuCompositor| {
             compositor
                 .render(canvas, &arena, picture, RenderOptions::default(), None)
@@ -254,7 +254,7 @@ fn check_layer(
         selection.map(|selection| Arc::new(crate::filter_preview::cover(selection, size, [0, 0])));
     let lent = mask.as_ref().map(LayerFilter::lend_mask);
     let mut compositor = GpuCompositor::new(12);
-    with_own_canvas(|canvas| {
+    with_quick_canvas(|canvas| {
         for &(filter, mean, worst, over) in filters {
             assert!(
                 GpuCompositor::previews_filter_on(&filter, size, selection.is_some()),
@@ -490,7 +490,7 @@ fn a_filter_changed_while_drawn_in_parts_shows_the_new_one() {
         .unwrap()
         .to_vec();
     let mut compositor = GpuCompositor::new(13);
-    with_own_canvas(|canvas| {
+    with_quick_canvas(|canvas| {
         let first = Filter::MotionBlur {
             angle: 0.0,
             distance: 200.0,
@@ -562,7 +562,7 @@ fn unsharp_mask_on_the_gpu_misses_only_where_its_blur_does() {
         .unwrap()
         .to_vec();
     let mut compositor = GpuCompositor::new(15);
-    with_own_canvas(|canvas| {
+    with_quick_canvas(|canvas| {
         let mut drawn = |filter: Filter| {
             compositor.set_filter_preview(Some(LayerFilter::new(layer, filter)));
             for _ in 0..4000 {
@@ -653,7 +653,7 @@ fn check_area(view: Option<[u32; 4]>, strip: u64, filters: &[(Filter, f64, u8, f
         ]
     });
     let mut compositor = GpuCompositor::new(14);
-    with_own_canvas(|canvas| {
+    with_quick_canvas(|canvas| {
         canvas.set_filter_strip_bytes(Some(strip));
         for &(filter, mean, worst, over) in filters {
             compositor.set_filter_preview(Some(LayerFilter {

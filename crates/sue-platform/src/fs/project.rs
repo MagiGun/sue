@@ -36,10 +36,19 @@ impl Destination {
     ///
     /// # Errors
     /// Returns an error if the chosen location is not a regular file or
-    /// cannot be opened. Only a missing name permits a new project.
+    /// cannot be opened. Only a missing name permits a new project: also
+    /// one in a folder whose own name a file has taken, which some systems
+    /// tell apart (writing it is what fails then).
     pub fn capture(path: &Path) -> io::Result<Self> {
         match fs::metadata(path) {
-            Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(Self(None)),
+            Err(err)
+                if matches!(
+                    err.kind(),
+                    io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+                ) =>
+            {
+                return Ok(Self(None));
+            }
             Err(err) => return Err(err),
             Ok(meta) if !meta.is_file() => return Err(changed()),
             Ok(_) => {}

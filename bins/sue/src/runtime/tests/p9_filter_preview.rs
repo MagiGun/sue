@@ -46,14 +46,14 @@ fn paint_pattern(paint: &mut PaintDriver, layer: sue_core::EntityId) {
 /// canvas showing it.
 fn studio(tag: &str, on_gpu: bool) -> Option<(PaintDriver, sue_core::EntityId, Option<u64>)> {
     let headless = if on_gpu {
-        match GpuContext::headless_for_tests() {
+        match GpuContext::quick_for_tests() {
             Ok(gpu) => {
                 println!("filter preview on {}", gpu.adapter_label());
                 let canvas = GpuCanvas::new(&gpu);
                 Some(HeadlessGpu { _gpu: gpu, canvas })
             }
             Err(error) => {
-                println!("skipped on the GPU: no GPU adapter to test on ({error})");
+                println!("skipped on the GPU: {error}");
                 return None;
             }
         }

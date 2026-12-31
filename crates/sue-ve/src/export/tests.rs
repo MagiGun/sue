@@ -21,6 +21,16 @@ fn scratch(name: &str) -> PathBuf {
     ))
 }
 
+/// `true`, with a word on it, where the system has no encoder to make the
+/// sample movie with: on Linux and macOS without an `ffmpeg` program.
+fn no_mp4() -> bool {
+    let missing = !sue_platform::movie::mp4_available();
+    if missing {
+        println!("skipped: this system writes no MP4");
+    }
+    missing
+}
+
 /// A project with the sample movie on V1 and its sound linked on A1.
 fn project(width: u32, height: u32, seconds: f64) -> (Arena, EntityId, EntityId, PathBuf) {
     let path = scratch(&format!("bars-{width}.mp4"));
@@ -48,6 +58,9 @@ fn project(width: u32, height: u32, seconds: f64) -> (Arena, EntityId, EntityId,
 
 #[test]
 fn an_imported_movie_has_its_facts() {
+    if no_mp4() {
+        return;
+    }
     let (arena, _, movie, path) = project(320, 180, 2.0);
     let entity = arena.get_by_id(movie).unwrap();
     assert_eq!(model::number(entity, key::WIDTH), Some(320.0));
@@ -60,6 +73,9 @@ fn an_imported_movie_has_its_facts() {
 
 #[test]
 fn the_monitor_decoders_land_on_the_exact_frame() {
+    if no_mp4() {
+        return;
+    }
     let (arena, _, movie, path) = project(320, 180, 2.0);
     let mut hub = MediaHub::new(256);
     hub.hardware = false;
@@ -100,6 +116,9 @@ fn the_monitor_decoders_land_on_the_exact_frame() {
 
 #[test]
 fn an_mp4_export_reads_back_with_its_frames_length_and_pixels() {
+    if no_mp4() {
+        return;
+    }
     let (arena, sequence, _, path) = project(320, 180, 2.0);
     let out = scratch("export.mp4");
     let mut settings = Settings::whole(model::sequence(&arena, sequence).unwrap());
@@ -147,6 +166,9 @@ fn an_mp4_export_reads_back_with_its_frames_length_and_pixels() {
 
 #[test]
 fn wav_png_and_numbered_frames_are_written() {
+    if no_mp4() {
+        return;
+    }
     let (arena, sequence, _, path) = project(160, 90, 1.0);
     let mut settings = Settings::whole(model::sequence(&arena, sequence).unwrap());
     settings.target = Target::Wav;
@@ -181,6 +203,9 @@ fn wav_png_and_numbered_frames_are_written() {
 
 #[test]
 fn a_cancelled_export_stops_and_says_so() {
+    if no_mp4() {
+        return;
+    }
     let (arena, sequence, _, path) = project(160, 90, 1.0);
     let pool = sue_core::JobPool::new(1);
     let out = scratch("cancelled.mp4");
@@ -396,6 +421,9 @@ fn measure_decoding_and_export() {
 
 #[test]
 fn a_movies_sound_and_thumbnails_come_in_the_background() {
+    if no_mp4() {
+        return;
+    }
     let (arena, _, movie, path) = project(320, 180, 2.0);
     let mut hub = MediaHub::new(64);
     hub.prepare(&arena, movie);

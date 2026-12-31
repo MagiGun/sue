@@ -599,23 +599,28 @@ impl Runtime {
             return;
         };
         let root = folder.root().to_path_buf();
-        self.write_pages(&root, &tr!("cuts-new"), now, move |_, arena, focus, put| {
-            let Some(focus) = focus else {
-                return Ok(());
-            };
-            let pages = put.folder.pages().map_err(|error| error.to_string())?;
-            let files = pages.iter().map(|page| &*page.name).collect();
-            let stem = open.file_stem().unwrap_or_default().to_string_lossy();
-            let name = sue_paint::cuts::next_name(&stem, &files);
-            let cuts: Vec<String> = pages
-                .iter()
-                .flat_map(|page| sue_paint::cuts::names(page.card.as_ref()))
-                .collect();
-            let taken = cuts.iter().map(String::as_str).collect();
-            let number = sue_paint::cuts::number_of(&name).unwrap_or(1);
-            let part = sue_paint::cuts::new_file(arena, focus, number, &taken)?;
-            put.page(&name, &part)
-        });
+        self.write_pages(
+            &root,
+            &tr!("shared-new-cut"),
+            now,
+            move |_, arena, focus, put| {
+                let Some(focus) = focus else {
+                    return Ok(());
+                };
+                let pages = put.folder.pages().map_err(|error| error.to_string())?;
+                let files = pages.iter().map(|page| &*page.name).collect();
+                let stem = open.file_stem().unwrap_or_default().to_string_lossy();
+                let name = sue_paint::cuts::next_name(&stem, &files);
+                let cuts: Vec<String> = pages
+                    .iter()
+                    .flat_map(|page| sue_paint::cuts::names(page.card.as_ref()))
+                    .collect();
+                let taken = cuts.iter().map(String::as_str).collect();
+                let number = sue_paint::cuts::number_of(&name).unwrap_or(1);
+                let part = sue_paint::cuts::new_file(arena, focus, number, &taken)?;
+                put.page(&name, &part)
+            },
+        );
     }
 
     /// Runs `work`, which writes pages made from the open project into the

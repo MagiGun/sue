@@ -67,10 +67,10 @@ fn canvas_key(paint: &mut PaintDriver) -> Option<u64> {
 /// Sue Paint with a new 2400 by 1800 picture and a drawing figure on it,
 /// shown from the GPU; `None` without a GPU.
 fn big_figure_on_gpu(tag: &str) -> Option<(PaintDriver, sue_core::EntityId, u64)> {
-    let gpu_context = match GpuContext::headless_for_tests() {
+    let gpu_context = match GpuContext::quick_for_tests() {
         Ok(gpu) => gpu,
         Err(error) => {
-            println!("skipped on the GPU: no GPU adapter to test on ({error})");
+            println!("skipped on the GPU: {error}");
             return None;
         }
     };

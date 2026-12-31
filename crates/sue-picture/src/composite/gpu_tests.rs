@@ -68,6 +68,22 @@ pub(super) fn with_own_canvas<R>(work: impl FnOnce(&mut GpuCanvas) -> R) -> Opti
     Some(work(&mut canvas))
 }
 
+/// [`with_own_canvas`] for what draws a lot: not on a GPU the system
+/// draws itself (where it takes many minutes) unless `SUE_GPU` asks for
+/// that one.
+pub(super) fn with_quick_canvas<R>(work: impl FnOnce(&mut GpuCanvas) -> R) -> Option<R> {
+    with_gpu(|_, _| ())?;
+    let slow = GPU.get()?.lock().is_ok_and(|gpu| {
+        gpu.as_ref()
+            .is_some_and(|gpu| gpu._gpu.is_drawn_by_system())
+    });
+    if slow && std::env::var("SUE_GPU").as_deref() != Ok("software") {
+        println!("skipped on the GPU: too slow for this test");
+        return None;
+    }
+    with_own_canvas(work)
+}
+
 /// `rect` of `picture` composited on the GPU, straight RGBA8.
 pub(super) fn gpu_render(
     arena: &Arena,

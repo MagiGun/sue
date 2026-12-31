@@ -179,6 +179,29 @@ impl GpuContext {
         }
     }
 
+    /// [`Self::headless_for_tests`] for tests that draw a lot, which take
+    /// many minutes on a GPU the system draws itself: that one only when
+    /// `SUE_GPU` asks for it.
+    ///
+    /// # Errors
+    /// As [`Self::headless_for_tests`], or only a slow GPU.
+    pub fn quick_for_tests() -> Result<Self, PlatformError> {
+        let gpu = Self::headless_for_tests()?;
+        if gpu.is_drawn_by_system() && std::env::var("SUE_GPU").as_deref() != Ok("software") {
+            return Err(PlatformError::Gpu(format!(
+                "too slow for this test: {}",
+                gpu.adapter_label()
+            )));
+        }
+        Ok(gpu)
+    }
+
+    /// Whether the GPU is one the system draws on the processor.
+    #[must_use]
+    pub fn is_drawn_by_system(&self) -> bool {
+        self.adapter.get_info().device_type == wgpu::DeviceType::Cpu
+    }
+
     /// The GPU the system draws itself, as on a machine that has none.
     async fn software() -> Result<Self, PlatformError> {
         let instance = wgpu::Instance::new(headless_descriptor());

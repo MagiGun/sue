@@ -151,6 +151,7 @@ shared-page = Page
 shared-pick = Choose the Shared Folder
 shared-putting-in = Pages for the shared folder
 shared-busy = Wait until the current save is done, then try again.
+shared-new-cut = New Cut
 shared-gone = The shared folder is gone.
 shared-cannot-begin = Could not share this folder. { $error }
 shared-cannot-go-back = Could not open that version. { $error }

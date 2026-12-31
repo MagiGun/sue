@@ -1087,6 +1087,8 @@ impl IconHome {
             for (name, bytes) in &files {
                 let name = if name.eq_ignore_ascii_case(MANIFEST) {
                     MANIFEST.to_owned()
+                } else if kept_beside(name) {
+                    name.clone()
                 } else {
                     name.to_ascii_lowercase()
                 };
