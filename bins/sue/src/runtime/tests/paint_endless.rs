@@ -1146,7 +1146,7 @@ fn endless_cost() {
         run(&mut driver, name, scribble(1.0, 90));
     }
     // Keeping the work, with the pen down meanwhile, saving and opening.
-    command(&mut driver, "subtool.pen.G-pen");
+    command(&mut driver, "tool.eraser");
     for name in ["the whole work", "what is new"] {
         let began = Instant::now();
         driver.runtime.autosave();
