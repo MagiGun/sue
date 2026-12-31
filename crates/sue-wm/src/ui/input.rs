@@ -1020,6 +1020,7 @@ pub struct NumberField<'a> {
     label: &'a str,
     enabled: bool,
     width: Option<f32>,
+    typed: Option<&'a mut Option<f64>>,
 }
 
 /// A field that holds the number `value`: dragged sideways to change it,
@@ -1041,10 +1042,20 @@ pub fn number_field(salt: impl AsIdSalt, value: &mut f64) -> NumberField<'_> {
         label: "",
         enabled: true,
         width: None,
+        typed: None,
     }
 }
 
 impl<'a> NumberField<'a> {
+    /// Tells in `typed` what the text reads as while it is typed in, for
+    /// a dialog that has something to say about it before typing ends;
+    /// `None` at rest and for text that is no number.
+    pub fn typed(mut self, typed: &'a mut Option<f64>) -> Self {
+        *typed = None;
+        self.typed = Some(typed);
+        self
+    }
+
     /// Keeps the value inside `range`. Dragging and typing never leave
     /// it; a value set from outside is shown as it is.
     pub fn range(mut self, range: RangeInclusive<f64>) -> Self {
@@ -1272,8 +1283,11 @@ impl<'a> NumberField<'a> {
             // ends.
             response.flags.remove(egui::response::Flags::CHANGED);
             let current = *self.value;
-            invalid =
-                !text.trim().is_empty() && parse_number(&text, self.suffix, current).is_none();
+            let reads = parse_number(&text, self.suffix, current).map(|value| self.tidy(value));
+            invalid = !text.trim().is_empty() && reads.is_none();
+            if let Some(typed) = self.typed.as_mut() {
+                **typed = reads;
+            }
             if response.lost_focus() || !response.has_focus() {
                 if !escape && let Some(parsed) = parse_number(&text, self.suffix, current) {
                     *self.value = self.tidy(parsed);

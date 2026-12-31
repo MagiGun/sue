@@ -9,7 +9,9 @@ use egui::{Rect, Response, Sense, Ui};
 use sue_core::{Arena, EntityId, ReversibleTransaction, TxnError};
 use sue_io::press::Plate;
 use sue_model::BlendMode;
-use sue_wm::ui::{Radius, Space, Tip, dropdown, focus_ring, form_grid, radio, slider, text_field};
+use sue_wm::ui::{
+    Radius, Space, Tip, dropdown, focus_ring, form_grid, number_field, radio, slider, text_field,
+};
 use sue_wm::{AppletContext, Theme};
 
 use super::fill::{Reads, bare_check, check, number};
@@ -386,28 +388,35 @@ pub(super) fn canvas_ui(ui: &mut Ui, canvas: &mut CanvasDialog, theme: &Theme) -
 /// Change Canvas Height: the height alone. The picture keeps to the top,
 /// and what would be cut off at the bottom is said.
 fn height_ui(ui: &mut Ui, canvas: &mut CanvasDialog, drawn: u32, theme: &Theme) -> Outcome {
+    let mut typed = None;
     form_grid(ui, "sue-paint-canvas-tall", theme, |form| {
         let name = bare(tr!("height"));
         form.row(&name, |ui| {
-            pixels(
-                ui,
-                "sue-paint-canvas-height",
-                &mut canvas.size[1],
-                &name,
-                theme,
-            );
+            let mut height = f64::from(canvas.size[1]);
+            let field = number_field("sue-paint-canvas-height", &mut height)
+                .range(1.0..=f64::from(doc::MAX_SIDE))
+                .suffix(&tr!("px"))
+                .label(&name)
+                .typed(&mut typed)
+                .show(ui, theme);
+            tip(field, &name, "", theme);
+            canvas.size[1] = height.round() as u32;
         });
     });
-    let height = canvas.size[1];
-    if height < drawn {
-        ui.add(egui::Label::new(tr!("canvas-height-cuts", drawn = drawn, height = height)).wrap());
-    }
     note(
         ui,
         &tr!("now-by-px", value = canvas.old[0], value2 = canvas.old[1]),
         theme,
     );
-    note(ui, &tr!("canvas-height-drag"), theme);
+    // Said while the number is typed: OK right after it would leave no
+    // time to read it. It takes the place of the hint, so the dialog
+    // keeps its size.
+    let height = typed.map_or(canvas.size[1], |typed| typed.round() as u32);
+    if height < drawn {
+        ui.add(egui::Label::new(tr!("canvas-height-cuts", drawn = drawn, height = height)).wrap());
+    } else {
+        note(ui, &tr!("canvas-height-drag"), theme);
+    }
     Outcome::Open
 }
 
