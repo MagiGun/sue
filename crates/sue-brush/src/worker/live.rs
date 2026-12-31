@@ -6,7 +6,7 @@
 use std::collections::HashMap;
 use std::hash::{BuildHasherDefault, Hasher};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, PoisonError, RwLock};
+use std::sync::{Arc, Mutex, PoisonError, RwLock};
 
 use crate::buffer::{AREA, TILE, TileKey};
 use crate::raster::PixelRect;
@@ -49,8 +49,21 @@ struct Shown {
     pixels: PixelTiles,
     bounds: Option<PixelRect>,
     ended: bool,
-    /// The tiles shown anew since [`LiveView::take_fresh`] was asked.
-    fresh: std::collections::BTreeSet<TileKey>,
+}
+
+/// Puts `fresh` in `held`, or takes out what shows nothing any more.
+/// What was there stays in `fresh`, for the caller to free once nobody
+/// waits for the view.
+fn swap<T: ?Sized>(
+    held: &mut HashMap<TileKey, Arc<T>, BuildHasherDefault<KeyHasher>>,
+    fresh: &mut [(TileKey, Option<Arc<T>>)],
+) {
+    for (key, tile) in fresh {
+        *tile = match tile.take() {
+            Some(tile) => held.insert(*key, tile),
+            None => held.remove(key),
+        };
+    }
 }
 
 /// A stroke's coverage as the compositor reads it while the pen is down:
@@ -61,7 +74,12 @@ struct Shown {
 #[derive(Debug)]
 pub struct LiveView {
     ink: Ink,
+    /// The interface reads this in every frame, so nobody holds it for
+    /// longer than it takes to swap a few handles: pixels are copied and
+    /// freed without it.
     shown: RwLock<Shown>,
+    /// The tiles shown anew since [`LiveView::take_fresh`] was asked.
+    fresh: Mutex<std::collections::BTreeSet<TileKey>>,
     /// Samples the stroke has laid, and about how many pixels of work
     /// they were.
     laid: AtomicU64,
@@ -77,6 +95,7 @@ impl LiveView {
         Self {
             ink,
             shown: RwLock::new(Shown::default()),
+            fresh: Mutex::default(),
             laid: AtomicU64::new(0),
             work: AtomicU64::new(0),
             provisional: AtomicU64::new(0),
@@ -123,22 +142,23 @@ impl LiveView {
             fresh.push((key, any.then(|| Arc::<[u16]>::from(coverage))));
         }
         let bounds = bands.bounds();
+        self.replace(bounds, |shown| swap(&mut shown.tiles, &mut fresh));
+        self.is_fresh(keys.iter().copied());
+    }
+
+    /// Changes what is shown, unless the stroke has ended.
+    fn replace(&self, bounds: Option<PixelRect>, change: impl FnOnce(&mut Shown)) {
         let mut shown = self.shown.write().unwrap_or_else(PoisonError::into_inner);
-        if shown.ended {
-            return;
+        if !shown.ended {
+            change(&mut shown);
+            shown.bounds = bounds;
         }
-        shown.fresh.extend(keys.iter().copied());
-        for (key, coverage) in fresh {
-            match coverage {
-                Some(coverage) => {
-                    shown.tiles.insert(key, coverage);
-                }
-                None => {
-                    shown.tiles.remove(&key);
-                }
-            }
-        }
-        shown.bounds = bounds;
+    }
+
+    /// The compositor shows `keys` again. Said once they are shown.
+    fn is_fresh(&self, keys: impl Iterator<Item = TileKey>) {
+        let mut fresh = self.fresh.lock().unwrap_or_else(PoisonError::into_inner);
+        fresh.extend(keys);
     }
 
     /// Takes the laid pixels of tiles: each `(key, pixels)`, where
@@ -149,22 +169,12 @@ impl LiveView {
         tiles: Vec<(TileKey, Option<Box<[u8]>>)>,
         bounds: Option<PixelRect>,
     ) {
-        let mut shown = self.shown.write().unwrap_or_else(PoisonError::into_inner);
-        if shown.ended {
-            return;
-        }
-        shown.fresh.extend(tiles.iter().map(|(key, _)| *key));
-        for (key, pixels) in tiles {
-            match pixels {
-                Some(pixels) => {
-                    shown.pixels.insert(key, pixels.into());
-                }
-                None => {
-                    shown.pixels.remove(&key);
-                }
-            }
-        }
-        shown.bounds = bounds;
+        let mut tiles: Vec<(TileKey, Option<Arc<[u8]>>)> = tiles
+            .into_iter()
+            .map(|(key, pixels)| (key, pixels.map(Into::into)))
+            .collect();
+        self.replace(bounds, |shown| swap(&mut shown.pixels, &mut tiles));
+        self.is_fresh(tiles.iter().map(|(key, _)| *key));
     }
 
     /// Stops showing the stroke: from now on it covers nothing.
@@ -190,8 +200,8 @@ impl LiveView {
     /// every slice it lays, before its job is through.
     #[must_use]
     pub fn take_fresh(&self) -> Vec<TileKey> {
-        let mut shown = self.shown.write().unwrap_or_else(PoisonError::into_inner);
-        std::mem::take(&mut shown.fresh).into_iter().collect()
+        let mut fresh = self.fresh.lock().unwrap_or_else(PoisonError::into_inner);
+        std::mem::take(&mut *fresh).into_iter().collect()
     }
 
     /// `true` when the view shows laid pixels (a stroke with paint

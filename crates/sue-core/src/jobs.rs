@@ -16,6 +16,32 @@ use std::time::Duration;
 
 type Work = Box<dyn FnOnce() + Send>;
 
+/// A job's work until a worker begins it: the next one that is free, or
+/// one that waits for it.
+#[derive(Clone)]
+struct Turn(Arc<Mutex<Option<Work>>>);
+
+impl Turn {
+    fn new(work: Work) -> Self {
+        Self(Arc::new(Mutex::new(Some(work))))
+    }
+
+    /// Runs the work here, unless someone has begun it.
+    fn run(&self) {
+        let work = self.0.lock().unwrap_or_else(PoisonError::into_inner).take();
+        // A panic in it is caught in there.
+        if let Some(work) = work {
+            work();
+        }
+    }
+}
+
+impl fmt::Debug for Turn {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Turn")
+    }
+}
+
 /// What each worker does once before its first job.
 static AT_START: OnceLock<fn()> = OnceLock::new();
 
@@ -59,7 +85,20 @@ pub fn threads_to_share() -> usize {
 
 /// How many workers [`JobPool::for_this_machine`] has.
 fn for_this_machine() -> usize {
-    cores().saturating_sub(1).clamp(1, 8)
+    workers_on(cores())
+}
+
+/// A worker for each of up to four cores: the interface needs a part of
+/// one and goes first (`sue_platform::serve_interface_first`), and a
+/// core kept free for it would leave a small computer's brush half of
+/// it. With more, one stays free; and at most eight work.
+const fn workers_on(cores: usize) -> usize {
+    match cores {
+        0 => 1,
+        1..=4 => cores,
+        5..=8 => cores - 1,
+        _ => 8,
+    }
 }
 
 /// Has every worker of every pool run `step` once, before its next job:
@@ -136,6 +175,8 @@ pub struct JobHandle<T> {
     context: JobContext,
     result: Receiver<Result<T, JobError>>,
     done: Option<Result<T, JobError>>,
+    /// The work, for a worker that waits for it before another begins it.
+    turn: Option<Turn>,
 }
 
 impl<T: 'static> JobHandle<T> {
@@ -152,6 +193,7 @@ impl<T: 'static> JobHandle<T> {
             context: context.clone(),
             result,
             done: None,
+            turn: None,
         };
         let tell = move |result| {
             let _ = reply.send(ended.outcome(result));
@@ -212,13 +254,19 @@ impl<T> JobHandle<T> {
         self.done.take()
     }
 
-    /// Blocks until the job finishes.
+    /// Blocks until the job finishes. A worker that waits for a job
+    /// nobody has begun does it itself: it has nothing better to do, and
+    /// jobs that hand out parts of their work to their own pool never
+    /// wait for each other, however many there are.
     ///
     /// # Errors
     /// Why the job produced no result.
     pub fn wait(mut self) -> Result<T, JobError> {
         if let Some(done) = self.done.take() {
             return done;
+        }
+        if let Some(turn) = self.turn.take().filter(|_| WORKER.get()) {
+            turn.run();
         }
         self.result.recv().unwrap_or(Err(JobError::Dropped))
     }
@@ -227,7 +275,7 @@ impl<T> JobHandle<T> {
 /// A small pool of worker threads.
 #[derive(Debug)]
 pub struct JobPool {
-    sender: Option<Sender<Work>>,
+    sender: Option<Sender<Turn>>,
     workers: Vec<JoinHandle<()>>,
 }
 
@@ -236,7 +284,7 @@ impl JobPool {
     /// start (a browser), it is [`Self::inline`] instead.
     #[must_use]
     pub fn new(threads: usize) -> Self {
-        let (sender, receiver) = mpsc::channel::<Work>();
+        let (sender, receiver) = mpsc::channel::<Turn>();
         let receiver = Arc::new(Mutex::new(receiver));
         let workers = (0..threads.max(1))
             .map(|index| {
@@ -259,8 +307,7 @@ impl JobPool {
                             match next {
                                 Ok(work) => {
                                     BUSY.fetch_add(1, Ordering::Relaxed);
-                                    // A panic in it is caught in there.
-                                    work();
+                                    work.run();
                                     BUSY.fetch_sub(1, Ordering::Relaxed);
                                 }
                                 Err(_) => break,
@@ -288,7 +335,7 @@ impl JobPool {
         }
     }
 
-    /// A pool that leaves one core for the interface.
+    /// A pool as large as this computer has use for beside the interface.
     #[must_use]
     pub fn for_this_machine() -> Self {
         Self::new(for_this_machine())
@@ -309,7 +356,7 @@ impl JobPool {
         let context = JobContext::default();
         let (reply, result) = mpsc::channel();
         let job_context = context.clone();
-        let run: Work = Box::new(move || {
+        let run = Turn::new(Box::new(move || {
             let outcome = if job_context.is_cancelled() {
                 Err(JobError::Cancelled)
             } else {
@@ -327,19 +374,19 @@ impl JobPool {
             };
             // The handle may have been dropped; the result is then unwanted.
             let _ = reply.send(outcome);
-        });
+        }));
         match &self.sender {
             Some(sender) => {
-                let _ = sender.send(run);
+                let _ = sender.send(run.clone());
             }
-            None if self.workers.is_empty() => run(),
-            None => {}
+            None => run.run(),
         }
         JobHandle {
             label: label.into(),
             context,
             result,
             done: None,
+            turn: Some(run),
         }
     }
 }
@@ -395,6 +442,35 @@ mod tests {
         assert_eq!(job.wait(), Ok(()));
     }
 
+    /// Jobs that hand out parts of their work and wait for them, as many
+    /// as the pool has workers: a part nobody has begun is done by who
+    /// waits for it, or all would wait for ever.
+    #[test]
+    fn jobs_that_wait_for_their_parts_never_hold_each_other_up() {
+        let (say, heard) = mpsc::channel();
+        std::thread::spawn(move || {
+            let pool = Arc::new(JobPool::new(2));
+            let together = Arc::new(std::sync::Barrier::new(2));
+            let jobs: Vec<_> = (0..2_u32)
+                .map(|job| {
+                    let (parts, together) = (Arc::clone(&pool), Arc::clone(&together));
+                    pool.spawn("whole", move |_| {
+                        // Both are under way before either hands out.
+                        together.wait();
+                        let part = |n: u32| parts.spawn("part", move |_| Ok(job * 10 + n));
+                        let given: Vec<_> = (0..3).map(part).collect();
+                        let sums = given.into_iter().map(|part| part.wait().unwrap());
+                        Ok(sums.sum::<u32>())
+                    })
+                })
+                .collect();
+            let sums: Vec<_> = jobs.into_iter().map(JobHandle::wait).collect();
+            say.send(sums).unwrap();
+        });
+        let sums = heard.recv_timeout(Duration::from_secs(20));
+        assert_eq!(sums, Ok(vec![Ok(3), Ok(33)]));
+    }
+
     #[test]
     fn jobs_run_report_and_fail_safely() {
         let pool = JobPool::new(2);
@@ -419,6 +495,28 @@ mod tests {
         };
         assert_eq!(value, Ok(7));
         assert_eq!(data.holders(), 1, "the job released its handle");
+    }
+
+    #[test]
+    fn a_small_computer_works_with_every_core() {
+        let workers: Vec<usize> = (0..=16).map(workers_on).collect();
+        assert_eq!(workers, [1, 1, 2, 3, 4, 4, 5, 6, 7, 8, 8, 8, 8, 8, 8, 8, 8]);
+    }
+
+    /// Who drops the handle of a job waits for nothing, and it still runs.
+    #[test]
+    fn a_job_nobody_waits_for_runs_once() {
+        let runs = Arc::new(AtomicUsize::new(0));
+        let pool = JobPool::new(1);
+        for _ in 0..3 {
+            let runs = Arc::clone(&runs);
+            drop(pool.spawn("alone", move |_| {
+                runs.fetch_add(1, Ordering::Relaxed);
+                Ok(())
+            }));
+        }
+        drop(pool);
+        assert_eq!(runs.load(Ordering::Relaxed), 3);
     }
 
     #[test]

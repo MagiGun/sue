@@ -819,6 +819,8 @@ Writer and Sue VE are gone. Sue is now free software under the AGPL.
 - Wide brushes are quicker, above all watercolor, oil paint, gouache,
   pencils and everything with paper grain, and lifting a stroke of
   thousands of pixels is no longer felt. What they paint is the same.
+  On a computer with two cores they work with both, so soft and rough
+  brushes stay about twice as close to the pen.
 - Vector layers no longer slow down as they fill up. Drawing, the
   vector eraser, Object, Correct line and Vector magnet work on the
   lines near the pen only, so a layer can hold tens of thousands of
@@ -1023,6 +1025,9 @@ Writer and Sue VE are gone. Sue is now free software under the AGPL.
 
 ### Fixed
 
+- A wide pen with a symmetry ruler of several lines could stop Sue for
+  good, on a computer with four cores already with four mirrored lines.
+  The lines now all get done, whatever the computer.
 - Whatever you do while a transform box or a Puppet Warp is open, the
   drawing stays whole. Undo takes back the transform and nothing else.
   Any command that changes the picture (Cut, Fill, Delete Layer, a

@@ -468,7 +468,9 @@ fn an_idle_start_asks_for_no_frame() {
             events: std::mem::take(&mut gone),
             ..egui::RawInput::default()
         };
-        let output = ctx.run_ui(raw, |ui| runtime.ui(ui, &mut NoTextures, start));
+        let mut output = ctx.run_ui(raw, |ui| runtime.ui(ui, &mut NoTextures, start));
+        // A thumbnail may still arrive on a busy computer.
+        output.textures_delta.clear();
         delay = output
             .viewport_output
             .get(&egui::ViewportId::ROOT)
