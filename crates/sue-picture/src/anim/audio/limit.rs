@@ -139,15 +139,17 @@ mod tests {
 
     #[test]
     fn every_part_of_a_limited_mix_equals_the_whole() {
-        // Two loud bursts between quiet stretches.
-        let raw = |first: u64, out: &mut [f32]| {
+        // Two loud bursts between quiet stretches. Made in one place: a
+        // compiler may round a sine another way where it is inlined.
+        #[inline(never)]
+        fn raw(first: u64, out: &mut [f32]) {
             for (index, frame) in out.as_chunks_mut::<2>().0.iter_mut().enumerate() {
                 let at = first + index as u64;
                 let loud = (3_000..3_050).contains(&at) || (150_000..150_900).contains(&at);
                 let t = at as f32 * 0.07;
                 *frame = [t.sin() * if loud { 3.7 } else { 0.9 }, t.cos() * 0.9];
             }
-        };
+        }
         let mut whole = vec![0.0; 320_000];
         limited(0, &mut whole, raw);
         for (first, frames) in [

@@ -2642,6 +2642,7 @@ tool ends with `Runtime::finish_edits`. What reads what such an edit made
 a new layer) belongs in what the edit leaves to do or in
 `after_command`, never after the call: there it may not be done yet. An
 Auto Action pauses at such a step and `poll_later` goes on with it.
+`p87_every.rs` does every command both ways and compares what is left.
 `later_after` takes away a preview that showed meanwhile. `p87_waits.rs` measures, on a canvas of 10,000 pixels
 a side with two cores, how long every command keeps Sue from answering (by
 hand, minutes).

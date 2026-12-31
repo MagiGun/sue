@@ -182,9 +182,8 @@ fn tried(command: &str, scene: &str, changed: &AtomicUsize) -> Option<String> {
     None
 }
 
-#[test]
-#[ignore = "minutes; run by hand in parts"]
-fn every_command_undoes_and_redoes() {
+/// The commands and scenes this run is to try, and which part it is.
+fn asked_for() -> (usize, Vec<&'static str>, Vec<String>) {
     let part = std::env::var("SUE_PART").unwrap_or_else(|_| "0/1".to_owned());
     let (part, parts) = part.split_once('/').expect("part/parts");
     let (part, parts): (usize, usize) = (part.parse().unwrap(), parts.parse().unwrap());
@@ -196,10 +195,18 @@ fn every_command_undoes_and_redoes() {
         .filter(|name| !OUTSIDE.iter().any(|out| name.starts_with(out)))
         .collect();
     let only = std::env::var("SUE_SCENE").unwrap_or_else(|_| SCENES.join(" "));
-    let scenes: Vec<&str> = only.split_whitespace().collect();
+    let scenes = only.split_whitespace().map(str::to_owned).collect();
+    let commands = commands.into_iter().skip(part).step_by(parts).collect();
+    (part, commands, scenes)
+}
+
+#[test]
+#[ignore = "minutes; run by hand in parts"]
+fn every_command_undoes_and_redoes() {
     let mut bad = 0;
     let changed = AtomicUsize::new(0);
-    for command in commands.into_iter().skip(part).step_by(parts) {
+    let (part, commands, scenes) = asked_for();
+    for command in commands {
         for scene in &scenes {
             let tried = std::panic::catch_unwind(|| tried(command, scene, &changed));
             let wrong = match tried {
@@ -214,4 +221,128 @@ fn every_command_undoes_and_redoes() {
     }
     let changed = changed.into_inner();
     println!("part {part}: {bad} wrong, {changed} changed the picture");
+}
+
+/// Frames until whatever is worked out beside the interface has landed.
+fn landed(paint: &mut PaintDriver) {
+    for _ in 0..40 {
+        paint.step(Vec::new());
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    // What takes longer still.
+    paint.runtime.finish_edits();
+    paint.settle(2);
+}
+
+/// The picture in words that are the same each time it is made: each layer
+/// with what it has and a sum of its pixels, its timeline, how many steps
+/// there are and what the screen says.
+fn told(paint: &PaintDriver, of: EntityId) -> Vec<String> {
+    use std::hash::{Hash, Hasher};
+    let arena = &paint.runtime.engine.world.arena;
+    let mut ids = vec![of];
+    for layer in picture::layers(arena, of) {
+        ids.push(layer);
+        ids.extend(sue_paint::doc::mask_of(arena, layer));
+    }
+    // An id made while it was done is another each time.
+    let random =
+        |word: &str| word.len() == 36 && word.chars().all(|c| c == '-' || c.is_ascii_hexdigit());
+    let named = |mut text: String| {
+        for (index, id) in ids.iter().enumerate() {
+            text = text.replace(&id.to_string(), &format!("#{index}"));
+        }
+        let words = text.split('"').filter(|word| !random(word));
+        words.collect::<Vec<_>>().join("\"")
+    };
+    let mut out: Vec<String> = Vec::new();
+    for id in &ids {
+        let entity = arena.get_by_id(*id).unwrap();
+        let mut sum = std::hash::DefaultHasher::new();
+        if let Some(raster) = sue_paint::doc::raster(arena, *id) {
+            raster.bytes().hash(&mut sum);
+        }
+        out.push(named(format!(
+            "{:?} {:?} {:?} {:x}",
+            entity.name(),
+            entity.class(),
+            entity.properties(),
+            sum.finish()
+        )));
+    }
+    let timeline = sue_paint::anim::timeline(arena, of);
+    let tracks = timeline.map_or(0, |timeline| timeline.tracks.len());
+    let depth = paint.runtime.engine.history.depth();
+    out.push(format!("{tracks} tracks, {depth} steps"));
+    let mut words: Vec<&str> = paint.texts.iter().map(|(text, _)| text.as_str()).collect();
+    // Tips are numbered on and on.
+    words.retain(|word| !word.starts_with("Tip "));
+    words.sort_unstable();
+    words.dedup();
+    out.push(words.join(" | "));
+    out
+}
+
+/// What `command` leaves, done at once or worked out beside the interface:
+/// right after it, after Enter, and with a layer made on what is current.
+fn left(command: &str, scene: &str, beside: bool) -> Option<Vec<String>> {
+    sue_paint::drag_edits_out(None);
+    let mut paint = PaintDriver::new(&format!("beside-{command}-{scene}"));
+    paint.settle(3);
+    set(&mut paint, scene);
+    let of = focus(&paint)?;
+    if beside {
+        sue_paint::wait_for_edits(sue_paint::Patience::Moment);
+        sue_paint::drag_edits_out(Some(std::time::Duration::from_millis(15)));
+    }
+    paint.command(command);
+    landed(&mut paint);
+    let mut out = told(&paint, of);
+    if paint.runtime.applets.holds_preview() {
+        // A filter's preview comes when it comes: not its pixels.
+        out.drain(..out.len() - 2);
+    }
+    key(&mut paint, Key::Enter);
+    landed(&mut paint);
+    out.extend(told(&paint, of));
+    key(&mut paint, Key::Escape);
+    key(&mut paint, Key::Escape);
+    paint.command("layer.new");
+    landed(&mut paint);
+    out.extend(told(&paint, of));
+    sue_paint::drag_edits_out(None);
+    Some(out)
+}
+
+/// Whatever is worked out beside the interface leaves what it would at
+/// once, with all that follows it.
+#[test]
+#[ignore = "minutes; run by hand in parts"]
+fn every_command_leaves_the_same_beside_as_at_once() {
+    let mut bad = 0;
+    let (part, commands, scenes) = asked_for();
+    for command in commands {
+        for scene in &scenes {
+            let left = |beside| std::panic::catch_unwind(|| left(command, scene, beside));
+            let (once, beside) = (left(false), left(true));
+            let (Ok(once), Ok(beside)) = (once, beside) else {
+                println!("WRONG {scene}: {command}: a crash");
+                bad += 1;
+                continue;
+            };
+            let (once, beside) = (once.unwrap_or_default(), beside.unwrap_or_default());
+            if once != beside {
+                bad += 1;
+                let apart = once.iter().zip(&beside).find(|(a, b)| a != b);
+                let (a, b) = apart.map_or((String::new(), String::new()), |(a, b)| {
+                    let from = a.bytes().zip(b.bytes()).take_while(|(a, b)| a == b).count();
+                    let from = from.saturating_sub(40);
+                    let piece = |text: &str| text.chars().skip(from).take(240).collect();
+                    (piece(a), piece(b))
+                });
+                println!("WRONG {scene}: {command}:\n  once   {a}\n  beside {b}");
+            }
+        }
+    }
+    println!("part {part}: {bad} wrong");
 }

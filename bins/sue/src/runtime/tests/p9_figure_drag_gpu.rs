@@ -61,7 +61,8 @@ pub(super) fn gpu(paint: &mut PaintDriver) -> &mut dyn CanvasGpu {
 
 /// The GPU canvas showing the 2400 by 1800 picture, once there is one.
 fn canvas_key(paint: &mut PaintDriver) -> Option<u64> {
-    (1..64).find(|key| gpu(paint).read(*key, [2399, 1799, 2400, 1800]).is_ok())
+    // Every canvas of this process has had one, those of other tests too.
+    (1..100_000).find(|key| gpu(paint).read(*key, [2399, 1799, 2400, 1800]).is_ok())
 }
 
 /// Sue Paint with a new 2400 by 1800 picture and a drawing figure on it,

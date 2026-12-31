@@ -95,7 +95,9 @@ fn studio(tag: &str, on_gpu: bool) -> Option<(PaintDriver, sue_core::EntityId, O
         while key.is_none() && started.elapsed().as_secs() < 240 {
             paint.settle(1);
             std::thread::sleep(std::time::Duration::from_millis(5));
-            key = (1..64).find(|key| {
+            // Every canvas of this process has had one, those of other
+            // tests too.
+            key = (1..100_000).find(|key| {
                 gpu(&mut paint)
                     .read(*key, [SIZE[0] - 1, SIZE[1] - 1, SIZE[0], SIZE[1]])
                     .is_ok()
