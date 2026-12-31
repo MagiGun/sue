@@ -64,6 +64,14 @@ pub struct Rect {
 pub struct Marks(pub(super) Vec<u64>);
 
 impl Marks {
+    /// The run `run` of `row` alone.
+    #[must_use]
+    pub fn one(row: usize, run: usize) -> Self {
+        let mut rows = vec![0; SIDE];
+        rows[row] = 1 << run;
+        Self(rows)
+    }
+
     /// These and `other`.
     pub fn add(&mut self, other: &Self) {
         for (runs, more) in self.0.iter_mut().zip(&other.0) {

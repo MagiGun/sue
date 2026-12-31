@@ -7,7 +7,7 @@
 
 use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock, RwLock};
 use std::time::Duration;
 
@@ -20,6 +20,7 @@ use sue_picture::endless::tile::{self, Marks, RIM, SIDE, Shown, Tile};
 use sue_picture::endless::{CELL, Cell, Change, World};
 use sue_platform::TextureUpload;
 
+use super::image::{Image, Slots};
 use super::place::{Place, SIZE};
 
 /// What a frame may take to send new tiles to the graphics card.
@@ -59,17 +60,6 @@ pub(super) fn let_go(gone: impl Send + 'static) {
     }
 }
 
-/// Counts tiles, to name each on the graphics card.
-fn next() -> u64 {
-    static NEXT: AtomicU64 = AtomicU64::new(1);
-    NEXT.fetch_add(1, Ordering::Relaxed)
-}
-
-/// What names image `id` among all textures.
-fn key(id: u64) -> u64 {
-    id.wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ 0x656e_646c_6573_7321
-}
-
 /// The lines of a canvas, shared with the threads that paint them.
 #[derive(Debug, Default)]
 pub(super) struct Shared {
@@ -89,94 +79,6 @@ impl Shared {
             std::thread::sleep(Duration::from_micros(200));
         }
         look(&self.world.read().unwrap_or_else(|held| held.into_inner()))
-    }
-}
-
-/// Pixels as they are on the screen, and what changed about them.
-#[derive(Debug)]
-struct Image {
-    /// Its name on the graphics card.
-    id: u64,
-    /// Straight RGBA, [`SIDE`] by [`SIDE`].
-    pixels: Vec<u8>,
-    version: u64,
-    /// The version the graphics card has, 0 for none.
-    sent: u64,
-    /// What changed with each version since `whole`.
-    changed: Vec<(u64, [u32; 4])>,
-    whole: u64,
-}
-
-impl Image {
-    fn new(pixels: Vec<u8>) -> Self {
-        Self {
-            id: next(),
-            pixels,
-            version: 1,
-            sent: 0,
-            changed: Vec::new(),
-            whole: 1,
-        }
-    }
-
-    /// Other pixels altogether.
-    fn replace(&mut self, pixels: Vec<u8>) {
-        self.pixels = pixels;
-        self.version += 1;
-        self.whole = self.version;
-        self.changed.clear();
-    }
-
-    /// The pixels at `marks` were just put in.
-    fn patched(&mut self, marks: &Marks) {
-        let Some(rect) = marks.around() else {
-            return;
-        };
-        self.version += 1;
-        let rect = [rect.x0, rect.y0, rect.x1, rect.y1].map(|v| v as u32);
-        self.changed.push((self.version, rect));
-        if self.changed.len() > 64 {
-            // What was sent needs no more telling.
-            let sent = self.sent;
-            self.changed.retain(|(version, _)| *version > sent);
-            self.whole = self.whole.max(sent);
-            if self.changed.len() > 64 {
-                self.changed.clear();
-                self.whole = self.version;
-            }
-        }
-    }
-
-    /// Its texture as it is now, or with `now` off, as it was sent last.
-    fn texture(&mut self, now: bool, textures: &mut dyn TextureUpload) -> Option<egui::TextureId> {
-        if !now && self.sent == 0 {
-            return None;
-        }
-        if now {
-            self.sent = self.version;
-        }
-        let (whole, changed) = (self.whole, &self.changed);
-        textures.texture_wrapped(
-            key(self.id),
-            self.sent,
-            [SIDE as u32; 2],
-            &self.pixels,
-            false,
-            &|since| {
-                (since >= whole).then(|| {
-                    changed
-                        .iter()
-                        .filter(|(version, _)| *version > since)
-                        .map(|(_, rect)| *rect)
-                        .collect()
-                })
-            },
-        )
-    }
-
-    /// Whether sending it now is only a small matter.
-    fn small(&self) -> bool {
-        self.sent >= self.whole && self.sent > 0
     }
 }
 
@@ -258,6 +160,8 @@ pub(super) struct Tiles {
     making: Vec<Making>,
     /// Lines over what is not painted yet, on their own.
     over: HashMap<Cell, Image>,
+    /// The textures nothing has at the moment.
+    slots: Slots,
     wet: Vec<Wet>,
     /// Where they changed and there was no time yet to show it.
     left: HashMap<Cell, Marks>,
@@ -514,6 +418,9 @@ impl Tiles {
     fn put(&mut self, cell: Cell, least: u64, painted: Painted) {
         let mut image = self.made.remove(&cell).and_then(|made| made.image);
         if painted.flat.is_some() {
+            if let Some(image) = &mut image {
+                image.leave(&mut self.slots);
+            }
             image = None;
         } else {
             match &mut image {
@@ -540,7 +447,9 @@ impl Tiles {
                 a.add(&b);
                 a
             });
-        self.over.remove(&cell);
+        if let Some(mut over) = self.over.remove(&cell) {
+            over.leave(&mut self.slots);
+        }
         if let Some(marks) = there {
             self.wet_over(&cell, &marks);
         }
@@ -631,7 +540,9 @@ impl Tiles {
             })
         });
         if self.wet.is_empty() {
-            self.over.clear();
+            for (_, mut over) in self.over.drain() {
+                over.leave(&mut self.slots);
+            }
         }
     }
 
@@ -817,12 +728,21 @@ impl Tiles {
                 more |= late;
             }
             if let Some(over) = self.over.get_mut(cell)
-                && let Some(texture) = over.texture(true, textures)
+                && let Some(texture) = over.texture(true, self.frame, &mut self.slots, textures)
             {
                 shapes.push(quad(texture, corners, [0.0, 0.0, CELL, CELL], tint));
             }
         }
         self.sight = sight;
+        for image in self
+            .made
+            .values_mut()
+            .filter_map(|made| made.image.as_mut())
+        {
+            if image.is_idle(self.frame) {
+                image.leave(&mut self.slots);
+            }
+        }
         if !plain.is_empty() {
             shapes.insert(0, Shape::mesh(plain));
         }
@@ -859,10 +779,9 @@ impl Tiles {
             *late = false;
             return false;
         };
-        let old = image.sent != image.version;
-        let now = !old || image.small() || !*late;
+        let now = !image.is_old() || image.is_small() || !*late;
         *late = !now;
-        let Some(texture) = image.texture(now, textures) else {
+        let Some(texture) = image.texture(now, self.frame, &mut self.slots, textures) else {
             return false;
         };
         shapes.push(quad(texture, corners, part, tint));

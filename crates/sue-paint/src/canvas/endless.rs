@@ -28,6 +28,7 @@ use tiles::{Look, Shared, Tiles};
 
 pub(crate) mod export;
 pub(crate) mod gate;
+mod image;
 pub(crate) mod pen;
 pub(crate) mod place;
 pub(crate) mod shapes;
