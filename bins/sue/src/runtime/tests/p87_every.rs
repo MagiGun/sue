@@ -193,6 +193,7 @@ fn asked_for() -> (usize, Vec<&'static str>, Vec<String>) {
         .filter(|command| !matches!(command.group, "file" | "help"))
         .map(|command| command.name)
         .filter(|name| !OUTSIDE.iter().any(|out| name.starts_with(out)))
+        .filter(|name| !std::env::var("SUE_COMMAND").is_ok_and(|one| one != *name))
         .collect();
     let only = std::env::var("SUE_SCENE").unwrap_or_else(|_| SCENES.join(" "));
     let scenes = only.split_whitespace().map(str::to_owned).collect();
@@ -285,7 +286,7 @@ fn told(paint: &PaintDriver, of: EntityId) -> Vec<String> {
 
 /// What `command` leaves, done at once or worked out beside the interface:
 /// right after it, after Enter, and with a layer made on what is current.
-fn left(command: &str, scene: &str, beside: bool) -> Option<Vec<String>> {
+fn left(command: &str, scene: &str, beside: bool) -> Option<(bool, Vec<String>, Vec<String>)> {
     sue_paint::drag_edits_out(None);
     let mut paint = PaintDriver::new(&format!("beside-{command}-{scene}"));
     paint.settle(3);
@@ -297,11 +298,9 @@ fn left(command: &str, scene: &str, beside: bool) -> Option<Vec<String>> {
     }
     paint.command(command);
     landed(&mut paint);
-    let mut out = told(&paint, of);
-    if paint.runtime.applets.holds_preview() {
-        // A filter's preview comes when it comes: not its pixels.
-        out.drain(..out.len() - 2);
-    }
+    let first = told(&paint, of);
+    let preview = paint.runtime.applets.holds_preview();
+    let mut out = Vec::new();
     key(&mut paint, Key::Enter);
     landed(&mut paint);
     out.extend(told(&paint, of));
@@ -311,7 +310,7 @@ fn left(command: &str, scene: &str, beside: bool) -> Option<Vec<String>> {
     landed(&mut paint);
     out.extend(told(&paint, of));
     sue_paint::drag_edits_out(None);
-    Some(out)
+    Some((preview, first, out))
 }
 
 /// Whatever is worked out beside the interface leaves what it would at
@@ -331,6 +330,17 @@ fn every_command_leaves_the_same_beside_as_at_once() {
                 continue;
             };
             let (once, beside) = (once.unwrap_or_default(), beside.unwrap_or_default());
+            // A filter's preview comes when it comes: while one side still
+            // waits for it, neither side's pixels and steps count.
+            let preview = once.0 || beside.0;
+            let all = |(_, mut first, after): (bool, Vec<String>, Vec<String>)| {
+                if preview {
+                    first.drain(..first.len().saturating_sub(1));
+                }
+                first.extend(after);
+                first
+            };
+            let (once, beside) = (all(once), all(beside));
             if once != beside {
                 bad += 1;
                 let apart = once.iter().zip(&beside).find(|(a, b)| a != b);
