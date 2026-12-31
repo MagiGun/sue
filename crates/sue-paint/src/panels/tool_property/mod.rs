@@ -716,9 +716,13 @@ impl<'h> Rows<'h> {
         let grid = self.grid;
         self.named_row(ui, id, category, label, |ui, theme, enabled| {
             let row = grid.row(ui, theme, "");
-            let response = sue_wm::ui::checkbox(("sue-paint-tool-check", id), label, *value)
-                .enabled(enabled)
-                .show_at(ui, row.field(), theme);
+            let check =
+                sue_wm::ui::checkbox(("sue-paint-tool-check", id), label, *value).enabled(enabled);
+            // Under the controls, or as far before them as its name takes.
+            let wants = check.size(ui.painter(), theme, Density::of(ui)).x;
+            let mut place = row.field();
+            place.min.x = place.min.x.min(place.max.x - wants).max(row.rect.min.x);
+            let response = check.show_at(ui, place, theme);
             let response = match hint {
                 Some(hint) => response.on_hover_text(hint),
                 None => response,

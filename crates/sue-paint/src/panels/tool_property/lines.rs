@@ -57,7 +57,7 @@ impl SuePaint {
             .map(|(_, line)| line)
             .collect();
         // Mode and Adjust line thickness when scaling: how the box works.
-        let modes = [tr!("scale"), tr!("free-transform")];
+        let modes = [tr!("scale"), tr!("free")];
         // On the palettes' grid: its two segments share the row's
         // controls, never wider than the palette.
         let row = sue_wm::ui::property_grid().row(ui, theme, &tr!("mode"));
@@ -211,11 +211,14 @@ impl SuePaint {
         }
         // Brush size: shown while dragged, kept when let go.
         let mut size = f64::from(first.tip.size);
+        let label = tr!("brush-size");
+        let row = sue_wm::ui::property_grid().row(ui, theme, &label);
         let response = slider("sue-paint-lines-size", &mut size, 0.5..=200.0)
-            .label(&tr!("brush-size"))
+            .name(&label)
             .logarithmic()
             .decimals(1)
-            .show(ui, theme);
+            .suffix(&tr!("px"))
+            .show_at(ui, row.field(), theme);
         if response.changed() || response.drag_stopped() {
             change = Some(LineChange {
                 restyle: Restyle {

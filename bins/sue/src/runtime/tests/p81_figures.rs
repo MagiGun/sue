@@ -676,7 +676,7 @@ fn p81_registered_imported_pose_round_trips_by_paste_and_drag_only_on_its_rig() 
     undo(&mut paint);
     assert_eq!(sight(&paint, layer).0, rest);
     material_folder(&mut paint, "Poses");
-    let search = named(&mut paint, "Search names and tags").center();
+    let search = named(&mut paint, "Search materials").center();
     click_at(&mut paint, search);
     paint.step(vec![egui::Event::Text(saved.name.clone())]);
     paint.settle(5);

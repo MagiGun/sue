@@ -123,5 +123,14 @@ fn queue(tour: &mut Tour<'_>, folder: &std::path::Path) -> Result<(), String> {
     sue_paint::hold_exports_to(&running, false);
     wait(tour, &|| running.exists());
     tour.runtime.shell.clear_notices();
+    // The queue is a window: the scenes after it are without.
+    tour.camera.input.push(vec![egui::Event::Key {
+        key: egui::Key::Escape,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: egui::Modifiers::NONE,
+    }]);
+    tour.settle();
     Ok(())
 }

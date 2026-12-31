@@ -3,13 +3,13 @@
 //! changes, so it can be painted on in gray and the colors follow.
 
 use sue_core::txn::SetProperty;
-use sue_core::{Arena, Entity, EntityId, Value};
+use sue_core::{Arena, Entity, EntityId, PixelFormat, Value};
 use sue_model::picture::{self, LayerStyle};
 use sue_model::{BlendMode, class};
 
 use super::{
-    CORRECTION, CORRECTION_FILTER, Edit, cover, folder_of, folders_around, is_folder, layers,
-    mask_of, mask_on, masks, raster, size_of,
+    CORRECTION, CORRECTION_FILTER, Edit, folder_of, folders_around, is_folder, layers, mask_of,
+    mask_on, masks, raster, size_of,
 };
 use crate::anim;
 use crate::filters::Filter;
@@ -42,14 +42,26 @@ fn shows(arena: &Arena, layer: EntityId, selection: Option<&Selection>) -> bool 
         return mask.is_none() && selection.is_none();
     };
     let [width, height] = selection.size();
-    raster(arena, mask).is_some_and(|tile| {
-        [tile.width(), tile.height()] == [width, height]
-            && (0..height).all(|y| {
-                (0..width).all(|x| {
-                    let shown = cover(tile, i64::from(x), i64::from(y));
-                    (shown - selection.at(x, y)).abs() < 0.003
-                })
-            })
+    let Some(tile) = raster(arena, mask) else {
+        return false;
+    };
+    if [tile.width(), tile.height()] != [width, height] || tile.format() != PixelFormat::Gray8 {
+        return false;
+    }
+    // Some rows at a time: a huge canvas is through in a moment.
+    const ROWS: usize = 128;
+    let (wide, tall) = (width as usize, height as usize);
+    (0..tall).step_by(ROWS).all(|top| {
+        let end = (top + ROWS).min(tall);
+        let part = selection.part([0, top as i64, i64::from(width), end as i64]);
+        // Of 16 bits a channel nothing is between the selection's steps.
+        let same = tile
+            .bytes()
+            .and_then(|bytes| bytes.get(top * wide..end * wide));
+        let fine = tile
+            .fine()
+            .and_then(|fine| fine.get(top * wide..end * wide));
+        same == Some(part.as_slice()) && fine.is_none_or(|fine| fine.iter().all(|by| *by == 0))
     })
 }
 

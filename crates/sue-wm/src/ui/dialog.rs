@@ -416,9 +416,10 @@ impl<'a> Dialog<'a> {
         let (appeared, settled) = entered(ctx, self.id);
         // Once it has come in it keeps its top where it stood: a body that
         // grows or shrinks (a list, a row shown or hidden) moves only its
-        // bottom, never the controls under the pointer. Only when it would
-        // run past the screen's bottom does it rise.
+        // bottom, never the controls under the pointer. Only while it would
+        // run past the screen's bottom does it stand higher.
         let kept = self.id.with("sue-dialog-kept");
+        let home_key = self.id.with("sue-dialog-home");
         // Where someone put it and the size they made it (its width and
         // its body's height), while it is open; it opens where it was
         // last left.
@@ -427,7 +428,8 @@ impl<'a> Dialog<'a> {
         if appeared {
             let remembered = places::remembered(ctx, self.id);
             ctx.data_mut(|data| {
-                data.remove::<Rect>(kept);
+                data.remove::<(Rect, f32)>(kept);
+                data.remove::<f32>(home_key);
                 data.remove::<Pos2>(moved_key);
                 data.remove::<egui::Vec2>(sized_key);
                 if let Some(place) = remembered {
@@ -438,7 +440,9 @@ impl<'a> Dialog<'a> {
                 }
             });
         }
-        let placed: Option<Rect> = ctx.data(|data| data.get_temp(kept));
+        let last: Option<(Rect, f32)> = ctx.data(|data| data.get_temp(kept));
+        let placed = last.map(|(rect, _)| rect);
+        let home: Option<f32> = ctx.data(|data| data.get_temp(home_key));
         let moved: Option<Pos2> = ctx.data(|data| data.get_temp(moved_key));
         let sized: Option<egui::Vec2> = ctx.data(|data| data.get_temp(sized_key));
         let embedded = self.embedded(ctx, sized.map_or(self.width, |size| size.x));
@@ -449,6 +453,7 @@ impl<'a> Dialog<'a> {
             ..
         } = embedded;
         let room = (screen.height() - margin * 2.0 - chrome).max(0.0);
+        let same_width = last.is_some_and(|(_, last)| (last - width).abs() < 0.5);
         let largest = vec2((screen.width() - margin * 2.0).max(margin), room);
         let sized = sized.map(|size| size.min(largest));
         let area = Area::new(self.id)
@@ -478,11 +483,17 @@ impl<'a> Dialog<'a> {
             }
             (None, Some(last)) if settled => {
                 let room = theme.space(Space::P16);
-                let top = last
-                    .top()
-                    .min(screen.bottom() - room - last.height())
+                // As wide as it now is it may be another height than the
+                // one it had, which egui would hold to the screen.
+                let height = if same_width { last.height() } else { 0.0 };
+                let top = home
+                    .unwrap_or(last.top())
+                    .min(screen.bottom() - room - height)
                     .max(screen.top() + room);
-                area.fixed_pos(pos2(last.left(), top))
+                let left = (last.left())
+                    .min(screen.right() - margin - width)
+                    .max(screen.left() + margin);
+                area.fixed_pos(pos2(left, top)).constrain(false)
             }
             _ => area.anchor(Align2::CENTER_CENTER, egui::Vec2::ZERO),
         };
@@ -564,7 +575,12 @@ impl<'a> Dialog<'a> {
         // Not in its first frames: egui learns its size then, and it
         // may not stand in its place yet.
         if settled {
-            ctx.data_mut(|data| data.insert_temp(kept, rect));
+            ctx.data_mut(|data| {
+                data.insert_temp(kept, (rect, width));
+                if home.is_none() {
+                    data.insert_temp(home_key, rect.top());
+                }
+            });
         }
         if parts.dragged != egui::Vec2::ZERO || resize != egui::Vec2::ZERO {
             let at = keep_in(rect.min + parts.dragged, rect.size(), screen, chrome);

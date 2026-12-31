@@ -622,6 +622,34 @@ fn a_long_body_takes_the_room_there_is_and_follows_when_it_grows() {
     assert!(bench.frames(4, draw) < 400.0);
 }
 
+/// New with another tab picked: the wide form is drawn once in the
+/// narrow dialog, where it is long.
+#[test]
+fn a_dialog_that_is_wider_or_long_for_a_moment_stays_where_it_stood() {
+    let mut bench = Bench::with(vec2(1000.0, 800.0), &[]);
+    let form = std::cell::Cell::new((360.0, 240.0));
+    let draw = |ui: &mut Ui, theme: &Theme| {
+        let (width, height) = form.get();
+        let body = |ui: &mut Ui| ui.allocate_space(vec2(100.0, height));
+        let dialog = plain(theme).width(width);
+        dialog.show(ui.ctx(), body).rect.top()
+    };
+    let stood = bench.frames(6, draw);
+    form.set((360.0, 660.0));
+    bench.frames(1, draw);
+    form.set((640.0, 300.0));
+    for frame in 0..6 {
+        let top = bench.frames(1, draw);
+        assert!((top - stood).abs() < 1.0, "{frame}: {stood} to {top}");
+    }
+    // One that stays long rises, and comes back when it is short again.
+    form.set((640.0, 660.0));
+    assert!(bench.frames(4, draw) < stood - 50.0);
+    form.set((640.0, 300.0));
+    let back = bench.frames(4, draw);
+    assert!((back - stood).abs() < 1.0, "{stood} to {back}");
+}
+
 #[test]
 fn escape_answers_the_question_and_not_the_window_behind_it() {
     let mut bench = Bench::new();
