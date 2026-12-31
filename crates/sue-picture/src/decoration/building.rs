@@ -7,7 +7,7 @@
 
 use std::f32::consts::{PI, TAU};
 
-use super::drawing::{At, Drawing, sway};
+use super::drawing::{At, Drawing, Tip, sway};
 use super::scenery::chance;
 
 /// How many texels a tip is high: enough for a thin pen line at the size
@@ -16,7 +16,7 @@ const HEIGHT: usize = 320;
 
 /// Every tip and its drawing. The groups of the distant city follow each
 /// other, so one brush can take a new one for every dab.
-pub(super) const TIPS: [(&str, fn() -> Drawing); 13] = [
+pub(super) const TIPS: [Tip; 13] = [
     ("Brick wall", brick_wall),
     ("Cobbles", cobbles),
     ("Roof tiles", roof_tiles),

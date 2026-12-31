@@ -11,6 +11,9 @@ use std::f32::consts::{PI, TAU};
 use super::scenery::chance;
 use crate::brush::TipShape;
 
+/// A tip's name and what draws it.
+pub(super) type Tip = (&'static str, fn() -> Drawing);
+
 /// How many samples a texel has each way.
 const FINE: usize = 4;
 
