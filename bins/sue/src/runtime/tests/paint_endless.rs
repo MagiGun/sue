@@ -588,7 +588,7 @@ fn no_command_harms_a_world() {
     }
     eye.driver.settle(4);
     assert_eq!(state(&eye), before);
-    assert_eq!(front(&eye).is_some(), true);
+    assert!(front(&eye).is_some());
 
     for name in works {
         let steps = eye.driver.runtime.engine.history.depth();
