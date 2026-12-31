@@ -34,6 +34,7 @@ mod paint_color;
 mod paint_comic;
 mod paint_command_bar;
 mod paint_cut;
+mod paint_cuts;
 mod paint_dialogs;
 mod paint_dock;
 mod paint_engine;
@@ -160,6 +161,10 @@ pub(super) fn run(tour: &mut Tour<'_>) -> Result<(), String> {
     // `SUE_SNAPSHOT_ONLY=nodes` runs the Node Compositor's scenes alone.
     if std::env::var("SUE_SNAPSHOT_ONLY").as_deref() == Ok("nodes") {
         return paint_nodes::scenes(tour);
+    }
+    // `SUE_SNAPSHOT_ONLY=cuts` runs the Cut List's scenes alone.
+    if std::env::var("SUE_SNAPSHOT_ONLY").as_deref() == Ok("cuts") {
+        return paint_cuts::scenes(tour);
     }
     // `SUE_SNAPSHOT_ONLY=cut` runs the edit lists' scenes alone.
     if std::env::var("SUE_SNAPSHOT_ONLY").as_deref() == Ok("cut") {

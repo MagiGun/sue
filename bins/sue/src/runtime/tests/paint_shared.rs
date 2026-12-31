@@ -633,3 +633,83 @@ fn a_comic_is_put_in_as_a_file_for_each_page() {
     // The project is still where it was, whole.
     assert_eq!(story::pages(&ann.runtime.engine.world.arena, book).len(), 3);
 }
+
+/// The stage and the artist of the cut in the file at `path`.
+fn mark(path: &std::path::Path) -> (Option<sue_paint::cuts::Stage>, String) {
+    let file = SueFile::from_bytes(&std::fs::read(path).unwrap()).unwrap();
+    let arena = file.arena(&sue_model::registry()).unwrap();
+    let mut pictures = arena
+        .iter()
+        .map(|(_, entity)| entity)
+        .filter(|entity| sue_model::picture::is_picture(entity));
+    let cut = pictures.next().expect("a cut").id();
+    assert!(pictures.next().is_none(), "one cut in each file");
+    let cut = sue_paint::cuts::list(&arena, &[cut]).remove(0);
+    (cut.stage, cut.artist)
+}
+
+#[test]
+fn a_cuts_stage_reaches_the_others_and_two_cuts_do_not_disturb_each_other() {
+    use sue_paint::cuts::{self, Stage};
+    let folder = Folder::new("cuts");
+    let (mut ann, mut bob) = (sue("Ann"), sue("Bob"));
+    ann.new_timeline();
+    ann.command("anim.cuts");
+    ann.settle(6);
+    ann.click_text("New Cut");
+    ann.click_text("New Cut");
+    ask(&mut ann, SharedAsk::Begin(folder.0.clone()));
+    ann.click_text("Put This Project Here");
+    wait(&mut ann, 0);
+    ann.runtime.shell.close_shared();
+    assert_eq!(folder.names(), ["Page 001", "Page 002", "Page 003"]);
+    let page = |number: usize| folder.page(&format!("Page {number:03}"));
+    let elsewhere = ann.root.join("My own.sue");
+    std::fs::create_dir_all(&ann.root).unwrap();
+    ann.runtime.save_project_to(&elsewhere).unwrap();
+
+    // Each marks a cut of their own, in the list.
+    let mark_here = |who: &mut PaintDriver, stage: &str| {
+        who.command("anim.cuts");
+        who.settle(6);
+        let head = who.rect_of("Cut List").expect("the list");
+        let column = who
+            .texts
+            .iter()
+            .filter(|(text, rect)| text == "Stage" && rect.top() > head.bottom())
+            .map(|(_, rect)| *rect)
+            .next()
+            .expect("the column");
+        let row = column.center() + egui::vec2(0.0, 32.0);
+        super::paint_anim::click_at(who, row);
+        who.click_text(stage);
+    };
+    open(&mut ann, &page(1));
+    open(&mut bob, &page(2));
+    mark_here(&mut ann, "Keys");
+    mark_here(&mut bob, "Done");
+    save(&mut bob);
+    save(&mut ann);
+    assert_eq!(mark(&page(1)).0, Some(Stage::Keys));
+    assert_eq!(mark(&page(2)).0, Some(Stage::Done));
+    assert_eq!(mark(&page(3)).0, None);
+    assert_eq!(folder.names(), ["Page 001", "Page 002", "Page 003"]);
+
+    // Bob opens Ann's cut and finds her stage; what he adds goes with it.
+    ann.runtime.save_project_to(&elsewhere).unwrap();
+    wait(&mut ann, 0);
+    open(&mut bob, &page(1));
+    let arena = &bob.runtime.engine.world.arena;
+    let cut = arena
+        .iter()
+        .map(|(_, entity)| entity)
+        .find(|entity| sue_model::picture::is_picture(entity))
+        .unwrap()
+        .id();
+    assert_eq!(cuts::list(arena, &[cut])[0].stage, Some(Stage::Keys));
+    let mut edit = cuts::set_artist(arena, &[cut], "Mina").unwrap();
+    edit.apply(&mut bob.runtime.engine.world.arena).unwrap();
+    save(&mut bob);
+    assert_eq!(mark(&page(1)), (Some(Stage::Keys), "Mina".to_owned()));
+    assert_eq!(mark(&page(2)), (Some(Stage::Done), String::new()));
+}
