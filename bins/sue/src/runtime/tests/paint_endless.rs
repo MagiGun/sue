@@ -107,7 +107,7 @@ impl Eye {
     }
 
     /// With what is not saved kept on the disk.
-    fn keeping(tag: &str) -> Self {
+    pub fn keeping(tag: &str) -> Self {
         let (runtime, root) = runtime(tag);
         std::fs::create_dir_all(&root).unwrap();
         Self::with(PaintDriver::with(runtime.remembering(true), root))

@@ -45,7 +45,7 @@ const TOOLS: &[&str] = &[
     "tool.next",
 ];
 
-struct Dice(u64);
+pub(super) struct Dice(pub u64);
 
 impl Dice {
     fn next(&mut self) -> u64 {
@@ -56,7 +56,7 @@ impl Dice {
         z ^ (z >> 31)
     }
 
-    fn up_to(&mut self, end: usize) -> usize {
+    pub fn up_to(&mut self, end: usize) -> usize {
         (self.next() % end as u64) as usize
     }
 
@@ -69,9 +69,9 @@ impl Dice {
 }
 
 /// Every entity as it would be saved, by the hash of its bytes.
-type Look = BTreeMap<EntityId, u64>;
+pub(super) type Look = BTreeMap<EntityId, u64>;
 
-fn look(runtime: &Runtime) -> Look {
+pub(super) fn look(runtime: &Runtime) -> Look {
     let items = runtime.engine.world.arena.iter();
     items
         .map(|(_, item)| {
@@ -85,7 +85,7 @@ fn look(runtime: &Runtime) -> Look {
 }
 
 /// What differs, in words.
-fn apart(runtime: &Runtime, now: &Look, then: &Look) -> Option<String> {
+pub(super) fn apart(runtime: &Runtime, now: &Look, then: &Look) -> Option<String> {
     let arena = &runtime.engine.world.arena;
     let mut said = Vec::new();
     for (id, hash) in now {
