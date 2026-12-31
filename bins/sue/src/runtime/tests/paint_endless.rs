@@ -994,7 +994,9 @@ fn endless_cost() {
     let gpu = sue_platform::GpuContext::quick_for_tests().expect("a graphics card");
     let levels = std::env::var("SUE_ENDLESS_LEVELS").ok();
     let levels = levels.and_then(|v| v.parse().ok()).unwrap_or(40);
-    let mut driver = PaintDriver::new("endless-cost");
+    let (runtime, root) = runtime("endless-cost");
+    std::fs::create_dir_all(&root).unwrap();
+    let mut driver = PaintDriver::with(runtime.remembering(true), root);
     driver.command("file.new_endless");
     driver.command("subtool.pen.G-pen");
     driver.settle(4);
@@ -1143,4 +1145,29 @@ fn endless_cost() {
         }
         run(&mut driver, name, scribble(1.0, 90));
     }
+    // Keeping the work, with the pen down meanwhile, saving and opening.
+    command(&mut driver, "subtool.pen.G-pen");
+    for name in ["the whole work", "what is new"] {
+        let began = Instant::now();
+        driver.runtime.autosave();
+        let asked = began.elapsed();
+        let doing = format!("a line while {name} is kept");
+        run(&mut driver, &doing, scribble(1.0, 90));
+        driver.runtime.wait_jobs();
+        println!("asked for in {} ms", ms(asked));
+    }
+    let path = driver.root.join("large.sue");
+    let began = Instant::now();
+    driver.runtime.save_project_to(&path).unwrap();
+    let saved = began.elapsed();
+    let bytes = std::fs::read(&path).unwrap();
+    let mut other = PaintDriver::new("endless-cost-open");
+    let began = Instant::now();
+    other.runtime.open_project(&path, &bytes).unwrap();
+    println!(
+        "saved in {} ms, {:.1} MB, opened in {} ms",
+        ms(saved),
+        bytes.len() as f64 / 1e6,
+        ms(began.elapsed())
+    );
 }
