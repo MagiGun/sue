@@ -298,9 +298,11 @@ impl SuePaint {
             self.save_project(cx);
             return;
         };
-        let world = sue_model::picture::layers(cx.arena(), picture)
-            .into_iter()
-            .any(|id| crate::three::world::is_world(cx.arena(), id));
+        // Only a project holds a 3D world, or a canvas without an edge.
+        let world = sue_picture::endless::is_endless(cx.arena(), picture)
+            || sue_model::picture::layers(cx.arena(), picture)
+                .into_iter()
+                .any(|id| crate::three::world::is_world(cx.arena(), id));
         // A new scene needs a native destination of its own. Save As
         // keeps the previously open project intact and preserves the
         // world even if the picture came from a .clip.
@@ -331,6 +333,7 @@ impl SuePaint {
             None if world && !self.saved_at.contains_key(&picture) => {
                 cx.request(ShellRequest::Command("file.save_as".to_owned()));
             }
+            None if world => self.save_project(cx),
             None if crate::clip_io::saves_clip(cx) => match self.clip_paths.get(&picture) {
                 Some(path) => {
                     let path = path.clone();

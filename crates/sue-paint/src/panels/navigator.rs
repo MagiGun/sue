@@ -10,6 +10,7 @@ use sue_wm::icons::Icon;
 use sue_wm::ui::{Density, Space, Tip};
 use sue_wm::{AppletContext, Theme};
 
+use crate::canvas::endless::place::{dial_degrees, zoom_text};
 use crate::dock::Palette;
 use crate::panels::child;
 use crate::studio::{SuePaint, texture_key};
@@ -255,7 +256,9 @@ impl SuePaint {
         } else {
             None
         };
-        if let Some(doc) = self.docs.get_mut(self.active) {
+        if self.endless_place().is_some() {
+            self.endless_overview(ui, thumb_area, cx, theme);
+        } else if let Some(doc) = self.docs.get_mut(self.active) {
             let (pixels, size, version) = doc.compositor.display();
             if size[0] > 0 && thumb_area.width() > 0.0 && thumb_area.height() > 0.0 {
                 let scale =
@@ -374,30 +377,55 @@ impl SuePaint {
         };
         let middle_look = self.command_look(middle, middle_icon, cx);
         let mut percent = f64::from(zoom * 100.0);
-        let dial = sue_wm::ui::knob("sue-paint-nav-zoom-dial", &mut percent, 1.0..=6400.0)
+        // An endless canvas has no last zoom: its dial goes round.
+        let depth = self.endless_place().map(|place| place.depth());
+        let mut degrees = depth.map(dial_degrees);
+        let before = degrees;
+        let dial = match &mut degrees {
+            Some(degrees) => sue_wm::ui::angle_dial("sue-paint-nav-zoom-dial", degrees)
+                .snap(0.0)
+                .step(crate::canvas::ENDLESS_STEP),
+            None => sue_wm::ui::knob("sue-paint-nav-zoom-dial", &mut percent, 1.0..=6400.0)
+                .logarithmic()
+                .stops(&ZOOM_STOPS)
+                .decimals(1)
+                .default_value(100.0),
+        };
+        let dial = dial
             .id(Id::unique("sue-paint-nav-zoom-dial"))
-            .logarithmic()
-            .stops(&ZOOM_STOPS)
-            .decimals(1)
-            .default_value(100.0)
             .label(&name)
             .middle(&middle_look.name, &middle_look.keys, middle_look.icon)
             .enabled(has_doc)
             .show_at(&mut inner, zoom_group.dial, theme);
-        if dial.response.changed() {
+        if dial.response.changed() && depth.is_none() {
             zoomed = Some(percent as f32 / 100.0);
         }
+        if let Some((before, degrees)) = before.zip(degrees) {
+            self.endless_dial(before, degrees);
+        }
         let mut run = dial.middle.then_some(middle);
-        let mut typed = f64::from(zoom * 100.0);
-        let field = sue_wm::ui::number_field("sue-paint-nav-zoom", &mut typed)
-            .range(1.0..=6400.0)
-            .decimals(1)
-            .suffix("%")
-            .label(&name)
-            .enabled(has_doc)
-            .show_at(&mut inner, zoom_group.field, theme);
-        if sue_wm::ui::tooltip(field, &Tip::new(&name), theme).changed() {
-            zoomed = Some(typed as f32 / 100.0);
+        if let Some(depth) = depth {
+            let words = zoom_text(depth);
+            // As wide as the words are, which may be more than a number.
+            inner.painter().text(
+                zoom_group.field.center(),
+                egui::Align2::CENTER_CENTER,
+                &words,
+                theme.text_font(sue_wm::ui::TextRole::Body),
+                theme.text,
+            );
+        } else {
+            let mut typed = f64::from(zoom * 100.0);
+            let field = sue_wm::ui::number_field("sue-paint-nav-zoom", &mut typed)
+                .range(1.0..=6400.0)
+                .decimals(1)
+                .suffix("%")
+                .label(&name)
+                .enabled(has_doc)
+                .show_at(&mut inner, zoom_group.field, theme);
+            if sue_wm::ui::tooltip(field, &Tip::new(&name), theme).changed() {
+                zoomed = Some(typed as f32 / 100.0);
+            }
         }
         // Rotation: the angle dial, Reset Rotation in its middle.
         let name = tr!("rotation");

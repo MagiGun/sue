@@ -492,11 +492,13 @@ impl Shell {
             .iter()
             .map(|choice| {
                 let [w, h] = choice.canvas?;
-                let detail = tr!(
-                    "start-canvas-size",
-                    width = w.to_string(),
-                    height = h.to_string()
-                );
+                let detail = choice.detail.clone().unwrap_or_else(|| {
+                    tr!(
+                        "start-canvas-size",
+                        width = w.to_string(),
+                        height = h.to_string()
+                    )
+                });
                 let measure = |label: String, font| {
                     ui.painter()
                         .layout_no_wrap(label, font, theme.text)

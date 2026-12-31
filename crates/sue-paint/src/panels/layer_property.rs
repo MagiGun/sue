@@ -271,6 +271,8 @@ impl SuePaint {
                         _ if crate::vector::is_vector(&cx.world.arena, info.id) => {
                             tr!("vector-layer")
                         }
+                        // It holds lines, whatever its zoom.
+                        LayerKind::Raster if self.endless(&cx.world.arena) => tr!("vector-layer"),
                         LayerKind::Raster => tr!("raster-layer"),
                         LayerKind::Paper => tr!("paper-2"),
                         LayerKind::Other => tr!("layer-kind-sue-cannot-edit-yet"),
@@ -280,6 +282,12 @@ impl SuePaint {
                 ui.add_space(theme.space(Space::P4));
                 match info.kind {
                     LayerKind::Paper => self.paper_color(ui, info, cx, theme),
+                    // Its lines have a color and an opacity, and the layer
+                    // an opacity of its own.
+                    _ if self.endless(&cx.world.arena) => {
+                        self.opacity_setting(ui, info, cx, theme);
+                        return;
+                    }
                     LayerKind::Raster => self.raster_settings(ui, info, cx, theme),
                     LayerKind::Other if material => self.artwork_settings(ui, info, cx, theme),
                     LayerKind::Other if fill => self.fill_settings(ui, info, cx, theme),
@@ -327,8 +335,7 @@ impl SuePaint {
         });
     }
 
-    /// A raster layer's opacity, offset and size.
-    fn raster_settings(
+    fn opacity_setting(
         &mut self,
         ui: &mut Ui,
         info: &doc::LayerInfo,
@@ -349,6 +356,17 @@ impl SuePaint {
             picture::OPACITY,
             Value::Float(opacity / 100.0),
         );
+    }
+
+    /// A raster layer's opacity, offset and size.
+    fn raster_settings(
+        &mut self,
+        ui: &mut Ui,
+        info: &doc::LayerInfo,
+        cx: &mut AppletContext<'_>,
+        theme: &Theme,
+    ) {
+        self.opacity_setting(ui, info, cx, theme);
         let mut offset = info.style.offset.map(|at| at as f64);
         let px = tr!("px");
         let row = grid_row(ui, &tr!("offset"), theme);

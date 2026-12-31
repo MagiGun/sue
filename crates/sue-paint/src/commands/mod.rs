@@ -27,7 +27,7 @@ pub(crate) mod file;
 mod filter;
 mod help;
 pub(crate) mod layer;
-mod select;
+pub(crate) mod select;
 pub(crate) mod story;
 pub(crate) mod subtool;
 mod tool;
@@ -105,6 +105,14 @@ impl SuePaint {
     pub(crate) fn run(&mut self, command: &str, cx: &mut AppletContext<'_>) {
         // A search must never end text entry or a gesture just to open.
         if command == "sub_tool.find" && !self.can_find_tool_setting() {
+            return;
+        }
+        // Few of them do something on an endless canvas.
+        if self.endless_bars(&cx.world.arena, command) {
+            let label = crate::commands::registry().label(command);
+            let command = label.unwrap_or_else(|| command.to_owned());
+            let command = command.trim_end_matches(['.', '\u{2026}']);
+            cx.notify(tr!("endless-command", command = command));
             return;
         }
         // A lifted stroke its worker is still laying lands first, so the
@@ -212,7 +220,7 @@ impl SuePaint {
     /// not a command of the studio.
     pub(crate) fn state(&self, command: &str, facts: &Facts<'_>) -> ItemState {
         let registry = crate::commands::registry();
-        if !registry.has(command) {
+        if !registry.has(command) || self.endless_bars(facts.arena, command) {
             return ItemState::off();
         }
         registry.state(self, facts, command)

@@ -1029,6 +1029,42 @@ Once a canvas is open:
   picture itself, what you save and export and the colors you pick stay
   as they are. To see the real pixels, turn off View, **Sharp Vector
   Lines**.
+- **Endless Canvas** (File, New, Endless, or its card on Sue START): a
+  canvas with no edge and no deepest zoom. Zoom into a line you drew,
+  draw something small there, zoom into that and go on, or zoom out and
+  draw the world around it. Lines are kept as lines and are sharp at any
+  zoom. A brush is as large on the screen as its size says, however
+  close you are. The zoom reads in percent, then as x 1.2 million (or
+  1 : 1.2 million, further out), then as x 10^12.
+  - **What works there:** pens, pencils, brushes, airbrushes, the Eraser
+    (set to Whole line it takes the lines it touches), the Figure tool
+    with Lasso fill, the Eyedropper, Object, and the Hand, Zoom and Rotate
+    tools. A line has the color, width, opacity and softness of your
+    brush, but not its texture or tip picture. Layers have an opacity, a
+    blending mode, a lock and Clip to Layer Below.
+  - **Lines you drew:** with the Object tool (Operation), click a line or
+    draw a loop around some. Shift adds more or takes one away, Select
+    All takes the whole layer. Drag the box to move them, a corner to
+    scale them, the round handle to turn them (Shift keeps to steps).
+    What is drawn deep inside them goes along. Delete, Cut and Copy work
+    on them, and Paste lays them in the middle of the view as large as
+    you saw them, so a tree from far out can be planted inside a window.
+    An eraser line that touched only those lines goes along, and takes
+    away what is under it in its new place too.
+  - **What does not:** what needs pixels or a size, such as filters,
+    selections, Fill, text, pasted pictures, timelines and comic pages.
+    Those commands are gray, and say why.
+  - **Getting around:** Fit shows all of the drawing, 100 % is the zoom
+    you began at, and the Navigator shows where you are. What you drew
+    very deep in is less than a dot from further out. To find it again,
+    keep the view: **Places** (View, Places, or the pin under the
+    canvas), then Keep This View. A double-click on a place, or Go
+    There, takes you back to it. Places are saved with the drawing.
+  - **Saving:** Save makes a Sue project. File, Export, PNG saves what
+    the canvas shows now, at 1, 2 or 4 times its size on the screen.
+  - **Zoom Movie:** keep two places or more, then Places, Zoom Movie. It
+    flies from one to the other at a steady pace and saves it as a movie:
+    wide, tall (for phones) or square, as long as you say.
 - **Object** (O): click a vector line to pick it (Shift picks more), drag
   to move it, Delete to remove it. **Select layer** picks the layer under
   the pointer.

@@ -32,8 +32,8 @@ pub(super) fn tabs_per_row(ui: &Ui, names: &[String], theme: &Theme) -> usize {
         .iter()
         .map(|name| text_width(ui, theme, TextRole::BodyStrong, name) + 2. * padding)
         .collect();
-    [names.len(), 3, 2]
-        .into_iter()
+    (1..names.len())
+        .map(|rows| names.len().div_ceil(rows))
         .find(|&count| {
             widths
                 .chunks(count)

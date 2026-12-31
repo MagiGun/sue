@@ -54,6 +54,7 @@ use sue_core::EntityId;
 use sue_wm::ui::{Answer, Density, DialogHost, Space, TextRole, Tip, tooltip};
 use sue_wm::{AppletContext, FilePick, FileType, ShellRequest, Theme};
 
+use crate::canvas::endless::places::PlacesDialog;
 use crate::filters::Filter;
 use crate::studio::SuePaint;
 
@@ -75,6 +76,7 @@ use story::{page_settings_ui, story_info_ui};
 use text::text_ui;
 
 pub(crate) use crate::gradient_bar::GradientLibrary;
+pub(crate) use canvas::radios;
 pub(crate) use canvas::{
     CanvasDialog, CanvasProperties, ConvertDialog, PerspectiveDialog, ResolutionDialog,
 };
@@ -113,6 +115,8 @@ pub(crate) enum Dialog {
     Fanzine(Box<crate::pages::fanzine::Fanzine>),
     /// Layer Comps (Clip Studio Paint EX).
     Comps(CompsDialog),
+    /// The views kept of an endless canvas.
+    Places(PlacesDialog),
     /// The exposure sheet (Clip Studio Paint EX).
     Exposure,
     Frame(crate::comic::FrameSpec),
@@ -205,6 +209,11 @@ pub(crate) enum Dialog {
     Poses(Box<poses::Library>),
     /// Orbit the selected object from four independent viewpoints.
     Views(Box<views::Inspector>),
+    /// Export the view of an endless canvas: how large.
+    ViewExport(crate::canvas::endless::export::ViewExport),
+    /// A movie of the flight from one place of an endless canvas to
+    /// another.
+    ZoomMovie(crate::canvas::endless::movie::ZoomMovie),
     /// View, Grid Settings: the picture and its grid as set so far.
     Grid(EntityId, crate::grid::Grid),
     /// Layer, Ruler/Frame, Divide Frame Border Equally.
@@ -256,7 +265,7 @@ enum Width {
     Form,
     /// A form with a picture, a list or two columns.
     Wide,
-    /// Room for the New dialog's six kinds of work, as named tabs.
+    /// Room for the New dialog's seven kinds of work, as named tabs.
     Kinds,
     /// Two whole forms side by side, each with its labels and fields.
     Forms,
@@ -266,14 +275,14 @@ enum Width {
 
 impl Width {
     /// The width in points, in steps of the spacing scale: 320, 400,
-    /// 520, 560 and 880.
+    /// 520, 624 and 880.
     fn points(self, theme: &Theme) -> f32 {
         let unit = theme.space(Space::P8);
         match self {
             Self::Narrow => unit * 40.0,
             Self::Form => unit * 50.0,
             Self::Wide => unit * 65.0,
-            Self::Kinds => unit * 70.0,
+            Self::Kinds => unit * 78.0,
             Self::Forms => unit * 110.0,
             Self::Points(points) => points,
         }
@@ -420,7 +429,11 @@ impl Dialog {
                 } else {
                     Width::Kinds
                 },
-                ok().with_extra(tr!("register-preset")),
+                if new.project == Project::Endless {
+                    ok()
+                } else {
+                    ok().with_extra(tr!("register-preset"))
+                },
             ),
             // The gallery keeps one title (and so one window) whatever look
             // is picked.
@@ -454,6 +467,7 @@ impl Dialog {
             .fixed(BINDING_SIZE.y)
             .enter_is_the_bodys(),
             Dialog::Comps(_) => Look::new(tr!("layer-comps"), Form, Footer::close()),
+            Dialog::Places(_) => Look::new(tr!("places"), Form, Footer::close()),
             // A virtual sheet fills its viewport. Give it a definite initial
             // height so its content cannot grow the dialog on every pass.
             Dialog::Exposure => {
@@ -599,6 +613,22 @@ impl Dialog {
             Dialog::SceneSnapshot(review) => {
                 Look::new(tr!("scene-snapshot"), Form, review.footer())
             }
+            Dialog::ViewExport(_) => Look::new(
+                tr!("endless-export"),
+                Narrow,
+                Footer {
+                    accept: Some(tr!("export")),
+                    ..ok()
+                },
+            ),
+            Dialog::ZoomMovie(_) => Look::new(
+                tr!("zoom-movie"),
+                Narrow,
+                Footer {
+                    accept: Some(tr!("export")),
+                    ..ok()
+                },
+            ),
             Dialog::Grid(..) => Look::new(tr!("grid-settings"), Narrow, ok()),
             // These draw their own buttons.
             Dialog::DivideFrame(_) => {
@@ -907,6 +937,7 @@ impl SuePaint {
             Dialog::Pressure(pressure) => pressure_ui(ui, pressure, theme),
             Dialog::Pages(preview) => self.binding_ui(ui, preview, cx, theme),
             Dialog::Comps(comps) => self.comps_ui(ui, comps, cx, theme),
+            Dialog::Places(places) => self.places_ui(ui, places, cx, theme),
             Dialog::Exposure => self.exposure_ui(ui, cx, theme),
             Dialog::Frame(frame) => frame_ui(ui, frame, theme),
             Dialog::RemoveMaterials(entries) => material_pack::review_removal(ui, theme, entries),
@@ -940,6 +971,8 @@ impl SuePaint {
             Dialog::Poses(library) => library.show(ui, theme),
             Dialog::Views(inspector) => inspector.show(ui, theme),
             Dialog::SceneSnapshot(review) => review.show(ui, theme),
+            Dialog::ViewExport(export) => export.show(ui, theme),
+            Dialog::ZoomMovie(movie) => movie.show(ui, theme),
             Dialog::Grid(_, grid) => grid_ui(ui, grid, theme),
             Dialog::Message(_, paragraphs) => message_ui(ui, paragraphs, room, theme),
             Dialog::Gamut(tolerance, all) => gamut_ui(ui, tolerance, all, theme),
@@ -1114,6 +1147,8 @@ impl SuePaint {
             Dialog::Poses(library) => self.use_pose_library(cx, *library),
             Dialog::Views(inspector) => self.use_3d_camera(cx, *inspector),
             Dialog::SceneSnapshot(review) => self.place_scene_snapshot(cx, review),
+            Dialog::ViewExport(export) => self.endless_export_ok(cx, &export),
+            Dialog::ZoomMovie(movie) => self.zoom_movie_ok(cx, &movie),
             Dialog::Grid(picture, grid) => Self::grid_ok(cx, picture, grid),
             Dialog::Webtoon(form) => self.accept_webtoon(cx, form),
             Dialog::ExportPages(form) => self.export_pages_ok(cx, *form),
@@ -1147,6 +1182,7 @@ impl SuePaint {
             | Dialog::Shortcuts
             | Dialog::Pages(_)
             | Dialog::Comps(_)
+            | Dialog::Places(_)
             | Dialog::Exposure
             | Dialog::Fonts(_) => {}
         }
@@ -1171,6 +1207,7 @@ impl SuePaint {
             | Dialog::Pressure(_)
             | Dialog::Pages(_)
             | Dialog::Comps(_)
+            | Dialog::Places(_)
             | Dialog::Exposure
             | Dialog::Frame(_)
             | Dialog::MaterialPack(_)
@@ -1212,6 +1249,8 @@ impl SuePaint {
             | Dialog::Views(_)
             | Dialog::Poses(_)
             | Dialog::SceneSnapshot(_)
+            | Dialog::ViewExport(_)
+            | Dialog::ZoomMovie(_)
             | Dialog::Grid(..)
             | Dialog::Shortcuts
             | Dialog::Fonts(_)

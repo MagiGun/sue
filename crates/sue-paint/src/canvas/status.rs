@@ -21,6 +21,9 @@ const ZOOM_BUTTONS: [(&str, sue_wm::icons::Icon); 3] = [
     ("view.fit", sue_wm::icons::Icon::ZoomFit),
 ];
 
+/// The one after those on an endless canvas.
+const PLACES_BUTTON: (&str, sue_wm::icons::Icon) = ("view.places", sue_wm::icons::Icon::Pin);
+
 /// The buttons after the turn: their command and icon.
 const TURN_BUTTONS: [(&str, sue_wm::icons::Icon); 4] = [
     ("view.rotate_left", sue_wm::icons::Icon::RotateLeft),
@@ -28,6 +31,10 @@ const TURN_BUTTONS: [(&str, sue_wm::icons::Icon); 4] = [
     ("view.rotate_reset", sue_wm::icons::Icon::Reset),
     ("view.flip_h", sue_wm::icons::Icon::FlipHorizontal),
 ];
+
+/// What a wheel notch or an arrow key adds to the zoom dial of an endless
+/// canvas, in degrees: about 8 % closer.
+pub(crate) const ENDLESS_STEP: f64 = 10.0;
 
 impl SuePaint {
     #[allow(clippy::too_many_arguments, reason = "a strip of the column")]
@@ -108,6 +115,25 @@ impl SuePaint {
             doc.view.flip_h,
         );
         let (zoom_name, turn_name) = (tr!("zoom"), tr!("rotation"));
+        // An endless canvas has no last zoom: words for how close it is,
+        // and a dial that goes round and round.
+        let depth = self.endless_place().map(|place| place.depth());
+        let words = depth.map(super::endless::place::zoom_text);
+        let wide = if words.is_some() {
+            // As wide as any of them, so that nothing moves while zooming.
+            let longest = tr!("endless-thousand", value = sue_lang::number(888.8, 1));
+            let longest = tr!("endless-closer", size = longest);
+            let font = theme.text_font(sue_wm::ui::TextRole::Body);
+            let line = ui.painter().layout_no_wrap(longest, font, theme.text);
+            line.size().x + pad
+        } else {
+            field
+        };
+        // And the views of it that were kept.
+        let places = depth.map(|_| PLACES_BUTTON);
+        let total = total + wide - field + places.map_or(0.0, |_| side + gap);
+        let mut degrees = depth.map(super::endless::place::dial_degrees);
+        let before = degrees;
         // The canvas's own window has a strip of its own.
         let window = matches!(column, Column::Window);
         let mut run = None;
@@ -121,14 +147,43 @@ impl SuePaint {
                 x = rect.right() + gap;
                 rect
             };
-            let mut zoomed = number_field("sue-paint-status-zoom", &mut percent)
-                .range(1.0..=6400.0)
-                .decimals(1)
-                .suffix("%")
-                .label(&zoom_name)
-                .show_at(ui, next(field, height), theme)
-                .changed();
-            if dials {
+            let mut zoomed = false;
+            if let Some(words) = &words {
+                let rect = next(wide, height);
+                ui.painter().text(
+                    rect.center(),
+                    egui::Align2::CENTER_CENTER,
+                    words,
+                    theme.text_font(sue_wm::ui::TextRole::Body),
+                    theme.text,
+                );
+                let id = ui.scope_id().with("sue-paint-status-depth");
+                let response = ui.interact(rect, id, egui::Sense::hover());
+                response.widget_info(|| {
+                    egui::WidgetInfo::labeled(
+                        egui::Role::Label,
+                        true,
+                        format!("{zoom_name} {words}"),
+                    )
+                });
+                tooltip(response, &Tip::new(&zoom_name), theme);
+            } else {
+                zoomed = number_field("sue-paint-status-zoom", &mut percent)
+                    .range(1.0..=6400.0)
+                    .decimals(1)
+                    .suffix("%")
+                    .label(&zoom_name)
+                    .show_at(ui, next(field, height), theme)
+                    .changed();
+            }
+            if dials && let Some(degrees) = &mut degrees {
+                angle_dial("sue-paint-status-zoom-dial", degrees)
+                    .id(egui::Id::unique(("sue-paint-status-zoom-dial", window)))
+                    .snap(0.0)
+                    .step(ENDLESS_STEP)
+                    .label(&zoom_name)
+                    .show_at(ui, next(dial, dial), theme);
+            } else if dials {
                 zoomed |= knob("sue-paint-status-zoom-dial", &mut percent, 1.0..=6400.0)
                     .id(egui::Id::unique(("sue-paint-status-zoom-dial", window)))
                     .logarithmic()
@@ -140,7 +195,7 @@ impl SuePaint {
                     .response
                     .changed();
             }
-            for (command, icon) in ZOOM_BUTTONS {
+            for (command, icon) in ZOOM_BUTTONS.into_iter().chain(places) {
                 if self.status_button(ui, next(side, side), command, icon, None, theme) {
                     run = Some(command);
                 }
@@ -189,6 +244,9 @@ impl SuePaint {
             }
         });
         let controls = left + total;
+        if let Some((before, degrees)) = before.zip(degrees) {
+            self.endless_dial(before, degrees);
+        }
         if let Some(doc) = self.docs.get_mut(self.active) {
             if zoomed {
                 doc.view
@@ -261,6 +319,7 @@ impl SuePaint {
         };
         if bar.width() > side * 2.0
             && self.scroll_bars
+            && depth.is_none()
             && let Some(doc) = self.docs.get_mut(self.active)
         {
             let extent = size[0] as f32 * doc.view.zoom;

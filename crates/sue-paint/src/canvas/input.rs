@@ -67,6 +67,7 @@ fn drags_a_handle(gesture: &Gesture) -> bool {
             | Gesture::Camera { .. }
             | Gesture::Keyed { .. }
             | Gesture::LightTable { .. }
+            | Gesture::EndlessHold(_)
             | Gesture::Pin { .. }
     )
 }
@@ -286,6 +287,13 @@ impl SuePaint {
             self.set_drawing_color(before);
             self.transparent = clear;
             self.gesture = None;
+        }
+        // So do the lines of an endless canvas that are being dragged.
+        if matches!(self.gesture, Some(Gesture::EndlessHold(_)))
+            && ctx.input(|input| input.key_pressed(Key::Escape))
+            && let Some(Gesture::EndlessHold(hold)) = self.gesture.take()
+        {
+            self.endless_hold_cancel(&hold);
         }
         // Studio Mode's modifier keys count as held.
         let held = held | self.touch.modifiers();

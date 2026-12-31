@@ -585,6 +585,16 @@ impl SueApplet for SuePaint {
                 .clean
                 .get(&doc.picture)
                 .is_some_and(|clean| *clean != version);
+        if let Some(place) = self.endless_place() {
+            return Some(with_project(tr!(
+                "paint-window-title-endless",
+                name = self
+                    .save_title(doc.picture)
+                    .unwrap_or_else(|| picture.name().to_owned()),
+                unsaved = if unsaved { "*" } else { "" },
+                zoom = crate::canvas::endless::place::zoom_text(place.depth())
+            )));
+        }
         // Clip Studio names the color profile in use; Sue Paint's one is
         // View, Color Profile, Preview (the picture as printed), and the
         // plate of it on show.
@@ -799,6 +809,12 @@ impl SueApplet for SuePaint {
         world.canvas = Some(WORLD_SIZE);
         world.icon = Some(Icon::Cube);
         templates.insert(1.min(templates.len()), world);
+        let mut endless =
+            sue_wm::FileTemplate::new(tr!("picture"), tr!("endless-canvas"), "endless");
+        endless.canvas = Some(crate::canvas::endless::place::SIZE);
+        endless.detail = Some(tr!("endless-canvas-size"));
+        endless.icon = Some(Icon::DocEndless);
+        templates.insert(1.min(templates.len()), endless);
         templates.push(sue_wm::FileTemplate::new(
             tr!("picture"),
             tr!("custom-ellipsis"),
@@ -815,6 +831,8 @@ impl SueApplet for SuePaint {
             }
         } else if key == "world" {
             self.start_work(cx, Self::start_world);
+        } else if key == "endless" {
+            self.new_endless(cx);
         } else if key == "animation" {
             let mut dialog = NewDialog::new(&NewPicture::default());
             dialog.choose(crate::dialogs::Project::Animation);
@@ -1319,6 +1337,8 @@ impl SuePaint {
                     self.write_export(cx, path, &bytes, false);
                 }
             }
+            "endless-view" => self.endless_export_picked(cx, path),
+            "endless-movie" => self.zoom_movie_picked(cx, path),
             "save-as"
                 if pick
                     .project_document

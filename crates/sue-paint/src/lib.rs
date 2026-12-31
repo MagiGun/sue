@@ -86,14 +86,15 @@ pub mod view;
 // `crate::brush::Tip` and `sue_paint::composite::flatten` path working.
 pub use sue_picture::{
     anim, avatar, blend, brush, camera, color, colorize, composite, correct, cuts, decoration,
-    depth, doc, effects, exr, figure, fill, filters, gradient, gradient_map, hand_scan, inks,
-    manga, model3d, movie, nodes, print, proof, psd_io, quick, ramp, review, rulers, select,
+    depth, doc, effects, endless, exr, figure, fill, filters, gradient, gradient_map, hand_scan,
+    inks, manga, model3d, movie, nodes, print, proof, psd_io, quick, ramp, review, rulers, select,
     shading, story, templates, three, timelapse, tools, transform, vector, warp,
 };
 // Private in Sue Paint before the move, so private here still.
 use sue_picture::{at_depth, comps, smart};
 
 pub use bar_items::bar_button_rect;
+pub use canvas::endless::gate::allows as works_on_endless;
 pub use commands::registry;
 pub use dialogs::hand_scanner;
 pub use dock::palette_place;

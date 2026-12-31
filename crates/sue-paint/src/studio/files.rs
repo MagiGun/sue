@@ -64,6 +64,10 @@ pub(crate) struct Files {
     pub(super) exr: Option<openexr::Reading>,
     /// The export settings dialog while it is open.
     pub(crate) export: Option<ExportDialog>,
+    /// The view of an endless canvas whose file is being picked.
+    pub(crate) view_export: Option<sue_picture::endless::view::Frame>,
+    /// The Zoom Movie whose file is being picked.
+    pub(crate) zoom_movie: Option<crate::canvas::endless::movie::Flight>,
     /// The picture page as the last export left it, so the next one
     /// starts there (this run).
     picture: Option<PictureSettings>,
@@ -115,11 +119,11 @@ fn batch_extensions() -> Vec<&'static str> {
 }
 
 // An agent can answer a pending picker even though it has no desktop.
-fn ask_export_destination(cx: &AppletContext<'_>) -> bool {
+pub(crate) fn ask_export_destination(cx: &AppletContext<'_>) -> bool {
     cx.view.interactive || sue_platform::is_agent_session()
 }
 
-fn canvas_export_name(arena: &sue_core::Arena, picture: EntityId) -> String {
+pub(crate) fn canvas_export_name(arena: &sue_core::Arena, picture: EntityId) -> String {
     let Ok(entity) = arena.get_by_id(picture) else {
         return tr!("picture");
     };
@@ -137,6 +141,9 @@ impl SuePaint {
     /// export settings dialog, for the canvas flattened, with `ext`
     /// chosen and the rest as the last export left it. Export writes it.
     pub(crate) fn export(&mut self, cx: &mut AppletContext<'_>, ext: &str) {
+        if self.endless_export(cx) {
+            return;
+        }
         let Some(picture) = self.picture() else {
             return;
         };
@@ -426,7 +433,8 @@ impl SuePaint {
             cx.request(ShellRequest::Command("file.save_as".to_owned()));
             return;
         };
-        if !cx.view.interactive {
+        // Lines at every zoom fit in no picture format: a project it is.
+        if !cx.view.interactive || self.endless(&cx.world.arena) {
             cx.request(ShellRequest::Command("file.save_as".to_owned()));
             return;
         }
@@ -458,6 +466,10 @@ impl SuePaint {
             .extension()
             .map(|ext| ext.to_string_lossy().to_ascii_lowercase())
             .unwrap_or_default();
+        if !matches!(extension.as_str(), "" | "sue") && self.endless(&cx.world.arena) {
+            fail_save(cx, &tr!("endless-saves-sue"));
+            return;
+        }
         if extension == "clip" {
             if let Some(picture) = self.picture() {
                 self.write_clip(cx, picture, path);
@@ -667,7 +679,20 @@ impl SuePaint {
             self.add_fonts(cx, &[path.to_path_buf()]);
             return;
         }
-        match canvas_import(path) {
+        let import = canvas_import(path);
+        if matches!(
+            import,
+            Some(
+                CanvasImport::Model
+                    | CanvasImport::Vector
+                    | CanvasImport::Movie
+                    | CanvasImport::Audio
+            )
+        ) && self.endless_refuses(cx)
+        {
+            return;
+        }
+        match import {
             Some(CanvasImport::Model) => self.import_3d(cx, path),
             Some(CanvasImport::Vector) => self.import_file(cx, "import-vector", path),
             Some(CanvasImport::Movie) if self.picture().is_none() => self.new_from_movie(path, cx),
@@ -736,6 +761,9 @@ impl SuePaint {
         as_layer: bool,
         at: Option<Landing>,
     ) {
+        if as_layer && self.endless_refuses(cx) {
+            return;
+        }
         if let Some(bytes) = sue_platform::fs::image_drop::bytes(path) {
             return self.open_read(cx, path, &bytes, as_layer, at);
         }
@@ -1665,7 +1693,7 @@ pub(crate) fn export_dir(cx: &AppletContext<'_>) -> PathBuf {
 }
 
 /// `path`, or `name (2).ext` and so on if it exists.
-pub(super) fn free_path(path: &Path) -> PathBuf {
+pub(crate) fn free_path(path: &Path) -> PathBuf {
     if !sue_platform::fs::exists(path) {
         return path.to_path_buf();
     }

@@ -288,6 +288,7 @@ impl SuePaint {
                 view.fit(rect, size);
                 self.drop_on_view(ui, index, rect, view, size);
             }
+            let endless = self.endless_beside(ui, index, rect, cx);
             let on_gpu = self.gpu.shows(&self.docs[index]);
             let gpu_texture = if on_gpu {
                 self.gpu_texture(index, false, cx)
@@ -295,14 +296,17 @@ impl SuePaint {
                 None
             };
             let painter = ui.painter().with_clip_rect(rect);
-            painter.rect_filled(rect, egui::CornerRadius::ZERO, theme.void);
+            if !endless {
+                painter.rect_filled(rect, egui::CornerRadius::ZERO, theme.void);
+            }
             let doc = &mut self.docs[index];
             let size = cx
                 .world
                 .arena
                 .get_by_id(doc.picture)
                 .ok()
-                .and_then(picture::size);
+                .and_then(picture::size)
+                .filter(|_| !endless);
             // A large picture shows from its window, of this cell's size.
             if size.is_some_and(super::large::is_large) && !on_gpu && !doc.compositor.keeps_window()
             {

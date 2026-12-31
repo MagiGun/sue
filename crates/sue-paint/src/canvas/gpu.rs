@@ -477,6 +477,14 @@ impl SuePaint {
         within: Option<([u32; 4], u32, std::time::Duration)>,
         cx: &mut AppletContext<'_>,
     ) {
+        // An endless canvas has tiles of its own (`canvas/endless.rs`).
+        if self
+            .docs
+            .get(index)
+            .is_some_and(|doc| sue_picture::endless::is_endless(&cx.world.arena, doc.picture))
+        {
+            return;
+        }
         let key = self.docs.get(index).map(|doc| doc.gpu_key);
         if self.show_buffered_frame(index, &cx.world.arena) {
             if let Some(show) = key.and_then(|key| self.gpu.shows.get_mut(&key)) {

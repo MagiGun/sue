@@ -1411,6 +1411,8 @@ pub(crate) enum FrameOf {
     Keyed,
     /// The light table's box (the Light table tool).
     LightTable,
+    /// The box of the lines picked on an endless canvas (the Object tool).
+    Picked,
 }
 
 /// The handle on the canvas under the pointer while nothing is dragged:

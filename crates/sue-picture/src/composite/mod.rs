@@ -28,7 +28,7 @@ mod gpu_tests;
 mod layer_ops_tests;
 mod painted;
 mod prepared;
-mod preview;
+pub(crate) mod preview;
 mod reader;
 #[cfg(test)]
 mod reader_tests;
@@ -430,6 +430,18 @@ impl Compositor {
         self.focus = None;
         self.pending.clear();
         self.rough.clear();
+    }
+
+    /// The picture is one that is shown elsewhere and never here (an
+    /// endless canvas), and what it shows there became something else: the
+    /// version goes on, as for every change.
+    pub fn changed_elsewhere(&mut self) {
+        self.park();
+        self.display = Vec::new();
+        self.version = next_version();
+        self.content = self.version;
+        self.forgotten = self.version;
+        self.changes.clear();
     }
 
     /// Whether another compositor shows the picture (see [`Self::park`]).

@@ -428,6 +428,7 @@ pub fn menus() -> Vec<Menu> {
             tr!("file"),
             vec![
                 item("file.new"),
+                item("file.new_endless"),
                 item("file.new_clipboard"),
                 item("file.new_from_movie"),
                 item("file.new_avatar"),
@@ -1162,6 +1163,7 @@ pub fn menus() -> Vec<Menu> {
                 item("view.reset_display"),
                 item("view.fit_navigator"),
                 item("view.print_size"),
+                item("view.places"),
                 SEP,
                 item("view.scroll_bar"),
                 item("view.selection"),

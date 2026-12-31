@@ -635,6 +635,12 @@ pub(super) const COMMANDS: &[Command<SuePaint>] = &[
     on("file.start_page", "back-to-the-hub", "home", start_page).with(Flags::HIDDEN),
     on("file.new", "new-ellipsis", "file-new", new).keys("Ctrl+N"),
     on(
+        "file.new_endless",
+        "new-endless-canvas",
+        "doc-endless",
+        |paint, cx, _| paint.new_endless(cx),
+    ),
+    on(
         "file.new_avatar",
         "avatar-new",
         "file-new",

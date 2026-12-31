@@ -23,6 +23,7 @@
 //! - `correct`: Correct line and Remove dust
 //! - `move` and `object`: Move layer and the Operation tool
 //! - `three`: the Operation tool on 3D layers
+//! - `endless`: the tools that work on an endless canvas
 //! - `handles`: the light table, puppet warp pins, the camera frame and
 //!   the transform box
 
@@ -38,6 +39,7 @@ mod brush;
 mod comic;
 mod corners;
 mod correct;
+pub(crate) mod endless;
 mod eyedropper;
 mod figure;
 mod fill;
@@ -96,6 +98,10 @@ impl SuePaint {
     /// keys left, or one a key or a mouse button borrows.
     fn press_as(&mut self, tool: Tool, sub: SubTool, press: &Press, cx: &mut AppletContext<'_>) {
         let press = *press;
+        if self.endless(&cx.world.arena) {
+            self.endless_press(sub, &press, cx);
+            return;
+        }
         if self.refuse_marking(tool, cx) {
             return;
         }
@@ -174,6 +180,9 @@ impl SuePaint {
             Some(Gesture::World(_)) => self.world_drag(pos, viewport, size),
             Some(Gesture::Pick { mode, .. }) => self.pick(pos, mode, viewport, size, cx),
             Some(Gesture::Engine(_)) => self.engine_drag(pos, viewport, size),
+            Some(Gesture::Endless(_) | Gesture::EndlessErase(_) | Gesture::EndlessHold(_)) => {
+                self.endless_gesture_drag(pos, viewport, cx);
+            }
             Some(Gesture::Blend { .. }) => self.blend_drag(pos, viewport, size, cx),
             Some(Gesture::VectorErase { .. }) => self.vector_erase_drag(pos, viewport, size, cx),
             Some(Gesture::MoveLines { .. }) => self.move_lines_drag(pos, viewport, size, cx),
@@ -266,11 +275,17 @@ impl SuePaint {
         size: [u32; 2],
         cx: &mut AppletContext<'_>,
     ) {
+        if matches!(self.gesture, Some(Gesture::Endless(_))) {
+            self.endless_release(viewport, cx);
+            return;
+        }
         let Some(gesture) = self.gesture.take() else {
             return;
         };
         match gesture {
             Gesture::World(drag) => self.world_release(cx, *drag),
+            Gesture::EndlessErase(erased) => self.endless_erase_release(*erased, cx),
+            Gesture::EndlessHold(hold) => self.endless_hold_release(&hold, cx),
             Gesture::Shape {
                 tool,
                 sub,
@@ -322,6 +337,9 @@ impl SuePaint {
             Gesture::Outline { sub, points } => self.balloon_drawn(points, &sub, cx),
             Gesture::Comic(edit) => self.finish_comic_edit(*edit, cx),
             gesture @ Gesture::LightTable { .. } => self.light_table_let_go(gesture, cx),
+            Gesture::LassoFill { sub, points, .. } if self.endless(&cx.world.arena) => {
+                self.endless_lasso(&points, &sub, cx);
+            }
             Gesture::LassoFill { sub, close, points } => {
                 self.lasso_fill(&sub, close, &points, size, cx);
             }
@@ -335,6 +353,7 @@ impl SuePaint {
             | Gesture::Rotate { .. }
             | Gesture::Pick { .. }
             | Gesture::Engine(_)
+            | Gesture::Endless(_)
             | Gesture::Pin { .. }
             | Gesture::Transform { .. }
             | Gesture::BrushSize { .. } => {}

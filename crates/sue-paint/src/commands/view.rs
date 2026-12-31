@@ -481,6 +481,9 @@ fn reset_view(paint: &mut SuePaint, cx: &mut AppletContext<'_>, fit: bool) {
             view.fit(rect, size);
         }
     });
+    if fit {
+        paint.endless_fit();
+    }
     turn_shown(paint);
 }
 
@@ -561,6 +564,9 @@ fn zoom_out(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
 }
 
 fn zoom_to(paint: &mut SuePaint, cx: &mut AppletContext<'_>, zoom: f32) {
+    if paint.endless_zoom(zoom) {
+        return;
+    }
     paint.with_view(cx, |view, rect, size| {
         view.set_zoom_at(rect, size, rect.center(), zoom);
     });
@@ -574,7 +580,18 @@ fn double(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
     zoom_to(paint, cx, 2.0);
 }
 
+fn places(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
+    paint.endless_places(cx);
+}
+
+fn places_on(paint: &SuePaint, facts: &Facts<'_>, _: Call<'_>) -> ItemState {
+    when(paint.endless(facts.arena))
+}
+
 fn fit(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
+    if paint.endless_fit() {
+        return;
+    }
     paint.with_view(cx, |view, rect, size| view.fit(rect, size));
 }
 
@@ -591,6 +608,9 @@ fn profile_settings(paint: &mut SuePaint, _: &mut AppletContext<'_>, _: Call<'_>
 }
 
 fn fit_navigator(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
+    if paint.endless_fit() {
+        return;
+    }
     paint.with_view(cx, |view, rect, size| {
         // The canvas fills the window, as the navigator shows it.
         let zoom =
@@ -729,6 +749,7 @@ pub(super) const COMMANDS: &[Command<SuePaint>] = &[
     c("view.actual", "zoom-100-percent", "zoom-actual", actual).keys("Ctrl+Alt+0"),
     c("view.double", "zoom-200-percent", "zoom-in", double),
     c("view.fit", "fit-to-screen", "zoom-fit", fit).keys("Ctrl+0"),
+    c("view.places", "places-ellipsis", "pin", places).state(places_on),
     c(
         "view.reset_display",
         "reset-display",

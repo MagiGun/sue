@@ -157,6 +157,10 @@ impl SuePaint {
                 self.new_canvas.category = None;
                 self.advanced_new(category);
             }
+            Make::Endless => {
+                self.new_canvas.category = None;
+                self.new_endless(cx);
+            }
             Make::Size { .. } | Make::Screen => {
                 let Some(spec) = template.picture(self.new_canvas.screen) else {
                     return;

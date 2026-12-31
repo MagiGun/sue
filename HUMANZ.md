@@ -2991,6 +2991,84 @@ cores (`SUE_CORES=2`, the process held to two of them) a canvas of about
 and all of them after 1.6 seconds. `SUE_SNAPSHOT_ONLY=crisp` shoots them
 at 300 % and 800 %.
 
+**Endless Canvas.** A drawing without an edge or a deepest zoom. The
+engine is `sue_picture::endless`, its canvas `sue-paint`'s
+`canvas/endless.rs` and the folder beside it.
+
+- *The plane.* There is no root and no absolute place. `Cell` is a square
+  of 512 units at a zoom level, named by its level and two whole numbers
+  of any length; a cell one level further in is half as wide. A line
+  (`Line`: knots with a half width and a strength, a color, an opacity, a
+  hardness, and whether it is ink, erases or fills its outline) lies in
+  the cell and at the level it was drawn at, so its numbers are small
+  however deep that is. `Cell::map` takes places from one cell to another
+  near it, exactly; cells too far apart have nothing to do with each
+  other.
+- *In the project.* The picture is an ordinary one marked
+  `sue.paint.endless`, its layers are raster layers without pixels, and
+  each cell that has lines is an entity of its own tied to the layer
+  (`endless::store`). Adding a line writes that line alone. Lines have a
+  number in their layer: what came later lies on top, whatever its level.
+- *Finding lines.* `World` follows the document: it reads a cell again
+  only when its revision is another, and within a time that is given to
+  it. For a place, `World::sheets` gathers the lines of its own level and
+  of those further in, and from the parent's list, cut down to the cell,
+  those from further out. Within 20 levels these keep their exact knots.
+  Beyond, a rim is close to straight over the whole cell, and four
+  numbers at the corners say all about it (`field`), halved with each
+  level, so nothing overflows and nothing trembles.
+- *Tiles.* `tile::paint` makes the pixels of one cell, always the same
+  ones, with a rim of a pixel so that tiles meet without a seam. Lines
+  are drawn by their distance to the pixel (`cover`, `stamp`): a wide one
+  only between the two ends of each stretch, so most pixels are painted
+  once and not once for each disc over them.
+- *On the screen.* `Tiles` paints on worker threads, what is in sight
+  first and from the middle out, and shows what there is of other levels
+  until a tile is ready. A frame sends new tiles for 2 ms at most. The
+  textures of tiles long out of sight go to the next ones (`image`),
+  since making one can take a graphics driver many milliseconds. What is
+  out of sight keeps 192 MB at most.
+- *Places.* The picture keeps them in one property
+  (`endless::places`): the middle of the view in its cell, zoom, turn
+  and flips, so a window of another size shows the same middle. To one
+  far off, `Place::way` goes out until both show, then in.
+- *Zoom Movie.* `movie::Flight` says where the view is at each moment
+  (as many levels each second, but for a soft start and end), and
+  `endless::view::Reel` paints the pictures one after the other. It keeps
+  the tiles two of them share, so most of a picture is read and not
+  painted. The writer is the one of the other movies
+  (`sue_platform::movie`), in the background, as `run_export` does it.
+- *The pen.* `Live` draws only what is new of the line, tells which runs
+  of 16 pixels look different, and those alone are laid over the layers
+  again. The line stays there until every tile that shows it has it.
+- *Lines in the hand.* The Object tool holds a `Pick`: the numbers of
+  the lines and a `World` of those alone, painted by `Tiles` of its own.
+  A drag only changes the view these are drawn with (`Turned::place`), so
+  it costs the same for one line and for 100,000. The canvas leaves the
+  lines out meanwhile (`World::lift`), from the moment they show on their
+  own until its tiles have them again. On lifting, `Motion` moves the
+  lines in whole numbers of any length, exact at any depth, and
+  `endless::pick::replace` puts them in the document as one step.
+- *What works.* `gate.rs` has the one list of commands that do. Every
+  other one, also one added later, is refused in `SuePaint::run` and is
+  gray in the menus. A new way for something to come onto a picture (a
+  drop, a paste) has to ask `endless_refuses` first.
+  `no_command_harms_a_world` runs every command there is on one.
+
+`cargo test -p sue --lib -- --ignored --nocapture endless_cost` prints the
+longest frames and the time until all is sharp with 100,000 lines over 40
+levels (`SUE_ENDLESS_LEVELS=1`: all in one place). On two cores with an
+integrated GPU and a canvas of about 1920 by 1080, zooming, moving and
+drawing keep 99 of 100 frames under 6 ms, the longest single one was 17,
+and a tile set is sharp again within half a second; a brush of 2000
+pixels takes 8 to 10 ms a frame. `SUE_SNAPSHOT_ONLY=endless` shoots a
+small world at four depths. `SUE_SECONDS=600 cargo test -p sue --lib --
+--ignored --nocapture endless_sessions` does anything in any order for as
+long, and compares the document and the picture at each step with what
+they were (`SUE_SEED=17` repeats one). In the engine,
+`a_tile_looks_like_the_four_under_it` holds the look of every kind of
+line together from one level to the next.
+
 **Correct Line.** Every brush sample carries a width and an opacity share
 (`Sample::width`, `Sample::alpha`, 1 as drawn) that scale its dab, so a
 vector line can be made wider, narrower or fainter point by point, and keeps

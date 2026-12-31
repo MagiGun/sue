@@ -616,6 +616,11 @@ fn new_vector(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
     let Some(picture) = paint.picture() else {
         return;
     };
+    if paint.endless(&cx.world.arena) {
+        // Every layer there holds lines.
+        new_raster(paint, cx, false);
+        return;
+    }
     let name = doc::new_layer_name(&cx.world.arena, picture);
     match doc::add_vector_layer(&cx.world.arena, picture, paint.layer(), name) {
         Ok((spawn, id)) => apply_and_pick(paint, cx, spawn, id),

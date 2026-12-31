@@ -209,7 +209,7 @@ fn canvas_open(paint: &SuePaint, _: &Facts<'_>, _: Call<'_>) -> ItemState {
 
 /// While the canvas has a selection.
 fn has_selection(paint: &SuePaint, _: &Facts<'_>, _: Call<'_>) -> ItemState {
-    when(paint.doc().is_some_and(|doc| doc.selection.is_some()))
+    when(paint.endless_has_pick() || paint.doc().is_some_and(|doc| doc.selection.is_some()))
 }
 
 /// While there is a selection to bring back.
@@ -265,6 +265,10 @@ fn vectors_and_selection(paint: &SuePaint, facts: &Facts<'_>, _: Call<'_>) -> It
 
 /// Select All: the whole canvas.
 fn all(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
+    if paint.endless(&cx.world.arena) {
+        paint.endless_pick_all();
+        return;
+    }
     let all = paint.doc().and_then(|doc| {
         let [w, h] = picture::size(cx.world.arena.get_by_id(doc.picture).ok()?)?;
         Some(Selection::all(w, h))
@@ -275,7 +279,11 @@ fn all(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
 }
 
 /// Deselect.
-fn none(paint: &mut SuePaint, _: &mut AppletContext<'_>, _: Call<'_>) {
+fn none(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
+    if paint.endless(&cx.world.arena) {
+        paint.endless_unpick();
+        return;
+    }
     if let Some(doc) = paint.doc_mut() {
         doc.set_selection(None);
     }
@@ -533,7 +541,7 @@ fn pick_vectors(paint: &mut SuePaint, cx: &mut AppletContext<'_>, reach: Reach) 
 
 /// The Operation tool with its Object sub tool, the one that works on
 /// picked vector lines.
-fn take_up_object(paint: &mut SuePaint) {
+pub(crate) fn take_up_object(paint: &mut SuePaint) {
     paint.toolbox.pick(Tool::Operation);
     if let Some(object) = paint
         .toolbox

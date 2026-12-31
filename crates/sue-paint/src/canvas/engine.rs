@@ -108,7 +108,7 @@ pub(crate) fn stream_device(down: &PenSample, following: &[PenSample]) -> Device
 /// tablet jitter or zooming in on a corner does not change the gesture.
 /// A silent pen can stop just as one still sending pressure packets can.
 /// Use the device clock, independent of how frames batch the events.
-fn stopped_before_lift(raw: &[Sample], at: [f32; 2], time: f64, zoom: f32) -> bool {
+pub(super) fn stopped_before_lift(raw: &[Sample], at: [f32; 2], time: f64, zoom: f32) -> bool {
     const REST_SECONDS: f64 = 0.030;
     const REST_RADIUS: f32 = 1.0;
     if !time.is_finite() || !(zoom.is_finite() && zoom > 0.0) {
@@ -909,7 +909,7 @@ pub(crate) const SMART_HOLD_SECONDS: &str = "sue_paint.smart_shape_hold_seconds"
 /// The end of this contact, starting just after its Down or at the first
 /// packet of a following frame. An Up and the next Down may arrive in
 /// one frame, even at exactly the same position.
-fn contact_end(stream: &[PenSample], source: PenSource, from: usize) -> usize {
+pub(super) fn contact_end(stream: &[PenSample], source: PenSource, from: usize) -> usize {
     for (i, sample) in stream.iter().enumerate().skip(from) {
         if sample.source == source {
             match sample.kind {

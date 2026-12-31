@@ -212,6 +212,10 @@ pub fn sampled_view(
     let scale = (f64::from(side) / f64::from(w.max(h))).min(1.0);
     let scaled = |n| ((f64::from(n) * scale).round() as u32).max(1);
     let [width, height] = [scaled(w), scaled(h)];
+    if crate::endless::is_endless(arena, picture) {
+        let size = [width, height];
+        return crate::endless::view::whole(arena, picture, size, options.paper, &|_| false);
+    }
     let layers = gather_view(arena, picture, options, view);
     let mut tile = sue_core::RasterTile2D::new(width, height, sue_core::PixelFormat::Rgba8).ok()?;
     let rows = tile.bytes_mut()?.chunks_exact_mut(width as usize * 4);
@@ -278,19 +282,25 @@ pub fn thumbnail(arena: &Arena, layer: EntityId, max: [u32; 2]) -> Option<(Vec<u
             let x = ((tx as f32 + 0.5) / scale) as u32;
             let y = ((ty as f32 + 0.5) / scale) as u32;
             let color = layer.sample(x.min(size[0] - 1), y.min(size[1] - 1));
-            let under = if ((tx / 4) + (ty / 4)).is_multiple_of(2) {
-                1.0
-            } else {
-                0.8
-            };
-            for value in &color[..3] {
-                let shown = value * color[3] + under * (1.0 - color[3]);
-                pixels.push((shown.clamp(0.0, 1.0) * 255.0).round() as u8);
-            }
-            pixels.push(255);
+            pixels.extend(over_checks(tx, ty, color));
         }
     }
     Some((pixels, out))
+}
+
+/// `color` over the checkerboard of see-through pixels of a thumbnail, at
+/// `x`, `y`.
+pub(crate) fn over_checks(x: u32, y: u32, [r, g, b, alpha]: [f32; 4]) -> [u8; 4] {
+    let under = if ((x / 4) + (y / 4)).is_multiple_of(2) {
+        1.0
+    } else {
+        0.8
+    };
+    let shown = |value: f32| {
+        let shown = value * alpha + under * (1.0 - alpha);
+        (shown.clamp(0.0, 1.0) * 255.0).round() as u8
+    };
+    [shown(r), shown(g), shown(b), 255]
 }
 
 /// Samples a full-width slice of a picture over the checkerboard at

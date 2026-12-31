@@ -449,6 +449,9 @@ impl SuePaint {
         match gesture {
             LinesGesture::Loop {
                 layer, path, add, ..
+            } if self.endless(&cx.world.arena) => self.endless_loop(layer, &path, add),
+            LinesGesture::Loop {
+                layer, path, add, ..
             } => {
                 let lines = vector::geometry(&cx.world.arena, layer);
                 let found = kept::in_loop(&lines, &path);
@@ -547,6 +550,9 @@ impl SuePaint {
         sub: &SubTool,
         cx: &mut AppletContext<'_>,
     ) -> bool {
+        if self.endless_line(points, corners, sub, cx) {
+            return true;
+        }
         let arena = &cx.world.arena;
         let Some(info) = self
             .layer_info(arena)

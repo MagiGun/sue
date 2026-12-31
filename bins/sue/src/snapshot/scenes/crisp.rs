@@ -72,7 +72,7 @@ pub(super) fn scenes(tour: &mut Tour<'_>) -> Result<(), String> {
 
 /// Lets the view rest until the lines have been painted: by the clock, as
 /// other threads do it.
-fn rest(tour: &mut Tour<'_>) {
+pub(super) fn rest(tour: &mut Tour<'_>) {
     for _ in 0..150 {
         let output = tour.camera.frame(&mut tour.runtime);
         tour.camera.painter.apply_textures(output.textures_delta);
@@ -91,6 +91,11 @@ fn draw(tour: &mut Tour<'_>, middle: Pos2, index: usize) {
             middle + vec2(far * angle.cos(), far * 0.8 * angle.sin())
         })
         .collect();
+    stroke(tour, points);
+}
+
+/// A stroke of the pen through `points`.
+pub(super) fn stroke(tour: &mut Tour<'_>, points: Vec<Pos2>) {
     let button = |pos, pressed| Event::PointerButton {
         pos,
         button: PointerButton::Primary,
@@ -101,6 +106,6 @@ fn draw(tour: &mut Tour<'_>, middle: Pos2, index: usize) {
     input.push(vec![Event::PointerMoved(points[0])]);
     input.push(vec![button(points[0], true)]);
     input.extend(points[1..].iter().map(|at| vec![Event::PointerMoved(*at)]));
-    input.push(vec![button(points[70], false)]);
+    input.push(vec![button(points[points.len() - 1], false)]);
     rest(tour);
 }

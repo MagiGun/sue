@@ -559,6 +559,15 @@ impl SuePaint {
         {
             Some(at) => {
                 let (_, index) = self.chrome.drops.remove(at);
+                // An endless canvas has no layer for a picture: it opens
+                // as a canvas of its own.
+                if self
+                    .docs
+                    .get(index)
+                    .is_some_and(|doc| doc.endless.is_some())
+                {
+                    return false;
+                }
                 if index < self.docs.len() {
                     self.switch_canvas(index);
                 }

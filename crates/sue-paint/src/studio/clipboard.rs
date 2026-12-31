@@ -33,6 +33,9 @@ impl SuePaint {
         material: &crate::materials::Material,
         at: Option<[f32; 2]>,
     ) -> bool {
+        if self.endless_refuses(cx) {
+            return false;
+        }
         match material.placement {
             crate::materials::Placement::Pose => {
                 self.apply_pose_material(cx, material);

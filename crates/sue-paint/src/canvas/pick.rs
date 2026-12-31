@@ -202,6 +202,13 @@ impl SuePaint {
         size: [u32; 2],
         cx: &AppletContext<'_>,
     ) {
+        if self.endless(&cx.world.arena) {
+            if let Some(color) = self.endless_color(pos, viewport) {
+                self.transparent = false;
+                self.set_drawing_color(color);
+            }
+            return;
+        }
         let Some(doc) = self.docs.get(self.active) else {
             return;
         };

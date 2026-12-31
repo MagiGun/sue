@@ -49,6 +49,19 @@ pub(crate) struct FigureDraft {
     pub handles: Vec<[f32; 2]>,
 }
 
+impl FigureDraft {
+    /// Moves what is there with the picture ([`super::endless`]).
+    pub fn take_along(&mut self, point: &dyn Fn([f32; 2]) -> [f32; 2]) {
+        if let Some(bend) = &mut self.bend {
+            bend.from = point(bend.from);
+            bend.to = point(bend.to);
+        }
+        for handle in &mut self.handles {
+            *handle = point(*handle);
+        }
+    }
+}
+
 /// A Curve's ends, laid by a drag, before the click that bends it.
 #[derive(Clone, Debug)]
 pub(crate) struct Bend {
@@ -627,6 +640,9 @@ impl SuePaint {
         size: [u32; 2],
         cx: &mut AppletContext<'_>,
     ) {
+        if self.endless_figure(from, to, sub, cx) {
+            return;
+        }
         let shift = self.modifiers.shift;
         let guides = self
             .doc()
@@ -749,6 +765,9 @@ impl SuePaint {
         sub: &SubTool,
         cx: &mut AppletContext<'_>,
     ) {
+        if self.endless_line(&points, false, sub, cx) {
+            return;
+        }
         self.stroke_line_over(points, sub, cx, None);
     }
 

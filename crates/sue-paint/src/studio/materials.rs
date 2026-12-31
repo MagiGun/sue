@@ -60,6 +60,9 @@ impl SuePaint {
         tile: &sue_core::RasterTile2D,
         at: Option<[f32; 2]>,
     ) -> bool {
+        if self.endless_refuses(cx) {
+            return false;
+        }
         let Some(picture) = self.picture() else {
             return false;
         };

@@ -904,6 +904,7 @@ impl SuePaint {
         theme: &Theme,
     ) -> Option<&'static str> {
         let mut command = None;
+        let endless = self.doc().is_some_and(|doc| doc.endless.is_some());
         let sub = self.toolbox.current_mut();
         match tool {
             tool if tool.paints() => {
@@ -947,6 +948,10 @@ impl SuePaint {
             Tool::Balloon => comic::balloon_properties(ui, rows, sub),
             Tool::Text => {
                 command = text::text_properties(ui, rows, sub, self.typing.as_mut(), theme);
+            }
+            // Object has lines only to work on there.
+            Tool::Operation if endless && sub.mode == 0 => {
+                rows.hint(ui, &tr!("endless-object-hint"));
             }
             // The Operation tool's four sub tools.
             Tool::Operation => operation::operation_properties(ui, rows, sub),

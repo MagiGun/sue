@@ -880,7 +880,7 @@ fn draw_resumes_the_exact_current_canvas_and_presets_open_blank_layers() {
     };
     let blank_presets = |rt: &Runtime| {
         let choices = rt.shell.start_templates();
-        assert_eq!(choices.len(), 12);
+        assert_eq!(choices.len(), 13);
         assert!(choices.iter().all(|(key, _)| !key.starts_with("sample.")));
     };
     blank_presets(&runtime);
@@ -1139,7 +1139,7 @@ fn start_buttons_do_not_overlap_the_templates_at_phone_or_tablet_width() {
             );
         }
         let choices = runtime.shell.start_templates();
-        assert_eq!(choices.len(), 12);
+        assert_eq!(choices.len(), 13);
         assert!(choices.iter().any(|(id, _)| id == "animation"));
         assert!(choices.iter().any(|(id, _)| id == "world"));
         for (i, (_, rect)) in choices.iter().enumerate() {
