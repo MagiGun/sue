@@ -2893,6 +2893,43 @@ in lines without touching the rest; a file holds the same bytes as before.
 `cargo test -p sue --lib -- --ignored --nocapture vector_layer_costs`
 prints what each tool costs on layers of 100 to 50,000 lines.
 
+**Sharp vector lines.** Closer than 100 % the canvas shows vector lines
+as fine as the screen (`sue-paint`'s `canvas/crisp.rs`; the setting is
+`sue_paint.sharp_vector_lines`). Three parts share the work:
+
+- `Compositor::crisp` gives the layers as the screen shows them.
+  `CrispLayers::hold` copies what one tile of the picture needs (about
+  512 finer pixels a side; nothing where no line lies), and
+  `CrispPart::render` paints it on a worker thread: the lines through
+  `Sharp`, then the ordinary compositing of `composite::rows` once for
+  every finer pixel, of the picture pixels that have any. So blend modes,
+  clipping, masks, folders and corrections are those of the picture. A
+  `Crisp` keeps only those pixels, and beside them what the picture
+  showed there. Layers with a tone, an expression color, a border or a
+  bend keep their own pixels.
+- `TextureUpload::finer` draws such parts over the picture's texture. The
+  shader compares the texture as it is now with what the part was made
+  of and leaves out each pixel that differs by more than 2 a channel. A
+  live stroke, a preview or an undo is therefore seen at once, whether
+  the processor, the GPU or a window of a large picture shows the canvas,
+  and nothing has to be thrown away in time. The shader is translated on a
+  thread of its own the first time, and a frame sends new parts for 2 ms
+  or 4 MB at most, the rest with the next ones.
+- The canvas asks for tiles once the view and the picture have rested for
+  a tenth of a second, from the middle out, with 2 ms of a frame for the
+  copies. `CrispLayers::stamp` tells whether a tile is still right. While
+  the pen is down nothing is made and what was being made is given up.
+  All open pictures together keep 128 MB of tiles at most. There are none
+  while colors are proofed or an animation plays, and none in the
+  browser, which has no worker threads.
+
+`cargo test -p sue --lib -- --ignored --nocapture sharp_lines_cost` prints
+how long they take and the longest frames with them and without; on two
+cores (`SUE_CORES=2`, the process held to two of them) a canvas of about
+1920 by 1080 at 400 % over 5,000 lines has its first sharp tile after 0.3
+and all of them after 1.6 seconds. `SUE_SNAPSHOT_ONLY=crisp` shoots them
+at 300 % and 800 %.
+
 **Correct Line.** Every brush sample carries a width and an opacity share
 (`Sample::width`, `Sample::alpha`, 1 as drawn) that scale its dab, so a
 vector line can be made wider, narrower or fainter point by point, and keeps

@@ -1022,6 +1022,11 @@ Once a canvas is open:
   **Vector** setting decides what it takes: only where it touches, the
   piece of a line up to where it crosses other lines (the Vector eraser
   does this, so cleaning up crossing lines is one tap), or whole lines.
+  Closer than 100 % the lines turn as sharp as the screen a moment after
+  the view rests, with everything else in the picture in its place. The
+  picture itself, what you save and export and the colors you pick stay
+  as they are. To see the real pixels, turn off View, **Sharp Vector
+  Lines**.
 - **Object** (O): click a vector line to pick it (Shift picks more), drag
   to move it, Delete to remove it. **Select layer** picks the layer under
   the pointer.
