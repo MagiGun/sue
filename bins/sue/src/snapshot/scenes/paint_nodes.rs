@@ -173,8 +173,8 @@ fn street(tour: &mut Tour<'_>) -> Result<EntityId, String> {
     let haze = add(Kind::Layer, [0.0, 230.0], Some(fog))?;
     let mask = add(Kind::Mask, [260.0, 110.0], None)?;
     let foggy = add(Kind::Merge, [520.0, 0.0], None)?;
-    let signs = add(Kind::Layer, [260.0, 330.0], Some(glowing))?;
-    let glow = add(Kind::Glow, [520.0, 260.0], None)?;
+    let signs = add(Kind::Layer, [260.0, 390.0], Some(glowing))?;
+    let glow = add(Kind::Glow, [520.0, 390.0], None)?;
     let shine = add(Kind::Merge, [780.0, 40.0], None)?;
     let mut run = |edit: &dyn Fn(&Nodes<'_>) -> Result<Edit, String>| {
         change(tour, |arena| Ok((edit(&Nodes::of(arena, picture))?, ())))
@@ -206,6 +206,18 @@ fn street(tour: &mut Tour<'_>) -> Result<EntityId, String> {
         run(&|nodes| {
             let time = Time::from_frames(frame, Rate::new(24, 1));
             Ok(nodes.set(glow, &[("strength", strength)], Some(time), Ease::Linear))
+        })?;
+    }
+    for (name, position, size) in [
+        ("Fog by distance", [-16.0, 74.0], [508.0, 250.0]),
+        ("Signs", [244.0, 354.0], [508.0, 176.0]),
+    ] {
+        let group = change(tour, |arena| {
+            Ok(Nodes::of(arena, picture).add_group(position, size))
+        })?;
+        change(tour, |arena| {
+            let edit = Nodes::of(arena, picture).rename_group(group, name);
+            Ok((edit.ok_or("the group has its name")?, ()))
         })?;
     }
     Ok(fog)
@@ -268,6 +280,24 @@ pub(super) fn scenes(tour: &mut Tour<'_>) -> Result<(), String> {
     tour.settle();
     tour.shoot("nodes-1-ground")?;
     click(tour, "Copy All Nodes")?;
+    // A group picked, and skipped.
+    click(tour, "Fog by distance")?;
+    seen(tour, "nodes-1-group")?;
+    let picture = tour
+        .runtime
+        .engine
+        .world
+        .arena
+        .iter()
+        .find_map(|(_, entity)| (entity.name() == "Neon street").then(|| entity.id()));
+    let picture = picture.ok_or("no picture")?;
+    change(tour, |arena| {
+        let nodes = Nodes::of(arena, picture);
+        let fog: Vec<_> = nodes.graph().nodes().map(|(key, _)| key).collect();
+        Ok((nodes.skip(&fog[2..5], true, "Fog by distance"), ()))
+    })?;
+    seen(tour, "nodes-1-skipped")?;
+    tour.paint_command("edit.undo");
     // What the picked node makes, and the graph larger there.
     let at = texts(tour).into_iter().find(|(text, _)| text == "Glow");
     let at = at.ok_or("no Glow")?.1.center();

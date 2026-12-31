@@ -341,40 +341,7 @@ impl SuePaint {
         body.widget_info(|| {
             egui::WidgetInfo::selected(egui::Role::Button, true, picked, name.as_str())
         });
-        let mut pan = Vec2::ZERO;
-        if body.clicked() || body.drag_started_by(PointerButton::Primary) {
-            own.picked = Some(Picked::Node(key));
-            if let Some(pane) = own.pane {
-                scene.memory_mut(|memory| memory.request_focus(pane));
-            }
-        }
-        if body.dragged_by(PointerButton::Primary) {
-            if body.drag_started() {
-                own.hold = Some(Hold::Node(key, Vec2::ZERO));
-            }
-            if let (Some(Hold::Node(held, by)), Some(moved)) =
-                (&mut own.hold, body.total_drag_delta())
-                && *held == key
-            {
-                *by = moved.round();
-            }
-            scene.ctx().set_cursor_icon(CursorIcon::Grabbing);
-        } else if body.dragged_by(PointerButton::Middle) {
-            pan = body.drag_delta();
-            scene.ctx().set_cursor_icon(CursorIcon::Grabbing);
-        }
-        if body.drag_stopped()
-            && let Some(Hold::Node(held, by)) = own.hold
-            && held == key
-        {
-            own.hold = None;
-            if by != Vec2::ZERO {
-                let label = tr!("node-move", name = name.as_str());
-                let to = own.kept(own.laid(node.position) + by);
-                let to = GraphOp::Move(key, to);
-                asks.push(Ask::Keep(world.truth.change(label, vec![to])));
-            }
-        }
+        let pan = own.carry(scene, &body, key, &name, world, asks);
 
         let across = width - PAD * 2.0;
         let inner = Rect::from_min_size(
@@ -419,7 +386,16 @@ impl SuePaint {
                 rows.asks.extend(edit.map(Ask::Keep));
             }
         }
-        rows.text(title, &name, theme.text);
+        let skipped = seen.skipped(key);
+        if seen.can_skip(key) {
+            let owner = (key, name.as_str());
+            title = group::eye(rows.ui, title, &[key], skipped, owner, world, rows.asks);
+        }
+        let ink = match skipped {
+            true => theme.text_muted(),
+            false => theme.text,
+        };
+        rows.text(title, &name, ink);
         match kind {
             Some(Kind::Layer) => rows.layer(),
             Some(Kind::World) => rows.camera(),

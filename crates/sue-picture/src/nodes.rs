@@ -11,6 +11,7 @@
 //! [`Nodes`] reads and edits a graph, [`Plan`] is a graph at one moment,
 //! and [`Renderer`] draws a plan.
 
+mod group;
 mod render;
 mod setup;
 #[cfg(test)]
@@ -47,6 +48,7 @@ const BLEND: &str = "blend";
 const CORRECTION: &str = "correction";
 const ALPHA: &str = "alpha";
 const INVERT: &str = "invert";
+const SKIP: &str = "skip";
 /// The one output every node has.
 const OUT: &str = "image";
 
@@ -602,8 +604,13 @@ impl<'a> Nodes<'a> {
             Some(Kind::Picture) => named(self.file(key)),
             _ => None,
         };
+        let own = own.or_else(|| {
+            let name = self.is_group(key).then(|| self.text(key, NAME))?;
+            Some(name.unwrap_or_default().to_owned())
+        });
         own.filter(|name| !name.is_empty())
             .or_else(|| self.kind(key).map(Kind::label))
+            .or_else(|| self.is_group(key).then(|| tr!("node-group")))
             .unwrap_or_default()
     }
 
@@ -725,8 +732,7 @@ impl<'a> Nodes<'a> {
 
     /// What exports show at `time`; `None` when that is just the canvas.
     fn result(&self, time: Option<Time>) -> Option<Plan> {
-        let link = self.graph.input_link(self.output()?, "image")?;
-        let plan = self.plan(link.from, time)?;
+        let plan = self.plan(self.output()?, time)?;
         let plain = [Step {
             op: Op::Source(Source::Canvas),
             inputs: [None; 3],
@@ -738,18 +744,17 @@ impl<'a> Nodes<'a> {
     /// connected to it. `None` for a node that is not there.
     #[must_use]
     pub fn plan(&self, key: NodeKey, time: Option<Time>) -> Option<Plan> {
-        let mut last = key;
-        if self.kind(key)? == Kind::Output {
-            last = self.graph.input_link(key, "image")?.from;
-        }
+        let last = match self.kind(key)? {
+            Kind::Output => self.feeding(key, "image")?,
+            _ => self.giving(key)?,
+        };
         // Only what the last one needs.
         let mut needed = vec![last];
         let mut at = 0;
         while let Some(&key) = needed.get(at) {
-            for link in self.graph.links().filter(|link| link.to == key) {
-                if !needed.contains(&link.from) {
-                    needed.push(link.from);
-                }
+            for input in self.kind(key).map_or(&[][..], Kind::inputs) {
+                let from = self.feeding(key, input);
+                needed.extend(from.filter(|from| !needed.contains(from)));
             }
             at += 1;
         }
@@ -765,7 +770,7 @@ impl<'a> Nodes<'a> {
             let mut inputs = [None; 3];
             let names = self.kind(key).map_or(&[][..], Kind::inputs);
             for (slot, name) in inputs.iter_mut().zip(names) {
-                *slot = self.graph.input_link(key, name).and_then(|l| place(l.from));
+                *slot = self.feeding(key, name).and_then(place);
             }
             Step {
                 op: self.op(key, time),
@@ -1149,26 +1154,19 @@ impl<'a> Nodes<'a> {
         Some(self.change(tr!("node-disconnect"), vec![GraphOp::Unlink(link)]))
     }
 
-    /// The edit that removes a node, its keys and its picture from a file.
-    /// What fed it feeds what it fed. The Output stays.
+    /// The edit that removes a node, its keys and its picture from a file,
+    /// or a group and not the nodes in it. What fed it feeds what it fed.
+    /// The Output stays.
     #[must_use]
     pub fn remove(&self, key: NodeKey) -> Option<Edit> {
         let kind = self.graph.node(key).map(Kind::of)?;
         if kind == Some(Kind::Output) {
             return None;
         }
-        let label = tr!(
-            "node-delete",
-            name = kind.map(Kind::label).unwrap_or_default()
-        );
-        // What went into a mask is a picture, not a mask.
-        let through = ["image", "bottom", "top"]
-            .into_iter()
-            .filter(|_| kind != Some(Kind::Mask))
-            .find_map(|input| self.graph.input_link(key, input))
-            .map(|link| link.from);
+        let name = kind.map_or_else(|| self.name(key), Kind::label);
+        let label = tr!("node-delete", name = name);
         let mut ops = vec![GraphOp::Remove(key)];
-        if let Some(from) = through {
+        if let Some(from) = self.through(key) {
             let fed = self.graph.links().filter(|link| link.from == key);
             ops.extend(fed.map(|link| GraphOp::Link(wire(from, link.to, &link.input))));
         }

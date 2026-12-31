@@ -6278,6 +6278,11 @@ a made-up ink model, only for tests and snapshot pictures.
 - `nodes::Setup` (`nodes/setup.rs`) is a graph with its keys and files by
   value. `Nodes::replace` makes it the graph of another picture with new
   EntityIds and looks its layers and cameras up by name.
+- `nodes/group.rs`: a group is a node of type `comp.group` that is no
+  `Kind`, so nothing evaluates it. It keeps its place, size and name and not
+  its nodes: the window takes what lies in the box (`NodesUi::inside`). A
+  node with `skip` set stays in the graph, and `Nodes::plan` goes past it
+  (`feeding`) by the wire that would take its place if it were deleted.
 - The window is `sue-paint` `panels/nodes`: the nodes lie on an egui
   sublayer with a transform, so the widgets in them are the usual ones.
   `sue_wm::ui::{within, on_screen}` turn the pointer and a popup's place

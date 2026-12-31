@@ -34,26 +34,30 @@ fn socket(paint: &PaintDriver, node: u64, input: Option<usize>) -> Pos2 {
     node_socket(&paint.ctx, node, input).unwrap_or_else(|| panic!("{node} {input:?}"))
 }
 
-/// Between the title of a node and its button.
+/// Between the title of a node and its buttons.
 fn title(paint: &PaintDriver, node: u64) -> Pos2 {
     match node_socket(&paint.ctx, node, None) {
-        Some(output) => output - vec2(50.0, 0.0),
+        Some(output) => output - vec2(80.0, 0.0),
         None => socket(paint, node, Some(0)) + vec2(50.0, 0.0),
     }
 }
 
 /// Adds a node with the menu of the button.
 fn add(paint: &mut PaintDriver, kind: Kind) -> u64 {
+    add_named(paint, &kind.label());
+    key_of(paint, kind)
+}
+
+fn add_named(paint: &mut PaintDriver, name: &str) {
     paint.click_text("Add Node");
     let button = paint.rect_of("Add Node").unwrap();
     let row = paint.texts.iter().filter(|(text, rect)| {
-        *text == kind.label() && rect.top() > button.bottom() && rect.left() < button.right() + 60.0
+        text == name && rect.top() > button.bottom() && rect.left() < button.right() + 60.0
     });
     let row = row.map(|(_, rect)| rect.center()).next();
-    let row = row.unwrap_or_else(|| panic!("{kind:?}: {:?}", paint.texts));
+    let row = row.unwrap_or_else(|| panic!("{name}: {:?}", paint.texts));
     click_at(paint, row);
     paint.settle(4);
-    key_of(paint, kind)
 }
 
 fn open(tag: &str) -> PaintDriver {
@@ -541,4 +545,126 @@ fn sue_paint_node_compositor_gives_another_canvas_the_same_nodes() {
     paint.command("edit.undo");
     paint.settle(3);
     assert!(arena_bytes(&paint) == before, "undone exactly");
+}
+
+#[test]
+fn sue_paint_node_compositor_groups_nodes_and_skips_them_together() {
+    let mut paint = open("paint-nodes-groups");
+    let primary = egui::PointerButton::Primary;
+    let plain = exported(&paint);
+    let blur = add(&mut paint, Kind::Blur);
+    let blurred = exported(&paint);
+    let depth = paint.runtime.engine.history.depth();
+    let depth = |paint: &PaintDriver| paint.runtime.engine.history.depth() - depth;
+    let position = |paint: &PaintDriver, key: u64| {
+        let nodes = graph(paint);
+        nodes.graph().node(key).expect("the node").position
+    };
+
+    // Around the picked node, and its name is typed at once.
+    add_named(&mut paint, "Group");
+    let group = {
+        let nodes = graph(&paint);
+        let mut all = nodes.graph().nodes().map(|(key, _)| key);
+        all.find(|key| nodes.is_group(*key)).expect("a group")
+    };
+    paint.step(vec![egui::Event::Text("Look".to_owned())]);
+    paint.step(vec![key(egui::Key::Enter, egui::Modifiers::NONE)]);
+    paint.settle(4);
+    assert_eq!(graph(&paint).name(group), "Look");
+    assert_eq!(depth(&paint), 2);
+    assert!(exported(&paint) == blurred, "it changes no picture");
+
+    // Its title takes the node in it along, in one step.
+    let before = [group, blur, CANVAS].map(|key| position(&paint, key));
+    let head = paint.rect_of("Look").expect("the title").center();
+    paint.drag(head, head + vec2(0.0, 40.0), primary);
+    paint.settle(4);
+    let after = [group, blur, CANVAS].map(|key| position(&paint, key));
+    let down = [0, 1, 2].map(|at| after[at][1] - before[at][1]);
+    assert!(down[0] > 30.0 && down[0] == down[1], "{down:?}");
+    assert_eq!(down[2], 0.0, "the canvas is not in it");
+    assert_eq!(depth(&paint), 3);
+
+    // Its eye skips what is in it, and Undo brings it back.
+    let zoom = (socket(&paint, blur, None) - socket(&paint, blur, Some(0))).x / 216.0;
+    let side = sue_wm::ui::Density::Compact.icon_button();
+    let eye = vec2(-(8.0 + side / 2.0) * zoom, 0.0);
+    let press = |paint: &mut PaintDriver, of: u64| {
+        let at = match graph(paint).group_size(of) {
+            Some([wide, _]) => {
+                let name = paint.rect_of("Look").expect("the title");
+                name.left_center() + vec2((wide - 8.0) * zoom, 0.0)
+            }
+            None => socket(paint, of, None),
+        };
+        click_at(paint, at + eye);
+        paint.settle(4);
+    };
+    press(&mut paint, group);
+    assert!(graph(&paint).skipped(blur) && exported(&paint) == plain);
+    press(&mut paint, group);
+    assert!(!graph(&paint).skipped(blur) && exported(&paint) == blurred);
+    press(&mut paint, blur);
+    assert!(graph(&paint).skipped(blur) && exported(&paint) == plain);
+    paint.command("edit.undo");
+    paint.settle(4);
+    assert!(exported(&paint) == blurred);
+    assert_eq!(depth(&paint), 5);
+
+    // Its corner goes around the canvas node as well.
+    let [wide, _] = graph(&paint).group_size(group).unwrap();
+    let head = paint.rect_of("Look").expect("the title");
+    let canvas = title(&paint, CANVAS);
+    let corner = Pos2::new(head.left() - 8.0 * zoom, head.top() - 8.0 * zoom);
+    paint.drag(
+        corner,
+        Pos2::new(canvas.x - 150.0 * zoom, canvas.y - 40.0),
+        primary,
+    );
+    paint.settle(4);
+    let [wider, _] = graph(&paint).group_size(group).unwrap();
+    assert!(wider > wide + 150.0, "{wide} {wider}");
+    assert_eq!(depth(&paint), 6);
+
+    // A node between the two makes room in it.
+    let canvas = title(&paint, CANVAS);
+    click_at(&mut paint, canvas);
+    let glow = add(&mut paint, Kind::Glow);
+    let [widest, _] = graph(&paint).group_size(group).unwrap();
+    assert!(widest > wider + 100.0, "{wider} {widest}");
+    assert_eq!(wires(&paint).len(), 3);
+    let before = [CANVAS, glow, blur, OUTPUT].map(|key| position(&paint, key));
+    let head = paint.rect_of("Look").expect("the title").center();
+    paint.drag(head, head + vec2(0.0, 30.0), primary);
+    paint.settle(4);
+    let after = [CANVAS, glow, blur, OUTPUT].map(|key| position(&paint, key));
+    let down = [0, 1, 2, 3].map(|at| after[at][1] - before[at][1] > 20.0);
+    assert_eq!(down, [true, true, true, false]);
+
+    // A double click names it anew. Escape keeps the name.
+    let rename = |paint: &mut PaintDriver, name: &str, end: egui::Key| {
+        // Long enough after the last click to be two new ones.
+        paint.settle(60);
+        let head = paint.rect_of("Look").expect("the title").center();
+        for _ in 0..2 {
+            click_at(paint, head);
+        }
+        paint.settle(4);
+        paint.step(vec![egui::Event::Text(name.to_owned())]);
+        paint.step(vec![key(end, egui::Modifiers::NONE)]);
+        paint.settle(4);
+    };
+    rename(&mut paint, "Fog", egui::Key::Escape);
+    assert_eq!(graph(&paint).name(group), "Look");
+    rename(&mut paint, "Fog", egui::Key::Enter);
+    assert_eq!(graph(&paint).name(group), "Fog");
+
+    // Deleted, the nodes stay.
+    let head = paint.rect_of("Fog").expect("the title").center();
+    click_at(&mut paint, head);
+    paint.step(vec![key(egui::Key::Delete, egui::Modifiers::NONE)]);
+    paint.settle(4);
+    assert!(graph(&paint).graph().node(group).is_none());
+    assert_eq!(wires(&paint).len(), 3);
 }

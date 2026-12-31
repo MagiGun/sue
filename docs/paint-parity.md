@@ -528,7 +528,7 @@ decorations. Light and heavy pressure and a flick need a tablet.
 | Manga Perspective | Tool Property | done | On and off with a strength; the middle keeps its size |
 | Body types, body shape chart per body part, head to body ratio following the height | Tool Property, Body shape | done | Male and female; thin to fat and less to more muscle for the full body, head, upper body, arms and legs |
 | Register body shape as material, Initialize | Tool Property | done | Body shape materials (`.body`, docs/body-shape-files.md) beside pose materials |
-| Object list of several objects on one 3D layer | Tool Property | missing | One object per 3D layer |
+| Object list of several objects on one 3D layer | Tool Property | partial | A World Space puts several figures, models and drawings under one camera and lists them in its palette, each with its own place; a plain 3D layer has one object |
 | Display settings for editing | Tool Property | missing | Clip Studio's draw quality while a 3D object is edited; Sue Paint draws the model at full quality on every frame of a drag, so there is nothing to lower yet |
 | Hand pose on the figure itself, poses dragged onto the model, the 3D object launcher | 3D | done | A pose dragged from the Material palette poses the figure of its kind under the pointer, whichever layer is current, and makes a new figure where none is; a hand pose dropped on one hand of a body figure poses that hand, elsewhere on the body both. The strip above a figure mirrors the pose, lets it go, puts the figure on the ground, pins a joint and opens the pose library |
 | Characters with physics, 3D backgrounds, motion materials | Materials | partial | 3D backgrounds (room, street, corridor, stairs, rooftop) and small 3D objects of Sue Paint's own, each a 3D layer; characters with physics and motion materials are downloaded materials in Clip Studio Paint and are left out (risk R6: Sue's own materials only) |
@@ -676,7 +676,7 @@ decorations. Light and heavy pressure and a flick need a tablet.
 | Send To between studios | done | Work moves by EntityId, never by exporting and importing |
 | Command button (the palette of commands) | done | On the command bar, and `Ctrl+Enter`, since Tab belongs to the palettes |
 | Review notes with drawings on pages and frames, sent as one small file | done | Window, Review |
-| Node Compositor | done | Animation > Node Compositor: Layer or Folder, World Pass, Picture File, Merge, Color, Blur, Glow, Transform and Mask nodes up to one Output, in float, with keys on the timeline. Every export and the render queue show the Output, the canvas always the layers; one switch turns it off. The whole graph can be copied to another canvas, where it finds the layers by name |
+| Node Compositor | done | Animation > Node Compositor: Layer or Folder, World Pass, Picture File, Merge, Color, Blur, Glow, Transform and Mask nodes up to one Output, in float, with keys on the timeline. Every export and the render queue show the Output, the canvas always the layers; one switch turns it off. The whole graph can be copied to another canvas, where it finds the layers by name. Named groups move their nodes together, and the eye of a node or a group skips it |
 
 ## Not built on purpose
 

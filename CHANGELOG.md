@@ -70,7 +70,9 @@ Writer and Sue VE are gone. Sue is now free software under the AGPL.
   blur, glow, color, masks and World passes, and every export and movie
   shows the result. Your drawing stays as it is. Values can have keys,
   so a light can flicker. One switch turns it off. Copy All Nodes and
-  Paste All Nodes give the next cut the same look.
+  Paste All Nodes give the next cut the same look. Add Node > Group puts
+  a named box around nodes: drag its title to move all of them. The eye
+  of a node or a group skips it, to see the picture without it.
 
 - Review notes: Window > Review lists notes on pages and frames, with
   answers and Done. Draw marks the canvas with the normal pen, on a

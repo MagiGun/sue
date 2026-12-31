@@ -27,6 +27,7 @@ use crate::nodes::{self, Kind, Nodes, Pass};
 use crate::studio::SuePaint;
 
 mod card;
+mod group;
 mod preview;
 #[cfg(test)]
 mod tests;
@@ -47,6 +48,8 @@ const PART: [f32; 2] = [0.5, 0.75];
 /// The two lines of the graph's menu that are no kind of node.
 const COPY_ALL: &str = "graph.copy";
 const PASTE_ALL: &str = "graph.paste";
+/// The line of the Add menu that is no kind of node either.
+const GROUP: &str = "graph.group";
 
 /// What Delete takes away and Add Node goes on from.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -66,8 +69,12 @@ enum End {
 /// What the pointer holds.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Hold {
-    /// A node, and how far it is from where it was.
+    /// A node, and how far it is from where it was. A group takes what
+    /// lies in it along.
     Node(NodeKey, Vec2),
+    /// A corner of a group: if it is at the right and at the bottom, and
+    /// how far it is from where it was.
+    Corner(NodeKey, [bool; 2], Vec2),
     /// A wire, and the input it was taken off.
     Wire(End, Option<(NodeKey, &'static str)>),
 }
@@ -133,6 +140,9 @@ pub(crate) struct NodesUi {
     touch: bool,
     picked: Option<Picked>,
     hold: Option<Hold>,
+    /// What goes along with the group that is held.
+    along: Vec<NodeKey>,
+    naming: Option<group::Naming>,
     held: Option<Held>,
     sizes: BTreeMap<NodeKey, Vec2>,
     /// The corrections as their forms show them, with the channel or the
@@ -162,6 +172,7 @@ impl NodesUi {
         self.view = None;
         self.hold = None;
         self.held = None;
+        self.naming = None;
         self.pane = None;
     }
 
@@ -177,7 +188,7 @@ impl NodesUi {
             .map_or([0.0; 2], |node| node.position);
         let at = self.laid(at);
         match self.hold {
-            Some(Hold::Node(held, by)) if held == key => at + by,
+            Some(Hold::Node(held, by)) if held == key || self.along.contains(&key) => at + by,
             _ => at,
         }
     }
@@ -203,7 +214,61 @@ impl NodesUi {
     }
 
     fn rect(&self, nodes: &Nodes<'_>, key: NodeKey) -> Rect {
-        Rect::from_min_size(self.place(nodes, key), self.size(key))
+        let node = || Rect::from_min_size(self.place(nodes, key), self.size(key));
+        self.frame(nodes, key).unwrap_or_else(node)
+    }
+
+    /// A press on a node or on the title of a group picks it, a drag moves
+    /// it. Returns how far the middle button dragged the graph.
+    fn carry(
+        &mut self,
+        scene: &Ui,
+        body: &egui::Response,
+        key: NodeKey,
+        name: &str,
+        world: &GraphWorld<'_>,
+        asks: &mut Vec<Ask>,
+    ) -> Vec2 {
+        let mut pan = Vec2::ZERO;
+        if body.clicked() || body.drag_started_by(PointerButton::Primary) {
+            self.picked = Some(Picked::Node(key));
+            if let Some(pane) = self.pane {
+                scene.memory_mut(|memory| memory.request_focus(pane));
+            }
+        }
+        if body.dragged_by(PointerButton::Primary) {
+            if body.drag_started() {
+                self.along = self.inside(world.seen, key);
+                self.hold = Some(Hold::Node(key, Vec2::ZERO));
+            }
+            if let (Some(Hold::Node(held, by)), Some(moved)) =
+                (&mut self.hold, body.total_drag_delta())
+                && *held == key
+            {
+                *by = moved.round();
+            }
+            scene.ctx().set_cursor_icon(CursorIcon::Grabbing);
+        } else if body.dragged_by(PointerButton::Middle) {
+            pan = body.drag_delta();
+            scene.ctx().set_cursor_icon(CursorIcon::Grabbing);
+        }
+        if body.drag_stopped()
+            && let Some(Hold::Node(held, by)) = self.hold
+            && held == key
+        {
+            self.hold = None;
+            let along = std::mem::take(&mut self.along);
+            if by != Vec2::ZERO {
+                let graph = world.seen.graph();
+                let ops = std::iter::once(key).chain(along).filter_map(|key| {
+                    let at = self.laid(graph.node(key)?.position);
+                    Some(GraphOp::Move(key, self.kept(at + by)))
+                });
+                let label = tr!("node-move", name = name);
+                asks.push(Ask::Keep(world.truth.change(label, ops.collect())));
+            }
+        }
+        pan
     }
 
     /// Everything there is, with some room around it.
@@ -427,7 +492,7 @@ impl SuePaint {
         self.node_bar(ui, bar, pane, &mut own, &world, &mut asks);
         if look.is_positive() {
             let shown = match own.picked {
-                Some(Picked::Node(key)) => Some(key),
+                Some(Picked::Node(key)) if !seen.is_group(key) => Some(key),
                 _ => seen.output(),
             };
             if let Some(node) = shown {
@@ -587,9 +652,22 @@ impl SuePaint {
         at: Option<Pos2>,
         pane: Rect,
     ) -> Option<Ask> {
-        let kind = Kind::ALL.into_iter().find(|kind| kind.label() == word)?;
         let nodes = world.truth;
         let graph = nodes.graph();
+        let shown = own.view.unwrap_or(TSTransform::IDENTITY).inverse()
+            * Rect::from_min_size(Pos2::ZERO, pane.size());
+        if word == GROUP {
+            let density = if own.touch {
+                Density::Touch
+            } else {
+                Density::Compact
+            };
+            return Some(own.add_group(world, at, shown, density.control_height()));
+        }
+        let kind = Kind::ALL.into_iter().find(|kind| kind.label() == word)?;
+        // Nothing follows a group.
+        let group = |picked: &Picked| matches!(picked, Picked::Node(key) if nodes.is_group(*key));
+        let picked = own.picked.filter(|picked| !group(picked));
         // The one wire out of `key`. A mask is made beside the picture.
         let onward = |key: NodeKey| {
             let mut wires = graph.links().filter(|link| link.from == key);
@@ -604,13 +682,13 @@ impl SuePaint {
             let only = first.filter(|_| wires.next().is_none())?;
             input(only).map(|input| (only.to, input))
         };
-        let into = match own.picked {
+        let into = match picked {
             Some(Picked::Wire(to, input)) => Some((to, input)),
             Some(Picked::Node(key)) if Some(key) != nodes.output() => onward(key),
             _ => nodes.output().map(|output| (output, "image")),
         };
         let fed = into.and_then(|(to, input)| graph.input_link(to, input));
-        let from = match own.picked {
+        let from = match picked {
             Some(Picked::Node(key)) if Some(key) != nodes.output() => Some(key),
             _ => fed.map(|link| link.from),
         };
@@ -623,8 +701,6 @@ impl SuePaint {
             let rect = own.rect(nodes, from);
             pos2(rect.right() + APART, rect.top())
         });
-        let shown = own.view.unwrap_or(TSTransform::IDENTITY).inverse()
-            * Rect::from_min_size(Pos2::ZERO, pane.size());
         let new = |at: Pos2| Rect::from_min_size(at, vec2(WIDTH, TALL));
         let middle = || shown.center() - new(Pos2::ZERO).size() / 2.0;
         let mut place = at.or(beside).unwrap_or_else(middle);
@@ -639,8 +715,13 @@ impl SuePaint {
                 let moved = |op: &GraphOp| matches!(op, GraphOp::Move(moved, _) if moved == key);
                 !moves.iter().any(moved)
             };
+            // It may well lie in the group of the one it follows.
+            let theirs = |key: &NodeKey| match (own.frame(nodes, *key), from) {
+                (Some(frame), Some(from)) => frame.contains(own.rect(nodes, from).center()),
+                _ => false,
+            };
             let others: Vec<Rect> = (graph.nodes().map(|(key, _)| key))
-                .filter(stays)
+                .filter(|key| stays(key) && !theirs(key))
                 .map(|key| own.rect(nodes, key).expand(APART / 3.0))
                 .collect();
             while let Some(under) = others.iter().find(|rect| rect.intersects(new(place))) {
@@ -651,7 +732,7 @@ impl SuePaint {
             let was = sight.contains_rect(after) || !sight.contains_rect(new(place));
             for op in &moves {
                 if let GraphOp::Move(key, to) = op {
-                    after |= Rect::from_min_size(own.laid(*to), own.size(*key));
+                    after |= Rect::from_min_size(own.laid(*to), own.rect(nodes, *key).size());
                 }
             }
             if was && !sight.contains_rect(after | new(place)) {
@@ -758,10 +839,15 @@ impl SuePaint {
         let row = Density::of(ui).control_height();
         let reach = Density::of(ui).min_hit() / 2.0 / view.scaling.min(1.0);
 
+        for (key, _) in own.groups(seen) {
+            let pan = group::show(&mut scene, key, reach, own, world, asks);
+            view.translation += pan * view.scaling;
+        }
         // The wires lie under the nodes, and where they end is known once
         // the nodes are drawn.
         let under = scene.painter().add(Shape::Noop);
         let mut order: Vec<NodeKey> = seen.graph().nodes().map(|(key, _)| key).collect();
+        order.retain(|key| !seen.is_group(*key));
         if let Some(Picked::Node(top)) = own.picked {
             order.sort_by_key(|key| *key == top);
         }
@@ -1049,13 +1135,18 @@ impl NodesUi {
             self.picked = None;
         }
         let held = match self.hold {
-            Some(Hold::Node(key, _) | Hold::Wire(End::Output(key) | End::Input(key, _), _)) => {
-                there(key)
-            }
+            Some(
+                Hold::Node(key, _)
+                | Hold::Corner(key, ..)
+                | Hold::Wire(End::Output(key) | End::Input(key, _), _),
+            ) => there(key),
             None => true,
         };
         if !held {
             self.hold = None;
+        }
+        if (self.naming.as_ref()).is_some_and(|naming| !there(naming.key)) {
+            self.naming = None;
         }
     }
 
@@ -1087,13 +1178,12 @@ impl NodesUi {
             }
             at += 1;
         }
-        after
-            .into_iter()
-            .filter_map(|key| {
-                let [x, y] = graph.node(key)?.position;
-                Some(GraphOp::Move(key, [x + by, y]))
-            })
-            .collect()
+        let mut ops = self.follow(nodes, &after, by);
+        ops.extend(after.into_iter().filter_map(|key| {
+            let [x, y] = graph.node(key)?.position;
+            Some(GraphOp::Move(key, [x + by, y]))
+        }));
+        ops
     }
 
     /// The socket a wire let go of at `at` would reach: the nearest one,
@@ -1154,5 +1244,7 @@ fn add_items() -> Vec<MenuItem> {
         }
         items.push(MenuItem::action(kind.label(), kind.label()));
     }
+    items.push(MenuItem::Separator);
+    items.push(MenuItem::action(tr!("node-group"), GROUP));
     items
 }

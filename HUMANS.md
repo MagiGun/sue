@@ -3608,6 +3608,14 @@ The small picture shows the box you picked, or the Output when none is
 picked. The wheel or two fingers make the boxes larger and smaller. Drag the
 empty ground to move them all. The Fit button shows every box.
 
+The eye in a box skips it: what goes into it comes out unchanged. Click it
+again to have the box do its work.
+
+**Add Node > Group** puts a frame around the box you picked. Type its name
+and press Enter. Drag a corner of the frame around more boxes. Dragging its
+title moves everything in it, its eye skips all of it, and Delete takes only
+the frame away. Double-click the title for another name.
+
 With a timeline, the small diamond in a box sets a key at the current frame.
 After that, changing a value on another frame sets a key there.
 

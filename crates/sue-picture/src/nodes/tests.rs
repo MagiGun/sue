@@ -921,3 +921,112 @@ fn a_graph_goes_to_another_shot_and_finds_its_layers_by_name() {
     scene.apply(edit);
     assert_eq!(scene.nodes().problem(file), None);
 }
+
+#[test]
+fn a_skipped_node_gives_on_what_went_into_it() {
+    let mut scene = Scene::new([64, 48], None, true);
+    let bottom = scene.layer("Bottom", |x, y| ramp(y + 3, x));
+    let top = scene.layer("Top", ramp);
+    let [under, over] = [bottom, top].map(|layer| scene.add(Kind::Layer, Some(layer)));
+    let [merge, blur, mask] = [Kind::Merge, Kind::Blur, Kind::Mask].map(|kind| {
+        let key = scene.add(kind, None);
+        assert!(scene.nodes().can_skip(key) && !scene.nodes().skipped(key));
+        key
+    });
+    let output = scene.nodes().output().unwrap();
+    scene.link(under, merge, "bottom");
+    scene.link(over, merge, "top");
+    scene.link(merge, blur, "image");
+    scene.show(blur);
+    let before = scene.nodes().graph().clone();
+    let [plain, merged, all] = [under, merge, output].map(|key| scene.seen(key));
+
+    // The one, then both. Everything after them goes on.
+    let skip = |scene: &mut Scene, keys: &[NodeKey], skip: bool| {
+        let edit = scene.nodes().skip(keys, skip, "Look");
+        scene.apply(edit);
+    };
+    skip(&mut scene, &[blur], true);
+    assert!(scene.nodes().skipped(blur));
+    assert_eq!(scene.seen(output), merged);
+    assert_eq!(scene.seen(blur), merged, "its preview shows what goes on");
+    skip(&mut scene, &[merge, output], true);
+    assert!(!scene.nodes().skipped(output), "the Output always works");
+    assert_eq!(scene.seen(output), plain);
+    skip(&mut scene, &[blur], false);
+    assert_ne!(scene.seen(output), plain);
+    assert_ne!(scene.seen(output), all);
+    skip(&mut scene, &[merge], false);
+    assert_eq!(scene.seen(output), all);
+    assert_eq!(*scene.nodes().graph(), before, "nothing is left behind");
+
+    // A mask that is skipped hides nothing, a layer that is shows nothing.
+    let edit = scene.nodes().set_by_alpha(mask, true);
+    scene.apply(edit);
+    scene.link(under, mask, "image");
+    scene.link(mask, merge, "mask");
+    assert_ne!(scene.seen(merge), merged);
+    skip(&mut scene, &[mask], true);
+    assert_eq!(scene.seen(merge), merged);
+    skip(&mut scene, &[over], true);
+    close(&scene.seen(merge), &plain, 1e-6, "only the bottom");
+    assert!(scene.nodes().plan(over, None).is_none());
+
+    // With everything skipped down to the canvas an export is the canvas.
+    let canvas = scene.nodes().graph().nodes().next().unwrap().0;
+    scene.link(canvas, blur, "image");
+    assert!(active(&scene.arena, scene.picture));
+    skip(&mut scene, &[blur], true);
+    assert!(!active(&scene.arena, scene.picture));
+}
+
+#[test]
+fn a_group_changes_no_picture_and_goes_along_with_the_graph() {
+    let mut scene = Scene::new([64, 48], None, false);
+    scene.layer("Drawing", ramp);
+    let blur = scene.add(Kind::Blur, None);
+    let canvas = scene.nodes().graph().nodes().next().unwrap().0;
+    scene.link(canvas, blur, "image");
+    scene.show(blur);
+    let parts = |scene: &Scene| {
+        let nodes = scene.nodes();
+        let all = nodes.graph().nodes().map(|(key, node)| (key, node.clone()));
+        let links = nodes.graph().links().cloned();
+        (all.collect::<Vec<_>>(), links.collect::<Vec<_>>())
+    };
+    let before = (scene.flat(), parts(&scene));
+
+    let (edit, group) = scene.nodes().add_group([-20., 10.], [300., 200.]);
+    scene.apply(edit);
+    let nodes = scene.nodes();
+    assert!(nodes.is_group(group) && !nodes.is_group(blur));
+    assert!(!nodes.can_skip(group) && nodes.problem(group).is_none());
+    assert_eq!(nodes.group_size(group), Some([300., 200.]));
+    assert_eq!(nodes.group_size(blur), None);
+    assert_eq!(nodes.name(group), "Group");
+    assert!(nodes.rename_group(blur, "Fog").is_none());
+    let edit = nodes.rename_group(group, " Fog ").unwrap();
+    scene.apply(edit);
+    assert_eq!(scene.nodes().name(group), "Fog");
+    assert!(scene.nodes().rename_group(group, "Fog").is_none());
+    let ops = Nodes::group_at(group, [5., 6.], [400., 1.]);
+    let edit = scene.nodes().change("Resize".to_owned(), ops);
+    scene.apply(edit);
+    assert_eq!(scene.nodes().group_size(group), Some([400., 40.]));
+    assert_eq!(scene.flat(), before.0);
+    // An empty name is the name every group has.
+    let edit = scene.nodes().rename_group(group, "  ").unwrap();
+    scene.apply(edit);
+    assert_eq!(scene.nodes().name(group), "Group");
+
+    // It is in the copy for another shot.
+    let setup = scene.nodes().setup().unwrap();
+    let edit = scene.nodes().replace(&setup);
+    scene.apply(edit);
+    assert_eq!(scene.nodes().group_size(group), Some([400., 40.]));
+
+    // Deleted, the nodes in it stay as they are.
+    let edit = scene.nodes().remove(group).unwrap();
+    scene.apply(edit);
+    assert_eq!(parts(&scene), before.1);
+}
