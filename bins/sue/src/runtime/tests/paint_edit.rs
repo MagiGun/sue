@@ -981,7 +981,6 @@ fn sue_paint_pick_screen_color_sets_the_drawing_color() {
     }
     assert!(!sue_platform::screen::latest_waiting(), "the pick ended");
     driver.settle(4);
-    drop(patch);
     // Fill puts the drawing color on the layer as it is, to the last
     // level.
     driver.command("edit.fill");
