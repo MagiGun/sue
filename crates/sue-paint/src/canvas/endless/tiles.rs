@@ -860,7 +860,7 @@ impl Tiles {
 
 /// `color` as `tint` lets it show.
 fn mix(color: Color32, tint: Color32) -> Color32 {
-    color.gamma_multiply(f32::from(tint.a()) / 255.0)
+    color.gamma_multiply_u8(tint.a())
 }
 
 fn fill(mesh: &mut Mesh, corners: [Pos2; 4], color: Color32) {

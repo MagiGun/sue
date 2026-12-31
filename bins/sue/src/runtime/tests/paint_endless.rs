@@ -620,6 +620,191 @@ fn no_command_harms_a_world() {
     }
 }
 
+/// Each tool that draws leaves its line as one step, in the color and of
+/// the kind it should be; the others say that they do not work and leave
+/// nothing.
+#[test]
+fn each_tool_does_its_part_on_an_endless_canvas() {
+    let _english = sue_lang::scope(sue_lang::ENGLISH);
+    let mut eye = Eye::new("endless-tools");
+    let middle = eye.middle;
+    let there = |eye: &Eye| lines(&eye.driver.runtime.engine.world.arena);
+    // Round a loop, so that a figure and a fill both have an inside.
+    let round: Vec<Pos2> = (0..=24)
+        .map(|step| {
+            let (sin, cos) = (step as f32 * 0.24).sin_cos();
+            middle + vec2(cos * 120.0, sin * 90.0)
+        })
+        .collect();
+    for (tool, kind) in [
+        ("subtool.pencil.Pencil", Kind::Ink),
+        ("subtool.brush.Gouache", Kind::Ink),
+        ("subtool.airbrush.Soft", Kind::Ink),
+        ("subtool.eraser.Hard", Kind::Erase),
+        ("subtool.figure.Straight_Line", Kind::Ink),
+        ("subtool.figure.Rectangle", Kind::Ink),
+        ("subtool.figure.Ellipse", Kind::Ink),
+        ("subtool.figure.Filled_Rectangle", Kind::Shape),
+        ("subtool.figure.Filled_Ellipse", Kind::Shape),
+        ("subtool.figure.Lasso_fill", Kind::Shape),
+    ] {
+        eye.driver.command(tool);
+        eye.driver.settle(3);
+        let before = there(&eye);
+        eye.stroke(&round);
+        let after = there(&eye);
+        assert_eq!(after.len(), before.len() + 1, "{tool}");
+        assert_eq!(after[..before.len()], before, "{tool}");
+        assert_eq!(after[before.len()].1.kind, kind, "{tool}");
+        eye.driver.command("edit.undo");
+        assert!(there(&eye) == before, "{tool} undone");
+        eye.driver.command("edit.redo");
+        assert!(there(&eye) == after, "{tool} done again");
+    }
+    // A polyline has a click for each corner and ends with Enter.
+    eye.driver.command("subtool.figure.Polyline");
+    let before = there(&eye);
+    for at in [round[0], round[8], round[16]] {
+        eye.driver.step(vec![Event::PointerMoved(at)]);
+        eye.driver.step(vec![Eye::press(at, true)]);
+        eye.driver.step(vec![Eye::press(at, false)]);
+        eye.driver.settle(20);
+    }
+    eye.driver
+        .step(vec![key(egui::Key::Enter, egui::Modifiers::NONE)]);
+    assert_eq!(there(&eye).len(), before.len() + 1, "a polyline");
+    // What cannot be done there leaves all as it was.
+    let (before, steps) = (there(&eye), eye.driver.runtime.engine.history.depth());
+    for tool in [
+        "subtool.decoration.Stars",
+        "subtool.figure.Saturated_Line",
+        "subtool.selection.Lasso",
+        "subtool.operation.Object",
+        "subtool.fill.Refer_Other_Layers",
+        "subtool.fill.Close_and_fill",
+        "tool.pick.gradient",
+        "tool.pick.text",
+        "tool.pick.balloon",
+        "tool.pick.frame",
+        "tool.pick.ruler",
+        "tool.move_layer",
+        "tool.blend",
+        "tool.auto_select",
+        "tool.correct_line",
+    ] {
+        eye.driver.command(tool);
+        eye.driver.settle(2);
+        eye.driver.step(vec![Event::PointerMoved(round[0])]);
+        eye.driver.step(vec![Eye::press(round[0], true)]);
+        for at in &round[1..] {
+            eye.driver.step(vec![Event::PointerMoved(*at)]);
+        }
+        eye.driver.step(vec![Eye::press(round[24], false)]);
+        eye.driver.settle(3);
+        let depth = eye.driver.runtime.engine.history.depth();
+        assert_eq!((there(&eye) == before, depth), (true, steps), "{tool}");
+    }
+    // The Eyedropper takes the color of a line for the next one.
+    let last = |eye: &Eye| there(eye).last().unwrap().1.color;
+    let far = middle + vec2(-300.0, 200.0);
+    eye.driver.command("subtool.figure.Filled_Rectangle");
+    eye.stroke(&[far, far + vec2(80.0, 40.0)]);
+    let black = last(&eye);
+    eye.driver.command("color.swap");
+    eye.stroke(&[far + vec2(200.0, 0.0), far + vec2(260.0, 40.0)]);
+    assert_ne!(last(&eye), black);
+    eye.rest();
+    eye.driver.command("tool.eyedropper");
+    let at = far + vec2(40.0, 20.0);
+    eye.driver.step(vec![Event::PointerMoved(at)]);
+    eye.driver.step(vec![Eye::press(at, true)]);
+    eye.driver.step(vec![Eye::press(at, false)]);
+    eye.driver.command("subtool.pen.G-pen");
+    eye.stroke(&wave(middle, 200.0));
+    assert_eq!(last(&eye), black);
+    // The eraser that takes whole lines takes the one it is drawn over.
+    eye.driver.command("subtool.eraser.Vector");
+    eye.driver.settle(4);
+    for _ in 0..2 {
+        // The first time it goes, if it is behind another one.
+        if eye.driver.rect_of("Erase up to intersection").is_none() {
+            eye.driver.command("window.tool_property");
+            eye.driver.settle(4);
+        }
+    }
+    eye.driver.click_text("Erase up to intersection");
+    eye.driver.settle(3);
+    eye.driver.click_text("Whole line");
+    eye.driver.settle(3);
+    let before = there(&eye);
+    let filled = before.len() - 3;
+    eye.stroke(&[at, at + vec2(4.0, 2.0), at + vec2(8.0, 4.0)]);
+    let mut left = before.clone();
+    left.remove(filled);
+    assert!(
+        there(&eye) == left,
+        "{} of {}",
+        there(&eye).len(),
+        before.len()
+    );
+    eye.driver.command("edit.undo");
+    assert!(there(&eye) == before);
+}
+
+/// Two fingers on the glass zoom about the place between them, also while
+/// a line was begun by the first of them.
+#[test]
+fn two_fingers_zoom_an_endless_canvas_and_leave_no_line() {
+    let mut eye = Eye::new("endless-fingers");
+    let middle = eye.middle;
+    eye.stroke(&wave(middle, 300.0));
+    eye.rest();
+    let there = |eye: &Eye| lines(&eye.driver.runtime.engine.world.arena);
+    let world = there(&eye);
+    let touch = |id: u64, phase, pos| Event::Touch {
+        device_id: egui::TouchDeviceId(1),
+        id: egui::TouchId(id),
+        phase,
+        pos,
+        force: None,
+    };
+    let steps = eye.driver.runtime.engine.history.depth();
+    let zoom = |eye: &Eye| {
+        let texts = eye.driver.texts.iter();
+        texts
+            .filter_map(|(text, _)| text.strip_suffix('%')?.replace(',', "").parse::<f32>().ok())
+            .fold(0.0, f32::max)
+    };
+    let before = zoom(&eye);
+    let at = |far: f32| [middle - vec2(far, 0.0), middle + vec2(far, 0.0)];
+    let [a, b] = at(40.0);
+    eye.driver.step(vec![
+        touch(1, egui::TouchPhase::Start, a),
+        Event::PointerMoved(a),
+        Eye::press(a, true),
+    ]);
+    eye.driver.step(vec![touch(2, egui::TouchPhase::Start, b)]);
+    for step in 1..=12 {
+        let [a, b] = at(40.0 + step as f32 * 20.0);
+        eye.driver.step(vec![
+            touch(1, egui::TouchPhase::Move, a),
+            Event::PointerMoved(a),
+            touch(2, egui::TouchPhase::Move, b),
+        ]);
+    }
+    let [a, b] = at(280.0);
+    eye.driver.step(vec![
+        touch(2, egui::TouchPhase::End, b),
+        touch(1, egui::TouchPhase::End, a),
+        Eye::press(a, false),
+    ]);
+    eye.rest();
+    let depth = eye.driver.runtime.engine.history.depth();
+    assert!(there(&eye) == world && depth == steps, "no line came of it");
+    let after = zoom(&eye);
+    assert!(after > before * 4.0, "{before} % to {after} %");
+}
+
 /// A layer's copy has lines of its own, and goes with them.
 #[test]
 fn a_copied_layer_has_its_own_lines() {
