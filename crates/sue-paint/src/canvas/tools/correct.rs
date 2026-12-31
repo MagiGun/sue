@@ -3,14 +3,17 @@
 //! widened and redrawn; and Remove dust. Each drag is one undo step.
 
 use egui::{Pos2, Rect};
-use sue_core::Arena;
+use sue_core::{Arena, RasterTile2D};
 use sue_model::Geometry;
 use sue_model::picture::{self, LayerStyle};
 use sue_wm::AppletContext;
 
 use super::Press;
 use crate::canvas::fill::AreaTarget;
+use crate::depth::Depth;
 use crate::doc;
+use crate::select::{Run, Selection};
+use crate::studio::later::{Done, pixels, takes_long};
 use crate::studio::{Gesture, SuePaint};
 use crate::tools::{FILL_LEFTOVER, SELECT_GARBAGE, SubTool, Tool};
 use crate::vector::{self, Mend, kept};
@@ -393,100 +396,119 @@ impl SuePaint {
                 local(max.y, offset[1], height),
             ]
         };
-        let Some(pixels) = raster.bytes() else {
-            cx.fail(tr!("layer-not-8-bit"));
-            return;
-        };
         let size = sub.amount.round().max(1.0) as u32;
-        // Measure whole connected components before taking the selection
-        // into account. Its edge must never cut a line into specks.
-        let fill = sub.mode == FILL_LEFTOVER;
-        let (mut mask, found) = crate::correct::dust_mask(pixels, width, height, rect, size, !fill);
-        if found == 0 {
-            cx.notify(if fill {
-                tr!("no-leftover-that-small-there")
-            } else {
-                tr!("no-dust-that-small-there")
-            });
-            return;
-        }
-        let placed = |i: usize, [pw, ph]: [u32; 2]| {
-            let x = offset[0].saturating_add((i % width as usize) as i64);
-            let y = offset[1].saturating_add((i / width as usize) as i64);
-            if x < 0 || y < 0 || x >= i64::from(pw) || y >= i64::from(ph) {
-                return None;
-            }
-            Some(y as usize * pw as usize + x as usize)
-        };
-        if sub.mode == SELECT_GARBAGE {
-            // The specks become the selection; the layer is left alone.
-            let Some(picture_size) = self
-                .picture()
-                .and_then(|id| cx.world.arena.get_by_id(id).ok())
-                .and_then(picture::size)
-            else {
-                return;
-            };
-            let [pw, ph] = picture_size;
-            let mut shown = vec![0_u8; pw as usize * ph as usize];
-            for (i, value) in mask.into_iter().enumerate() {
-                if value != 0
-                    && let Some(at) = placed(i, picture_size)
-                {
-                    shown[at] = value;
-                }
-            }
-            if !shown.contains(&255) {
-                cx.notify(tr!("no-dust-that-small-there"));
-                return;
-            }
-            if let Some(shape) = crate::select::Selection::from_mask(pw, ph, shown) {
-                self.select_shape(
-                    &shape,
-                    crate::select::Op::Replace,
-                    crate::brush::AntiAlias::None,
-                );
-            }
-            cx.notify(tr!("garbage-selected", count = found));
-            return;
-        }
+        let mode = sub.mode;
         let label = crate::localize(&sub.name);
-        if let Some(selection) = self.doc().and_then(|doc| doc.selection.as_ref()) {
-            let size = selection.size();
-            for (i, value) in mask.iter_mut().enumerate() {
-                if *value != 0 {
-                    *value = placed(i, size).map_or(0, |at| {
-                        selection.value(at as u32 % size[0], at as u32 / size[0])
-                    });
-                }
+        let selection = self.doc().and_then(|doc| doc.selection.clone());
+        let picture = self.picture();
+        let long = takes_long(pixels([rect[2] - rect[0], rect[3] - rect[1]]));
+        self.later(cx, &label.clone(), long, move |arena, _| {
+            // Measure whole connected components before taking the selection
+            // into account. Its edge must never cut a line into specks.
+            let (specks, found) = doc::raster_to_edit(arena, target.id)
+                .and_then(|raster| specks_in(&raster, rect, size, mode != FILL_LEFTOVER))
+                .ok_or(tr!("layer-not-8-bit"))?;
+            if mode == SELECT_GARBAGE {
+                let size = picture
+                    .and_then(|id| arena.get_by_id(id).ok())
+                    .and_then(picture::size);
+                return Ok(garbage(&specks, found, offset, size.unwrap_or_default()));
             }
-            if !mask.iter().any(|&value| value != 0) {
-                cx.notify(tr!("nothing-changed", label = label));
-                return;
-            }
-        }
-        let color = if fill { target.color } else { None };
-        let edit = doc::rewrite(&cx.world.arena, target.id, &label, |pixels, _, _| {
-            for (pixel, cover) in pixels.as_chunks_mut::<4>().0.iter_mut().zip(mask) {
-                if cover == 0 {
-                    continue;
-                }
-                if let Some([r, g, b]) = color {
-                    // A hole starts clear. Keep straight color at soft edges.
-                    pixel.copy_from_slice(&doc::bytes([r, g, b, f32::from(cover) / 255.0]));
-                } else if cover == 255 {
-                    pixel.fill(0);
+            if found == 0 {
+                let words = if mode == FILL_LEFTOVER {
+                    tr!("no-leftover-that-small-there")
                 } else {
-                    pixel[3] = ((u16::from(pixel[3]) * u16::from(255 - cover) + 127) / 255) as u8;
+                    tr!("no-dust-that-small-there")
+                };
+                return Ok(Box::new(move |_, cx| cx.notify(words)));
+            }
+            let place = |at: u32, by: i64| u32::try_from(i64::from(at).saturating_add(by)).ok();
+            let specks = Selection::from_runs(width, height, &specks, |x, y| {
+                let Some(selection) = &selection else {
+                    return 255;
+                };
+                match (place(x, offset[0]), place(y, offset[1])) {
+                    (Some(x), Some(y)) => selection.value(x, y),
+                    _ => 0,
                 }
-            }
+            });
+            let color = target.color.filter(|_| mode == FILL_LEFTOVER);
+            let edit = doc::rewrite_where(
+                arena,
+                target.id,
+                &label,
+                [0, 0],
+                &specks,
+                |pixels, over| crate::at_depth!(pixels, pixels => mend(pixels, over.mask, color)),
+            )?;
+            let label = label.clone();
+            Ok(Box::new(move |_, cx| match edit {
+                Some(edit) => {
+                    Self::apply(cx, edit);
+                }
+                None => cx.notify(tr!("nothing-changed", label = label)),
+            }))
         });
-        match edit {
-            Ok(Some(edit)) => {
-                Self::apply(cx, edit);
+    }
+}
+
+/// The specks (or, not `ink`, the holes) of a layer, whatever its depth.
+fn specks_in(
+    raster: &RasterTile2D,
+    rect: [u32; 4],
+    size: u32,
+    ink: bool,
+) -> Option<(Vec<Run>, usize)> {
+    let (width, height) = (raster.width(), raster.height());
+    Some(if raster.is_deep() {
+        crate::correct::specks(&raster.samples16()?, width, height, rect, size, ink)
+    } else {
+        crate::correct::specks(raster.bytes()?, width, height, rect, size, ink)
+    })
+}
+
+/// Takes specks away as `mask` covers them, or fills holes with `color`.
+fn mend<S: Depth>(pixels: &mut [S], mask: &[u8], color: Option<[f32; 3]>) {
+    for (pixel, &cover) in pixels.as_chunks_mut::<4>().0.iter_mut().zip(mask) {
+        match (cover, color) {
+            (0, _) => {}
+            // A hole starts clear. Keep straight color at soft edges.
+            (_, Some([r, g, b])) => {
+                *pixel = doc::samples_of([r, g, b, f32::from(cover) / 255.0]);
             }
-            Ok(None) => cx.notify(tr!("nothing-changed", label = label)),
-            Err(error) => cx.fail(error),
+            (255, None) => *pixel = [S::ZERO; 4],
+            (_, None) => {
+                pixel[3] = S::round(pixel[3].level() * (1.0 - f32::from(cover) / 255.0));
+            }
         }
     }
+}
+
+/// Select garbage: the specks of a layer at `offset` become the selection
+/// of its picture, of `size`; the layer is left alone.
+fn garbage(specks: &[Run], found: usize, offset: [i64; 2], size: [u32; 2]) -> Done {
+    let place = |at: u32, by: i64, end: u32| {
+        i64::from(at).saturating_add(by).clamp(0, i64::from(end)) as u32
+    };
+    let shown: Vec<Run> = specks
+        .iter()
+        .filter(|run| (0..i64::from(size[1])).contains(&i64::from(run.y).saturating_add(offset[1])))
+        .map(|run| Run {
+            y: place(run.y, offset[1], size[1]),
+            x0: place(run.x0, offset[0], size[0]),
+            x1: place(run.x1, offset[0], size[0]),
+        })
+        .filter(|run| run.x0 < run.x1)
+        .collect();
+    if shown.is_empty() {
+        let words = tr!("no-dust-that-small-there");
+        return Box::new(move |_, cx| cx.notify(words));
+    }
+    let shape = Selection::from_runs(size[0], size[1], &shown, |_, _| 255);
+    Box::new(move |paint, cx| {
+        if let Some(doc) = paint.doc_mut() {
+            doc.set_selection(Some(shape));
+        }
+        cx.notify(tr!("garbage-selected", count = found));
+    })
 }

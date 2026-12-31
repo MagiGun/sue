@@ -13,6 +13,7 @@
 
 use crate::brush::Sample;
 use crate::depth::Depth;
+use crate::select::Run;
 use crate::vector::{self, CONTROL, CORNER, Line};
 
 fn distance(a: [f32; 2], b: [f32; 2]) -> f32 {
@@ -753,11 +754,9 @@ pub fn remove_dust<S: Depth>(
     rect: [u32; 4],
     size: u32,
 ) -> usize {
-    let (specks, count) = dust(pixels, width, height, rect, size, true);
-    for (index, speck) in specks.iter().enumerate() {
-        if *speck {
-            pixels[index * 4..index * 4 + 4].fill(S::ZERO);
-        }
+    let (specks, count) = specks(pixels, width, height, rect, size, true);
+    for speck in specks {
+        pixels[speck.of(width, 4)].fill(S::ZERO);
     }
     count
 }
@@ -774,19 +773,19 @@ pub fn fill_leftover<S: Depth>(
     size: u32,
     rgba: [u8; 4],
 ) -> usize {
-    let (holes, count) = dust(pixels, width, height, rect, size, false);
-    for (index, hole) in holes.iter().enumerate() {
-        if *hole {
-            pixels[index * 4..index * 4 + 4].copy_from_slice(&rgba.map(S::of_byte));
+    let (holes, count) = specks(pixels, width, height, rect, size, false);
+    for hole in holes {
+        for pixel in pixels[hole.of(width, 4)].as_chunks_mut::<4>().0 {
+            *pixel = rgba.map(S::of_byte);
         }
     }
     count
 }
 
-/// Select garbage: the specks Remove dust would clear (or, not `ink`, the
-/// holes Fill leftover would fill), as a mask of 255 for each of their
-/// pixels and 0 elsewhere, and how many there are. Pass a whole RGBA8
-/// raster or Gray8 layer mask. The mask's value is its coverage.
+/// The specks Remove dust would clear (or, not `ink`, the holes Fill
+/// leftover would fill), as a mask of 255 for each of their pixels and 0
+/// elsewhere, and how many there are. Pass a whole RGBA8 raster or Gray8
+/// layer mask. The mask's value is its coverage.
 #[must_use]
 pub fn dust_mask<S: Depth>(
     pixels: &[S],
@@ -796,20 +795,132 @@ pub fn dust_mask<S: Depth>(
     size: u32,
     ink: bool,
 ) -> (Vec<u8>, usize) {
-    let (found, count) = dust(pixels, width, height, rect, size, ink);
-    (
-        found
-            .into_iter()
-            .map(|on| if on { 255 } else { 0 })
-            .collect(),
-        count,
-    )
+    let (specks, count) = specks(pixels, width, height, rect, size, ink);
+    let mut mask = vec![0; width as usize * height as usize];
+    for speck in specks {
+        mask[speck.of(width, 1)].fill(255);
+    }
+    (mask, count)
 }
 
 /// The specks (with `ink`: inked pixels joined at sides or corners; else
 /// clear pixels joined at their sides, not touching the picture's edge)
-/// no wider or taller than `size` inside `rect`: which pixels they hold,
-/// and how many there are.
+/// no wider or taller than `size` inside `rect`: the stretches of rows
+/// they are made of, from the top left on, and how many specks there are.
+///
+/// Rows are gone through once, a stretch at a time, so a huge layer takes
+/// no more memory than the specks on it.
+#[must_use]
+pub fn specks<S: Depth>(
+    pixels: &[S],
+    width: u32,
+    height: u32,
+    rect: [u32; 4],
+    size: u32,
+    ink: bool,
+) -> (Vec<Run>, usize) {
+    let [x0, y0, x1, y1] = rect;
+    let (x1, y1) = (x1.min(width), y1.min(height));
+    if x0 >= x1 || y0 >= y1 {
+        return (Vec::new(), 0);
+    }
+    // One pixel more all round: what goes on past `rect` shows there.
+    let (left, top) = (x0.saturating_sub(1), y0.saturating_sub(1));
+    let (right, bottom) = ((x1 + 1).min(width), (y1 + 1).min(height));
+    let no_speck = |[l, t, r, b]: [u32; 4]| {
+        let edge = l == 0 || t == 0 || r == width || b == height;
+        r - l > size || b - t > size || l < x0 || t < y0 || r > x1 || b > y1 || (edge && !ink)
+    };
+    // Alpha is the last channel in RGBA8 and the only one in Gray8.
+    let channels = if pixels.len() == width as usize * height as usize {
+        1
+    } else {
+        4
+    };
+    let corners = u32::from(ink);
+    let mut groups = Groups::default();
+    let mut runs: Vec<(Run, usize)> = Vec::new();
+    let (mut above, mut row) = (Vec::<(Run, usize)>::new(), Vec::new());
+    for y in top..bottom {
+        let line = Run {
+            y,
+            x0: left,
+            x1: right,
+        };
+        let line = &pixels[line.of(width, channels)];
+        let on = |x: &u32| (line[((x - left) as usize + 1) * channels - 1] > S::ZERO) == ink;
+        let (mut x, mut first) = (left, 0);
+        while let Some(x0) = (x..right).find(on) {
+            x = (x0..right).find(|x| !on(x)).unwrap_or(right);
+            let run = Run { y, x0, x1: x };
+            // The stretches of the row above that it touches.
+            first += (above[first..].iter())
+                .take_while(|(over, _)| over.x1 + corners <= x0)
+                .count();
+            let mut group = groups.add([x0, y, x, y + 1]);
+            for (_, other) in (above[first..].iter()).take_while(|(over, _)| over.x0 < x + corners)
+            {
+                group = groups.join(group, *other);
+            }
+            row.push((run, group));
+            if !no_speck(groups.bounds[group]) {
+                runs.push((run, group));
+            }
+        }
+        std::mem::swap(&mut above, &mut row);
+        row.clear();
+    }
+    let count = (0..groups.bounds.len())
+        .filter(|&group| groups.heads[group] == group && !no_speck(groups.bounds[group]))
+        .count();
+    let mut found = Vec::new();
+    for (run, group) in runs {
+        let head = groups.head(group);
+        if !no_speck(groups.bounds[head]) {
+            found.push(run);
+        }
+    }
+    (found, count)
+}
+
+/// Pixels found to be joined, group by group.
+#[derive(Default)]
+struct Groups {
+    /// The group each was joined to, or itself.
+    heads: Vec<usize>,
+    /// The box each takes up, `[x0, y0, x1, y1]`; right for heads.
+    bounds: Vec<[u32; 4]>,
+}
+
+impl Groups {
+    fn add(&mut self, bounds: [u32; 4]) -> usize {
+        self.heads.push(self.heads.len());
+        self.bounds.push(bounds);
+        self.heads.len() - 1
+    }
+
+    fn head(&mut self, mut group: usize) -> usize {
+        while self.heads[group] != group {
+            self.heads[group] = self.heads[self.heads[group]];
+            group = self.heads[group];
+        }
+        group
+    }
+
+    /// Joins two groups; which of them goes on as both.
+    fn join(&mut self, a: usize, b: usize) -> usize {
+        let (a, b) = (self.head(a), self.head(b));
+        let (head, joined) = (a.min(b), a.max(b));
+        self.heads[joined] = head;
+        let ([l, t, r, b], [l2, t2, r2, b2]) = (self.bounds[head], self.bounds[joined]);
+        self.bounds[head] = [l.min(l2), t.min(t2), r.max(r2), b.max(b2)];
+        head
+    }
+}
+
+/// The specks one by one, as they were found before: what [`specks`] is
+/// tested against.
+#[cfg(test)]
 fn dust<S: Depth>(
     pixels: &[S],
     width: u32,
@@ -886,68 +997,6 @@ fn dust<S: Depth>(
         }
     }
     (found, count)
-}
-
-/// The old Remove dust, kept as the reference [`dust`] is tested against.
-#[cfg(test)]
-fn remove_dust_reference(
-    pixels: &mut [u8],
-    width: u32,
-    height: u32,
-    rect: [u32; 4],
-    size: u32,
-) -> usize {
-    let (w, h) = (width as usize, height as usize);
-    let [x0, y0, x1, y1] = rect.map(|value| value as usize);
-    let (x1, y1) = (x1.min(w), y1.min(h));
-    let ink: Vec<bool> = (0..w * h).map(|index| pixels[index * 4 + 3] > 0).collect();
-    let inked = |index: usize| ink[index];
-    let mut seen = vec![false; w * h];
-    let mut removed = 0;
-    for start in 0..w * h {
-        if seen[start] || !inked(start) {
-            continue;
-        }
-        // One speck: its pixels, touching corners too.
-        let mut speck = vec![start];
-        seen[start] = true;
-        let mut at = 0;
-        while at < speck.len() {
-            let index = speck[at];
-            at += 1;
-            let (x, y) = (index % w, index / w);
-            for dy in -1_i64..=1 {
-                for dx in -1_i64..=1 {
-                    let (nx, ny) = (x as i64 + dx, y as i64 + dy);
-                    if nx < 0 || ny < 0 || nx >= w as i64 || ny >= h as i64 {
-                        continue;
-                    }
-                    let next = ny as usize * w + nx as usize;
-                    if !seen[next] && inked(next) {
-                        seen[next] = true;
-                        speck.push(next);
-                    }
-                }
-            }
-        }
-        let (mut min_x, mut min_y, mut max_x, mut max_y) = (usize::MAX, usize::MAX, 0, 0);
-        for index in &speck {
-            let (x, y) = (index % w, index / w);
-            min_x = min_x.min(x);
-            min_y = min_y.min(y);
-            max_x = max_x.max(x);
-            max_y = max_y.max(y);
-        }
-        let small = max_x - min_x < size as usize && max_y - min_y < size as usize;
-        let inside = min_x >= x0 && min_y >= y0 && max_x < x1 && max_y < y1;
-        if small && inside {
-            for index in speck {
-                pixels[index * 4..index * 4 + 4].fill(0);
-            }
-            removed += 1;
-        }
-    }
-    removed
 }
 
 #[cfg(test)]
@@ -1278,13 +1327,51 @@ mod tests {
             &[9, 8, 7, 255]
         );
         assert_eq!(filled[((2 * w + 2) * 4 + 3) as usize], 0);
-        // Remove dust as it always did.
-        let mut old = pixels.clone();
-        let mut new = pixels;
-        assert_eq!(
-            remove_dust_reference(&mut old, w, h, [0, 0, w, h], 4),
-            remove_dust(&mut new, w, h, [0, 0, w, h], 4)
-        );
-        assert_eq!(old, new);
+    }
+
+    #[test]
+    fn specks_are_found_as_one_by_one() {
+        let (w, h) = (37_u32, 29_u32);
+        let mut seed = 7_u64;
+        let mut some = || {
+            seed = seed
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            (seed >> 40) as u32
+        };
+        for turn in 0..400 {
+            // From a few dots to a few holes, and boxes of every kind.
+            let share = 5 + turn % 90;
+            let gray: Vec<u8> = (0..w * h)
+                .map(|_| if some() % 100 < share { 200 } else { 0 })
+                .collect();
+            let whole = turn % 3 == 0;
+            let (a, b) = (
+                [some() % w, some() % h],
+                [some() % (w + 3), some() % (h + 3)],
+            );
+            let rect = if whole {
+                [0, 0, w, h]
+            } else {
+                [
+                    a[0].min(b[0]),
+                    a[1].min(b[1]),
+                    a[0].max(b[0]),
+                    a[1].max(b[1]),
+                ]
+            };
+            let size = 1 + some() % 9;
+            for ink in [true, false] {
+                let (found, count) = dust(&gray, w, h, rect, size, ink);
+                let (runs, specks) = specks(&gray, w, h, rect, size, ink);
+                assert_eq!(specks, count, "{turn} {rect:?} {size} {ink}");
+                assert!(runs.is_sorted_by_key(|run| (run.y, run.x0)));
+                let mut shown = vec![false; found.len()];
+                for run in runs {
+                    shown[run.of(w, 1)].fill(true);
+                }
+                assert_eq!(shown, found, "{turn} {rect:?} {size} {ink}");
+            }
+        }
     }
 }
