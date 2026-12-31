@@ -201,20 +201,26 @@ fn every_dialog_is_as_tall_as_what_it_holds_and_its_buttons_show() {
             "{command}: Escape closes it"
         );
     }
-    // A short dialog is short, a long one long: Change Canvas Size ends
-    // well above New's end.
+    // A short dialog is short, a long one long: Change Canvas Size is not
+    // as tall as New. Where New ends says nothing: it keeps its top when
+    // its kind of work changes.
+    let tall = |driver: &PaintDriver, title: &str| {
+        let [top, end] = [title, "OK"].map(|text| {
+            let rect = driver.rect_of(text);
+            rect.unwrap_or_else(|| panic!("{title} has {text}"))
+        });
+        end.bottom() - top.top()
+    };
     driver.command("edit.canvas_size");
     driver.settle(12);
-    let short = driver.rect_of("OK").expect("Change Canvas Size has OK");
+    let short = tall(&driver, "Change Canvas Size");
     driver.step(vec![key(egui::Key::Escape, egui::Modifiers::NONE)]);
     driver.settle(6);
     open_new(&mut driver);
     click_named(&mut driver, "Animation");
+    let long = tall(&driver, "New");
+    assert!(long - short > 100.0, "{long} against {short}");
     let long = driver.rect_of("OK").expect("New has OK");
-    assert!(
-        long.bottom() - short.bottom() > 100.0,
-        "the animation New is taller: {long:?} against {short:?}"
-    );
     // The footer stands in Sue's one order: OK before Cancel, and the
     // extra action (Register preset) at the leading edge.
     let cancel = driver.rect_of("Cancel").unwrap();

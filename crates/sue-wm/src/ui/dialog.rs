@@ -482,7 +482,12 @@ impl<'a> Dialog<'a> {
                     .top()
                     .min(screen.bottom() - room - last.height())
                     .max(screen.top() + room);
-                area.fixed_pos(pos2(last.left(), top))
+                // One that grew wider stays in the window too.
+                let left = last
+                    .left()
+                    .min(screen.right() - margin - width)
+                    .max(screen.left() + margin);
+                area.fixed_pos(pos2(left, top))
             }
             _ => area.anchor(Align2::CENTER_CENTER, egui::Vec2::ZERO),
         };
