@@ -2,14 +2,15 @@
 //! at four depths, each 32 times as close as the one before: a house on a
 //! hill, the flower in its window, the ladybug on the flower and the
 //! night in one of its spots. Then lines drawn with the pen down there,
-//! all of it again by Fit, the question of the export, the New dialog
-//! and Sue START.
+//! all of it again by Fit, the question of the export, the New dialog,
+//! Sue START, and the same canvas on a tablet and on a phone.
 
 use std::collections::HashMap;
 use std::f64::consts::{PI, TAU};
 
 use egui::{Event, Pos2, vec2};
 use sue_paint::endless::{CELL, Cell, Kind, Knot, Line, store};
+use sue_rice::RiceValue;
 use sue_wm::ArenaEdit;
 
 use super::super::Tour;
@@ -423,6 +424,19 @@ fn smoke(tour: &mut Tour<'_>, from: Pos2, index: f32) {
     stroke(tour, points.collect());
 }
 
+/// Keeps the view under `name` in Places.
+fn keep(tour: &mut Tour<'_>, name: &str) -> Result<(), String> {
+    tour.paint_command("view.places");
+    rest(tour);
+    click_text(tour, "Place 1")?;
+    tour.camera.input.push(vec![Event::Text(name.to_owned())]);
+    rest(tour);
+    click_text(tour, "Keep This View")?;
+    tour.paint_go(&["dialog/close"]);
+    rest(tour);
+    Ok(())
+}
+
 pub(super) fn scenes(tour: &mut Tour<'_>) -> Result<(), String> {
     super::open_paint(tour);
     tour.settle();
@@ -435,12 +449,16 @@ pub(super) fn scenes(tour: &mut Tour<'_>) -> Result<(), String> {
     let room = room.and_then(|applet| applet.notice_room());
     let middle = room.ok_or("no canvas")?.center();
     tour.shoot("endless-1-house")?;
+    keep(tour, "The house")?;
     into(tour, middle, [0.0, 0.0]);
     tour.shoot("endless-2-window")?;
+    keep(tour, "Its window")?;
     into(tour, middle, [0.0, -90.0]);
     tour.shoot("endless-3-flower")?;
+    keep(tour, "Ladybug")?;
     into(tour, middle, SPOT);
     tour.shoot("endless-4-spot")?;
+    keep(tour, "Night in a spot")?;
     // Smoke out of the chimney with the pen, there, in the sub color.
     tour.paint_command("subtool.pen.G-pen");
     tour.paint_command("color.swap");
@@ -454,6 +472,11 @@ pub(super) fn scenes(tour: &mut Tour<'_>) -> Result<(), String> {
     tour.paint_command("file.export.png");
     rest(tour);
     tour.shoot("endless-7-export")?;
+    tour.paint_go(&["dialog/close"]);
+    tour.paint_command("view.places");
+    rest(tour);
+    click_text(tour, "Ladybug")?;
+    tour.shoot("endless-7-places")?;
     tour.paint_go(&["dialog/close", "dialog/new"]);
     rest(tour);
     click_text(tour, "Endless")?;
@@ -462,5 +485,29 @@ pub(super) fn scenes(tour: &mut Tour<'_>) -> Result<(), String> {
     tour.paint_go(&["dialog/close"]);
     super::to_the_hub(tour);
     rest(tour);
-    tour.shoot("endless-9-start")
+    tour.shoot("endless-9-start")?;
+    super::open_paint(tour);
+    let desk = tour.camera.size;
+    for (name, size) in [("tablet", [1180, 820]), ("phone", [390, 844])] {
+        tour.set("display.interface", RiceValue::Text(name.to_owned()));
+        tour.camera.size = size;
+        rest(tour);
+        tour.paint_command("view.fit");
+        rest(tour);
+        tour.runtime.shell.clear_notices();
+        tour.shoot(&format!("endless-10-{name}"))?;
+        tour.paint_go(&["sheet/layers"]);
+        rest(tour);
+        tour.shoot(&format!("endless-11-{name}-layers"))?;
+        tour.paint_go(&["sheet/close"]);
+        tour.paint_go(&["dialog/new"]);
+        rest(tour);
+        tour.shoot(&format!("endless-12-{name}-new"))?;
+        tour.paint_go(&["dialog/close"]);
+        rest(tour);
+    }
+    tour.set("display.interface", RiceValue::Text("auto".to_owned()));
+    tour.camera.size = desk;
+    tour.settle();
+    Ok(())
 }

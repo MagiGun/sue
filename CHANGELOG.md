@@ -44,7 +44,8 @@ Writer and Sue VE are gone. Sue is now free software under the AGPL.
   edge that you can zoom into and out of for as long as you like. Draw a
   house, zoom into its window and draw a flower there, zoom into the
   flower and go on: every line stays sharp, whatever the depth, and is
-  still there when you come back out. The pens, brushes, erasers,
+  still there when you come back out. Places keeps a view under a name
+  and takes you back to it. The pens, brushes, erasers,
   figures, Lasso fill and the Eyedropper work there, with layers and
   undo. It saves as a Sue project, and Export View makes a PNG of what
   you see at 1, 2 or 4 times its size.

@@ -580,6 +580,14 @@ fn double(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
     zoom_to(paint, cx, 2.0);
 }
 
+fn places(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
+    paint.endless_places(cx);
+}
+
+fn places_on(paint: &SuePaint, facts: &Facts<'_>, _: Call<'_>) -> ItemState {
+    when(paint.endless(facts.arena))
+}
+
 fn fit(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
     if paint.endless_fit() {
         return;
@@ -741,6 +749,7 @@ pub(super) const COMMANDS: &[Command<SuePaint>] = &[
     c("view.actual", "zoom-100-percent", "zoom-actual", actual).keys("Ctrl+Alt+0"),
     c("view.double", "zoom-200-percent", "zoom-in", double),
     c("view.fit", "fit-to-screen", "zoom-fit", fit).keys("Ctrl+0"),
+    c("view.places", "places-ellipsis", "pin", places).state(places_on),
     c(
         "view.reset_display",
         "reset-display",

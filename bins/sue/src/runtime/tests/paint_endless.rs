@@ -751,6 +751,77 @@ fn each_tool_does_its_part_on_an_endless_canvas() {
     assert!(there(&eye) == before);
 }
 
+/// A view kept as a place is gone back to as it was, from far out and
+/// from another place just as deep.
+#[test]
+fn a_kept_place_is_found_again() {
+    let _english = sue_lang::scope(sue_lang::ENGLISH);
+    let mut eye = Eye::new("endless-places");
+    let middle = eye.middle;
+    let kept = |eye: &Eye| {
+        let arena = &eye.driver.runtime.engine.world.arena;
+        let picture = arena.iter().map(|(_, entity)| entity.id());
+        let picture = picture
+            .into_iter()
+            .find(|id| endless::is_endless(arena, *id))
+            .unwrap();
+        endless::places::kept(arena, picture)
+    };
+    let keep = |eye: &mut Eye| {
+        eye.driver.command("view.places");
+        eye.driver.settle(4);
+        eye.driver.click_text("Keep This View");
+        eye.driver.settle(3);
+        eye.driver
+            .step(vec![key(egui::Key::Escape, egui::Modifiers::NONE)]);
+        eye.driver.settle(3);
+        eye.rest()
+    };
+    let go = |eye: &mut Eye, name: &str| {
+        eye.driver.command("view.places");
+        eye.driver.settle(4);
+        eye.driver.click_text(name);
+        eye.driver.settle(2);
+        eye.driver.click_text("Go There");
+        eye.driver.settle(3);
+        eye.rest()
+    };
+    eye.stroke(&wave(middle, 500.0));
+    eye.zoom(middle + vec2(-190.0, 30.0), 2.0, 60);
+    eye.stroke(&wave(middle, 300.0));
+    eye.driver.command("view.rotate_right");
+    let one = keep(&mut eye);
+    assert!(one.dark(eye.area) > 500, "a line shows there");
+    eye.driver.command("view.fit");
+    let all = eye.rest();
+    assert!(all.unlike(&one, 60).1 > 500, "another view");
+    eye.zoom(middle + vec2(210.0, -20.0), 2.0, 45);
+    eye.stroke(&wave(middle + vec2(0.0, 90.0), 200.0));
+    let two = keep(&mut eye);
+    let names: Vec<String> = kept(&eye).into_iter().map(|spot| spot.name).collect();
+    assert_eq!(names, ["Place 1", "Place 2"]);
+    for (name, seen) in [("Place 1", &one), ("Place 2", &two), ("Place 1", &one)] {
+        let now = go(&mut eye, name);
+        let (worst, many) = now.unlike(seen, 24);
+        assert!(many < 40, "{name}: {many} pixels, {worst} at most");
+    }
+    // Kept with the drawing, a step each.
+    eye.driver.command("edit.undo");
+    assert_eq!(kept(&eye).len(), 1);
+    eye.driver.command("edit.redo");
+    assert_eq!(kept(&eye).len(), 2);
+    // Another name for one, and the other one gone.
+    eye.driver.command("view.places");
+    eye.driver.settle(4);
+    eye.driver.click_text("Place 2");
+    eye.driver.settle(2);
+    let field = eye.driver.texts.iter().rev();
+    let field = field.filter(|(text, _)| text == "Place 2").count();
+    assert!(field > 1, "its name is ready to be typed over");
+    eye.driver
+        .step(vec![key(egui::Key::Escape, egui::Modifiers::NONE)]);
+}
+
 /// Two fingers on the glass zoom about the place between them, also while
 /// a line was begun by the first of them.
 #[test]

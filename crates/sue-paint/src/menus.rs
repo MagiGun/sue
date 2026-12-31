@@ -1163,6 +1163,7 @@ pub fn menus() -> Vec<Menu> {
                 item("view.reset_display"),
                 item("view.fit_navigator"),
                 item("view.print_size"),
+                item("view.places"),
                 SEP,
                 item("view.scroll_bar"),
                 item("view.selection"),

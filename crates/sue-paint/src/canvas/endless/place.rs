@@ -8,6 +8,7 @@
 //! fingers work on the view as they do on any picture.
 
 use egui::{Pos2, Rect, Vec2, pos2, vec2};
+use sue_picture::endless::places::Spot;
 use sue_picture::endless::{CELL, Cell, Extent, Map};
 
 use crate::view::{View, ZOOM_RANGE};
@@ -24,6 +25,10 @@ const FARTHER: f32 = 0.7;
 /// How far a new canvas is moved, so that what is drawn there is not cut
 /// up by the borders of the cells further out.
 const START: f32 = CELL as f32 / 6.0;
+
+/// How far apart two places are seen on the way from one to the other,
+/// as a part of the shorter side of the screen.
+const BOTH: f64 = 0.35;
 
 /// The least room a drawing is fitted into.
 const LEAST_ROOM: f32 = 16.0;
@@ -216,28 +221,93 @@ impl Place {
         self.forth(to, t, viewport)
     }
 
+    /// The stops on the way to `to`, this place first and that one last:
+    /// straight there when it is not far off as seen from the one of the
+    /// two that is further out, else by way of a place out there that
+    /// shows both.
+    pub fn way(&self, to: &Self, viewport: Rect) -> Vec<Self> {
+        let side = f64::from(viewport.width().min(viewport.height()).max(1.0));
+        let far = |depth: f64| {
+            let [x, y] = self.away(to, depth, viewport);
+            x.hypot(y) / side
+        };
+        let near = self.depth().min(to.depth());
+        if far(near) <= 1.0 {
+            return vec![self.clone(), to.clone()];
+        }
+        let mut depth = near;
+        loop {
+            let far = far(depth);
+            if far <= BOTH * 1.01 {
+                break;
+            }
+            // Too far for a number to say: first a good way out.
+            depth -= if far.is_finite() {
+                (far / BOTH).log2()
+            } else {
+                512.0
+            };
+        }
+        vec![self.clone(), self.at_depth(depth, viewport), to.clone()]
+    }
+
+    /// How far the middle of `to` is from the one of this place, in points
+    /// of a view `depth` close that is upright and not mirrored.
+    fn away(&self, to: &Self, depth: f64, viewport: Rect) -> [f64; 2] {
+        let level = depth.floor();
+        let start = self.at_depth(level, viewport);
+        let start = start.middle(viewport, level as i64);
+        let there = to.at_depth(level, viewport).middle(viewport, level as i64);
+        let scale = 2.0_f64.powf(depth - level);
+        [
+            (there.0.x.about_less(&start.0.x) * CELL + there.1[0] - start.1[0]) * scale,
+            (there.0.y.about_less(&start.0.y) * CELL + there.1[1] - start.1[1]) * scale,
+        ]
+    }
+
+    /// This place as it is kept under `name`.
+    pub fn spot(&self, name: String, viewport: Rect) -> Spot {
+        let at = self.view.to_picture(viewport, SIZE, viewport.center());
+        Spot {
+            name,
+            cell: self.cell.clone(),
+            at: [at.x, at.y].map(f64::from),
+            zoom: f64::from(self.view.zoom),
+            turn: f64::from(self.view.rotation),
+            flip: [self.view.flip_h, self.view.flip_v],
+        }
+    }
+
+    /// The place kept as `spot`, in `viewport`.
+    pub fn of(spot: &Spot, viewport: Rect) -> Self {
+        let mut view = View {
+            zoom: (spot.zoom as f32).clamp(ZOOM_RANGE.0, ZOOM_RANGE.1),
+            rotation: spot.turn as f32,
+            flip_h: spot.flip[0],
+            flip_v: spot.flip[1],
+            fitted: true,
+            ..View::default()
+        };
+        view.center_on(viewport, SIZE, pos2(spot.at[0] as f32, spot.at[1] as f32));
+        let mut out = Self {
+            cell: spot.cell.clone(),
+            view,
+        };
+        out.settle(viewport);
+        out
+    }
+
     /// [`Self::towards`] a place at least as close.
     fn forth(&self, to: &Self, t: f64, viewport: Rect) -> Self {
         let (from, end) = (self.depth(), to.depth());
-        // Upright and unflipped while working it out: how far the middle
-        // at the end is from the one at the start, in points at the start.
-        let away = {
-            let depth = from.floor() as i64;
-            let start = self
-                .at_depth(from.floor(), viewport)
-                .middle(viewport, depth);
-            let there = to.at_depth(from.floor(), viewport).middle(viewport, depth);
-            let scale = 2.0_f64.powf(from - from.floor());
-            [
-                (there.0.x.about_less(&start.0.x) * CELL + there.1[0] - start.1[0]) * scale,
-                (there.0.y.about_less(&start.0.y) * CELL + there.1[1] - start.1[1]) * scale,
-            ]
-        };
-        let ratio = 2.0_f64.powf(from - end);
+        let away = self.away(to, from, viewport);
+        // A power of what is left of the way, not of the whole one: that
+        // is no number any more after a thousand levels.
+        let closer = |part: f64| 1.0 - 2.0_f64.powf((from - end) * part);
         let left = if (end - from).abs() < 1e-6 {
             1.0 - t
         } else {
-            (1.0 - ratio.powf(1.0 - t)) / (1.0 - ratio)
+            closer(1.0 - t) / closer(1.0)
         };
         let depth = from + (end - from) * t;
         let level = depth.floor();
@@ -420,6 +490,63 @@ mod tests {
                 last = now;
             }
         }
+    }
+
+    #[test]
+    fn far_places_are_gone_to_by_way_of_one_that_shows_both() {
+        for deep in [3.0, 40.0, 900.0, 5000.0] {
+            // Two places as deep, begun 700 points apart far out.
+            let from = Place::default().at_depth(deep, viewport());
+            let mut to = Place::default();
+            to.view.pan -= vec2(700.0, 0.0);
+            to.settle(viewport());
+            let to = to.at_depth(deep + 2.5, viewport());
+            for (a, b) in [(&from, &to), (&to, &from)] {
+                let stops = a.way(b, viewport());
+                assert_eq!((&stops[0], stops.len(), &stops[2]), (a, 3, b));
+                let out = &stops[1];
+                assert!((-2.0..0.0).contains(&out.depth()), "{}", out.depth());
+                let [x, y] = out.away(b, out.depth(), viewport());
+                assert!((270.0..290.0).contains(&x.hypot(y)), "{x} {y}");
+                // Each part of the way starts and ends at its stops.
+                for pair in stops.windows(2) {
+                    let end = pair[0].towards(&pair[1], 0.999_999, viewport());
+                    let [x, y] = end.away(&pair[1], pair[1].depth(), viewport());
+                    assert!(x.hypot(y) < 1.0, "{deep}: {x} {y}");
+                }
+            }
+        }
+        // What shows from here is gone to straight.
+        let from = Place::default();
+        let deep = from.at_depth(80.0, viewport());
+        assert_eq!(from.way(&deep, viewport()), [from.clone(), deep.clone()]);
+        assert_eq!(deep.way(&from, viewport()).len(), 2);
+    }
+
+    #[test]
+    fn a_kept_place_is_where_it_was_also_in_another_window() {
+        let mut place = Place::default().at_depth(77.4, viewport());
+        place.view.pan += vec2(31.0, -12.0);
+        place.look_as(
+            &View {
+                rotation: 33.0,
+                flip_h: true,
+                ..View::default()
+            },
+            viewport(),
+        );
+        let spot = place.spot("Here".to_owned(), viewport());
+        let back = Place::of(&spot, viewport());
+        assert_eq!(back.cell, place.cell);
+        assert!((back.view.pan - place.view.pan).length() < 0.01);
+        assert_eq!(back.view.rotation, place.view.rotation);
+        assert_eq!((back.view.flip_h, back.view.flip_v), (true, false));
+        let small = Rect::from_min_size(pos2(0.0, 0.0), vec2(390.0, 700.0));
+        let there = Place::of(&spot, small);
+        assert!((there.depth() - place.depth()).abs() < 1e-3);
+        let same = there.spot("Here".to_owned(), small);
+        assert_eq!(same.cell, spot.cell);
+        assert!((0..2).all(|axis| (same.at[axis] - spot.at[axis]).abs() < 0.01));
     }
 
     #[test]

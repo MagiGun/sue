@@ -6,7 +6,7 @@
 //! threads ([`Tiles`]). The Hand, the wheel, the fingers and the dials
 //! work on the view as on any picture.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
@@ -31,6 +31,7 @@ pub(crate) mod gate;
 mod image;
 pub(crate) mod pen;
 pub(crate) mod place;
+pub(crate) mod places;
 pub(crate) mod shapes;
 pub(crate) mod thumbs;
 mod tiles;
@@ -59,8 +60,8 @@ pub(crate) struct Plane {
     /// The scale of the screen it is on.
     pixels_per_point: f32,
     tiles: Tiles,
-    /// On the way to another place, since when.
-    flight: Option<(Place, Place, Option<Instant>)>,
+    /// On the way to another place.
+    flight: Option<Flight>,
     /// All of the drawing is to be shown, once it is known as it is now.
     fit: bool,
     /// All of it, as the Navigator shows it.
@@ -71,6 +72,15 @@ pub(crate) struct Plane {
     /// went to that [`Shared::world`] does not know of yet.
     given: HashMap<EntityId, i64>,
     recent: Vec<(EntityId, Cell, EntityId)>,
+}
+
+/// The view on its way to another place.
+#[derive(Debug)]
+struct Flight {
+    /// The stops still to go, the one it left last first.
+    stops: VecDeque<Place>,
+    /// When it left that one.
+    since: Option<Instant>,
 }
 
 /// The whole drawing, small.
@@ -534,11 +544,15 @@ impl SuePaint {
 
     /// Goes to `to`, seen all the way.
     pub(crate) fn endless_fly(&mut self, to: Place) {
+        let viewport = self.viewport;
         let Some(from) = self.endless_place() else {
             return;
         };
         if let Some(plane) = self.doc_mut().and_then(|doc| doc.endless.as_mut()) {
-            plane.flight = Some((from, to, None));
+            plane.flight = Some(Flight {
+                stops: from.way(&to, viewport).into(),
+                since: None,
+            });
         }
     }
 
@@ -665,14 +679,12 @@ impl SuePaint {
         let Some(plane) = self.doc_mut().and_then(|doc| doc.endless.as_mut()) else {
             return;
         };
-        let Some((from, to, since)) = plane.flight.as_mut() else {
-            return;
-        };
-        if stopped {
+        let Some(flight) = plane.flight.as_mut().filter(|_| !stopped) else {
             plane.flight = None;
             return;
-        }
-        let since = since.get_or_insert_with(Instant::now);
+        };
+        let since = flight.since.get_or_insert_with(Instant::now);
+        let [from, to] = [0, 1].map(|at| &flight.stops[at]);
         let far = (from.depth() - to.depth()).abs();
         let long = (0.25 + far * FLIGHT).min(LONGEST);
         let t = since.elapsed().as_secs_f64() / long;
@@ -681,7 +693,11 @@ impl SuePaint {
         let eased = eased * eased * (3.0 - 2.0 * eased);
         let place = from.towards(to, eased, viewport);
         if t >= 1.0 {
-            plane.flight = None;
+            flight.stops.pop_front();
+            flight.since = None;
+            if flight.stops.len() < 2 {
+                plane.flight = None;
+            }
         }
         self.set_endless_place(place);
         ui.ctx().request_repaint();

@@ -1045,8 +1045,10 @@ Once a canvas is open:
     Those commands are gray, and say why.
   - **Getting around:** Fit shows all of the drawing, 100 % is the zoom
     you began at, and the Navigator shows where you are. What you drew
-    very deep in is less than a dot from further out, so draw something
-    larger around it to find it again.
+    very deep in is less than a dot from further out. To find it again,
+    keep the view: **Places** (View, Places, or the pin under the
+    canvas), then Keep This View. A double-click on a place, or Go
+    There, takes you back to it. Places are saved with the drawing.
   - **Saving:** Save makes a Sue project. File, Export, PNG saves what
     the canvas shows now, at 1, 2 or 4 times its size on the screen.
 - **Object** (O): click a vector line to pick it (Shift picks more), drag

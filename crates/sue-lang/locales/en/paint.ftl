@@ -7688,6 +7688,13 @@ endless-closer = x { $size }
 endless-farther = 1 : { $size }
 endless-tool = { $tool } does not work on an endless canvas.
 endless-command = { $command } does not work on an endless canvas.
+places = Places
+places-ellipsis = Places...
+places-none = No places yet. Go to a view you want to find again and keep it.
+places-number = Place { $number }
+places-keep = Keep This View
+places-go = Go There
+places-delete = Delete Place
 endless-only-lines = An endless canvas holds lines only, no pictures or models.
 why-not-on-an-endless-canvas = Not on an endless canvas.
 ## ramp.rs: shading ramps

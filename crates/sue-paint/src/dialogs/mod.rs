@@ -54,6 +54,7 @@ use sue_core::EntityId;
 use sue_wm::ui::{Answer, Density, DialogHost, Space, TextRole, Tip, tooltip};
 use sue_wm::{AppletContext, FilePick, FileType, ShellRequest, Theme};
 
+use crate::canvas::endless::places::PlacesDialog;
 use crate::filters::Filter;
 use crate::studio::SuePaint;
 
@@ -114,6 +115,8 @@ pub(crate) enum Dialog {
     Fanzine(Box<crate::pages::fanzine::Fanzine>),
     /// Layer Comps (Clip Studio Paint EX).
     Comps(CompsDialog),
+    /// The views kept of an endless canvas.
+    Places(PlacesDialog),
     /// The exposure sheet (Clip Studio Paint EX).
     Exposure,
     Frame(crate::comic::FrameSpec),
@@ -461,6 +464,7 @@ impl Dialog {
             .fixed(BINDING_SIZE.y)
             .enter_is_the_bodys(),
             Dialog::Comps(_) => Look::new(tr!("layer-comps"), Form, Footer::close()),
+            Dialog::Places(_) => Look::new(tr!("places"), Form, Footer::close()),
             // A virtual sheet fills its viewport. Give it a definite initial
             // height so its content cannot grow the dialog on every pass.
             Dialog::Exposure => {
@@ -923,6 +927,7 @@ impl SuePaint {
             Dialog::Pressure(pressure) => pressure_ui(ui, pressure, theme),
             Dialog::Pages(preview) => self.binding_ui(ui, preview, cx, theme),
             Dialog::Comps(comps) => self.comps_ui(ui, comps, cx, theme),
+            Dialog::Places(places) => self.places_ui(ui, places, cx, theme),
             Dialog::Exposure => self.exposure_ui(ui, cx, theme),
             Dialog::Frame(frame) => frame_ui(ui, frame, theme),
             Dialog::RemoveMaterials(entries) => material_pack::review_removal(ui, theme, entries),
@@ -1165,6 +1170,7 @@ impl SuePaint {
             | Dialog::Shortcuts
             | Dialog::Pages(_)
             | Dialog::Comps(_)
+            | Dialog::Places(_)
             | Dialog::Exposure
             | Dialog::Fonts(_) => {}
         }
@@ -1189,6 +1195,7 @@ impl SuePaint {
             | Dialog::Pressure(_)
             | Dialog::Pages(_)
             | Dialog::Comps(_)
+            | Dialog::Places(_)
             | Dialog::Exposure
             | Dialog::Frame(_)
             | Dialog::MaterialPack(_)

@@ -21,6 +21,9 @@ const ZOOM_BUTTONS: [(&str, sue_wm::icons::Icon); 3] = [
     ("view.fit", sue_wm::icons::Icon::ZoomFit),
 ];
 
+/// The one after those on an endless canvas.
+const PLACES_BUTTON: (&str, sue_wm::icons::Icon) = ("view.places", sue_wm::icons::Icon::Pin);
+
 /// The buttons after the turn: their command and icon.
 const TURN_BUTTONS: [(&str, sue_wm::icons::Icon); 4] = [
     ("view.rotate_left", sue_wm::icons::Icon::RotateLeft),
@@ -126,7 +129,9 @@ impl SuePaint {
         } else {
             field
         };
-        let total = total + wide - field;
+        // And the views of it that were kept.
+        let places = depth.map(|_| PLACES_BUTTON);
+        let total = total + wide - field + places.map_or(0.0, |_| side + gap);
         let mut degrees = depth.map(super::endless::place::dial_degrees);
         let before = degrees;
         // The canvas's own window has a strip of its own.
@@ -190,7 +195,7 @@ impl SuePaint {
                     .response
                     .changed();
             }
-            for (command, icon) in ZOOM_BUTTONS {
+            for (command, icon) in ZOOM_BUTTONS.into_iter().chain(places) {
                 if self.status_button(ui, next(side, side), command, icon, None, theme) {
                     run = Some(command);
                 }

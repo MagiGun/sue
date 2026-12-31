@@ -3009,6 +3009,10 @@ engine is `sue_picture::endless`, its canvas `sue-paint`'s
   textures of tiles long out of sight go to the next ones (`image`),
   since making one can take a graphics driver many milliseconds. What is
   out of sight keeps 192 MB at most.
+- *Places.* The picture keeps them in one property
+  (`endless::places`): the middle of the view in its cell, zoom, turn
+  and flips, so a window of another size shows the same middle. To one
+  far off, `Place::way` goes out until both show, then in.
 - *The pen.* `Live` draws only what is new of the line, tells which runs
   of 16 pixels look different, and those alone are laid over the layers
   again. The line stays there until every tile that shows it has it.
