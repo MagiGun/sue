@@ -1,0 +1,857 @@
+//! The endless canvas from the outside: places, lines, files, tiles.
+
+use std::collections::HashSet;
+use std::sync::Arc;
+
+use sue_core::{Arena, Color, EntityId, ReversibleTransaction, SueFile};
+use sue_model::picture::{self, LayerKind};
+
+use super::cell::{Cell, Whole};
+use super::line::{Kind, Knot, Line};
+use super::live::Live;
+use super::tile::{self, Rect, SIDE, WHOLE};
+use super::{CELL, World, corners, fitted, outline, store};
+
+/// A document with one endless canvas.
+pub(super) struct Page {
+    pub arena: Arena,
+    pub picture: EntityId,
+    pub layer: EntityId,
+    pub world: World,
+    pub done: Vec<super::super::doc::Edit>,
+}
+
+impl Page {
+    pub fn new() -> Self {
+        let mut arena = Arena::new();
+        let (mut edit, picture) = store::create("World", Color::srgb8(255, 255, 255)).unwrap();
+        edit.apply(&mut arena).unwrap();
+        let layer = picture::layers(&arena, picture)
+            .into_iter()
+            .find(|id| LayerKind::of(arena.get_by_id(*id).unwrap()) == LayerKind::Raster)
+            .unwrap();
+        let mut world = World::default();
+        world.follow(&arena, picture);
+        Self {
+            arena,
+            picture,
+            layer,
+            world,
+            done: Vec::new(),
+        }
+    }
+
+    pub fn put(&mut self, cell: &Cell, mut line: Line) -> i64 {
+        line.order = self.world.next(self.layer);
+        let order = line.order;
+        let (cell, line) = store::settled(cell, line);
+        assert!(line.is_whole());
+        let known = self.world.entity(self.layer, &cell);
+        let mut edit = store::add(
+            super::super::doc::Edit::new("Line"),
+            self.layer,
+            known,
+            &cell,
+            &[line],
+        );
+        edit.apply(&mut self.arena).unwrap();
+        self.done.push(edit);
+        self.follow();
+        order
+    }
+
+    pub fn follow(&mut self) {
+        self.world.follow(&self.arena, self.picture);
+    }
+
+    pub fn pixels(&self, cell: &Cell) -> Vec<u8> {
+        tile::paint(&self.world, cell, Some(self.layer)).pixels(WHOLE)
+    }
+
+    /// The gray of the pixel over unit `[x, y]` of `cell`.
+    pub fn gray(&self, cell: &Cell, [x, y]: [usize; 2]) -> u8 {
+        self.pixels(cell)[((y + 1) * SIDE + x + 1) * 4 + 1]
+    }
+}
+
+pub(super) fn line(color: [f32; 3], knots: Vec<Knot>) -> Line {
+    Line {
+        order: 0,
+        kind: Kind::Ink,
+        color,
+        opacity: 1.0,
+        hardness: 1.0,
+        knots,
+    }
+}
+
+pub(super) const BLACK: [f32; 3] = [0.0; 3];
+const RED: [f32; 3] = [1.0, 0.0, 0.0];
+
+pub(super) fn straight(from: [f64; 2], to: [f64; 2], radius: f64) -> Vec<Knot> {
+    corners(&[Knot::new(from, radius), Knot::new(to, radius)])
+}
+
+/// Saves a tile when `SUE_SHOT_DIR` names a folder.
+fn shot(name: &str, pixels: &[u8]) {
+    if let Some(dir) = std::env::var_os("SUE_SHOT_DIR") {
+        let bytes = sue_io::encode_png_rgba(SIDE as u32, SIDE as u32, pixels).unwrap();
+        std::fs::write(
+            std::path::Path::new(&dir).join(format!("{name}.png")),
+            bytes,
+        )
+        .unwrap();
+    }
+}
+
+#[test]
+fn whole_numbers_of_any_length_count_right() {
+    let small: Vec<i64> = vec![0, 1, -1, 2, -2, 511, -512, i64::MAX, i64::MIN, 1 << 40];
+    for value in &small {
+        let whole = Whole::from(*value);
+        for by in [0, 1, 5, 31, 63, 64, 65, 200, 1000] {
+            let far = whole.doubled(by);
+            assert_eq!(far.halved(by), whole, "{value} {by}");
+            assert_eq!(Whole::from_bytes(&far.to_bytes()), far);
+            if by > 0 {
+                assert_eq!(far.odd(), 0);
+                assert_eq!(far.plus(1).odd(), 1);
+                assert_eq!(far.plus(1).halved(by), whole);
+                // Halving rounds down on both sides of nothing.
+                assert_eq!(far.plus(-1).halved(by), whole.plus(-1));
+            }
+            assert_eq!(far.plus(7).less(&far), Some(7));
+            assert_eq!(far.less(&far.plus(9)), Some(-9));
+            assert!(far.plus(1) > far && far.plus(-1) < far);
+            assert_eq!(far.plus(5).plus(-5), far);
+        }
+        for other in &small {
+            assert_eq!(whole.cmp(&Whole::from(*other)), value.cmp(other));
+            assert_eq!(whole.less(&Whole::from(*other)), value.checked_sub(*other));
+        }
+    }
+    let far = Whole::from(3).doubled(500);
+    assert_eq!(far.less(&Whole::ZERO), None);
+    let near = far.about_less(&Whole::ZERO) / (3.0 * 2.0_f64.powi(500));
+    assert!((near - 1.0).abs() < 1e-12);
+    let back = Whole::ZERO.about_less(&far) / (3.0 * 2.0_f64.powi(500));
+    assert!((back + 1.0).abs() < 1e-12);
+}
+
+#[test]
+fn cells_find_their_way_up_and_down() {
+    let cell = Cell::new(400, Whole::from(-7).doubled(390).plus(12_345), 3);
+    let mut down = cell.clone();
+    for (right, below) in [(1, 0), (0, 1), (1, 1), (0, 0)] {
+        down = down.below(1).beside([right, below]);
+        assert_eq!(down.quarter(), [right as usize, below as usize]);
+    }
+    assert_eq!(down.above(4), cell);
+    assert_eq!(Cell::from_bytes(&down.to_bytes()), Some(down.clone()));
+    // A place reads the same both ways.
+    let map = cell.map(&down).unwrap();
+    let back = down.map(&cell).unwrap();
+    for at in [[0.0, 0.0], [511.25, 17.5], [-300.0, 4000.0]] {
+        assert_eq!(back.at(map.at(at)), at);
+    }
+    assert_eq!(cell.at_level(396), cell.above(4));
+    assert!(cell.map(&cell.above(80)).is_none());
+}
+
+#[test]
+fn a_drawn_way_becomes_a_few_curves_that_stay_near_it() {
+    let points: Vec<Knot> = (0..=600)
+        .map(|at| {
+            let t = f64::from(at) / 600.0;
+            Knot::new(
+                [t * 700.0, 200.0 + 90.0 * (t * 9.0).sin()],
+                4.0 + 3.0 * (t * 5.0).cos(),
+            )
+        })
+        .collect();
+    let knots = fitted(&points);
+    assert!(knots.len() < 90, "{} knots", knots.len());
+    let line = line(BLACK, knots);
+    // Every point of the way is on a curve, and as wide.
+    for point in &points {
+        let near = line
+            .pieces()
+            .flat_map(|piece| {
+                (0..=640).map(move |t| super::line::along(&piece, f64::from(t) / 640.0))
+            })
+            .map(|knot| {
+                let far = (knot.at[0] - point.at[0]).hypot(knot.at[1] - point.at[1]);
+                (far, (knot.radius - point.radius).abs())
+            })
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .unwrap();
+        assert!(near.0 < 0.5 && near.1 < 0.25, "{near:?}");
+    }
+    // Curves meet without a kink.
+    for knots in line.knots.windows(3).skip(1).step_by(2) {
+        let [a, b, c] = [knots[0].at, knots[1].at, knots[2].at];
+        let (p, q) = ([b[0] - a[0], b[1] - a[1]], [c[0] - b[0], c[1] - b[1]]);
+        let turn = (p[0] * q[1] - p[1] * q[0]).atan2(p[0] * q[0] + p[1] * q[1]);
+        assert!(turn.abs() < 0.03, "{turn}");
+    }
+    // A corner stays one, and a dot is a line too.
+    let corner: Vec<Knot> = (0..=40)
+        .map(|at| Knot::new([f64::from(at.min(20)), f64::from((at - 20).max(0))], 1.0))
+        .collect();
+    assert!(fitted(&corner).iter().any(|knot| knot.at == [20.0, 0.0]));
+    assert_eq!(fitted(&[Knot::new([3.0, 4.0], 2.0)]).len(), 3);
+    assert!(fitted(&[]).is_empty());
+}
+
+#[test]
+fn undo_and_a_saved_file_give_the_same_lines_back() {
+    let mut page = Page::new();
+    let mut cells = vec![Cell::new(0, 0, 0)];
+    for by in [1_u32, 9, 60, 400] {
+        let last = cells.last().unwrap();
+        cells.push(last.below(by).beside([5, -3]));
+        cells.push(Cell::new(-i64::from(by), -1, 0));
+    }
+    for (at, cell) in cells.iter().enumerate() {
+        for step in 0..3 {
+            let x = 30.0 + 40.0 * f64::from(step);
+            let mut one = line(RED, straight([x, 20.0], [x + 9.0, 400.0], 3.0));
+            one.kind = [Kind::Ink, Kind::Erase, Kind::Shape, Kind::Hole][(at + step as usize) % 4];
+            one.hardness = 0.5;
+            one.opacity = 0.75;
+            one.knots[2].strength = 0.5;
+            page.put(cell, one);
+        }
+    }
+    let all = |world: &World| {
+        let mut out: Vec<(Cell, Line)> = world
+            .shown()
+            .map(|(home, line)| ((**home).clone(), (**line).clone()))
+            .collect();
+        out.sort_by_key(|(_, line)| line.order);
+        out
+    };
+    let full = all(&page.world);
+    assert_eq!(full.len(), cells.len() * 3);
+
+    let mut file = SueFile::new();
+    file.set_arena(&page.arena);
+    let arena = SueFile::from_bytes(&file.to_bytes())
+        .unwrap()
+        .arena(&sue_model::registry())
+        .unwrap();
+    assert!(store::is_endless(&arena, page.picture));
+    let mut world = World::default();
+    world.follow(&arena, page.picture);
+    assert_eq!(all(&world), full);
+
+    // Undo all of it, a step at a time, then redo all of it.
+    let mut done = std::mem::take(&mut page.done);
+    for (at, edit) in done.iter_mut().enumerate().rev() {
+        edit.revert(&mut page.arena).unwrap();
+        page.follow();
+        assert_eq!(all(&page.world), full[..at]);
+    }
+    assert!(store::cells(&page.arena, page.layer).is_empty());
+    for edit in &mut done {
+        edit.apply(&mut page.arena).unwrap();
+        page.follow();
+    }
+    assert_eq!(all(&page.world), full);
+
+    // A file that was opened takes more, and gives some up.
+    let mut page = Page {
+        arena,
+        world,
+        done: Vec::new(),
+        ..page
+    };
+    let first = page.world.entity(page.layer, &cells[0]).unwrap();
+    let mut gone = store::remove(
+        &page.arena,
+        super::super::doc::Edit::new("Erase"),
+        first,
+        &HashSet::from([1, 3]),
+    );
+    gone.apply(&mut page.arena).unwrap();
+    page.follow();
+    assert_eq!(page.world.lines(), full.len() - 2);
+    gone.revert(&mut page.arena).unwrap();
+    page.follow();
+    assert_eq!(all(&page.world), full);
+}
+
+#[test]
+fn a_line_is_as_wide_and_strong_as_it_was_drawn() {
+    let mut page = Page::new();
+    let cell = Cell::new(0, 0, 0);
+    page.put(
+        &cell,
+        line(BLACK, straight([100.0, 100.0], [400.0, 100.0], 5.0)),
+    );
+    let pixels = page.pixels(&cell);
+    let down = |x: usize| -> f64 {
+        (0..SIDE)
+            .map(|y| 1.0 - f64::from(pixels[(y * SIDE + x) * 4]) / 255.0)
+            .sum()
+    };
+    for x in [150, 250, 390] {
+        assert!((down(x) - 10.0).abs() < 0.05, "{}", down(x));
+    }
+    assert!(down(90) < 0.01 && down(412) < 0.01);
+    // Seen from further out it has as much less ink, down to a dot.
+    let ink = |cell: &Cell| -> f64 {
+        page.pixels(cell)
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|px| 1.0 - f64::from(px[0]) / 255.0)
+            .sum()
+    };
+    let whole = ink(&cell);
+    for up in 1..=8_u32 {
+        let less = ink(&cell.above(up)) * 4.0_f64.powi(up as i32);
+        let near = if up < 6 { 0.05 } else { 0.25 };
+        assert!((less / whole - 1.0).abs() < near, "{up}: {less} of {whole}");
+    }
+    assert!(ink(&cell.above(12)) < 0.01);
+}
+
+/// How much two tiles beside each other differ where they show the same:
+/// the rim of one is the edge of the other.
+fn seam(page: &Page, cell: &Cell) -> u8 {
+    let here = page.pixels(cell);
+    let right = page.pixels(&cell.beside([1, 0]));
+    let below = page.pixels(&cell.beside([0, 1]));
+    let px = |pixels: &[u8], x: usize, y: usize| pixels[(y * SIDE + x) * 4 + 1];
+    let mut worst = 0;
+    for at in 1..SIDE - 1 {
+        for by in 0..2 {
+            worst = worst
+                .max(px(&here, SIDE - 2 + by, at).abs_diff(px(&right, by, at)))
+                .max(px(&here, at, SIDE - 2 + by).abs_diff(px(&below, at, by)));
+        }
+    }
+    worst
+}
+
+#[test]
+fn a_rim_stays_in_its_place_however_near_one_looks() {
+    // A disc, a soft line and a shape. For each, go in towards a place on
+    // its rim, as far as four hundred levels.
+    let disc = || line(BLACK, straight([200.0, 200.0], [200.5, 200.0], 90.0));
+    let mut bow = line(
+        BLACK,
+        fitted(
+            &(0..=90)
+                .map(|at| {
+                    let t = f64::from(at) * 0.02 - 1.0;
+                    Knot::new([250.0 + 180.0 * t.cos(), 250.0 + 180.0 * t.sin()], 12.0)
+                })
+                .collect::<Vec<_>>(),
+        ),
+    );
+    let blob = {
+        let path: Vec<[f64; 2]> = (0..200)
+            .map(|at| {
+                let t = f64::from(at) * std::f64::consts::TAU / 200.0;
+                [250.0 + 170.0 * t.cos(), 260.0 + 120.0 * t.sin()]
+            })
+            .collect();
+        let mut shape = line(BLACK, outline(&path));
+        shape.kind = Kind::Shape;
+        shape
+    };
+    bow.order = 1;
+    for (name, line) in [("disc", disc()), ("bow", bow), ("blob", blob)] {
+        let mut page = Page::new();
+        page.put(&Cell::new(0, 0, 0), line);
+        // The first pixel of the row that is half ink, one level after
+        // the other.
+        let mut cell = Cell::new(0, 0, 0);
+        // A row a third of the way down is one two thirds down in the
+        // next, and so on, so the walk is never near an edge.
+        for level in 1..=400 {
+            let pixels = page.pixels(&cell);
+            let (row, down) = if level % 2 == 1 { (171, 0) } else { (341, 1) };
+            // Where the rim crosses it, in units of the cell.
+            let gray = |x: usize| f64::from(pixels[((row + 1) * SIDE + x) * 4]) / 255.0;
+            let Some(here) = (0..SIDE - 1)
+                .find(|x| (gray(*x) > 0.5) != (gray(x + 1) > 0.5))
+                .map(|x| x as f64 - 0.5 + (gray(x) - 0.5) / (gray(x) - gray(x + 1)))
+            else {
+                panic!("{name} is gone at {level}");
+            };
+            let seam = seam(&page, &cell);
+            assert!(seam <= 1, "{name} {level}: {seam}");
+            if [10, 60, 400].contains(&level) {
+                shot(&format!("rim-{name}-{level}"), &pixels);
+            }
+            // The quarter that has it, and where it should be there.
+            let right = here >= CELL * 0.5;
+            cell = cell.below(1).beside([i64::from(right), down]);
+            let row = if level % 2 == 1 { 341 } else { 171 };
+            let there = here * 2.0 - if right { CELL } else { 0.0 };
+            let pixels = page.pixels(&cell);
+            let ink = |x: i64| {
+                let x = x.clamp(0, SIDE as i64 - 1) as usize;
+                pixels[((row + 1) * SIDE + x) * 4] < 128
+            };
+            // A pixel here is two there: the rim is within them.
+            let x = there.floor() as i64 + 1;
+            assert_ne!(ink(x - 5), ink(x + 5), "{name} {level}: {here} {there}");
+        }
+    }
+}
+
+#[test]
+fn what_is_drawn_deep_in_lies_exactly_on_what_it_was_drawn_on() {
+    for depth in [10_u32, 19, 20, 21, 60, 400] {
+        let mut page = Page::new();
+        let top = Cell::new(3, -5, 2);
+        page.put(
+            &top,
+            line(BLACK, straight([-300.0, 171.0], [900.0, 171.0], 60.0)),
+        );
+        // The rim lies at 111 and 231 units down, which is a whole number
+        // of cells further in: the cell that has it as its first row.
+        let mut cell = top.beside([0, 0]);
+        let mut row = 111.0;
+        for _ in 0..depth {
+            cell = cell.below(1).beside([1, 0]);
+            row *= 2.0;
+            let down = (row / CELL).floor();
+            cell = cell.beside([0, down as i64]);
+            row -= down * CELL;
+        }
+        assert!((0.0..CELL).contains(&row));
+        let row = row as usize;
+        if row > 0 {
+            assert_eq!(page.gray(&cell, [100, row - 1]), 255, "{depth}");
+        }
+        assert_eq!(page.gray(&cell, [100, row]), 0, "{depth}");
+        // A line drawn here along the rim, half on the ink.
+        let at = row as f64;
+        page.put(&cell, line(RED, straight([10.0, at], [500.0, at], 8.0)));
+        let pixels = page.pixels(&cell);
+        let px = |y: usize| {
+            let at = ((y + 1) * SIDE + 101) * 4;
+            [pixels[at], pixels[at + 1]]
+        };
+        for y in 0..512_usize {
+            let want = if (y as f64 + 0.5 - at).abs() < 8.0 {
+                [255, 0]
+            } else if y < row {
+                [255, 255]
+            } else {
+                [0, 0]
+            };
+            assert_eq!(px(y), want, "{depth} {y}");
+        }
+        // Out again both are there, and undone they are not.
+        assert_eq!(page.gray(&top, [100, 171]), 0);
+        for edit in page.done.iter_mut().rev() {
+            edit.revert(&mut page.arena).unwrap();
+        }
+        page.follow();
+        assert_eq!(page.gray(&top, [100, 171]), 255);
+        assert_eq!(page.gray(&cell, [100, row]), 255);
+    }
+}
+
+#[test]
+fn no_seams_between_tiles_at_any_level() {
+    let mut page = Page::new();
+    let top = Cell::new(0, 0, 0);
+    let mut chance = 7_u64;
+    let mut next = || {
+        chance = chance
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        (chance >> 40) as f64 / f64::from(1 << 24)
+    };
+    for at in 0..60 {
+        let path: Vec<Knot> = {
+            let (x, y) = (next() * 900.0 - 100.0, next() * 900.0 - 100.0);
+            let (a, b, r) = (next() * 7.0, next() * 260.0, 0.3 + next() * 20.0);
+            (0..80)
+                .map(|step| {
+                    let t = f64::from(step) / 80.0;
+                    Knot::new(
+                        [x + b * (t * a).cos(), y + b * (t * a).sin()],
+                        r * (1.0 - t * 0.8),
+                    )
+                })
+                .collect()
+        };
+        let mut one = line([next() as f32, next() as f32, next() as f32], fitted(&path));
+        one.opacity = 0.4 + 0.6 * next() as f32;
+        if at % 5 == 0 {
+            one.hardness = 0.3;
+        }
+        if at % 7 == 0 {
+            one.kind = Kind::Erase;
+        }
+        let cell = if at % 3 == 0 {
+            top.below(3).beside([4, 4])
+        } else {
+            top.clone()
+        };
+        page.put(&cell, one);
+    }
+    shot("seams", &page.pixels(&top));
+    shot("seams-in", &page.pixels(&top.below(3).beside([4, 4])));
+    for cell in [
+        top.above(3),
+        top.above(1),
+        top.clone(),
+        top.below(1),
+        top.below(3).beside([4, 4]),
+        top.below(6).beside([33, 40]),
+        top.below(14).beside([9000, 8000]),
+        top.below(24).beside([9_000_000, 8_000_000]),
+    ] {
+        assert!(seam(&page, &cell) <= 2, "{cell:?}");
+    }
+}
+
+#[test]
+fn later_lines_lie_on_top_whatever_their_level() {
+    let mut page = Page::new();
+    let top = Cell::new(0, 0, 0);
+    let deep = top.below(3).beside([4, 4]);
+    // Far in first, then over it from further out, then far in again.
+    page.put(
+        &deep,
+        line(RED, straight([256.0, 256.0], [256.0, 300.0], 200.0)),
+    );
+    let px = |page: &Page, cell: &Cell, [x, y]: [usize; 2]| {
+        let at = ((y + 1) * SIDE + x + 1) * 4;
+        <[u8; 3]>::try_from(&page.pixels(cell)[at..at + 3]).unwrap()
+    };
+    let middle = [288, 288];
+    assert_eq!(px(&page, &top, middle), [255, 0, 0]);
+    page.put(
+        &top,
+        line(BLACK, straight([200.0, 288.0], [400.0, 288.0], 40.0)),
+    );
+    assert_eq!(px(&page, &top, middle), [0, 0, 0]);
+    assert_eq!(px(&page, &deep, [256, 256]), [0, 0, 0]);
+    // An eraser line far in takes both away under it, and only there.
+    let mut rubber = line(BLACK, straight([256.0, 256.0], [260.0, 256.0], 60.0));
+    rubber.kind = Kind::Erase;
+    page.put(&deep, rubber);
+    assert_eq!(px(&page, &deep, [256, 256]), [255, 255, 255]);
+    assert_eq!(px(&page, &deep, [256, 400]), [0, 0, 0]);
+    assert_eq!(px(&page, &top, middle), [255, 255, 255]);
+    // And what comes after the eraser is there again, a hundred levels
+    // in too.
+    let further = deep.below(100).beside([1, 1]);
+    let further = Cell {
+        x: deep.x.doubled(100).plus(3),
+        y: deep.y.doubled(100).plus(3),
+        ..further
+    };
+    let inside = Cell {
+        x: further.x.plus(0),
+        ..further
+    };
+    page.put(
+        &inside,
+        line(RED, straight([20.0, 20.0], [480.0, 20.0], 10.0)),
+    );
+    assert_eq!(px(&page, &inside, [100, 20]), [255, 0, 0]);
+    assert_eq!(px(&page, &inside, [100, 200]), [0, 0, 0]);
+}
+
+#[test]
+fn layers_hide_fade_and_lie_in_their_order() {
+    let mut page = Page::new();
+    let cell = Cell::new(0, 0, 0);
+    page.put(
+        &cell,
+        line(BLACK, straight([50.0, 100.0], [450.0, 100.0], 30.0)),
+    );
+    let (mut add, over) = super::super::doc::add_raster_layer(
+        &page.arena,
+        page.picture,
+        Some(page.layer),
+        "Over".into(),
+        None,
+    )
+    .unwrap();
+    add.apply(&mut page.arena).unwrap();
+    page.follow();
+    let under = std::mem::replace(&mut page.layer, over);
+    page.put(
+        &cell,
+        line(RED, straight([200.0, 50.0], [200.0, 400.0], 20.0)),
+    );
+    let px = |page: &Page, at: [usize; 2]| {
+        let at = ((at[1] + 1) * SIDE + at[0] + 1) * 4;
+        <[u8; 3]>::try_from(&page.pixels(&cell)[at..at + 3]).unwrap()
+    };
+    assert_eq!(px(&page, [200, 100]), [255, 0, 0]);
+    let set = |page: &mut Page, id, key: &str, value: sue_core::Value| {
+        page.arena
+            .get_by_id_mut(id)
+            .unwrap()
+            .properties_mut()
+            .set(key.to_owned(), value);
+        page.follow();
+    };
+    set(&mut page, over, picture::OPACITY, 0.5.into());
+    assert_eq!(px(&page, [200, 100]), [128, 0, 0]);
+    assert_eq!(px(&page, [200, 300]), [255, 128, 128]);
+    // Kept to what is below it.
+    set(&mut page, over, picture::CLIP, true.into());
+    assert_eq!(px(&page, [200, 100]), [128, 0, 0]);
+    assert_eq!(px(&page, [200, 300]), [255, 255, 255]);
+    set(&mut page, over, picture::CLIP, false.into());
+    set(&mut page, under, picture::VISIBLE, false.into());
+    assert_eq!(px(&page, [200, 100]), [255, 128, 128]);
+    // Whichever layer is drawn on, a tile looks the same.
+    set(&mut page, under, picture::VISIBLE, true.into());
+    set(&mut page, over, picture::BLEND, "multiply".into());
+    let one = tile::paint(&page.world, &cell, Some(over)).pixels(WHOLE);
+    for layer in [Some(under), None] {
+        let other = tile::paint(&page.world, &cell, layer).pixels(WHOLE);
+        let worst = one.iter().zip(&other).map(|(a, b)| a.abs_diff(*b)).max();
+        assert!(worst <= Some(1), "{worst:?}");
+    }
+    // Deleted with its lines, copied with its lines.
+    let (mut copy, copies) =
+        super::super::doc::duplicate_layers(&page.arena, page.picture, &[over]).unwrap();
+    copy.apply(&mut page.arena).unwrap();
+    assert_eq!(store::cells(&page.arena, copies[0]).len(), 1);
+    let mut gone = super::super::doc::delete_layers(&page.arena, page.picture, &[over]).unwrap();
+    let cells = store::cells(&page.arena, over);
+    gone.apply(&mut page.arena).unwrap();
+    assert!(page.arena.get_by_id(cells[0]).is_err());
+    gone.revert(&mut page.arena).unwrap();
+    assert_eq!(store::cells(&page.arena, over), cells);
+}
+
+#[test]
+fn a_line_being_drawn_looks_as_it_will_look_when_kept() {
+    let mut page = Page::new();
+    let cell = Cell::new(0, 0, 0);
+    page.put(
+        &cell,
+        line(RED, straight([20.0, 20.0], [480.0, 440.0], 30.0)),
+    );
+    for (kind, hardness) in [(Kind::Ink, 1.0), (Kind::Erase, 1.0), (Kind::Ink, 0.2)] {
+        let way: Vec<Knot> = (0..=240)
+            .map(|at| {
+                let t = f64::from(at) / 240.0;
+                Knot::new(
+                    [40.0 + 700.0 * t, 250.0 + 150.0 * (t * 8.0).sin()],
+                    6.0 + 9.0 * t,
+                )
+            })
+            .collect();
+        let mut look = line(BLACK, Vec::new());
+        (look.kind, look.hardness, look.opacity) = (kind, hardness, 0.8);
+        // Shown on the tiles one level further in, a bit at a time.
+        let on: HashSet<Cell> = (0..3)
+            .flat_map(|x| (0..2).map(move |y| [x, y]))
+            .map(|by| cell.below(1).beside(by))
+            .collect();
+        let mut live = Live::new(page.layer, look.clone(), cell.clone(), 1);
+        let mut shown: std::collections::HashMap<Cell, Vec<u8>> = on
+            .iter()
+            .map(|cell| (cell.clone(), page.pixels(cell)))
+            .collect();
+        let tiles: std::collections::HashMap<Cell, tile::Tile> = on
+            .iter()
+            .map(|cell| {
+                (
+                    cell.clone(),
+                    tile::paint(&page.world, cell, Some(page.layer)),
+                )
+            })
+            .collect();
+        let mut show = |live: &mut Live| {
+            for (cell, rect) in live.changed() {
+                let part = live.pixels(&cell, tiles.get(&cell), rect);
+                let wide = (rect.x1 - rect.x0) * 4;
+                let whole = shown.get_mut(&cell).unwrap();
+                for (row, px) in (rect.y0..rect.y1).zip(part.chunks_exact(wide)) {
+                    let at = (row * SIDE + rect.x0) * 4;
+                    whole[at..at + wide].copy_from_slice(px);
+                }
+            }
+        };
+        for step in 0..12 {
+            let (from, to) = (step * 20, (step + 1) * 20);
+            let tail = &way[to..(to + 15).min(way.len())];
+            live.lay(&way[from..to], tail, &on);
+            show(&mut live);
+        }
+        live.lay(&way[240..], &[], &on);
+        show(&mut live);
+        look.knots = fitted(&way);
+        page.put(&cell, look);
+        for at in &on {
+            let kept = page.pixels(at);
+            let dried = live.dried(at, &tiles[at]).pixels(WHOLE);
+            for other in [&shown[at], &dried] {
+                let worst = kept
+                    .iter()
+                    .zip(other.iter())
+                    .map(|(a, b)| a.abs_diff(*b))
+                    .max();
+                assert!(worst < Some(64), "{kind:?} {hardness} {worst:?}");
+                let sum: u64 = kept
+                    .iter()
+                    .zip(other.iter())
+                    .map(|(a, b)| u64::from(a.abs_diff(*b)))
+                    .sum();
+                assert!(sum < 60_000, "{kind:?} {hardness} {sum}");
+            }
+        }
+    }
+    // Where there is no tile yet it shows on its own.
+    let mut live = Live::new(page.layer, line(RED, Vec::new()), cell.clone(), 0);
+    let on = HashSet::from([cell.clone()]);
+    live.lay(&[Knot::new([100.0, 100.0], 20.0)], &[], &on);
+    let one = Rect {
+        x0: 100,
+        y0: 100,
+        x1: 101,
+        y1: 101,
+    };
+    assert_eq!(live.pixels(&cell, None, one), [255, 0, 0, 255]);
+}
+
+#[test]
+fn the_box_around_a_world_holds_all_its_levels() {
+    let mut page = Page::new();
+    assert!(page.world.extent().is_none());
+    let top = Cell::new(0, 0, 0);
+    page.put(
+        &top,
+        line(BLACK, straight([100.0, 100.0], [300.0, 100.0], 4.0)),
+    );
+    let near = |extent: &super::Extent, rect: [f64; 4]| {
+        extent
+            .rect
+            .iter()
+            .zip(rect)
+            .all(|(a, b)| (a - b).abs() < 1e-6 * b.abs().max(1.0))
+    };
+    let deep = Cell {
+        level: 300,
+        x: top.x.doubled(300).plus(7),
+        y: Whole::from(1).doubled(300),
+    };
+    page.put(
+        &deep,
+        line(BLACK, straight([5.0, 5.0], [300.0, 100.0], 4.0)),
+    );
+    let all = page.world.extent().unwrap();
+    assert_eq!(all.cell, top);
+    assert!(near(&all, [0.0, 96.0, 304.0, 512.0]), "{all:?}");
+    let settled = all.settled(1000.0).unwrap();
+    assert_eq!(settled.cell.level, 1);
+    // Only the one deep in: its own box, however deep.
+    page.done[0].revert(&mut page.arena).unwrap();
+    page.follow();
+    let one = page.world.extent().unwrap().settled(1000.0).unwrap();
+    assert_eq!(one.cell.level, 301);
+    let far: Vec<Arc<Line>> = page
+        .world
+        .shown()
+        .map(|(_, line)| Arc::clone(line))
+        .collect();
+    assert_eq!(far.len(), 1);
+}
+
+/// What it costs to read, add to and paint a world of 100,000 lines.
+#[test]
+#[ignore = "a measurement; run it alone, optimized"]
+fn world_cost() {
+    let mut chance = 5_u64;
+    let mut next = || {
+        chance = chance
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        (chance >> 40) as f64 / f64::from(1 << 24)
+    };
+    let mut page = Page::new();
+    let mut lines: std::collections::HashMap<Cell, Vec<Line>> = std::collections::HashMap::new();
+    for order in 0..100_000_i64 {
+        // Forty levels, each further in at one of a few places, some of
+        // them full of lines.
+        let level = (next() * 40.0) as u32;
+        let mut cell = Cell::new(0, 0, 0);
+        for step in 0..level {
+            let by = [i64::from(step % 2 == 0), i64::from(step % 3 == 0)];
+            cell = cell.below(1).beside(by);
+        }
+        let cell = cell.beside([(next() * 4.0) as i64 - 1, (next() * 4.0) as i64 - 1]);
+        let (x, y, long) = (next() * CELL, next() * CELL, 10.0 + next() * 200.0);
+        let (turn, bow) = (next() * 6.3, next() * 3.0 - 1.5);
+        let path: Vec<Knot> = (0..24)
+            .map(|at| {
+                let t = f64::from(at) / 23.0;
+                let way = turn + bow * t;
+                Knot::new(
+                    [x + long * t * way.cos(), y + long * t * way.sin()],
+                    1.0 + 3.0 * t,
+                )
+            })
+            .collect();
+        let mut one = line([next() as f32, next() as f32, 0.5], fitted(&path));
+        one.order = order;
+        let (cell, one) = store::settled(&cell, one);
+        lines.entry(cell).or_default().push(one);
+    }
+    let started = sue_core::clock::Instant::now();
+    for (cell, lines) in &lines {
+        let mut edit = store::add(
+            super::super::doc::Edit::new("Lines"),
+            page.layer,
+            None,
+            cell,
+            lines,
+        );
+        edit.apply(&mut page.arena).unwrap();
+    }
+    println!("put {} cells: {:?}", lines.len(), started.elapsed());
+    let started = sue_core::clock::Instant::now();
+    page.follow();
+    println!("read {} lines: {:?}", page.world.lines(), started.elapsed());
+    let started = sue_core::clock::Instant::now();
+    page.put(
+        &Cell::new(0, 0, 0),
+        line(BLACK, straight([1.0, 1.0], [90.0, 90.0], 3.0)),
+    );
+    println!("one more line: {:?}", started.elapsed());
+    let started = sue_core::clock::Instant::now();
+    let _ = page.world.extent();
+    println!("box around all: {:?}", started.elapsed());
+    let mut cell = Cell::new(0, 0, 0).above(4);
+    for step in 0..44_u32 {
+        let started = sue_core::clock::Instant::now();
+        let shown = tile::Shown::of(&page.world, &cell);
+        let found = started.elapsed();
+        let items = shown.items();
+        let tile = shown.paint(Some(page.layer), &|| false).unwrap();
+        println!(
+            "level {}: {items} lines, found {found:?}, all {:?}, {} KB",
+            cell.level,
+            started.elapsed(),
+            tile.bytes() / 1024
+        );
+        let by = if step < 4 {
+            [0, 0]
+        } else {
+            [
+                i64::from((step - 4) % 2 == 0),
+                i64::from((step - 4) % 3 == 0),
+            ]
+        };
+        cell = cell.below(1).beside(by);
+    }
+}

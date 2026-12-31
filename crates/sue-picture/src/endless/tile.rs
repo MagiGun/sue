@@ -1,0 +1,319 @@
+//! One cell of an endless canvas as pixels.
+//!
+//! What a tile looks like depends on the document and the cell alone.
+//! First [`Shown::of`] finds what shows there ([`World`] is only needed
+//! for that), then [`Shown::paint`] paints it, on any thread.
+
+use std::cell::RefCell;
+use std::f64::consts::PI;
+
+use sue_core::EntityId;
+
+use super::CELL;
+use super::cell::{Cell, Map};
+use super::cover::Cover;
+pub use super::cover::{Rect, SIDE};
+use super::field;
+use super::index::{self, Item, World};
+use super::line::Line;
+use super::paint::{self, CLEAR, Px, Wet, byte, straight};
+pub use super::paint::{Paint, Sheet};
+
+/// A line smaller than this many pixels is not there to be seen.
+const LEAST: f64 = 1.0 / 16.0;
+
+/// What shows in one cell, ready to be painted.
+#[derive(Debug)]
+pub struct Shown {
+    paper: Paint,
+    sheets: Vec<index::Sheet>,
+}
+
+/// One cell painted: the layers in their places, so a line can be drawn
+/// on one of them without painting anything else again.
+#[derive(Clone, Debug)]
+pub struct Tile {
+    /// The paper and the layers under the first of `sheets`, as one.
+    pub(super) under: Paint,
+    /// The layer that is drawn on and the ones over it.
+    pub(super) sheets: Vec<Sheet>,
+}
+
+thread_local! {
+    /// The buffers a tile is painted in, kept for the next one.
+    static ROOM: RefCell<(Cover, Vec<Px>)> = RefCell::default();
+}
+
+impl Shown {
+    /// What `cell` shows.
+    #[must_use]
+    pub fn of(world: &World, cell: &Cell) -> Self {
+        let paper = world.paper.map_or(Paint::NONE, |color| {
+            let color = color.to_space(sue_core::ColorSpace::Srgb);
+            let [r, g, b] = color.rgb.map(|v| v.clamp(0.0, 1.0));
+            let a = color.alpha.clamp(0.0, 1.0);
+            Paint::Flat([r * a, g * a, b * a, a])
+        });
+        Self {
+            paper,
+            sheets: world.sheets(cell),
+        }
+    }
+
+    /// How many lines there are to look at.
+    #[must_use]
+    pub fn items(&self) -> usize {
+        self.sheets.iter().map(|sheet| sheet.items.len()).sum()
+    }
+
+    /// Paints it, keeping `layer` and what is over it apart. `None` when
+    /// `stop` says nobody waits for it any more.
+    #[must_use]
+    pub fn paint(self, layer: Option<EntityId>, stop: &dyn Fn() -> bool) -> Option<Tile> {
+        let mut sheets = Vec::with_capacity(self.sheets.len());
+        for sheet in &self.sheets {
+            sheets.push(Sheet {
+                id: sheet.id,
+                style: sheet.style,
+                paint: ROOM.with_borrow_mut(|room| layer_of(&sheet.items, room, stop))?,
+            });
+        }
+        // The layer drawn on, or the one it is held to.
+        let mut first = sheets
+            .iter()
+            .position(|sheet| Some(sheet.id) == layer)
+            .unwrap_or(sheets.len());
+        while first > 0 && sheets.get(first).is_some_and(|sheet| sheet.style.clip) {
+            first -= 1;
+        }
+        let over = sheets.split_off(first);
+        Some(Tile {
+            under: merged(self.paper, &sheets),
+            sheets: over,
+        })
+    }
+}
+
+/// `under` with the layers `sheets` over it.
+fn merged(under: Paint, sheets: &[Sheet]) -> Paint {
+    if sheets.iter().all(|sheet| sheet.paint.is_none()) {
+        return under;
+    }
+    let mut pixels = Vec::with_capacity(SIDE * SIDE);
+    paint::stack(&under, sheets, None, WHOLE, |_, row| {
+        pixels.extend(row.iter().map(|px| px.map(byte)));
+    });
+    // One color all over stays one.
+    match pixels.first() {
+        Some(first) if pixels.iter().all(|px| px == first) => {
+            Paint::Flat(first.map(|v| f32::from(v) / 255.0))
+        }
+        _ => Paint::Pixels(pixels.into()),
+    }
+}
+
+/// All of a tile.
+pub const WHOLE: Rect = Rect {
+    x0: 0,
+    y0: 0,
+    x1: SIDE,
+    y1: SIDE,
+};
+
+/// What an item does before it is looked at pixel by pixel.
+enum Reach {
+    /// It covers all of the tile, this strong.
+    All(f32),
+    /// Some of it.
+    Some,
+}
+
+fn reach(item: &Item) -> Reach {
+    let full = match item {
+        Item::Line(line, map) => field::covers(line, map),
+        Item::Deep(deep) => deep.full(),
+    };
+    full.map_or(Reach::Some, Reach::All)
+}
+
+/// Paints one layer.
+fn layer_of(
+    items: &[Item],
+    (cover, pixels): &mut (Cover, Vec<Px>),
+    stop: &dyn Fn() -> bool,
+) -> Option<Paint> {
+    let reaches: Vec<Reach> = items.iter().map(reach).collect();
+    // What lies under full, opaque ink is not there to be seen.
+    let first = items
+        .iter()
+        .zip(&reaches)
+        .rposition(|(item, reach)| matches!(reach, Reach::All(s) if s * item.line().opacity >= 1.0))
+        .unwrap_or(0);
+    let mut flat = CLEAR;
+    // Pixels only from the first line on that ends in the tile.
+    let mut painted = false;
+    for (at, (item, reach)) in items.iter().zip(&reaches).enumerate().skip(first) {
+        if at % 64 == 0 && stop() {
+            return None;
+        }
+        let line = item.line();
+        if let Reach::All(strength) = reach {
+            let (ink, erases) = (paint::ink(line), line.kind.erases());
+            if painted {
+                for px in pixels.iter_mut() {
+                    *px = paint::stain(*px, *strength, ink, erases);
+                }
+            } else {
+                flat = paint::stain(flat, *strength, ink, erases);
+            }
+            continue;
+        }
+        let marked = match item {
+            Item::Line(line, map) => draw(line, map, cover),
+            Item::Deep(deep) => deep.draw(cover),
+        };
+        if marked.is_empty() {
+            continue;
+        }
+        if !painted {
+            painted = true;
+            pixels.clear();
+            pixels.resize(super::cover::ROW * SIDE, flat);
+        }
+        paint::lay(pixels, cover, line);
+        cover.clear();
+    }
+    Some(if painted {
+        paint::kept(pixels)
+    } else {
+        Paint::Flat(flat)
+    })
+}
+
+/// Draws the coverage of `line`.
+pub(super) fn draw(line: &Line, map: &Map, cover: &mut Cover) -> Rect {
+    if map.scale < 1.0 {
+        let [left, top, right, bottom] = line.bounds();
+        let wide = (right - left).max(bottom - top) * map.scale;
+        if wide < LEAST {
+            return Rect::NONE;
+        }
+        if wide < 1.0 {
+            let (middle, area) = ink_of(line);
+            return cover.dot(map.at(middle), area * map.scale * map.scale);
+        }
+    }
+    if line.kind.is_filled() {
+        cover.fill(line, map)
+    } else {
+        cover.path(line, map)
+    }
+}
+
+/// The middle of a line's ink and how much there is of it, in square
+/// units.
+fn ink_of(line: &Line) -> ([f64; 2], f64) {
+    let knots = &line.knots;
+    if line.kind.is_filled() {
+        let mut twice = 0.0;
+        for pair in knots.windows(2) {
+            twice += pair[0].at[0] * pair[1].at[1] - pair[1].at[0] * pair[0].at[1];
+        }
+        let [left, top, right, bottom] = line.bounds();
+        return (
+            [(left + right) * 0.5, (top + bottom) * 0.5],
+            twice.abs() * 0.5,
+        );
+    }
+    let (mut at, mut area) = ([0.0; 2], 0.0);
+    let mut add = |x: f64, y: f64, ink: f64| {
+        at[0] += x * ink;
+        at[1] += y * ink;
+        area += ink;
+    };
+    for (a, b) in knots.iter().step_by(2).zip(knots.iter().skip(2).step_by(2)) {
+        let long = (b.at[0] - a.at[0]).hypot(b.at[1] - a.at[1]);
+        let ink = long * (a.radius + b.radius) * f64::from(a.strength + b.strength) * 0.5;
+        add((a.at[0] + b.at[0]) * 0.5, (a.at[1] + b.at[1]) * 0.5, ink);
+    }
+    for end in [&knots[0], &knots[knots.len() - 1]] {
+        let ink = end.radius * end.radius * PI * 0.5 * f64::from(end.strength);
+        add(end.at[0], end.at[1], ink);
+    }
+    if area <= 0.0 {
+        return (knots[0].at, 0.0);
+    }
+    (at.map(|v| v / area), area)
+}
+
+impl Tile {
+    /// The one color it is all over, if it is.
+    #[must_use]
+    pub fn flat(&self) -> Option<[u8; 4]> {
+        if !matches!(self.under, Paint::Flat(_))
+            || !self
+                .sheets
+                .iter()
+                .all(|sheet| matches!(sheet.paint, Paint::Flat(_)))
+        {
+            return None;
+        }
+        let mut out = CLEAR;
+        let one = Rect {
+            x0: 0,
+            y0: 0,
+            x1: 1,
+            y1: 1,
+        };
+        paint::stack(&self.under, &self.sheets, None, one, |_, row| out = row[0]);
+        Some(straight(out).map(byte))
+    }
+
+    /// Its pixels in `rect` (straight RGBA), row after row.
+    #[must_use]
+    pub fn pixels(&self, rect: Rect) -> Vec<u8> {
+        self.with(None, rect)
+    }
+
+    /// The same with a line on it that is being drawn.
+    pub(super) fn with(&self, wet: Option<Wet<'_>>, rect: Rect) -> Vec<u8> {
+        let count = rect.x1.saturating_sub(rect.x0) * rect.y1.saturating_sub(rect.y0);
+        let mut out = Vec::with_capacity(count * 4);
+        paint::stack(&self.under, &self.sheets, wet, rect, |_, row| {
+            for px in row {
+                // Over a paper, which is the usual, alpha is full.
+                let px = if px[3] >= 1.0 { *px } else { straight(*px) };
+                out.extend(px.map(byte));
+            }
+        });
+        out
+    }
+
+    /// How much memory it holds.
+    #[must_use]
+    pub fn bytes(&self) -> usize {
+        let sheets: usize = self.sheets.iter().map(|sheet| sheet.paint.bytes()).sum();
+        self.under.bytes() + sheets
+    }
+
+    /// Whether `layer` can be drawn on without painting it again.
+    #[must_use]
+    pub fn has(&self, layer: EntityId) -> bool {
+        self.sheets.iter().any(|sheet| sheet.id == layer)
+    }
+}
+
+/// Paints `cell` of `world` here and now.
+#[must_use]
+pub fn paint(world: &World, cell: &Cell, layer: Option<EntityId>) -> Tile {
+    Shown::of(world, cell)
+        .paint(layer, &|| false)
+        .unwrap_or(Tile {
+            under: Paint::NONE,
+            sheets: Vec::new(),
+        })
+}
+
+/// How many units of `cell` are to the left of and above the pixel
+/// `[0, 0]`'s corner: a tile's rim.
+pub const RIM: f64 = (SIDE as f64 - CELL) * 0.5;

@@ -45,6 +45,7 @@ pub mod decoration;
 pub mod depth;
 pub mod doc;
 pub mod effects;
+pub mod endless;
 pub mod exr;
 pub mod figure;
 pub mod fill;

@@ -298,7 +298,14 @@ pub(crate) fn duplicate_block_with(
         }
         for relation in arena.relations().involving(*id) {
             if relation.from != *id
-                || [CHILD, MEMBER, MASK, super::MATERIAL_IMAGE].contains(&relation.kind.as_str())
+                || [
+                    CHILD,
+                    MEMBER,
+                    MASK,
+                    super::MATERIAL_IMAGE,
+                    crate::endless::CELLS,
+                ]
+                .contains(&relation.kind.as_str())
             {
                 continue;
             }
@@ -919,7 +926,8 @@ fn mask_over_canvas(
 }
 
 /// The entities that belong to `layer` alone and go where it goes (its
-/// mask, an image material's image), with the relation that ties each.
+/// mask, an image material's image, its cells of lines), with the relation
+/// that ties each.
 fn attachments(arena: &Arena, layer: EntityId) -> Vec<(&'static str, EntityId)> {
     let mut out: Vec<(&'static str, EntityId)> = mask_of(arena, layer)
         .map(|mask| (MASK, mask))
@@ -928,6 +936,12 @@ fn attachments(arena: &Arena, layer: EntityId) -> Vec<(&'static str, EntityId)> 
     if let Some(image) = super::linked::embedded(arena, layer) {
         out.push((super::MATERIAL_IMAGE, image));
     }
+    // The lines of an endless canvas.
+    out.extend(
+        crate::endless::store::cells(arena, layer)
+            .into_iter()
+            .map(|cell| (crate::endless::CELLS, cell)),
+    );
     out
 }
 
