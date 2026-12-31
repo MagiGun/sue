@@ -133,7 +133,7 @@ fn read(geometry: &Geometry) -> Vec<Arc<Line>> {
         .iter()
         .enumerate()
         .filter_map(|(at, prim)| {
-            let line = Line {
+            let mut line = Line {
                 order: match order.get(at * 2..at * 2 + 2) {
                     Some([low, high]) => i64::from(*low as u32) | i64::from(*high) << 32,
                     _ => 0,
@@ -164,6 +164,7 @@ fn read(geometry: &Geometry) -> Vec<Arc<Line>> {
                     })
                     .collect(),
             };
+            line.close();
             line.is_whole().then(|| Arc::new(line))
         })
         .collect()
@@ -376,10 +377,13 @@ pub fn settled(cell: &Cell, mut line: Line) -> (Cell, Line) {
     (cell.beside(by.map(|v| v as i64)), line)
 }
 
-/// Whether lines can go onto `layer` as it is: shown and not locked.
+/// Whether lines can go onto `layer` as it is: no paper, shown and not
+/// locked.
 #[must_use]
 pub fn takes_lines(arena: &Arena, layer: EntityId) -> bool {
-    arena
-        .get_by_id(layer)
-        .is_ok_and(|entity| !picture::is_locked(entity) && picture::LayerStyle::of(entity).visible)
+    arena.get_by_id(layer).is_ok_and(|entity| {
+        picture::LayerKind::of(entity) == picture::LayerKind::Raster
+            && !picture::is_locked(entity)
+            && picture::LayerStyle::of(entity).visible
+    })
 }

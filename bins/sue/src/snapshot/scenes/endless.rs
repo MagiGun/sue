@@ -13,7 +13,7 @@ use sue_paint::endless::{CELL, Cell, Kind, Knot, Line, store};
 use sue_wm::ArenaEdit;
 
 use super::super::Tour;
-use super::crisp::{draw, rest};
+use super::crisp::{rest, stroke};
 
 /// How many levels lie between two of the sheets.
 const LEVELS: u32 = 5;
@@ -180,10 +180,10 @@ fn day(world: &mut World, sheet: &Sheet) {
         (120.0, -246.0, 0.7),
         (430.0, -92.0, 0.6),
     ] {
-        for (dx, dy, r) in [(-46.0, 6.0, 22.0), (-14.0, -10.0, 32.0), (26.0, 0.0, 26.0)] {
+        for (dx, dy, r) in [(-46.0, 6.0, 22.0), (-14.0, -10.0, 32.0), (26.0, 2.0, 26.0)] {
             world.disc(sheet, [1.0; 3], [x + dx * size, y + dy * size], r * size);
         }
-        let low = [x - 50.0 * size, y, x + 40.0 * size, y + 28.0 * size];
+        let low = [x - 46.0 * size, y, x + 26.0 * size, y + 28.0 * size];
         world.rect(sheet, [1.0; 3], low);
     }
     let far = [[-500.0, -40.0, -160.0, 40.0], [300.0, 150.0, 460.0, -20.0]];
@@ -218,6 +218,10 @@ fn day(world: &mut World, sheet: &Sheet) {
     for index in 0..90 {
         let turn = f64::from(index) * 2.399;
         let x = turn.sin() * 500.0;
+        // Not on the way.
+        if (-90.0..170.0).contains(&x) {
+            continue;
+        }
         let y = 190.0 + (f64::from(index) * 0.731).fract() * 130.0;
         let blade = Path::from([x, y]).curve([x + 1.0, y - 9.0], [x + 5.0 * turn.cos(), y - 15.0]);
         world.ink(sheet, [0.33, 0.56, 0.38], [2.4, 0.4], blade);
@@ -407,6 +411,17 @@ fn into(tour: &mut Tour<'_>, middle: Pos2, at: At) {
     rest(tour);
 }
 
+/// A line of smoke that goes up from `from`.
+fn smoke(tour: &mut Tour<'_>, from: Pos2, index: f32) {
+    let points = (0..=70).map(|step| {
+        let t = step as f32 / 70.0;
+        let side = (t * 9.0 + index * 0.8).sin() * (6.0 + 26.0 * t);
+        let right = (index - 1.0) * 7.0 + t * (40.0 + index * 22.0);
+        from + vec2(right + side, -t * (150.0 + index * 24.0))
+    });
+    stroke(tour, points.collect());
+}
+
 pub(super) fn scenes(tour: &mut Tour<'_>) -> Result<(), String> {
     super::open_paint(tour);
     tour.settle();
@@ -425,10 +440,11 @@ pub(super) fn scenes(tour: &mut Tour<'_>) -> Result<(), String> {
     tour.shoot("endless-3-flower")?;
     into(tour, middle, SPOT);
     tour.shoot("endless-4-spot")?;
-    // Three lines with the pen, there.
+    // Smoke out of the chimney with the pen, there, in the sub color.
     tour.paint_command("subtool.pen.G-pen");
+    tour.paint_command("color.swap");
     for index in 0..3 {
-        draw(tour, middle + vec2(-300.0, -20.0), index);
+        smoke(tour, middle + vec2(-15.0, -10.0), index as f32);
     }
     tour.shoot("endless-5-drawn")?;
     tour.paint_command("view.fit");

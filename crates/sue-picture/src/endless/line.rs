@@ -121,6 +121,17 @@ impl Line {
             .map(|knots| [knots[0], knots[1], knots[2]])
     }
 
+    /// Leads the outline of a shape back to where it began, if it ends
+    /// elsewhere: an open one has no inside.
+    pub(super) fn close(&mut self) {
+        if let [first, .., last] = self.knots[..]
+            && self.kind.is_filled()
+            && first.at != last.at
+        {
+            self.knots.extend([last.mix(&first, 0.5), first]);
+        }
+    }
+
     /// Whether there is anything a canvas can keep in it.
     #[must_use]
     pub fn is_whole(&self) -> bool {

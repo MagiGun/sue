@@ -135,7 +135,8 @@ const FAMILIES: &[&str] = &[
 ];
 
 /// Whether `command` works on an endless canvas.
-pub(crate) fn allows(command: &str) -> bool {
+#[must_use]
+pub fn allows(command: &str) -> bool {
     if BUT.contains(&command) {
         return false;
     }

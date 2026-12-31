@@ -81,7 +81,7 @@ pub(super) fn rest(tour: &mut Tour<'_>) {
 }
 
 /// Draws a curve with the pen, one frame a move.
-pub(super) fn draw(tour: &mut Tour<'_>, middle: Pos2, index: usize) {
+fn draw(tour: &mut Tour<'_>, middle: Pos2, index: usize) {
     let turn = index as f32 * 0.7;
     let points: Vec<Pos2> = (0..=70)
         .map(|step| {
@@ -91,6 +91,11 @@ pub(super) fn draw(tour: &mut Tour<'_>, middle: Pos2, index: usize) {
             middle + vec2(far * angle.cos(), far * 0.8 * angle.sin())
         })
         .collect();
+    stroke(tour, points);
+}
+
+/// A stroke of the pen through `points`.
+pub(super) fn stroke(tour: &mut Tour<'_>, points: Vec<Pos2>) {
     let button = |pos, pressed| Event::PointerButton {
         pos,
         button: PointerButton::Primary,
@@ -101,6 +106,6 @@ pub(super) fn draw(tour: &mut Tour<'_>, middle: Pos2, index: usize) {
     input.push(vec![Event::PointerMoved(points[0])]);
     input.push(vec![button(points[0], true)]);
     input.extend(points[1..].iter().map(|at| vec![Event::PointerMoved(*at)]));
-    input.push(vec![button(points[70], false)]);
+    input.push(vec![button(points[points.len() - 1], false)]);
     rest(tour);
 }

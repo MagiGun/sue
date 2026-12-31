@@ -398,13 +398,18 @@ fn a_saved_world_opens_as_it_was() {
     let dark = card.pixels.chunks(4).filter(|px| px[1] < 128).count();
     assert!(dark > 200, "the card shows the drawing: {dark}");
 
-    let mut other = Eye::new("endless-open");
+    let mut other = Eye::keeping("endless-open");
     other.driver.runtime.open_project(&path, &bytes).unwrap();
     other.driver.settle(8);
+    // The driver's own canvas was saved too, and is in front.
+    other.driver.click_text("Endless Canvas");
     other.driver.command("view.fit");
     let opened = other.rest();
+    seen.shot("endless-5-saved");
     opened.shot("endless-5-opened");
-    assert!(opened == seen, "it looks as it was saved");
+    let there = lines(&other.driver.runtime.engine.world.arena).len();
+    let texts = &other.driver.texts;
+    assert!(opened == seen, "{there} lines, as saved: {texts:?}");
     // And one can go on where one was.
     let steps = other.driver.runtime.engine.history.depth();
     other.stroke(&wave(middle + vec2(0.0, 120.0), 200.0));
@@ -429,31 +434,20 @@ fn unsaved_lines_come_back_after_a_crash() {
     eye.driver.runtime.autosave();
     eye.driver.runtime.wait_jobs();
     let kept = eye.driver.runtime.engine.world.arena.clone();
+    // The driver would take its folder with it.
     let data = eye.driver.runtime.engine.paths.data_dir.clone();
+    let gone = eye.driver.root.join("gone");
+    let crashed = std::mem::replace(&mut eye.driver.root, gone);
     drop(eye);
-
-    let (mut other, _root) = runtime("endless-crash-next");
+    let (mut other, root) = runtime("endless-crash-next");
     other.engine.paths.data_dir = data;
     let mut other = other.remembering(true);
     let offered = other.work.unsaved().next().cloned().expect("offered");
     other.recover(&offered.id, &mut NoTextures, Instant::now());
-    let lines = |arena: &sue_core::Arena| {
-        let mut world = sue_paint::endless::World::default();
-        let picture = arena
-            .iter()
-            .map(|(_, entity)| entity.id())
-            .find(|id| sue_paint::endless::is_endless(arena, *id))
-            .expect("the canvas");
-        world.follow(arena, picture);
-        let mut lines: Vec<_> = world
-            .shown()
-            .map(|(cell, line)| (cell.as_ref().clone(), line.as_ref().clone()))
-            .collect();
-        lines.sort_by_key(|(_, line)| line.order);
-        lines
-    };
     assert_eq!(lines(&kept).len(), 2);
     assert_eq!(lines(&other.engine.world.arena), lines(&kept));
+    let _ = std::fs::remove_dir_all(&root);
+    let _ = std::fs::remove_dir_all(&crashed);
 }
 
 /// The view as a PNG: what the screen shows, at its size and larger.
@@ -461,6 +455,14 @@ fn unsaved_lines_come_back_after_a_crash() {
 fn the_view_is_exported_at_any_size() {
     let _english = sue_lang::scope(sue_lang::ENGLISH);
     let mut eye = Eye::new("endless-export");
+    let folder = eye.driver.root.join("exports");
+    std::fs::create_dir_all(&folder).unwrap();
+    let engine = &mut eye.driver.runtime.engine;
+    let there = sue_wm::RiceEdit(sue_rice::SetRiceValue::new(
+        "io.convert_dir",
+        sue_rice::RiceValue::Text(folder.display().to_string()),
+    ));
+    engine.history.apply(&mut engine.world, there).unwrap();
     let middle = eye.middle;
     eye.stroke(&wave(middle, 300.0));
     eye.zoom(middle, 1.3, 3);
@@ -470,23 +472,22 @@ fn the_view_is_exported_at_any_size() {
     for (choice, times) in [("1x", 1), ("2x", 2), ("4x", 4)] {
         eye.driver.command("file.export.png");
         eye.driver.settle(3);
-        eye.driver.click_text(choice);
+        let texts = eye.driver.settle(2);
+        let choice = texts.iter().find(|(text, _)| text.starts_with(choice));
+        let choice = choice.expect("the size to choose").0.clone();
+        eye.driver.click_text(&choice);
         eye.driver.settle(2);
         eye.driver.click_text("Export");
         eye.driver.settle(2);
-        let path = eye.driver.root.join(format!("view-{times}.png"));
-        std::fs::create_dir_all(&eye.driver.root).unwrap();
-        let pick = eye.driver.runtime.pending_pick().cloned().expect("asks");
-        assert_eq!(pick.extensions, ["png"]);
-        eye.driver.runtime.request(
-            ShellRequest::Picked {
-                pick,
-                path: path.clone(),
-            },
-            &mut NoTextures,
-            eye.driver.now,
-        );
         eye.driver.finish_exports();
+        // With nobody to ask it goes to the folder for exports, beside
+        // the one before it.
+        let beside = match times {
+            1 => String::new(),
+            2 => " (2)".to_owned(),
+            _ => " (3)".to_owned(),
+        };
+        let path = folder.join(format!("Endless Canvas{beside}.png"));
         let bytes = std::fs::read(&path).unwrap();
         let tile = sue_io::picture_ops::read_picture(&path, &bytes).unwrap();
         let [w, h] = [tile.width(), tile.height()];
@@ -517,5 +518,104 @@ fn the_view_is_exported_at_any_size() {
         assert_eq!([*wide, *high], [w * times, h * times]);
         let as_large = *many as f32 / (times * times) as f32 / dark as f32;
         assert!((as_large - 1.0).abs() < 0.02, "{times}x: {as_large}");
+    }
+}
+
+/// All lines that show, in their order, and the cells they are in.
+fn lines(arena: &sue_core::Arena) -> Vec<(sue_paint::endless::Cell, sue_paint::endless::Line)> {
+    let Some(picture) = arena
+        .iter()
+        .map(|(_, entity)| entity.id())
+        .find(|id| sue_paint::endless::is_endless(arena, *id))
+    else {
+        return Vec::new();
+    };
+    let mut world = sue_paint::endless::World::default();
+    world.follow(arena, picture);
+    let mut lines: Vec<_> = world
+        .shown()
+        .map(|(cell, line)| (cell.as_ref().clone(), line.as_ref().clone()))
+        .collect();
+    lines.sort_by_key(|(_, line)| line.order);
+    lines
+}
+
+/// Every command there is, on an endless canvas: one that does not work
+/// there changes nothing at all, and one that does can be undone with
+/// every line as it was.
+#[test]
+fn no_command_harms_a_world() {
+    let _english = sue_lang::scope(sue_lang::ENGLISH);
+    let begin = || {
+        let mut eye = Eye::new("endless-commands");
+        let middle = eye.middle;
+        eye.stroke(&wave(middle, 300.0));
+        eye.zoom(middle, 2.0, 4);
+        eye.stroke(&wave(middle, 200.0));
+        eye.driver.settle(4);
+        eye
+    };
+    let front = |eye: &Eye| {
+        let paint = AppletId::new(sue_paint::ID).unwrap();
+        let runtime = &eye.driver.runtime;
+        let arena = &runtime.engine.world.arena;
+        let applet = runtime.applets.get(&paint)?;
+        applet
+            .focus()
+            .filter(|id| sue_paint::endless::is_endless(arena, *id))
+    };
+    let mut eye = begin();
+    let world = lines(&eye.driver.runtime.engine.world.arena);
+    assert_eq!(world.len(), 2);
+    let names: Vec<&str> = sue_paint::registry()
+        .iter()
+        .map(|command| command.name)
+        .collect();
+    let (works, barred): (Vec<&str>, Vec<&str>) = names
+        .into_iter()
+        .partition(|name| sue_paint::works_on_endless(name));
+    assert!(works.len() > 100 && barred.len() > 400, "{}", works.len());
+
+    let state = |eye: &Eye| {
+        let engine = &eye.driver.runtime.engine;
+        (engine.world.arena.revision(), engine.history.depth())
+    };
+    let before = state(&eye);
+    for name in &barred {
+        eye.driver.command(name);
+        assert_eq!(state(&eye), before, "{name} did something");
+        assert!(eye.driver.runtime.pending_pick().is_none(), "{name} asks");
+    }
+    eye.driver.settle(4);
+    assert_eq!(state(&eye), before);
+    assert_eq!(front(&eye).is_some(), true);
+
+    for name in works {
+        let steps = eye.driver.runtime.engine.history.depth();
+        eye.driver.command(name);
+        eye.driver.settle(3);
+        for _ in 0..2 {
+            eye.driver
+                .step(vec![key(egui::Key::Escape, egui::Modifiers::NONE)]);
+        }
+        eye.driver.runtime.shell.close_about();
+        eye.driver.runtime.shell.close_window();
+        let depth = eye.driver.runtime.engine.history.depth();
+        if front(&eye).is_none() || eye.driver.runtime.shell.hub_open() || depth < steps {
+            // It went to another canvas or out of this one, or undid.
+            let there = lines(&eye.driver.runtime.engine.world.arena);
+            assert!(
+                name == "edit.undo" || there.is_empty() || there == world,
+                "{name} left other lines"
+            );
+            eye = begin();
+            continue;
+        }
+        for _ in steps..depth {
+            eye.driver.command("edit.undo");
+        }
+        eye.driver.settle(2);
+        let there = lines(&eye.driver.runtime.engine.world.arena);
+        assert!(there == world, "{name}: {} lines after it", there.len());
     }
 }

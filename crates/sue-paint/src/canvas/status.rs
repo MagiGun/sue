@@ -116,7 +116,16 @@ impl SuePaint {
         // and a dial that goes round and round.
         let depth = self.endless_place().map(|place| place.depth());
         let words = depth.map(super::endless::place::zoom_text);
-        let wide = if words.is_some() { field * 1.6 } else { field };
+        let wide = if words.is_some() {
+            // As wide as any of them, so that nothing moves while zooming.
+            let longest = tr!("endless-thousand", value = sue_lang::number(888.8, 1));
+            let longest = tr!("endless-closer", size = longest);
+            let font = theme.text_font(sue_wm::ui::TextRole::Body);
+            let line = ui.painter().layout_no_wrap(longest, font, theme.text);
+            line.size().x + pad
+        } else {
+            field
+        };
         let total = total + wide - field;
         let mut degrees = depth.map(super::endless::place::dial_degrees);
         let before = degrees;

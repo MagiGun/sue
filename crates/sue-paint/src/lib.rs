@@ -94,6 +94,7 @@ pub use sue_picture::{
 use sue_picture::{at_depth, comps, smart};
 
 pub use bar_items::bar_button_rect;
+pub use canvas::endless::gate::allows as works_on_endless;
 pub use commands::registry;
 pub use dialogs::hand_scanner;
 pub use dock::palette_place;
