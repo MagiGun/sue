@@ -51,7 +51,7 @@ Sue's built-in brushes are written by hand in
 | `pencil` (the Sketch tool) | Pencil, Pastel |
 | `brush` | Watercolor, Thick paint, Ink |
 | `airbrush` | Airbrush |
-| `decoration` | Effect, Flower, Hatching, Nature, Clothing, Lines, Building |
+| `decoration` | Effect, Flower, Hatching, Nature, Clothing, Lines, Building, Texture |
 | `eraser` | Eraser |
 
 `presets.rs` stores one field of its own on a preset:

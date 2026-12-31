@@ -14,6 +14,7 @@ mod dry;
 mod fibers;
 mod graphite;
 mod scenery;
+mod texture;
 
 use std::f32::consts::{PI, TAU};
 
@@ -110,10 +111,14 @@ pub fn shape(name: &str) -> u32 {
             })
             .chain(scenery::tips().map(|(name, tip)| (name, register_shape(tip))))
             .collect();
-        // The buildings are large, so each is drawn for its first stroke.
-        let buildings = building::TIPS.map(|(name, draw)| (name, move || draw().tip(name)));
-        let later = register_shapes_later(buildings);
-        ids.extend(building::TIPS.iter().map(|(name, _)| *name).zip(later));
+        // These are large, so each is drawn for its first stroke.
+        for tips in [&building::TIPS[..], &texture::TIPS[..]] {
+            let later = tips
+                .iter()
+                .map(|&(name, draw)| (name, move || draw().tip(name)));
+            let numbers = register_shapes_later(later);
+            ids.extend(tips.iter().map(|(name, _)| *name).zip(numbers));
+        }
         ids
     });
     ids.iter()
@@ -125,7 +130,8 @@ pub fn shape(name: &str) -> u32 {
 /// a small sample of a brush has to show as large as it can.
 #[must_use]
 pub fn fine(id: u32) -> bool {
-    id != 0 && building::TIPS.iter().any(|(name, _)| shape(name) == id)
+    let mut tips = building::TIPS.iter().chain(&texture::TIPS);
+    id != 0 && tips.any(|(name, _)| shape(name) == id)
 }
 
 /// The brush tip for a brush read from a downloaded file (see

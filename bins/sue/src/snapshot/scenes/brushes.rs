@@ -1,6 +1,7 @@
 //! `SUE_SNAPSHOT_ONLY=brushes`: a street drawn with the Decoration
-//! tool's buildings, their groups in the Sub Tool palette, and a Clip
-//! Studio Paint brush whose tip flips on reversed strokes.
+//! tool's buildings, the Building and Texture groups in the Sub Tool
+//! palette, and a Clip Studio Paint brush whose tip flips on reversed
+//! strokes.
 
 use super::{Tour, readme_art as art};
 use sue_core::EntityId;
@@ -161,9 +162,14 @@ pub(super) fn run(tour: &mut Tour<'_>) -> Result<(), String> {
     super::paint_at_rest(tour);
     tour.paint_command("view.fit");
     tour.paint_command("tool.pick.decoration");
-    tour.paint_command("subtool.decoration.Brick_wall");
-    tour.paint_go(&["tab/tool/0"]);
-    tour.shoot_entering("brushes-building", 12)?;
+    for (sub, name) in [
+        ("subtool.decoration.Brick_wall", "building"),
+        ("subtool.decoration.Concrete", "texture"),
+    ] {
+        tour.paint_command(sub);
+        tour.paint_go(&["tab/tool/0"]);
+        tour.shoot_entering(&format!("brushes-{name}"), 12)?;
+    }
     let path = tour.dir.join("Arrows.sut");
     sue_platform::fs::write_new(&path, &arrows()?).map_err(|error| error.to_string())?;
     tour.request(ShellRequest::Picked {

@@ -651,6 +651,9 @@ fn make_builtin() -> Vec<BrushPreset> {
     };
     let building =
         |id: &str, name: &'static str, size: f32| Make::deco(id, name, "Building", name, size, 1.0);
+    let texture = |id: &str, name: &'static str, size: f32, spacing: f32| {
+        Make::deco(id, name, "Texture", name, size, spacing)
+    };
     let clothing = |id: &str, name: &str, shape: &'static str, size: f32, spacing: f32| {
         Make::deco(id, name, "Clothing", shape, size, spacing)
     };
@@ -1151,6 +1154,17 @@ fn make_builtin() -> Vec<BrushPreset> {
                 "Distant city 4",
                 "Distant city 5",
             ]),
+        // Surfaces: concrete and rust in dabs that turn by chance, bark
+        // along a trunk and cloth in bands.
+        texture("sue.decoration.concrete", "Concrete", 220.0, 0.45)
+            .turn_jitter(1.0)
+            .varied(&["Concrete 2", "Concrete 3"]),
+        texture("sue.decoration.rust", "Rust", 160.0, 0.45)
+            .size_jitter(0.7)
+            .turn_jitter(1.0)
+            .varied(&["Rust 2", "Rust 3"]),
+        texture("sue.decoration.bark", "Bark", 200.0, 1.0).ribbon(),
+        texture("sue.decoration.cloth", "Cloth", 160.0, 1.0).ribbon(),
         // The Eraser tool, with Clip Studio Paint's defaults.
         eraser("sue.eraser.hard", "Hard", 30.0)
             .no_size_pressure()
@@ -1616,7 +1630,7 @@ mod tests {
     fn ids_are_unique_stable_and_name_their_tool() {
         let presets = builtin();
         let mut ids: Vec<&str> = presets.iter().map(|preset| preset.id.as_str()).collect();
-        assert_eq!(ids.len(), 81);
+        assert_eq!(ids.len(), 85);
         ids.sort_unstable();
         ids.dedup();
         assert_eq!(ids.len(), presets.len(), "no id twice");

@@ -57,6 +57,7 @@ brush-group-clothing = Clothing
 brush-group-hatching = Hatching
 brush-group-nature = Nature
 brush-group-building = Building
+brush-group-texture = Texture
 brush-group-lines = Lines
 brush-group-eraser = Eraser
 trimming-left-no-sound = trimming left no sound

@@ -5,7 +5,7 @@
 //! to look at by eye.
 
 use std::collections::VecDeque;
-use std::time::Instant;
+use sue_core::clock::Instant;
 
 use sue_brush::input::{Device, Kind, Sample, Settings};
 use sue_brush::worker::{Brush, Canvas, Stroke};
@@ -120,15 +120,22 @@ fn fnv(bytes: &[u8]) -> u64 {
 /// Writes one line per built-in brush and size to the file
 /// `SUE_BRUSH_LEDGER` names: the hash of what it paints. The fastest of
 /// five runs goes to a file beside it, ending in `.times`.
+/// `SUE_BRUSH_LEDGER_ONLY` keeps the brushes whose tool and name hold
+/// one of its texts, with commas between them.
 #[test]
 #[ignore = "writes a list to compare two builds with"]
 fn ledger() {
     let path = std::env::var("SUE_BRUSH_LEDGER").expect("set SUE_BRUSH_LEDGER");
+    let only = std::env::var("SUE_BRUSH_LEDGER_ONLY").unwrap_or_default();
     let _english = sue_lang::scope(sue_lang::ENGLISH);
     let base = ground(700, 540);
     let (mut hashes, mut times) = (String::new(), String::new());
     for (tool, key) in TOOLS {
         for sub in tool.sub_tools() {
+            let name = format!("{key}/{}", sub.name);
+            if !only.split(',').any(|text| name.contains(text)) {
+                continue;
+            }
             for scale in [0.4_f32, 1.0, 2.2] {
                 let Some(brush) = brush(key, &sub, scale) else {
                     continue;
@@ -144,8 +151,8 @@ fn ledger() {
                     hash = fnv(raster.bytes().unwrap());
                 }
                 assert_ne!(hash, 0);
-                hashes += &format!("{key}/{} {scale} {hash:016x}\n", sub.name);
-                times += &format!("{key}/{} {scale} {:.2} ms\n", sub.name, fastest * 1e3);
+                hashes += &format!("{name} {scale} {hash:016x}\n");
+                times += &format!("{name} {scale} {:.2} ms\n", fastest * 1e3);
             }
         }
     }
@@ -168,6 +175,8 @@ fn a_band_repeats_without_a_join() {
         ("Chain-link fence", 2),
         ("Railing", 2),
         ("Power lines", 3),
+        ("Bark", 3),
+        ("Cloth", 2),
     ] {
         let sub = subs.iter().find(|sub| sub.name == name).unwrap();
         let size = 64.0;
