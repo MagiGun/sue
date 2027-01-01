@@ -7,17 +7,20 @@
 //! its knots with the half width as the third coordinate. Putting a line
 //! in or taking one out costs what a run holds, however many there are.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::sync::Arc;
 
 use sue_core::txn::{DespawnEntity, SpawnEntity};
 use sue_core::{Arena, Entity, EntityId, Relation, ReversibleTransaction, TxnError, Value};
-use sue_model::{AttributeData, Domain, Geometry, PrimKind, Run, picture};
+use sue_model::brush::ContentHash;
+use sue_model::{AttributeData, BrushPreset, Domain, Geometry, PrimKind, Run, picture};
 
+use super::brush::{Brush, Brushed};
 use super::cell::Cell;
 use super::line::{Kind, Knot, Line};
 use crate::doc::{self, Edit, NewPicture};
+use crate::vector::{BrushPicture, LineBrush};
 
 /// `true` on a picture that is an endless canvas (`Bool`).
 pub const ENDLESS: &str = "sue.paint.endless";
@@ -30,6 +33,25 @@ pub const CLASS: &str = "sue.paint.cell";
 
 /// Where a cell is ([`Cell::to_bytes`], on its entity).
 pub const PLACE: &str = "cell.place";
+
+/// The relation from a picture to the brushes its lines are drawn with,
+/// and the class of their entities.
+pub const BRUSHES: &str = "sue.paint.line_brush";
+
+/// The relation from a picture to the tip pictures and papers of those,
+/// and the class of their entities.
+pub const TIPS: &str = "sue.paint.line_tip";
+
+/// What a brush or one of its pictures is named by (`Bytes`).
+const HASH: &str = "brush.hash";
+
+/// A brush ([`BrushPreset::to_bytes`]).
+const PRESET: &str = "brush.preset";
+
+/// A picture: its width and height, its coverage and its colors.
+const SIZE: &str = "tip.size";
+const COVERAGE: &str = "tip.coverage";
+const RGB: &str = "tip.rgb";
 
 /// `true` if `picture` is an endless canvas.
 #[must_use]
@@ -129,6 +151,10 @@ fn read(geometry: &Geometry) -> Vec<Arc<Line>> {
     let kind = ints(geometry, "kind", 1);
     let order = ints(geometry, "order", 2);
     let part = ints(geometry, "part", 1);
+    let brushed = match geometry.attribute(Domain::Primitive, "brush") {
+        Some(AttributeData::Text(words)) => words.as_slice(),
+        _ => &[],
+    };
     geometry
         .prims()
         .iter()
@@ -165,6 +191,10 @@ fn read(geometry: &Geometry) -> Vec<Arc<Line>> {
                         })
                     })
                     .collect(),
+                brushed: (brushed.get(at))
+                    .filter(|word| !word.is_empty())
+                    .and_then(|word| Brushed::from_text(word))
+                    .map(Arc::new),
             };
             line.close();
             line.is_whole().then(|| Arc::new(line))
@@ -177,7 +207,7 @@ fn flat(lines: &[Line]) -> Geometry {
     let mut out = Geometry::new();
     let (mut strength, mut color, mut opacity) = (Vec::new(), Vec::new(), Vec::new());
     let (mut hardness, mut kind) = (Vec::new(), Vec::new());
-    let (mut order, mut part) = (Vec::new(), Vec::new());
+    let (mut order, mut part, mut brush) = (Vec::new(), Vec::new(), Vec::new());
     for line in lines {
         let points: Vec<u32> = line
             .knots
@@ -201,6 +231,8 @@ fn flat(lines: &[Line]) -> Geometry {
         });
         order.extend([line.order as i32, (line.order >> 32) as i32]);
         part.push(line.part as i32);
+        let word = line.brushed.as_ref().map(|brushed| brushed.to_text());
+        brush.push(word.unwrap_or_default());
     }
     let float = |width, values| AttributeData::Float { width, values };
     let int = |width, values| AttributeData::Int { width, values };
@@ -212,11 +244,150 @@ fn flat(lines: &[Line]) -> Geometry {
         (Domain::Primitive, "kind", int(1, kind)),
         (Domain::Primitive, "order", int(2, order)),
         (Domain::Primitive, "part", int(1, part)),
+        (Domain::Primitive, "brush", AttributeData::Text(brush)),
     ] {
         // One value a member each, as made above.
         let _ = out.set_attribute(domain, name, data);
     }
     out
+}
+
+fn bytes<'a>(entity: &'a Entity, name: &str) -> Option<&'a [u8]> {
+    match entity.property(name) {
+        Some(Value::Bytes(bytes)) => Some(bytes),
+        _ => None,
+    }
+}
+
+fn hash(entity: &Entity) -> Option<ContentHash> {
+    bytes(entity, HASH)?.try_into().ok()
+}
+
+/// What the entities are named by that `picture` points to with `kind`
+/// relations.
+fn hashes(arena: &Arena, picture: EntityId, kind: &str) -> HashSet<ContentHash> {
+    let all = arena.relations().targets(picture, kind);
+    all.into_iter()
+        .filter_map(|id| hash(arena.get_by_id(id).ok()?))
+        .collect()
+}
+
+/// Puts the brushes of `lines` that `picture` does not have yet into it,
+/// so that the lines can be painted again wherever the file is opened.
+#[must_use]
+pub fn with_brushes<'a>(
+    arena: &Arena,
+    mut edit: Edit,
+    picture: EntityId,
+    lines: impl IntoIterator<Item = &'a Line>,
+) -> Edit {
+    let mut new: HashMap<ContentHash, Arc<Brush>> = HashMap::new();
+    for brushed in lines.into_iter().filter_map(|line| line.brushed.as_ref()) {
+        let brush = &brushed.brush;
+        new.entry(*brush.hash())
+            .or_insert_with(|| Arc::clone(brush));
+    }
+    if new.is_empty() {
+        return edit;
+    }
+    let known = hashes(arena, picture, BRUSHES);
+    new.retain(|hash, _| !known.contains(hash));
+    if new.is_empty() {
+        return edit;
+    }
+    let mut tips = hashes(arena, picture, TIPS);
+    let mut put = |kind: &'static str, entity: Entity| {
+        let id = entity.id();
+        let spawn = SpawnEntity::new(entity).with_relation(Relation::new(picture, kind, id));
+        edit = std::mem::replace(&mut edit, Edit::new("")).then(spawn);
+    };
+    let mut new: Vec<(ContentHash, Arc<Brush>)> = new.into_iter().collect();
+    new.sort_by_key(|(hash, _)| *hash);
+    for (hash, brush) in new {
+        let Some(brush) = brush.brush() else {
+            continue;
+        };
+        for (hash, tip) in &brush.pictures {
+            if !tips.insert(*hash) {
+                continue;
+            }
+            let size = [tip.width, tip.height].map(u32::to_le_bytes).concat();
+            let mut entity = Entity::empty(String::new(), TIPS)
+                .with_property(HASH, Value::Bytes(hash.to_vec()))
+                .with_property(SIZE, Value::Bytes(size))
+                .with_property(COVERAGE, Value::Bytes(tip.coverage.to_vec()));
+            if let Some(rgb) = &tip.rgb {
+                entity = entity.with_property(RGB, Value::Bytes(rgb.to_vec()));
+            }
+            put(TIPS, entity);
+        }
+        put(
+            BRUSHES,
+            Entity::empty(String::new(), BRUSHES)
+                .with_property(HASH, Value::Bytes(hash.to_vec()))
+                .with_property(PRESET, Value::Bytes(brush.preset.to_bytes())),
+        );
+    }
+    edit
+}
+
+/// The brushes of a picture's lines, each read once.
+#[derive(Debug, Default)]
+pub(super) struct Brushes(HashMap<EntityId, Arc<Brush>>);
+
+impl Brushes {
+    /// Reads those of `picture` that are new.
+    pub fn follow(&mut self, arena: &Arena, picture: EntityId) {
+        let all = arena.relations().targets(picture, BRUSHES);
+        if all.len() < self.0.len() {
+            self.0.retain(|id, _| all.contains(id));
+        }
+        let new: Vec<EntityId> = (all.into_iter())
+            .filter(|id| !self.0.contains_key(id))
+            .collect();
+        if new.is_empty() {
+            return;
+        }
+        let tips: HashMap<ContentHash, EntityId> = arena
+            .relations()
+            .targets(picture, TIPS)
+            .into_iter()
+            .filter_map(|id| Some((hash(arena.get_by_id(id).ok()?)?, id)))
+            .collect();
+        for id in new {
+            let brush = (arena.get_by_id(id).ok()).and_then(|entity| {
+                let preset = BrushPreset::from_bytes(bytes(entity, PRESET)?).ok()?;
+                let named = crate::vector::named_hashes(&preset);
+                let pictures = (named.into_iter())
+                    .filter_map(|hash| {
+                        let entity = arena.get_by_id(*tips.get(&hash)?).ok()?;
+                        Some((hash, tip(entity)?))
+                    })
+                    .collect();
+                Some(Brush::of(LineBrush { preset, pictures }))
+            });
+            if let Some(brush) = brush {
+                self.0.insert(id, brush);
+            }
+        }
+    }
+}
+
+/// The picture an entity of [`TIPS`] keeps.
+fn tip(entity: &Entity) -> Option<BrushPicture> {
+    let (size, []) = bytes(entity, SIZE)?.as_chunks::<4>() else {
+        return None;
+    };
+    let [width, height] = [*size.first()?, *size.get(1)?].map(u32::from_le_bytes);
+    let count = (width as usize).checked_mul(height as usize)?;
+    let coverage = bytes(entity, COVERAGE).filter(|bytes| count > 0 && bytes.len() == count)?;
+    let rgb = bytes(entity, RGB).filter(|bytes| Some(bytes.len()) == count.checked_mul(3));
+    Some(BrushPicture {
+        width,
+        height,
+        coverage: coverage.into(),
+        rgb: rgb.map(Into::into),
+    })
 }
 
 /// The entity for the lines `lines` of `layer` in `cell`.
@@ -388,6 +559,9 @@ pub fn settled(cell: &Cell, mut line: Line) -> (Cell, Line) {
     }
     for knot in &mut line.knots {
         knot.at = [0, 1].map(|axis| knot.at[axis] - by[axis] * super::CELL);
+    }
+    if let Some(brushed) = &mut line.brushed {
+        *brushed = Arc::new(brushed.beside(by.map(|v| v * super::CELL)));
     }
     (cell.beside(by.map(|v| v as i64)), line)
 }

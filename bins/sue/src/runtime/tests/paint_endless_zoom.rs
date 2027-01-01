@@ -221,7 +221,8 @@ fn nothing_goes_while_the_tiles_are_late() {
     for (tool, late) in [
         ("subtool.pen.G-pen", 30),
         ("subtool.pen.G-pen", 400),
-        ("subtool.airbrush.Soft", 400),
+        ("subtool.brush.Gouache", 30),
+        ("subtool.brush.Gouache", 400),
     ] {
         let mut eye = Eye::new("endless-late");
         let far = eye.middle - vec2(0.0, 190.0);

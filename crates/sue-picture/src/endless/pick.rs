@@ -4,8 +4,9 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use sue_core::{Arena, EntityId};
-use sue_model::picture::LayerStyle;
+use sue_model::picture::{self, LayerStyle};
 
+use super::brush::Turned;
 use super::cell::{Cell, Whole};
 use super::index::{Layer, World};
 use super::line::{Knot, Line};
@@ -113,7 +114,7 @@ impl Motion {
             rest[axis] = (a + b) * CELL;
         }
         let [x, y] = cells;
-        let knots = line
+        let knots: Vec<Knot> = line
             .knots
             .iter()
             .map(|knot| {
@@ -131,10 +132,15 @@ impl Motion {
             x,
             y,
         };
+        let brushed = line.brushed.as_ref().map(|brushed| {
+            let gone = Turned::of(turn);
+            Arc::new(brushed.moved(&line.knots, &knots, larger * scale, &gone))
+        });
         store::settled(
             &cell,
             Line {
                 knots,
+                brushed,
                 ..line.clone()
             },
         )
@@ -428,6 +434,9 @@ pub fn replace(
                 there
             });
         }
+    }
+    if let Some(picture) = picture::picture_of(arena, layer) {
+        edit = store::with_brushes(arena, edit, picture, lines.iter().map(|(_, line)| line));
     }
     let mut cells: HashMap<&Cell, Vec<Line>> = HashMap::new();
     for (cell, line) in lines {

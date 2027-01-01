@@ -82,6 +82,7 @@ fn a_movie_has_every_picture_of_the_way() {
         color: [0.0, 0.0, 0.0],
         opacity: 1.0,
         hardness: 1.0,
+        brushed: None,
         order: 1,
         part: 0,
         knots: [[100.0, 100.0], [250.0, 200.0], [400.0, 300.0]]

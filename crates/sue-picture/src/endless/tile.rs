@@ -9,6 +9,7 @@ use std::f64::consts::PI;
 use std::sync::Arc;
 
 use sue_core::EntityId;
+use sue_core::clock::Instant;
 use sue_model::picture::LayerStyle;
 
 use super::CELL;
@@ -20,9 +21,27 @@ use super::index::{self, Item, World};
 use super::line::Line;
 use super::paint::{self, CLEAR, Px, Stack, Wet, byte, shown, straight};
 pub use super::paint::{Paint, Sheet};
+use super::print;
 
 /// A line smaller than this many pixels is not there to be seen.
 const LEAST: f64 = 1.0 / 16.0;
+
+/// By when a tile is wanted. What is not painted by then of the lines
+/// whose brush takes long shows as an even line, which is as dark and as
+/// wide.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Hurry {
+    /// None when it may take as long as it does.
+    pub until: Option<Instant>,
+    /// It came to that: the tile is to be painted again.
+    pub rough: bool,
+}
+
+impl Hurry {
+    fn is_over(&self) -> bool {
+        self.until.is_some_and(|until| Instant::now() > until)
+    }
+}
 
 /// What shows in one cell, ready to be painted.
 #[derive(Debug)]
@@ -104,6 +123,18 @@ impl Shown {
         stroke: Option<i64>,
         stop: &dyn Fn() -> bool,
     ) -> Option<Tile> {
+        self.paint_by(&mut Hurry::default(), layer, stroke, stop)
+    }
+
+    /// [`Self::paint`] when there may be a `hurry`.
+    #[must_use]
+    pub fn paint_by(
+        self,
+        hurry: &mut Hurry,
+        layer: Option<EntityId>,
+        stroke: Option<i64>,
+        stop: &dyn Fn() -> bool,
+    ) -> Option<Tile> {
         let mut sheets = Vec::with_capacity(self.sheets.len());
         let mut covers = None;
         for sheet in &self.sheets {
@@ -114,7 +145,7 @@ impl Shown {
                 id: sheet.id,
                 style: sheet.style,
                 paint: ROOM
-                    .with_borrow_mut(|room| layer_of(&sheet.items, room, &mut told, stop))?,
+                    .with_borrow_mut(|room| layer_of(&sheet.items, room, &mut told, hurry, stop))?,
             });
         }
         // The layer drawn on, or the one it is held to.
@@ -171,9 +202,12 @@ enum Reach {
 fn reach(item: &Item) -> Reach {
     let full = match item {
         Item::Line(line, map) => field::covers(line, map),
-        Item::Deep(deep) => deep.full(),
+        Item::Deep(deep) => deep.full().filter(|_| deep.tint.is_none()),
     };
-    full.map_or(Reach::Some, Reach::All)
+    // What does not meet the colors under it as ink does is laid pixel by
+    // pixel.
+    full.filter(|_| paint::blend(item.line()).is_none())
+        .map_or(Reach::Some, Reach::All)
 }
 
 /// Paints one layer. What the line `told` asks for covers goes there.
@@ -181,6 +215,7 @@ fn layer_of(
     items: &[Item],
     (cover, pixels): &mut (Cover, Vec<Px>),
     told: &mut Option<(i64, &mut Option<Arc<Cover>>)>,
+    hurry: &mut Hurry,
     stop: &dyn Fn() -> bool,
 ) -> Option<Paint> {
     let reaches: Vec<Reach> = items.iter().map(reach).collect();
@@ -197,15 +232,18 @@ fn layer_of(
     // whether there is more of it in `cover`.
     let (mut all, mut some) = (0.0_f32, false);
     for (at, (item, reach)) in items.iter().zip(&reaches).enumerate().skip(first) {
-        if at % 64 == 0 && stop() {
+        let line = item.line();
+        if (at % 64 == 0 || line.brushed.is_some()) && stop() {
             return None;
         }
-        let line = item.line();
         match (reach, item) {
             (Reach::All(strength), _) => all = all.max(*strength),
-            (Reach::Some, Item::Line(line, map)) => some |= draw(line, map, cover),
+            (Reach::Some, Item::Line(line, map)) => some |= draw(line, map, cover, hurry),
             (Reach::Some, Item::Deep(deep)) => {
                 deep.draw(cover);
+                if let Some(tint) = deep.tint {
+                    cover.tinted(tint);
+                }
                 some = true;
             }
         }
@@ -220,7 +258,7 @@ fn layer_of(
         {
             let mut all = Cover::default();
             all.at_least(strength);
-            all.with(cover);
+            all.with(cover, false);
             **covers = Some(Arc::new(all));
         }
         if !some {
@@ -254,14 +292,35 @@ fn layer_of(
 }
 
 /// Draws the coverage of `line`; `true` when there is any.
-fn draw(line: &Line, map: &Map, cover: &mut Cover) -> bool {
-    if map.scale < 1.0 {
-        let [left, top, right, bottom] = line.bounds();
-        let wide = (right - left).max(bottom - top) * map.scale;
-        if wide < LEAST {
+pub(super) fn draw(line: &Line, map: &Map, cover: &mut Cover, hurry: &mut Hurry) -> bool {
+    if let Some(brushed) = &line.brushed
+        && brushed.brush.known().is_some()
+    {
+        if !is_seen(line, map) {
             return false;
         }
-        if wide < 1.0 {
+        if !print::is_faint(line, map) {
+            let adds = brushed.brush.adds_up();
+            if let Some(print) = print::ready(line, map) {
+                return cover.print(&print, line.color, adds);
+            }
+            if !hurry.is_over() {
+                return cover.print(&print::print(line, map), line.color, adds);
+            }
+            hurry.rough = true;
+        }
+        let (even, color) = print::even(line);
+        let some = draw(&even, map, cover, hurry);
+        if some && color != line.color {
+            cover.tinted(color);
+        }
+        return some;
+    }
+    if map.scale < 1.0 {
+        if !is_seen(line, map) {
+            return false;
+        }
+        if size_of(line) * map.scale < 1.0 {
             let (middle, area) = ink_of(line);
             return cover.dot(map.at(middle), area * map.scale * map.scale);
         }
@@ -271,6 +330,17 @@ fn draw(line: &Line, map: &Map, cover: &mut Cover) -> bool {
     } else {
         cover.path(line, map)
     }
+}
+
+/// How far `line` goes, in units.
+fn size_of(line: &Line) -> f64 {
+    let [left, top, right, bottom] = line.bounds();
+    (right - left).max(bottom - top)
+}
+
+/// Whether it is large enough to be seen.
+fn is_seen(line: &Line, map: &Map) -> bool {
+    map.scale >= 1.0 || size_of(line) * map.scale >= LEAST
 }
 
 /// The middle of a line's ink and how much there is of it, in square

@@ -26,6 +26,7 @@ use crate::view::View;
 use place::Place;
 use tiles::{Look, Shared, Tiles};
 
+mod brushing;
 pub(crate) mod export;
 pub(crate) mod gate;
 mod image;
@@ -798,8 +799,13 @@ impl SuePaint {
             .doc()
             .and_then(|doc| doc.layer)
             .filter(|layer| takes_lines(&cx.world.arena, *layer));
-        let Some(plane) = self.doc_mut().and_then(|doc| doc.endless.as_mut()) else {
+        let doc = self.docs.get_mut(self.active);
+        let Some(plane) = doc.and_then(|doc| doc.endless.as_mut()) else {
             return;
+        };
+        let drawing = match &self.gesture {
+            Some(Gesture::Endless(stroke)) => Some(stroke),
+            _ => None,
         };
         let painter = ui.painter().with_clip_rect(viewport);
         if let Some(paper) = plane
@@ -827,7 +833,8 @@ impl SuePaint {
             .work(&look, level, layer, &plane.shared, plane.stamp);
         let (shapes, more) = plane.tiles.draw_tiles(&look, cover, cx.textures);
         painter.extend(shapes);
-        if left || more || plane.flight.is_some() {
+        let alone = drawing.is_some_and(|stroke| stroke.goes_on_alone());
+        if left || more || alone || plane.flight.is_some() {
             ui.ctx().request_repaint();
         } else if let Some(again) = again {
             ui.ctx().request_repaint_after(again);

@@ -10,7 +10,8 @@ use std::sync::Arc;
 
 use sue_core::EntityId;
 
-use super::cell::Cell;
+use super::brush::Patch;
+use super::cell::{Cell, Map};
 use super::cover::{Cover, Marks, ROW, RUN, SIDE};
 use super::line::{Knot, Line};
 use super::paint::{CLEAR, Wet, shown};
@@ -38,6 +39,9 @@ pub struct Live {
     /// Buffers for what may still change, for the next tile it comes to.
     spare: Vec<Cover>,
     chain: Chain,
+    /// All that a brush painted of it, by where it begins, in pixels of
+    /// the level from where its cell does.
+    patches: HashMap<[i32; 2], Patch>,
 }
 
 /// One tile of it.
@@ -78,6 +82,7 @@ impl Live {
             before: Under::default(),
             spare: Vec::new(),
             chain: Chain::default(),
+            patches: HashMap::new(),
         }
     }
 
@@ -103,9 +108,10 @@ impl Live {
     pub fn so_far(&self, cell: &Cell) -> Option<Arc<Cover>> {
         let part = self.parts.get(cell)?;
         let mut cover = Cover::default();
-        cover.with(&part.shown);
+        cover.with(&part.shown, false);
         if let Some(under) = &part.under {
-            cover.with(under);
+            let brushed = self.paint.brushed.as_ref();
+            cover.with(under, brushed.is_some_and(|of| of.brush.adds_up()));
         }
         Some(Arc::new(cover))
     }
@@ -115,6 +121,19 @@ impl Live {
     pub fn on_level(&self, level: i64) -> Self {
         let (paint, home) = (self.paint.clone(), self.home.clone());
         Self::new(self.layer, paint, home, level).after(self.before.clone())
+    }
+
+    /// Whether a brush paints it, which hands over what it painted
+    /// ([`Self::paste`]), and nothing is laid here.
+    #[must_use]
+    pub fn is_brushed(&self) -> bool {
+        self.paint.brushed.is_some()
+    }
+
+    /// How it is painted; it has no knots.
+    #[must_use]
+    pub fn paint(&self) -> &Line {
+        &self.paint
     }
 
     /// The cell its points are in.
@@ -141,14 +160,9 @@ impl Live {
                 self.spare.push(cover);
             }
         }
-        let first = self.home.at_level(self.level);
-        let Some(map) = self.home.map(&first) else {
+        let Some((map, on)) = self.on_tiles(on) else {
             return;
         };
-        let on: On = on
-            .iter()
-            .filter_map(|cell| Some((cell.clone(), first.map(cell)?.shift)))
-            .collect();
         let mut chain = self.chain;
         for knot in more {
             let next = Disc::of(&knot.mapped(&map));
@@ -160,6 +174,81 @@ impl Live {
             chain.to(next, &mut |stamp| self.stamp(&stamp, &on, true));
         }
         chain.end(&mut |stamp| self.stamp(&stamp, &on, true));
+    }
+
+    /// How its points read on the first tile of the level, and where the
+    /// tiles `on` are from there.
+    fn on_tiles(&self, on: &HashSet<Cell>) -> Option<(Map, On)> {
+        let first = self.home.at_level(self.level);
+        let map = self.home.map(&first)?;
+        let on = on
+            .iter()
+            .filter_map(|cell| Some((cell.clone(), first.map(cell)?.shift)))
+            .collect();
+        Some((map, on))
+    }
+
+    /// Takes in what a brush painted of it, and shows that on the tiles
+    /// `on`.
+    pub fn paste(&mut self, patches: Vec<Patch>, on: &HashSet<Cell>) {
+        let Some((map, on)) = self.on_tiles(on) else {
+            return;
+        };
+        for patch in patches {
+            self.put(&patch, &map, &on);
+            let at = [patch.0.rect.x0, patch.0.rect.y0];
+            self.patches.insert(at, patch);
+        }
+    }
+
+    /// Shows all that a brush painted of it on the tiles `on` too.
+    pub fn paste_again(&mut self, on: &HashSet<Cell>) {
+        let Some((map, on)) = self.on_tiles(on) else {
+            return;
+        };
+        let patches = std::mem::take(&mut self.patches);
+        for patch in patches.values() {
+            self.put(patch, &map, &on);
+        }
+        self.patches = patches;
+    }
+
+    /// Shows `patch` as it is now on those of the tiles `on` it is on.
+    fn put(&mut self, patch: &Patch, map: &Map, on: &On) {
+        let grid = &patch.0;
+        let some = grid.share.iter().any(|share| *share > 0.0);
+        for (cell, by) in on {
+            let [x, y] = [0, 1].map(|axis| (map.shift[axis] + by[axis]).round() + 1.0);
+            let span = |from: i32, to: i32, by: f64| {
+                let [from, to] = [from, to].map(|v| (f64::from(v) + by).clamp(0.0, SIDE as f64));
+                from as usize..to as usize
+            };
+            let (columns, rows) = (
+                span(grid.rect.x0, grid.rect.x1, x),
+                span(grid.rect.y0, grid.rect.y1, y),
+            );
+            if columns.is_empty() || rows.is_empty() {
+                continue;
+            }
+            let part = match self.parts.entry(cell.clone()) {
+                std::collections::hash_map::Entry::Occupied(known) => known.into_mut(),
+                std::collections::hash_map::Entry::Vacant(new) if some => new.insert(Part {
+                    under: self.before.on(cell),
+                    ..Part::default()
+                }),
+                std::collections::hash_map::Entry::Vacant(_) => continue,
+            };
+            // The first of its pixels that is on the tile.
+            let left = (columns.start as f64 - x) as i32 - grid.rect.x0;
+            let top = (rows.start as f64 - y) as i32 - grid.rect.y0;
+            let wide = (grid.rect.x1 - grid.rect.x0) as usize;
+            for row in rows.clone() {
+                let from = (top as usize + row - rows.start) * wide + left as usize;
+                let share = &grid.share[from..from + columns.len()];
+                let color = (grid.color.as_ref()).map(|color| &color[from..from + columns.len()]);
+                part.replace(row, columns.start, share, color, self.paint.color);
+            }
+        }
     }
 
     /// Lays `way`, all that stays of it so far, on the tiles `on` too,
@@ -268,6 +357,43 @@ pub fn show(tile: Option<&Tile>, lives: &[&Live], cell: &Cell, marks: &Marks, pi
 }
 
 impl Part {
+    /// Its pixels of `row` from `from` on are `share` strong now and of
+    /// the colors `color`, or the color `ink`.
+    fn replace(
+        &mut self,
+        row: usize,
+        from: usize,
+        share: &[f32],
+        color: Option<&[[f32; 3]]>,
+        ink: [f32; 3],
+    ) {
+        let at = row * ROW + from;
+        let here = &mut self.shown.px[at..at + share.len()];
+        let mut new = 0;
+        for (x, (was, now)) in here.iter_mut().zip(share).enumerate() {
+            if (*was - now).abs() > LEAST || (*was > 0.0) != (*now > 0.0) {
+                *was = *now;
+                new |= 1_u64 << ((from + x) / RUN);
+            }
+        }
+        if let Some(color) = color {
+            let tint = self.shown.tinted(ink);
+            let tint = tint[at..at + share.len()].iter_mut().zip(color);
+            for (x, (was, now)) in tint.enumerate() {
+                let now = super::print::bytes(*now);
+                if *was != now {
+                    *was = now;
+                    new |= u64::from(share[x] > 0.0) << ((from + x) / RUN);
+                }
+            }
+        }
+        if new == 0 {
+            return;
+        }
+        self.shown.runs[row] |= new;
+        self.dirty.get_or_insert_with(|| Marks(vec![0; SIDE])).0[row] |= new;
+    }
+
     /// Takes in what was drawn since the last look.
     fn look(&mut self) {
         let Some(Work { done, tail }) = &mut self.work else {

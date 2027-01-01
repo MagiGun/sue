@@ -643,6 +643,7 @@ fn each_tool_does_its_part_on_an_endless_canvas() {
         ("subtool.pencil.Pencil", Kind::Ink),
         ("subtool.brush.Gouache", Kind::Ink),
         ("subtool.airbrush.Soft", Kind::Ink),
+        ("subtool.decoration.Chain", Kind::Ink),
         ("subtool.eraser.Hard", Kind::Erase),
         ("subtool.figure.Straight_Line", Kind::Ink),
         ("subtool.figure.Rectangle", Kind::Ink),
@@ -679,7 +680,6 @@ fn each_tool_does_its_part_on_an_endless_canvas() {
     // What cannot be done there leaves all as it was.
     let (before, steps) = (there(&eye), eye.driver.runtime.engine.history.depth());
     for tool in [
-        "subtool.decoration.Stars",
         "subtool.figure.Saturated_Line",
         "subtool.selection.Lasso",
         "subtool.operation.Select_layer",
@@ -996,8 +996,9 @@ fn beside_another_canvas_it_shows_its_drawing() {
     assert!(dark > 300, "the drawing shows beside: {dark}");
 }
 
-/// 100,000 lines over many levels, some places full of them.
-fn many(levels: u32) -> HashMap<Cell, Vec<Line>> {
+/// 100,000 lines over many levels, some places full of them; 20,000 that
+/// go as those of `like` do if there are any.
+fn many(levels: u32, like: &[Line]) -> HashMap<Cell, Vec<Line>> {
     let mut chance = 5_u64;
     let mut next = || {
         chance = chance
@@ -1006,7 +1007,8 @@ fn many(levels: u32) -> HashMap<Cell, Vec<Line>> {
         (chance >> 40) as f64 / f64::from(1 << 24)
     };
     let mut lines: HashMap<Cell, Vec<Line>> = HashMap::new();
-    for order in 0..100_000_i64 {
+    let count = if like.is_empty() { 100_000 } else { 20_000 };
+    for order in 0..count {
         let mut cell = Cell::new(0, 0, 0);
         for step in 0..(next() * f64::from(levels)) as i64 {
             let by = [i64::from(step % 2 == 0), i64::from(step % 3 == 0)];
@@ -1014,6 +1016,18 @@ fn many(levels: u32) -> HashMap<Cell, Vec<Line>> {
         }
         let cell = cell.beside([(next() * 4.0) as i64 - 1, (next() * 4.0) as i64 - 1]);
         let (x, y, long) = (next() * CELL, next() * CELL, 10.0 + next() * 200.0);
+        if !like.is_empty() {
+            let mut line = like[order as usize % like.len()].clone();
+            line.order = order;
+            line.color = [next() as f32, next() as f32, 0.5];
+            let first = line.knots[0].at;
+            for knot in &mut line.knots {
+                knot.at = [knot.at[0] - first[0] + x, knot.at[1] - first[1] + y];
+            }
+            let (cell, line) = store::settled(&cell, line);
+            lines.entry(cell).or_default().push(line);
+            continue;
+        }
         let (turn, bow) = (next() * 6.3, next() * 3.0 - 1.5);
         let path: Vec<Knot> = (0..24)
             .map(|at| {
@@ -1034,6 +1048,7 @@ fn many(levels: u32) -> HashMap<Cell, Vec<Line>> {
                 color: [next() as f32, next() as f32, 0.5],
                 opacity: 1.0,
                 hardness: 1.0,
+                brushed: None,
                 knots: fitted(&path),
             },
         );
@@ -1046,7 +1061,9 @@ fn many(levels: u32) -> HashMap<Cell, Vec<Line>> {
 /// the longest frame of opening, zooming, moving, drawing and undoing, and
 /// how long until all is sharp. Run it as on a computer of two cores
 /// (`SUE_CORES=2`, bound to two of them, `--ignored --nocapture
-/// endless_cost`); `SUE_ENDLESS_LEVELS=1` puts all of them in one place.
+/// endless_cost`); `SUE_ENDLESS_LEVELS=1` puts all of them in one place,
+/// and `SUE_ENDLESS_BRUSHES=pencil.Pencil,brush.Gouache` has them, and what
+/// is drawn, painted with those brushes.
 #[test]
 #[ignore = "a benchmark: prints what an endless canvas costs"]
 fn endless_cost() {
@@ -1059,9 +1076,34 @@ fn endless_cost() {
     let (runtime, root) = runtime("endless-cost");
     std::fs::create_dir_all(&root).unwrap();
     let mut driver = PaintDriver::with(runtime.remembering(true), root);
+    let command = |driver: &mut PaintDriver, command: &str| {
+        let request = ShellRequest::AppletCommand {
+            applet: AppletId::new(sue_paint::ID).unwrap(),
+            command: command.to_owned(),
+        };
+        driver.runtime.request(request, &mut NoTextures, driver.now);
+    };
     driver.command("file.new_endless");
     driver.command("subtool.pen.G-pen");
     driver.settle(4);
+    let brushes = std::env::var("SUE_ENDLESS_BRUSHES").unwrap_or_default();
+    let brushes: Vec<String> = (brushes.split(',').filter(|name| !name.is_empty()))
+        .map(|name| format!("subtool.{name}"))
+        .collect();
+    for name in &brushes {
+        command(&mut driver, name);
+        let points = wave(paint_middle(&driver.runtime), 200.0);
+        driver.step(vec![Event::PointerMoved(points[0])]);
+        driver.step(vec![Eye::press(points[0], true)]);
+        for at in &points {
+            driver.step(vec![Event::PointerMoved(*at)]);
+        }
+        driver.step(vec![Eye::press(points[60], false)]);
+        driver.settle(4);
+    }
+    let like: Vec<Line> = (lines(&driver.runtime.engine.world.arena).into_iter())
+        .map(|(_, line)| line)
+        .collect();
     let mut host = Real::new(&gpu);
     // What people get: no frame waits for an edit.
     sue_paint::wait_for_edits(sue_paint::Patience::Moment);
@@ -1076,7 +1118,11 @@ fn endless_cost() {
         sue_core::cores()
     );
     let ms = |time: Duration| format!("{:.1}", time.as_secs_f64() * 1000.0);
-    // Frames with what `events` has for them, then until all is there.
+    // Frames with what `events` has for them, then until all is there or
+    // `SUE_ENDLESS_WAIT` seconds are over.
+    let longest = std::env::var("SUE_ENDLESS_WAIT").ok();
+    let longest = longest.and_then(|v| v.parse().ok()).unwrap_or(60);
+    let longest = Duration::from_secs(longest);
     let mut run = |driver: &mut PaintDriver, name: &str, events: Vec<Vec<Event>>| {
         let began = Instant::now();
         let mut frames: Vec<Duration> = Vec::new();
@@ -1084,7 +1130,7 @@ fn endless_cost() {
             frames.push(real_frame(driver, &mut host, events));
         }
         let (moved, mut still, mut sharp) = (began.elapsed(), 0, began.elapsed());
-        while still < 20 && began.elapsed() < Duration::from_secs(60) {
+        while still < 20 && began.elapsed() < moved + longest {
             frames.push(real_frame(driver, &mut host, Vec::new()));
             if driver.ctx.has_requested_repaint() {
                 (still, sharp) = (0, began.elapsed());
@@ -1103,7 +1149,7 @@ fn endless_cost() {
         );
     };
     run(&mut driver, "an empty one, at rest", vec![Vec::new(); 60]);
-    let lines = many(levels);
+    let lines = many(levels, &like);
     let arena = &driver.runtime.engine.world.arena;
     let layer = arena
         .iter()
@@ -1120,16 +1166,10 @@ fn endless_cost() {
     let engine = &mut driver.runtime.engine;
     let edit = sue_wm::ArenaEdit(edit);
     engine.history.apply(&mut engine.world, edit).unwrap();
-    println!("{} cells", lines.len());
+    let count: usize = lines.values().map(Vec::len).sum();
+    println!("{count} lines in {} cells", lines.len());
     drop(lines);
     run(&mut driver, "read and shown", Vec::new());
-    let command = |driver: &mut PaintDriver, command: &str| {
-        let request = ShellRequest::AppletCommand {
-            applet: AppletId::new(sue_paint::ID).unwrap(),
-            command: command.to_owned(),
-        };
-        driver.runtime.request(request, &mut NoTextures, driver.now);
-    };
     command(&mut driver, "view.fit");
     run(&mut driver, "all of it (Fit)", Vec::new());
     let middle = paint_middle(&driver.runtime);
@@ -1196,10 +1236,12 @@ fn endless_cost() {
         let there = (0..180).map(|step| vec![wheel(if step < 90 { 24.0 } else { -24.0 })]);
         run(&mut driver, "moving the view for 3 s", there.collect());
     }
-    for (name, tool) in [
+    let usual = [
         ("a line", "subtool.pen.G-pen"),
         ("an eraser line", "tool.eraser"),
-    ] {
+    ];
+    let given = brushes.iter().map(|name| (&name[8..], name.as_str()));
+    for (name, tool) in usual.into_iter().chain(given) {
         command(&mut driver, tool);
         let points = wave(middle, 500.0);
         let mut stroke = vec![
@@ -1244,13 +1286,19 @@ fn endless_cost() {
         }
         stroke
     };
-    for (tool, name) in [
-        ("subtool.pen.G-pen", "a line while zooming"),
-        ("tool.pick.airbrush", "a soft one while zooming"),
-        ("tool.eraser", "an eraser line while zooming"),
-    ] {
+    let usual = [
+        ("subtool.pen.G-pen", "a line"),
+        ("tool.pick.airbrush", "a soft one"),
+        ("tool.eraser", "an eraser line"),
+    ];
+    let given = brushes.iter().map(|name| (name.as_str(), &name[8..]));
+    for (tool, name) in usual.into_iter().chain(given) {
         command(&mut driver, tool);
-        run(&mut driver, name, zoomed(1.0425));
+        run(
+            &mut driver,
+            &format!("{name} while zooming"),
+            zoomed(1.0425),
+        );
     }
     if only("SUE_ENDLESS_ZOOM") {
         return;

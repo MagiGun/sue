@@ -4,8 +4,9 @@
 //! points of a line, as on any layer: the stabilizer, the pressure
 //! curves, the starting and ending. What is kept is the line, not dabs:
 //! each point's size is its width there, and the color, the opacity and
-//! the hardness come along. A brush is as large on the screen as it says,
-//! whatever the zoom.
+//! the hardness come along. A brush that is more than an even round tip
+//! comes along whole, with what the pen did ([`Brushed`]). A brush is as
+//! large on the screen as it says, whatever the zoom.
 //!
 //! The view may move, turn and zoom while a line is drawn: the brush stays
 //! as large on the screen as it is, and what was drawn goes with the
@@ -14,19 +15,22 @@
 //! to whoever looks (see [`Line::part`]) and one step to undo.
 
 use std::collections::VecDeque;
+use std::sync::Arc;
 
 use egui::{Pos2, Rect};
 use sue_brush::input::{Carry, Device, Kind as Phase, Pipeline, Sample, Settings, StrokePoint};
 use sue_core::{Arena, EntityId, ReversibleTransaction};
-use sue_model::BrushPreset;
 use sue_model::brush::{BrushRegistry, param};
+use sue_model::{BrushPreset, picture};
+use sue_picture::endless::brush::{self, Before, Brush, Brushed, Pen, Reading, Spot, Turned};
 use sue_picture::endless::live::Live;
-use sue_picture::endless::{Cell, Kind, Knot, Line, fitted, store};
+use sue_picture::endless::{Cell, Kind, Knot, Line, fitted, fitted_pens, store};
 use sue_platform::stylus::{PenKind, PenSample, PenSource};
 use sue_wm::{AppletContext, ArenaEdit};
 
 use super::Plane;
 use super::place::{Lay, Matrix, is_still, put, share};
+use crate::brush::engine::is_plain;
 use crate::canvas::engine::{
     Correct, brush_of, contact_end, corrected_as, stopped_before_lift, stream_device,
 };
@@ -98,6 +102,27 @@ pub(crate) struct Stroke {
     solid: bool,
     /// It was worked out again and shows from its start.
     again: bool,
+    /// The brush it is painted with, when that is more than an even round
+    /// tip.
+    brush: Option<Ink>,
+}
+
+/// A brush a line is being painted with.
+#[derive(Debug)]
+struct Ink {
+    brush: Arc<Brush>,
+    reading: Reading,
+    /// The sub color.
+    sub: [f32; 3],
+    /// It lays paint on and on while the pen rests: how late it is, by the
+    /// pen's clock.
+    now: Option<f64>,
+    /// How the part that began last is painted, and how far that has come
+    /// where the next one begins.
+    last: Option<Arc<Brushed>>,
+    before: Before,
+    /// Where that part ended, in units of it.
+    end: Option<[f64; 2]>,
 }
 
 /// A part of a line.
@@ -108,28 +133,76 @@ struct Part {
     /// The points that stay, and how many of them show.
     knots: Vec<Knot>,
     shown: usize,
+    /// What the pen did at each of them, when the brush minds.
+    pens: Vec<Pen>,
+    /// How many units a point of the screen was when it began.
+    unit: f64,
+    /// The last point of the part before it, where it is there.
+    joint: Option<[f64; 2]>,
 }
 
 impl Part {
-    fn new(home: Cell) -> Self {
+    /// An empty one in `home`, where the screen lies as `lay`.
+    fn new(home: Cell, lay: &Lay) -> Self {
+        let unit = lay.onto(&home).map_or(1.0, |(_, scale)| scale);
         Self {
             home,
             knots: Vec::new(),
             shown: 0,
+            pens: Vec::new(),
+            unit,
+            joint: None,
         }
+    }
+
+    fn push(&mut self, (knot, pen): Spot, brushed: bool) {
+        self.knots.push(knot);
+        if brushed {
+            self.pens.push(pen);
+        }
+    }
+
+    /// Its points from `from` on.
+    fn spots(&self, from: usize) -> Vec<Spot> {
+        let pens = self.pens[from.min(self.pens.len())..].iter().copied();
+        (self.knots[from..].iter().copied())
+            .zip(pens.chain(std::iter::repeat(Pen::default())))
+            .collect()
     }
 }
 
-/// The knot `point` stands for, in units of the cell that `onto` leads to
-/// from the points of the screen.
-fn knot_of(point: &StrokePoint, (onto, scale): &(Matrix, f64)) -> Knot {
-    // Dabs lie over each other, as many as fit in one's size.
-    let dabs = (point.size / point.spacing.max(1e-3)).max(1.0);
-    let flow = 1.0 - (1.0 - point.flow.clamp(0.0, 1.0)).powf(dabs);
-    Knot {
-        at: put(onto, point.pos.map(f64::from)),
-        radius: f64::from(point.size.max(0.0)) * 0.5 * scale,
-        strength: (point.opacity * point.density * flow).clamp(0.0, 1.0),
+/// How the points of the screen lie in a cell.
+struct Onto {
+    by: Matrix,
+    scale: f64,
+    turn: Turned,
+}
+
+impl Onto {
+    fn new(lay: &Lay, home: &Cell) -> Option<Self> {
+        let (by, scale) = lay.onto(home)?;
+        let turn = Turned::of([[by[0][0], by[0][1]], [by[1][0], by[1][1]]]);
+        Some(Self { by, scale, turn })
+    }
+
+    /// The point of the line `point` of the screen stands for.
+    fn spot(&self, point: &StrokePoint, ink: Option<&Ink>) -> Spot {
+        let strength = ink.map_or_else(
+            || {
+                // Dabs lie over each other, as many as fit in one's size.
+                let dabs = (point.size / point.spacing.max(1e-3)).max(1.0);
+                let flow = 1.0 - (1.0 - point.flow.clamp(0.0, 1.0)).powf(dabs);
+                (point.opacity * point.density * flow).clamp(0.0, 1.0)
+            },
+            |ink| ink.reading.strength(point),
+        );
+        let knot = Knot {
+            at: put(&self.by, point.pos.map(f64::from)),
+            radius: f64::from(point.size.max(0.0)) * 0.5 * self.scale,
+            strength,
+        };
+        let pen = ink.map_or_else(Pen::default, |ink| ink.reading.pen(point, &self.turn));
+        (knot, pen)
     }
 }
 
@@ -143,9 +216,11 @@ impl Stroke {
         }
         let motion = self.lay.motion(&lay);
         if motion.is_some_and(|motion| is_still(&motion, viewport)) {
+            let rests = queue.is_empty();
             for sample in queue {
                 self.input(sample, None);
             }
+            self.rest(rests, later);
             return;
         }
         let Some((motion, whole)) = motion.and_then(|by| Some((by, Carry::new(by)?))) else {
@@ -173,6 +248,28 @@ impl Stroke {
                 .and_then(Carry::new);
             self.input(sample, since.as_ref());
         }
+    }
+
+    /// A frame went by, `later` seconds long, in which the pen stayed
+    /// where it was if it `rests`. A brush may lay paint all the while.
+    fn rest(&mut self, rests: bool, later: f64) {
+        let Some(now) = self.brush.as_mut().and_then(|ink| ink.now.as_mut()) else {
+            return;
+        };
+        *now = if rests { *now + later } else { self.last.time };
+        let time = (*now - self.raw.first().map_or(*now, |first| first.time)) as f32;
+        if rests
+            && !self.straight
+            && let (Some(knot), Some(pen)) = (self.part.knots.last(), self.part.pens.last())
+        {
+            let spot = (*knot, Pen { time, ..*pen });
+            self.part.push(spot, true);
+        }
+    }
+
+    /// Whether it goes on without the pen.
+    pub(super) fn goes_on_alone(&self) -> bool {
+        !self.lifted && self.brush.as_ref().is_some_and(|ink| ink.now.is_some())
     }
 
     fn input(&mut self, mut sample: Sample, since: Option<&Carry>) {
@@ -205,25 +302,33 @@ impl Stroke {
     /// Takes the points that stay from now on.
     fn take(&mut self) {
         let points = self.pipeline.take_committed();
-        let mut onto = self.lay.onto(&self.part.home);
+        let mut onto = Onto::new(&self.lay, &self.part.home);
+        let brushed = self.brush.is_some();
         for point in &points {
-            let knot = onto.as_ref().map(|onto| knot_of(point, onto));
-            self.solid &= knot.is_none_or(|knot| knot.strength > 0.99);
+            let spot = onto
+                .as_ref()
+                .map(|onto| onto.spot(point, self.brush.as_ref()));
+            self.solid &= spot.is_none_or(|(knot, _)| knot.strength > 0.99);
             let depth = self.lay.depth() - f64::from(point.wide.max(f32::MIN_POSITIVE)).log2();
             let off = depth - self.part.home.level as f64;
             let fits = !self.moved
-                || knot.is_some_and(|knot| {
+                || spot.is_some_and(|(knot, _)| {
                     (-OUT..=IN).contains(&off)
                         && knot.at.iter().all(|v| v.abs() < FAR)
                         && self.part.knots.len() < LONG
                 });
             if fits {
-                self.part.knots.extend(knot);
+                if let Some(spot) = spot {
+                    self.part.push(spot, brushed);
+                }
                 continue;
             }
             self.part_at(depth, off < 0.0, point.pos);
-            onto = self.lay.onto(&self.part.home);
-            (self.part.knots).extend(onto.as_ref().map(|onto| knot_of(point, onto)));
+            onto = Onto::new(&self.lay, &self.part.home);
+            if let Some(onto) = &onto {
+                let spot = onto.spot(point, self.brush.as_ref());
+                self.part.push(spot, brushed);
+            }
         }
     }
 
@@ -248,9 +353,50 @@ impl Stroke {
             let map = self.part.home.map(&home)?;
             Some(last.mapped(&map))
         });
-        let done = std::mem::replace(&mut self.part, Part::new(home));
+        let done = std::mem::replace(&mut self.part, Part::new(home, &self.lay));
+        if let Some(last) = last {
+            let pen = done.pens.last().copied().unwrap_or_default();
+            self.part.push((last, pen), self.brush.is_some());
+            self.part.joint = Some(last.at);
+        }
         self.done.push_back(done);
-        self.part.knots.extend(last);
+    }
+
+    /// How `part` of it is painted, without knots.
+    fn paint_of(&mut self, part: &Part) -> Line {
+        let mut paint = self.paint.clone();
+        if let Some(ink) = &mut self.brush {
+            let brushed = match (&ink.last, ink.end.take(), part.joint) {
+                (Some(last), Some(at), Some(to)) => last.on_from(at, to, part.unit, ink.before),
+                _ => {
+                    let brush = Arc::clone(&ink.brush);
+                    Brushed::new(brush, self.settings.seed, ink.sub, &part.home, part.unit)
+                }
+            };
+            let brushed = Arc::new(brushed);
+            ink.last = Some(Arc::clone(&brushed));
+            paint.brushed = Some(brushed);
+        }
+        paint
+    }
+
+    /// The line that `part` of it is kept as. Another part follows unless
+    /// it is the `last`.
+    fn kept(&self, part: &Part, last: bool) -> Line {
+        let Some(brushed) = self.brush.as_ref().and_then(|ink| ink.last.as_ref()) else {
+            return Line {
+                knots: fitted(&part.knots),
+                ..self.paint.clone()
+            };
+        };
+        let (knots, pens) = fitted_pens(&part.spots(0));
+        let mut brushed = brushed.along(&knots, &pens);
+        brushed.goes_on = !last;
+        Line {
+            brushed: Some(Arc::new(brushed)),
+            knots,
+            ..self.paint.clone()
+        }
     }
 
     /// The pen lifted at `at`.
@@ -285,22 +431,23 @@ impl Stroke {
         let mut pipeline = Pipeline::new(&self.preset, &BrushRegistry::standard(), self.settings);
         pipeline.push_all(&self.raw);
         self.pipeline = pipeline;
-        self.part = Part::new(self.part.home.clone());
+        self.part = Part::new(self.part.home.clone(), &self.lay);
         self.take();
         self.again = true;
     }
 
     /// What may still change of it, in the cell of the part being drawn.
-    fn tail(&mut self) -> Vec<Knot> {
+    fn tail(&mut self) -> Vec<Spot> {
         if self.lifted {
             return Vec::new();
         }
         if !self.straight {
-            let Some(onto) = self.lay.onto(&self.part.home) else {
+            let Some(onto) = Onto::new(&self.lay, &self.part.home) else {
                 return Vec::new();
             };
             let points = self.pipeline.preview_tail();
-            return points.iter().map(|point| knot_of(point, &onto)).collect();
+            let ink = self.brush.as_ref();
+            return points.iter().map(|point| onto.spot(point, ink)).collect();
         }
         // All of it, in the cell the pen is over.
         let mut pipeline = self.pipeline.clone();
@@ -311,21 +458,22 @@ impl Stroke {
         let mut points = pipeline.take_committed();
         points.extend(pipeline.preview_tail());
         if self.part.home != self.lay.cell {
-            self.part = Part::new(self.lay.cell.clone());
+            self.part = Part::new(self.lay.cell.clone(), &self.lay);
         }
-        let Some(onto) = self.lay.onto(&self.part.home) else {
+        let Some(onto) = Onto::new(&self.lay, &self.part.home) else {
             return Vec::new();
         };
-        let near = |(point, knot): &(&StrokePoint, Knot)| {
+        let near = |(point, (knot, _)): &(&StrokePoint, Spot)| {
             point.wide < WIDE && knot.at.iter().all(|v| v.abs() < OFF)
         };
-        let mut knots: Vec<Knot> = (points.iter().rev())
-            .map(|point| (point, knot_of(point, &onto)))
+        let ink = self.brush.as_ref();
+        let mut spots: Vec<Spot> = (points.iter().rev())
+            .map(|point| (point, onto.spot(point, ink)))
             .take_while(near)
-            .map(|(_, knot)| knot)
+            .map(|(_, spot)| spot)
             .collect();
-        knots.reverse();
-        knots
+        spots.reverse();
+        spots
     }
 
     /// Where the pen is on the screen.
@@ -420,6 +568,7 @@ impl SuePaint {
             opacity: 1.0,
             hardness: 1.0,
             knots: Vec::new(),
+            brushed: None,
         }
     }
 
@@ -442,7 +591,10 @@ impl SuePaint {
             return;
         };
         let straight = shift && cx.rice().get_bool("sue_paint.shift_line").unwrap_or(true);
-        let mut preset = brush.preset;
+        let whole = (!is_plain(&brush.preset)).then(|| Brush::of(brush.clone()));
+        let mut preset = (whole.as_ref())
+            .and_then(|whole| whole.for_pen())
+            .unwrap_or(brush.preset);
         preset.input.flick &= !straight;
         let size = sub.tip.size.max(0.5);
         // The pen's own landing rather than a mouse event that stands in
@@ -487,24 +639,38 @@ impl SuePaint {
                 .stroke_serial
                 .wrapping_mul(0x9e37_79b9_7f4a_7c15);
         let pipeline = Pipeline::new(&preset, &BrushRegistry::standard(), settings);
-        let paint = Line {
-            hardness: preset.value(param::HARDNESS).unwrap_or(1.0),
-            ..self.endless_paint(sub)
-        };
         let last = first
             .first()
             .copied()
             .unwrap_or_else(|| Sample::new(Phase::Down, [0.0; 2], self.clock.0));
+        let other = if self.sub_active { self.main } else { self.sub };
+        let ink = whole.and_then(|brush| {
+            Some(Ink {
+                reading: Reading::new(&brush, pipeline.extra_keys(), last.time)?,
+                sub: crate::color::unit(other),
+                now: brush.sprays_on().then_some(last.time),
+                brush,
+                last: None,
+                before: Before::default(),
+                end: None,
+            })
+        });
+        let paint = Line {
+            hardness: preset.value(param::HARDNESS).unwrap_or(1.0),
+            opacity: ink.as_ref().map_or(1.0, |ink| ink.reading.opacity()),
+            ..self.endless_paint(sub)
+        };
+        let lay = Lay::of(&place, viewport);
         let label = crate::localize(&sub.name);
         let mut stroke = Stroke {
             layer,
             edit: Edit::new(label.clone()),
             label,
             color: (paint.kind == Kind::Ink).then(|| self.drawing_color()),
-            solid: paint.is_hard(),
+            solid: paint.is_hard() && ink.is_none(),
             paint,
-            part: Part::new(place.cell.clone()),
-            lay: Lay::of(&place, viewport),
+            part: Part::new(place.cell.clone(), &lay),
+            lay,
             moved: false,
             preset,
             settings,
@@ -526,6 +692,7 @@ impl SuePaint {
             last,
             lifted: false,
             again: true,
+            brush: ink,
         };
         for sample in first {
             stroke.input(sample, None);
@@ -602,9 +769,9 @@ impl SuePaint {
         if let Some(plane) = self.doc_mut().and_then(|doc| doc.endless.as_mut()) {
             plane.lay(&mut stroke, &mut cx.world.arena);
             if stroke.first.is_some() {
-                let last = Part::new(stroke.part.home.clone());
+                let last = Part::new(stroke.part.home.clone(), &stroke.lay);
                 let last = std::mem::replace(&mut stroke.part, last);
-                plane.keep_part(&mut stroke, last, &mut cx.world.arena);
+                plane.keep_part(&mut stroke, last, true, &mut cx.world.arena);
             }
         }
         let color = stroke.color;
@@ -613,10 +780,7 @@ impl SuePaint {
                 cx.record(ArenaEdit(stroke.edit));
             }
         } else {
-            let line = Line {
-                knots: fitted(&stroke.part.knots),
-                ..stroke.paint
-            };
+            let line = stroke.kept(&stroke.part, true);
             let (layer, home) = (stroke.layer, stroke.part.home);
             self.endless_keep(layer, &home, vec![line], &stroke.label, cx);
         }
@@ -643,6 +807,9 @@ impl SuePaint {
             return;
         };
         let mut edit = Edit::new(label);
+        if let Some(picture) = picture::picture_of(&cx.world.arena, layer) {
+            edit = store::with_brushes(&cx.world.arena, edit, picture, &lines);
+        }
         let mut kept = Vec::new();
         let mut order = plane.next(layer);
         for line in lines {
@@ -688,7 +855,7 @@ fn sample_of(sample: &PenSample) -> Sample {
 pub(in crate::canvas) fn draws(tool: Tool) -> bool {
     matches!(
         tool,
-        Tool::Pen | Tool::Pencil | Tool::Brush | Tool::Airbrush | Tool::Eraser
+        Tool::Pen | Tool::Pencil | Tool::Brush | Tool::Airbrush | Tool::Decoration | Tool::Eraser
     )
 }
 
@@ -708,10 +875,19 @@ impl Plane {
                 continue;
             }
             self.show(stroke, &mut part, &[], true);
-            self.keep_part(stroke, part, arena);
+            if let Some(ink) = &mut stroke.brush {
+                let paint = Line {
+                    brushed: ink.last.clone(),
+                    ..stroke.paint.clone()
+                };
+                ink.before = brush::come(&paint, &part.spots(0)).unwrap_or_default();
+                ink.end = part.knots.last().map(|knot| knot.at);
+            }
+            self.keep_part(stroke, part, false, arena);
         }
         let tail = stroke.tail();
-        let mut part = std::mem::replace(&mut stroke.part, Part::new(Cell::default()));
+        let empty = Part::new(Cell::default(), &stroke.lay);
+        let mut part = std::mem::replace(&mut stroke.part, empty);
         self.show(stroke, &mut part, &tail, stroke.lifted);
         stroke.again = false;
         stroke.part = part;
@@ -719,11 +895,11 @@ impl Plane {
 
     /// Shows what is new of `part`, all there is of it when it is `whole`,
     /// and its `tail`.
-    fn show(&mut self, stroke: &Stroke, part: &mut Part, tail: &[Knot], whole: bool) {
+    fn show(&mut self, stroke: &mut Stroke, part: &mut Part, tail: &[Spot], whole: bool) {
         let shown = self.tiles.drawing();
         if stroke.again || shown.is_none_or(|live| *live.home() != part.home) {
             // Its start, or it was worked out again.
-            let paint = stroke.paint.clone();
+            let paint = stroke.paint_of(part);
             let live = Live::new(stroke.layer, paint, part.home.clone(), 0);
             let goes_on = stroke
                 .first
@@ -732,19 +908,26 @@ impl Plane {
             self.tiles.begin(live, goes_on);
             part.shown = 0;
         }
+        if stroke.brush.is_some() {
+            let more = part.spots(part.shown);
+            part.shown = part.knots.len();
+            self.tiles.brush_on(&more, tail, whole);
+            return;
+        }
         let from = part.shown.checked_sub(1).map(|at| part.knots[at]);
         let (more, used) = thinned(from, &part.knots[part.shown..], whole);
         part.shown += used;
         // What is too short yet to be told from straight, and the tail.
         let last = part.shown.checked_sub(1).map(|at| part.knots[at]);
         let mut rest = part.knots[part.shown..].to_vec();
-        rest.extend(tail);
+        rest.extend(tail.iter().map(|(knot, _)| *knot));
         let (tail, _) = thinned(last, &rest, true);
         self.tiles.go_on(&more, &tail);
     }
 
     /// Puts `part` of `stroke` into the document, on top of all others.
-    fn keep_part(&mut self, stroke: &mut Stroke, part: Part, arena: &mut Arena) {
+    /// Another part follows unless it is the `last`.
+    fn keep_part(&mut self, stroke: &mut Stroke, part: Part, last: bool, arena: &mut Arena) {
         if part.knots.len() < 2 {
             self.tiles.give_up();
             return;
@@ -754,8 +937,7 @@ impl Plane {
         let line = Line {
             order,
             part: u32::try_from(order - first + 1).unwrap_or(0),
-            knots: fitted(&part.knots),
-            ..stroke.paint.clone()
+            ..stroke.kept(&part, last)
         };
         if !line.is_whole() {
             self.tiles.give_up();
@@ -763,7 +945,10 @@ impl Plane {
         }
         let (cell, line) = store::settled(&part.home, line);
         let known = self.entity(arena, stroke.layer, &cell, &[]);
-        let edit = Edit::new(stroke.label.clone());
+        let mut edit = Edit::new(stroke.label.clone());
+        if let Some(picture) = picture::picture_of(arena, stroke.layer) {
+            edit = store::with_brushes(arena, edit, picture, [&line]);
+        }
         let (mut edit, id) = store::add(
             edit,
             stroke.layer,

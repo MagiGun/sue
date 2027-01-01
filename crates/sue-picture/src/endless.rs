@@ -14,6 +14,7 @@
 //! ([`store`]). [`World`] is what finds the lines of a place again, and
 //! [`tile`] paints one cell as pixels, the same pixels every time.
 
+pub mod brush;
 mod cell;
 mod cover;
 mod field;
@@ -25,6 +26,7 @@ pub mod live;
 mod paint;
 pub mod pick;
 pub mod places;
+mod print;
 mod reach;
 mod stamp;
 pub mod store;
@@ -36,7 +38,7 @@ pub mod view;
 mod tests;
 
 pub use cell::{Cell, Map, Whole};
-pub use fit::{corners, fitted, outline};
+pub use fit::{corners, fitted, fitted_pens, outline};
 pub use index::{Change, Gone, World};
 pub use line::{Kind, Knot, Line};
 pub use reach::Extent;

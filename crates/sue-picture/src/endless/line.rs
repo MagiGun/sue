@@ -1,5 +1,8 @@
 //! One line of an endless canvas and the pieces it is made of.
 
+use std::sync::Arc;
+
+use super::brush::Brushed;
 use super::cell::Map;
 
 /// One knot of a line, in units of the cell it is kept in.
@@ -115,6 +118,9 @@ pub struct Line {
     pub hardness: f32,
     /// An odd number of knots, at least three.
     pub knots: Vec<Knot>,
+    /// The brush it was drawn with and what the pen did, when that is more
+    /// than an even round tip.
+    pub brushed: Option<Arc<Brushed>>,
 }
 
 /// One curve of a line.
@@ -162,11 +168,24 @@ impl Line {
                     v.is_finite() && v.abs() < 1e6
                 })
             })
+            && (self.brushed.as_ref()).is_none_or(|brushed| brushed.is_whole(&self.knots))
     }
 
-    /// The box around all it lays, `[left, top, right, bottom]`.
+    /// How far past its own width it may lay something, in units.
+    pub(super) fn reach(&self) -> f64 {
+        self.brushed.as_ref().map_or(0.0, |brushed| brushed.reach)
+    }
+
+    /// The box around all it may lay, `[left, top, right, bottom]`.
     #[must_use]
     pub fn bounds(&self) -> [f64; 4] {
+        wider(self.body(), self.reach())
+    }
+
+    /// The box around its way, as wide as it is, whatever its brush
+    /// scatters past it.
+    #[must_use]
+    pub fn body(&self) -> [f64; 4] {
         around(&self.knots)
     }
 
@@ -212,6 +231,11 @@ pub(super) fn around(knots: &[Knot]) -> [f64; 4] {
         }
     }
     out
+}
+
+/// A box `by` wider on each side.
+pub(super) fn wider([left, top, right, bottom]: [f64; 4], by: f64) -> [f64; 4] {
+    [left - by, top - by, right + by, bottom + by]
 }
 
 /// Where a curve is at `t`, 0 to 1.

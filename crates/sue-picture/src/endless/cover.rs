@@ -35,6 +35,8 @@ pub struct Cover {
     pub(super) px: Vec<f32>,
     /// The runs of each row that have anything, a bit each.
     pub(super) runs: Vec<u64>,
+    /// The color of each pixel, when it is not that of the line.
+    pub(super) tint: Option<Vec<[u8; 3]>>,
 }
 
 impl Default for Cover {
@@ -42,6 +44,7 @@ impl Default for Cover {
         Self {
             px: vec![0.0; ROW * SIDE],
             runs: vec![0; SIDE],
+            tint: None,
         }
     }
 }
@@ -145,6 +148,7 @@ impl Cover {
                 self.px[at..at + RUN].fill(0.0);
             }
         }
+        self.tint = None;
     }
 
     /// Covers all of it by `share` at least.

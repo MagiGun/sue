@@ -19,6 +19,7 @@ use super::CELL;
 use super::cell::{Cell, Map};
 use super::cover::{ACROSS, Cover, ROW, SIDE, faded};
 use super::line::{Knot, Line, Piece, along, around, bend, halves};
+use super::print;
 
 /// How many levels in a line is no longer looked at itself.
 pub const DEEP: i64 = 20;
@@ -41,6 +42,8 @@ pub(super) enum Field {
 pub(super) struct Deep {
     pub line: Arc<Line>,
     pub parts: Vec<Field>,
+    /// Its color here, when it is not that of the line.
+    pub tint: Option<[f32; 3]>,
 }
 
 impl Field {
@@ -129,6 +132,7 @@ impl Deep {
         (!parts.is_empty()).then(|| Self {
             line: Arc::clone(&self.line),
             parts: needed(parts),
+            tint: self.tint,
         })
     }
 
@@ -136,6 +140,11 @@ impl Deep {
     /// [`DEEP`] levels further in.
     pub fn of(line: &Arc<Line>, home: &Cell, cell: &Cell) -> Option<Self> {
         let map = home.map(cell)?;
+        if line.brushed.is_some()
+            && let Some(deep) = Self::of_brush(line, &map)
+        {
+            return deep.parts.first().is_some().then_some(deep);
+        }
         // Every corner on its own, from where it is the middle of all.
         let corners = [[0, 0], [1, 0], [0, 1], [1, 1]].map(|[x, y]| Map {
             scale: map.scale,
@@ -189,7 +198,42 @@ impl Deep {
         (!parts.is_empty()).then(|| Self {
             line: Arc::clone(line),
             parts: needed(parts),
+            tint: None,
         })
+    }
+
+    /// The field of `line` if its brush can be painted with: what it lays
+    /// at each corner, and in which color about.
+    fn of_brush(line: &Arc<Line>, map: &Map) -> Option<Self> {
+        let mut v = [0.0; 4];
+        let mut tint = [0.0; 3];
+        for (v, corner) in v.iter_mut().zip([[0, 0], [1, 0], [0, 1], [1, 1]]) {
+            let at =
+                [0, 1].map(|axis| (f64::from(corner[axis]) * CELL - map.shift[axis]) / map.scale);
+            let (share, color) = print::closely(line, at)?;
+            *v = f64::from(share);
+            for (tint, c) in tint.iter_mut().zip(color) {
+                *tint += c * share;
+            }
+        }
+        let sum = v.iter().sum::<f64>() as f32;
+        let tint = tint.map(|c| c / sum.max(1e-9));
+        let same = tint
+            .iter()
+            .zip(&line.color)
+            .all(|(a, b)| (a - b).abs() < 2e-3);
+        Some(Self {
+            line: Arc::clone(line),
+            parts: Field::fade(v).into_iter().collect(),
+            tint: (!same).then_some(tint),
+        })
+    }
+
+    /// Whether nothing that was there before it shows any more.
+    pub fn hides(&self) -> bool {
+        self.full()
+            .is_some_and(|share| share * self.line.opacity >= 1.0)
+            && super::paint::blend(&self.line).is_none()
     }
 
     /// How strong the ink is if it is as strong all over the cell.
@@ -329,6 +373,9 @@ pub(super) fn inside(line: &Line, place: impl Fn(&Knot) -> Knot) -> bool {
 /// How strong the ink of `line` is all over the cell `map` leads to, if
 /// it covers all of it evenly and is looked at itself.
 pub(super) fn covers(line: &Line, map: &Map) -> Option<f32> {
+    if line.brushed.is_some() {
+        return None;
+    }
     let bounds = line.bounds();
     let wide = (bounds[2] - bounds[0]).min(bounds[3] - bounds[1]) * map.scale;
     if wide < CELL {

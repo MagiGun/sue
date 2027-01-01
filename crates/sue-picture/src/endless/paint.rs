@@ -2,12 +2,14 @@
 
 use std::sync::Arc;
 
+use sue_brush::paint::lay::Lay;
 use sue_core::EntityId;
 use sue_model::BlendMode;
 use sue_model::picture::LayerStyle;
 
 use super::cover::{Cover, ROW, RUN, Rect, SIDE};
 use super::line::Line;
+use super::print::joined;
 
 /// A color with its alpha multiplied in, 0 to 1.
 pub(super) type Px = [f32; 4];
@@ -76,8 +78,68 @@ pub(super) fn ink(line: &Line) -> Px {
     [r, g, b, line.opacity]
 }
 
+/// The brush of `line` has a blend mode of its own, or its paint goes
+/// behind what is there.
+pub(super) fn blend(line: &Line) -> Option<Lay> {
+    let brushed = line.brushed.as_ref().filter(|_| !line.kind.erases())?;
+    brushed.brush.lay()
+}
+
+/// What a line does to the pixels it covers, its colors and its way to
+/// meet them taken in.
+struct Look<'a> {
+    ink: Px,
+    erases: bool,
+    blend: Option<Lay>,
+    tint: Option<&'a [[u8; 3]]>,
+}
+
+impl<'a> Look<'a> {
+    /// That of `line` from the pixel `at` of `cover` on; `None` when it is
+    /// no more than an even ink.
+    fn of(line: &Line, cover: &'a Cover, at: usize) -> Option<Self> {
+        let out = Self {
+            ink: ink(line),
+            erases: line.kind.erases(),
+            blend: blend(line),
+            tint: cover.tint.as_deref().map(|tint| &tint[at..]),
+        };
+        (out.blend.is_some() || out.tint.is_some() && !out.erases).then_some(out)
+    }
+
+    /// What it does to the pixel `px`, the one `at` of them, which it
+    /// covers by `cover`.
+    fn stain(&self, px: Px, at: usize, cover: f32) -> Px {
+        let mut ink = self.ink;
+        if let Some(tint) = self.tint {
+            for (ink, v) in ink.iter_mut().zip(tint[at]) {
+                *ink = f32::from(v) * (1.0 / 255.0);
+            }
+        }
+        let Some(blend) = self.blend else {
+            return stain(px, cover, ink, self.erases);
+        };
+        let [r, g, b, opacity] = ink;
+        let [r, g, b, a] = blend.pixel(straight(px), cover * opacity, [r, g, b], false);
+        [r * a, g * a, b * a, a]
+    }
+}
+
 /// Lays `line`, covering what `cover` says, onto the pixels of a layer.
 pub(super) fn lay(pixels: &mut [Px], cover: &Cover, line: &Line) {
+    if let Some(look) = Look::of(line, cover, 0) {
+        for (row, runs) in cover.runs.iter().enumerate() {
+            let mut left = *runs;
+            while left != 0 {
+                let at = row * ROW + left.trailing_zeros() as usize * RUN;
+                left &= left - 1;
+                for at in (at..at + RUN).filter(|at| cover.px[*at] > 0.0) {
+                    pixels[at] = look.stain(pixels[at], at, cover.px[at]);
+                }
+            }
+        }
+        return;
+    }
     let (ink, erases) = (ink(line), line.kind.erases());
     for (row, runs) in cover.runs.iter().enumerate() {
         let mut left = *runs;
@@ -134,13 +196,27 @@ impl Wet<'_> {
     /// Lays it onto `pixels`, those of `row` from `from` on.
     pub fn stain(&self, row: usize, from: usize, pixels: &mut [Px]) {
         let (ink, erases) = (ink(self.line), self.line.kind.erases());
+        let adds = (self.line.brushed.as_ref()).is_some_and(|of| of.brush.adds_up());
         let at = row * ROW + from;
         let cover = &self.cover.px[at..][..pixels.len()];
+        if let Some(look) = Look::of(self.line, self.cover, at) {
+            let under = self.under.map(|under| &under.px[at..][..pixels.len()]);
+            for (x, (px, covered)) in pixels.iter_mut().zip(cover).enumerate() {
+                let under = under.map_or(0.0, |under| under[x]);
+                let covered = joined(*covered, under, adds);
+                if covered > under {
+                    let left = 1.0 - under * ink[3];
+                    *px = look.stain(*px, x, (covered - under) / left.max(1e-6));
+                }
+            }
+            return;
+        }
         if let Some(under) = self.under {
             let under = &under.px[at..][..pixels.len()];
             for ((px, covered), under) in pixels.iter_mut().zip(cover).zip(under) {
                 // What is missing of what they lay together.
-                if covered > under {
+                let covered = joined(*covered, *under, adds);
+                if covered > *under {
                     let left = 1.0 - under * ink[3];
                     *px = stain(*px, (covered - under) / left.max(1e-6), ink, erases);
                 }

@@ -104,7 +104,7 @@ pub(super) fn copies_of(text: &str) -> Vec<Copy2D> {
 }
 
 /// The bytes in hexadecimal digits.
-pub(super) fn hex(bytes: &[u8]) -> String {
+pub(crate) fn hex(bytes: &[u8]) -> String {
     const DIGITS: &[u8; 16] = b"0123456789abcdef";
     bytes
         .iter()
@@ -114,7 +114,7 @@ pub(super) fn hex(bytes: &[u8]) -> String {
 }
 
 /// The bytes `text` spells in hexadecimal digits.
-pub(super) fn unhex(text: &str) -> Option<Vec<u8>> {
+pub(crate) fn unhex(text: &str) -> Option<Vec<u8>> {
     let digit = |byte: u8| char::from(byte).to_digit(16).map(|digit| digit as u8);
     let (pairs, rest) = text.trim().as_bytes().as_chunks::<2>();
     if !rest.is_empty() {
@@ -159,7 +159,7 @@ fn curve_of(text: &str) -> Response {
 
 /// A brush the layer keeps, and what was worked out about it.
 #[derive(Debug)]
-pub(super) struct Known {
+pub(crate) struct Known {
     pub hash: ContentHash,
     pub brush: Arc<LineBrush>,
     /// Every picture it names is with it: Sue can paint with it.

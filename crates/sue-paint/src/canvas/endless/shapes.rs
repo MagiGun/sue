@@ -101,6 +101,7 @@ impl SuePaint {
             color: crate::color::unit(color),
             opacity: opacity.clamp(0.0, 1.0),
             hardness: 1.0,
+            brushed: None,
             knots,
         }
     }

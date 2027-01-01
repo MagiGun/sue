@@ -1,5 +1,6 @@
 //! From the many points of a drawn line to the few curves it is kept as.
 
+use super::brush::{Pen, Spot};
 use super::line::{Knot, along};
 
 /// How far a kept line may be from the drawn one, in units: less than a
@@ -11,6 +12,65 @@ const CORNER: f64 = 0.9;
 
 /// The most a single curve turns, in radians.
 const TURN: f64 = 0.8;
+
+/// A line on its way to the curves it is kept as.
+#[derive(Default)]
+struct Way {
+    knots: Vec<Knot>,
+    /// What the pen did at each knot that lies on it, when that matters.
+    pens: Vec<Pen>,
+}
+
+/// The knots of the curves through `points`, and what the pen did at each
+/// that lies on the way: between those it is about what lies between
+/// theirs.
+#[must_use]
+pub fn fitted_pens(points: &[Spot]) -> (Vec<Knot>, Vec<Pen>) {
+    /// So long in one place the pen rests, in seconds.
+    const REST: f32 = 0.02;
+    let mut out = Way::default();
+    let mut path: Vec<Knot> = Vec::with_capacity(points.len());
+    let mut pens: Vec<Pen> = Vec::with_capacity(points.len());
+    let mut rested = false;
+    for (knot, pen) in points {
+        let pen = pens.last().map_or(*pen, |last: &Pen| pen.led_on(last));
+        match (path.last_mut(), pens.last()) {
+            (Some(last), Some(was)) if apart(last, knot) < 1e-3 => {
+                if pen.time - was.time < REST && !rested {
+                    last.radius = last.radius.max(knot.radius);
+                    last.strength = last.strength.max(knot.strength);
+                    continue;
+                }
+                // A brush may go on all the while it rests.
+                let middle = last.mix(knot, 0.5).kept();
+                if rested {
+                    out.knots.truncate(out.knots.len() - 2);
+                    out.pens.pop();
+                } else {
+                    curves(&path, &pens, &mut out);
+                }
+                let here = *knot;
+                out.knots.extend([middle, here.kept()]);
+                out.pens.push(pen);
+                rested = true;
+                path = vec![here];
+                pens = vec![pen];
+            }
+            _ => {
+                rested = false;
+                path.push(*knot);
+                pens.push(pen);
+            }
+        }
+    }
+    curves(&path, &pens, &mut out);
+    if let ([only], [pen]) = (&out.knots[..], &out.pens[..]) {
+        let (only, pen) = (*only, *pen);
+        out.knots.extend([only; 2]);
+        out.pens.push(pen);
+    }
+    (out.knots, out.pens)
+}
 
 /// The knots of the curves through `points` (dense, as the pen's way
 /// comes from the brush): curves that meet without a kink but for the
@@ -29,22 +89,35 @@ pub fn fitted(points: &[Knot]) -> Vec<Knot> {
             _ => path.push(*point),
         }
     }
+    let mut out = Way::default();
+    curves(&path, &[], &mut out);
+    if out.knots.len() == 1 {
+        out.knots.extend([out.knots[0]; 2]);
+    }
+    out.knots
+}
+
+/// Puts the curves along `path` onto `out`, which ends at its first point
+/// unless it is empty.
+fn curves(path: &[Knot], pens: &[Pen], out: &mut Way) {
     let Some(first) = path.first() else {
-        return Vec::new();
+        return;
     };
-    let mut out = vec![first.kept()];
+    if out.knots.is_empty() {
+        out.knots.push(first.kept());
+        out.pens.extend(pens.first());
+    }
     if path.len() == 1 {
-        out.extend([first.kept(); 2]);
-        return out;
+        return;
     }
     let mut from = 0;
-    for corner in corners_of(&path).into_iter().chain([path.len() - 1]) {
+    for corner in corners_of(path).into_iter().chain([path.len() - 1]) {
         let run = &path[from..=corner];
         let last = run.len() - 1;
-        curve(run, way(run, 0), way(run, last), &mut out);
+        let pens = pens.get(from..=corner).unwrap_or_default();
+        curve(run, pens, [way(run, 0), way(run, last)], out);
         from = corner;
     }
-    out
 }
 
 /// The knots of the straight lines through `points`, each a corner.
@@ -175,13 +248,16 @@ fn corners_of(path: &[Knot]) -> Vec<usize> {
     found.into_iter().map(|(at, _)| at).collect()
 }
 
-/// Puts the curves along `path` onto `out`, which ends at its first
-/// point. `from` and `to` are the ways it leaves and arrives.
-fn curve(path: &[Knot], from: [f64; 2], to: [f64; 2], out: &mut Vec<Knot>) {
+/// Puts the curves along `path`, a run without a corner, onto `out`, which
+/// ends at its first point. `from` and `to` are the ways it leaves and
+/// arrives.
+fn curve(path: &[Knot], pens: &[Pen], [from, to]: [[f64; 2]; 2], out: &mut Way) {
     let (first, last) = (path[0], path[path.len() - 1]);
     let middle = path[path.len() / 2];
     if path.len() <= 2 {
-        out.extend([first.mix(&last, 0.5).kept(), last.kept()]);
+        out.knots
+            .extend([first.mix(&last, 0.5).kept(), last.kept()]);
+        out.pens.extend(pens.last());
         return;
     }
     if let Some(at) = bent_to(&first, &last, from, to) {
@@ -197,15 +273,22 @@ fn curve(path: &[Knot], from: [f64; 2], to: [f64; 2], out: &mut Vec<Knot>) {
             )
             .min(1.0) as f32,
         };
-        if follows(path, &[first, control, last]) {
-            out.extend([control.kept(), last.kept()]);
+        if follows(path, pens, &[first, control, last]) {
+            out.knots.extend([control.kept(), last.kept()]);
+            out.pens.extend(pens.last());
             return;
         }
     }
     let at = path.len() / 2;
     let through = way(path, at);
-    curve(&path[..=at], from, through, out);
-    curve(&path[at..], through, to, out);
+    let [before, after] = [0..=at, at..=path.len() - 1].map(|part| pens.get(part));
+    curve(
+        &path[..=at],
+        before.unwrap_or_default(),
+        [from, through],
+        out,
+    );
+    curve(&path[at..], after.unwrap_or_default(), [through, to], out);
 }
 
 /// Where a curve from `a` leaving along `from` to `b` arriving along `to`
@@ -229,11 +312,13 @@ fn bent_to(a: &Knot, b: &Knot, from: [f64; 2], to: [f64; 2]) -> Option<[f64; 2]>
     ((0.1..=0.9).contains(&on)).then_some(at)
 }
 
-/// Whether the curve stays near every point of `path`.
-fn follows(path: &[Knot], piece: &[Knot; 3]) -> bool {
+/// Whether the curve stays near every point of `path`, and what the pen
+/// did along it near what it did there.
+fn follows(path: &[Knot], pens: &[Pen], piece: &[Knot; 3]) -> bool {
     let whole: f64 = path.windows(2).map(|pair| apart(&pair[0], &pair[1])).sum();
     let mut gone = 0.0;
-    path.windows(2).all(|pair| {
+    let ends = pens.first().zip(pens.last());
+    path.windows(2).enumerate().all(|(at, pair)| {
         gone += apart(&pair[0], &pair[1]);
         let point = &pair[1];
         let mut t = gone / whole;
@@ -256,5 +341,6 @@ fn follows(path: &[Knot], piece: &[Knot; 3]) -> bool {
         apart(&here, point) <= NEAR
             && (here.radius - point.radius).abs() <= NEAR + point.radius * 0.01
             && (here.strength - point.strength).abs() <= 0.03
+            && ends.is_none_or(|(from, to)| from.mix(to, t as f32).is_near(&pens[at + 1]))
     })
 }

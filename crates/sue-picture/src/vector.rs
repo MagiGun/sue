@@ -36,7 +36,7 @@ mod index;
 pub mod kept;
 mod mend;
 mod sharp;
-mod store;
+pub(crate) mod store;
 pub mod transform;
 
 use edit::LineEdit;
@@ -1452,7 +1452,7 @@ impl EngineLine {
 
 /// The picture hashes `preset` names: its tip's, its dual brush's and its
 /// paper's.
-fn named_hashes(preset: &BrushPreset) -> Vec<ContentHash> {
+pub(crate) fn named_hashes(preset: &BrushPreset) -> Vec<ContentHash> {
     let mut out = Vec::new();
     if let TipSource::Images { pictures, .. } = &preset.tip {
         out.extend(pictures.iter().filter_map(|p| match p {

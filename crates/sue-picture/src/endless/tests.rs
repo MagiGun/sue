@@ -84,6 +84,7 @@ pub(super) fn line(color: [f32; 3], knots: Vec<Knot>) -> Line {
         opacity: 1.0,
         hardness: 1.0,
         knots,
+        brushed: None,
     }
 }
 

@@ -15,7 +15,7 @@ use sue_model::picture::{self, LayerKind, LayerStyle};
 use super::CELL;
 use super::cell::{Cell, Map, Whole};
 use super::field::{DEEP, Deep};
-use super::line::{Line, around};
+use super::line::{Line, around, wider};
 use super::pick::{Numbers, Placed};
 use super::store;
 
@@ -174,7 +174,9 @@ pub(super) fn reached(line: &Line) -> HashSet<[i64; 2]> {
     if line.kind.is_filled() {
         add(line.bounds());
     } else {
-        line.pieces().for_each(|piece| add(around(&piece)));
+        let reach = line.reach();
+        line.pieces()
+            .for_each(|piece| add(wider(around(&piece), reach)));
     }
     out
 }
@@ -368,10 +370,7 @@ impl Layer {
             }
             here.sort_by_key(|deep| deep.line.order);
             // Nothing under full, opaque ink shows ever again.
-            if let Some(last) = here
-                .iter()
-                .rposition(|deep| deep.full().is_some_and(|s| s * deep.line.opacity >= 1.0))
-            {
+            if let Some(last) = here.iter().rposition(Deep::hides) {
                 here.drain(..last);
             }
             fields = Arc::new(here);
@@ -421,6 +420,8 @@ pub struct World {
     stamp: u64,
     /// Layers that are gone. Letting go of many lines takes a while.
     gone: Vec<Layer>,
+    /// The brushes lines are drawn with.
+    brushes: store::Brushes,
 }
 
 /// Layers a [`World`] has done with.
@@ -448,6 +449,7 @@ impl World {
         }
         self.revision = Some(arena.revision());
         let mut paper = None;
+        self.brushes.follow(arena, picture);
         let mut before = std::mem::take(&mut self.layers);
         let order: Vec<EntityId> = before.iter().map(|layer| layer.id).collect();
         for id in picture::layers(arena, picture) {

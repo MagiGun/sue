@@ -104,6 +104,7 @@ impl World {
             color,
             opacity,
             hardness: 1.0,
+            brushed: None,
             knots: knots.collect(),
         };
         self.lines.entry(sheet.cell.clone()).or_default().push(line);

@@ -16,6 +16,7 @@ use super::CELL;
 use super::cell::{Cell, Map};
 use super::cover::{Cover, Marks, ROW, RUN, SIDE};
 use super::live::Live;
+use super::print::joined;
 
 /// How many levels back it is known.
 const KEPT: usize = 4;
@@ -118,8 +119,9 @@ fn sampled(from: &Cover, map: &Map, out: &mut Option<Cover>) {
 }
 
 impl Cover {
-    /// Covers all that `other` does at least.
-    pub(super) fn with(&mut self, other: &Self) {
+    /// Covers what `other` does too: at least as much, or on top of what it
+    /// does itself when the two `add` up.
+    pub(super) fn with(&mut self, other: &Self, add: bool) {
         for (row, runs) in other.runs.iter().enumerate() {
             let mut left = *runs;
             self.runs[row] |= runs;
@@ -128,7 +130,7 @@ impl Cover {
                 left &= left - 1;
                 let more = &other.px[at..at + RUN];
                 for (px, more) in self.px[at..at + RUN].iter_mut().zip(more) {
-                    *px = px.max(*more);
+                    *px = joined(*px, *more, add);
                 }
             }
         }
