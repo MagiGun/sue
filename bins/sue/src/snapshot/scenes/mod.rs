@@ -226,6 +226,11 @@ pub(super) fn run(tour: &mut Tour<'_>) -> Result<(), String> {
     if std::env::var("SUE_SNAPSHOT_ONLY").as_deref() == Ok("endless") {
         return endless::scenes(tour);
     }
+    // `SUE_SNAPSHOT_ONLY=endless-brushes` paints on one with many brushes
+    // and looks at the paint from close by.
+    if std::env::var("SUE_SNAPSHOT_ONLY").as_deref() == Ok("endless-brushes") {
+        return endless::brushes(tour);
+    }
     // `SUE_SNAPSHOT_ONLY=gpu` compares the canvas composited on the
     // graphics card with the processor's, on the README's pictures.
     if std::env::var("SUE_SNAPSHOT_ONLY").as_deref() == Ok("gpu") {

@@ -4,6 +4,8 @@
 //! night in one of its spots. Then lines drawn with the pen down there,
 //! all of it again by Fit, the question of the export, the New dialog,
 //! Sue START, and the same canvas on a tablet and on a phone.
+//! `SUE_SNAPSHOT_ONLY=endless-brushes`: one painted on with many brushes,
+//! then a part of it from four and from 32 times as close.
 
 use std::collections::HashMap;
 use std::f64::consts::{PI, TAU};
@@ -491,6 +493,90 @@ fn pick(tour: &mut Tour<'_>, middle: Pos2) -> Result<(), String> {
     tour.paint_command("select.none");
     tour.paint_command("subtool.pen.G-pen");
     rest(tour);
+    Ok(())
+}
+
+/// Types `to` into the hex code under the color wheel, which shows `from`.
+fn hex(tour: &mut Tour<'_>, from: &str, to: &str) -> Result<(), String> {
+    let key = |key, modifiers| Event::Key {
+        key,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers,
+    };
+    click_text(tour, from)?;
+    let input = &mut tour.camera.input;
+    input.push(vec![key(egui::Key::A, egui::Modifiers::COMMAND)]);
+    input.push(vec![Event::Text(to.to_owned())]);
+    input.push(vec![key(egui::Key::Enter, egui::Modifiers::NONE)]);
+    rest(tour);
+    Ok(())
+}
+
+/// A canvas with a stroke of each of many brushes, and two looks at the
+/// paint from close by.
+pub(super) fn brushes(tour: &mut Tour<'_>) -> Result<(), String> {
+    const STROKES: [(&str, &str); 18] = [
+        ("pencil.Pencil", "#3a3a44"),
+        ("pencil.Charcoal", "#22222a"),
+        ("pencil.Chalk", "#3f7f6a"),
+        ("pencil.Crayon", "#c8503c"),
+        ("pencil.Pastel", "#d98a4a"),
+        ("pen.Calligraphy", "#26324f"),
+        ("brush.Gouache", "#2f6f9f"),
+        ("brush.Round_watercolor_brush", "#3c8fc0"),
+        ("brush.Wet_wash", "#b0577f"),
+        ("brush.Oil_paint", "#8a5a2c"),
+        ("brush.Dry_ink", "#1e1e24"),
+        ("brush.Pointillism", "#d0603a"),
+        ("airbrush.Spray", "#5a6fb0"),
+        ("decoration.Leaves", "#4f7f3a"),
+        ("decoration.Flowers", "#c0507a"),
+        ("decoration.Brick_wall", "#7f4a3a"),
+        ("decoration.Rope", "#6b5230"),
+        ("decoration.Stars", "#c09a30"),
+    ];
+    super::open_paint(tour);
+    tour.settle();
+    let (edit, _) = store::create("Every Brush", sue_core::Color::srgb8(255, 255, 255))?;
+    tour.runtime
+        .with_context(&mut tour.camera.painter, tour.camera.now, |cx| {
+            cx.apply(ArenaEdit(edit)).map_err(|error| error.to_string())
+        })?;
+    rest(tour);
+    tour.paint_command("view.actual");
+    rest(tour);
+    let paint = tour.paint.clone();
+    let room = tour.runtime.applets.get(&paint);
+    let room = room.and_then(|applet| applet.notice_room());
+    let middle = room.ok_or("no canvas")?.center();
+    let mut shown = "#000000".to_owned();
+    for (index, (brush, color)) in STROKES.iter().enumerate() {
+        tour.paint_command(&format!("subtool.{brush}"));
+        hex(tour, &shown, color)?;
+        shown = (*color).to_owned();
+        let place = vec2((index % 3) as f32 - 1.0, (index / 3) as f32 - 2.5);
+        let at = middle + place * vec2(262.0, 122.0);
+        let points = (0..=60).map(|step| {
+            let t = step as f32 / 60.0 * 2.0 - 1.0;
+            at + vec2(t * 100.0, (t * 4.6).sin() * 30.0)
+        });
+        stroke(tour, points.collect());
+    }
+    tour.paint_command("subtool.pen.G-pen");
+    tour.shoot("endless-brushes-1")?;
+    // Around the crayon.
+    let crayon = middle + vec2(-262.0, -1.5 * 122.0);
+    for (name, levels) in [("endless-brushes-2", 2), ("endless-brushes-3", 3)] {
+        let input = &mut tour.camera.input;
+        input.push(vec![Event::PointerMoved(crayon)]);
+        for _ in 0..levels {
+            input.push(vec![Event::Zoom(2.0)]);
+        }
+        rest(tour);
+        tour.shoot(name)?;
+    }
     Ok(())
 }
 
