@@ -422,6 +422,8 @@ fn quick_filter_over_all_layers_waits_for_the_merged_one() {
     assert!(!layers.contains(&merged));
     let filled = pixels(&driver, layers[layers.len() - 1]).clone();
     let before = pixels(&driver, merged).clone();
+    let first = before.bytes().unwrap_or_default().get(..3).map(Vec::from);
+    assert_eq!(first, Some(vec![0x33, 0x66, 0x99]), "the color typed");
     driver.step(vec![key(egui::Key::Enter, Modifiers::NONE)]);
     until(&mut driver, steps + 2);
     assert!(pixels(&driver, merged) != &before, "the merged layer");

@@ -140,6 +140,11 @@ impl SuePaint {
             return;
         }
         let angle = pointer.map_or(0.0, |pointer| turn_angle(&turn, pointer));
+        if angle == 0.0 {
+            // Straight, it is the one that was dragged.
+            self.select_box(&turn.sub, turn.op, [turn.from, turn.to], size);
+            return;
+        }
         let mut shape = Selection::new(size[0], size[1]);
         shape.polygon(&turn_outline(&turn, angle), Op::Replace);
         self.select_shape(&shape, turn.op, turn.sub.area_aa);
@@ -247,6 +252,12 @@ impl SuePaint {
             });
             return;
         }
+        self.select_box(sub, op, [from, to], size);
+    }
+
+    /// Selects the rectangle or ellipse between `from` and `to` (picture
+    /// pixels), combined as `op` says.
+    fn select_box(&mut self, sub: &SubTool, op: Op, [from, to]: [Pos2; 2], size: [u32; 2]) {
         let mut shape = Selection::new(size[0], size[1]);
         let (min, max) = (from.min(to), from.max(to));
         if let Some(block) = pixels::dragged(sub, [from.x, from.y], [to.x, to.y]) {

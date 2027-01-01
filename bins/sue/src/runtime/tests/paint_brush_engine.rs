@@ -214,6 +214,11 @@ fn every_built_in_brush_paints_through_the_engine_and_ends_no_wider_than_its_bod
             driver.settle(2);
         }
         for sub in toolbox.subs(tool) {
+            // The Shade pen changes colors that are there; it has tests of
+            // its own.
+            if sub.brush_rows.pixel.is_some_and(|tip| tip.shade) {
+                continue;
+            }
             driver.command(&pick(tool, &sub.name));
             driver.settle(2);
             let preset = sue_paint::brush::engine::builtin(tool.id(), &sub.name)

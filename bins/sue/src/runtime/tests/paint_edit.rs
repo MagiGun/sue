@@ -419,8 +419,7 @@ fn sue_paint_lasso_fill_close_and_fill_and_copy_stamp_paint() {
     // Close and fill: nothing closed off on a new layer, then a ring
     // drawn with the pen fills inside.
     command(&mut runtime, "layer.new");
-    // Close and fill, the third: from the fourth, round past the fifth.
-    sub(&mut runtime, "tool.fill", 4);
+    command(&mut runtime, "subtool.fill.Close_and_fill");
     let around = ring(middle + vec2(80.0, 0.0), 50.0);
     drag(&mut runtime, &mut step, &around, plain);
     assert_eq!(painted(&runtime), lasso, "no lines, nothing closed off");

@@ -346,7 +346,7 @@ fn sue_paint_shrink_selection_hugs_what_is_drawn_inside_the_lasso() {
     // share is about 0.09 of the square.
     let square = {
         canvas.undo();
-        canvas.sub("tool.selection", 2);
+        canvas.command("subtool.selection.Lasso");
         canvas.trace(&points);
         canvas.command("edit.fill");
         canvas.painted(filled_layer)

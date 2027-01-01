@@ -1024,7 +1024,9 @@ fn preset_list(ui: &mut Ui, new: &mut NewDialog, list_width: f32, compact: bool,
         Vec::new()
     };
     names.extend(anims.iter().map(AnimationPreset::name));
-    let library: Vec<Preset> = presets.for_target(NEW_PRESET_TARGET).cloned().collect();
+    let mut library: Vec<Preset> = presets.for_target(NEW_PRESET_TARGET).cloned().collect();
+    // People's own come first: they made them to use them.
+    library.sort_by_key(|preset| !new.own.iter().any(|own| own.name == preset.name));
     names.extend(library.iter().map(|preset| preset.name.clone()));
     let mut chosen = new
         .preset

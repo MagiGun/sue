@@ -45,6 +45,7 @@ custom-brushes = Custom
 
 brush-group-pen = Pen
 brush-group-marker = Marker
+brush-group-pixel = Pixel
 brush-group-pencil = Pencil
 brush-group-pastel = Pastel
 brush-group-watercolor = Watercolor
