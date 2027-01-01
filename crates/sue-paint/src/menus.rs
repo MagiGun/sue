@@ -592,6 +592,21 @@ pub fn menus() -> Vec<Menu> {
                 item("edit.luma_to_alpha"),
                 SEP,
                 sub(
+                    &tr!("pixel-art"),
+                    vec![
+                        item("pixel.outline"),
+                        item("pixel.enlarge_2"),
+                        item("pixel.enlarge_3"),
+                        item("pixel.enlarge_4"),
+                        SEP,
+                        item("pixel.reduce"),
+                        item("pixel.replace_everywhere"),
+                        SEP,
+                        item("pixel.set_from_layer"),
+                        item("pixel.set_from_picture"),
+                    ],
+                ),
+                sub(
                     &tr!("tonal-correction"),
                     vec![
                         item("filter.brightness"),
@@ -1176,6 +1191,14 @@ pub fn menus() -> Vec<Menu> {
                 item("view.grid_settings"),
                 item("view.ruler_bar"),
                 item("view.pixel_grid"),
+                sub(
+                    &tr!("tiled"),
+                    vec![
+                        item("view.tiled_across"),
+                        item("view.tiled_down"),
+                        item("view.tiled_both"),
+                    ],
+                ),
                 item("view.crop_frame"),
                 item("view.bleed"),
                 item("view.page_image"),

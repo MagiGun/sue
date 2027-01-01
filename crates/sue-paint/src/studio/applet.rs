@@ -140,7 +140,7 @@ impl SueApplet for SuePaint {
             RiceDeclaration::new(
                 "sue_paint.shift_line",
                 RiceParameter::Bool { value: true },
-                "Shift and drag draws a straight line, shown as it is drawn (Preferences, Tools)",
+                "Shift and drag draws a straight line; Shift and a click draws one from the end of the last stroke (Preferences, Tools)",
             )
             .labeled("Shift for straight lines"),
             RiceDeclaration::new(
@@ -763,6 +763,8 @@ impl SueApplet for SuePaint {
         use sue_wm::icons::Icon;
         let mut templates: Vec<sue_wm::FileTemplate> = crate::dialogs::new_presets()
             .for_target(crate::dialogs::NEW_PRESET_TARGET)
+            // The sizes for pixel art stand in the New dialog only.
+            .filter(|preset| preset.values.get(crate::dialogs::PIXEL).is_none())
             .map(|preset| {
                 // Short labels fit the wheel's wedges.
                 let (label, icon) = match preset.name.as_str() {

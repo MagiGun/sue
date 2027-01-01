@@ -235,10 +235,29 @@ impl GradientMap {
         map
     }
 
+    /// The colors and opacities of the two stops that [`Self::at`] mixes
+    /// at `light`, and how much of the second it takes, 0 to 1.
+    #[must_use]
+    pub fn between(&self, light: f32) -> ([[f32; 4]; 2], f32) {
+        self.pair_at(self.mix.eval(light.clamp(0.0, 1.0)).clamp(0.0, 1.0))
+    }
+
     /// The color and opacity at `t` (0 to 1) along the bar, before the
     /// mixing curve: straight, 0 to 1.
     #[must_use]
     pub fn raw_at(&self, t: f32) -> [f32; 4] {
+        let ([a, b], k) = self.pair_at(t);
+        if k <= 0.0 {
+            return a;
+        }
+        if k >= 1.0 {
+            return b;
+        }
+        [0, 1, 2, 3].map(|channel| a[channel] + (b[channel] - a[channel]) * k)
+    }
+
+    /// The stops round `t` and how far between them it lies.
+    fn pair_at(&self, t: f32) -> ([[f32; 4]; 2], f32) {
         let stops = self.stops();
         let unit = |stop: &Stop| {
             [
@@ -249,24 +268,23 @@ impl GradientMap {
             ]
         };
         let (Some(first), Some(last)) = (stops.first(), stops.last()) else {
-            return [0.0; 4];
+            return ([[0.0; 4]; 2], 0.0);
         };
         if t <= first.at {
-            return unit(first);
+            return ([unit(first); 2], 0.0);
         }
         if t >= last.at {
-            return unit(last);
+            return ([unit(last); 2], 0.0);
         }
         for pair in stops.windows(2) {
             let (low, high) = (&pair[0], &pair[1]);
             if t <= high.at {
                 let span = (high.at - low.at).max(1e-6);
                 let k = ((t - low.at) / span).clamp(0.0, 1.0);
-                let (a, b) = (unit(low), unit(high));
-                return [0, 1, 2, 3].map(|channel| a[channel] + (b[channel] - a[channel]) * k);
+                return ([unit(low), unit(high)], k);
             }
         }
-        unit(last)
+        ([unit(last); 2], 0.0)
     }
 
     /// The color and opacity a pixel of brightness `light` (0 to 1) takes:

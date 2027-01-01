@@ -30,8 +30,8 @@ mod tones;
 
 pub use band::{Band, change_height};
 pub use convert::{
-    drawn_height, fitted, flip_canvas, rasterize, resample, resize_canvas, resize_rgba,
-    resize_rgba_rows, rotate_canvas, shifted, vectorize,
+    drawn_height, fitted, flip_canvas, rasterize, resample, resample_hard, resize_canvas,
+    resize_rgba, resize_rgba_rows, rotate_canvas, shifted, vectorize,
 };
 pub(crate) use convert::{mirrored, turned};
 pub use folders::{
@@ -40,9 +40,9 @@ pub use folders::{
 };
 pub use grays::{color_grays, coloring};
 pub use kinds::{
-    FILL_COLOR, FILL_LAYER, GRADIENT_ASPECT, GRADIENT_EDGE, GRADIENT_FROM_X, GRADIENT_FROM_Y,
-    GRADIENT_LAYER, GRADIENT_SHAPE, GRADIENT_STOPS, GRADIENT_TO_X, GRADIENT_TO_Y, Gradient,
-    MATERIAL_ANGLE, MATERIAL_IMAGE, MATERIAL_IMAGE_CLASS, MATERIAL_LAYER, MATERIAL_SCALE,
+    FILL_COLOR, FILL_LAYER, GRADIENT_ASPECT, GRADIENT_DITHER, GRADIENT_EDGE, GRADIENT_FROM_X,
+    GRADIENT_FROM_Y, GRADIENT_LAYER, GRADIENT_SHAPE, GRADIENT_STOPS, GRADIENT_TO_X, GRADIENT_TO_Y,
+    Gradient, MATERIAL_ANGLE, MATERIAL_IMAGE, MATERIAL_IMAGE_CLASS, MATERIAL_LAYER, MATERIAL_SCALE,
     MATERIAL_TILE, MATERIAL_X, MATERIAL_Y, Placement, material_image, new_fill_layer,
     new_gradient_layer, new_material_layer, set_gradient,
 };

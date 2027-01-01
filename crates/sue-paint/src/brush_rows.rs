@@ -713,6 +713,7 @@ mod tests {
             correction_by_scale: false,
             bezier: true,
             overflow: Some(AntiOverflow::default()),
+            pixel: None,
         };
         let mut b = crate::canvas::engine::behaviours_of(&sub);
         b.sharp_angles = false;

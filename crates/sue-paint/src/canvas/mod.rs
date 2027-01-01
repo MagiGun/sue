@@ -41,7 +41,7 @@ mod pick;
 mod place;
 mod pose_drop;
 pub(crate) mod puppet;
-mod shape;
+pub(crate) mod shape;
 pub(crate) use shape::FigureDraft;
 pub(crate) use status::ENDLESS_STEP;
 pub(crate) use tools::three::PoseControls;
@@ -49,7 +49,7 @@ pub(crate) mod stage;
 mod status;
 mod tabs;
 mod tools;
-mod view;
+pub(crate) mod view;
 mod window;
 
 /// What surrounds the view in the canvas column.

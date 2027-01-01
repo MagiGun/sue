@@ -94,6 +94,9 @@ pub(crate) fn write_sections<'a>(items: impl Iterator<Item = (&'a str, Vec<Strin
 pub(crate) struct Extras {
     /// Distinguish new marks even when the host reports the same time for both.
     pub stroke_serial: u64,
+    /// The picture the last stroke was drawn on and where in it the
+    /// stroke ended: a click with Shift draws on from there.
+    pub stroke_end: Option<(sue_core::EntityId, [f32; 2])>,
     /// Strokes that lifted before the current contact.
     pub strokes: crate::canvas::engine::Lane,
     /// Filtering and favorites in the 3D Tool Property palette.

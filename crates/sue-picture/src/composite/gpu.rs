@@ -456,6 +456,7 @@ fn bake_reason(layer: &Layer<'_>, depth: usize) -> Option<&'static str> {
     let effects = &layer.effects;
     match &layer.source {
         Source::Material { .. } => Some("material layers"),
+        Source::Gradient(gradient) if gradient.look.dither.is_some() => Some("dithered gradients"),
         Source::Raster { raster, .. } if raster.format() == PixelFormat::RgbaF32 => {
             Some("float pixels")
         }

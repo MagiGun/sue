@@ -19,6 +19,7 @@ use sue_wm::ui::tokens::Space;
 use sue_wm::{AppletContext, ArenaEdit, Call, Theme};
 
 use crate::doc;
+use crate::pixel_art::figure;
 use crate::studio::{Gesture, SuePaint};
 use crate::tools::SubTool;
 use crate::vector::{self, Erase, Line, Mend, Restyle, kept};
@@ -590,11 +591,16 @@ impl SuePaint {
             crate::color::unit(self.drawing_color()),
             crate::color::unit(if self.sub_active { self.main } else { self.sub }),
         ];
-        let mut line = vector::figure_engine_line(&local, tip, colors, corners);
+        let mut line = if figure::whole(sub) {
+            vector::figure_pixel_line(&local, (tip, figure::tip(sub, true)), colors, corners)
+        } else {
+            vector::figure_engine_line(&local, tip, colors, corners)
+        };
         if self.vector_magnet {
             let reach = self.magnet_reach(tip.size);
             kept::snap_ends(&mut line, mend.start(), reach);
         }
+        let line = self.tiled_line(line, &cx.world.arena);
         let changed = mend.show(&mut cx.world.arena, vector::with_line(mend.start(), line));
         self.refresh_lines(&cx.world.arena, info.id, &changed);
         self.keep_mended(mend, &sub.name, cx);

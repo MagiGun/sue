@@ -21,6 +21,7 @@ use super::{flag, when};
 use crate::canvas::crisp::SHARP_LINES;
 use crate::dialogs::Dialog;
 use crate::doc;
+use crate::pixel_art::tiled::Tiled;
 use crate::studio::{Readout, ReadoutOf, SuePaint};
 use sue_io::press::Plate;
 
@@ -321,6 +322,38 @@ switch!(page_image, page_image_on, page_image);
 switch!(tone_area, tone_area_on, tone_area);
 doc_switch!(snap_ruler, snap_ruler_on, snap_ruler);
 doc_switch!(snap_special, snap_special_on, ruler_on);
+
+/// The ways of View, Tiled.
+const ACROSS: Tiled = Tiled {
+    across: true,
+    down: false,
+};
+const DOWN: Tiled = Tiled {
+    across: false,
+    down: true,
+};
+const BOTH: Tiled = Tiled {
+    across: true,
+    down: true,
+};
+
+/// Shows the picture tiled `so`, or alone again when it is.
+fn tile(paint: &mut SuePaint, so: Tiled) {
+    if let Some(doc) = paint.doc_mut() {
+        doc.tiled = if doc.tiled == so {
+            Tiled::default()
+        } else {
+            so
+        };
+    }
+}
+
+fn tiled_on(paint: &SuePaint, facts: &Facts<'_>, so: Tiled) -> ItemState {
+    match paint.doc() {
+        Some(doc) if !paint.endless(facts.arena) => flag(doc.tiled == so),
+        _ => ItemState::off(),
+    }
+}
 
 fn profile_preview(paint: &mut SuePaint, _: &mut AppletContext<'_>, _: Call<'_>) {
     paint.proof_on = !paint.proof_on;
@@ -802,6 +835,31 @@ pub(super) const COMMANDS: &[Command<SuePaint>] = &[
     c("view.ruler_bar", "ruler-bar", "tool-ruler", ruler_bar)
         .keys("Ctrl+R")
         .state(ruler_bar_on),
+    c(
+        "view.tiled_across",
+        "tiled-across",
+        "view-grid",
+        |paint, _, _| tile(paint, ACROSS),
+    )
+    .state(|paint, facts, _| tiled_on(paint, facts, ACROSS)),
+    c(
+        "view.tiled_down",
+        "tiled-down",
+        "view-grid",
+        |paint, _, _| {
+            tile(paint, DOWN);
+        },
+    )
+    .state(|paint, facts, _| tiled_on(paint, facts, DOWN)),
+    c(
+        "view.tiled_both",
+        "tiled-both",
+        "view-grid",
+        |paint, _, _| {
+            tile(paint, BOTH);
+        },
+    )
+    .state(|paint, facts, _| tiled_on(paint, facts, BOTH)),
     c(
         "view.pixel_grid",
         "pixel-grid",

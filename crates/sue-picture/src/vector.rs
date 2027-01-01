@@ -2126,7 +2126,30 @@ pub fn figure_engine_line(
     colors: [[f32; 3]; 2],
     corners: bool,
 ) -> Line {
+    figure_line_of(points, (tip, None), colors, corners)
+}
+
+/// [`figure_engine_line`] in whole pixels, drawn with the pixel tip
+/// `pixel` of `tip`'s size.
+#[must_use]
+pub fn figure_pixel_line(
+    points: &[[f32; 2]],
+    (tip, pixel): (Tip, sue_brush::pixel::PixelTip),
+    colors: [[f32; 3]; 2],
+    corners: bool,
+) -> Line {
+    figure_line_of(points, (tip, Some(pixel)), colors, corners)
+}
+
+/// A figure's line with `tip`, or the pixel tip beside it.
+fn figure_line_of(
+    points: &[[f32; 2]],
+    (tip, pixel): (Tip, Option<sue_brush::pixel::PixelTip>),
+    colors: [[f32; 3]; 2],
+    corners: bool,
+) -> Line {
     let mut brush = crate::brush::engine::line_brush(&tip, None);
+    sue_brush::pixel::PixelTip::write_to(pixel, &mut brush.preset);
     brush.preset.input = sue_model::brush::InputSettings {
         stabilization: 0,
         ..sue_model::brush::InputSettings::default()

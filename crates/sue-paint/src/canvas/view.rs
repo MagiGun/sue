@@ -339,6 +339,7 @@ impl SuePaint {
         if self.gpu.shows(doc)
             && let Some(texture) = self.gpu_texture(self.active, true, cx)
         {
+            painter.extend(self.tiled().around(texture, corners, self.cover));
             painter.add(picture_quad(texture, corners, self.cover));
             painter.extend(self.sharp_lines(ui, viewport, size, &Drawn::whole(texture), cx));
             painter.add(Shape::closed_line(
@@ -396,6 +397,7 @@ impl SuePaint {
             .flatten();
         match texture {
             Some(texture) => {
+                painter.extend(self.tiled().around(texture, corners, self.cover));
                 painter.add(picture_quad(texture, corners, self.cover));
                 painter.extend(self.sharp_lines(ui, viewport, size, &Drawn::whole(texture), cx));
             }
@@ -515,7 +517,7 @@ pub(super) fn scrollbar(
 /// The picture's texture laid on the quad `corners` (top left, top
 /// right, bottom right, bottom left), faded to `opacity`: the picture
 /// itself, or a mask drawn over it.
-pub(super) fn picture_quad(texture: egui::TextureId, corners: [Pos2; 4], opacity: f32) -> Shape {
+pub(crate) fn picture_quad(texture: egui::TextureId, corners: [Pos2; 4], opacity: f32) -> Shape {
     let uv = [
         pos2(0.0, 0.0),
         pos2(1.0, 0.0),
@@ -528,7 +530,7 @@ pub(super) fn picture_quad(texture: egui::TextureId, corners: [Pos2; 4], opacity
 /// [`picture_quad`] with the part of the texture between the corners
 /// `uv`, which may lie past its edges when they meet (see
 /// [`sue_platform::TextureUpload::texture_wrapped`]).
-pub(super) fn picture_part(
+pub(crate) fn picture_part(
     texture: egui::TextureId,
     corners: [Pos2; 4],
     uv: [Pos2; 4],

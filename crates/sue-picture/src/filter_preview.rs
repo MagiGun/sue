@@ -10,6 +10,7 @@ use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use sue_core::RasterTile2D;
 
 use crate::filters::Filter;
+use crate::pixel::palette::{Mixing, Reduce};
 use crate::select::Selection;
 
 /// A finished preview: `pixels` (straight RGBA, `rect` sized) are what
@@ -252,6 +253,7 @@ pub fn reads(filter: &Filter, rect: [u32; 4], [w, h]: [u32; 2]) -> Option<[u32; 
     };
     match *filter {
         Filter::GaussianBlur { radius } => Some(grow(blur_reach(radius))),
+        Filter::Outline(_) => Some(grow(1)),
         Filter::Smooth => Some(grow(blur_reach(0.7))),
         Filter::Sharpen { .. } => Some(grow(blur_reach(1.0))),
         Filter::Unsharp { radius, .. } => Some(grow(blur_reach(radius.max(0.5)))),
@@ -270,6 +272,11 @@ pub fn reads(filter: &Filter, rect: [u32; 4], [w, h]: [u32; 2]) -> Option<[u32; 
         | Filter::Posterize { .. }
         | Filter::Binarize { .. }
         | Filter::Recolor { .. }
+        | Filter::ReplaceColor { .. }
+        | Filter::Reduce(Reduce {
+            mixing: Mixing::None,
+            ..
+        })
         | Filter::ToneCurve { .. }
         | Filter::Levels { .. }
         | Filter::ChannelLevels { .. }

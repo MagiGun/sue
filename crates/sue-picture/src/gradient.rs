@@ -10,6 +10,7 @@
 //! the end: the end colors carry on, the gradient repeats, it repeats
 //! back and forth, or nothing is drawn there.
 
+use sue_brush::pixel::dither::Dither;
 use sue_model::BlendMode;
 
 use crate::depth::Depth;
@@ -121,6 +122,9 @@ pub struct Look {
     pub edge: Edge,
     /// An ellipse's short axis against its long one, [`MIN_ASPECT`] to 1.
     pub aspect: f32,
+    /// Between two stops every pixel takes the color of one of them, by
+    /// this pattern of the picture's pixels; `None` mixes them.
+    pub dither: Option<Dither>,
 }
 
 impl Default for Look {
@@ -131,6 +135,7 @@ impl Default for Look {
             shape: Shape::Linear,
             edge: Edge::Extend,
             aspect: 0.5,
+            dither: None,
         }
     }
 }
@@ -161,7 +166,15 @@ impl Look {
     /// edge process draws nothing.
     #[must_use]
     pub fn color(&self, line: [[f32; 2]; 2], p: [f32; 2]) -> [f32; 4] {
-        self.color_at(self.place(line, p))
+        let t = self.place(line, p);
+        let Some(dither) = self.dither else {
+            return self.color_at(t);
+        };
+        self.edge.fold(t).map_or([0.0; 4], |t| {
+            let (pair, share) = self.map.between(t);
+            let at = p.map(|v| v.floor() as i64);
+            pair[usize::from(dither.takes(at, share))]
+        })
     }
 
     /// The color and opacity at place `t` along the gradient.
@@ -386,6 +399,52 @@ fn distance_1d(values: &[f32]) -> Vec<f32> {
         *slot = d * d + values[hull[k]];
     }
     out
+}
+
+#[cfg(test)]
+mod dither_tests {
+    use super::*;
+    use crate::gradient_map::Stop;
+
+    #[test]
+    fn a_dithered_gradient_has_the_colors_of_its_stops_only() {
+        let stops = [[200, 30, 30], [240, 200, 60], [30, 60, 160]];
+        for dither in Dither::ALL {
+            let look = Look {
+                map: GradientMap::of(&[
+                    Stop::new(0.0, stops[0]),
+                    Stop::new(0.5, stops[1]),
+                    Stop::new(1.0, stops[2]),
+                ])
+                .unwrap(),
+                dither: Some(dither),
+                ..Look::default()
+            };
+            let line = [[4.0, 0.0], [60.0, 0.0]];
+            let size = [64_u32, 32];
+            let mut pixels = vec![0_u8; 64 * 32 * 4];
+            lay(&mut pixels, size, [0, 0], line, &look, &Lay::default());
+            let mut count = [0; 3];
+            for pixel in pixels.as_chunks::<4>().0 {
+                let found = stops.iter().position(|stop| *stop == pixel[..3]);
+                count[found.expect("one of the three")] += 1;
+                assert_eq!(pixel[3], 255);
+            }
+            // As much of each as the mixed gradient has of it.
+            let share = count.map(|n| n as f32 / 2048.0);
+            for (share, wanted) in share.iter().zip([0.28, 0.44, 0.28]) {
+                assert!((share - wanted).abs() < 0.04, "{dither:?} {share}");
+            }
+            // The plain ends, and a layer placed elsewhere goes on with
+            // the same pattern.
+            let at = |pixels: &[u8], x: usize, y: usize| pixels[(y * 64 + x) * 4..][..3].to_vec();
+            assert_eq!(at(&pixels, 1, 7), stops[0]);
+            assert_eq!(at(&pixels, 62, 7), stops[2]);
+            let mut moved = vec![0_u8; 64 * 32 * 4];
+            lay(&mut moved, size, [5, 3], line, &look, &Lay::default());
+            assert_eq!(at(&moved, 20, 10), at(&pixels, 25, 13));
+        }
+    }
 }
 
 #[cfg(test)]

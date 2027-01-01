@@ -263,10 +263,18 @@ impl SuePaint {
             if size[0] > 0 && thumb_area.width() > 0.0 && thumb_area.height() > 0.0 {
                 let scale =
                     (thumb_area.width() / size[0] as f32).min(thumb_area.height() / size[1] as f32);
+                // A small picture at a whole multiple, every pixel alike.
+                let dense = ui.ctx().pixels_per_point();
+                let scale = if scale * dense >= 2.0 {
+                    (scale * dense).floor() / dense
+                } else {
+                    scale
+                };
                 let thumb = Rect::from_center_size(
                     thumb_area.center(),
                     vec2(size[0] as f32, size[1] as f32) * scale,
                 );
+                let thumb = sue_wm::ui::snap_rect(thumb);
                 // The canvas's own texture: only what changed goes up.
                 let compositor = &doc.compositor;
                 if let Some(image) = compositor.overview() {

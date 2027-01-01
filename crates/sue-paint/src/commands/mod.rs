@@ -27,6 +27,7 @@ pub(crate) mod file;
 mod filter;
 mod help;
 pub(crate) mod layer;
+mod pixel;
 pub(crate) mod select;
 pub(crate) mod story;
 pub(crate) mod subtool;
@@ -68,6 +69,7 @@ pub fn registry() -> &'static CommandRegistry<SuePaint> {
         registry.add(select::COMMANDS);
         registry.add(view::COMMANDS);
         registry.add(filter::COMMANDS);
+        registry.add(pixel::COMMANDS);
         registry.add(window::COMMANDS);
         registry.add(window::PRESET_COMMANDS);
         registry.add(help::COMMANDS);
@@ -289,6 +291,7 @@ impl SuePaint {
         let bound = &self.bound;
         let taken =
             ctx.input_mut(|input| bound.take(input, cx.rice(), KEYS_SECTION, shortcut_table()));
+        self.nudge_keys(ctx, cx);
         // The keys people gave Auto Actions.
         self.auto_keys(ctx, cx);
         let registry = crate::commands::registry();

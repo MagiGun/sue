@@ -5,6 +5,7 @@
 //! any time; Rasterize turns them into pixels. A Sue that does not know a
 //! class keeps the layer and leaves it out of the picture (Rule 3).
 
+use sue_brush::pixel::dither::Dither;
 use sue_core::txn::SpawnEntity;
 use sue_core::{Arena, Color, Entity, EntityId, RasterTile2D, Relation, Value};
 
@@ -36,6 +37,8 @@ pub const GRADIENT_SHAPE: &str = "gradient.shape";
 pub const GRADIENT_EDGE: &str = "gradient.edge";
 /// An ellipse gradient's short axis against its long one (`Float`).
 pub const GRADIENT_ASPECT: &str = "gradient.aspect";
+/// The pattern a gradient layer is dithered with; empty for none.
+pub const GRADIENT_DITHER: &str = "gradient.dither";
 
 /// The class of an image material layer: the picture its
 /// [`MATERIAL_IMAGE`] relation names, placed on the canvas.
@@ -122,6 +125,7 @@ impl Gradient {
         if let Some(aspect) = entity.property(GRADIENT_ASPECT).and_then(Value::as_f64) {
             look.aspect = (aspect as f32).clamp(crate::gradient::MIN_ASPECT, 1.0);
         }
+        look.dither = text(GRADIENT_DITHER).and_then(Dither::from_id);
         gradient
     }
 
@@ -140,6 +144,10 @@ impl Gradient {
             (GRADIENT_SHAPE, Value::from(look.shape.id())),
             (GRADIENT_EDGE, Value::from(look.edge.id())),
             (GRADIENT_ASPECT, Value::from(f64::from(look.aspect))),
+            (
+                GRADIENT_DITHER,
+                Value::from(look.dither.map_or("", Dither::id)),
+            ),
         ]
     }
 
@@ -372,6 +380,7 @@ mod tests {
             shape: Shape::Linear,
             edge: Edge::Clip,
             aspect: 0.25,
+            dither: None,
         };
         let gradient = Gradient {
             line: [[0.5, 0.0], [4.5, 0.0]],

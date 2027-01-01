@@ -131,7 +131,7 @@ pub(super) fn content_out(
 fn gradient_out(entity: &Entity) -> (ClipContent, bool) {
     let gradient = doc::Gradient::of(entity);
     let look = &gradient.look;
-    let mut lost = !look.map.mix.is_linear();
+    let mut lost = !look.map.mix.is_linear() || look.dither.is_some();
     let stops = look
         .map
         .stops()
@@ -551,6 +551,7 @@ fn gradient_in(gradient: &ClipGradient) -> (doc::Gradient, bool) {
                     ClipGradientRepeat::Empty => Edge::Clip,
                 },
                 aspect,
+                dither: None,
             },
         },
         lost,

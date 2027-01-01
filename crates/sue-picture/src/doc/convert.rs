@@ -486,19 +486,32 @@ impl Remake for Mirrored {
 
 /// RGBA pixels resampled to `to` for Change Image Resolution, through
 /// the shared resampler that exports use: bicubic, in premultiplied
-/// alpha, wide enough when shrinking that every source pixel counts.
-fn resampled<S: Depth>(pixels: &[S], from: [u32; 2], to: [u32; 2]) -> Vec<S> {
+/// alpha, wide enough when shrinking that every source pixel counts. Or
+/// `hard`: the nearest pixel, as it is.
+fn resampled<S: Depth>(pixels: &[S], from: [u32; 2], to: [u32; 2], hard: bool) -> Vec<S> {
+    if hard {
+        return crate::pixel::edit::resized(pixels, 4, from, to);
+    }
     let from = (from[0].max(1), from[1].max(1));
     let to = (to[0].max(1), to[1].max(1));
     sue_io::picture_ops::resize(pixels, from, to, sue_io::picture_ops::Filter::Bicubic)
 }
 
 /// `raster` resampled to `to`.
-fn raster_resampled<S: Depth>(raster: &RasterTile2D, to: [u32; 2]) -> Result<RasterTile2D, String> {
+fn raster_resampled<S: Depth>(
+    raster: &RasterTile2D,
+    to: [u32; 2],
+    hard: bool,
+) -> Result<RasterTile2D, String> {
     let from = [raster.width(), raster.height()];
     let pixels = S::read(raster).unwrap_or_default();
-    S::raster(to[0], to[1], raster.format(), resampled(&pixels, from, to))
-        .map_err(|error| error.to_string())
+    S::raster(
+        to[0],
+        to[1],
+        raster.format(),
+        resampled(&pixels, from, to, hard),
+    )
+    .map_err(|error| error.to_string())
 }
 
 /// The cover of `mask` (placed at `at`) over a picture of `from`,
@@ -508,12 +521,13 @@ fn cover_resampled<S: Depth>(
     at: [i64; 2],
     from: [u32; 2],
     to: [u32; 2],
+    hard: bool,
 ) -> Option<RasterTile2D> {
     let rgba: Vec<S> = placed_cover::<S>(mask, at, from)
         .into_iter()
         .flat_map(|cover| [S::FULL, S::FULL, S::FULL, cover])
         .collect();
-    let cover = resampled(&rgba, from, to)
+    let cover = resampled(&rgba, from, to, hard)
         .iter()
         .skip(3)
         .step_by(4)
@@ -532,6 +546,30 @@ pub fn resample(
     picture: EntityId,
     size: [u32; 2],
     dpi: f64,
+) -> Result<Edit, String> {
+    resample_by(arena, picture, size, dpi, false)
+}
+
+/// [`resample`] with every new pixel one of the old, so at a whole
+/// multiple each becomes a block.
+///
+/// # Errors
+/// If the size is out of range.
+pub fn resample_hard(
+    arena: &Arena,
+    picture: EntityId,
+    size: [u32; 2],
+    dpi: f64,
+) -> Result<Edit, String> {
+    resample_by(arena, picture, size, dpi, true)
+}
+
+fn resample_by(
+    arena: &Arena,
+    picture: EntityId,
+    size: [u32; 2],
+    dpi: f64,
+    hard: bool,
 ) -> Result<Edit, String> {
     let [width, height] = size;
     if width == 0 || height == 0 || width > MAX_SIDE || height > MAX_SIDE {
@@ -577,9 +615,9 @@ pub fn resample(
         edit = mask_resized(arena, info.id, edit, into.0, placed, |mask, at| {
             let at = [at[0] - from.0[0], at[1] - from.0[1]];
             if deep {
-                cover_resampled::<u16>(mask, at, from.1, into.1)
+                cover_resampled::<u16>(mask, at, from.1, into.1, hard)
             } else {
-                cover_resampled::<u8>(mask, at, from.1, into.1)
+                cover_resampled::<u8>(mask, at, from.1, into.1, hard)
             }
         })?;
         let Some(raster) = raster(arena, info.id) else {
@@ -593,9 +631,9 @@ pub fn resample(
             ((raster.height() as f32 * scale[1]).round() as u32).max(1),
         ];
         let tile = if deep {
-            raster_resampled::<u16>(raster, to)
+            raster_resampled::<u16>(raster, to, hard)
         } else {
-            raster_resampled::<u8>(raster, to)
+            raster_resampled::<u8>(raster, to, hard)
         }?;
         edit = edit.then(sue_core::txn::ReplaceComponent::new(
             info.id,

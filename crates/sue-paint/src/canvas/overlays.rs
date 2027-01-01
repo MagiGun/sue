@@ -11,6 +11,7 @@ use sue_wm::{AppletContext, Theme};
 
 use super::shape::ellipse_points;
 use crate::doc;
+use crate::pixel::shape::Block;
 use crate::studio::{Gesture, Readout, ReadoutOf, SuePaint};
 use crate::tools::Tool;
 
@@ -42,7 +43,13 @@ impl SuePaint {
         let endless = doc.endless.is_some();
         let outline = |sub| {
             let (view, mask) = super::endless::tip_seen(view, endless, mask);
-            tip::Outline { sub, view, mask }
+            let canvas = (!endless).then_some((viewport, size));
+            tip::Outline {
+                sub,
+                view,
+                mask,
+                canvas,
+            }
         };
         let screen = |p: [f32; 2]| view.to_screen(viewport, size, pos2(p[0], p[1]));
         // Grids.
@@ -198,8 +205,21 @@ impl SuePaint {
                 [at.x, at.y]
             }),
             shift: self.modifiers.shift,
-            angle_step: self.toolbox.current().angle_step,
+            sub: self.toolbox.current(),
             guides: &guides,
+            pixels: (!endless && !self.transparent).then(|| {
+                let [line, inside] = if self.sub_active {
+                    [self.sub, self.main]
+                } else {
+                    [self.main, self.sub]
+                };
+                let color = |[r, g, b]: [u8; 3]| Color32::from_rgb(r, g, b);
+                super::shape::PixelLook {
+                    line: color(line),
+                    inside: color(inside),
+                    zoom: view.zoom,
+                }
+            }),
         };
         if let Some(bend) = &self.figure_draft.bend
             && self.toolbox.tool() == Tool::Figure
@@ -254,7 +274,14 @@ impl SuePaint {
             }) => {
                 let outline = Stroke::new(marks::hair(theme), theme.border_active);
                 let (min, max) = (from.min(*to), from.max(*to));
+                let pixels = crate::pixel_art::select::dragged(sub, [from.x, from.y], [to.x, to.y]);
                 match tool {
+                    // A selection of whole pixels, close enough to see
+                    // them, goes along their sides.
+                    Tool::Select if view.zoom >= 2.0 && pixels.is_some() => {
+                        let path = pixels.iter().flat_map(Block::outline).map(screen);
+                        marks::selection_path(&painter, path.collect(), true, theme);
+                    }
                     Tool::Gradient => {
                         // The line as it will be laid (its Step of angle
                         // kept), and a circle or ellipse its rings reach.
@@ -653,7 +680,8 @@ impl SuePaint {
         }
         let _ = cx;
         let (view, mask) = super::endless::tip_seen(view, endless, mask);
-        self.brush_feedback(ui, &painter, viewport, view, mask, theme);
+        let canvas = (!endless).then_some((viewport, size));
+        self.brush_feedback(ui, &painter, viewport, canvas, view, mask, theme);
     }
 }
 
@@ -673,11 +701,13 @@ impl SuePaint {
     /// key or the wheel changed it, and the loupe while a color is picked.
     /// Nothing is drawn, and nothing is read, unless one of them is live;
     /// none of them shows during a stroke.
+    #[allow(clippy::too_many_arguments, reason = "the canvas as it is seen")]
     fn brush_feedback(
         &mut self,
         ui: &Ui,
         painter: &egui::Painter,
         viewport: Rect,
+        canvas: Option<(Rect, [u32; 2])>,
         view: crate::view::View,
         mask: bool,
         theme: &Theme,
@@ -686,11 +716,12 @@ impl SuePaint {
             sub: self.toolbox.current(),
             view,
             mask,
+            canvas,
         };
         match self.gesture {
             Some(Gesture::BrushSize { anchor, .. }) => {
-                let size = self.toolbox.current().tip.size;
-                readout_at(painter, anchor, &outline, &size_text(size), viewport, theme);
+                let text = size_of(self.toolbox.current());
+                readout_at(painter, anchor, &outline, &text, viewport, theme);
             }
             Some(Gesture::Pick { before, clear, .. }) => {
                 if let Some(pointer) = self.pointer {
@@ -724,13 +755,21 @@ impl SuePaint {
                 let at = self.pointer.unwrap_or_else(|| viewport.center());
                 let tip = &self.toolbox.current().tip;
                 let text = match readout.of {
-                    ReadoutOf::Size => size_text(tip.size),
+                    ReadoutOf::Size => size_of(self.toolbox.current()),
                     ReadoutOf::Opacity | ReadoutOf::Turn => opacity_text(tip.opacity),
                 };
                 readout_at(painter, at, &outline, &text, viewport, theme);
             }
         }
     }
+}
+
+/// The brush size of `sub` as a readout shows it: a pixel tip's is whole.
+fn size_of(sub: &crate::tools::SubTool) -> String {
+    if sub.brush_rows.pixel.is_some() {
+        return tr!("info-px", value = format!("{:.0}", sub.tip.size.round()));
+    }
+    size_text(sub.tip.size)
 }
 
 /// The brush size as a readout shows it: one decimal under 100 pixels,

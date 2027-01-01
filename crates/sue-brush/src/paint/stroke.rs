@@ -31,6 +31,7 @@ use super::stamp::{Tips, join_flat, stamp_coverage, stamp_coverage_shared};
 use super::wet::{Backdrop, MixingSpace, SharedTips, SplitLoad, Wet, WetCanvas, blender};
 use crate::buffer::{Combine, MergeError, StrokeBuffer, TILE, TileKey, TileSet};
 use crate::input::{Pipeline, StrokePoint};
+use crate::pixel::{PixelDab, PixelLine, PixelTip};
 use crate::raster::{PixelRect, TipImage};
 use crate::texture::{Paper, StrokeTexture, Texture};
 
@@ -109,6 +110,10 @@ pub struct PaintStroke {
     /// A ribbon brush (its tip bent along the stroke), when the stroke
     /// is one.
     ribbon: Option<RibbonPath>,
+    /// A pixel tip's line, when the brush has one: it lays its own dabs.
+    pixel: Option<PixelLine>,
+    /// The color of a dithered one's pixels, and of those between.
+    dots: [[f32; 3]; 2],
     /// The threads big dabs are laid on, when the stroke has some
     /// ([`Self::share`]).
     pool: Option<Arc<JobPool>>,
@@ -223,6 +228,11 @@ impl PaintStroke {
             !preset.erase && !matches!(preset.engine, EngineKind::Blend(_)) && behaviours.dry_medium.is_none()
                 && matches!(&choice.paper, super::settings::PaperChoice::Builtin(name) if name == "canvas" && choice.settings.wet_paper(name))
         }).map_or(0., |choice| choice.settings.strength);
+        // A pixel tip lays one color; a mixing brush has no such tip.
+        let pixel = match wet {
+            Some(_) => None,
+            None => PixelLine::new(preset, &registry, None),
+        };
         let target = match wet {
             Some(wet) => Target::Wet(Box::new(
                 // A brush with paint of its own lays it once a stroke,
@@ -244,7 +254,10 @@ impl PaintStroke {
                             && !matches!(preset.engine, EngineKind::Blend(_)),
                     ),
             )),
-            None if jitter.varies() || (colored && keep) => {
+            None if pixel.is_some() && PixelTip::lays_both(preset) => {
+                Target::Color(ColorBuffer::new(combine, behaviours.tip_blend))
+            }
+            None if pixel.is_none() && (jitter.varies() || (colored && keep)) => {
                 Target::Color(ColorBuffer::new(combine, behaviours.tip_blend))
             }
             None => Target::Coverage(StrokeBuffer::new(combine)),
@@ -367,6 +380,8 @@ impl PaintStroke {
             last_nib: None,
             ribbon: (preset.engine == EngineKind::Ribbon && !pictures.is_empty())
                 .then(|| RibbonPath::new(diameter)),
+            pixel,
+            dots: [colors.main, colors.sub],
             pictures,
             dual_pictures: resources.dual_pictures,
             edge,
@@ -399,6 +414,14 @@ impl PaintStroke {
         /// How much finer.
         const FINER: f32 = 2.0;
         self.by = if by.is_finite() && by > 0.0 { by } else { 1.0 };
+        // Pixels are only so many times as large; between, the tip is the
+        // round one it is without them.
+        if let Some(mut pixel) = self.pixel.take()
+            && self.by.fract() == 0.0
+        {
+            pixel.enlarge(self.by);
+            self.pixel = Some(pixel);
+        }
         self.apart = !close || self.behaviours.spray.is_some();
         if close {
             let pixels = self.by / FINER;
@@ -410,6 +433,41 @@ impl PaintStroke {
         }
         if let Some(texture) = &mut self.texture {
             texture.enlarge(self.by);
+        }
+    }
+
+    /// Puts a pixel tip's line where `copy`, a symmetry ruler's, has it,
+    /// pixel for pixel: before its first point.
+    pub(crate) fn turn_pixels(&mut self, copy: &[f32; 6]) {
+        if let Some(pixel) = &mut self.pixel {
+            pixel.turn(copy);
+        }
+    }
+
+    /// Lays a pixel tip's dabs into the committed part, or as the tail.
+    fn lay_pixels(&mut self, tail: bool, dabs: &[PixelDab]) {
+        match &mut self.target {
+            Target::Coverage(buffer) => {
+                let mut painter = if tail {
+                    buffer.tail()
+                } else {
+                    buffer.committed()
+                };
+                for dab in dabs {
+                    painter.fill(dab);
+                }
+            }
+            Target::Color(buffer) => {
+                if tail {
+                    buffer.clear_tail();
+                }
+                let [ink, between] = self.dots;
+                for dab in dabs {
+                    buffer.fill(tail, dab, ink);
+                    buffer.fill(tail, &dab.between(), between);
+                }
+            }
+            Target::Wet(_) => {}
         }
     }
 
@@ -721,6 +779,13 @@ impl PaintStroke {
         if let Target::Wet(canvas) = &mut self.target {
             canvas.clear_preview();
         }
+        if let Some(pixel) = &mut self.pixel {
+            let mut dabs = Vec::new();
+            pixel.fresh(points, &mut dabs);
+            self.lay_pixels(false, &dabs);
+            self.dual_commit(points);
+            return;
+        }
         if self.ribbon.is_some() {
             self.ribbon_pass(points, false, false, backdrop);
             self.dual_commit(points);
@@ -825,6 +890,12 @@ impl PaintStroke {
         if let Some(texture) = &mut self.texture {
             texture.record_driver(tail, true);
         }
+        if let Some(pixel) = &self.pixel {
+            let dabs = pixel.tail(tail);
+            self.lay_pixels(true, &dabs);
+            self.dual_tail(tail);
+            return;
+        }
         if self.ribbon.is_some() {
             self.ribbon_pass(tail, true, true, None);
             self.dual_tail(tail);
@@ -920,6 +991,11 @@ impl PaintStroke {
         }
         if self.ribbon.is_some() {
             self.ribbon_pass(&[], true, false, backdrop);
+        }
+        if let Some(pixel) = &mut self.pixel {
+            let mut dabs = Vec::new();
+            pixel.close(&mut dabs);
+            self.lay_pixels(false, &dabs);
         }
         let end = self.waiting.len();
         self.flush(end, backdrop);

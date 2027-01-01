@@ -19,6 +19,7 @@ use crate::fill::{Exclude, Refer, Target};
 use crate::gradient::{Edge, Shape};
 use crate::gradient_map::{GradientMap, StopColor};
 use crate::select::Aspect;
+use sue_brush::pixel::dither::{Dither, DitherMix};
 use sue_model::BlendMode;
 
 /// The Fill tool's Close and fill sub tool's mode.
@@ -321,20 +322,26 @@ impl Tool {
                 plain("Lasso", 2),
                 plain("Polyline", 3),
                 // Stabilization starts off: the pen lays where it is.
-                SubTool::new(
-                    self,
-                    "Selection pen",
-                    4,
-                    tip(20.0, |t| t.size_by.pressure = false),
-                )
+                SubTool {
+                    area_aa: AntiAlias::Weak,
+                    ..SubTool::new(
+                        self,
+                        "Selection pen",
+                        4,
+                        tip(20.0, |t| t.size_by.pressure = false),
+                    )
+                }
                 .stabilization(0),
                 // Stabilization starts off: the pen lays where it is.
-                SubTool::new(
-                    self,
-                    "Erase selection",
-                    5,
-                    tip(20.0, |t| t.size_by.pressure = false),
-                )
+                SubTool {
+                    area_aa: AntiAlias::Weak,
+                    ..SubTool::new(
+                        self,
+                        "Erase selection",
+                        5,
+                        tip(20.0, |t| t.size_by.pressure = false),
+                    )
+                }
                 .stabilization(0),
                 // A lasso whose selection shrinks to what is drawn in it.
                 plain("Shrink selection", crate::select::SHRINK_SELECTION),
@@ -349,6 +356,11 @@ impl Tool {
                 plain("Refer Reference Layers", 0)
                     .tolerance(0.1)
                     .referring(Refer::Reference),
+                // Pixel art: the very color clicked, up to its last pixel.
+                SubTool {
+                    exact: true,
+                    ..plain("Pixel select", 0)
+                },
             ],
             Self::Eyedropper => vec![
                 // What is shown, all of it: nothing left out, the paper
@@ -382,11 +394,26 @@ impl Tool {
                 plain("Close and fill", CLOSE_AND_FILL).tolerance(0.1),
                 // Draw round colored areas: the gaps left in them fill.
                 plain("Paint unpainted area", PAINT_UNPAINTED),
+                // Pixel art: the very color clicked, up to its last pixel.
+                SubTool {
+                    exact: true,
+                    ..plain("Pixel fill", 0)
+                },
+                SubTool {
+                    exact: true,
+                    dither: Some(DitherMix::default()),
+                    ..plain("Dither fill", 0)
+                },
             ],
             Self::Gradient => gradients(),
             Self::Figure => {
                 let line = tip(6.0, |t| {
                     t.size_by.pressure = false;
+                });
+                // Pixel art: one pixel wide, whole pixels.
+                let pixel = tip(1.0, |t| {
+                    t.size_by.pressure = false;
+                    t.aa = crate::brush::AntiAlias::None;
                 });
                 vec![
                     SubTool::new(self, "Straight Line", 0, line),
@@ -411,6 +438,10 @@ impl Tool {
                     SubTool::new(self, "Continuous Curve", CONTINUOUS_CURVE, line),
                     SubTool::new(self, "Bezier Curve", BEZIER_CURVE, line),
                     SubTool::new(self, "Polygon", POLYGON, line),
+                    SubTool::new(self, "Pixel line", 0, pixel),
+                    SubTool::new(self, "Pixel curve", CURVE, pixel),
+                    SubTool::new(self, "Pixel rectangle", 1, pixel),
+                    SubTool::new(self, "Pixel ellipse", 2, pixel),
                 ]
                 .into_iter()
                 .chain(effect_line_tools())
@@ -771,6 +802,11 @@ fn gradients() -> Vec<SubTool> {
             contour_width: 12.0,
             ..made("Contour Bands", main_sub, Shape::Linear, Edge::Mirror)
         },
+        // Pixel art: two colors and no others.
+        SubTool {
+            gradient_dither: Some(Dither::Bayer4),
+            ..made("Dither Gradient", main_sub, Shape::Linear, Edge::Extend)
+        },
     ]
 }
 
@@ -825,6 +861,10 @@ fn brushes(tool: Tool) -> Vec<SubTool> {
                 flick: input.flick,
                 smart_shape: input.smart_shape,
                 kind: sue_brush::presets::vector_erase(preset),
+                brush_rows: brush_rows::BrushRows {
+                    pixel: sue_brush::pixel::PixelTip::of(preset),
+                    ..brush_rows::BrushRows::default()
+                },
                 ..SubTool::new(tool, &preset.name, mode, tip)
             }
         })
@@ -888,6 +928,9 @@ pub struct SubTool {
     pub connected_only: bool,
     /// How Fill and Auto Select soften the edge of their area.
     pub area_aa: AntiAlias,
+    /// Fill and Auto Select take just the pixels they find; off, the area
+    /// goes one pixel under the lines around it.
+    pub exact: bool,
     /// The shape a selection or figure drag keeps (Aspect).
     pub aspect: Aspect,
     /// The Rotate sub tool turns in steps of this many degrees (Snap
@@ -962,6 +1005,11 @@ pub struct SubTool {
     pub gradient_edge: Edge,
     /// An Ellipse gradient's short axis against its long one.
     pub gradient_aspect: f32,
+    /// The Gradient tool lays one of two colors at each pixel, by this
+    /// pattern.
+    pub gradient_dither: Option<Dither>,
+    /// Fill lays a pattern.
+    pub dither: Option<DitherMix>,
     /// The Gradient tool makes a gradient layer that stays editable
     /// instead of painting on the editing layer (Where to create).
     pub new_layer: bool,
@@ -1145,6 +1193,7 @@ impl SubTool {
             exclude: Exclude::default(),
             connected_only: true,
             area_aa: AntiAlias::None,
+            exact: false,
             aspect: Aspect::Free,
             angle_step: 0.0,
             editing_area_only: false,
@@ -1171,6 +1220,8 @@ impl SubTool {
             gradient_shape: Shape::Linear,
             gradient_edge: Edge::Extend,
             gradient_aspect: 0.5,
+            gradient_dither: None,
+            dither: None,
             new_layer: false,
             blend: BlendMode::Normal,
             contour_width: 0.0,
@@ -1260,6 +1311,7 @@ impl SubTool {
             gap: self.gap,
             spread: self.spread,
             connected_only: self.connected_only,
+            exact: self.exact,
             antialias: self.area_aa,
         }
     }
@@ -1278,6 +1330,7 @@ impl SubTool {
             shape: self.gradient_shape,
             edge: self.gradient_edge,
             aspect: self.gradient_aspect.clamp(crate::gradient::MIN_ASPECT, 1.0),
+            dither: self.gradient_dither,
         }
     }
 
@@ -2391,7 +2444,11 @@ mod tests {
         let pen = slot_named(&toolbox, "Pen");
         assert_eq!(
             groups(&toolbox, pen),
-            [("Pen".to_owned(), 7), ("Marker".to_owned(), 4)]
+            [
+                ("Pen".to_owned(), 7),
+                ("Marker".to_owned(), 4),
+                ("Pixel".to_owned(), 3)
+            ]
         );
         let figure = slot_named(&toolbox, "Figure");
         assert_eq!(
@@ -2399,7 +2456,8 @@ mod tests {
             [
                 ("Direct draw".to_owned(), 10),
                 ("Saturated Line".to_owned(), 5),
-                ("Speed Line".to_owned(), 4)
+                ("Speed Line".to_owned(), 4),
+                ("Pixel".to_owned(), 4)
             ]
         );
         // Fill in Ver. 4's order, Lasso fill among them (A25V-22).
@@ -2415,7 +2473,9 @@ mod tests {
                 "Refer Only Editing Layer",
                 "Close and fill",
                 "Lasso fill",
-                "Paint unpainted area"
+                "Paint unpainted area",
+                "Pixel fill",
+                "Dither fill"
             ]
         );
         assert!(
@@ -2438,13 +2498,17 @@ mod tests {
             ["Continuous Curve", "Bezier Curve", "Polygon"],
             "{direct:?}"
         );
-        // Auto Select's three (CC-2), each looking at its own layers.
+        // Auto Select's three (CC-2), each looking at its own layers, then
+        // the one for pixel art.
         let refers: Vec<Refer> = toolbox
             .subs(Tool::AutoSelect)
             .iter()
             .map(SubTool::referred)
             .collect();
-        assert_eq!(refers, [Refer::Editing, Refer::All, Refer::Reference]);
+        assert_eq!(
+            refers,
+            [Refer::Editing, Refer::All, Refer::Reference, Refer::Editing]
+        );
         // Names of Sue's own for the two closest to product names.
         let pens: Vec<&str> = toolbox
             .subs(Tool::Pen)
@@ -2555,7 +2619,11 @@ mod tests {
         assert!(toolbox.move_sub(pen, last, pen, marker, 0));
         assert_eq!(
             groups(&toolbox, pen),
-            [("Pen".to_owned(), 6), ("Marker".to_owned(), 5)],
+            [
+                ("Pen".to_owned(), 6),
+                ("Marker".to_owned(), 5),
+                ("Pixel".to_owned(), 3)
+            ],
             "its emptied group went"
         );
         assert_eq!(toolbox.slots()[pen].subs()[6], turnip);
@@ -2595,7 +2663,8 @@ mod tests {
             [
                 ("Pen".to_owned(), 5),
                 ("Rough".to_owned(), 2),
-                ("Marker".to_owned(), 4)
+                ("Marker".to_owned(), 4),
+                ("Pixel".to_owned(), 3)
             ]
         );
         assert!(toolbox.move_group(pen, 1, 0));
@@ -2622,7 +2691,11 @@ mod tests {
         toolbox.duplicate_sub(Tool::Pen, 8);
         assert_eq!(
             groups(&toolbox, pen),
-            [("Pen".to_owned(), 7), ("Marker".to_owned(), 5)]
+            [
+                ("Pen".to_owned(), 7),
+                ("Marker".to_owned(), 5),
+                ("Pixel".to_owned(), 3)
+            ]
         );
         assert_eq!(toolbox.current().name, "Felt pen 2");
         // Deleting a group's every member drops the group.
@@ -2633,7 +2706,7 @@ mod tests {
         for _ in speed.clone() {
             assert!(one.delete_sub(Tool::Figure, speed.start));
         }
-        assert_eq!(one.slots()[figure].groups().len(), 2);
+        assert_eq!(one.slots()[figure].groups().len(), 3);
         // An Item Bank sub tool lands at the end of the group shown (the
         // Pen's own while its first sub tool is picked).
         let mut bank = Toolbox::default();

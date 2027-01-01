@@ -56,6 +56,7 @@ use sue_wm::{AppletContext, ArenaEdit};
 use super::lay::{Lay, Target};
 use crate::brush::{SAME, Tip};
 use crate::doc;
+use crate::pixel_art::tiled::Tiled;
 use crate::rulers::Snap;
 use crate::studio::{Gesture, Shaping, SuePaint};
 use crate::tools::{SubTool, Tool};
@@ -179,6 +180,9 @@ pub(crate) struct EngineStroke {
     target: EntityId,
     /// Where the stroke's pixel `(0, 0)` is in the picture.
     offset: [i64; 2],
+    /// Where the pen's places are read from: the same, or the same in the
+    /// repeat of a tiled picture the stroke started in.
+    input_offset: [i64; 2],
     /// A world drawing maps from the canvas to the source before any
     /// ruler or correction sees the pen. Kept fixed until release.
     plane: Option<Plane>,
@@ -203,6 +207,9 @@ pub(crate) struct EngineStroke {
     zoom: f32,
     /// Shift: one straight line from the press, drawn on release.
     line: bool,
+    /// Where the stroke before this one ended, in this one's pixels: a
+    /// click with Shift, no drag, draws the line from there.
+    from: Option<[f32; 2]>,
     /// Post correction, 0 for none.
     correction: u32,
     /// How post correction works (by speed, by scale, Bezier).
@@ -340,6 +347,7 @@ pub(crate) fn brush_of(sub: &SubTool, eraser: bool, round: bool) -> Option<LineB
             preset.engine = EngineKind::Dab;
         }
     }
+    sue_brush::pixel::PixelTip::write_to(sub.brush_rows.pixel, preset);
     Some(brush)
 }
 
@@ -502,11 +510,7 @@ impl EngineStroke {
     }
 
     fn input_offset(&self) -> [i64; 2] {
-        if self.plane.is_some() {
-            [0; 2]
-        } else {
-            self.offset
-        }
+        self.input_offset
     }
 
     /// Only actual input goes through the camera. Rest samples, shape
@@ -592,6 +596,9 @@ impl EngineStroke {
         if sample.pressure.is_none() {
             sample.pressure = self.last.pressure;
         }
+        if self.line {
+            sample.pos = self.on_pixels(sample.pos);
+        }
         self.last = sample;
         if sample.kind == Kind::Move && (self.line || self.shaping.is_some()) {
             // A straight line waits for the release; a stroke that
@@ -609,6 +616,7 @@ impl EngineStroke {
             return;
         }
         let time = time.max(self.last.time);
+        let at = if self.line { self.line_end(at) } else { at };
         if self.shaping.is_some() {
             // The shape ends where it is drawn to (the shape as the pen
             // last dragged it).
@@ -635,6 +643,37 @@ impl EngineStroke {
         }
         let time = self.raw.last().map_or(time, |sample| sample.time.max(time));
         self.send(Sample::new(Kind::Up, end, time));
+    }
+
+    /// An end of Shift's line: a pixel tip's sits right on its pixels, so
+    /// the line steps evenly.
+    fn on_pixels(&self, at: [f32; 2]) -> [f32; 2] {
+        if sue_brush::pixel::PixelTip::of(&self.brush.preset).is_some() {
+            sue_brush::pixel::PixelTip::middle(self.size(), at)
+        } else {
+            at
+        }
+    }
+
+    /// Where Shift's line from the press goes when the pen lifts at `at`:
+    /// there, or after a click to where the last stroke ended.
+    fn line_end(&self, at: [f32; 2]) -> [f32; 2] {
+        /// How far on the screen the pen may move in a click.
+        const CLICK: f32 = 3.0;
+        let pressed = self.raw.first().map_or(at, |sample| sample.pos);
+        let moved = (at[0] - pressed[0]).hypot(at[1] - pressed[1]) * self.zoom;
+        // A pixel seen from close by is wider than that.
+        let same = self.on_pixels(at) == pressed;
+        let end = self.from.filter(|_| same || moved <= CLICK).unwrap_or(at);
+        self.on_pixels(end)
+    }
+
+    /// Where the next click with Shift draws on from, in the stroke's
+    /// pixels: where this one ended, or where it was clicked.
+    fn end(&self) -> Option<[f32; 2]> {
+        let (first, last) = (self.raw.first()?, self.raw.last()?);
+        let on = self.line && self.from == Some(last.pos);
+        Some(if on { first.pos } else { last.pos })
     }
 
     /// `true` once the stroke is on a ruler or grid line.
@@ -1124,7 +1163,34 @@ impl SuePaint {
         };
         let other = crate::color::unit(if self.sub_active { self.main } else { self.sub });
         let eraser = line_brush.preset.erase;
-        let input_offset = if plane.is_some() { [0; 2] } else { offset };
+        // The Shade pen steps the colors that are there.
+        let mut shades = None;
+        if sue_brush::pixel::PixelTip::of(&line_brush.preset).is_some_and(|tip| tip.shade) {
+            if vector || mask.is_some() {
+                cx.notify(tr!("shade-raster-only"));
+                return false;
+            }
+            (self.color_sets).load(crate::colorsets::folder(cx).as_deref());
+            shades = self.shades();
+            if shades.is_none() {
+                cx.notify(tr!("shade-no-shades"));
+                return false;
+            }
+        }
+        // In a tiled picture the pen draws in the repeat it lands in as in
+        // the picture itself, and on through the ones around it.
+        let tiled = if plane.is_some() || marking || self.stroke_warp.is_some() {
+            Tiled::default()
+        } else {
+            doc.tiled
+        };
+        let at = doc.view.to_picture(viewport, size, pos);
+        let place = tiled.place_of([at.x, at.y], size);
+        let input_offset = if plane.is_some() {
+            [0; 2]
+        } else {
+            [0, 1].map(|i| offset[i] + place[i] * i64::from(size[i]))
+        };
         let start = self.layer_point(pos, viewport, size, input_offset);
         let local = plane.as_ref().map_or(start, Plane::local);
         // The picture's rulers, in the stroke's pixels.
@@ -1156,6 +1222,9 @@ impl SuePaint {
                 ruler.mirror,
             );
         }
+        if tiled.is_on() {
+            transforms = tiled.copies(size, place, &transforms);
+        }
         // A stroke that starts near a ruler goes onto it.
         let snap = Snap::begin(
             &rulers,
@@ -1186,6 +1255,7 @@ impl SuePaint {
         // A straight line, or one along a ruler, does not flick.
         let mut line_brush = line_brush;
         line_brush.preset.input.flick &= !shift_line && snap.is_none();
+        sue_brush::pixel::PixelTip::place(&mut line_brush.preset, offset, mask.is_none());
         // The Multiple layers eraser: a plain eraser laid straight into
         // every layer it can erase (`all_layers`), the stroke itself plain.
         let others = if mask.is_none() && !vector && eraser {
@@ -1250,6 +1320,7 @@ impl SuePaint {
                     Vec::new()
                 },
                 replay: vector,
+                shades,
             };
             let mut brush = brush.clone();
             brush.resources.overflow = match (brush.resources.overflow.take(), region) {
@@ -1354,6 +1425,7 @@ impl SuePaint {
             origin_revision: arena.revision(),
             target,
             offset,
+            input_offset,
             plane,
             lay,
             label: crate::localize(&sub.name),
@@ -1366,6 +1438,7 @@ impl SuePaint {
             snap,
             zoom,
             line: shift_line,
+            from: None,
             correction: sub.correction,
             continuous: sue_brush::paint::Behaviours::from_preset(&line_brush.preset)
                 .continuous
@@ -1383,6 +1456,20 @@ impl SuePaint {
             ending: false,
             reach: None,
         };
+        if stroke.line && stroke.plane.is_none() && stroke.snap.is_none() {
+            stroke.from = self
+                .extras
+                .stroke_end
+                .filter(|(picture, _)| *picture == stroke.picture)
+                .map(|(_, [x, y])| {
+                    let offset = if stroke.plane.is_some() {
+                        offset
+                    } else {
+                        stroke.input_offset()
+                    };
+                    stroke.on_pixels([x - offset[0] as f32, y - offset[1] as f32])
+                });
+        }
         for sample in first {
             stroke.input(sample);
         }
@@ -1579,7 +1666,7 @@ impl SuePaint {
             // last seen, or for pointer events where the button went.
             let mut at = match stroke.source {
                 Some(_) => stroke.last.pos,
-                None => self.layer_point(pos, viewport, size, stroke.offset),
+                None => self.layer_point(pos, viewport, size, stroke.input_offset()),
             };
             if let Some(snap) = stroke.snap.as_mut() {
                 at = snap
@@ -1588,6 +1675,13 @@ impl SuePaint {
             }
             let time = stroke.last.time.max(self.clock.0);
             stroke.lift(at, time);
+        }
+        if stroke.plane.is_none() {
+            let offset = stroke.input_offset();
+            self.extras.stroke_end = stroke.end().map(|[x, y]| {
+                let at = [x + offset[0] as f32, y + offset[1] as f32];
+                (stroke.picture, at)
+            });
         }
         // Post correction: the stroke drawn again from its samples,
         // smoothed. Not for a straight line, a line on a ruler, or a
@@ -1759,7 +1853,7 @@ impl SuePaint {
             return;
         }
         if let Some(Gesture::Engine(stroke)) = &mut self.gesture {
-            let offset = stroke.offset;
+            let offset = stroke.input_offset();
             let mut time = stroke.last.time;
             for point in rest {
                 time += 1.0 / 120.0;
@@ -1785,8 +1879,8 @@ impl SuePaint {
                 .iter()
                 .map(|sample| {
                     [
-                        sample.pos[0] + stroke.offset[0] as f32,
-                        sample.pos[1] + stroke.offset[1] as f32,
+                        sample.pos[0] + stroke.input_offset()[0] as f32,
+                        sample.pos[1] + stroke.input_offset()[1] as f32,
                         sample.pressure.unwrap_or(1.0),
                     ]
                 })
@@ -2425,6 +2519,10 @@ mod tests {
         for tool in [Tool::Pen, Tool::Brush, Tool::Airbrush, Tool::Decoration] {
             for sub in toolbox.subs(tool) {
                 let brush = brush_of(sub, false, false).expect("a brush");
+                // A mask has no colors to step: the Shade pen says so.
+                if sue_brush::pixel::PixelTip::of(&brush.preset).is_some_and(|tip| tip.shade) {
+                    continue;
+                }
                 let round = brush_of(sub, false, true).expect("round on a mask");
                 assert_eq!(round.preset.tip, TipSource::Round, "{}", sub.name);
                 assert!(round.pictures.is_empty(), "{}", sub.name);

@@ -210,6 +210,8 @@ pub(crate) struct ResolutionDialog {
     pub old: [u32; 2],
     pub dpi: f64,
     pub keep: bool,
+    /// Every new pixel is one of the old, none is mixed.
+    pub hard: bool,
 }
 
 /// Canvas Properties: the canvas's name, resolution, color depth and
@@ -740,6 +742,18 @@ pub(super) fn resolution_ui(
                 &mut resolution.keep,
                 &name,
                 "",
+                theme,
+            );
+        });
+        form.wide(|ui| {
+            let name = tr!("keep-pixels-hard");
+            let help = tr!("keep-pixels-hard-help");
+            check(
+                ui,
+                "sue-paint-resolution-hard",
+                &mut resolution.hard,
+                &name,
+                &help,
                 theme,
             );
         });
@@ -1423,13 +1437,21 @@ impl SuePaint {
     }
 
     /// Changes the image resolution.
-    pub(super) fn resolution_ok(
+    pub(crate) fn resolution_ok(
         &mut self,
         cx: &mut AppletContext<'_>,
         resolution: &ResolutionDialog,
     ) {
         if let Some(picture) = self.picture() {
-            match doc::resample(&cx.world.arena, picture, resolution.size, resolution.dpi) {
+            let ResolutionDialog {
+                size, dpi, hard, ..
+            } = *resolution;
+            let resample = if hard {
+                doc::resample_hard
+            } else {
+                doc::resample
+            };
+            match resample(&cx.world.arena, picture, size, dpi) {
                 Ok(edit) => {
                     Self::apply(cx, edit);
                     if let Some(doc) = self.doc_mut() {

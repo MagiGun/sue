@@ -376,12 +376,49 @@ fn an_area_found_by_tiles_is_the_one_found_pixel_by_pixel() {
                         AntiAlias::Medium,
                         AntiAlias::Strong,
                     ][numbers.below(4) as usize],
+                    exact: false,
                 };
                 let seed = [numbers.below(size[0]), numbers.below(size[1])];
                 alike(&pixels, size, seed, &settings);
             }
         }
     }
+}
+
+#[test]
+fn an_exact_area_is_the_pixels_clicked_and_no_other() {
+    // A line one pixel wide with a dot of its color beside it.
+    let size = [12_u32, 9];
+    let line = |x: u32, y: u32| x == 5 || (x, y) == (8, 4);
+    let mut pixels = vec![0_u8; (size[0] * size[1] * 4) as usize];
+    for (at, pixel) in pixels.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+        if line(at as u32 % size[0], at as u32 / size[0]) {
+            pixel.copy_from_slice(&[9, 8, 7, 255]);
+        }
+    }
+    let look = Look::pixels(pixels, size).unwrap();
+    let take = |seed, spread, connected_only| {
+        let settings = AreaSettings {
+            exact: true,
+            spread,
+            connected_only,
+            ..AreaSettings::default()
+        };
+        let area = super::area(&look, seed, &settings, &|| false).unwrap();
+        move |x, y| area.value(x, y)
+    };
+    let each = |check: &dyn Fn(u32, u32)| {
+        (0..size[1]).for_each(|y| (0..size[0]).for_each(|x| check(x, y)));
+    };
+    let right = take([10, 1], 0, true);
+    each(&|x, y| assert_eq!(right(x, y) == 255, x > 5 && !line(x, y), "{x}, {y}"));
+    let both = take([10, 1], 0, false);
+    each(&|x, y| assert_eq!(both(x, y) == 255, !line(x, y), "{x}, {y}"));
+    // Area scaling counts from there.
+    let wider = take([0, 0], 1, true);
+    each(&|x, y| assert_eq!(wider(x, y) == 255, x <= 5, "{x}, {y}"));
+    let narrower = take([0, 0], -1, true);
+    each(&|x, y| assert_eq!(narrower(x, y) == 255, x < 4, "{x}, {y}"));
 }
 
 #[test]

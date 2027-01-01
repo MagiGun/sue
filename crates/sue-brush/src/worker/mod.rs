@@ -46,6 +46,7 @@ use sue_model::brush::{BrushRegistry, EngineKind, TipSource};
 use crate::buffer::{AREA, Combine, Counters, MergeError, TILE, TileKey};
 use crate::input::{Pipeline, Sample, Settings};
 use crate::paint::{Colors, Resources};
+use crate::pixel::{PixelDab, PixelLine};
 use crate::raster::PixelRect;
 use crate::raster::kernel::{Ink, paint_row};
 
@@ -143,6 +144,7 @@ impl Brush {
             && preset.texture.is_none()
             && !preset.build_up
             && preset.blend == sue_model::BlendMode::Normal
+            && crate::pixel::PixelTip::lays_ink(preset)
             && crate::paint::Behaviours::from_preset(preset) == crate::paint::Behaviours::default()
             && !crate::paint::color::Jitter::new(preset.color, 0, self.color, self.sub_color)
                 .varies()
@@ -168,6 +170,8 @@ impl Brush {
 struct RoundStroke {
     pipeline: Pipeline,
     round: Round,
+    /// A pixel tip lays its own dabs instead of the swept shapes.
+    pixel: Option<PixelLine>,
     bands: Bands,
 }
 
@@ -228,17 +232,22 @@ impl Stroke {
     /// behaviours.
     #[must_use]
     pub fn on(brush: &Brush, settings: Settings, bands: usize, canvas: Canvas) -> Self {
-        let plain =
-            brush.is_plain() && !canvas.replay && canvas.copies.is_empty() && !canvas.keep_alpha;
+        let plain = brush.is_plain()
+            && !canvas.replay
+            && canvas.copies.is_empty()
+            && !canvas.keep_alpha
+            && canvas.shades.is_none();
         let painting = if plain {
             let combine = if brush.preset.build_up {
                 Combine::BuildUp
             } else {
                 Combine::Max
             };
+            let [[a, b, e], [c, d, f]] = settings.to_layer;
             Painting::Round(Box::new(RoundStroke {
                 pipeline: Pipeline::new(&brush.preset, &brush.registry, settings),
                 round: Round::new(&brush.preset, &brush.registry),
+                pixel: PixelLine::new(&brush.preset, &brush.registry, Some([a, b, c, d, e, f])),
                 bands: Bands::new(combine, bands),
             }))
         } else {
@@ -727,6 +736,7 @@ impl Stroke {
                 let RoundStroke {
                     pipeline,
                     round,
+                    pixel,
                     bands,
                 } = &mut **stroke;
                 let mut work = Work::default();
@@ -735,14 +745,26 @@ impl Stroke {
                 while let Some(sample) = queue.pop_front() {
                     taken += 1;
                     pipeline.push(sample);
-                    let before = work.committed.len();
-                    round.fresh(&pipeline.take_committed(), &mut work.committed);
-                    reach += work.committed[before..]
-                        .iter()
-                        .map(bands::reach)
-                        .sum::<u64>();
+                    if let Some(pixel) = pixel {
+                        let before = work.pixels.len();
+                        pixel.fresh(&pipeline.take_committed(), &mut work.pixels);
+                        reach += work.pixels[before..]
+                            .iter()
+                            .map(PixelDab::cost)
+                            .sum::<u64>();
+                    } else {
+                        let before = work.committed.len();
+                        round.fresh(&pipeline.take_committed(), &mut work.committed);
+                        reach += work.committed[before..]
+                            .iter()
+                            .map(bands::reach)
+                            .sum::<u64>();
+                    }
                     if pipeline.is_done() {
-                        round.close(&mut work.committed);
+                        match pixel {
+                            Some(pixel) => pixel.close(&mut work.pixels),
+                            None => round.close(&mut work.committed),
+                        }
                         self.closed = true;
                         queue.clear();
                         break;
@@ -754,7 +776,14 @@ impl Stroke {
                 work.tail = if self.closed {
                     Some(Vec::new())
                 } else if queue.is_empty() {
-                    Some(round.tail(&pipeline.preview_tail()))
+                    let tail = pipeline.preview_tail();
+                    Some(match pixel {
+                        Some(pixel) => {
+                            work.pixel_tail = pixel.tail(&tail);
+                            Vec::new()
+                        }
+                        None => round.tail(&tail),
+                    })
                 } else {
                     // A slice that leaves samples for the next one: the
                     // tail is drawn once they are laid, not again for
@@ -762,10 +791,13 @@ impl Stroke {
                     // slice for a big brush).
                     None
                 };
-                let provisional = work
-                    .tail
-                    .as_ref()
-                    .map(|tail| tail.iter().map(bands::reach).fold(0, u64::saturating_add));
+                let provisional = work.tail.as_ref().map(|tail| {
+                    let pixels = work.pixel_tail.iter().map(PixelDab::cost);
+                    tail.iter()
+                        .map(bands::reach)
+                        .chain(pixels)
+                        .fold(0, u64::saturating_add)
+                });
                 bands.lay(&Arc::new(work), pool)?;
                 if self.closed {
                     bands.settle();
@@ -826,12 +858,17 @@ impl Stroke {
                 let RoundStroke {
                     pipeline,
                     round,
+                    pixel,
                     bands,
                 } = &mut **stroke;
-                let work = Work {
-                    committed: round.tail(&pipeline.tail()),
+                let mut work = Work {
                     tail: Some(Vec::new()),
+                    ..Work::default()
                 };
+                match pixel {
+                    Some(pixel) => work.pixels = pixel.tail(&pipeline.tail()),
+                    None => work.committed = round.tail(&pipeline.tail()),
+                }
                 bands.lay(&Arc::new(work), pool)?;
                 bands.settle();
                 let dirty = bands.take_dirty();

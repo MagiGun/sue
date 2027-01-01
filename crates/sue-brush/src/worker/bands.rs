@@ -15,6 +15,7 @@ use std::sync::Arc;
 use sue_core::{JobPool, RasterTile2D};
 
 use crate::buffer::{AREA, Combine, Counters, MergeError, StrokeBuffer, TILE, TileKey};
+use crate::pixel::PixelDab;
 use crate::raster::kernel::Ink;
 use crate::raster::{PixelRect, Shape};
 
@@ -79,6 +80,10 @@ pub struct Work {
     pub committed: Vec<Swept>,
     /// The tail drawn afresh, in order; `Some(empty)` clears it.
     pub tail: Option<Vec<Swept>>,
+    /// A pixel tip's dabs, laid after those shapes (it has none of them).
+    pub pixels: Vec<PixelDab>,
+    /// Its dabs in the tail, when there is a new one.
+    pub pixel_tail: Vec<PixelDab>,
 }
 
 impl Work {
@@ -89,13 +94,19 @@ impl Work {
             .iter()
             .chain(self.tail.iter().flatten())
             .map(reach)
+            .chain(
+                self.pixels
+                    .iter()
+                    .chain(&self.pixel_tail)
+                    .map(PixelDab::cost),
+            )
             .sum()
     }
 
     /// `true` when there is nothing to lay.
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.committed.is_empty() && self.tail.is_none()
+        self.committed.is_empty() && self.tail.is_none() && self.pixels.is_empty()
     }
 }
 
@@ -108,9 +119,18 @@ fn lay(buffer: &mut StrokeBuffer, work: &Work, band: usize, bands: usize) {
             painter.fill(&InBand { shape, band, bands });
         }
     }
+    if !work.pixels.is_empty() {
+        let mut painter = buffer.committed();
+        for shape in &work.pixels {
+            painter.fill(&InBand { shape, band, bands });
+        }
+    }
     if let Some(tail) = &work.tail {
         let mut painter = buffer.tail();
         for shape in tail {
+            painter.fill(&InBand { shape, band, bands });
+        }
+        for shape in &work.pixel_tail {
             painter.fill(&InBand { shape, band, bands });
         }
     }

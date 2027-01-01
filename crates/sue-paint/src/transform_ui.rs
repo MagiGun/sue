@@ -308,6 +308,24 @@ impl TransformSession {
         }
     }
 
+    /// Moves the box by whole pixels.
+    pub(crate) fn shift(&mut self, by: [i64; 2]) {
+        self.center[0] += by[0] as f32;
+        self.center[1] += by[1] as f32;
+    }
+
+    /// Makes the box a whole number of times larger about its middle, its
+    /// corner still on a whole pixel.
+    pub(crate) fn enlarge(&mut self, times: u32) {
+        let times = times as f32;
+        let size = self.box_size();
+        for (axis, side) in size.into_iter().enumerate() {
+            let half = side * times / 2.0;
+            self.center[axis] = (self.center[axis] - half).round() + half;
+            self.scale[axis] = times;
+        }
+    }
+
     /// The lattice's points where they are now, if it is a mesh.
     fn points(&self) -> Option<Vec<[f32; 2]>> {
         self.mesh.as_ref().map(|mesh| mesh.to.clone())
@@ -534,7 +552,7 @@ impl SuePaint {
         painter: &egui::Painter,
         to_screen: &dyn Fn([f32; 2]) -> Pos2,
     ) {
-        let nearest = self.transform_prefs.interpolation == transform::Interpolation::Nearest;
+        let nearest = self.transform_prefs.interpolation.is_hard();
         let Some(session) = self.transform.as_mut() else {
             return;
         };
@@ -1372,6 +1390,7 @@ impl SuePaint {
 pub(crate) fn interpolation_label(choice: transform::Interpolation) -> String {
     match choice {
         transform::Interpolation::Nearest => tr!("tp-interpolation-nearest"),
+        transform::Interpolation::Pixel => tr!("tp-interpolation-pixel"),
         transform::Interpolation::Smooth => tr!("tp-interpolation-smooth"),
         transform::Interpolation::Bicubic => tr!("tp-interpolation-bicubic"),
     }

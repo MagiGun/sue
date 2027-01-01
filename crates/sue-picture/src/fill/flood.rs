@@ -8,7 +8,10 @@
 //! more than the drawing's own edge.
 
 use super::look::Look;
-use super::{AreaSettings, antialias, dilate, gap_radius, nearby_centers, scale_area, softens};
+use super::{
+    AreaSettings, antialias, dilate, gap_radius, nearby_centers, scale_area, scale_exactly, softens,
+};
+use crate::brush::AntiAlias;
 use crate::composite::each_index;
 use crate::select::{Part, Selection, cut};
 
@@ -505,9 +508,17 @@ pub fn area(
     if stop() {
         return None;
     }
+    if settings.exact && settings.spread == 0 && settings.antialias == AntiAlias::None {
+        return Some(region);
+    }
+    let scale = if settings.exact {
+        scale_exactly
+    } else {
+        scale_area
+    };
     let far = 1 + settings.spread.unsigned_abs() + softens(settings.antialias);
     region = region.near(far, |part, [width, height]| {
-        let scaled = scale_area(&flags(&part), width, height, settings.spread);
+        let scaled = scale(&flags(&part), width, height, settings.spread);
         antialias(&coverage(scaled), width, height, settings.antialias)
     });
     Some(region)

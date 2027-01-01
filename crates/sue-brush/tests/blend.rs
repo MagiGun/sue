@@ -235,8 +235,5 @@ fn the_new_erasers_say_what_they_do() {
         .into_iter()
         .map(|p| p.name)
         .collect();
-    assert_eq!(
-        &order[order.len() - 2..],
-        ["Multiple layers", "Snap eraser"]
-    );
+    assert_eq!(&order[order.len() - 2..], ["Snap eraser", "Pixel eraser"]);
 }

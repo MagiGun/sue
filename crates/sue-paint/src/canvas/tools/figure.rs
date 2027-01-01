@@ -14,12 +14,23 @@ use crate::canvas::shape::{
     BEZIER_CLICK, Bend, Guides, corner_line, filled, line_constrained, outline,
 };
 use crate::manga;
+use crate::pixel_art::figure as pixel_figure;
 use crate::studio::{Gesture, SuePaint};
-use crate::tools::{BEZIER_CURVE, CURVE, POLYLINE, SATURATED_LINES, SPEED_LINES, SubTool, Tool};
+use crate::tools::{
+    BEZIER_CURVE, CURVE, POLYGON, POLYLINE, SATURATED_LINES, SPEED_LINES, SubTool, Tool,
+};
 
 impl SuePaint {
     /// The Figure tool pressed.
     pub(super) fn figure_press(&mut self, press: &Press, sub: SubTool, cx: &mut AppletContext<'_>) {
+        // In whole pixels every corner lies on one.
+        let mut press = *press;
+        let pixels = pixel_figure::whole(&sub);
+        if pixels && !matches!(sub.mode, 0..=4 | POLYGON) {
+            let at = pixel_figure::corner(&sub, [press.p.x, press.p.y]);
+            press.p = pos2(at[0], at[1]);
+        }
+        let press = &press;
         let Press { p, op, .. } = *press;
         let tool = Tool::Figure;
         if sub.mode != CURVE {
@@ -59,6 +70,11 @@ impl SuePaint {
                 let at = guides.line_end(last, [p.x, p.y]).unwrap_or_else(|| {
                     line_constrained(last, [p.x, p.y], sub.angle_step, press.modifiers.shift)
                 });
+                let at = if pixels {
+                    pixel_figure::corner(&sub, at)
+                } else {
+                    at
+                };
                 press.p = pos2(at[0], at[1]);
             }
             self.corners_press(tool, &sub, &press, cx);
@@ -154,14 +170,14 @@ impl SuePaint {
                 // The ends are laid; the pointer bends the line until a
                 // click sets it.
                 let guides = self.figure_guides(cx);
-                let line = outline(
-                    sub,
-                    [from.x, from.y],
-                    [to.x, to.y],
-                    self.modifiers.shift,
-                    &guides,
-                );
-                let (a, b) = (line.points[0], line.points[line.points.len() - 1]);
+                let (from, to) = ([from.x, from.y], [to.x, to.y]);
+                let shift = self.modifiers.shift;
+                let points = if pixel_figure::whole(sub) {
+                    pixel_figure::drag(sub, from, to, shift, &guides).line
+                } else {
+                    outline(sub, from, to, shift, &guides).points
+                };
+                let (a, b) = (points[0], points[points.len() - 1]);
                 if let Some(picture) = self.picture()
                     && (b[0] - a[0]).hypot(b[1] - a[1]) >= 4.0
                 {

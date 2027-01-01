@@ -513,7 +513,7 @@ fn align(paint: &mut SuePaint, cx: &mut AppletContext<'_>, call: Call<'_>) {
 }
 
 /// The picture's size and resolution.
-fn canvas_measures(paint: &SuePaint, cx: &AppletContext<'_>) -> Option<([u32; 2], f64)> {
+pub(super) fn canvas_measures(paint: &SuePaint, cx: &AppletContext<'_>) -> Option<([u32; 2], f64)> {
     paint
         .picture()
         .and_then(|picture| cx.world.arena.get_by_id(picture).ok())
@@ -535,6 +535,7 @@ fn resolution(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
         old: size,
         dpi,
         keep: true,
+        hard: false,
     }));
 }
 

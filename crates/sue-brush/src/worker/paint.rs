@@ -24,6 +24,7 @@ use crate::paint::finish::Field;
 use crate::paint::lay::{Lay, lay_field};
 use crate::paint::wet::{Backdrop, RasterBackdrop};
 use crate::paint::{Behaviours, Colors, PaintStroke, Resources};
+use crate::pixel::shades::Shades;
 use crate::raster::PixelRect;
 use crate::raster::kernel::Channel;
 use crate::replay::{strongest, through};
@@ -46,6 +47,9 @@ pub struct Canvas {
     /// Paint even a plain round tip as replay paints it, so the stroke
     /// kept (a vector layer's line) paints again to the same bytes.
     pub replay: bool,
+    /// The stroke lays no paint: it takes each pixel it covers one step
+    /// on through these.
+    pub shades: Option<Arc<Shades>>,
 }
 
 /// A snapshot raster as the backdrop a wet stroke reads.
@@ -101,6 +105,7 @@ pub(crate) struct Core {
     wet: bool,
     snapshot: Arc<Snapshot>,
     keep_alpha: bool,
+    shades: Option<Arc<Shades>>,
     closed: bool,
 }
 
@@ -148,7 +153,7 @@ impl Painter {
             .into_iter()
             .map(|transform| {
                 let pipeline = Pipeline::new(preset, &registry, settings);
-                let paint = PaintStroke::new_scaled(
+                let mut paint = PaintStroke::new_scaled(
                     preset,
                     &behaviours,
                     resources.clone(),
@@ -157,6 +162,11 @@ impl Painter {
                     pipeline.extra_keys(),
                     settings.scale,
                 );
+                // A line that is kept is painted again from its samples
+                // alone, and has to come out the same.
+                if let Some(transform) = transform.as_ref().filter(|_| !canvas.replay) {
+                    paint.turn_pixels(transform);
+                }
                 Copy {
                     transform,
                     pipeline,
@@ -173,6 +183,7 @@ impl Painter {
                 wet,
                 snapshot: Arc::new(Snapshot(canvas.snapshot)),
                 keep_alpha: canvas.keep_alpha,
+                shades: canvas.shades,
                 closed: false,
             }),
             pool: None,
@@ -458,7 +469,7 @@ impl Core {
                 y1: oy + TILE,
             };
             let field = self.field(rect, !self.closed)?;
-            lay_field(&field, &mut tile, [ox, oy], self.lay, self.keep_alpha).ok()?;
+            self.lay_on(&field, &mut tile, [ox, oy]).ok()?;
         }
         let bytes = tile.bytes()?;
         (bytes != before.as_slice()).then(|| bytes.to_vec().into_boxed_slice())
@@ -529,9 +540,22 @@ impl Core {
             y1: y0 + raster.height() as i32,
         };
         if let Some(field) = self.field(rect, false) {
-            lay_field(&field, raster, [x0, y0], self.lay, self.keep_alpha)?;
+            self.lay_on(&field, raster, [x0, y0])?;
         }
         Ok(())
+    }
+
+    /// Lays `field` on `raster`, or shades what it covers.
+    fn lay_on(
+        &self,
+        field: &Field,
+        raster: &mut RasterTile2D,
+        origin: [i32; 2],
+    ) -> Result<(), MergeError> {
+        match &self.shades {
+            Some(shades) => shades.lay(field, raster, origin),
+            None => lay_field(field, raster, origin, self.lay, self.keep_alpha).map(|_| ()),
+        }
     }
 
     /// Lays the finished stroke on `raster`.
@@ -542,7 +566,7 @@ impl Core {
             }
             return Ok(());
         }
-        if let [only] = self.copies.as_slice() {
+        if let ([only], None) = (self.copies.as_slice(), &self.shades) {
             only.paint.merge(raster, origin, self.keep_alpha)?;
             return Ok(());
         }
@@ -550,7 +574,7 @@ impl Core {
             return Ok(());
         };
         if let Some(field) = self.field(rect, false) {
-            lay_field(&field, raster, origin, self.lay, self.keep_alpha)?;
+            self.lay_on(&field, raster, origin)?;
         }
         Ok(())
     }
