@@ -45,6 +45,7 @@ fn an_aseprite_file_opens_with_its_layers_times_tags_and_palette() {
     assert!(sets.contains("hero"), "{sets}");
     assert!(sets.to_lowercase().contains("c8283c"), "{sets}");
     assert_eq!(files.unsaved(), 0, "nothing was changed yet");
+    assert!(files.paint.rect_of("Pixel pen").is_some(), "in hand");
 }
 
 #[test]

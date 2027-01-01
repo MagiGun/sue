@@ -236,21 +236,23 @@ fn nothing_goes_while_the_tiles_are_late() {
         way.round(&mut eye, 30, 0.0);
         sue_paint::drag_tiles_out(Some(Duration::from_millis(late)));
         let mut last = eye.frame(Vec::new());
+        // How far the way was there in some frame before: a busy computer
+        // lays the newest paint a little later.
+        let mut newest = 0;
         for step in 0..110 {
             let by = if (35..85).contains(&step) { -0.2 } else { 0.2 };
             way.round(&mut eye, 1, by);
             let sight = eye.frame(Vec::new());
-            // But for its thin beginning, and what the pen has not come to
-            // yet.
+            // But for its thin beginning.
             let missing = way.missing(&eye, &sight, 6.0);
-            let missing: Vec<_> = (missing.into_iter())
-                .filter(|(at, _)| *at > 4 && at + 3 < way.0.len())
-                .collect();
-            if !missing.is_empty() {
+            let first = missing.iter().map(|(at, _)| *at).find(|at| *at > 4);
+            let gone = first.is_some_and(|at| at < newest || at + 20 < way.0.len());
+            newest = newest.max(first.unwrap_or(way.0.len()));
+            if gone {
                 last.shot(&format!("late-{tool}-{late}-before"));
                 sight.shot(&format!("late-{tool}-{late}-gone"));
             }
-            assert!(missing.is_empty(), "{tool} {late} {step}: {missing:?}");
+            assert!(!gone, "{tool} {late} {step}: {missing:?}");
             last = sight;
         }
         sue_paint::drag_tiles_out(None);

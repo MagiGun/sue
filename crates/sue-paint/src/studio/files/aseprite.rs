@@ -95,6 +95,7 @@ impl SuePaint {
             return Ok(());
         }
         self.opened_canvas(cx, opened.picture);
+        self.start_pixels();
         self.opened_from(
             opened.picture,
             SaveTarget::Sprite {
@@ -136,6 +137,9 @@ impl SuePaint {
             Ok(opened) => {
                 if Self::apply(cx, opened.edit) {
                     self.opened_canvas(cx, opened.picture);
+                    if crate::panels::timeline::forms::is_small([cells.width, cells.height]) {
+                        self.start_pixels();
+                    }
                     self.saved_at.remove(&opened.picture);
                     // It is in no file yet.
                     self.clean.insert(opened.picture, u64::MAX);
