@@ -47,9 +47,11 @@ mod reach;
 mod record;
 mod stroke;
 mod tiles;
+pub mod track;
 
+pub use paint::strongest;
+pub(crate) use paint::through;
 pub use paint::{ReplayError, paint, painted};
-pub(crate) use paint::{strongest, through};
 pub use reach::reach;
 pub use record::Recorder;
 pub use stroke::{FORMAT, StoredStroke};

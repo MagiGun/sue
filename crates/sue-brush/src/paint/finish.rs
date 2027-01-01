@@ -13,7 +13,7 @@
 //! at a tile border matches the whole stroke's field there exactly.
 
 use super::color_buffer::ColorBuffer;
-use super::math::{cos_sin, smoothstep, unit};
+use super::math::{cos_sin, pow_unit, smoothstep, unit};
 use super::overflow::Region;
 use super::settings::{DualMode, Tone, ToneShape, VividEdge, WatercolorEdge};
 use crate::buffer::{AREA, StrokeBuffer, TILE, TileKey};
@@ -119,6 +119,56 @@ impl Field {
             return 0.0;
         }
         self.alpha[(y - r.y0) as usize * self.width() + (x - r.x0) as usize]
+    }
+
+    /// The color it lays at pixel `at`, counted row by row, `ink` where it
+    /// has none of its own.
+    #[must_use]
+    pub fn ink_at(&self, at: usize, ink: [f32; 3]) -> [f32; 3] {
+        let color = self.color.as_ref().map_or(ink, |colors| colors[at]);
+        let dark = self.dark[at];
+        if dark.is_nan() || dark <= 0.0 {
+            color
+        } else if let Some(vividness) = self.vividness {
+            vivid_color(color, dark, vividness)
+        } else if self.pooling > 0.0 {
+            // The opt-in finish concentrates the pigment before
+            // compositing. Use the same shade at any pen pressure.
+            concentrate(color, dark * self.pooling)
+        } else {
+            // A darker rim is denser pigment, as a watercolor's edge
+            // dries: each channel raised to a power above 1, so a blue rim
+            // is a deeper blue rather than a gray one; at full darkness
+            // the power is 4.
+            color.map(|c| pow_unit(c, 1.0 + 3.0 * unit(dark)))
+        }
+    }
+
+    /// Whether some of it is laid in another color than the ink's.
+    #[must_use]
+    pub fn is_tinted(&self) -> bool {
+        self.color.is_some() || self.dark.iter().any(|dark| *dark > 0.0)
+    }
+
+    /// Leaves of it what is where `own` is, in place of all of the paint
+    /// `all` that it was shaped from: both the coverage of its rectangle
+    /// grown by `by` pixels, as far as its edge spread the paint.
+    pub(crate) fn cut_to(&mut self, mut own: Vec<f32>, mut all: Vec<f32>, by: usize) {
+        /// Less than this is no paint.
+        const LEAST: f32 = 1e-4;
+        let (width, wide) = (self.width(), self.width() + 2 * by);
+        if width == 0 {
+            return;
+        }
+        box_blur(&mut own, wide, by);
+        box_blur(&mut all, wide, by);
+        for (y, row) in self.alpha.chunks_mut(width).enumerate() {
+            let at = (y + by) * wide + by;
+            let share = own[at..].iter().zip(&all[at..]);
+            for (alpha, (own, all)) in row.iter_mut().zip(share) {
+                *alpha *= ((own + LEAST) / (all + LEAST)).min(1.0);
+            }
+        }
     }
 
     /// The part of the field over `rect`, which lies inside it.
@@ -322,7 +372,15 @@ pub struct Finish<'a> {
     pub tone: Option<Tone>,
     /// How many times as large as it was drawn the stroke is painted, 0
     /// and 1 for as it was: how far the edge reaches and is softened.
-    pub by: u16,
+    pub by: f32,
+    /// Which pixel of the sheet the pigment pools on and of the screen of
+    /// dots the layer's pixel `[0, 0]` lies on.
+    pub place: [i32; 2],
+}
+
+/// The size [`Finish::by`] stands for.
+fn size_of(by: f32) -> f32 {
+    if by > 0.0 { by } else { 1.0 }
 }
 
 impl Finish<'_> {
@@ -339,7 +397,7 @@ impl Finish<'_> {
             if self.masks_rim() {
                 return edge.pooling_apron(self.edge_follows_size, self.by);
             }
-            let by = f32::from(self.by.max(1));
+            let by = size_of(self.by);
             let reach = |v: f32| {
                 if v.is_finite() {
                     v.clamp(0.0, 200.0) * by
@@ -421,7 +479,7 @@ impl Finish<'_> {
                     &field.alpha,
                     [width, 0],
                     edge,
-                    [rect.x0, rect.y0],
+                    [rect.x0 + self.place[0], rect.y0 + self.place[1]],
                     style,
                     self.edge_follows_size,
                     self.by,
@@ -448,8 +506,10 @@ impl Finish<'_> {
         }
         if let Some(tone) = self.tone {
             let turn = cos_sin(tone.angle);
+            let place = self.place.map(|v| v as f32);
             for (i, a) in field.alpha.iter_mut().enumerate() {
-                *a = halftone(&tone, turn, *a, center(i));
+                let [x, y] = center(i);
+                *a = halftone(&tone, turn, *a, [x + place[0], y + place[1]]);
             }
         }
     }
@@ -475,8 +535,8 @@ pub fn dual_mix(mode: DualMode, a: f32, d: f32) -> f32 {
 }
 
 impl WatercolorEdge {
-    fn pooling_radii(self, follow: bool, by: u16) -> (usize, usize) {
-        let by = f32::from(by.max(1));
+    fn pooling_radii(self, follow: bool, by: f32) -> (usize, usize) {
+        let by = size_of(by);
         let radius = |value: f32, max: f32| {
             if value.is_finite() {
                 (value.clamp(0.0, max) * by).round() as usize
@@ -494,7 +554,7 @@ impl WatercolorEdge {
         (range, radius(self.blur, 50.0))
     }
 
-    pub(super) fn pooling_apron(self, follow: bool, by: u16) -> i32 {
+    pub(super) fn pooling_apron(self, follow: bool, by: f32) -> i32 {
         let (range, blur) = self.pooling_radii(follow, by);
         // The pressure limit reads a neighbour of the smoothed coverage.
         (range + blur.max(usize::from(follow))) as i32
@@ -523,7 +583,7 @@ pub(super) fn rim(
     origin: [i32; 2],
     style: Rim,
     follow: bool,
-    by: u16,
+    by: f32,
 ) -> Vec<f32> {
     let (range, blur) = edge.pooling_radii(follow, by);
     let mut mask = vec![0.0; alpha.len()];
@@ -576,14 +636,15 @@ pub(super) fn rim(
     // Pooling follows the tooth of the paper. Sample in canvas space:
     // wet and dry strokes, tile edges, preview and replay must agree.
     let height = mask.len() / width;
-    let by = i32::from(by.max(1));
+    let wide = |pixels: f32| (pixels * size_of(by)).round().max(1.0) as i32;
+    let (broad, fine) = (wide(16.0), wide(4.0));
     for y in pad..height.saturating_sub(pad) {
         for x in pad..width.saturating_sub(pad) {
             let i = y * width + x;
             let value = &mut mask[i];
             if *value > 0.0 && alpha[i] > 0.0 {
                 let (x, y) = (origin[0] + x as i32, origin[1] + y as i32);
-                let tide = tooth(x, y, 16 * by) * 0.75 + tooth(x, y, 4 * by) * 0.34;
+                let tide = tooth(x, y, broad) * 0.75 + tooth(x, y, fine) * 0.34;
                 let spread = *value * (1.0 - *value);
                 *value = unit(*value * (0.94 + 0.18 * tide) + spread * tide * 0.82);
             }
@@ -756,8 +817,8 @@ pub(super) fn concentrate(rgb: [f32; 3], amount: f32) -> [f32; 3] {
 /// The watercolor edge on `field`: the rim keeps its paint and darkens,
 /// the inside lightens to the edge's opacity, and the result is
 /// softened by the edge's blur.
-fn watercolor(field: &mut Field, edge: &WatercolorEdge, by: u16) {
-    let by = f32::from(by.max(1));
+fn watercolor(field: &mut Field, edge: &WatercolorEdge, by: f32) {
+    let by = size_of(by);
     let width = field.width();
     if width == 0 {
         return;

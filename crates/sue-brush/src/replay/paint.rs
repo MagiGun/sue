@@ -17,7 +17,7 @@ use crate::raster::PixelRect;
 
 /// Whether the dabs of `preset` lie so close that they run into one
 /// line, rather than show each on its own.
-fn lies_close(preset: &BrushPreset) -> bool {
+pub(super) fn lies_close(preset: &BrushPreset) -> bool {
     /// The widest gap that does, as a share of the brush's size.
     const CLOSE: f32 = 0.2;
     let gap = preset.value(param::SPACING).unwrap_or(0.0);
@@ -125,7 +125,7 @@ pub(super) fn painted_in(
         stroke.scale,
     );
     if by != 1 {
-        paint.enlarge(by, lies_close(preset));
+        paint.enlarge(f32::from(by), lies_close(preset));
     }
     if let Some(only) = only {
         paint.keep_to(only);
@@ -148,7 +148,8 @@ pub(super) fn painted_in(
 /// `fields` laid one over another into one: each pixel takes the most
 /// coverage any of them has there, and with it that one's color, so
 /// copies that overlap never paint twice.
-pub(crate) fn strongest(fields: &[Field]) -> Option<Field> {
+#[must_use]
+pub fn strongest(fields: &[Field]) -> Option<Field> {
     let first = fields.first()?;
     let rect = fields.iter().skip(1).fold(first.rect, |r, f| PixelRect {
         x0: r.x0.min(f.rect.x0),

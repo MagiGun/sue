@@ -12,7 +12,7 @@ use sue_core::{PixelFormat, RasterTile2D};
 use sue_model::BlendMode;
 
 use super::finish::Field;
-use super::math::{pow_unit, unit};
+use super::math::unit;
 use crate::buffer::MergeError;
 use crate::raster::PixelRect;
 use crate::raster::kernel::Channel;
@@ -44,11 +44,10 @@ pub enum Lay {
     },
 }
 
-/// One pixel of the layer, straight, as floats.
-type Pixel = [f32; 4];
-
 impl Lay {
-    fn opacity(&self) -> f32 {
+    /// The stroke's opacity, 0 to 1.
+    #[must_use]
+    pub fn opacity(&self) -> f32 {
         match *self {
             Self::Paint { opacity, .. }
             | Self::Behind { opacity, .. }
@@ -56,20 +55,12 @@ impl Lay {
         }
     }
 
-    /// The pixel `dst` after the stroke laid `share` (coverage times
-    /// opacity) of `color` on it, darkened by `dark`; with `keep_alpha`
-    /// (lock transparent pixels) the layer's alpha does not change.
-    fn pixel(&self, dst: Pixel, share: f32, color: [f32; 3], dark: f32, keep_alpha: bool) -> Pixel {
-        // A darker rim is denser pigment, as a watercolor's edge dries:
-        // each channel raised to a power above 1, so a blue rim is a
-        // deeper blue rather than a gray one; at full darkness the power
-        // is 4.
-        let dark = unit(dark);
-        let color = if dark > 0.0 {
-            color.map(|c| pow_unit(c, 1.0 + 3.0 * dark))
-        } else {
-            color.map(unit)
-        };
+    /// The pixel `dst` (straight) after the stroke laid `share` (coverage
+    /// times opacity) of `color` on it; with `keep_alpha` (lock
+    /// transparent pixels) the layer's alpha does not change.
+    #[must_use]
+    pub fn pixel(&self, dst: [f32; 4], share: f32, color: [f32; 3], keep_alpha: bool) -> [f32; 4] {
+        let color = color.map(unit);
         let [br, bg, bb, ab] = dst;
         let backdrop = [br, bg, bb];
         match *self {
@@ -210,7 +201,6 @@ fn lay_samples<C: Channel>(
             if a.is_nan() || a <= 0.0 {
                 continue;
             }
-            let color = field.color.as_ref().map_or(ink, |c| c[fi]);
             let i = (((y - origin[1]) * width + (x - origin[0])) * 4) as usize;
             let px = &mut samples[i..i + 4];
             let dst = [
@@ -219,19 +209,7 @@ fn lay_samples<C: Channel>(
                 px[2].to_unit(),
                 px[3].to_unit(),
             ];
-            let dark = field.dark[fi];
-            let (color, dark) = if let Some(vividness) = field.vividness
-                && dark > 0.0
-            {
-                (super::finish::vivid_color(color, dark, vividness), 0.0)
-            } else if field.pooling > 0.0 && dark > 0.0 {
-                // The opt-in finish concentrates the pigment before
-                // compositing. Use the same shade at any pen pressure.
-                (super::finish::concentrate(color, dark * field.pooling), 0.0)
-            } else {
-                (color, dark)
-            };
-            let out = lay.pixel(dst, unit(a) * opacity, color, dark, keep_alpha);
+            let out = lay.pixel(dst, unit(a) * opacity, field.ink_at(fi, ink), keep_alpha);
             // An empty pixel keeps its color samples.
             if out[3] > 0.0 || matches!(lay, Lay::Erase { .. }) {
                 for (s, v) in px.iter_mut().zip(out) {

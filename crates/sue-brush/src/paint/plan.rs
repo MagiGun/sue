@@ -10,9 +10,13 @@
 //! stroke's seed and the dab's number, so a stroke replays the same
 //! however its points are split into calls.
 
+use std::cell::Cell;
+use std::sync::Arc;
+
 use sue_model::brush::{AntiAlias, Spacing};
 
 pub use super::bristles::Bristles;
+use super::chance::Chance;
 use super::color::Jitter;
 use super::math::{chance, cos_sin, direction, in_disc, pow_unit, unit};
 use super::settings::{Flip, ParticleDirection, Spray, TipOrder, key};
@@ -153,28 +157,28 @@ impl Planned {
 
 /// What a point brings to the plan.
 #[derive(Clone, Copy, Debug, PartialEq)]
-struct Point {
-    pos: [f32; 2],
-    time: f64,
-    arc: f32,
-    pressure: f32,
-    tilt: [f32; 2],
-    direction: f32,
-    size: f32,
-    strength: f32,
-    hardness: f32,
-    aspect: f32,
-    angle: f32,
-    spacing: f32,
-    scatter: f32,
-    texture_strength: f32,
-    hue: f32,
-    saturation: f32,
-    luminosity: f32,
-    particle_size: f32,
-    particle_density: f32,
-    deviation: f32,
-    wet: [f32; 3],
+pub(super) struct Point {
+    pub(super) pos: [f32; 2],
+    pub(super) time: f64,
+    pub(super) arc: f32,
+    pub(super) pressure: f32,
+    pub(super) tilt: [f32; 2],
+    pub(super) direction: f32,
+    pub(super) size: f32,
+    pub(super) strength: f32,
+    pub(super) hardness: f32,
+    pub(super) aspect: f32,
+    pub(super) angle: f32,
+    pub(super) spacing: f32,
+    pub(super) scatter: f32,
+    pub(super) texture_strength: f32,
+    pub(super) hue: f32,
+    pub(super) saturation: f32,
+    pub(super) luminosity: f32,
+    pub(super) particle_size: f32,
+    pub(super) particle_density: f32,
+    pub(super) deviation: f32,
+    pub(super) wet: [f32; 3],
 }
 
 impl Point {
@@ -250,6 +254,10 @@ pub struct Planner {
     /// Where the last dab was laid and its size: a pen pressing harder
     /// where it (all but) stands lays a larger one there.
     last_dab: Option<([f32; 2], f32)>,
+    /// What chance does to each dab, and how many of them (a spray's
+    /// particles are one) rolled so far.
+    chance: Option<Arc<Chance>>,
+    rolled: u64,
 }
 
 impl Planner {
@@ -279,6 +287,8 @@ impl Planner {
             held_from: f64::NEG_INFINITY,
             held: 0,
             last_dab: None,
+            chance: None,
+            rolled: 0,
         }
     }
 
@@ -286,6 +296,27 @@ impl Planner {
     #[must_use]
     pub const fn settings(&self) -> &PlanSettings {
         &self.settings
+    }
+
+    /// Goes on from `dabs` dabs, with the chance of those after them, and
+    /// `left` to go to the next one.
+    pub(super) fn start_at(&mut self, dabs: u64, left: f32) {
+        self.index = dabs;
+        self.picks = dabs;
+        self.rolled = dabs;
+        if dabs > 0 && left >= 0.0 {
+            self.walker = DabWalker::with_left(left);
+        }
+    }
+
+    /// How far it is to the next dab.
+    pub(super) fn left(&self) -> f32 {
+        self.walker.left().unwrap_or(0.0)
+    }
+
+    /// Every dab rolls `chance`, which its points do not have yet.
+    pub(super) fn roll(&mut self, chance: Chance) {
+        self.chance = Some(Arc::new(chance));
     }
 
     /// `true` once a point was planned.
@@ -388,10 +419,21 @@ impl Planner {
         let spacing = a.spacing;
         let mut stamped = Vec::new();
         let mut walker = self.walker;
+        let rolled = Cell::new(self.rolled);
         walker.walk(
             disc(&a),
             disc(&b),
-            |radius| self.gap(radius * 2.0, spacing),
+            |radius| {
+                let (mut size, mut spacing) = (radius * 2.0, spacing);
+                if let Some(chance) = &self.chance {
+                    // The gap after a dab is that of the dab as it fell.
+                    let dab = Point { size, spacing, ..a };
+                    let dab = chance.roll(self.seed, rolled.get(), dab);
+                    (size, spacing) = (dab.size, dab.spacing);
+                    rolled.set(rolled.get() + 1);
+                }
+                self.gap(size, spacing)
+            },
             |d| {
                 let t = if length > 0.0 {
                     (hypot(d.at[0] - ax, d.at[1] - ay) / length).min(1.0)
@@ -516,6 +558,14 @@ impl Planner {
 
     /// One dab of the stroke at `p`: scattered, sprayed, picked.
     fn place(&mut self, p: &Point, out: &mut Vec<Planned>) {
+        let rolled;
+        let p = if let Some(chance) = &self.chance {
+            rolled = chance.roll(self.seed, self.rolled, *p);
+            self.rolled += 1;
+            &rolled
+        } else {
+            p
+        };
         let diameter = p.size;
         let gap = self.gap(diameter, p.spacing);
         let strength = self.kept(p.strength, gap, diameter);

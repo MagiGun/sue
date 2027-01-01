@@ -411,6 +411,21 @@ impl DabWalker {
         Self { to_next: None }
     }
 
+    /// A walk that goes on from another, which had `left` still to go to
+    /// its next dab.
+    #[must_use]
+    pub const fn with_left(left: f32) -> Self {
+        Self {
+            to_next: Some(left),
+        }
+    }
+
+    /// Arc length still to go to the next dab; `None` before the first.
+    #[must_use]
+    pub const fn left(&self) -> Option<f32> {
+        self.to_next
+    }
+
     /// Walks from `a` to `b`, the disc changing evenly on the way, and
     /// hands each dab's disc to `stamp`.
     pub fn walk(

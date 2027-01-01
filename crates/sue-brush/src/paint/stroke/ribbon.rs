@@ -383,8 +383,8 @@ impl PaintStroke {
         let paper = self.texture.as_ref().filter(|t| t.per_dab());
         let texture = paper.map(StrokeTexture::texture);
         let mut start = path.laid;
-        let by = f32::from(self.by);
-        let larger = (self.by != 1).then(|| path.larger(by));
+        let by = self.by;
+        let larger = (by != 1.0).then(|| path.larger(by));
         let larger = larger.as_deref().map(|points| (points, by));
         match &mut self.target {
             Target::Coverage(buffer) => {

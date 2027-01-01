@@ -203,6 +203,8 @@ pub struct StrokeTexture {
     strength: Option<Box<strength::Strength>>,
     sheets: std::sync::Arc<sheet::Sheets>,
     by: f32,
+    /// Where on it the layer's pixel `[0, 0]` lies.
+    place: [f32; 2],
 }
 
 impl StrokeTexture {
@@ -262,6 +264,7 @@ impl StrokeTexture {
             strength: None,
             sheets: std::sync::Arc::default(),
             by: 1.0,
+            place: [0.0; 2],
         }
     }
 
@@ -270,6 +273,13 @@ impl StrokeTexture {
     pub(crate) fn enlarge(&mut self, by: f32) {
         self.by = by;
         // What was worked out lies elsewhere now.
+        self.sheets = std::sync::Arc::default();
+    }
+
+    /// The layer's pixel `[0, 0]` lies on `at` of the sheet, in layer
+    /// pixels: strokes with pixels of their own lie on one sheet then.
+    pub(crate) fn lay_at(&mut self, at: [f32; 2]) {
+        self.place = at;
         self.sheets = std::sync::Arc::default();
     }
 
@@ -302,6 +312,7 @@ impl StrokeTexture {
             wash,
             sheets: Some(&self.sheets),
             pixel: 1.0 / self.by,
+            place: self.place,
             ..Texture::new(&self.paper, self.settings)
         }
     }
@@ -326,6 +337,8 @@ pub struct Texture<'a> {
     /// How many layer pixels wide a painted pixel is: 1, or less for a
     /// stroke painted larger than it was drawn.
     pixel: f32,
+    /// Where on the paper the layer's pixel `[0, 0]` lies.
+    place: [f32; 2],
 }
 
 impl<'a> Texture<'a> {
@@ -363,6 +376,7 @@ impl<'a> Texture<'a> {
             gain,
             sheets: None,
             pixel: 1.0,
+            place: [0.0; 2],
         }
     }
 
@@ -454,7 +468,8 @@ impl<'a> Texture<'a> {
 
     /// The paper's height under the painted pixel at `p`.
     fn under(&self, p: [f32; 2]) -> f32 {
-        self.height(p.map(|v| v * self.pixel))
+        let [x, y] = self.place;
+        self.height([p[0] * self.pixel + x, p[1] * self.pixel + y])
     }
 
     /// `coverage` where the paper is `height` high.

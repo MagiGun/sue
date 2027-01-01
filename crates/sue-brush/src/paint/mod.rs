@@ -28,6 +28,7 @@
 //! replays to the same pixels.
 
 mod bristles;
+pub(crate) mod chance;
 pub mod color;
 pub mod color_buffer;
 pub mod corners;
