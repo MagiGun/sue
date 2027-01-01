@@ -425,6 +425,10 @@ fn flip_lines(
     horizontal: bool,
     vertical: bool,
 ) -> bool {
+    if paint.endless(&cx.world.arena) {
+        paint.endless_flip(horizontal, vertical, cx);
+        return true;
+    }
     if !paint
         .layer()
         .is_some_and(|layer| vector::is_vector(&cx.world.arena, layer))
@@ -795,15 +799,15 @@ pub(super) const COMMANDS: &[Command<SuePaint>] = &[
         "transform",
         free_transform,
     ),
-    c("edit.flip_h", "flip-horizontal", "flip-horizontal", flip_h).state(on_raster),
-    c("edit.flip_v", "flip-vertical", "flip-vertical", flip_v).state(on_raster),
+    c("edit.flip_h", "flip-horizontal", "flip-horizontal", flip_h).state(on_raster_or_lines),
+    c("edit.flip_v", "flip-vertical", "flip-vertical", flip_v).state(on_raster_or_lines),
     c(
         "edit.rotate180",
         "rotate-180-degrees",
         "rotate-right",
         rotate180,
     )
-    .state(on_raster),
+    .state(on_raster_or_lines),
     c(
         "edit.transform.mesh",
         "mesh-transformation",

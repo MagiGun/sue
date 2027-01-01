@@ -494,6 +494,14 @@ impl World {
         }
     }
 
+    /// `other` comes in the place of this one, which is handed back to be
+    /// let go of. It counts on from it, so what was painted of this one is
+    /// known to be old.
+    pub fn replaced(&mut self, other: Self) -> Self {
+        let stamp = self.stamp + 1;
+        std::mem::replace(self, Self { stamp, ..other })
+    }
+
     /// The cells `cells` of `layer` are the only things that are different
     /// since the arena was at `before`; some may be gone. That is learnt
     /// without a look at anything else. `None` when it was not up to date

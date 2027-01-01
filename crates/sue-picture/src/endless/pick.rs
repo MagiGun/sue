@@ -6,7 +6,7 @@ use std::sync::Arc;
 use sue_core::{Arena, EntityId};
 use sue_model::picture::{self, LayerStyle};
 
-use super::brush::Turned;
+use super::brush::{Brushed, Turned};
 use super::cell::{Cell, Whole};
 use super::index::{Layer, World};
 use super::line::{Knot, Line};
@@ -144,6 +144,46 @@ impl Motion {
                 ..line.clone()
             },
         )
+    }
+}
+
+/// `line`, which was made larger, `by` times as thin again: it goes where
+/// it goes and is as thick, and its brush as fine, as before.
+#[must_use]
+pub fn thinner(line: &Line, by: f64) -> Line {
+    if line.kind.is_filled() || !by.is_finite() || by <= 0.0 {
+        return line.clone();
+    }
+    let less = 1.0 / by;
+    let knots = (line.knots.iter())
+        .map(|knot| Knot {
+            at: knot.at,
+            ..Knot {
+                radius: knot.radius * less,
+                ..*knot
+            }
+            .kept()
+        })
+        .collect();
+    let brushed = line.brushed.as_ref().map(|brushed| {
+        // The same sheet of paper under the start of it.
+        let paper = line.knots.first().map_or(brushed.paper, |first| {
+            [0, 1].map(|axis| {
+                let at = first.at[axis] / brushed.unit;
+                (f64::from(brushed.paper[axis]) + at - at * by) as f32
+            })
+        });
+        Arc::new(Brushed {
+            unit: brushed.unit * less,
+            reach: brushed.reach * less,
+            paper,
+            ..(**brushed).clone()
+        })
+    });
+    Line {
+        knots,
+        brushed,
+        ..line.clone()
     }
 }
 
@@ -408,6 +448,29 @@ fn homes(arena: &Arena, layer: EntityId) -> HashMap<Cell, Vec<EntityId>> {
             out.entry(home).or_default().push(id);
         }
     }
+    out
+}
+
+/// The lines `numbers` of `layer` as the document has them, in the order
+/// they were drawn.
+#[must_use]
+pub fn read(arena: &Arena, layer: EntityId, numbers: &HashSet<i64>) -> Vec<Placed> {
+    let mut out: Vec<Placed> = Vec::with_capacity(numbers.len());
+    for id in store::cells(arena, layer) {
+        let Ok(entity) = arena.get_by_id(id) else {
+            continue;
+        };
+        let Some(home) = store::home(entity).map(Arc::new) else {
+            continue;
+        };
+        let lines = store::lines(entity).into_iter();
+        out.extend(
+            lines
+                .filter(|line| numbers.contains(&line.order))
+                .map(|line| (Arc::clone(&home), line)),
+        );
+    }
+    out.sort_by_key(|(_, line)| line.order);
     out
 }
 

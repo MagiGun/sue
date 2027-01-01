@@ -29,6 +29,7 @@ pub mod pick;
 pub mod places;
 mod print;
 mod reach;
+pub mod restyle;
 mod stamp;
 pub mod store;
 pub mod tile;

@@ -36,6 +36,7 @@ pub(crate) mod pen;
 pub(crate) mod pick;
 pub(crate) mod place;
 pub(crate) mod places;
+mod restyle;
 pub(crate) mod shapes;
 pub(crate) mod thumbs;
 mod tiles;
@@ -770,7 +771,9 @@ impl SuePaint {
         if whole {
             self.endless_go_and_fit(viewport);
         }
-        if self.endless_pick_frame(&cx.world.arena, whole) {
+        let down = ui.input(|input| input.pointer.any_down());
+        let more = self.endless_restyle_frame(whole, down, cx);
+        if self.endless_pick_frame(&cx.world.arena, whole) || more {
             ui.ctx().request_repaint();
         }
         self.endless_draw(ui, viewport, cx, theme);

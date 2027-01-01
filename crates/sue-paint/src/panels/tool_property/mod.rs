@@ -12,6 +12,7 @@ mod comic;
 mod correct;
 mod edges;
 mod effect;
+mod endless;
 mod figure;
 mod figure3d;
 mod fill;
@@ -1019,8 +1020,12 @@ impl SuePaint {
             self.effect_properties(ui, layer, lines, theme);
             return None;
         }
-        // The Object tool on a vector layer: the picked lines' settings.
-        if tool == Tool::Operation && self.line_properties(ui, arena, theme) {
+        // The Object tool on a vector layer and on an endless canvas: the
+        // picked lines' settings.
+        if tool == Tool::Operation
+            && (self.endless_line_properties(ui, arena, theme)
+                || self.line_properties(ui, arena, theme))
+        {
             return None;
         }
         // The Gradient or Object tool on a gradient layer: its gradient,

@@ -6,11 +6,11 @@ use sue_paint::endless::{Cell, Line};
 
 use super::paint_endless::{Eye, Sight, lines, wave};
 
-fn there(eye: &Eye) -> Vec<(Cell, Line)> {
+pub(super) fn there(eye: &Eye) -> Vec<(Cell, Line)> {
     lines(&eye.driver.runtime.engine.world.arena)
 }
 
-fn steps(eye: &Eye) -> usize {
+pub(super) fn steps(eye: &Eye) -> usize {
     eye.driver.runtime.engine.history.depth()
 }
 
@@ -26,7 +26,7 @@ fn straight(eye: &mut Eye, from: Pos2, to: Pos2) {
 }
 
 /// Goes over `way` with the tool in hand.
-fn over(eye: &mut Eye, way: &[Pos2]) {
+pub(super) fn over(eye: &mut Eye, way: &[Pos2]) {
     eye.driver.step(vec![Event::PointerMoved(way[0])]);
     eye.driver.step(vec![Eye::press(way[0], true)]);
     for at in &way[1..] {
@@ -36,7 +36,7 @@ fn over(eye: &mut Eye, way: &[Pos2]) {
 }
 
 /// The same pixels outside of `area`: how many are not.
-fn other(a: &Sight, b: &Sight, area: Rect) -> usize {
+pub(super) fn other(a: &Sight, b: &Sight, area: Rect) -> usize {
     let mut out = 0;
     for y in 0..a.size[1] {
         for x in 0..a.size[0] {

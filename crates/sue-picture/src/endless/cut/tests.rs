@@ -347,12 +347,18 @@ fn cut_cost() {
     }
     edit.apply(&mut page.arena).unwrap();
     page.follow();
-    let places = [[200.0, 250.0], [1700.0, 2300.0], [4000.0, 5300.0]];
-    for at in places {
-        let began = std::time::Instant::now();
-        let cut = page.world.cut_at(page.layer, &here, at, 6.0, 1.0);
+    let places = [
+        ([200.0, 250.0], 6.0),
+        ([1700.0, 2300.0], 6.0),
+        // As from far out, with very many lines under the tip.
+        ([4000.0, 5300.0], 60.0),
+        ([3000.0, 3300.0], 200.0),
+    ];
+    for (at, radius) in places {
+        let began = sue_core::clock::Instant::now();
+        let cut = page.world.cut_at(page.layer, &here, at, radius, 1.0);
         let found = began.elapsed();
-        let began = std::time::Instant::now();
+        let began = sue_core::clock::Instant::now();
         let (mut edit, cells) = page.world.exchange(
             &page.arena,
             Edit::new("Cut"),
