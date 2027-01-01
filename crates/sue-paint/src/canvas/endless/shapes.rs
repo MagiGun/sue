@@ -1,8 +1,6 @@
 //! Figures, filled shapes and the eraser that takes whole lines, on an
 //! endless canvas.
 
-use std::collections::HashSet;
-
 use egui::{Pos2, Rect};
 use sue_core::{Arena, EntityId, ReversibleTransaction};
 use sue_picture::endless::live::Live;
@@ -94,6 +92,7 @@ impl SuePaint {
     fn endless_filled(&self, knots: Vec<Knot>, color: [u8; 3], opacity: f32) -> Line {
         Line {
             order: 0,
+            part: 0,
             kind: if self.transparent {
                 Kind::Hole
             } else {
@@ -200,15 +199,15 @@ impl SuePaint {
                 .and_then(|doc| doc.endless.as_mut())
         {
             let tiles = &mut plane.tiles;
-            let on: HashSet<Cell> = tiles.sight.iter().cloned().collect();
             let paint = Line {
                 knots: Vec::new(),
                 ..line.clone()
             };
-            let mut live = Live::new(layer, paint, place.cell.clone(), tiles.level());
-            live.lay(&line.flattened(), &[], &on);
-            tiles.give_up();
-            tiles.begin(live);
+            tiles.begin(
+                Live::new(layer, paint, place.cell.clone(), tiles.level()),
+                None,
+            );
+            tiles.go_on(&line.flattened(), &[]);
         }
         self.endless_keep(layer, &place.cell, lines, label, cx);
         if inked {

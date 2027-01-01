@@ -50,6 +50,7 @@ pub enum Patience {
 thread_local! {
     static PATIENCE: Cell<Patience> = const { Cell::new(Patience::Moment) };
     static DRAG_OUT: Cell<Option<Duration>> = const { Cell::new(None) };
+    static TILES_OUT: Cell<Option<Duration>> = const { Cell::new(None) };
 }
 
 /// Has every edit of this thread's interface that could take long, however
@@ -58,6 +59,18 @@ thread_local! {
 #[doc(hidden)]
 pub fn drag_edits_out(least: Option<Duration>) {
     DRAG_OUT.set(least);
+}
+
+/// Has every tile of an endless canvas take at least this long to paint
+/// from now on: a rehearsal of a slow computer, or of a full canvas.
+#[doc(hidden)]
+pub fn drag_tiles_out(least: Option<Duration>) {
+    TILES_OUT.set(least);
+}
+
+/// How long a tile takes to paint at least.
+pub(crate) fn tiles_take() -> Option<Duration> {
+    TILES_OUT.get()
 }
 
 /// How long this thread's interface waits for edits from now on.

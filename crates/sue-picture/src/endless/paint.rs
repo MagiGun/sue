@@ -126,13 +126,27 @@ pub(super) struct Wet<'a> {
     pub line: &'a Line,
     /// What it covers.
     pub cover: &'a Cover,
+    /// What the parts of the same stroke cover that are under it already.
+    pub under: Option<&'a Cover>,
 }
 
 impl Wet<'_> {
     /// Lays it onto `pixels`, those of `row` from `from` on.
     pub fn stain(&self, row: usize, from: usize, pixels: &mut [Px]) {
         let (ink, erases) = (ink(self.line), self.line.kind.erases());
-        let cover = &self.cover.px[row * ROW + from..][..pixels.len()];
+        let at = row * ROW + from;
+        let cover = &self.cover.px[at..][..pixels.len()];
+        if let Some(under) = self.under {
+            let under = &under.px[at..][..pixels.len()];
+            for ((px, covered), under) in pixels.iter_mut().zip(cover).zip(under) {
+                // What is missing of what they lay together.
+                if covered > under {
+                    let left = 1.0 - under * ink[3];
+                    *px = stain(*px, (covered - under) / left.max(1e-6), ink, erases);
+                }
+            }
+            return;
+        }
         for (px, covered) in pixels.iter_mut().zip(cover) {
             if *covered > 0.0 {
                 *px = stain(*px, *covered, ink, erases);

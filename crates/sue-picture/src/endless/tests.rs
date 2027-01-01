@@ -9,7 +9,8 @@ use sue_model::picture::{self, LayerKind};
 use super::cell::{Cell, Whole};
 use super::line::{Kind, Knot, Line};
 use super::live::{self, Live};
-use super::tile::{self, SIDE, WHOLE};
+use super::tile::{self, SIDE, Shown, WHOLE};
+use super::under::Under;
 use super::{CELL, World, corners, fitted, outline, store};
 
 /// A document with one endless canvas.
@@ -77,11 +78,20 @@ impl Page {
 pub(super) fn line(color: [f32; 3], knots: Vec<Knot>) -> Line {
     Line {
         order: 0,
+        part: 0,
         kind: Kind::Ink,
         color,
         opacity: 1.0,
         hardness: 1.0,
         knots,
+    }
+}
+
+/// How a soft one looks, without a way.
+pub(super) fn soft_line() -> Line {
+    Line {
+        hardness: 0.2,
+        ..line(BLACK, Vec::new())
     }
 }
 
@@ -220,6 +230,7 @@ fn undo_and_a_saved_file_give_the_same_lines_back() {
             one.hardness = 0.5;
             one.opacity = 0.75;
             one.knots[2].strength = 0.5;
+            one.part = step;
             page.put(cell, one);
         }
     }
@@ -845,6 +856,107 @@ fn a_line_being_drawn_looks_as_it_will_look_when_kept() {
 }
 
 #[test]
+fn the_parts_of_a_stroke_look_like_one_line() {
+    // A loop that crosses itself, getting wider, over something else.
+    let cell = Cell::new(0, 0, 0);
+    let way: Vec<Knot> = (0..=300)
+        .map(|at| {
+            let t = f64::from(at) / 300.0;
+            let turn = t * 9.0;
+            Knot::new(
+                [
+                    260.0 + (40.0 + 170.0 * t) * turn.cos(),
+                    250.0 + (190.0 - 120.0 * t) * turn.sin(),
+                ],
+                4.0 + 22.0 * t,
+            )
+        })
+        .collect();
+    let under = line(RED, straight([20.0, 30.0], [490.0, 470.0], 60.0));
+    for (kind, hardness, opacity) in [
+        (Kind::Ink, 1.0, 0.4),
+        (Kind::Ink, 0.1, 1.0),
+        (Kind::Erase, 0.3, 0.6),
+        (Kind::Ink, 1.0, 1.0),
+    ] {
+        let mut look = line(BLACK, Vec::new());
+        (look.kind, look.hardness, look.opacity) = (kind, hardness, opacity);
+        let (mut one, mut many) = (Page::new(), Page::new());
+        one.put(&cell, under.clone());
+        many.put(&cell, under.clone());
+        one.put(
+            &cell,
+            Line {
+                knots: fitted(&way),
+                ..look.clone()
+            },
+        );
+        // The same in three parts, each kept at another level and meeting
+        // the one before it, drawn over what is there of them.
+        let mut before = Under::default();
+        let mut parts = HashSet::new();
+        let on = HashSet::from([cell.clone()]);
+        for (part, (from, to, level)) in [(0, 110, 1), (110, 180, -1), (180, 300, 3)]
+            .into_iter()
+            .enumerate()
+        {
+            let home = cell.at_level(level);
+            let map = cell.map(&home).unwrap();
+            let knots: Vec<Knot> = way[from..=to]
+                .iter()
+                .map(|knot| knot.mapped(&map))
+                .collect();
+            let kept = Line {
+                part: part as u32 + 1,
+                knots: fitted(&knots),
+                ..look.clone()
+            };
+            let tile = tile::paint(&many.world, &cell, Some(many.layer));
+            let mut live =
+                Live::new(many.layer, look.clone(), cell.clone(), 0).after(before.clone());
+            live.lay(&way[from..=to], &[], &on);
+            let mut wet = tile.pixels(WHOLE);
+            for (_, marks) in live.changed() {
+                live::show(Some(&tile), &[&live], &cell, &marks, &mut wet);
+            }
+            before.add(&live);
+            let order = many.put(&home, kept);
+            parts.insert(order);
+            // A tile painted with it on says the same.
+            let shown = Shown::of(&many.world, &cell);
+            let stroke = parts.iter().min().map(|first| first - 1);
+            let tile = shown.paint(Some(many.layer), stroke, &|| false).unwrap();
+            let [told, known] = [tile.stroke, before.on(&cell)].map(Option::unwrap);
+            let off = told.px.iter().zip(&known.px).map(|(a, b)| (a - b).abs());
+            let off = off.fold(0.0, f32::max);
+            assert!(off < 0.2, "{kind:?} {hardness} {opacity} {off}");
+            let dry = many.pixels(&cell);
+            let worst = wet.iter().zip(&dry).map(|(a, b)| a.abs_diff(*b)).max();
+            assert!(worst < Some(40), "{kind:?} {hardness} {opacity} {worst:?}");
+        }
+        for at in [cell.clone(), cell.below(2).beside([2, 1]), cell.above(2)] {
+            // Each may be 0.06 units from what was drawn.
+            let most = if at.level > 0 { 125 } else { 64 };
+            let (one, many) = (one.pixels(&at), many.pixels(&at));
+            let off = one.iter().zip(&many).map(|(a, b)| a.abs_diff(*b));
+            let worst = off.clone().max();
+            let sum: u64 = off.map(u64::from).sum();
+            assert!(
+                worst < Some(5) || worst < Some(most) && sum < 100_000,
+                "{kind:?} {hardness} {opacity} at {at:?}: {worst:?} {sum}"
+            );
+        }
+        // Whoever takes up one part has all of it, and nothing else.
+        let mut some = HashSet::from([*parts.iter().next().unwrap()]);
+        many.world.whole_strokes(many.layer, &mut some);
+        assert_eq!(some, parts);
+        let mut none = HashSet::from([1]);
+        many.world.whole_strokes(many.layer, &mut none);
+        assert_eq!(none, HashSet::from([1]));
+    }
+}
+
+#[test]
 fn a_tip_touches_the_lines_it_passes_over_at_any_level() {
     let mut page = Page::new();
     let top = Cell::new(0, 0, 0);
@@ -1003,7 +1115,7 @@ fn world_cost() {
         let shown = tile::Shown::of(&page.world, &cell);
         let found = started.elapsed();
         let items = shown.items();
-        let tile = shown.paint(Some(page.layer), &|| false).unwrap();
+        let tile = shown.paint(Some(page.layer), None, &|| false).unwrap();
         println!(
             "level {}: {items} lines, found {found:?}, all {:?}, {} KB",
             cell.level,

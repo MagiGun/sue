@@ -8,6 +8,7 @@
 //! lines out meanwhile ([`World::lift`]); the document hears of it once,
 //! when the pointer lifts.
 
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use egui::{Modifiers, Painter, Pos2, Rect, Shape, Stroke, pos2};
@@ -236,10 +237,15 @@ impl Read {
         match which {
             Which::These(these) => numbers.extend(these),
             Which::At(cell, at, radius) => {
-                if let Some(line) = world.line_at(layer, &cell, at, radius)
-                    && !numbers.remove(&line)
-                {
-                    numbers.insert(line);
+                if let Some(line) = world.line_at(layer, &cell, at, radius) {
+                    let known = numbers.contains(&line);
+                    let mut all = HashSet::from([line]);
+                    world.whole_strokes(layer, &mut all);
+                    if known {
+                        numbers.retain(|number| !all.contains(number));
+                    } else {
+                        numbers.extend(all);
+                    }
                 }
             }
             Which::Around(cell, path) => numbers.extend(world.lines_around(layer, &cell, &path)),
@@ -893,7 +899,7 @@ impl SuePaint {
                 .work(&look, level, None, &pick.alone, 1)
                 .is_some();
             if pick.up {
-                let (shapes, late) = pick.tiles.draw_tiles(&look, level, cover, textures);
+                let (shapes, late) = pick.tiles.draw_tiles(&look, cover, textures);
                 painter.extend(shapes);
                 more |= late;
             }

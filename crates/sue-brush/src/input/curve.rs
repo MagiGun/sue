@@ -16,9 +16,10 @@
 use std::collections::VecDeque;
 
 use super::ingest::Record;
-use super::math;
+use super::{Carry, math};
 
-/// How much harder the pen must press in place to make a new knot.
+/// How much harder the pen must press in place to make a new knot, and
+/// what share the brush must get larger or smaller there by.
 const GROW: f32 = 0.02;
 
 /// The pieces of a segment's arc-length table are this long at most,
@@ -67,6 +68,8 @@ pub(crate) struct Curve {
     /// The last point's pressure and direction.
     last_pressure: f32,
     last_direction: f32,
+    /// How many times as large the brush was at the last point.
+    last_wide: f32,
     /// The arc length of the last point.
     last_arc: f32,
 }
@@ -83,8 +86,25 @@ impl Curve {
             count: 0,
             last_pressure: 0.0,
             last_direction: 0.0,
+            last_wide: 1.0,
             last_arc: 0.0,
         }
+    }
+
+    /// What is not drawn yet goes where the picture went. How far along
+    /// the stroke that is stays as the hand went.
+    pub fn carry(&mut self, by: &Carry) {
+        for knot in self.fixed.iter_mut().chain(&mut self.floating) {
+            knot.carry(by);
+        }
+        self.last_direction = by.turned(self.last_direction);
+        self.last_wide *= by.scale();
+    }
+
+    /// Whether the pen, at rest at `to`, lays more there than it did.
+    fn grew(&self, to: &Record) -> bool {
+        to.pressure > self.last_pressure + GROW * 0.5
+            || to.wide > self.last_wide * (1.0 + GROW * 0.5)
     }
 
     /// Takes the next record; the points of every segment that became
@@ -95,7 +115,9 @@ impl Curve {
             return;
         };
         let far = distance(record.pos, last.pos) >= self.spacing;
-        if far || record.pressure > last.pressure + GROW {
+        let zoomed =
+            record.wide > last.wide * (1.0 + GROW) || last.wide > record.wide * (1.0 + GROW);
+        if far || zoomed || record.pressure > last.pressure + GROW {
             self.floating = None;
             self.fix(record, out);
         } else {
@@ -165,7 +187,7 @@ impl Curve {
             self.next = self.step;
         }
         if chord <= 1e-6 {
-            if to.pressure > self.last_pressure + GROW * 0.5 {
+            if self.grew(&to) {
                 self.emit(to, self.arc, self.last_direction, out);
             }
             return;
@@ -207,10 +229,11 @@ impl Curve {
             self.emit(record, self.next, direction, out);
             // The cumulative arc on a long, uninterrupted stroke can
             // reach a magnitude where one step rounds back to itself.
-            self.next = (self.next + step).max(self.next.next_up());
+            // Where the brush was larger than it is now, as much further.
+            self.next = (self.next + step * record.wide).max(self.next.next_up());
         }
         self.arc += length;
-        if length < self.step && to.pressure > self.last_pressure + GROW * 0.5 {
+        if length < self.step && self.grew(&to) {
             self.emit(to, self.arc, self.last_direction, out);
         }
     }
@@ -226,6 +249,7 @@ impl Curve {
         self.count += 1;
         self.last_pressure = record.pressure;
         self.last_direction = direction;
+        self.last_wide = record.wide;
         self.last_arc = arc;
     }
 }
@@ -289,6 +313,7 @@ mod tests {
             tilt: [0.; 2],
             twist: 0.,
             speed: 10.,
+            wide: 1.0,
         };
         // A quarter pixel no longer advances a value this large.
         curve.arc = 4_194_304.;

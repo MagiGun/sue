@@ -29,6 +29,7 @@ mod reach;
 mod stamp;
 pub mod store;
 pub mod tile;
+pub mod under;
 pub mod view;
 
 #[cfg(test)]

@@ -83,6 +83,7 @@ fn a_movie_has_every_picture_of_the_way() {
         opacity: 1.0,
         hardness: 1.0,
         order: 1,
+        part: 0,
         knots: [[100.0, 100.0], [250.0, 200.0], [400.0, 300.0]]
             .map(|at| Knot {
                 at,

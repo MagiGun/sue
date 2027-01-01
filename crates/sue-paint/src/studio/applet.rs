@@ -923,6 +923,10 @@ impl SueApplet for SuePaint {
     }
 
     fn before_history(&mut self, cx: &mut AppletContext<'_>, redo: bool) -> bool {
+        if self.endless_give_up(cx) {
+            // What was under way is what there was to take back.
+            return true;
+        }
         self.engine_before_edit(cx);
         self.settle_transform(cx);
         self.step_open(cx, redo)

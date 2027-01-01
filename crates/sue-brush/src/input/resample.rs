@@ -13,9 +13,9 @@
 //! [`Resampler::flush`] does it for good on the lift. Every value besides
 //! the place goes straight between the two records by time.
 
-use super::RATE;
 use super::curve::Spline;
 use super::ingest::Record;
+use super::{Carry, RATE};
 
 /// One record of the resampled stream.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -43,6 +43,11 @@ pub(crate) struct Resampler {
 impl Resampler {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// What is not laid yet goes where the picture went.
+    pub fn carry(&mut self, by: &Carry) {
+        self.knots.iter_mut().for_each(|knot| knot.carry(by));
     }
 
     /// The time of tick `n`.
@@ -162,6 +167,7 @@ mod tests {
             tilt: [0.0; 2],
             twist: 0.0,
             speed: 100.0,
+            wide: 1.0,
         }
     }
 

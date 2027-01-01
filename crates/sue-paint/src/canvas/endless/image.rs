@@ -9,8 +9,11 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use sue_picture::endless::tile::{Marks, SIDE};
 use sue_platform::TextureUpload;
 
-/// After how many frames out of sight a tile gives its texture away.
+/// After how many frames out of sight a tile may give its texture away,
+/// how many do not have to, and how many are to be there for others.
 const IDLE: u64 = 30;
+const HELD: usize = 96;
+const FREE: usize = 16;
 
 /// How many changes are told one by one.
 const TOLD: usize = 64;
@@ -29,6 +32,20 @@ struct Slot {
 pub(super) struct Slots(Vec<Slot>);
 
 impl Slots {
+    /// Takes the textures of those of `images` that were not drawn for the
+    /// longest, as many as others may need by the frame `frame`.
+    pub fn gather<'a>(&mut self, images: impl Iterator<Item = &'a mut Image>, frame: u64) {
+        let mut idle: Vec<&mut Image> = images.filter(|image| image.is_idle(frame)).collect();
+        let many = (idle.len().saturating_sub(HELD)).max(FREE.saturating_sub(self.0.len()));
+        if many == 0 {
+            return;
+        }
+        idle.sort_by_key(|image| image.drawn);
+        for image in idle.into_iter().take(many) {
+            image.leave(self);
+        }
+    }
+
     fn take(&mut self) -> Slot {
         static NEXT: AtomicU64 = AtomicU64::new(1);
         self.0.pop().unwrap_or_else(|| {
@@ -224,6 +241,22 @@ mod tests {
         // The first one gets another when it comes back.
         first.texture(true, 41, &mut slots, &mut card);
         assert_ne!(card.0[3].0, key);
+        // Those longest out of sight give theirs first, and not all do.
+        let mut all: Vec<Image> = (0..HELD + FREE + 9)
+            .map(|_| Image::new(vec![3; SIDE * SIDE * 4]))
+            .collect();
+        let mut many = Slots::default();
+        for (at, image) in all.iter_mut().enumerate() {
+            image.texture(true, 100 + at as u64, &mut many, &mut Card::default());
+        }
+        many.gather(all.iter_mut(), 101);
+        assert!(all.iter().all(|image| image.slot.is_some()));
+        many.gather(all.iter_mut(), 1000);
+        assert_eq!(many.0.len(), FREE + 9);
+        assert!(all[..FREE + 9].iter().all(|image| image.slot.is_none()));
+        assert!(all[FREE + 9..].iter().all(|image| image.slot.is_some()));
+        many.gather(all.iter_mut(), 1000);
+        assert_eq!(many.0.len(), FREE + 9);
         // Many small changes are told whole once there are too many.
         for _ in 0..=TOLD {
             second.patched(&Marks::one(0, 0));

@@ -65,6 +65,7 @@
 //!   calls, on every thread count and platform: nothing here reads a
 //!   clock, a frame or the system's math library.
 
+mod carry;
 mod curve;
 mod dynamics;
 mod expression;
@@ -78,6 +79,7 @@ mod taper;
 use sue_model::brush::BrushRegistry;
 use sue_model::{BrushPreset, Response};
 
+pub use self::carry::Carry;
 use self::curve::Curve;
 use self::dynamics::Dynamics;
 pub use self::expression::StrokeResponse;
@@ -233,6 +235,10 @@ pub struct StrokePoint {
     /// How much of the starting and ending is applied: 1 is none, 0 is
     /// gone. Already in `size` and `opacity`, as the brush says.
     pub taper: f32,
+    /// How many times as large the brush was here as it is now: 1, unless
+    /// the picture was zoomed since ([`Pipeline::carry`]). Already in
+    /// `size`.
+    pub wide: f32,
     /// The diameter.
     pub size: f32,
     /// The stroke's opacity here.
@@ -367,17 +373,41 @@ impl Pipeline {
 
     /// The current contact ended at rest. Only the lift uses this
     /// flag, so no point already laid has to be drawn again.
-    pub(crate) fn suppress_flick(&mut self) {
+    pub fn suppress_flick(&mut self) {
         self.flick = false;
+    }
+
+    /// The picture moved under the pen, by `by` in layer pixels: all the
+    /// pipeline holds goes with it, and the stroke goes on in the space
+    /// the picture is in now. What was drawn while it was seen smaller is
+    /// as much wider there. Whoever took committed points moves those.
+    ///
+    /// So one stroke can go on through any zoom: the brush, the
+    /// stabilizer and the tapers are always as large as they are for the
+    /// hand, and no number ever gets large.
+    pub fn carry(&mut self, by: &Carry) {
+        self.ingest.carry(by);
+        if let Some((resampler, stabilizer)) = &mut self.steady {
+            resampler.carry(by);
+            stabilizer.carry(by);
+        }
+        self.curve.carry(by);
+        self.shaper.carry(by);
     }
 
     /// Takes the device's next sample.
     pub fn push(&mut self, sample: Sample) {
+        self.push_since(sample, None);
+    }
+
+    /// Takes a sample from when the picture was not yet where it is now:
+    /// it went by `since` after it.
+    pub fn push_since(&mut self, sample: Sample, since: Option<&Carry>) {
         if self.phase == Phase::Done {
             return;
         }
         let mut events = std::mem::take(&mut self.scratch.events);
-        self.ingest.push(sample, &mut events);
+        self.ingest.push(sample, since, &mut events);
         for event in events.drain(..) {
             match event {
                 Event::Contact(record) => {

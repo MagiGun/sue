@@ -39,7 +39,7 @@ use std::collections::VecDeque;
 
 use sue_model::brush::{Taper, TaperMode};
 
-use super::{StrokePoint, StrokeResponse};
+use super::{Carry, StrokePoint, StrokeResponse};
 
 /// How much "by speed" stretches a taper at full speed.
 const BY_SPEED: f32 = 1.7;
@@ -154,6 +154,14 @@ impl Shaper {
             } else {
                 0.0
             },
+        }
+    }
+
+    /// The points it holds go where the picture went.
+    pub fn carry(&mut self, by: &Carry) {
+        let held = self.pending.iter_mut().chain(&mut self.committed);
+        for point in held.chain(&mut self.taken_last) {
+            point.carry(by);
         }
     }
 
@@ -466,14 +474,19 @@ impl Shaper {
 /// Keeps size and opacity from growing along the points from arc length
 /// `from` on. Points at the same arc length (the pen pressing in place)
 /// are one place: together they may be as big as the place before them,
-/// and the place after them may be as big as the biggest of them.
+/// and the place after them may be as big as the biggest of them. How
+/// big is told as the brush was there: zooming out does not count as
+/// growing.
 fn hold_down(points: &mut [StrokePoint], from: f32) {
     const SAME_PLACE: f32 = 1e-4;
     let Some(first) = points.iter().position(|p| p.arc >= from) else {
         return;
     };
     // What the place before allows, and the biggest of this place.
-    let mut allowed = (points[first].size, points[first].opacity);
+    let mut allowed = (
+        points[first].size / points[first].wide,
+        points[first].opacity,
+    );
     let mut biggest = allowed;
     let mut place = points[first].arc;
     for point in &mut points[first..] {
@@ -482,8 +495,11 @@ fn hold_down(points: &mut [StrokePoint], from: f32) {
             biggest = (0.0, 0.0);
             place = point.arc;
         }
-        point.size = point.size.min(allowed.0);
+        point.size = point.size.min(allowed.0 * point.wide);
         point.opacity = point.opacity.min(allowed.1);
-        biggest = (biggest.0.max(point.size), biggest.1.max(point.opacity));
+        biggest = (
+            biggest.0.max(point.size / point.wide),
+            biggest.1.max(point.opacity),
+        );
     }
 }

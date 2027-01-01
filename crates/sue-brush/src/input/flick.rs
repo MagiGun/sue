@@ -119,6 +119,7 @@ mod tests {
             twist: 0.0,
             direction,
             taper: 1.0,
+            wide: 1.0,
             size: 10.0,
             opacity: 1.0,
             flow: 1.0,

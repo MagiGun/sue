@@ -99,6 +99,7 @@ impl World {
         });
         let line = Line {
             order: self.order,
+            part: 0,
             kind,
             color,
             opacity,

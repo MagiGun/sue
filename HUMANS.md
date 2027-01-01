@@ -1036,6 +1036,13 @@ Once a canvas is open:
   zoom. A brush is as large on the screen as its size says, however
   close you are. The zoom reads in percent, then as x 1.2 million (or
   1 : 1.2 million, further out), then as x 10^12.
+  - **One line through any zoom:** zoom while you draw, with the wheel or
+    Ctrl and + or -, and the line goes on. It stays as wide on the screen
+    as the brush is, so what you draw closer in gets finer and what you
+    draw further out gets larger: a spiral that winds down into a point
+    and out again on the other side is one stroke. Undo takes it back as
+    one, and the Object tool and the eraser for whole lines treat it as
+    one line.
   - **What works there:** pens, pencils, brushes, airbrushes, the Eraser
     (set to Whole line it takes the lines it touches), the Figure tool
     with Lasso fill, the Eyedropper, Object, and the Hand, Zoom and Rotate

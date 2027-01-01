@@ -552,12 +552,18 @@ fn flip_v(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
 }
 
 fn zoom_in(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
+    if paint.endless_glide_by(1.25) {
+        return;
+    }
     paint.with_view(cx, |view, rect, size| {
         view.zoom_at(rect, size, rect.center(), 1.25);
     });
 }
 
 fn zoom_out(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
+    if paint.endless_glide_by(0.8) {
+        return;
+    }
     paint.with_view(cx, |view, rect, size| {
         view.zoom_at(rect, size, rect.center(), 0.8);
     });

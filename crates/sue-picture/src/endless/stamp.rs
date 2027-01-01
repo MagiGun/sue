@@ -13,6 +13,14 @@ use super::line::Knot;
 /// stretch at a time: there is nothing to save.
 const THIN: f64 = 12.0;
 
+/// A fade over this many pixels is so gradual that it is worked out only
+/// every [`APART`] pixels, and read off in between.
+const WIDE: f64 = 1024.0;
+const APART: usize = 8;
+
+/// How many such places there are across a tile.
+const PLACES: usize = (SIDE - 1).div_ceil(APART) + 1;
+
 /// How far from the first pixel of a tile numbers may be for the quick
 /// way of working them out.
 const EXACT: f64 = 4096.0;
@@ -58,6 +66,11 @@ impl Half {
     fn far(&self, x: f64, y: f64) -> f64 {
         self.dir[0] * x + self.dir[1] * y - self.least
     }
+}
+
+/// Over how many pixels a soft line fades where its half width is `r`.
+pub(super) fn fade(r: f64, hardness: f64) -> f64 {
+    r * (1.0 - hardness.min(0.98))
 }
 
 /// Two discs and all between them, or the part of that in one or two
@@ -338,23 +351,28 @@ impl Slope {
 
     /// The pixels `px` of the row `y`, the first one at `x`.
     fn exact(&self, x: usize, y: f64, px: &mut [f32]) {
-        let [ux, uy] = self.dir;
-        let qy = y - self.a.y;
         for (step, px) in px.iter_mut().enumerate() {
-            let qx = (x + step) as f64 - self.a.x;
-            let on = qx * ux + qy * uy;
-            let off = (qy * ux - qx * uy).abs();
-            let u = self
-                .single
-                .unwrap_or_else(|| (on + self.lean * off).clamp(0.0, self.length));
-            let r = self.a.r + self.grow * u;
-            let far = ((on - u) * (on - u) + off * off).sqrt();
-            let covered = match self.hardness {
-                None => (ramp(far - r) - ramp(far + r)).max(0.0),
-                Some(hardness) => soft(far, r, hardness),
-            };
-            *px = px.max((covered * (self.a.s + self.gain * u)) as f32);
+            *px = px.max(self.at((x + step) as f64, y));
         }
+    }
+
+    /// The pixel at `x`, `y`.
+    #[inline]
+    fn at(&self, x: f64, y: f64) -> f32 {
+        let [ux, uy] = self.dir;
+        let (qx, qy) = (x - self.a.x, y - self.a.y);
+        let on = qx * ux + qy * uy;
+        let off = (qy * ux - qx * uy).abs();
+        let u = self
+            .single
+            .unwrap_or_else(|| (on + self.lean * off).clamp(0.0, self.length));
+        let r = self.a.r + self.grow * u;
+        let far = ((on - u) * (on - u) + off * off).sqrt();
+        let covered = match self.hardness {
+            None => (ramp(far - r) - ramp(far + r)).max(0.0),
+            Some(hardness) => soft(far, r, hardness),
+        };
+        (covered * (self.a.s + self.gain * u)) as f32
     }
 
     /// The same, several at a time in single precision.
@@ -488,8 +506,52 @@ fn full(a: Disc, b: Disc, hardness: Option<f64>) -> Option<Hull> {
 }
 
 impl Cover {
+    /// Draws all of `stamps`, those of a soft line; `true` when there is
+    /// anything of them. Where the line is far larger than a tile this
+    /// takes no longer than where it is not.
+    pub(super) fn stamps(&mut self, stamps: &[Stamp], hardness: f64) -> bool {
+        let wide = |stamp: &Stamp| fade(stamp.a.r.min(stamp.b.r), hardness) >= WIDE;
+        if !stamps.iter().all(wide) {
+            let mut any = false;
+            for stamp in stamps {
+                any |= self.stamp(stamp, Some(hardness));
+            }
+            return any;
+        }
+        let mut places = [[0.0_f32; PLACES]; PLACES];
+        for stamp in stamps {
+            let slope = Slope::new(stamp.a, stamp.b, Some(hardness));
+            for (row, places) in places.iter_mut().enumerate() {
+                let y = (row * APART) as f64;
+                for (column, place) in places.iter_mut().enumerate() {
+                    let x = (column * APART) as f64;
+                    if (stamp.halves.iter().flatten()).all(|half| half.far(x, y) >= 0.0) {
+                        *place = most(*place, slope.at(x, y));
+                    }
+                }
+            }
+        }
+        if places.iter().flatten().all(|place| *place <= 0.0) {
+            return false;
+        }
+        for row in 0..SIDE {
+            let (at, down) = (row / APART, (row % APART) as f32 / APART as f32);
+            let (above, below) = (&places[at], &places[at + 1]);
+            let line = &mut self.px[row * ROW..row * ROW + SIDE];
+            for (column, px) in line.chunks_mut(APART).enumerate() {
+                let side = |at: usize| above[at] + (below[at] - above[at]) * down;
+                let (from, to) = (side(column), side(column + 1));
+                for (step, px) in px.iter_mut().enumerate() {
+                    *px = most(*px, from + (to - from) * (step as f32 / APART as f32));
+                }
+            }
+            self.mark_row(row);
+        }
+        true
+    }
+
     /// Draws `stamp`; `true` when there is anything of it.
-    pub fn stamp(&mut self, stamp: &Stamp, hardness: Option<f64>) -> bool {
+    pub(super) fn stamp(&mut self, stamp: &Stamp, hardness: Option<f64>) -> bool {
         let Some([top, bottom]) = stamp.rows() else {
             return false;
         };
@@ -582,6 +644,35 @@ mod tests {
         }
         chain.end(&mut draw);
         cover
+    }
+
+    #[test]
+    fn a_wide_fade_is_as_smooth_as_if_each_pixel_was_looked_at() {
+        let disc = |x: f64, y: f64, r: f64, s: f64| Disc { x, y, r, s };
+        for (name, far) in [("near", 0.0), ("beside", 1500.0), ("at the rim", 2600.0)] {
+            let way: Vec<Disc> = (0..40)
+                .map(|at| {
+                    let t = f64::from(at) * 0.1;
+                    let (x, y) = (far + 900.0 * t.cos(), 250.0 + 700.0 * t.sin());
+                    disc(x, y, 2600.0 + 90.0 * t, 1.0 - 0.05 * t)
+                })
+                .collect();
+            for hardness in [0.0, 0.5] {
+                let one_by_one = drawn(&way, Some(hardness), false);
+                let mut stamps = Vec::new();
+                let mut chain = Chain::default();
+                for disc in &way {
+                    chain.to(*disc, &mut |stamp| stamps.push(stamp));
+                }
+                chain.end(&mut |stamp| stamps.push(stamp));
+                let mut cover = Cover::default();
+                assert!(cover.stamps(&stamps, hardness));
+                let worst = (cover.px.iter().zip(&one_by_one.px))
+                    .map(|(a, b)| (a - b).abs())
+                    .fold(0.0, f32::max);
+                assert!(worst < 0.005, "{name} {hardness}: {worst}");
+            }
+        }
     }
 
     #[test]

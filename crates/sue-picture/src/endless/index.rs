@@ -16,7 +16,7 @@ use super::CELL;
 use super::cell::{Cell, Map, Whole};
 use super::field::{DEEP, Deep};
 use super::line::{Line, around};
-use super::pick::Numbers;
+use super::pick::{Numbers, Placed};
 use super::store;
 
 /// How many levels further in lines are looked for: ten levels in, a
@@ -76,6 +76,9 @@ pub(super) struct Layer {
     /// Goes up when its lines are not as they were.
     stamp: u64,
     lines: usize,
+    /// Those of them that are parts of a stroke, by what the parts of one
+    /// have in common ([`Line::stroke`]).
+    pub strokes: HashMap<i64, Vec<Placed>>,
     far: Mutex<HashMap<Cell, Far>>,
     /// The cells still to be read, the last one first, when there was no
     /// time for all of them, and the state of the document they are of.
@@ -187,6 +190,7 @@ impl Layer {
             last: 0,
             stamp: 0,
             lines: 0,
+            strokes: HashMap::new(),
             far: Mutex::default(),
             left: None,
             up: None,
@@ -225,6 +229,10 @@ impl Layer {
     fn put(&mut self, home: &Arc<Cell>, line: &Arc<Line>) {
         self.last = self.last.max(line.order);
         self.lines += 1;
+        if let Some(stroke) = line.stroke() {
+            let parts = self.strokes.entry(stroke).or_default();
+            parts.push((Arc::clone(home), Arc::clone(line)));
+        }
         self.forget(home.level);
         let [left, top, right, bottom] = line.bounds();
         // Rounded, but never inwards.
@@ -254,6 +262,14 @@ impl Layer {
 
     fn take(&mut self, home: &Cell, line: &Arc<Line>) {
         self.lines -= 1;
+        if let Some(stroke) = line.stroke()
+            && let Some(parts) = self.strokes.get_mut(&stroke)
+        {
+            parts.retain(|(_, part)| !Arc::ptr_eq(part, line));
+            if parts.is_empty() {
+                self.strokes.remove(&stroke);
+            }
+        }
         self.forget(home.level);
         for by in reached(line) {
             let cell = home.beside(by);

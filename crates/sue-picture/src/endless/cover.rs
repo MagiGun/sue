@@ -9,7 +9,7 @@
 use super::CELL;
 use super::cell::Map;
 use super::line::{Knot, Line, Piece, around, bend, halves};
-use super::stamp::{Chain, Disc, Stamp};
+use super::stamp::{Chain, Disc, Stamp, fade};
 
 /// How many pixels a tile is wide and high: a cell and a rim of one pixel
 /// around it, so a tile drawn a little smaller or larger than it is meets
@@ -23,14 +23,15 @@ pub(super) const ROW: usize = 528;
 pub(super) const RUN: usize = 16;
 
 /// How far a straight piece may be from the curve it stands for, in
-/// pixels.
+/// pixels, and how far as a part of what a soft line fades over there.
 const FLAT: f64 = 0.05;
+const SOFT: f64 = 1.0 / 1024.0;
 
 /// How far the farthest pixel of a tile is from its middle, and a rim.
 pub(super) const ACROSS: f64 = 365.0;
 
 /// The coverage of one line over a tile.
-pub(super) struct Cover {
+pub struct Cover {
     pub(super) px: Vec<f32>,
     /// The runs of each row that have anything, a bit each.
     pub(super) runs: Vec<u64>,
@@ -64,12 +65,18 @@ pub struct Rect {
 pub struct Marks(pub(super) Vec<u64>);
 
 impl Marks {
+    /// Nowhere.
+    #[must_use]
+    pub fn none() -> Self {
+        Self(vec![0; SIDE])
+    }
+
     /// The run `run` of `row` alone.
     #[must_use]
     pub fn one(row: usize, run: usize) -> Self {
-        let mut rows = vec![0; SIDE];
-        rows[row] = 1 << run;
-        Self(rows)
+        let mut one = Self::none();
+        one.0[row] = 1 << run;
+        one
     }
 
     /// These and `other`.
@@ -140,6 +147,19 @@ impl Cover {
         }
     }
 
+    /// Covers all of it by `share` at least.
+    pub fn at_least(&mut self, share: f32) {
+        if share <= 0.0 {
+            return;
+        }
+        for row in 0..SIDE {
+            for px in &mut self.px[row * ROW..row * ROW + SIDE] {
+                *px = px.max(share);
+            }
+            self.mark_row(row);
+        }
+    }
+
     /// Marks all of `row`.
     pub fn mark_row(&mut self, row: usize) {
         self.mark(row, 0, SIDE);
@@ -154,64 +174,16 @@ impl Cover {
     /// Draws a line's path, `map` taking it to the tile's cell; `true`
     /// when there is anything of it.
     pub fn path(&mut self, line: &Line, map: &Map) -> bool {
-        let hardness = (!line.is_hard()).then_some(f64::from(line.hardness));
-        let mut chain = Chain::default();
-        let mut any = false;
-        let mut draw = |stamp: Stamp| any |= self.stamp(&stamp, hardness);
-        if map.scale < 0.5 {
-            // A thin line is drawn half a pixel longer at both ends than
-            // it is, which shows on a short one: it is as much fainter.
-            let share = {
-                let ends = line.knots.iter().step_by(2);
-                let long: f64 = ends
-                    .clone()
-                    .zip(ends.clone().skip(1))
-                    .map(|(a, b)| (b.at[0] - a.at[0]).hypot(b.at[1] - a.at[1]))
-                    .sum();
-                let wide = ends.map(|knot| knot.radius).fold(0.0, f64::max) * map.scale * 2.0;
-                1.0 - (1.0 - wide).max(0.0) / (long * map.scale + 1.0)
-            };
-            let small = |knot: Knot| {
-                let mut knot = knot.mapped(map);
-                knot.strength *= share as f32;
-                knot
-            };
-            // Of what is straight at this size a stretch a pixel long is as
-            // near as one can look.
-            let mut last = Disc::of(&small(line.knots[0]));
-            chain.to(last, &mut draw);
-            let end = line.knots.len() / 2;
-            for (at, piece) in line.pieces().enumerate() {
-                let piece = piece.map(small);
-                let next = Disc::of(&piece[2]);
-                if bend(&piece) > FLAT {
-                    along(&piece, 0, &mut chain, &mut draw);
-                    last = next;
-                    continue;
-                }
-                let far = (next.x - last.x).hypot(next.y - last.y);
-                if at + 1 == end || far >= 0.75 {
-                    if near(&[last, next]) {
-                        chain.to(next, &mut draw);
-                    } else {
-                        chain.jump(next);
-                    }
-                    last = next;
-                }
-            }
+        if line.is_hard() {
+            let mut any = false;
+            walk(line, map, None, &mut |stamp| {
+                any |= self.stamp(&stamp, None);
+            });
+            any
         } else {
-            chain.to(Disc::of(&line.knots[0].mapped(map)), &mut draw);
-            for piece in line.pieces() {
-                along(
-                    &piece.map(|knot| knot.mapped(map)),
-                    0,
-                    &mut chain,
-                    &mut draw,
-                );
-            }
+            let hardness = f64::from(line.hardness);
+            self.stamps(&soft(line, map, hardness), hardness)
         }
-        chain.end(&mut draw);
-        any
     }
 
     /// A line under a pixel wide and high: a dot as strong as the line is
@@ -381,14 +353,90 @@ impl Cover {
     }
 }
 
+/// What is to be drawn of a soft line on a tile.
+fn soft(line: &Line, map: &Map, hardness: f64) -> Vec<Stamp> {
+    let mut kept = Vec::new();
+    walk(line, map, Some(hardness), &mut |stamp| {
+        if stamp.rows().is_some() {
+            kept.push(stamp);
+        }
+    });
+    kept
+}
+
+/// Goes along `line`, which `map` takes to the tile's cell, and hands out
+/// what is to be drawn.
+fn walk(line: &Line, map: &Map, hardness: Option<f64>, draw: &mut impl FnMut(Stamp)) {
+    let mut chain = Chain::default();
+    if map.scale < 0.5 {
+        // A thin line is drawn half a pixel longer at both ends than it
+        // is, which shows on a short one: it is as much fainter.
+        let share = {
+            let ends = line.knots.iter().step_by(2);
+            let long: f64 = ends
+                .clone()
+                .zip(ends.clone().skip(1))
+                .map(|(a, b)| (b.at[0] - a.at[0]).hypot(b.at[1] - a.at[1]))
+                .sum();
+            let wide = ends.map(|knot| knot.radius).fold(0.0, f64::max) * map.scale * 2.0;
+            1.0 - (1.0 - wide).max(0.0) / (long * map.scale + 1.0)
+        };
+        let small = |knot: Knot| {
+            let mut knot = knot.mapped(map);
+            knot.strength *= share as f32;
+            knot
+        };
+        // Of what is straight at this size a stretch a pixel long is as
+        // near as one can look.
+        let mut last = Disc::of(&small(line.knots[0]));
+        chain.to(last, draw);
+        let end = line.knots.len() / 2;
+        for (at, piece) in line.pieces().enumerate() {
+            let piece = piece.map(small);
+            let next = Disc::of(&piece[2]);
+            if bend(&piece) > FLAT {
+                along(&piece, hardness, 0, &mut chain, draw);
+                last = next;
+                continue;
+            }
+            let far = (next.x - last.x).hypot(next.y - last.y);
+            if at + 1 == end || far >= 0.75 {
+                if near(&[last, next]) {
+                    chain.to(next, draw);
+                } else {
+                    chain.jump(next);
+                }
+                last = next;
+            }
+        }
+    } else {
+        chain.to(Disc::of(&line.knots[0].mapped(map)), draw);
+        for piece in line.pieces() {
+            let piece = piece.map(|knot| knot.mapped(map));
+            along(&piece, hardness, 0, &mut chain, draw);
+        }
+    }
+    chain.end(draw);
+}
+
 /// Goes along `piece` (in the units of the tile's cell) in stretches as
 /// straight as they look.
-fn along(piece: &Piece, depth: u32, chain: &mut Chain, draw: &mut impl FnMut(Stamp)) {
+fn along(
+    piece: &Piece,
+    hardness: Option<f64>,
+    depth: u32,
+    chain: &mut Chain,
+    draw: &mut impl FnMut(Stamp),
+) {
+    let flat = || {
+        let thin = (piece.iter()).fold(f64::INFINITY, |thin: f64, knot| thin.min(knot.radius));
+        hardness.map_or(FLAT, |hardness| (fade(thin, hardness) * SOFT).max(FLAT))
+    };
     if !touches(piece) || !reaches(piece) {
         chain.jump(Disc::of(&piece[2]));
-    } else if depth < 24 && bend(piece) > FLAT {
+    } else if depth < 24 && bend(piece) > flat() {
         for half in halves(piece) {
-            along(&half, depth + 1, chain, draw);
+            along(&half, hardness, depth + 1, chain, draw);
         }
     } else {
         chain.to(Disc::of(&piece[2]), draw);
@@ -426,4 +474,37 @@ fn near(discs: &[Disc; 2]) -> bool {
         && (a.y + a.r).max(b.y + b.r) > -1.0
         && (a.x - a.r).min(b.x - b.r) < far
         && (a.y - a.r).min(b.y - b.r) < far
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::tests::soft_line;
+    use super::super::{Cell, fitted};
+    use super::*;
+
+    /// A line that was drawn far out is no more work than it was there,
+    /// however far one went into it since.
+    #[test]
+    fn a_soft_line_takes_no_longer_however_near_it_is() {
+        let way: Vec<Knot> = (0..=60)
+            .map(|at| {
+                let turn = f64::from(at) * 0.1;
+                let (x, y) = (250.0 + 90.0 * turn.cos(), 250.0 + 70.0 * turn.sin());
+                Knot::new([x, y], 60.0 + turn)
+            })
+            .collect();
+        let line = Line {
+            knots: fitted(&way),
+            ..soft_line()
+        };
+        let home = Cell::new(0, 0, 0);
+        let many = |level: u32| {
+            let inner = home.below(level).beside([(1 << level) / 2; 2]);
+            soft(&line, &home.map(&inner).unwrap(), 0.2).len()
+        };
+        let first = many(0);
+        for level in 1..19 {
+            assert!(many(level) <= first * 3, "{level}: {} {first}", many(level));
+        }
+    }
 }

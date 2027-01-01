@@ -214,6 +214,8 @@ impl World {
         let (Some(within), Some(layer)) = (Loop::new(path), self.layer(layer)) else {
             return out;
         };
+        // Of all parts of a stroke together, how many points are inside.
+        let mut strokes: HashMap<i64, (usize, usize)> = HashMap::new();
         for held in layer.cells.values() {
             let by = (cell.level - held.home.level).clamp(-1000, 1000) as i32;
             let scale = 2.0_f64.powi(by);
@@ -230,9 +232,18 @@ impl World {
                     let at = [knot.at[0] * scale + left, knot.at[1] * scale + top];
                     inside += usize::from(within.holds(at));
                 }
-                if inside * 2 >= all && inside > 0 {
+                if let Some(stroke) = line.stroke() {
+                    let of = strokes.entry(stroke).or_default();
+                    (of.0, of.1) = (of.0 + inside, of.1 + all);
+                } else if inside * 2 >= all && inside > 0 {
                     out.insert(line.order);
                 }
+            }
+        }
+        for (stroke, (inside, all)) in strokes {
+            if inside * 2 >= all && inside > 0 {
+                let parts = layer.strokes.get(&stroke).into_iter().flatten();
+                out.extend(parts.map(|(_, line)| line.order));
             }
         }
         out
@@ -290,22 +301,51 @@ impl World {
         if erasers.len() > FEW {
             return;
         }
-        for (order, (home, eraser)) in erasers {
-            let mut near: HashMap<i64, Placed> = HashMap::new();
-            for by in super::index::reached(&eraser) {
-                for (at, line) in self.lines_in(layer, &home.beside(by)) {
-                    if line.order < order && !line.kind.erases() {
-                        near.insert(line.order, (at, line));
+        let mut known = HashSet::new();
+        for (home, eraser) in erasers.into_values() {
+            // All parts of one eraser line go along, or none does.
+            let parts = match eraser.stroke() {
+                Some(stroke) if !known.insert(stroke) => continue,
+                Some(stroke) => self
+                    .layer(layer)
+                    .and_then(|layer| layer.strokes.get(&stroke).cloned())
+                    .unwrap_or_default(),
+                None => vec![(home, eraser)],
+            };
+            let (mut some, mut others) = (false, false);
+            for (home, eraser) in &parts {
+                let mut near: HashMap<i64, Placed> = HashMap::new();
+                for by in super::index::reached(eraser) {
+                    for (at, line) in self.lines_in(layer, &home.beside(by)) {
+                        if line.order < eraser.order && !line.kind.erases() {
+                            near.insert(line.order, (at, line));
+                        }
                     }
                 }
+                let on = |of: bool| {
+                    near.iter()
+                        .filter(|(order, _)| numbers.contains(order) == of)
+                        .any(|(_, (at, line))| hit::crosses(eraser, home, line, at))
+                };
+                some |= on(true);
+                others |= on(false);
             }
-            let on = |of: bool| {
-                near.iter()
-                    .filter(|(order, _)| numbers.contains(order) == of)
-                    .any(|(_, (at, line))| hit::crosses(&eraser, &home, line, at))
-            };
-            if on(true) && !on(false) {
-                numbers.insert(order);
+            if some && !others {
+                numbers.extend(parts.iter().map(|(_, line)| line.order));
+            }
+        }
+    }
+
+    /// Adds to the lines `numbers` of `layer` the other parts of the
+    /// strokes they are parts of.
+    pub fn whole_strokes(&self, layer: EntityId, numbers: &mut HashSet<i64>) {
+        let strokes = self
+            .layer(layer)
+            .into_iter()
+            .flat_map(|l| l.strokes.values());
+        for parts in strokes {
+            if parts.iter().any(|(_, line)| numbers.contains(&line.order)) {
+                numbers.extend(parts.iter().map(|(_, line)| line.order));
             }
         }
     }

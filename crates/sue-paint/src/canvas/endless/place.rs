@@ -33,6 +33,131 @@ const BOTH: f64 = 0.35;
 /// The least room a drawing is fitted into.
 const LEAST_ROOM: f32 = 16.0;
 
+/// `x' = m[0][0] x + m[0][1] y + m[0][2]`, and `y'` by `m[1]`.
+pub(crate) type Matrix = [[f64; 3]; 2];
+
+/// First `a`, then `b`.
+fn then(a: &Matrix, b: &Matrix) -> Matrix {
+    b.map(|[x, y, by]| {
+        [
+            x * a[0][0] + y * a[1][0],
+            x * a[0][1] + y * a[1][1],
+            x * a[0][2] + y * a[1][2] + by,
+        ]
+    })
+}
+
+/// Where `m` puts the place `at`.
+pub(crate) fn put(m: &Matrix, [x, y]: [f64; 2]) -> [f64; 2] {
+    m.map(|[a, b, by]| a * x + b * y + by)
+}
+
+/// The share `by`, from 0 to 1, of the way `m` moves, turns and scales
+/// things about the one point it leaves where it is: twice a half of it
+/// is all of it.
+pub(crate) fn share(m: &Matrix, by: f64) -> Matrix {
+    let [[a, b, x], [c, d, y]] = *m;
+    let scale = (a * d - b * c).abs().sqrt();
+    if by >= 1.0 || (a - d).abs() + (b + c).abs() > 1e-6 * scale {
+        // Mirrored: there is nothing half way.
+        return *m;
+    }
+    let long = (a.hypot(c).ln() * by).exp();
+    let (sin, cos) = (c.atan2(a) * by).sin_cos();
+    let (re, im) = (long * cos, long * sin);
+    let (u, v) = (a - 1.0, c);
+    let size = u * u + v * v;
+    let (p, q) = if size < 1e-18 {
+        // It only moves.
+        (by, 0.0)
+    } else {
+        let r = re - 1.0;
+        ((r * u + im * v) / size, (im * u - r * v) / size)
+    };
+    [[re, -im, p * x - q * y], [im, re, q * x + p * y]]
+}
+
+/// How the screen lies on an endless canvas.
+#[derive(Clone, Debug)]
+pub(crate) struct Lay {
+    pub cell: Cell,
+    /// From points of the screen to units of the cell.
+    to_cell: Matrix,
+    /// Points of the screen to a unit.
+    zoom: f64,
+}
+
+impl Lay {
+    pub fn of(place: &Place, viewport: Rect) -> Self {
+        let view = &place.view;
+        let zoom = f64::from(view.zoom);
+        let (sin, cos) = view.rotation.to_radians().sin_cos();
+        let (sin, cos) = (f64::from(sin), f64::from(cos));
+        let middle = viewport.center() + view.pan;
+        let row = |flip: bool, [x, y]: [f64; 2]| {
+            let by = if flip { -1.0 } else { 1.0 } / zoom;
+            let (x, y) = (x * by, y * by);
+            let shift = x * f64::from(middle.x) + y * f64::from(middle.y);
+            [x, y, CELL * 0.5 - shift]
+        };
+        Self {
+            cell: place.cell.clone(),
+            to_cell: [row(view.flip_h, [cos, sin]), row(view.flip_v, [-sin, cos])],
+            zoom,
+        }
+    }
+
+    /// How close it is, as [`Place::depth`] says.
+    pub fn depth(&self) -> f64 {
+        self.cell.level as f64 + self.zoom.log2()
+    }
+
+    /// From points of the screen to units of `home`, and how many of
+    /// those are a point. `None` when that is too far from here.
+    pub fn onto(&self, home: &Cell) -> Option<(Matrix, f64)> {
+        let map = self.cell.map(home)?;
+        let there = [
+            [map.scale, 0.0, map.shift[0]],
+            [0.0, map.scale, map.shift[1]],
+        ];
+        Some((then(&self.to_cell, &there), map.scale / self.zoom))
+    }
+
+    /// The cell of `level` the point `pos` of the screen is in.
+    pub fn cell_at(&self, level: i64, pos: [f32; 2]) -> Cell {
+        let first = self.cell.at_level(level);
+        let Some((onto, _)) = self.onto(&first) else {
+            return first;
+        };
+        let by = put(&onto, pos.map(f64::from)).map(|v| (v / CELL).floor());
+        first.beside(by.map(|v| v as i64))
+    }
+
+    /// Where what is on the screen went when it lies as `to` now. `None`
+    /// when that is too far from here.
+    pub fn motion(&self, to: &Self) -> Option<Matrix> {
+        let (onto, _) = self.onto(&to.cell)?;
+        let [[a, b, x], [c, d, y]] = to.to_cell;
+        let size = a * d - b * c;
+        let back = [
+            [d / size, -b / size, (b * y - d * x) / size],
+            [-c / size, a / size, (c * x - a * y) / size],
+        ];
+        Some(then(&onto, &back))
+    }
+}
+
+/// Whether nothing in `viewport` is anywhere else after `motion`, as far
+/// as one can see.
+pub(crate) fn is_still(motion: &Matrix, viewport: Rect) -> bool {
+    let corners = [viewport.left_top(), viewport.right_bottom()];
+    corners.iter().all(|corner| {
+        let at = [corner.x, corner.y].map(f64::from);
+        let to = put(motion, at);
+        (to[0] - at[0]).abs().max((to[1] - at[1]).abs()) < 2e-3
+    })
+}
+
 /// A view of an endless canvas.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Place {
@@ -436,6 +561,48 @@ mod tests {
                 place.settle(viewport());
             }
             assert!((place.depth() + deep).abs() < 0.2);
+        }
+    }
+
+    #[test]
+    fn a_part_of_a_motion_done_over_and_over_is_all_of_it() {
+        let (mut from, mut to) = (Place::default(), Place::default());
+        from.view.rotation = 10.0;
+        to.view.rotation = 50.0;
+        to.view.pan += vec2(90.0, -40.0);
+        for times in [3.0, 0.4, 1.0] {
+            to.view.zoom = from.view.zoom * times;
+            let mut far = to.clone();
+            far.settle(viewport());
+            let lay = Lay::of(&from, viewport());
+            let motion = lay.motion(&Lay::of(&far, viewport())).unwrap();
+            // It takes what is on the screen along.
+            let near = |a: [f64; 2], b: [f64; 2]| (a[0] - b[0]).hypot(a[1] - b[1]) < 0.02;
+            for at in [[30.0, 40.0], [500.0, 300.0]] {
+                let [was, is] = [&from, &to]
+                    .map(|place| seen(place, &Cell::default(), at))
+                    .map(|pos| [pos.x, pos.y].map(f64::from));
+                assert!(near(put(&motion, was), is), "{times}");
+                let third = share(&motion, 1.0 / 3.0);
+                let again = put(&third, put(&third, put(&third, was)));
+                assert!(near(again, is), "{times}: {again:?} {is:?}");
+                assert!(near(put(&share(&motion, 0.0), was), was));
+            }
+            assert!(!is_still(&motion, viewport()));
+            assert!(is_still(&share(&motion, 1e-9), viewport()));
+        }
+        // Only to the side.
+        let aside = [[1.0, 0.0, 12.0], [0.0, 1.0, -8.0]];
+        assert_eq!(put(&share(&aside, 0.25), [5.0, 5.0]), [8.0, 3.0]);
+        // Where a point of the screen is, in any cell near it.
+        let lay = Lay::of(&from, viewport());
+        for level in -3..6 {
+            let cell = lay.cell_at(level, [640.0, 350.0]);
+            let (onto, scale) = lay.onto(&cell).unwrap();
+            let at = put(&onto, [640.0, 350.0]);
+            assert!(at.iter().all(|v| (0.0..CELL).contains(v)), "{level} {at:?}");
+            let point = 2.0_f64.powi(level as i32) / f64::from(from.view.zoom);
+            assert!((scale - point).abs() < 1e-6);
         }
     }
 

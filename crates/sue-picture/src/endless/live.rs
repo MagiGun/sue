@@ -6,6 +6,7 @@
 //! as the screen costs little more than the edge it moves by.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 use sue_core::EntityId;
 
@@ -15,6 +16,7 @@ use super::line::{Knot, Line};
 use super::paint::{CLEAR, Wet, shown};
 use super::stamp::{Chain, Disc, Stamp};
 use super::tile::Tile;
+use super::under::Under;
 
 /// How much more or less of a pixel has to be covered to be shown.
 const LEAST: f32 = 1.0 / 1024.0;
@@ -31,6 +33,8 @@ pub struct Live {
     /// The level of the tiles it shows on.
     level: i64,
     parts: HashMap<Cell, Part>,
+    /// What the parts of the same line before this one cover.
+    before: Under,
     /// Buffers for what may still change, for the next tile it comes to.
     spare: Vec<Cover>,
     chain: Chain,
@@ -43,6 +47,8 @@ struct Part {
     shown: Cover,
     /// What of that is new.
     dirty: Option<Marks>,
+    /// What the parts before it cover here.
+    under: Option<Arc<Cover>>,
     /// Where it is drawn, while it is.
     work: Option<Work>,
 }
@@ -69,9 +75,52 @@ impl Live {
             home,
             level,
             parts: HashMap::new(),
+            before: Under::default(),
             spare: Vec::new(),
             chain: Chain::default(),
         }
+    }
+
+    /// The same line as one that goes on from parts of it that are on the
+    /// canvas already and cover `before`: where it is over them it lays
+    /// only what all of it would lay more.
+    #[must_use]
+    pub fn after(self, before: Under) -> Self {
+        Self { before, ..self }
+    }
+
+    /// `cover` is all that the parts before it cover on the tile `cell`.
+    pub fn set_under(&mut self, cell: &Cell, cover: Option<Arc<Cover>>) {
+        if let Some(part) = self.parts.get_mut(cell) {
+            part.under.clone_from(&cover);
+        }
+        self.before.set(cell, cover);
+    }
+
+    /// What it and the parts before it cover on the tile `cell`, as it
+    /// was at the last look; `None` when it is not on it.
+    #[must_use]
+    pub fn so_far(&self, cell: &Cell) -> Option<Arc<Cover>> {
+        let part = self.parts.get(cell)?;
+        let mut cover = Cover::default();
+        cover.with(&part.shown);
+        if let Some(under) = &part.under {
+            cover.with(under);
+        }
+        Some(Arc::new(cover))
+    }
+
+    /// The same line on tiles of `level`, with nothing of it laid yet.
+    #[must_use]
+    pub fn on_level(&self, level: i64) -> Self {
+        let (paint, home) = (self.paint.clone(), self.home.clone());
+        Self::new(self.layer, paint, home, level).after(self.before.clone())
+    }
+
+    /// The cell its points are in.
+    #[must_use]
+    pub fn home(&self) -> &Cell {
+        &self.home
     }
 
     /// The level of the tiles it shows on.
@@ -113,6 +162,19 @@ impl Live {
         chain.end(&mut |stamp| self.stamp(&stamp, &on, true));
     }
 
+    /// Lays `way`, all that stays of it so far, on the tiles `on` too,
+    /// which it was not on. What may still change is to be laid again.
+    pub fn catch_up(&mut self, way: &[Knot], on: &HashSet<Cell>) {
+        let chain = std::mem::take(&mut self.chain);
+        self.lay(way, &[], on);
+        self.chain = chain;
+    }
+
+    /// Shows on none of the tiles but those `keep` says.
+    pub fn leave(&mut self, keep: impl Fn(&Cell) -> bool) {
+        self.parts.retain(|cell, _| keep(cell));
+    }
+
     /// Draws `stamp` on each of the tiles it reaches.
     fn stamp(&mut self, stamp: &Stamp, on: &On, tail: bool) {
         let hardness = (!self.paint.is_hard()).then_some(f64::from(self.paint.hardness));
@@ -121,7 +183,10 @@ impl Live {
             if stamp.rows().is_none() {
                 continue;
             }
-            let part = self.parts.entry(cell.clone()).or_default();
+            let part = self.parts.entry(cell.clone()).or_insert_with(|| Part {
+                under: self.before.on(cell),
+                ..Part::default()
+            });
             let work = part.work.get_or_insert_default();
             let cover = if tail {
                 work.tail
@@ -168,10 +233,12 @@ impl Live {
     }
 
     fn wet(&self, cell: &Cell) -> Option<Wet<'_>> {
+        let part = self.parts.get(cell)?;
         Some(Wet {
             layer: self.layer,
             line: &self.paint,
-            cover: &self.parts.get(cell)?.shown,
+            cover: &part.shown,
+            under: part.under.as_deref(),
         })
     }
 }

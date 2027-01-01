@@ -128,6 +128,7 @@ fn read(geometry: &Geometry) -> Vec<Arc<Line>> {
     let hardness = floats(geometry, Domain::Primitive, "hardness", 1);
     let kind = ints(geometry, "kind", 1);
     let order = ints(geometry, "order", 2);
+    let part = ints(geometry, "part", 1);
     geometry
         .prims()
         .iter()
@@ -138,6 +139,7 @@ fn read(geometry: &Geometry) -> Vec<Arc<Line>> {
                     Some([low, high]) => i64::from(*low as u32) | i64::from(*high) << 32,
                     _ => 0,
                 },
+                part: part.get(at).map_or(0, |part| *part as u32),
                 kind: match kind.get(at) {
                     Some(1) => Kind::Erase,
                     Some(2) => Kind::Shape,
@@ -174,7 +176,8 @@ fn read(geometry: &Geometry) -> Vec<Arc<Line>> {
 fn flat(lines: &[Line]) -> Geometry {
     let mut out = Geometry::new();
     let (mut strength, mut color, mut opacity) = (Vec::new(), Vec::new(), Vec::new());
-    let (mut hardness, mut kind, mut order) = (Vec::new(), Vec::new(), Vec::new());
+    let (mut hardness, mut kind) = (Vec::new(), Vec::new());
+    let (mut order, mut part) = (Vec::new(), Vec::new());
     for line in lines {
         let points: Vec<u32> = line
             .knots
@@ -197,6 +200,7 @@ fn flat(lines: &[Line]) -> Geometry {
             Kind::Hole => 3,
         });
         order.extend([line.order as i32, (line.order >> 32) as i32]);
+        part.push(line.part as i32);
     }
     let float = |width, values| AttributeData::Float { width, values };
     let int = |width, values| AttributeData::Int { width, values };
@@ -207,6 +211,7 @@ fn flat(lines: &[Line]) -> Geometry {
         (Domain::Primitive, "hardness", float(1, hardness)),
         (Domain::Primitive, "kind", int(1, kind)),
         (Domain::Primitive, "order", int(2, order)),
+        (Domain::Primitive, "part", int(1, part)),
     ] {
         // One value a member each, as made above.
         let _ = out.set_attribute(domain, name, data);

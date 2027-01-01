@@ -61,7 +61,7 @@ impl SuePaint {
         cx: &mut AppletContext<'_>,
     ) {
         match self.gesture {
-            Some(Gesture::Endless(_)) => self.endless_drag(pos, viewport),
+            Some(Gesture::Endless(_)) => self.endless_drag(pos),
             Some(Gesture::EndlessErase(_)) => self.endless_erase_drag(pos, viewport, cx),
             Some(Gesture::EndlessHold(_)) => self.endless_hold_drag(pos, viewport),
             _ => {}

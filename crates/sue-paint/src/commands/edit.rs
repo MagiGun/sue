@@ -116,12 +116,16 @@ fn step_history(cx: &mut AppletContext<'_>, redo: bool) {
     cx.fail(tr!("undo-failed", error = crate::why(&problem)));
 }
 
-fn undo(_: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
-    step_history(cx, false);
+fn undo(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
+    if !paint.endless_give_up(cx) {
+        step_history(cx, false);
+    }
 }
 
-fn redo(_: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
-    step_history(cx, true);
+fn redo(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
+    if !paint.endless_give_up(cx) {
+        step_history(cx, true);
+    }
 }
 
 /// Cut and Copy both take Sue Paint's own copy. Only interactive copies

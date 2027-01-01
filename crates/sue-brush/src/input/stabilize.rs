@@ -26,9 +26,9 @@
 
 use std::collections::VecDeque;
 
-use super::RATE;
 use super::ingest::Record;
 use super::resample::Tick;
+use super::{Carry, RATE};
 
 /// Seconds of window a level.
 const WINDOW_PER_LEVEL: f64 = 0.016;
@@ -86,6 +86,14 @@ impl Stabilizer {
             held: VecDeque::new(),
             last: None,
             used: 0.0,
+        }
+    }
+
+    /// What it holds, and the brush with it, goes where the picture went.
+    pub fn carry(&mut self, by: &Carry) {
+        let held = self.held.iter_mut().map(|tick| &mut tick.record);
+        for record in held.chain(&mut self.last) {
+            record.carry(by);
         }
     }
 
@@ -297,7 +305,7 @@ impl Stabilizer {
             }
             let r = &tick.record;
             for (slot, value) in sum.iter_mut().zip([
-                r.pos[0], r.pos[1], r.pressure, r.tilt[0], r.tilt[1], r.twist, r.speed, 0.0,
+                r.pos[0], r.pos[1], r.pressure, r.tilt[0], r.tilt[1], r.twist, r.speed, r.wide,
             ]) {
                 *slot += w * f64::from(value);
             }
@@ -312,6 +320,7 @@ impl Stabilizer {
             tilt: [at(3), at(4)],
             twist: at(5),
             speed: at(6).max(0.0),
+            wide: at(7),
         }
     }
 }
@@ -337,7 +346,7 @@ fn centred(path: &[Tick], at: f64, half: f64) -> Record {
         let t = ((at - before.at) / (next.at - before.at)) as f32;
         return before.record.lerp(&next.record, t);
     }
-    let mut sum = [0.0_f64; 7];
+    let mut sum = [0.0_f64; 8];
     let (mut time, mut total) = (0.0_f64, 0.0_f64);
     for tick in path {
         let w = 1.0 - (tick.at - at).abs() / half;
@@ -346,7 +355,7 @@ fn centred(path: &[Tick], at: f64, half: f64) -> Record {
         }
         let r = &tick.record;
         for (slot, value) in sum.iter_mut().zip([
-            r.pos[0], r.pos[1], r.pressure, r.tilt[0], r.tilt[1], r.twist, r.speed,
+            r.pos[0], r.pos[1], r.pressure, r.tilt[0], r.tilt[1], r.twist, r.speed, r.wide,
         ]) {
             *slot += w * f64::from(value);
         }
@@ -364,5 +373,6 @@ fn centred(path: &[Tick], at: f64, half: f64) -> Record {
         tilt: [at(3), at(4)],
         twist: at(5),
         speed: at(6).max(0.0),
+        wide: at(7),
     }
 }

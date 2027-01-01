@@ -6,6 +6,7 @@
 
 use std::cell::RefCell;
 use std::f64::consts::PI;
+use std::sync::Arc;
 
 use sue_core::EntityId;
 use sue_model::picture::LayerStyle;
@@ -38,6 +39,9 @@ pub struct Tile {
     pub(super) under: Paint,
     /// The layer that is drawn on and the ones over it.
     pub(super) sheets: Vec<Sheet>,
+    /// What is on it already of the line that is being drawn, when that is
+    /// kept in parts.
+    pub stroke: Option<Arc<Cover>>,
 }
 
 thread_local! {
@@ -90,16 +94,27 @@ impl Shown {
         self.sheets.iter().map(|sheet| sheet.items.len()).sum()
     }
 
-    /// Paints it, keeping `layer` and what is over it apart. `None` when
-    /// `stop` says nobody waits for it any more.
+    /// Paints it, keeping `layer` and what is over it apart, and what
+    /// the line `stroke` of that layer covers. `None` when `stop` says
+    /// nobody waits for it any more.
     #[must_use]
-    pub fn paint(self, layer: Option<EntityId>, stop: &dyn Fn() -> bool) -> Option<Tile> {
+    pub fn paint(
+        self,
+        layer: Option<EntityId>,
+        stroke: Option<i64>,
+        stop: &dyn Fn() -> bool,
+    ) -> Option<Tile> {
         let mut sheets = Vec::with_capacity(self.sheets.len());
+        let mut covers = None;
         for sheet in &self.sheets {
+            let mut told = stroke
+                .filter(|_| Some(sheet.id) == layer)
+                .map(|stroke| (stroke, &mut covers));
             sheets.push(Sheet {
                 id: sheet.id,
                 style: sheet.style,
-                paint: ROOM.with_borrow_mut(|room| layer_of(&sheet.items, room, stop))?,
+                paint: ROOM
+                    .with_borrow_mut(|room| layer_of(&sheet.items, room, &mut told, stop))?,
             });
         }
         // The layer drawn on, or the one it is held to.
@@ -114,6 +129,7 @@ impl Shown {
         Some(Tile {
             under: merged(self.paper, &sheets),
             sheets: over,
+            stroke: covers,
         })
     }
 }
@@ -160,10 +176,11 @@ fn reach(item: &Item) -> Reach {
     full.map_or(Reach::Some, Reach::All)
 }
 
-/// Paints one layer.
+/// Paints one layer. What the line `told` asks for covers goes there.
 fn layer_of(
     items: &[Item],
     (cover, pixels): &mut (Cover, Vec<Px>),
+    told: &mut Option<(i64, &mut Option<Arc<Cover>>)>,
     stop: &dyn Fn() -> bool,
 ) -> Option<Paint> {
     let reaches: Vec<Reach> = items.iter().map(reach).collect();
@@ -176,30 +193,51 @@ fn layer_of(
     let mut flat = CLEAR;
     // Pixels only from the first line on that ends in the tile.
     let mut painted = false;
+    // What the stroke at hand covers: all of the tile that strong, and
+    // whether there is more of it in `cover`.
+    let (mut all, mut some) = (0.0_f32, false);
     for (at, (item, reach)) in items.iter().zip(&reaches).enumerate().skip(first) {
         if at % 64 == 0 && stop() {
             return None;
         }
         let line = item.line();
-        if let Reach::All(strength) = reach {
+        match (reach, item) {
+            (Reach::All(strength), _) => all = all.max(*strength),
+            (Reach::Some, Item::Line(line, map)) => some |= draw(line, map, cover),
+            (Reach::Some, Item::Deep(deep)) => {
+                deep.draw(cover);
+                some = true;
+            }
+        }
+        if (items.get(at + 1)).is_some_and(|next| next.line().goes_on(line)) {
+            // The rest of the same stroke: laid at once, or it would show
+            // where its parts meet.
+            continue;
+        }
+        let (strength, some) = (std::mem::take(&mut all), std::mem::take(&mut some));
+        if let Some((stroke, covers)) = told
+            && line.stroke() == Some(*stroke)
+        {
+            let mut all = Cover::default();
+            all.at_least(strength);
+            all.with(cover);
+            **covers = Some(Arc::new(all));
+        }
+        if !some {
+            if strength <= 0.0 {
+                continue;
+            }
             let (ink, erases) = (paint::ink(line), line.kind.erases());
             if painted {
                 for px in pixels.iter_mut() {
-                    *px = paint::stain(*px, *strength, ink, erases);
+                    *px = paint::stain(*px, strength, ink, erases);
                 }
             } else {
-                flat = paint::stain(flat, *strength, ink, erases);
+                flat = paint::stain(flat, strength, ink, erases);
             }
             continue;
         }
-        match item {
-            Item::Line(line, map) => {
-                if !draw(line, map, cover) {
-                    continue;
-                }
-            }
-            Item::Deep(deep) => deep.draw(cover),
-        }
+        cover.at_least(strength);
         if !painted {
             painted = true;
             pixels.clear();
@@ -323,7 +361,8 @@ impl Tile {
     #[must_use]
     pub fn bytes(&self) -> usize {
         let sheets: usize = self.sheets.iter().map(|sheet| sheet.paint.bytes()).sum();
-        self.under.bytes() + sheets
+        let stroke = self.stroke.as_ref().map_or(0, |cover| cover.px.len() * 4);
+        self.under.bytes() + sheets + stroke
     }
 
     /// Whether `layer` can be drawn on without painting it again.
@@ -337,10 +376,11 @@ impl Tile {
 #[must_use]
 pub fn paint(world: &World, cell: &Cell, layer: Option<EntityId>) -> Tile {
     Shown::of(world, cell)
-        .paint(layer, &|| false)
+        .paint(layer, None, &|| false)
         .unwrap_or(Tile {
             under: Paint::NONE,
             sheets: Vec::new(),
+            stroke: None,
         })
 }
 

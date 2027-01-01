@@ -87,6 +87,7 @@ fn point(x: f32) -> StrokePoint {
         twist: 0.0,
         direction: 0.0,
         taper: 1.0,
+        wide: 1.0,
         size: 96.0,
         opacity: 1.0,
         flow: 1.0,

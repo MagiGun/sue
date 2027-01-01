@@ -1029,6 +1029,7 @@ fn many(levels: u32) -> HashMap<Cell, Vec<Line>> {
             &cell,
             Line {
                 order,
+                part: 0,
                 kind: Kind::Ink,
                 color: [next() as f32, next() as f32, 0.5],
                 opacity: 1.0,
@@ -1141,7 +1142,7 @@ fn endless_cost() {
     // `SUE_ENDLESS_DRAW=1`: only the drawing; `SUE_ENDLESS_PICK=1`: only
     // lines in the hand.
     let only = |name: &str| std::env::var_os(name).is_some();
-    let all = !only("SUE_ENDLESS_DRAW");
+    let all = !only("SUE_ENDLESS_DRAW") && !only("SUE_ENDLESS_ZOOM");
     if all {
         command(&mut driver, "select.all");
         run(&mut driver, "all lines picked", Vec::new());
@@ -1234,6 +1235,26 @@ fn endless_cost() {
         stroke.push(vec![Eye::press(at(count), false)]);
         stroke
     };
+    // One that goes on while the view zooms, 9 levels in and out again.
+    let zoomed = |times: f32| {
+        let mut stroke = scribble(16.0, 600);
+        for (at, events) in stroke[2..].iter_mut().enumerate().take(600) {
+            let out = at / 150 % 2 == 1;
+            events.push(Event::Zoom(if out { 1.0 / times } else { times }));
+        }
+        stroke
+    };
+    for (tool, name) in [
+        ("subtool.pen.G-pen", "a line while zooming"),
+        ("tool.pick.airbrush", "a soft one while zooming"),
+        ("tool.eraser", "an eraser line while zooming"),
+    ] {
+        command(&mut driver, tool);
+        run(&mut driver, name, zoomed(1.0425));
+    }
+    if only("SUE_ENDLESS_ZOOM") {
+        return;
+    }
     command(&mut driver, "subtool.pen.G-pen");
     run(&mut driver, "a scribble of 15 s", scribble(20.0, 900));
     // Each press is a fifth more, from 10 px and from 100.

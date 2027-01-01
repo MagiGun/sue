@@ -5,7 +5,7 @@ use std::collections::VecDeque;
 
 use sue_model::Response;
 
-use super::{Device, Kind, Sample};
+use super::{Carry, Device, Kind, Sample};
 
 /// The smallest step of time between two records, in seconds. A sample
 /// whose time does not go forward (several events stamped alike) is put
@@ -48,6 +48,9 @@ pub(crate) struct Record {
     pub twist: f32,
     /// The pen's speed, layer pixels a second.
     pub speed: f32,
+    /// How many times as large the brush was here as it is now: 1, unless
+    /// the picture was zoomed since ([`super::Pipeline::carry`]).
+    pub wide: f32,
 }
 
 impl Record {
@@ -68,7 +71,14 @@ impl Record {
             ],
             twist: mix(self.twist, other.twist),
             speed: mix(self.speed, other.speed),
+            wide: mix(self.wide, other.wide),
         }
+    }
+
+    /// Goes where the picture went.
+    pub fn carry(&mut self, by: &Carry) {
+        self.pos = by.at(self.pos);
+        self.wide *= by.scale();
     }
 }
 
@@ -86,6 +96,9 @@ pub(crate) enum Event {
 #[derive(Clone, Copy, Debug)]
 struct Raw {
     pos: [f32; 2],
+    /// Where the hand was, whatever the picture did under it.
+    hand: [f32; 2],
+    wide: f32,
     time: f64,
     pressure: Option<f32>,
     tilt: [f32; 2],
@@ -159,8 +172,18 @@ impl Ingest {
         self
     }
 
-    /// Takes one device sample and adds what it gives to `out`.
-    pub fn push(&mut self, sample: Sample, out: &mut Vec<Event>) {
+    /// What is not handed on yet goes where the picture went. The hand
+    /// did not move with it, so its speed stays what it is.
+    pub fn carry(&mut self, by: &Carry) {
+        for raw in self.last.iter_mut().chain(&mut self.held) {
+            raw.pos = by.at(raw.pos);
+            raw.wide *= by.scale();
+        }
+    }
+
+    /// Takes one device sample and adds what it gives to `out`. The
+    /// picture went by `since` since then.
+    pub fn push(&mut self, sample: Sample, since: Option<&Carry>, out: &mut Vec<Event>) {
         if self.ended {
             return;
         }
@@ -176,7 +199,7 @@ impl Ingest {
             return;
         }
         self.previous = Some(sample);
-        let Some(raw) = self.raw(&sample) else {
+        let Some(raw) = self.raw(&sample, since) else {
             return;
         };
         if sample.kind == Kind::Up {
@@ -249,22 +272,26 @@ impl Ingest {
     /// `sample` mapped to layer space, with its time repaired and its
     /// lean and twist filled from the last sample. `None` for a sample
     /// whose place is not a number.
-    fn raw(&mut self, sample: &Sample) -> Option<Raw> {
+    fn raw(&mut self, sample: &Sample, since: Option<&Carry>) -> Option<Raw> {
         let [x, y] = sample.pos;
         let m = &self.to_layer;
         let pos = [
             m[0][0] * x + m[0][1] * y + m[0][2],
             m[1][0] * x + m[1][1] * y + m[1][2],
         ];
-        let pos = if pos.iter().any(|v| !v.is_finite() || v.abs() > 16_777_216.) {
+        let (hand, pos, wide) = if pos.iter().any(|v| !v.is_finite() || v.abs() > 16_777_216.) {
             // Outside the range where f32 can distinguish single pixels.
             // A bad coordinate must not swallow the end of a real stroke.
             if sample.kind != Kind::Up {
                 return None;
             }
-            self.last?.pos
+            let last = self.last?;
+            (last.hand, last.pos, last.wide)
         } else {
-            pos
+            match since {
+                Some(by) => (pos, by.at(pos), by.scale()),
+                None => (pos, pos, 1.0),
+            }
         };
         let mut time = sample.time - self.offset;
         if let Some(last) = self.last {
@@ -304,6 +331,8 @@ impl Ingest {
         };
         Some(Raw {
             pos,
+            hand,
+            wide,
             time,
             pressure,
             tilt,
@@ -346,7 +375,7 @@ impl Ingest {
 
     /// The record of `raw` pressing `pressure`, with the pen's speed.
     fn record(&mut self, raw: Raw, pressure: f32) -> Record {
-        let speed = self.speed(raw.time, raw.pos);
+        let speed = self.speed(raw.time, raw.hand);
         Record {
             pos: raw.pos,
             time: raw.time,
@@ -354,6 +383,7 @@ impl Ingest {
             tilt: raw.tilt,
             twist: raw.twist,
             speed,
+            wide: raw.wide,
         }
     }
 
@@ -433,7 +463,7 @@ mod tests {
     fn take(ingest: &mut Ingest, samples: &[Sample]) -> Vec<Event> {
         let mut out = Vec::new();
         for sample in samples {
-            ingest.push(*sample, &mut out);
+            ingest.push(*sample, None, &mut out);
         }
         out
     }

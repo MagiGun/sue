@@ -47,7 +47,9 @@ impl Knot {
         }
     }
 
-    pub(super) fn mapped(&self, map: &Map) -> Self {
+    /// The knot as it reads in another cell.
+    #[must_use]
+    pub fn mapped(&self, map: &Map) -> Self {
         Self {
             at: map.at(self.at),
             radius: self.radius * map.scale,
@@ -95,6 +97,12 @@ pub struct Line {
     /// Its place in its layer: a line of a higher number lies on top,
     /// whatever the levels of the two.
     pub order: i64,
+    /// Which part of a stroke it is, from 1, when that is kept as several
+    /// lines, numbered one after the other: one drawn while the view was
+    /// zoomed. They are one line to whoever looks: it lays no more where
+    /// they meet and is taken up, moved and taken away as one. 0 is all of
+    /// a stroke.
+    pub part: u32,
     /// What it does.
     pub kind: Kind,
     /// Its color (sRGB, 0 to 1).
@@ -119,6 +127,17 @@ impl Line {
             .windows(3)
             .step_by(2)
             .map(|knots| [knots[0], knots[1], knots[2]])
+    }
+
+    /// What the parts of one stroke have in common; `None` when it is all
+    /// of one.
+    pub(super) fn stroke(&self) -> Option<i64> {
+        (self.part > 0).then(|| self.order - i64::from(self.part))
+    }
+
+    /// Whether it goes on where `last`, the line under it, ended.
+    pub(super) fn goes_on(&self, last: &Self) -> bool {
+        self.part > 0 && self.stroke() == last.stroke()
     }
 
     /// Leads the outline of a shape back to where it began, if it ends
@@ -172,7 +191,8 @@ impl Line {
     }
 
     /// Whether its rim is sharp.
-    pub(super) fn is_hard(&self) -> bool {
+    #[must_use]
+    pub fn is_hard(&self) -> bool {
         self.kind.is_filled() || self.hardness >= 0.99
     }
 }

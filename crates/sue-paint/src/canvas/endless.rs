@@ -47,6 +47,10 @@ const READING: Duration = Duration::from_millis(2);
 const FLIGHT: f64 = 0.08;
 const LONGEST: f64 = 1.6;
 
+/// In what time a step of the zoom keys is over but for a third while a
+/// line is drawn, in seconds: at once, the line would have a step too.
+const GLIDE: f64 = 0.07;
+
 /// What an open endless canvas keeps beside its view.
 #[derive(Debug, Default)]
 pub(crate) struct Plane {
@@ -64,6 +68,9 @@ pub(crate) struct Plane {
     tiles: Tiles,
     /// On the way to another place.
     flight: Option<Flight>,
+    /// How many levels it still zooms in while a line is drawn, and about
+    /// which point of the screen.
+    glide: Option<(f64, Pos2)>,
     /// All of the drawing is to be shown, once it is known as it is now.
     fit: bool,
     /// All of it, as the Navigator shows it.
@@ -180,7 +187,7 @@ impl Plane {
         let again = time
             .then(|| map.tiles.work(&look, level, None, &self.shared, self.stamp))
             .flatten();
-        let (shapes, more) = map.tiles.draw_tiles(&look, level, 1.0, textures);
+        let (shapes, more) = map.tiles.draw_tiles(&look, 1.0, textures);
         painter.extend(shapes);
         if more {
             ui.ctx().request_repaint();
@@ -280,7 +287,14 @@ impl Plane {
             return None;
         }
         let mut out: HashMap<EntityId, HashSet<i64>> = HashMap::new();
-        for (home, line) in world.touched(layer, cell, way, radius) {
+        let mut hit = world.touched(layer, cell, way, radius);
+        if hit.iter().any(|(_, line)| line.part > 0) {
+            // All parts of a line go with one.
+            let mut numbers = hit.iter().map(|(_, line)| line.order).collect();
+            world.whole_strokes(layer, &mut numbers);
+            hit = world.numbered(layer, &numbers);
+        }
+        for (home, line) in hit {
             if let Some(id) = world.entity(layer, &home) {
                 out.entry(id).or_default().insert(line.order);
             }
@@ -546,6 +560,61 @@ impl SuePaint {
         true
     }
 
+    /// Zooms by `times` a little in every frame, about the pen, while a
+    /// line is drawn on an endless canvas. `false` when none is.
+    pub(crate) fn endless_glide_by(&mut self, times: f32) -> bool {
+        let Some(Gesture::Endless(stroke)) = &self.gesture else {
+            return false;
+        };
+        let pen = stroke.pen();
+        let Some(plane) = self.doc_mut().and_then(|doc| doc.endless.as_mut()) else {
+            return false;
+        };
+        let left = plane.glide.map_or(0.0, |(left, _)| left);
+        plane.glide = Some((left + f64::from(times).log2(), pen));
+        true
+    }
+
+    /// The next step of that, `later` seconds after the last.
+    fn endless_glide(&mut self, ui: &Ui, viewport: Rect, later: f64) {
+        let pen = match &self.gesture {
+            Some(Gesture::Endless(stroke)) => Some(stroke.pen()),
+            _ => None,
+        };
+        let Some(doc) = self.doc_mut() else {
+            return;
+        };
+        let Some((left, at)) = doc.endless.as_mut().and_then(|plane| plane.glide.take()) else {
+            return;
+        };
+        let at = pen.unwrap_or(at);
+        let mut by = left * (1.0 - (-later / GLIDE).exp());
+        if (left - by).abs() > 1e-3 {
+            if let Some(plane) = &mut doc.endless {
+                plane.glide = Some((left - by, at));
+            }
+            ui.ctx().request_repaint();
+        } else {
+            by = left;
+        }
+        doc.view
+            .zoom_at(viewport, place::SIZE, at, by.exp2() as f32);
+    }
+
+    /// Gives up what a pen or a hand changes on an endless canvas right
+    /// now: some of that is in the document and in no history yet. `false`
+    /// when there is nothing.
+    pub(crate) fn endless_give_up(&mut self, cx: &mut AppletContext<'_>) -> bool {
+        let under_way = matches!(
+            self.gesture,
+            Some(Gesture::Endless(_) | Gesture::EndlessErase(_) | Gesture::EndlessHold(_))
+        );
+        if under_way {
+            self.abandon_touch(cx);
+        }
+        under_way
+    }
+
     /// Goes to `to`, seen all the way.
     pub(crate) fn endless_fly(&mut self, to: Place) {
         let viewport = self.viewport;
@@ -638,13 +707,15 @@ impl SuePaint {
             )),
         };
         let response = ui.interact(viewport, salt, Sense::click_and_drag());
+        let later = f64::from(ui.input(|input| input.stable_dt)).min(0.1);
         if ready(self) {
             self.endless_flight(ui);
+            self.endless_glide(ui, viewport, later);
             self.endless_settle(viewport);
             self.canvas_input(ui, viewport, &response, place::SIZE, cx);
             self.endless_settle(viewport);
         }
-        self.endless_pen_frame(viewport);
+        self.endless_pen_frame(viewport, later, &mut cx.world.arena);
         let whole = self
             .doc_mut()
             .and_then(|doc| doc.endless.as_mut())
@@ -754,7 +825,7 @@ impl SuePaint {
         let again = plane
             .tiles
             .work(&look, level, layer, &plane.shared, plane.stamp);
-        let (shapes, more) = plane.tiles.draw_tiles(&look, level, cover, cx.textures);
+        let (shapes, more) = plane.tiles.draw_tiles(&look, cover, cx.textures);
         painter.extend(shapes);
         if left || more || plane.flight.is_some() {
             ui.ctx().request_repaint();

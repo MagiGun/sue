@@ -3022,11 +3022,23 @@ engine is `sue_picture::endless`, its canvas `sue-paint`'s
   Beyond, a rim is close to straight over the whole cell, and four
   numbers at the corners say all about it (`field`), halved with each
   level, so nothing overflows and nothing trembles.
+- *One line through many levels.* The view may zoom, turn and move while
+  a line is drawn. `sue_brush::input::Carry` is that motion: the pipeline
+  takes the samples it holds along, so the stabilizer, the curve and the
+  spacing go on as if nothing had happened, and each point knows how much
+  larger what was drawn there looks by now. In the document such a line
+  is several (`Line::part`), each in a cell of about the level it was
+  drawn at. They lie one after the other in their layer and are one line
+  to whoever looks: a tile lays what all of them cover once
+  (`tile::layer_of`), and picking, erasing and undoing take all.
 - *Tiles.* `tile::paint` makes the pixels of one cell, always the same
   ones, with a rim of a pixel so that tiles meet without a seam. Lines
   are drawn by their distance to the pixel (`cover`, `stamp`): a wide one
   only between the two ends of each stretch, so most pixels are painted
-  once and not once for each disc over them.
+  once and not once for each disc over them. A soft one that is far
+  larger than the tile by now changes little from pixel to pixel: its
+  curves are cut up by how wide it fades, not by pixels, and it is worked
+  out at every eighth pixel. So it takes no longer however near it is.
 - *On the screen.* `Tiles` paints on worker threads, what is in sight
   first and from the middle out, and shows what there is of other levels
   until a tile is ready. A frame sends new tiles for 2 ms at most. The
@@ -3046,6 +3058,14 @@ engine is `sue_picture::endless`, its canvas `sue-paint`'s
 - *The pen.* `Live` draws only what is new of the line, tells which runs
   of 16 pixels look different, and those alone are laid over the layers
   again. The line stays there until every tile that shows it has it.
+- *The pen through a zoom.* When the view comes to another level, the part
+  being drawn ends and the next one begins. What is on the screen of the
+  line stays there: tiles that are not painted yet, or older than the
+  line, show the ones that had all of it the last (`Tiles::instead`), and
+  only what is new is drawn over them. So a level more costs the same
+  however long the line is, however late the tiles are. What a part has
+  under it of the parts before (`Under`) comes with the tiles, and until
+  then from those of the level before.
 - *Lines in the hand.* The Object tool holds a `Pick`: the numbers of
   the lines and a `World` of those alone, painted by `Tiles` of its own.
   A drag only changes the view these are drawn with (`Turned::place`), so
@@ -3064,15 +3084,17 @@ engine is `sue_picture::endless`, its canvas `sue-paint`'s
 longest frames and the time until all is sharp with 100,000 lines over 40
 levels (`SUE_ENDLESS_LEVELS=1`: all in one place). On two cores with an
 integrated GPU and a canvas of about 1920 by 1080, zooming, moving and
-drawing keep 99 of 100 frames under 6 ms, the longest single one was 17,
-and a tile set is sharp again within half a second; a brush of 2000
-pixels takes 8 to 10 ms a frame. `SUE_SNAPSHOT_ONLY=endless` shoots a
+drawing keep 99 of 100 frames under 6 ms on a quiet computer, the longest
+single one was 17, and a tile set is sharp again within half a second; a
+brush of 2000 pixels takes 8 to 10 ms a frame. A soft brush that draws while
+the view zooms through all levels keeps 99 of 100 under 21 ms
+(`SUE_ENDLESS_ZOOM=1`: only the lines). `SUE_SNAPSHOT_ONLY=endless` shoots a
 small world at four depths. `SUE_SECONDS=600 cargo test -p sue --lib --
 --ignored --nocapture endless_sessions` does anything in any order for as
-long, and compares the document and the picture at each step with what
-they were (`SUE_SEED=17` repeats one). In the engine,
-`a_tile_looks_like_the_four_under_it` holds the look of every kind of
-line together from one level to the next.
+long, and compares the document and the picture at each step with what they
+were (`SUE_SEED=17` repeats one). In the engine,
+`a_tile_looks_like_the_four_under_it` holds the look of every kind of line
+together from one level to the next.
 
 **Correct Line.** Every brush sample carries a width and an opacity share
 (`Sample::width`, `Sample::alpha`, 1 as drawn) that scale its dab, so a

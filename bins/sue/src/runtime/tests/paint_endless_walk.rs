@@ -74,9 +74,21 @@ struct Session {
     /// What showed at a step, for each view since the last change of it.
     shown: HashMap<Step, Sight>,
     again: usize,
+    /// The longest it took to rest, and after what.
+    longest: (Duration, String),
 }
 
 impl Session {
+    fn rest(&mut self) -> Sight {
+        let began = Instant::now();
+        let sight = self.eye.rest();
+        if began.elapsed() > self.longest.0 {
+            let from = self.log.len().saturating_sub(5);
+            self.longest = (began.elapsed(), self.log[from..].join(" | "));
+        }
+        sight
+    }
+
     fn at(&mut self) -> Pos2 {
         let area = self.eye.area.shrink(30.0);
         let [x, y] = [area.width(), area.height()].map(|side| self.dice.up_to(side as usize));
@@ -94,6 +106,26 @@ impl Session {
             self.step(Event::PointerMoved(*at));
         }
         self.step(Eye::press(points[points.len() - 1], false));
+    }
+
+    /// Draws through `points` while the view zooms, sometimes in and out
+    /// again, and rarely gives it up.
+    fn zoomed(&mut self, points: &[Pos2]) -> bool {
+        let times = [0.5, 0.9, 1.1, 1.4, 2.0][self.dice.up_to(5)];
+        let (turn, up) = (self.dice.up_to(20), self.dice.up_to(6) == 0);
+        self.log.push(format!("while zooming {times} {turn} {up}"));
+        self.step(Event::PointerMoved(points[0]));
+        self.step(Eye::press(points[0], true));
+        for (at, pos) in points[1..].iter().enumerate() {
+            let times = if at < turn { times } else { 1.0 / times };
+            let events = vec![Event::PointerMoved(*pos), Event::Zoom(times)];
+            self.eye.driver.step(events);
+        }
+        if up {
+            self.eye.driver.command("edit.undo");
+        }
+        self.step(Eye::press(points[points.len() - 1], false));
+        true
     }
 
     fn command(&mut self, name: &str) {
@@ -129,6 +161,9 @@ impl Session {
                     let t = step as f32 / 16.0;
                     from.lerp(by, t).lerp(by.lerp(to, t), t)
                 });
+                if self.dice.up_to(3) == 0 {
+                    return self.zoomed(&curve.collect::<Vec<_>>());
+                }
                 self.drag(&curve.collect::<Vec<_>>());
             }
             6..=8 => {
@@ -162,7 +197,7 @@ impl Session {
                         self.drag(&round.collect::<Vec<_>>());
                     }
                     if self.dice.up_to(3) > 0 {
-                        self.eye.rest();
+                        self.rest();
                     }
                 }
                 let handles = self.handles();
@@ -204,7 +239,7 @@ impl Session {
 
     /// The document and the picture against what they were at this step.
     fn same(&mut self) -> Result<(), String> {
-        let sight = self.eye.rest();
+        let sight = self.rest();
         let at = self.step_now();
         let now = look(&self.eye.driver.runtime);
         if let Some(was) = self.seen.get(&at) {
@@ -229,14 +264,14 @@ impl Session {
     /// The picture against one that is painted anew: all tiles are when a
     /// layer comes back.
     fn fresh(&mut self) -> Result<(), String> {
-        let sight = self.eye.rest();
+        let sight = self.rest();
         let from = self.step_now();
         self.command("layer.toggle.visible");
-        self.eye.rest();
+        self.rest();
         if self.step_now() != from {
             self.command("edit.undo");
         }
-        let anew = self.eye.rest();
+        let anew = self.rest();
         let (worst, many) = anew.unlike(&sight, 1);
         if many == 0 {
             return Ok(());
@@ -263,6 +298,7 @@ fn session(seed: u64, long: usize) -> Result<[usize; 3], String> {
         seen: HashMap::new(),
         shown: HashMap::new(),
         again: 0,
+        longest: (Duration::ZERO, String::new()),
     };
     let told = |session: &Session, wrong: String| {
         let from = session.log.len().saturating_sub(14);
@@ -282,6 +318,8 @@ fn session(seed: u64, long: usize) -> Result<[usize; 3], String> {
         }
     }
     let made = [session.log.len(), session.seen.len(), session.again];
+    let (longest, after) = &session.longest;
+    println!("seed {seed}, {least} ms an edit, rested in {longest:.1?} after {after}");
     // What is in the document is what a project keeps, and shows the same.
     session.command("select.none");
     session.command("view.reset_display");
