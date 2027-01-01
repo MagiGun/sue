@@ -1335,6 +1335,12 @@ fn label(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
     }
 }
 
+/// A tag over the frames picked, or the one at the frame shown, in a
+/// dialog.
+fn tag(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
+    paint.ask_tag(cx);
+}
+
 /// A named label on the current track at the frame shown, in a dialog.
 fn track_note(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
     paint.ask_track_note(cx);
@@ -2021,6 +2027,7 @@ pub(super) const COMMANDS: &[Command<SuePaint>] = &[
     )
     .state(clip_state),
     c("anim.label", "timeline-label-ellipsis", "tag", label).state(on_timeline),
+    c("anim.tag", "tag-ellipsis", "tag", tag).state(on_timeline),
     c("anim.track_note", "track-label-ellipsis", "tag", track_note).state(on_timeline),
     c(
         "anim.track_label.inbetween",

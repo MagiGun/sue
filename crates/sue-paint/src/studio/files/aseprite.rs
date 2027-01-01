@@ -13,6 +13,7 @@ use sue_wm::{AppletContext, FileType, ShellRequest};
 
 use super::{SuePaint, fail_save, file_name, photoshop};
 use crate::colorsets::{self, Cell, Swatch};
+use crate::dialogs::{AnimDialog, Dialog};
 use crate::studio::later;
 use crate::studio::saving::{SaveAsk, SaveTarget};
 use crate::{ase_io, doc};
@@ -106,6 +107,46 @@ impl SuePaint {
             cx.notify(tr!("ase-opened", file = file, lost = lost));
         }
         Ok(())
+    }
+
+    /// The sprite sheet picked in File, Import: asks how it is cut.
+    pub(in crate::studio) fn sheet_picked(&mut self, cx: &mut AppletContext<'_>, path: &Path) {
+        let Some((name, bytes)) = self.read_import(cx, path) else {
+            return;
+        };
+        match sue_io::picture_ops::read_picture(path, &bytes) {
+            Ok(sheet) if sheet.format() == sue_core::PixelFormat::Rgba8 => {
+                let dialog = AnimDialog::cells(name, sheet);
+                self.dialog = Some(Dialog::Anim(Box::new(dialog)));
+            }
+            Ok(_) => cx.fail(tr!("cannot-import", name = name, error = tr!("cells-none"))),
+            Err(error) => cx.fail(tr!(
+                "cannot-import",
+                name = name,
+                error = crate::why(&error)
+            )),
+        }
+    }
+
+    /// Opens the cells of a sprite sheet as a new animation, which is in
+    /// no file yet.
+    pub(crate) fn open_cells(&mut self, cx: &mut AppletContext<'_>, name: &str, cells: &Ase) {
+        let label = tr!("import-sprite-sheet");
+        match ase_io::open(cells, name, &label) {
+            Ok(opened) => {
+                if Self::apply(cx, opened.edit) {
+                    self.opened_canvas(cx, opened.picture);
+                    self.saved_at.remove(&opened.picture);
+                    // It is in no file yet.
+                    self.clean.insert(opened.picture, u64::MAX);
+                }
+            }
+            Err(error) => cx.fail(tr!(
+                "cannot-import",
+                name = name,
+                error = crate::why(&error)
+            )),
+        }
     }
 
     /// The Color Set that is the palette of `picture`: the one it was

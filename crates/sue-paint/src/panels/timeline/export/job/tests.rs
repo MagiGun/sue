@@ -34,13 +34,22 @@ fn every_kind_of_export_reads_back_as_it_was_written() {
         .collect();
     kinds.extend([
         Kind::Animation(AnimationFormat::Apng, None),
-        Kind::Animation(AnimationFormat::WebP, Some([33, 7])),
+        Kind::Animation(
+            AnimationFormat::WebP,
+            Some(Size {
+                pixels: [33, 7],
+                hard: false,
+            }),
+        ),
         Kind::Animation(
             AnimationFormat::Gif {
                 loops: Some(3),
                 dither: true,
             },
-            Some([64, 48]),
+            Some(Size {
+                pixels: [64, 48],
+                hard: true,
+            }),
         ),
         Kind::Animation(
             AnimationFormat::Gif {
@@ -49,6 +58,19 @@ fn every_kind_of_export_reads_back_as_it_was_written() {
             },
             None,
         ),
+        Kind::Sheet(SheetForm::default()),
+        Kind::Sheet(SheetForm {
+            settings: sue_io::sheet::Settings {
+                layout: sue_io::sheet::Layout::Grid(7),
+                outside: 3,
+                between: 1,
+                trim: true,
+                merge: true,
+                scale: 12,
+            },
+            layers: true,
+            data: crate::panels::timeline::Data::Names,
+        }),
         Kind::Sequence(sequence.clone()),
         Kind::Sequence(SequenceForm {
             layers: true,

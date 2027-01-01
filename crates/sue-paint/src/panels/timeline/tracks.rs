@@ -713,6 +713,7 @@ impl SuePaint {
         }
         items.extend([
             item("anim.label"),
+            item("anim.tag"),
             MenuItem::Separator,
             item("anim.frame.insert"),
             item("anim.frame.delete"),
@@ -1118,6 +1119,38 @@ impl SuePaint {
                 end_marker = true;
             }
         }
+        // Tags: a band over their frames, the shorter ones on top.
+        let mut tags = anim::tags::of(&sequence);
+        tags.sort_by_key(|tag| std::cmp::Reverse(tag.to - tag.from));
+        for tag in &tags {
+            let band = Rect::from_min_max(
+                pos2(column(tag.from), ruler_rect.top()),
+                pos2(column(tag.to.saturating_add(1).min(length)), half_ruler),
+            );
+            if !band.is_positive() || !band.intersects(ruler_rect) {
+                continue;
+            }
+            let [r, g, b] = tag.color;
+            let color = egui::Color32::from_rgb(r, g, b);
+            painter.rect_filled(
+                band,
+                CornerRadius::ZERO,
+                theme.panel.lerp_to_gamma(color, 0.45),
+            );
+            painter.vline(
+                band.left(),
+                band.y_range(),
+                Stroke::new(theme.hairline().width, color),
+            );
+            let clip = band.intersect(painter.clip_rect());
+            painter.with_clip_rect(clip).text(
+                pos2(band.left() + pad / 2.0, band.center().y),
+                Align2::LEFT_CENTER,
+                &tag.name,
+                micro.clone(),
+                theme.text,
+            );
+        }
         // Timeline labels: a tag and the name over their frame.
         for label in anim::setup::labels(&cx.world.arena, picture) {
             let x = column(label.frame);
@@ -1151,7 +1184,13 @@ impl SuePaint {
             && let Some(pos) = ruler_response.interact_pointer_pos()
         {
             self.anim_ui.picked_keys.clear();
-            self.go_to_frame(&cx.world.arena, i64::from(at_pointer(pos).min(length - 1)));
+            let at = at_pointer(pos).min(length - 1);
+            self.go_to_frame(&cx.world.arena, i64::from(at));
+            let on_tag = tags.iter().any(|tag| (tag.from..=tag.to).contains(&at));
+            if ruler_response.double_clicked() && pos.y < half_ruler && on_tag {
+                self.anim_ui.selection = None;
+                self.ask_tag_of(&cx.world.arena);
+            }
         }
 
         // ----- The rows.

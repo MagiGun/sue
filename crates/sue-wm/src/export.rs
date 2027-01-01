@@ -36,6 +36,9 @@ use crate::ui::{
 /// The largest width or height an output size may ask for, in pixels.
 const MOST_PIXELS: u32 = 32_768;
 
+/// The most a picture is enlarged by a percentage: pixel art at 16 times.
+const MOST_PERCENT: f64 = 1600.0;
+
 /// How the output size is chosen, in the order the dialog offers them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum SizeMode {
@@ -86,7 +89,7 @@ pub struct PictureSettings {
     pub format: usize,
     /// How the output size is chosen.
     pub size: SizeMode,
-    /// The percentage of [`SizeMode::Scale`], 1 to 400.
+    /// The percentage of [`SizeMode::Scale`], 1 to [`MOST_PERCENT`].
     pub percent: f64,
     /// The width of [`SizeMode::Width`], [`SizeMode::Fit`] and
     /// [`SizeMode::Exact`], in pixels.
@@ -170,7 +173,7 @@ impl PictureSettings {
         let (width, height) = (pixels(self.width), pixels(self.height));
         match self.size {
             SizeMode::Keep => Resize::Keep,
-            SizeMode::Scale => Resize::Scale(self.percent.clamp(1.0, 400.0) as f32),
+            SizeMode::Scale => Resize::Scale(self.percent.clamp(1.0, MOST_PERCENT) as f32),
             SizeMode::Width => Resize::Width(width),
             SizeMode::Height => Resize::Height(height),
             SizeMode::Fit => Resize::Fit(width, height),
@@ -457,7 +460,7 @@ pub fn picture_rows(
         SizeMode::Scale => {
             form.row(&tr!("export-size-scale"), |ui| {
                 number_field("sue-export-percent", &mut settings.percent)
-                    .range(1.0..=400.0)
+                    .range(1.0..=MOST_PERCENT)
                     .suffix(" %")
                     .show(ui, theme);
             });

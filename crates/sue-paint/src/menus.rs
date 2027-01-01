@@ -490,6 +490,7 @@ pub fn menus() -> Vec<Menu> {
                         item("file.export.gif"),
                         item("file.export.apng"),
                         item("file.export.webp_animation"),
+                        item("file.export.sprite_sheet"),
                         item("file.export.movie"),
                         item("file.export.audio"),
                         item("anim.storyboard.export"),
@@ -535,6 +536,7 @@ pub fn menus() -> Vec<Menu> {
                     vec![
                         item("file.import.image"),
                         item("file.import.layers"),
+                        item("file.import.sprite_sheet"),
                         item("file.import.batch"),
                         item("file.import.exposure_sheet"),
                         item("file.import.pattern"),
@@ -847,6 +849,7 @@ pub fn menus() -> Vec<Menu> {
                     &tr!("timeline-menu-label"),
                     vec![
                         item("anim.label"),
+                        item("anim.tag"),
                         item("anim.drawing.key"),
                         item("anim.drawing.breakdown"),
                         item("anim.drawing.between"),

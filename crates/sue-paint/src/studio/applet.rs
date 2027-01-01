@@ -1371,6 +1371,8 @@ impl SuePaint {
             "pose-scanner" => self.scan(cx, path, false),
             "hand-scanner" => self.scan(cx, path, true),
             "exposure-sheet-in" => self.import_exposure_sheet(cx, path),
+            "sprite-sheet-in" => self.sheet_picked(cx, path),
+            "anim-sprites" => self.export_sheet(cx, path),
             "anim-cels" => self.export_cels(cx, path, pick.folders),
             "timelapse" => self.export_timelapse(cx, path),
             "anim-sequence" => self.export_animation(cx, path, false),

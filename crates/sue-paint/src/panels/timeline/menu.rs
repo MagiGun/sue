@@ -138,6 +138,7 @@ pub(crate) const TREE: &[Entry] = &[
         || tr!("timeline-menu-label"),
         &[
             Item("anim.label"),
+            Item("anim.tag"),
             Item("anim.drawing.key"),
             Item("anim.drawing.breakdown"),
             Item("anim.drawing.between"),

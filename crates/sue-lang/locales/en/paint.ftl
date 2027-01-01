@@ -7864,3 +7864,57 @@ ase-deep = 16 bits a channel become 8
 ase-sound = sound
 ase-timelines = the other timelines
 ase-too-many-frames = the timeline has more frames than an Aseprite file holds
+
+## Tags of the timeline
+tag-ellipsis = Tag...
+tag-new = New Tag
+tag-edit = Change Tag
+tag-delete = Delete Tag
+tag-play = Plays
+tag-forward = Forward
+tag-reverse = Backward
+tag-ping-pong = Back and Forth
+tag-ping-pong-reverse = Back and Forth, from the End
+tag-repeat = Times
+tag-help = Times 0 plays it on and on. Without a name the tag is taken away.
+export-range-tag = Tag { $name }
+
+## Sprite sheets
+sprite-sheet = Sprite Sheet
+sprite-sheet-ellipsis = Sprite Sheet...
+sprites-layout = Layout
+sprites-row = One Row
+sprites-column = One Column
+sprites-grid = Grid
+sprites-packed = Packed
+sprites-columns = Columns
+sprites-outside = Space Around
+sprites-between = Space Between
+sprites-trim = Trim clear edges
+sprites-merge = Equal frames share one place
+sprites-layers = A row for each layer
+sprites-data = Data File
+sprites-data-list = JSON, List of Frames
+sprites-data-names = JSON, Frames by Name
+sprites-data-none = None
+sprites-empty = there is nothing to put on a sheet
+sprites-too-large = the sheet would have too many pixels. Choose a smaller scale or fewer frames
+sprites-too-large-size = the sheet would be { $width } by { $height } pixels. A side has at most { $most }. Choose Grid or Packed, a smaller scale or fewer frames
+pixel-scale = Scale
+hard-pixels = Hard pixels
+form-size = Size
+size-in-pixels = { $width } x { $height } px
+import-sprite-sheet = Import Sprite Sheet
+cells-by = Cut By
+cells-by-size = Cell Size
+cells-by-count = Columns and Rows
+cells-size = Cell
+cells-count = Columns, Rows
+cells-offset = Start
+cells-gap = Gaps
+cells-time = Time Each
+cells-made = { $count ->
+    [one] { $count } frame of { $width } x { $height } px. Empty cells are left out.
+   *[other] { $count } frames of { $width } x { $height } px. Empty cells are left out.
+}
+cells-none = There is nothing in these cells.

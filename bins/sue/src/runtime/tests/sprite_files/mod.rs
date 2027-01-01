@@ -7,6 +7,7 @@ use sue_io::ase::{self, Ase, testkit};
 use sue_paint::{anim, composite, doc};
 
 mod aseprite;
+mod sheets;
 
 /// Sue Paint with a folder for files.
 struct Files {
