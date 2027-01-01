@@ -580,6 +580,7 @@ layer-vector-layer-already = The layer is a vector layer already
 only-raster-layers-convert-vector = Only raster layers convert to vector
 only-rgba-layers-convert-vector = Only RGBA layers convert to vector
 there-nothing-layer-trace = There is nothing on the layer to trace
+layer-too-fine-to-trace = This layer has too many tiny dots and marks to turn into lines
 the-lines-cannot-be-drawn = The lines cannot be drawn
 copy = { $source } Copy
 show-layer = Show Layer

@@ -917,12 +917,17 @@ fn live_flipped(
     edit
 }
 
+/// How many lines Convert Layer makes of a layer at most. Each takes some
+/// two and a half kilobytes.
+const MOST_TRACED: usize = 200_000;
+
 /// The edit that turns raster `layer` into a vector layer in its place
 /// (Convert Layer): its pixels traced to center lines, its name,
 /// properties and folder kept. Returns the new layer.
 ///
 /// # Errors
-/// If `layer` is not a raster layer with something on it.
+/// If `layer` is not a raster layer with something on it, or is full of
+/// tiny marks.
 pub fn vectorize(
     arena: &Arena,
     picture: EntityId,
@@ -938,7 +943,9 @@ pub fn vectorize(
         .bytes()
         .ok_or(tr!("only-rgba-layers-convert-vector"))?;
     let [ox, oy] = LayerStyle::of(entity).offset;
-    let mut lines = crate::vector::trace(bytes, source.width(), source.height());
+    let (width, height) = (source.width(), source.height());
+    let mut lines = crate::vector::trace_at_most(bytes, width, height, MOST_TRACED)
+        .ok_or(tr!("layer-too-fine-to-trace"))?;
     if lines.is_empty() {
         return Err(tr!("there-nothing-layer-trace"));
     }

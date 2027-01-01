@@ -883,6 +883,8 @@ Writer and Sue VE are gone. Sue is now free software under the AGPL.
 - Convert Layer from raster to vector takes seconds on a large painted
   layer, where it could take most of an hour, and Motion, Radial and
   Zoom Blur are about three times as fast.
+  A layer full of tiny dots, such as noise or a dither pattern, is left
+  as it is with a message, where it used to take gigabytes of memory.
 - Undo no longer fills the memory of your computer. On a huge canvas
   every filter or fill keeps the layer as it was; once all steps
   together take a third of the memory, Sue lets go of the oldest ones.

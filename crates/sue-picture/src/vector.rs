@@ -509,9 +509,17 @@ fn thin(mut on: Vec<bool>, w: usize, h: usize) -> Vec<bool> {
 /// average color of the pixels.
 #[must_use]
 pub fn trace(pixels: &[u8], width: u32, height: u32) -> Vec<Line> {
+    trace_at_most(pixels, width, height, usize::MAX).unwrap_or_default()
+}
+
+/// [`trace`], or `None` as soon as there are more than `most` lines: a
+/// dither pattern or noise makes one for nearly every pixel, which takes
+/// gigabytes and helps nobody.
+#[must_use]
+pub fn trace_at_most(pixels: &[u8], width: u32, height: u32, most: usize) -> Option<Vec<Line>> {
     let (w, h) = (width as usize, height as usize);
     if pixels.len() != w * h * 4 || w == 0 || h == 0 {
-        return Vec::new();
+        return Some(Vec::new());
     }
     let ink: Vec<bool> = pixels.chunks(4).map(|pixel| pixel[3] > 127).collect();
     let (mut sum, mut count) = ([0.0_f32; 3], 0.0_f32);
@@ -524,7 +532,7 @@ pub fn trace(pixels: &[u8], width: u32, height: u32) -> Vec<Line> {
         }
     }
     if count == 0.0 {
-        return Vec::new();
+        return Some(Vec::new());
     }
     let color = sum.map(|value| value / count);
     // How far each inked pixel is from the nearest clear one (chamfer).
@@ -615,6 +623,9 @@ pub fn trace(pixels: &[u8], width: u32, height: u32) -> Vec<Line> {
         if !on[index] {
             continue;
         }
+        if chains.len() > most {
+            return None;
+        }
         let ways = around(index);
         if ways.len() == 2 {
             continue;
@@ -638,7 +649,10 @@ pub fn trace(pixels: &[u8], width: u32, height: u32) -> Vec<Line> {
             chains.push(walk(index, way, &mut used, &mut seen));
         }
     }
-    chains
+    if chains.len() > most {
+        return None;
+    }
+    let lines = chains
         .into_iter()
         .filter_map(|chain| {
             let points: Vec<([f32; 2], f32)> = chain
@@ -679,7 +693,8 @@ pub fn trace(pixels: &[u8], width: u32, height: u32) -> Vec<Line> {
                 engine: None,
             })
         })
-        .collect()
+        .collect();
+    Some(lines)
 }
 
 /// `points` with those closer than `tolerance` to the line between their
@@ -2500,6 +2515,40 @@ mod tests {
         assert!((line.colors[0][0] - 200.0 / 255.0).abs() < 1e-3);
         assert!(line.samples.len() <= 4, "a straight bar needs few points");
         assert!(trace(&vec![0; (w * h * 4) as usize], w, h).is_empty());
+    }
+
+    /// Every other pixel of a dither pattern joins four others, a line to
+    /// each.
+    #[test]
+    fn a_pattern_of_dots_is_not_traced_without_end() {
+        let (w, h) = (64_u32, 64_u32);
+        let pixels: Vec<u8> = (0..h)
+            .flat_map(|y| (0..w).map(move |x| [0, 0, 0, 255 * u8::from((x + y) % 2 == 0)]))
+            .flatten()
+            .collect();
+        let all = trace(&pixels, w, h).len();
+        assert!(all > 2000, "{all}");
+        assert!(trace_at_most(&pixels, w, h, all - 1).is_none());
+        let known = trace_at_most(&pixels, w, h, all);
+        assert_eq!(known.map(|lines| lines.len()), Some(all));
+    }
+
+    /// What as many lines as Convert Layer makes at most take.
+    #[test]
+    #[ignore = "measures"]
+    fn many_dots_cost() {
+        let (w, h) = (1600_u32, 1200_u32);
+        let pixels: Vec<u8> = (0..h)
+            .flat_map(|y| (0..w).map(move |x| [0, 0, 0, 255 * u8::from(x % 3 == 0 && y % 4 == 0)]))
+            .flatten()
+            .collect();
+        let start = sue_core::clock::Instant::now();
+        let lines = trace(&pixels, w, h);
+        println!("{} lines, {:?}", lines.len(), start.elapsed());
+        let _ = render(&lines, w, h);
+        println!("drawn after {:?}", start.elapsed());
+        let _ = to_geometry(&lines);
+        println!("kept after {:?}", start.elapsed());
     }
 
     /// How long a large painted layer takes to trace.

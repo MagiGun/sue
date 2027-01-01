@@ -3,7 +3,8 @@
 //! was when that step was made, bit by bit, and a project saved and opened
 //! again is the same. By hand, in parts:
 //! `SUE_PART=0/8 SUE_SECONDS=60 cargo test -p sue --lib long_sessions --
-//! --ignored --nocapture`; `SUE_SEED=17` repeats one session. With
+//! --ignored --nocapture`; `SUE_SEED=17` repeats one session, and with
+//! `SUE_TALK` it says what it does. With
 //! `SUE_SLOW=1` every edit is worked out beside the interface and takes up
 //! to 0.7 s, as on a slow computer with a huge canvas, and what is done
 //! next does not wait for it to end. `SUE_CORES=2` runs them as on a
@@ -146,19 +147,27 @@ struct Session {
     again: usize,
 }
 
+/// Keeps what is done next, and says it with `SUE_TALK`.
+fn note(log: &mut Vec<String>, what: String) {
+    if std::env::var_os("SUE_TALK").is_some() {
+        println!("  {what}");
+    }
+    log.push(what);
+}
+
 impl Session {
     fn did(&mut self, commands: &[&'static str]) {
         let paint = &mut self.paint;
         match self.dice.up_to(20) {
             0..=3 => {
                 let (from, to) = (self.dice.at(), self.dice.at());
-                self.log.push(format!("drag {from:?} to {to:?}"));
+                note(&mut self.log, format!("drag {from:?} to {to:?}"));
                 paint.drag(from, to, PointerButton::Primary);
             }
             4..=5 => {
                 // One stroke or more, the next before the last has landed.
                 let strokes = 1 + self.dice.up_to(3);
-                self.log.push(format!("scribble {strokes}"));
+                note(&mut self.log, format!("scribble {strokes}"));
                 for _ in 0..strokes {
                     let from = self.dice.at();
                     paint.step(vec![Event::PointerMoved(from), press(from, true)]);
@@ -173,19 +182,19 @@ impl Session {
             6 => {
                 let command = ["brush.bigger", "brush.smaller"][self.dice.up_to(2)];
                 let times = 5 + self.dice.up_to(40);
-                self.log.push(format!("{command} {times}"));
+                note(&mut self.log, format!("{command} {times}"));
                 for _ in 0..times {
                     paint.command(command);
                 }
             }
             7..=8 => {
                 let tool = TOOLS[self.dice.up_to(TOOLS.len())];
-                self.log.push(tool.to_owned());
+                note(&mut self.log, tool.to_owned());
                 paint.command(tool);
             }
             9..=11 => {
                 let times = 1 + self.dice.up_to(4);
-                self.log.push(format!("undo {times}"));
+                note(&mut self.log, format!("undo {times}"));
                 for _ in 0..times {
                     paint.command("edit.undo");
                     paint.settle(1);
@@ -193,7 +202,7 @@ impl Session {
             }
             12..=13 => {
                 let times = 1 + self.dice.up_to(4);
-                self.log.push(format!("redo {times}"));
+                note(&mut self.log, format!("redo {times}"));
                 for _ in 0..times {
                     paint.command("edit.redo");
                     paint.settle(1);
@@ -201,12 +210,12 @@ impl Session {
             }
             _ => {
                 let command = commands[self.dice.up_to(commands.len())];
-                self.log.push(command.to_owned());
+                note(&mut self.log, command.to_owned());
                 paint.command(command);
                 paint.settle(3);
                 key(paint, Key::Enter);
                 if self.dice.up_to(2) == 0 {
-                    self.log.push("Esc".to_owned());
+                    note(&mut self.log, "Esc".to_owned());
                     key(paint, Key::Escape);
                     key(paint, Key::Escape);
                 }
