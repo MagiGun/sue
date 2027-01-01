@@ -415,12 +415,25 @@ fn homes(arena: &Arena, layer: EntityId) -> HashMap<Cell, Vec<EntityId>> {
 #[must_use]
 pub fn replace(
     arena: &Arena,
-    mut edit: Edit,
+    edit: Edit,
     layer: EntityId,
     numbers: &HashSet<i64>,
     lines: &[(Cell, Line)],
 ) -> Edit {
-    let mut homes = homes(arena, layer);
+    replace_in(arena, edit, layer, homes(arena, layer), numbers, lines).0
+}
+
+/// [`replace`] where `homes` are the entities of all cells that hold any
+/// of the lines or will. Hands back those that are different after it.
+pub(super) fn replace_in(
+    arena: &Arena,
+    mut edit: Edit,
+    layer: EntityId,
+    mut homes: HashMap<Cell, Vec<EntityId>>,
+    numbers: &HashSet<i64>,
+    lines: &[(Cell, Line)],
+) -> (Edit, Vec<EntityId>) {
+    let mut changed: Vec<EntityId> = homes.values().flatten().copied().collect();
     if !numbers.is_empty() {
         for held in homes.values_mut() {
             held.retain(|id| {
@@ -447,9 +460,28 @@ pub fn replace(
     cells.sort_by_key(|(_, lines)| lines.first().map(|line| line.order));
     for (cell, lines) in cells {
         let known = homes.get(cell).and_then(|held| held.first()).copied();
-        edit = store::add(edit, layer, known, cell, &lines).0;
+        let (with, id) = store::add(edit, layer, known, cell, &lines);
+        edit = with;
+        if known.is_none() {
+            changed.push(id);
+        }
     }
-    edit
+    (edit, changed)
+}
+
+/// Numbers `lines`, which are in the order they were drawn, from `first`
+/// on. The parts of a stroke stay one.
+pub fn number(lines: &mut [(Cell, Line)], first: i64) {
+    let mut last: Option<(i64, Option<i64>)> = None;
+    for (_, line) in lines {
+        let stroke = line.stroke();
+        line.order = match last {
+            Some((order, of)) if stroke.is_some() && stroke == of => order + 1,
+            Some((order, _)) => Line::after(order),
+            None => first,
+        };
+        last = Some((line.order, stroke));
+    }
 }
 
 #[cfg(test)]

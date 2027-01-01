@@ -13,7 +13,7 @@ use std::sync::Arc;
 
 use egui::{Modifiers, Painter, Pos2, Rect, Shape, Stroke, pos2};
 use sue_core::{Arena, EntityId, JobHandle};
-use sue_picture::endless::pick::{Motion, Numbers, Placed, replace};
+use sue_picture::endless::pick::{Motion, Numbers, Placed, number, replace};
 use sue_picture::endless::{Cell, Change, Extent, Line, World};
 use sue_platform::TextureUpload;
 use sue_wm::{AppletContext, Theme};
@@ -794,16 +794,11 @@ impl SuePaint {
             .map_or(1, |plane| plane.next(target));
         let label = tr!("pasted");
         self.later(cx, &label.clone(), true, move |arena, _| {
-            let first = if alone { 1 } else { next };
-            let laid: Vec<(Cell, Line)> = clip
-                .lines
-                .iter()
-                .zip(first..)
-                .map(|((home, line), order)| {
-                    let (home, line) = motion.line(home, line);
-                    (home, Line { order, ..line })
-                })
+            let first = if alone { Line::ROOM } else { next };
+            let mut laid: Vec<(Cell, Line)> = (clip.lines.iter())
+                .map(|(home, line)| motion.line(home, line))
                 .collect();
+            number(&mut laid, first);
             if !laid.iter().all(|(_, line)| line.is_whole()) {
                 return Err(tr!("endless-too-large"));
             }
@@ -817,11 +812,11 @@ impl SuePaint {
                 (edit, target)
             };
             let edit = replace(arena, edit, layer, &std::collections::HashSet::new(), &laid);
-            let numbers = first..first + laid.len() as i64;
+            let numbers = laid.iter().map(|(_, line)| line.order).collect();
             Ok(Box::new(
                 move |paint: &mut Self, cx: &mut AppletContext<'_>| {
                     if Self::apply(cx, edit) {
-                        paint.endless_pasted(layer, numbers.collect(), cx);
+                        paint.endless_pasted(layer, numbers, cx);
                     }
                 },
             ))

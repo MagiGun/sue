@@ -10,6 +10,7 @@ use super::Press;
 use crate::canvas::endless::pen::draws;
 use crate::studio::{Gesture, SuePaint};
 use crate::tools::{SATURATED_LINES, SPEED_LINES, SubTool, Tool};
+use crate::vector::Erase;
 
 /// Whether `sub` does something on an endless canvas.
 pub(crate) fn works(sub: &SubTool) -> bool {
@@ -46,7 +47,7 @@ impl SuePaint {
                     self.figure_press(press, sub, cx);
                 }
             }
-            Tool::Eraser if crate::vector::Erase::of(sub.kind) == crate::vector::Erase::Whole => {
+            Tool::Eraser if Erase::of(sub.kind) != Erase::Touched => {
                 self.endless_erase_press(pos, &sub, viewport, cx);
             }
             _ => self.endless_pen_press(pos, press.modifiers.shift, &sub, viewport, cx),

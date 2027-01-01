@@ -558,15 +558,20 @@ impl Brushed {
     /// way.
     #[must_use]
     pub fn along(&self, knots: &[Knot], pens: &[Pen]) -> Self {
+        Self {
+            pens: Pens::of(pens),
+            reach: self.reach_along(knots),
+            ..self.clone()
+        }
+    }
+
+    /// How far from `knots` it lays anything along them.
+    pub(super) fn reach_along(&self, knots: &[Knot]) -> f64 {
         let widest = knots.iter().map(|knot| knot.radius).fold(0.0, f64::max) * 2.0;
         let usual = self.brush.size().filter(|size| *size > 0.0);
         // It is larger than it says where the view was zoomed.
         let larger = usual.map_or(1.0, |usual| (widest / self.unit / usual).max(1.0));
-        Self {
-            pens: Pens::of(pens),
-            reach: self.brush.reach() * larger * self.unit,
-            ..self.clone()
-        }
+        self.brush.reach() * larger * self.unit
     }
 
     /// Whether it can be painted along `knots`.
@@ -932,6 +937,20 @@ pub fn come(paint: &Line, spots: &[Spot]) -> Option<Before> {
     Some(Before {
         dabs,
         arc: running.walk.arc,
+        left,
+    })
+}
+
+/// How far `line` has come where it ends. Nothing is painted for that.
+pub(super) fn ended(line: &Line) -> Option<Before> {
+    let brushed = line.brushed.as_deref()?;
+    let nowhere = TileSet::new(Vec::new());
+    let (mut track, mut walk) = started(line, 1.0, Some(&nowhere))?;
+    track.go_on(&walk.along(&line.knots, &brushed.pens));
+    let (dabs, left) = track.so_far();
+    Some(Before {
+        dabs,
+        arc: walk.arc,
         left,
     })
 }

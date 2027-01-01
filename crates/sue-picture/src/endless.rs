@@ -17,6 +17,7 @@
 pub mod brush;
 mod cell;
 mod cover;
+pub mod cut;
 mod field;
 mod fit;
 mod hit;

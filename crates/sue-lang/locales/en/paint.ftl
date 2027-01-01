@@ -7689,6 +7689,7 @@ endless-closer = x { $size }
 endless-farther = 1 : { $size }
 endless-tool = { $tool } does not work on an endless canvas.
 endless-command = { $command } does not work on an endless canvas.
+endless-erase-filled = A filled shape has no line to cut. Erase it with Whole line.
 places = Places
 places-ellipsis = Places...
 places-none = No places yet. Go to a view you want to find again and keep it.

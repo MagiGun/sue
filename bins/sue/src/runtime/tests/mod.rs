@@ -69,6 +69,7 @@ mod paint_dials;
 mod paint_edit;
 mod paint_endless;
 mod paint_endless_brush;
+mod paint_endless_cut;
 mod paint_endless_lines;
 mod paint_endless_pick;
 mod paint_endless_walk;

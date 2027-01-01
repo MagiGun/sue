@@ -485,28 +485,6 @@ impl World {
         change
     }
 
-    /// The line just laid down in `cell` of `layer`, the only thing that
-    /// is different since the arena was at `before`: learnt without a
-    /// look at anything else. `None` when it was not up to date then.
-    pub fn follow_one(
-        &mut self,
-        arena: &Arena,
-        before: u64,
-        layer: EntityId,
-        cell: EntityId,
-    ) -> Option<Change> {
-        if self.revision != Some(before) {
-            return None;
-        }
-        let layer = self.layers.iter_mut().find(|known| known.id == layer)?;
-        let mut change = Change::default();
-        layer.read(arena, cell, &mut change);
-        layer.stamp += u64::from(!change.is_empty());
-        self.revision = Some(arena.revision());
-        self.stamp += u64::from(!change.is_empty());
-        Some(change)
-    }
-
     /// The world of one layer.
     pub(super) fn of_layer(layer: Layer) -> Self {
         Self {
@@ -514,6 +492,35 @@ impl World {
             stamp: 1,
             ..Self::default()
         }
+    }
+
+    /// The cells `cells` of `layer` are the only things that are different
+    /// since the arena was at `before`; some may be gone. That is learnt
+    /// without a look at anything else. `None` when it was not up to date
+    /// then.
+    pub fn follow_some(
+        &mut self,
+        arena: &Arena,
+        before: u64,
+        layer: EntityId,
+        cells: &[EntityId],
+    ) -> Option<Change> {
+        if self.revision != Some(before) {
+            return None;
+        }
+        let layer = self.layers.iter_mut().find(|known| known.id == layer)?;
+        let mut change = Change::default();
+        for cell in cells {
+            if arena.get_by_id(*cell).is_ok() {
+                layer.read(arena, *cell, &mut change);
+            } else {
+                layer.lose(*cell, &mut change);
+            }
+        }
+        layer.stamp += u64::from(!change.is_empty());
+        self.revision = Some(arena.revision());
+        self.stamp += u64::from(!change.is_empty());
+        Some(change)
     }
 
     /// What shows is different without the document being so.
@@ -551,10 +558,11 @@ impl World {
         self.layers.iter().map(|layer| layer.lines).sum()
     }
 
-    /// The number the next line of `layer` gets.
+    /// The number the next line of `layer` gets ([`Line::after`]).
     #[must_use]
     pub fn next(&self, layer: EntityId) -> i64 {
-        self.layer(layer).map_or(1, |layer| layer.last + 1)
+        self.layer(layer)
+            .map_or(Line::ROOM, |layer| Line::after(layer.last))
     }
 
     /// Goes up when the lines of `layer` are not as they were; `None`
@@ -676,21 +684,27 @@ impl Layer {
             .copied()
             .collect();
         for id in gone {
-            if let Some(held) = self.cells.remove(&id) {
-                if self.places.get(&*held.home) == Some(&id) {
-                    self.places.remove(&*held.home);
-                }
-                for line in &held.lines {
-                    self.take(&held.home, line);
-                    change
-                        .lines
-                        .push((Arc::clone(&held.home), Arc::clone(line)));
-                }
-                if late() {
-                    change.more = true;
-                    return false;
-                }
+            if self.lose(id, change) && late() {
+                change.more = true;
+                return false;
             }
+        }
+        true
+    }
+
+    /// Lets go of the cell `id`; `false` when it was not known.
+    fn lose(&mut self, id: EntityId, change: &mut Change) -> bool {
+        let Some(held) = self.cells.remove(&id) else {
+            return false;
+        };
+        if self.places.get(&*held.home) == Some(&id) {
+            self.places.remove(&*held.home);
+        }
+        for line in &held.lines {
+            self.take(&held.home, line);
+            change
+                .lines
+                .push((Arc::clone(&held.home), Arc::clone(line)));
         }
         true
     }

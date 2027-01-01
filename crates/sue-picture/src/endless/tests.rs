@@ -44,6 +44,10 @@ impl Page {
 
     pub fn put(&mut self, cell: &Cell, mut line: Line) -> i64 {
         line.order = self.world.next(self.layer);
+        if line.part > 1 {
+            // Right after the part before it.
+            line.order += i64::from(line.part) - 1 - Line::ROOM;
+        }
         let order = line.order;
         let (cell, line) = store::settled(cell, line);
         assert!(line.is_whole());
@@ -283,7 +287,7 @@ fn undo_and_a_saved_file_give_the_same_lines_back() {
         &page.arena,
         super::super::doc::Edit::new("Erase"),
         first,
-        &HashSet::from([1, 3]),
+        &[0, 2].map(|at| full[at].1.order).into(),
     );
     gone.apply(&mut page.arena).unwrap();
     page.follow();
