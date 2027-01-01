@@ -645,6 +645,7 @@ pub fn try_shift_tracks(
     let mut out = sequence.clone();
     if only.is_none() {
         super::xdts::shift_cues(&mut out, frame, by, length)?;
+        super::tags::shift(&mut out, frame, by, length);
     }
     let rate = out.rate;
     let picked = |index: usize| only.is_none_or(|tracks| tracks.contains(&index));
