@@ -281,6 +281,11 @@ pub fn encode_as(
 ) -> Result<Vec<u8>, String> {
     let extension = extension.trim_start_matches('.').to_ascii_lowercase();
     match extension.as_str() {
+        // Few colors go into a palette, each as it is.
+        "png" if tile.format() == PixelFormat::Rgba8 && !tile.is_deep() => match tile.bytes() {
+            Some(pixels) => crate::encode_png_small(tile.width(), tile.height(), pixels),
+            None => crate::encode_png(tile),
+        },
         "png" => crate::encode_png(tile),
         "jpg" | "jpeg" => crate::encode_jpeg(&over_white(tile), jpeg_quality),
         "jxl" => {
@@ -393,13 +398,33 @@ pub enum AnimationFormat {
 /// A missing or invalid frame, renderer cancellation, encoder failure,
 /// output error or format size limit. Discard the partial output on error.
 pub fn write_animation(
-    mut out: impl Write + Seek,
+    out: impl Write + Seek,
     format: AnimationFormat,
     rate: Rate,
     count: usize,
+    render: impl FnMut(usize) -> Result<RasterTile2D, String>,
+) -> Result<u64, String> {
+    let starts: Vec<usize> = (0..=count).collect();
+    write_held_animation(out, format, rate, &starts, render)
+}
+
+/// [`write_animation`] with pictures that show for more than one frame at
+/// `rate`: each from its place in `starts` to the next, the last of which
+/// is where the animation ends. Few pictures that last play better than
+/// many short ones: programs slow down a GIF whose pictures show for less
+/// than 1/50 s.
+///
+/// # Errors
+/// As [`write_animation`].
+pub fn write_held_animation(
+    mut out: impl Write + Seek,
+    format: AnimationFormat,
+    rate: Rate,
+    starts: &[usize],
     mut render: impl FnMut(usize) -> Result<RasterTile2D, String>,
 ) -> Result<u64, String> {
-    if count == 0 {
+    let count = starts.len().saturating_sub(1);
+    if count == 0 || !starts.is_sorted_by(|a, b| a < b) {
         return Err("an animation needs frames".to_owned());
     }
     let start = out.stream_position().map_err(io_error)?;
@@ -416,9 +441,11 @@ pub fn write_animation(
         Ok(tile)
     });
     match format {
-        AnimationFormat::Apng => write_apng(&mut out, frames, rate)?,
-        AnimationFormat::WebP => write_webp(&mut out, frames, rate, start)?,
-        AnimationFormat::Gif { loops, dither } => write_gif(&mut out, frames, rate, loops, dither)?,
+        AnimationFormat::Apng => write_apng(&mut out, frames, rate, starts)?,
+        AnimationFormat::WebP => write_webp(&mut out, frames, rate, starts, start)?,
+        AnimationFormat::Gif { loops, dither } => {
+            write_gif(&mut out, frames, rate, starts, loops, dither)?
+        }
     }
     out.flush().map_err(io_error)?;
     Ok(out.stream_position().map_err(io_error)? - start)
@@ -430,11 +457,11 @@ fn io_error(error: std::io::Error) -> String {
 
 /// GIF counts hundredths, WebP milliseconds. Round the two absolute
 /// boundaries separately to keep the total within half a clock tick.
-fn delay_ticks(index: usize, rate: Rate, ticks: u32) -> u32 {
+fn delay_ticks([from, to]: [usize; 2], rate: Rate, ticks: u32) -> u32 {
     let scale = u128::from(rate.denominator()) * u128::from(ticks);
     let divisor = u128::from(rate.numerator());
     let boundary = |i: usize| (i as u128 * scale + divisor / 2) / divisor;
-    u32::try_from(boundary(index + 1) - boundary(index))
+    u32::try_from(boundary(to) - boundary(from))
         .unwrap_or(u32::MAX)
         .max(1)
 }
@@ -467,6 +494,7 @@ fn write_apng(
     writer: &mut impl Write,
     frames: impl ExactSizeIterator<Item = Result<RasterTile2D, String>>,
     rate: Rate,
+    starts: &[usize],
 ) -> Result<(), String> {
     use image::ImageEncoder;
     use image::codecs::png::PngEncoder;
@@ -477,16 +505,19 @@ fn write_apng(
         let tile = tile?;
         let (width, height) = (tile.width(), tile.height());
         // APNG can store the exact rational frame duration directly.
-        let (delay, denominator) = match (
-            u16::try_from(rate.denominator()),
-            u16::try_from(rate.numerator()),
-        ) {
-            (Ok(n), Ok(d)) => (n, d),
-            _ => (
-                u16::try_from(delay_ticks(index, rate, 1000)).unwrap_or(u16::MAX),
-                1000,
-            ),
-        };
+        let held = [starts[index], starts[index + 1]];
+        let exact = u32::try_from(held[1] - held[0])
+            .ok()
+            .and_then(|frames| frames.checked_mul(rate.denominator()))
+            .and_then(|time| u16::try_from(time).ok())
+            .zip(u16::try_from(rate.numerator()).ok());
+        let (delay, denominator) = exact.unwrap_or_else(|| {
+            let ms = delay_ticks(held, rate, 1000);
+            u16::try_from(ms).map_or_else(
+                |_| (u16::try_from(ms / 1000).unwrap_or(u16::MAX), 1),
+                |ms| (ms, 1000),
+            )
+        });
         let pixels = tile.bytes().ok_or("a frame has no pixels")?;
         let mut png = Vec::new();
         PngEncoder::new(&mut png)
@@ -553,6 +584,7 @@ fn write_webp(
     writer: &mut (impl Write + Seek),
     frames: impl Iterator<Item = Result<RasterTile2D, String>>,
     rate: Rate,
+    starts: &[usize],
     start: u64,
 ) -> Result<(), String> {
     use image::ImageEncoder;
@@ -587,7 +619,8 @@ fn write_webp(
         frame.extend(three(0));
         frame.extend(three(width - 1));
         frame.extend(three(height - 1));
-        frame.extend(three(delay_ticks(index, rate, 1000).min(0xFF_FFFF)));
+        let held = [starts[index], starts[index + 1]];
+        frame.extend(three(delay_ticks(held, rate, 1000).min(0xFF_FFFF)));
         // No blending, so each frame replaces the last whole.
         frame.push(0b0000_0010);
         riff_chunk(&mut frame, b"VP8L", &bitstream.1);
@@ -648,7 +681,7 @@ fn png_chunks(png: &[u8]) -> Result<Vec<Chunk>, String> {
 }
 
 /// Appends a PNG chunk with its length and CRC.
-fn put_chunk(out: &mut Vec<u8>, kind: &[u8; 4], data: &[u8]) {
+pub(crate) fn put_chunk(out: &mut Vec<u8>, kind: &[u8; 4], data: &[u8]) {
     out.extend((data.len() as u32).to_be_bytes());
     out.extend(kind);
     out.extend(data);
@@ -717,6 +750,7 @@ fn write_gif(
     writer: &mut impl Write,
     frames: impl Iterator<Item = Result<RasterTile2D, String>>,
     rate: Rate,
+    starts: &[usize],
     loops: Option<u16>,
     dither: bool,
 ) -> Result<(), String> {
@@ -729,9 +763,11 @@ fn write_gif(
     for (index, tile) in frames.enumerate() {
         let tile = tile?;
         let (width, height) = (tile.width(), tile.height());
-        let delay_ms = delay_ticks(index, rate, 100).min(u32::from(u16::MAX)) * 10;
+        let held = [starts[index], starts[index + 1]];
+        let delay_ms = delay_ticks(held, rate, 100).min(u32::from(u16::MAX)) * 10;
         let mut pixels = tile.bytes().ok_or("a frame has no pixels")?.to_vec();
-        if dither {
+        // Up to 256 colors go into the file as they are.
+        if dither && crate::raster::few_colors(&pixels).is_none() {
             dithered(&mut pixels, width as usize, height as usize);
         }
         let image =
@@ -880,13 +916,136 @@ mod tests {
         assert!(column.len() > 1, "{column:?}");
     }
 
+    /// A picture of 20 by 13 with `count` colors, some pixels clear.
+    fn of_colors(count: u32, shift: u32) -> RasterTile2D {
+        let pixels = (0..20 * 13_u32).flat_map(|at| {
+            let place = (at + shift) % count;
+            if place == 0 {
+                return [0; 4];
+            }
+            [
+                (place * 7 % 256) as u8,
+                (place % 256) as u8,
+                (place / 3) as u8,
+                255,
+            ]
+        });
+        RasterTile2D::from_bytes(20, 13, PixelFormat::Rgba8, pixels.collect()).unwrap()
+    }
+
+    #[test]
+    fn a_gif_keeps_up_to_256_colors_a_frame_exactly_and_its_times() {
+        use image::AnimationDecoder;
+        for dither in [false, true] {
+            let frames = [of_colors(256, 0), of_colors(3, 1), of_colors(200, 9)];
+            let mut out = Cursor::new(Vec::new());
+            // 100, 30 and 250 ms at 100 frames a second.
+            let format = AnimationFormat::Gif {
+                loops: None,
+                dither,
+            };
+            let rate = Rate::new(100, 1);
+            write_held_animation(&mut out, format, rate, &[0, 10, 13, 38], |at| {
+                Ok(frames[at].clone())
+            })
+            .unwrap();
+            let decoder =
+                image::codecs::gif::GifDecoder::new(Cursor::new(out.into_inner())).unwrap();
+            let back = decoder.into_frames().collect_frames().unwrap();
+            assert_eq!(back.len(), 3);
+            for (index, frame) in back.iter().enumerate() {
+                let (ms, per) = frame.delay().numer_denom_ms();
+                assert_eq!(ms / per, [100, 30, 250][index]);
+                let was = frames[index].bytes().unwrap().as_chunks::<4>().0;
+                for (now, was) in frame.buffer().as_raw().as_chunks::<4>().0.iter().zip(was) {
+                    assert_eq!(now[3], was[3]);
+                    assert!(was[3] == 0 || now == was, "{now:?} for {was:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn held_pictures_show_as_long_in_every_format() {
+        use image::AnimationDecoder;
+        let frames = [of_colors(9, 0), of_colors(9, 4)];
+        // At 12 a second: 5 frames and 1.
+        let times = |format| {
+            let mut out = Cursor::new(Vec::new());
+            write_held_animation(&mut out, format, Rate::new(12, 1), &[0, 5, 6], |at| {
+                Ok(frames[at].clone())
+            })
+            .unwrap();
+            out.into_inner()
+        };
+        let apng = image::codecs::png::PngDecoder::new(Cursor::new(times(AnimationFormat::Apng)))
+            .unwrap()
+            .apng()
+            .unwrap();
+        let apng = apng.into_frames().collect_frames().unwrap();
+        let webp = image::codecs::webp::WebPDecoder::new(Cursor::new(times(AnimationFormat::WebP)));
+        let webp = webp.unwrap().into_frames().collect_frames().unwrap();
+        for back in [apng, webp] {
+            let ms: Vec<f64> = back
+                .iter()
+                .map(|frame| {
+                    let (ms, per) = frame.delay().numer_denom_ms();
+                    f64::from(ms) / f64::from(per)
+                })
+                .collect();
+            assert!(
+                (ms[0] - 416.7).abs() < 1.0 && (ms[1] - 83.3).abs() < 1.0,
+                "{ms:?}"
+            );
+        }
+        for starts in [&[0][..], &[], &[0, 0], &[3, 1]] {
+            let mut out = Cursor::new(Vec::new());
+            let apng = AnimationFormat::Apng;
+            let wrong = write_held_animation(&mut out, apng, Rate::FPS_24, starts, |_| {
+                Ok(frames[0].clone())
+            });
+            assert!(wrong.is_err(), "{starts:?}");
+        }
+    }
+
+    #[test]
+    fn a_png_of_few_colors_has_a_palette_and_the_same_pixels() {
+        for count in [1, 2, 3, 4, 5, 16, 17, 255, 256] {
+            // Some half clear, which a palette holds too.
+            let pixels: Vec<u8> = (0..23 * 19_u32)
+                .flat_map(|at| {
+                    let place = at % count;
+                    let alpha = [255, 128, 255, 7][place as usize % 4];
+                    [place as u8, (place * 3 % 256) as u8, 9, alpha]
+                })
+                .collect();
+            let tile = RasterTile2D::from_bytes(23, 19, PixelFormat::Rgba8, pixels.clone());
+            let png = encode_as(&tile.unwrap(), "png", 90, 1).unwrap();
+            assert_eq!(png[25], 3, "{count} colors: a palette");
+            let bits = [(2, 1), (4, 2), (16, 4), (256, 8)];
+            let bits = bits.iter().find(|(most, _)| count <= *most).unwrap().1;
+            assert_eq!(png[24], bits, "{count} colors");
+            let back = crate::decode_png(&png).unwrap().tile;
+            assert_eq!(back.bytes().unwrap(), pixels, "{count} colors");
+            let other = image::load_from_memory(&png).unwrap().to_rgba8();
+            assert_eq!(other.into_raw(), pixels, "{count} colors, another reader");
+        }
+        let many: Vec<u8> = (0..40 * 40_u32)
+            .flat_map(|at| [(at % 256) as u8, (at / 256) as u8, 0, 255])
+            .collect();
+        let tile = RasterTile2D::from_bytes(40, 40, PixelFormat::Rgba8, many.clone()).unwrap();
+        let png = encode_as(&tile, "png", 90, 1).unwrap();
+        assert_eq!(png[25], 6, "RGBA");
+        assert_eq!(crate::decode_png(&png).unwrap().tile.bytes().unwrap(), many);
+    }
+
     #[test]
     fn long_animation_rounds_absolute_boundaries_instead_of_drifting() {
         for rate in [Rate::FPS_24, Rate::FPS_29_97, Rate::FPS_59_94] {
             for ticks in [100, 1000] {
                 let mut elapsed = 0;
                 for frame in 0..100_000 {
-                    elapsed += delay_ticks(frame, rate, ticks);
+                    elapsed += delay_ticks([frame, frame + 1], rate, ticks);
                     let exact = (frame + 1) as f64 * f64::from(ticks) / rate.as_f64();
                     assert!((f64::from(elapsed) - exact).abs() <= 0.500_001);
                 }
