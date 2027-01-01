@@ -11,7 +11,7 @@ follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
-## [0.0.9] - 2027-01-02
+## [0.0.9] - 2027-01-01
 
 Sue is one application now, for drawing, comics and animation, from the
 first sketch to the file a studio or a printer asks for. The short
