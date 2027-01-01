@@ -4,17 +4,26 @@
 
 use crate::brush::TipShape;
 
+/// How much of each point a tip prints.
+type Print = fn(f32, f32) -> f32;
+
+const TIPS: [(&str, Print); 7] = [
+    ("Sue flat wash", flat_wash),
+    ("Sue gouache filbert", filbert),
+    ("Sue oil bristle", oil),
+    ("Sue loaded hog", hog),
+    ("Sue sumi point", sumi),
+    ("Sue dry ink", dry_ink),
+    ("Sue wet bamboo", bamboo),
+];
+
+/// Whether `name` is one of these tips.
+pub(super) fn has(name: &str) -> bool {
+    TIPS.iter().any(|(id, _)| *id == name)
+}
+
 pub(super) fn tip(name: &str) -> Option<TipShape> {
-    let print: fn(f32, f32) -> f32 = match name {
-        "Sue flat wash" => flat_wash,
-        "Sue gouache filbert" => filbert,
-        "Sue oil bristle" => oil,
-        "Sue loaded hog" => hog,
-        "Sue sumi point" => sumi,
-        "Sue dry ink" => dry_ink,
-        "Sue wet bamboo" => bamboo,
-        _ => return None,
-    };
+    let &(_, print) = TIPS.iter().find(|(id, _)| *id == name)?;
     const SIDE: u32 = 128;
     let coord = |i| (i as f32 + 0.5) * 2.0 / SIDE as f32 - 1.0;
     let mut cover = Vec::with_capacity((SIDE * SIDE) as usize);

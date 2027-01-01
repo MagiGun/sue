@@ -864,6 +864,8 @@ Writer and Sue VE are gone. Sue is now free software under the AGPL.
 
 ### Changed
 
+- Sue starts a fifth of a second sooner. It used to draw the picture of
+  every Decoration brush first; now each is drawn when you first use it.
 - Drawing no longer waits on very large canvases, such as a double page
   at 600 dpi or 15,000 by 16,500 pixels, on weak computers too. Sue used
   to work on the whole picture for each move of the pen and to send it

@@ -3,7 +3,7 @@
 
 use std::f32::consts::{PI, TAU};
 
-use super::{Inside, coverage, to_segment};
+use super::{Inside, drawn, to_segment};
 use crate::brush::TipShape;
 
 /// The shapes with a clear edge.
@@ -20,24 +20,25 @@ const SHAPES: [(&str, Inside); 10] = [
     ("Zipper", zipper),
 ];
 
-/// Every tip: fine lines need more samples than a star does.
-pub(super) fn tips() -> impl Iterator<Item = (&'static str, TipShape)> {
+/// Every tip's name and how it is drawn: fine lines need more samples than
+/// a star does.
+pub(super) fn tips() -> impl Iterator<Item = (&'static str, impl FnOnce() -> TipShape + Send)> {
     const SIDE: u32 = 160;
-    let tip = |name: &'static str, cover: Vec<f32>| {
-        let shape = TipShape {
-            name: name.to_owned(),
-            side: SIDE,
-            long: 1,
-            cover,
-            colors: None,
-            opaque_rgba: None,
+    let names = SHAPES.iter().map(|&(name, inside)| (name, Some(inside)));
+    names.chain([("Cloud", None)]).map(|(name, inside)| {
+        let draw = move || match inside {
+            Some(inside) => drawn(name, inside, SIDE),
+            None => TipShape {
+                name: name.to_owned(),
+                side: SIDE,
+                long: 1,
+                cover: cloud(SIDE),
+                colors: None,
+                opaque_rgba: None,
+            },
         };
-        (name, shape)
-    };
-    SHAPES
-        .iter()
-        .map(move |(name, inside)| tip(name, coverage(*inside, SIDE)))
-        .chain(std::iter::once_with(move || tip("Cloud", cloud(SIDE))))
+        (name, draw)
+    })
 }
 
 /// A number from 0 to 1 that is always the same for `n`.
@@ -237,7 +238,8 @@ mod tests {
 
     #[test]
     fn scenery_tips_have_a_shape_and_bands_join() {
-        for (name, tip) in tips() {
+        for (name, draw) in tips() {
+            let tip = draw();
             let inked = tip.cover.iter().filter(|cover| **cover > 0.3).count();
             let share = inked as f32 / tip.cover.len() as f32;
             assert!((0.01..0.7).contains(&share), "{name}: {share}");

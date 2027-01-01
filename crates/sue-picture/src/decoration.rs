@@ -18,8 +18,8 @@ mod texture;
 
 use std::f32::consts::{PI, TAU};
 
+use crate::brush::TipShape;
 use crate::brush::legacy::register_shapes_later;
-use crate::brush::{TipShape, register_shape};
 
 /// How many samples a shape has across.
 const SIDE: u32 = 64;
@@ -70,8 +70,31 @@ fn coverage(inside: Inside, samples: u32) -> Vec<f32> {
     cover
 }
 
-/// The number of decoration shape `name`, made and registered the first
-/// time it is asked for.
+/// Decoration shape `name`, drawn from its `inside`.
+fn drawn(name: &str, inside: Inside, side: u32) -> TipShape {
+    TipShape {
+        name: name.to_owned(),
+        side,
+        long: 1,
+        cover: coverage(inside, side),
+        colors: None,
+        opaque_rgba: None,
+    }
+}
+
+/// The contact `name` of one of Sue's own drawing tools.
+fn contact(name: &str) -> TipShape {
+    if name == sue_brush::presets::GRAPHITE {
+        return graphite::tip();
+    }
+    dry::tip(name)
+        .or_else(|| fibers::tip(name))
+        .expect("a contact Sue has")
+}
+
+/// The number of decoration shape `name`. The shapes are registered by
+/// name the first time one is asked for, and each is drawn for its first
+/// stroke or sample: drawing them all would hold up Sue's start.
 #[must_use]
 pub fn shape(name: &str) -> u32 {
     if name.starts_with("Sue ") {
@@ -82,36 +105,26 @@ pub fn shape(name: &str) -> u32 {
                 .map(|name| (name, OnceLock::new()))
                 .collect()
         });
-        if let Some((_, slot)) = TIPS.iter().find(|(known, _)| *known == name) {
+        if let Some((known, slot)) = TIPS.iter().find(|(known, _)| *known == name) {
             return *slot.get_or_init(|| {
-                if name == sue_brush::presets::GRAPHITE {
-                    register_shape(graphite::tip())
+                if name == sue_brush::presets::GRAPHITE || dry::has(name) || fibers::has(name) {
+                    register_shapes_later([(*known, move || contact(known))])[0]
                 } else {
-                    dry::tip(name)
-                        .or_else(|| fibers::tip(name))
-                        .map_or(0, register_shape)
+                    0
                 }
             });
         }
     }
     static IDS: std::sync::OnceLock<Vec<(&'static str, u32)>> = std::sync::OnceLock::new();
     let ids = IDS.get_or_init(|| {
-        let mut ids: Vec<_> = SHAPES
+        let mut ids = Vec::new();
+        let plain = SHAPES
             .iter()
-            .map(|(name, inside)| {
-                let id = register_shape(TipShape {
-                    name: (*name).to_owned(),
-                    side: SIDE,
-                    long: 1,
-                    cover: coverage(*inside, SIDE),
-                    colors: None,
-                    opaque_rgba: None,
-                });
-                (*name, id)
-            })
-            .chain(scenery::tips().map(|(name, tip)| (name, register_shape(tip))))
-            .collect();
-        // These are large, so each is drawn for its first stroke.
+            .map(|&(name, inside)| (name, move || drawn(name, inside, SIDE)));
+        let numbers = register_shapes_later(plain);
+        ids.extend(SHAPES.iter().map(|(name, _)| *name).zip(numbers));
+        let numbers = register_shapes_later(scenery::tips());
+        ids.extend(scenery::tips().map(|(name, _)| name).zip(numbers));
         for tips in [&building::TIPS[..], &texture::TIPS[..]] {
             let later = tips
                 .iter()
@@ -445,6 +458,23 @@ mod tests {
         assert!(!flower(0.0, 0.0) && flower(0.0, -0.7));
         assert!(!chain_link(0.0, 0.0) && chain_link(0.8, 0.0));
         assert_eq!(shape("nothing"), 0);
+    }
+
+    /// A tip has its number before it is drawn; the picture comes with the
+    /// first stroke.
+    #[test]
+    fn every_tip_is_drawn_when_it_is_first_asked_for() {
+        let names = SHAPES.iter().map(|(name, _)| *name);
+        let names = names
+            .chain(scenery::tips().map(|(name, _)| name))
+            .chain(sue_brush::presets::contacts());
+        for name in names {
+            let id = shape(name);
+            assert_ne!(id, 0, "{name}");
+            let tip = crate::brush::shape(id).unwrap();
+            assert_eq!(tip.name, name);
+            assert!(tip.cover.iter().any(|cover| *cover > 0.3), "{name}");
+        }
     }
 
     /// Every Decoration sub tool painting a wave on a sheet, in rows.

@@ -173,6 +173,11 @@ fn coverage(face: Face, x: f32, y: f32, grain: f32, dust: f32) -> f32 {
     smooth(0.5 + 0.5 * edge / softness) * load.clamp(0., 1.)
 }
 
+/// Whether `name` is one of these tips.
+pub(super) fn has(name: &str) -> bool {
+    TIPS.iter().any(|(id, _)| *id == name)
+}
+
 pub(super) fn tip(name: &str) -> Option<TipShape> {
     let &(_, face) = TIPS.iter().find(|(id, _)| *id == name)?;
     let grain = Paper::builtin("grain")?;

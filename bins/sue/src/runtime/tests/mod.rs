@@ -399,8 +399,28 @@ impl PaintDriver {
         };
         driver.step(vec![key(egui::Key::N, egui::Modifiers::COMMAND)]);
         driver.step(vec![key(egui::Key::Enter, egui::Modifiers::NONE)]);
-        driver.settle(60);
+        driver.rest(60);
         driver
+    }
+
+    /// As [`settle`](Self::settle), and over sooner when nothing asks to
+    /// be drawn again: the clock then goes straight to the last frame.
+    /// Every test starts with this, so an idle frame costs 1,700 times.
+    fn rest(&mut self, count: usize) {
+        let mut still = 0;
+        for done in 1..count {
+            self.step(Vec::new());
+            let asked = self.ctx.has_requested_repaint();
+            still = if asked { 0 } else { still + 1 };
+            if still == 3 {
+                let left = (count - done - 1) as u32;
+                self.now += Duration::from_millis(16) * left;
+                self.ctx
+                    .input_mut(|input| input.time += 0.016 * f64::from(left));
+                break;
+            }
+        }
+        self.step(Vec::new());
     }
 
     /// One frame with `events`; every piece of text it draws and its
