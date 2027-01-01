@@ -68,6 +68,7 @@ mod paint_tools;
 mod paint_touch;
 mod paint_vector;
 mod paint_view;
+mod pixel_art;
 mod place;
 mod readme;
 mod readme_art;
@@ -211,6 +212,10 @@ pub(super) fn run(tour: &mut Tour<'_>) -> Result<(), String> {
     // out alone.
     if std::env::var("SUE_SNAPSHOT_ONLY").as_deref() == Ok("comics") {
         return paint_comics::scenes(tour);
+    }
+    // `SUE_SNAPSHOT_ONLY=pixel` shoots the pixel art tools.
+    if std::env::var("SUE_SNAPSHOT_ONLY").as_deref() == Ok("pixel") {
+        return pixel_art::scenes(tour);
     }
     // `SUE_SNAPSHOT_ONLY=crisp` shoots vector lines close by, as pixels
     // and as sharp as the screen.

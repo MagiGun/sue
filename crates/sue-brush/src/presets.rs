@@ -14,6 +14,7 @@
 use std::sync::LazyLock;
 
 use crate::paint::{Flip, TipOrder, field as paint_field, key as paint_key};
+use crate::pixel::{PixelShape, PixelTip};
 use crate::texture::{DryMedium, TextureMode};
 use sue_model::BrushPreset;
 use sue_model::brush::{
@@ -432,6 +433,12 @@ impl Make {
         self
     }
 
+    /// The tip covers whole pixels only, as pixel art is drawn.
+    fn pixel(mut self, shape: PixelShape, perfect: bool) -> Self {
+        PixelTip::write_to(Some(PixelTip { shape, perfect }), &mut self.preset);
+        self
+    }
+
     /// Sets the paint behaviours' flag `key`.
     fn flag(mut self, key: &str) -> Self {
         extra(&mut self.preset, key, &[1]);
@@ -737,6 +744,13 @@ fn make_builtin() -> Vec<BrushPreset> {
             .aa(Weak)
             .no_size_pressure()
             .stabilization(10),
+        // Pixel art: whole pixels, straight from the pen.
+        Make::csp("sue.pen.pixel", "Pixel pen", "Pixel", 1.0)
+            .no_size_pressure()
+            .aa(Hard)
+            .at_least_one()
+            .direct()
+            .pixel(PixelShape::Square, true),
         // Each pass leaves a fresh deposit over some shared paper tooth.
         // Take maximum coverage within a stroke, then apply the tooth
         // once. A little turn breaks up parallel rows of identical dabs.
@@ -1206,6 +1220,14 @@ fn make_builtin() -> Vec<BrushPreset> {
             .no_size_pressure()
             .vector_erase(1)
             .stabilization(10),
+        // The eraser of pixel art.
+        Make::csp("sue.eraser.pixel", "Pixel eraser", "Pixel", 1.0)
+            .eraser()
+            .no_size_pressure()
+            .aa(Hard)
+            .at_least_one()
+            .direct()
+            .pixel(PixelShape::Square, false),
         // The Blend tool's blenders, beside Sue Paint's own Blur, Finger
         // Tip and Copy stamp (crash course CC-5, full guide 00:28:00).
         // Clip Studio's tools of the same names were watched for what
@@ -1630,7 +1652,7 @@ mod tests {
     fn ids_are_unique_stable_and_name_their_tool() {
         let presets = builtin();
         let mut ids: Vec<&str> = presets.iter().map(|preset| preset.id.as_str()).collect();
-        assert_eq!(ids.len(), 85);
+        assert_eq!(ids.len(), 87);
         ids.sort_unstable();
         ids.dedup();
         assert_eq!(ids.len(), presets.len(), "no id twice");

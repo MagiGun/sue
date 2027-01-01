@@ -203,6 +203,9 @@ pub(crate) struct EngineStroke {
     zoom: f32,
     /// Shift: one straight line from the press, drawn on release.
     line: bool,
+    /// Where the stroke before this one ended, in this one's pixels: a
+    /// click with Shift, no drag, draws the line from there.
+    from: Option<[f32; 2]>,
     /// Post correction, 0 for none.
     correction: u32,
     /// How post correction works (by speed, by scale, Bezier).
@@ -340,6 +343,7 @@ pub(crate) fn brush_of(sub: &SubTool, eraser: bool, round: bool) -> Option<LineB
             preset.engine = EngineKind::Dab;
         }
     }
+    sue_brush::pixel::PixelTip::write_to(sub.brush_rows.pixel, preset);
     Some(brush)
 }
 
@@ -592,6 +596,9 @@ impl EngineStroke {
         if sample.pressure.is_none() {
             sample.pressure = self.last.pressure;
         }
+        if self.line {
+            sample.pos = self.on_pixels(sample.pos);
+        }
         self.last = sample;
         if sample.kind == Kind::Move && (self.line || self.shaping.is_some()) {
             // A straight line waits for the release; a stroke that
@@ -609,6 +616,7 @@ impl EngineStroke {
             return;
         }
         let time = time.max(self.last.time);
+        let at = if self.line { self.line_end(at) } else { at };
         if self.shaping.is_some() {
             // The shape ends where it is drawn to (the shape as the pen
             // last dragged it).
@@ -635,6 +643,37 @@ impl EngineStroke {
         }
         let time = self.raw.last().map_or(time, |sample| sample.time.max(time));
         self.send(Sample::new(Kind::Up, end, time));
+    }
+
+    /// An end of Shift's line: a pixel tip's sits right on its pixels, so
+    /// the line steps evenly.
+    fn on_pixels(&self, at: [f32; 2]) -> [f32; 2] {
+        if sue_brush::pixel::PixelTip::of(&self.brush.preset).is_some() {
+            sue_brush::pixel::PixelTip::middle(self.size(), at)
+        } else {
+            at
+        }
+    }
+
+    /// Where Shift's line from the press goes when the pen lifts at `at`:
+    /// there, or after a click to where the last stroke ended.
+    fn line_end(&self, at: [f32; 2]) -> [f32; 2] {
+        /// How far on the screen the pen may move in a click.
+        const CLICK: f32 = 3.0;
+        let pressed = self.raw.first().map_or(at, |sample| sample.pos);
+        let moved = (at[0] - pressed[0]).hypot(at[1] - pressed[1]) * self.zoom;
+        // A pixel seen from close by is wider than that.
+        let same = self.on_pixels(at) == pressed;
+        let end = self.from.filter(|_| same || moved <= CLICK).unwrap_or(at);
+        self.on_pixels(end)
+    }
+
+    /// Where the next click with Shift draws on from, in the stroke's
+    /// pixels: where this one ended, or where it was clicked.
+    fn end(&self) -> Option<[f32; 2]> {
+        let (first, last) = (self.raw.first()?, self.raw.last()?);
+        let on = self.line && self.from == Some(last.pos);
+        Some(if on { first.pos } else { last.pos })
     }
 
     /// `true` once the stroke is on a ruler or grid line.
@@ -1366,6 +1405,7 @@ impl SuePaint {
             snap,
             zoom,
             line: shift_line,
+            from: None,
             correction: sub.correction,
             continuous: sue_brush::paint::Behaviours::from_preset(&line_brush.preset)
                 .continuous
@@ -1383,6 +1423,13 @@ impl SuePaint {
             ending: false,
             reach: None,
         };
+        if stroke.line && stroke.plane.is_none() && stroke.snap.is_none() {
+            stroke.from = self
+                .extras
+                .stroke_end
+                .filter(|(picture, _)| *picture == stroke.picture)
+                .map(|(_, [x, y])| stroke.on_pixels([x - offset[0] as f32, y - offset[1] as f32]));
+        }
         for sample in first {
             stroke.input(sample);
         }
@@ -1588,6 +1635,13 @@ impl SuePaint {
             }
             let time = stroke.last.time.max(self.clock.0);
             stroke.lift(at, time);
+        }
+        if stroke.plane.is_none() {
+            let offset = stroke.offset;
+            self.extras.stroke_end = stroke.end().map(|[x, y]| {
+                let at = [x + offset[0] as f32, y + offset[1] as f32];
+                (stroke.picture, at)
+            });
         }
         // Post correction: the stroke drawn again from its samples,
         // smoothed. Not for a straight line, a line on a ruler, or a

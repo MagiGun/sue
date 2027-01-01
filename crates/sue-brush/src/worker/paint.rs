@@ -148,7 +148,7 @@ impl Painter {
             .into_iter()
             .map(|transform| {
                 let pipeline = Pipeline::new(preset, &registry, settings);
-                let paint = PaintStroke::new_scaled(
+                let mut paint = PaintStroke::new_scaled(
                     preset,
                     &behaviours,
                     resources.clone(),
@@ -157,6 +157,11 @@ impl Painter {
                     pipeline.extra_keys(),
                     settings.scale,
                 );
+                // A line that is kept is painted again from its samples
+                // alone, and has to come out the same.
+                if let Some(transform) = transform.as_ref().filter(|_| !canvas.replay) {
+                    paint.turn_pixels(transform);
+                }
                 Copy {
                     transform,
                     pipeline,

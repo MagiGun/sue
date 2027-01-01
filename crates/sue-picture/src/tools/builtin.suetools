@@ -51,6 +51,8 @@ sub	pen	Fineliner
 sub	pen	Felt pen
 sub	pen	Dot pen
 sub	pen	Flat marker
+group	Pixel
+sub	pen	Pixel pen
 tool	Sketch	pencil	P
 group	Pencil
 sub	pencil	Pencil
@@ -138,6 +140,8 @@ sub	eraser	Vector
 sub	eraser	Kneaded eraser
 sub	eraser	Multiple layers
 sub	eraser	Snap eraser
+group	Pixel
+sub	eraser	Pixel eraser
 tool	Blend	blend	J
 group	Blend
 sub	blend	Blend

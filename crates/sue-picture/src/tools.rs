@@ -825,6 +825,10 @@ fn brushes(tool: Tool) -> Vec<SubTool> {
                 flick: input.flick,
                 smart_shape: input.smart_shape,
                 kind: sue_brush::presets::vector_erase(preset),
+                brush_rows: brush_rows::BrushRows {
+                    pixel: sue_brush::pixel::PixelTip::of(preset),
+                    ..brush_rows::BrushRows::default()
+                },
                 ..SubTool::new(tool, &preset.name, mode, tip)
             }
         })
@@ -2391,7 +2395,11 @@ mod tests {
         let pen = slot_named(&toolbox, "Pen");
         assert_eq!(
             groups(&toolbox, pen),
-            [("Pen".to_owned(), 7), ("Marker".to_owned(), 4)]
+            [
+                ("Pen".to_owned(), 7),
+                ("Marker".to_owned(), 4),
+                ("Pixel".to_owned(), 1)
+            ]
         );
         let figure = slot_named(&toolbox, "Figure");
         assert_eq!(
@@ -2555,7 +2563,11 @@ mod tests {
         assert!(toolbox.move_sub(pen, last, pen, marker, 0));
         assert_eq!(
             groups(&toolbox, pen),
-            [("Pen".to_owned(), 6), ("Marker".to_owned(), 5)],
+            [
+                ("Pen".to_owned(), 6),
+                ("Marker".to_owned(), 5),
+                ("Pixel".to_owned(), 1)
+            ],
             "its emptied group went"
         );
         assert_eq!(toolbox.slots()[pen].subs()[6], turnip);
@@ -2595,7 +2607,8 @@ mod tests {
             [
                 ("Pen".to_owned(), 5),
                 ("Rough".to_owned(), 2),
-                ("Marker".to_owned(), 4)
+                ("Marker".to_owned(), 4),
+                ("Pixel".to_owned(), 1)
             ]
         );
         assert!(toolbox.move_group(pen, 1, 0));
@@ -2622,7 +2635,11 @@ mod tests {
         toolbox.duplicate_sub(Tool::Pen, 8);
         assert_eq!(
             groups(&toolbox, pen),
-            [("Pen".to_owned(), 7), ("Marker".to_owned(), 5)]
+            [
+                ("Pen".to_owned(), 7),
+                ("Marker".to_owned(), 5),
+                ("Pixel".to_owned(), 1)
+            ]
         );
         assert_eq!(toolbox.current().name, "Felt pen 2");
         // Deleting a group's every member drops the group.

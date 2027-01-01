@@ -100,6 +100,7 @@ mod paint_vector_3d;
 mod paint_vector_bench;
 mod paint_view;
 mod paint_window;
+mod pixel_art;
 mod save;
 mod settings;
 mod settings_screens;

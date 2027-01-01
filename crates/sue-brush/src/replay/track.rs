@@ -313,6 +313,8 @@ mod tests {
         crate::presets::builtin()
             .into_iter()
             .filter(move |preset| !blends(preset))
+            // A pixel tip's line is whole pixels, as many as it can be.
+            .filter(|preset| crate::pixel::PixelTip::of(preset).is_none())
     }
 
     /// The points of a wave drawn with `preset`, with what a track needs

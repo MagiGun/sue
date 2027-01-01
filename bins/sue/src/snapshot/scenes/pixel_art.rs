@@ -1,0 +1,90 @@
+//! `SUE_SNAPSHOT_ONLY=pixel`: the pixel art tools on small pictures:
+//! their Tool Property, what they show under the pointer and what they
+//! leave.
+
+use egui::{Event, Modifiers, PointerButton, Pos2};
+
+use super::super::Tour;
+
+pub(super) fn scenes(tour: &mut Tour<'_>) -> Result<(), String> {
+    picture(tour, 48, 32);
+    pens(tour)
+}
+
+/// Opens a small picture with a figure on it, fitted to the canvas.
+fn picture(tour: &mut Tour<'_>, width: u32, height: u32) {
+    tour.runtime
+        .with_context(&mut tour.camera.painter, tour.camera.now, |cx| {
+            sue_paint::sample_picture(cx, width, height)
+        });
+    super::open_paint(tour);
+    tour.settle();
+    tour.paint_command("view.fit");
+    tour.paint_command("layer.new.raster_top");
+    tour.settle();
+}
+
+/// The middle of the canvas on a desktop of this size.
+fn middle(tour: &Tour<'_>) -> Pos2 {
+    tour.camera.layout_rect().center() + egui::vec2(-20.0, -20.0)
+}
+
+/// Drags through `path` (points from the canvas's middle), one frame a
+/// move, and lets go unless `held`.
+fn drag(tour: &mut Tour<'_>, path: &[[f32; 2]], held: bool) {
+    let middle = middle(tour);
+    let at = |p: [f32; 2]| middle + egui::vec2(p[0], p[1]);
+    let button = |pos, pressed| Event::PointerButton {
+        pos,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    let input = &mut tour.camera.input;
+    input.push(vec![Event::PointerMoved(at(path[0]))]);
+    input.push(vec![button(at(path[0]), true)]);
+    for leg in path.windows(2) {
+        for step in 1..=8 {
+            let t = step as f32 / 8.0;
+            let point = [0, 1].map(|i| leg[0][i] + (leg[1][i] - leg[0][i]) * t);
+            input.push(vec![Event::PointerMoved(at(point))]);
+        }
+    }
+    if !held {
+        input.push(vec![button(at(path[path.len() - 1]), false)]);
+    }
+    tour.settle();
+}
+
+fn lift(tour: &mut Tour<'_>, at: [f32; 2]) {
+    let pos = middle(tour) + egui::vec2(at[0], at[1]);
+    tour.camera.input.push(vec![Event::PointerButton {
+        pos,
+        button: PointerButton::Primary,
+        pressed: false,
+        modifiers: Modifiers::NONE,
+    }]);
+    tour.settle();
+}
+
+/// The Pixel pen at one pixel, a round one of five under the pointer, and
+/// the Pixel eraser.
+fn pens(tour: &mut Tour<'_>) -> Result<(), String> {
+    tour.paint_command("subtool.pen.Pixel_pen");
+    drag(
+        tour,
+        &[
+            [-260.0, -120.0],
+            [-180.0, 60.0],
+            [-60.0, 100.0],
+            [40.0, -30.0],
+        ],
+        false,
+    );
+    tour.shoot("pixel-pen")?;
+    tour.paint_command("subtool.eraser.Pixel_eraser");
+    drag(tour, &[[-200.0, -60.0], [-120.0, 140.0]], true);
+    tour.shoot("pixel-eraser-live")?;
+    lift(tour, [-120.0, 140.0]);
+    tour.shoot("pixel-eraser")
+}

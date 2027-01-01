@@ -13,6 +13,7 @@
 //! untouched.
 
 use sue_brush::paint::wet::{MixingSpace, SplitLoad};
+use sue_brush::pixel::PixelTip;
 use sue_model::brush::{Binding, Combine, Mixing, Spacing, input, param};
 use sue_model::{BlendMode, BrushPreset};
 
@@ -415,6 +416,8 @@ pub struct BrushRows {
     pub bezier: bool,
     /// Anti-overflow, when it is on.
     pub overflow: Option<AntiOverflow>,
+    /// The tip covers whole pixels only (the Pixel tools).
+    pub pixel: Option<PixelTip>,
 }
 
 impl Default for BrushRows {
@@ -427,6 +430,7 @@ impl Default for BrushRows {
             correction_by_scale: false,
             bezier: false,
             overflow: None,
+            pixel: None,
         }
     }
 }
@@ -445,6 +449,7 @@ impl BrushRows {
             .map(|o| format!("{} {}", o.tolerance, o.scaling))
             .unwrap_or_default();
         put(preset, field::OVERFLOW, overflow.into_bytes());
+        PixelTip::write_to(self.pixel, preset);
     }
 
     /// The settings `preset` keeps ([`Self::write_to`]); what it does not
@@ -470,6 +475,7 @@ impl BrushRows {
             correction_by_scale: flag_of(preset, field::BY_SCALE, false),
             bezier: flag_of(preset, field::BEZIER, false),
             overflow,
+            pixel: PixelTip::of(preset),
         }
     }
 }
@@ -630,6 +636,10 @@ mod tests {
             overflow: Some(AntiOverflow {
                 tolerance: 0.25,
                 scaling: -2,
+            }),
+            pixel: Some(PixelTip {
+                shape: sue_brush::pixel::PixelShape::Round,
+                perfect: true,
             }),
         };
         let mut preset = mixing();

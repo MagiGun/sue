@@ -13,6 +13,10 @@ use crate::tools::{SATURATED_LINES, SPEED_LINES, SubTool, Tool};
 
 /// Whether `sub` does something on an endless canvas.
 pub(crate) fn works(sub: &SubTool) -> bool {
+    // An endless canvas has no pixels to draw on.
+    if sub.brush_rows.pixel.is_some() {
+        return false;
+    }
     match sub.tool {
         Tool::Hand | Tool::Zoom | Tool::Eyedropper => true,
         Tool::Figure => !matches!(sub.mode, SATURATED_LINES | SPEED_LINES),

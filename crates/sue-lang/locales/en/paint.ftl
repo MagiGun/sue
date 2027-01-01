@@ -7756,3 +7756,13 @@ phone-nearby = Nearby
 ## studio/later.rs: an edit still being worked out
 
 later-working = Sue is still working on this. Cancel leaves the picture as it was.
+
+## Pixel art: the Pixel sub tools of Pen and Eraser
+
+pixel = Pixel
+pixel-pen = Pixel pen
+pixel-eraser = Pixel eraser
+pixel-square = Square
+pixel-round = Round
+pixel-perfect = Pixel-perfect
+pixel-perfect-hint = Lines 1 px wide leave out the corner pixel of every step

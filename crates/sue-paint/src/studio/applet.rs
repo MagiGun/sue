@@ -140,7 +140,7 @@ impl SueApplet for SuePaint {
             RiceDeclaration::new(
                 "sue_paint.shift_line",
                 RiceParameter::Bool { value: true },
-                "Shift and drag draws a straight line, shown as it is drawn (Preferences, Tools)",
+                "Shift and drag draws a straight line; Shift and a click draws one from the end of the last stroke (Preferences, Tools)",
             )
             .labeled("Shift for straight lines"),
             RiceDeclaration::new(

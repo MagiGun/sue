@@ -783,7 +783,8 @@ fn a_part_painted_larger_is_the_layer_when_seen_as_small() {
         engine_line(dice, brush, samples)
     };
     for (preset, brush) in sue_brush::presets::builtin().iter().zip(&brushes) {
-        if replay::mixes(&brush.preset) {
+        // A pixel tip has its own look at every size.
+        if replay::mixes(&brush.preset) || sue_brush::pixel::PixelTip::of(&brush.preset).is_some() {
             continue;
         }
         let id = &preset.id;

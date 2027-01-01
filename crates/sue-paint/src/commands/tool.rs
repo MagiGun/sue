@@ -39,7 +39,11 @@ impl SuePaint {
             return;
         };
         let tip = &mut row.tip;
-        tip.size = if bigger {
+        tip.size = if row.brush_rows.pixel.is_some() {
+            // A pixel tip goes from size to size.
+            let now = tip.size.round();
+            (now + if bigger { 1.0 } else { -1.0 }).max(1.0)
+        } else if bigger {
             (tip.size * 1.2).max(tip.size + 1.0)
         } else {
             (tip.size / 1.2).min(tip.size - 1.0)

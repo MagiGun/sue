@@ -9,6 +9,7 @@ use super::shape;
 use super::{Category, Rows};
 use crate::brush_rows::BrushWork;
 use crate::tools::{SubTool, Tool};
+use sue_brush::pixel::PixelShape;
 
 /// A painting tool's settings: its size, opacity, hardness and
 /// anti-aliasing, its smoothing, then its tip.
@@ -20,6 +21,10 @@ pub(super) fn paint_properties(
     sub: &mut SubTool,
     work: &mut BrushWork,
 ) -> Option<&'static str> {
+    if sub.brush_rows.pixel.is_some() {
+        pixel_properties(ui, rows, sub);
+        return None;
+    }
     if tool == Tool::Eraser {
         // How it erases lines on vector layers.
         let names = super::names(&crate::vector::Erase::NAMES);
@@ -170,6 +175,78 @@ pub(super) fn paint_properties(
         rows.hint(ui, &tr!("drag-canvas-draw-shape"));
     }
     command
+}
+
+/// The rows of a pixel tip: whole sizes, its shape and its corners. What
+/// would soften a pixel has no row.
+fn pixel_properties(ui: &mut Ui, rows: &mut Rows<'_>, sub: &mut SubTool) {
+    let Some(mut pixel) = sub.brush_rows.pixel else {
+        return;
+    };
+    let mut size = sub.tip.size.round().max(1.0);
+    if dynamic_row(
+        ui,
+        rows,
+        "brush-size",
+        Category::BrushSize,
+        &tr!("brush-size"),
+        &mut size,
+        1.0..=64.0,
+        &tr!("px"),
+        false,
+        &mut sub.tip.size_by,
+        |_, _| {},
+    ) {
+        sub.tip.size = size.round();
+    }
+    let mut shape = match pixel.shape {
+        PixelShape::Square => 0,
+        PixelShape::Round => 1,
+    };
+    let shapes = [tr!("pixel-square"), tr!("pixel-round")];
+    if rows.choice_u8(
+        ui,
+        "pixel-shape",
+        Category::BrushShape,
+        &tr!("brush-shape"),
+        &mut shape,
+        &shapes,
+    ) {
+        pixel.shape = [PixelShape::Square, PixelShape::Round][usize::from(shape.min(1))];
+    }
+    rows.check(
+        ui,
+        "pixel-perfect",
+        Category::BrushShape,
+        &tr!("pixel-perfect"),
+        Some(&tr!("pixel-perfect-hint")),
+        &mut pixel.perfect,
+    );
+    sub.brush_rows.pixel = Some(pixel);
+    let mut opacity = sub.tip.opacity * 100.0;
+    if dynamic_row(
+        ui,
+        rows,
+        "opacity",
+        Category::Ink,
+        &tr!("opacity"),
+        &mut opacity,
+        0.0..=100.0,
+        " %",
+        false,
+        &mut sub.tip.opacity_by,
+        |_, _| {},
+    ) {
+        sub.tip.opacity = opacity / 100.0;
+    }
+    rows.slider_u32(
+        ui,
+        "stabilization",
+        Category::Correction,
+        &tr!("stabilization"),
+        &mut sub.stabilization,
+        0..=100,
+    );
 }
 
 /// The speed scale is shared by the velocity curves and by-speed

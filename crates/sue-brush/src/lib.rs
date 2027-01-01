@@ -32,6 +32,7 @@ pub mod buffer;
 pub mod input;
 pub mod math;
 pub mod paint;
+pub mod pixel;
 pub mod presets;
 pub mod raster;
 pub mod replay;
