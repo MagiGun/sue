@@ -17,6 +17,7 @@
 //!
 //! Specification: `HUMANZ.md` §2.
 
+pub mod ase;
 mod audio;
 pub mod brushes;
 mod bytemap;
@@ -28,6 +29,7 @@ mod ingest;
 mod jxl;
 mod layered;
 pub mod openexr;
+pub mod palettes;
 pub mod pdf;
 pub mod picture_ops;
 mod pictures;
@@ -36,6 +38,7 @@ pub mod printing;
 pub mod psd;
 pub mod publish;
 mod raster;
+pub mod sheet;
 mod sniff;
 pub mod sqlite;
 pub mod svg;
@@ -66,10 +69,11 @@ pub use pictures::{
     AnimationFormat, PICTURE_SAVE_TYPES, PictureFormat, decode_dib, decode_picture, encode_apng,
     encode_as, encode_for, encode_gif_animation, encode_gif_animation_looping,
     encode_gif_animation_with, encode_picture, encode_webp_animation, write_animation,
+    write_held_animation,
 };
 pub use raster::{
     DecodedRaster, ForPress, PhotoInfo, RasterInfo, decode_jpeg, decode_png, encode_jpeg,
-    encode_png, encode_png_rgba, encode_press_tiff,
+    encode_png, encode_png_rgba, encode_png_small, encode_press_tiff,
 };
 pub use sniff::{
     BinarySignature, ByteMapHint, IngestRoute, IngestTier, NativeFormat, StructuredFormat,

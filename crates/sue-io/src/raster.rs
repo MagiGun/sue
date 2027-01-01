@@ -8,6 +8,9 @@ pub use cmyk::{ForPress, encode_press_tiff};
 pub use photo::PhotoInfo;
 pub(crate) use photo::{Managed, ToSrgb};
 
+use std::collections::HashMap;
+
+use crate::pictures::put_chunk;
 use image::codecs::png::{CompressionType, FilterType, PngEncoder};
 use image::{ColorType, ImageEncoder};
 use sue_core::{Depth, PixelFormat, PixelStorage, RasterTile2D};
@@ -211,6 +214,103 @@ pub fn encode_png(tile: &RasterTile2D) -> Result<Vec<u8>, String> {
 /// If the buffer is not `width * height * 4` bytes, or the encoder fails.
 pub fn encode_png_rgba(width: u32, height: u32, pixels: &[u8]) -> Result<Vec<u8>, String> {
     encode_png_pixels(width, height, ColorType::Rgba8, pixels)
+}
+
+/// The colors of straight RGBA `pixels`, each once, and the place of every
+/// pixel's among them; `None` for more than 256. All clear pixels are one.
+pub(crate) fn few_colors(pixels: &[u8]) -> Option<(Vec<[u8; 4]>, Vec<u8>)> {
+    let mut known: HashMap<[u8; 4], u8> = HashMap::new();
+    let mut colors: Vec<[u8; 4]> = Vec::new();
+    let mut places = Vec::with_capacity(pixels.len() / 4);
+    let mut last = None;
+    for pixel in pixels.as_chunks::<4>().0 {
+        let pixel = if pixel[3] == 0 { [0; 4] } else { *pixel };
+        if let Some((color, place)) = last
+            && color == pixel
+        {
+            places.push(place);
+            continue;
+        }
+        let place = if let Some(place) = known.get(&pixel) {
+            *place
+        } else {
+            let place = u8::try_from(colors.len()).ok()?;
+            colors.push(pixel);
+            known.insert(pixel, place);
+            place
+        };
+        last = Some((pixel, place));
+        places.push(place);
+    }
+    Some((colors, places))
+}
+
+/// Encodes straight RGBA as a PNG with a palette when it has at most 256
+/// colors, and as [`encode_png_rgba`] does otherwise. Every color and
+/// alpha comes back as it was; clear pixels come back black.
+///
+/// # Errors
+/// If the buffer is not `width * height * 4` bytes, or the encoder fails.
+pub fn encode_png_small(width: u32, height: u32, pixels: &[u8]) -> Result<Vec<u8>, String> {
+    let whole = (width as usize)
+        .checked_mul(height as usize)
+        .and_then(|count| count.checked_mul(4));
+    let few = (whole == Some(pixels.len()) && width > 0 && height > 0)
+        .then(|| few_colors(pixels))
+        .flatten();
+    let Some((mut colors, mut places)) = few else {
+        return encode_png_rgba(width, height, pixels);
+    };
+    // Those that are not solid go first: only they need an alpha each.
+    let mut order: Vec<usize> = (0..colors.len()).collect();
+    order.sort_by_key(|at| colors[*at][3] == 255);
+    let mut moved = vec![0; colors.len()];
+    for (new, old) in order.iter().enumerate() {
+        moved[*old] = new as u8;
+    }
+    colors = order.iter().map(|at| colors[*at]).collect();
+    for place in &mut places {
+        *place = moved[usize::from(*place)];
+    }
+    let bits = match colors.len() {
+        0..=2 => 1,
+        3..=4 => 2,
+        5..=16 => 4,
+        _ => 8_u8,
+    };
+    let each = 8 / usize::from(bits);
+    let mut raw = Vec::with_capacity(places.len() / each + height as usize * 2);
+    for row in places.chunks_exact(width as usize) {
+        raw.push(0);
+        raw.extend(row.chunks(each).map(|group| {
+            let packed = group
+                .iter()
+                .fold(0_u32, |all, at| all << bits | u32::from(*at));
+            (packed << (bits as usize * (each - group.len()))) as u8
+        }));
+    }
+    let mut out = b"\x89PNG\r\n\x1a\n".to_vec();
+    let mut head = Vec::from(width.to_be_bytes());
+    head.extend(height.to_be_bytes());
+    head.extend([bits, 3, 0, 0, 0]);
+    put_chunk(&mut out, b"IHDR", &head);
+    let rgb: Vec<u8> = colors
+        .iter()
+        .flat_map(|[r, g, b, _]| [*r, *g, *b])
+        .collect();
+    put_chunk(&mut out, b"PLTE", &rgb);
+    let alphas: Vec<u8> = colors
+        .iter()
+        .map(|color| color[3])
+        .take_while(|alpha| *alpha < 255)
+        .collect();
+    if !alphas.is_empty() {
+        put_chunk(&mut out, b"tRNS", &alphas);
+    }
+    let packed = miniz_oxide::deflate::compress_to_vec_zlib(&raw, 6);
+    put_chunk(&mut out, b"IDAT", &packed);
+    put_chunk(&mut out, b"IEND", &[]);
+    Ok(out)
 }
 
 /// Encodes an 8-bit raster as baseline JPEG at `quality` (1 to 100).

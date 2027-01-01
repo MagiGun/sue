@@ -35,6 +35,7 @@ pub mod motion;
 pub mod movie;
 pub mod setup;
 pub mod storyboard;
+pub mod tags;
 
 #[cfg(test)]
 mod import_tests;
@@ -1173,6 +1174,7 @@ pub fn retimed(sequence: &Sequence, rate: Rate, length: u32) -> Sequence {
     for track in &mut out.tracks {
         cadence::shift(track, 0, 0, length);
     }
+    tags::retime(&mut out, old, length);
     out
 }
 

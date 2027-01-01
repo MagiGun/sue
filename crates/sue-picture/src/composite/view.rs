@@ -249,6 +249,23 @@ pub fn render_view(
     render_layers(gather_view(arena, picture, options, view), rect)
 }
 
+/// What [`FrameView::alone`] names in `view`, by itself over the canvas of
+/// `size`, as straight RGBA: laid on plainly, clipped to nothing. Drafts
+/// show.
+pub(crate) fn alone_pixels(
+    arena: &Arena,
+    picture: EntityId,
+    view: &FrameView,
+    [width, height]: [u32; 2],
+) -> Vec<u8> {
+    let layers = gather_view(arena, picture, RenderOptions::default(), Some(view));
+    let layers = match view.alone {
+        Some(id) => super::gather::alone(arena, layers, id),
+        None => layers,
+    };
+    render_layers(layers, [0, 0, width, height])
+}
+
 /// [`render_view`] with 16 bits a channel, which holds everything a
 /// picture of 16 bits does.
 #[must_use]

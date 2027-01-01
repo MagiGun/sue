@@ -31,6 +31,7 @@ pub(crate) fn localize(text: &str) -> String {
 }
 
 pub mod anim;
+pub mod ase_io;
 pub mod avatar;
 pub mod blend;
 pub mod brush;
