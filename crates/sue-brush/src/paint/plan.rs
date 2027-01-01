@@ -258,6 +258,9 @@ pub struct Planner {
     /// particles are one) rolled so far.
     chance: Option<Arc<Chance>>,
     rolled: u64,
+    /// How the whole stroke was turned after it was drawn: where a step to
+    /// the right and one down go, in columns.
+    turned: [[f32; 2]; 2],
 }
 
 impl Planner {
@@ -289,6 +292,7 @@ impl Planner {
             last_dab: None,
             chance: None,
             rolled: 0,
+            turned: [[1.0, 0.0], [0.0, 1.0]],
         }
     }
 
@@ -317,6 +321,17 @@ impl Planner {
     /// Every dab rolls `chance`, which its points do not have yet.
     pub(super) fn roll(&mut self, chance: Chance) {
         self.chance = Some(Arc::new(chance));
+    }
+
+    /// The stroke was `turned` after it was drawn: what chance scatters
+    /// goes along.
+    pub(super) fn turn(&mut self, turned: [[f32; 2]; 2]) {
+        self.turned = turned;
+    }
+
+    /// Where the way `by` goes in the stroke as it was turned.
+    fn there(&self, [x, y]: [f32; 2]) -> [f32; 2] {
+        self.turned.map(|[right, down]| right * x + down * y)
     }
 
     /// `true` once a point was planned.
@@ -573,7 +588,7 @@ impl Planner {
         let brush_turn = Turn::new(c, s);
         let mut at = p.pos;
         if p.scatter > 0.0 {
-            let [dx, dy] = in_disc(self.seed, self.index, SCATTER);
+            let [dx, dy] = self.there(in_disc(self.seed, self.index, SCATTER));
             at = [
                 at[0] + dx * p.scatter * diameter,
                 at[1] + dy * p.scatter * diameter,
@@ -622,7 +637,7 @@ impl Planner {
         let (lc, ls) = cos_sin(p.direction);
         for k in 0..count {
             let index = self.index;
-            let [dx, dy] = in_disc(self.seed, spot * 257 + k, SPRAY_PLACE);
+            let [dx, dy] = self.there(in_disc(self.seed, spot * 257 + k, SPRAY_PLACE));
             let r2 = dx * dx + dy * dy;
             let pull = if r2 > 0.0 {
                 let r = r2.sqrt();
@@ -634,7 +649,7 @@ impl Planner {
                 ParticleDirection::Brush => brush_turn,
                 ParticleDirection::Line => Turn::new(lc, ls),
                 ParticleDirection::Random => {
-                    let [x, y] = direction(self.seed, index, SPRAY_TURN);
+                    let [x, y] = self.there(direction(self.seed, index, SPRAY_TURN));
                     Turn::new(x, y)
                 }
             };

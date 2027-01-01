@@ -22,10 +22,13 @@ const ROLL: u64 = 0x5245_4C4F;
 /// Where a point has a value.
 type Place = fn(&mut Point) -> &mut f32;
 
+/// One value, what drives it and how far it may go.
+type Does = (Place, Binding, Option<(f32, f32)>);
+
 /// The values of a brush that chance drives, and how.
 #[derive(Clone, Debug)]
 pub(super) struct Chance {
-    does: Vec<(Place, Binding, Option<(f32, f32)>)>,
+    does: Vec<Does>,
 }
 
 impl Chance {

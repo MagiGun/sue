@@ -49,6 +49,9 @@ pub struct Making<'a> {
     /// Where on its sheet of paper the place `[0, 0]` of its points is,
     /// in the same units.
     pub paper: [f32; 2],
+    /// How it was turned after it was drawn: where a step to the right and
+    /// one down go, in columns. What chance scatters goes along.
+    pub turned: [[f32; 2]; 2],
 }
 
 /// A stroke painted from its points. It is asked for in pixels of the
@@ -151,6 +154,7 @@ impl Track {
             &EXTRA.map(str::to_owned),
         );
         paint.start_at(making.start.0, making.start.1);
+        paint.turn(making.turned);
         paint.roll(preset);
         if making.by != 1.0 {
             paint.enlarge(making.by, lies_close(preset));
@@ -377,6 +381,7 @@ mod tests {
             joined: [false; 2],
             by,
             paper: [0.0; 2],
+            turned: [[1.0, 0.0], [0.0, 1.0]],
         };
         let mut track = Track::new(&making, only);
         let points = points(preset);

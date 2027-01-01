@@ -123,6 +123,7 @@ impl Brush {
                 joined: [false; 2],
                 by: 1.0,
                 paper: [0.0; 2],
+                turned: [[1.0, 0.0], [0.0, 1.0]],
             };
             let lay = Track::new(&making, None).lay();
             let usual = matches!(
@@ -391,6 +392,13 @@ impl Turned {
         }
     }
 
+    /// The two one after the other, `first` before this one.
+    fn after(&self, first: [[f32; 2]; 2]) -> [[f32; 2]; 2] {
+        self.by.map(|[right, down]| {
+            [0, 1].map(|column| right * first[0][column] + down * first[1][column])
+        })
+    }
+
     fn angle(&self, angle: f32) -> f32 {
         if self.mirrored {
             self.degrees - angle
@@ -508,6 +516,9 @@ pub struct Brushed {
     /// Where on its sheet of paper the place `[0, 0]` of its cell is, in
     /// pixels of the brush. The sheet goes where the line goes.
     pub paper: [f32; 2],
+    /// How it was turned since it was drawn: where a step to the right and
+    /// one down go, in columns.
+    pub turned: [[f32; 2]; 2],
     /// What came before it, where it goes on from another part of a line.
     pub before: Before,
     /// Another part of the line goes on from it.
@@ -536,6 +547,7 @@ impl Brushed {
             unit,
             reach: 0.0,
             paper,
+            turned: [[1.0, 0.0], [0.0, 1.0]],
             before: Before::default(),
             goes_on: false,
             own: Own::default(),
@@ -566,6 +578,7 @@ impl Brushed {
             && (self
                 .paper
                 .iter()
+                .chain(self.turned.as_flattened())
                 .chain([&self.before.arc, &self.before.left]))
             .all(|v| v.is_finite())
     }
@@ -587,6 +600,7 @@ impl Brushed {
             unit,
             reach: self.reach * larger,
             paper,
+            turned: turn.after(self.turned),
             ..self.clone()
         }
     }
@@ -648,6 +662,7 @@ impl Brushed {
         };
         floats(&self.sub);
         floats(&self.paper);
+        floats(self.turned.as_flattened());
         floats(&[self.before.arc, self.before.left]);
         floats(&self.pens.first.numbers());
         out.extend(self.before.dabs.to_le_bytes());
@@ -667,6 +682,7 @@ impl Brushed {
         let brush = Brush::named(from.take()?);
         let sub = from.floats()?;
         let paper = from.floats()?;
+        let [xx, xy, yx, yy] = from.floats()?;
         let [arc, left] = from.floats()?;
         let first = Pen::of(from.floats()?);
         let dabs = u64::from_le_bytes(from.take()?);
@@ -690,6 +706,7 @@ impl Brushed {
             unit,
             reach,
             paper,
+            turned: [[xx, xy], [yx, yy]],
             before: Before { dabs, arc, left },
             goes_on,
             own: Own::default(),
@@ -872,6 +889,7 @@ fn started(line: &Line, by: f64, only: Option<&TileSet>) -> Option<(Track, Walk)
         joined: [brushed.before != Before::default(), brushed.goes_on],
         by: by as f32,
         paper: brushed.paper,
+        turned: brushed.turned,
     };
     let track = Track::new(&making, only);
     let walk = Walk {

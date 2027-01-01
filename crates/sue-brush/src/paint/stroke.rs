@@ -422,6 +422,15 @@ impl PaintStroke {
         }
     }
 
+    /// Was `turned` after it was drawn ([`Planner::turn`]): before its
+    /// first point.
+    pub(crate) fn turn(&mut self, turned: [[f32; 2]; 2]) {
+        self.planner.turn(turned);
+        if let Some(dual) = &mut self.dual {
+            dual.planner.turn(turned);
+        }
+    }
+
     /// Has every dab roll what `preset` leaves to chance, which its points
     /// were made without.
     pub(crate) fn roll(&mut self, preset: &BrushPreset) {

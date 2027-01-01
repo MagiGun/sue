@@ -15,7 +15,7 @@ fn steps(eye: &Eye) -> usize {
 }
 
 /// Where the mark `id` was drawn last, if it was.
-fn mark(eye: &Eye, id: &str) -> Option<Pos2> {
+pub(super) fn mark(eye: &Eye, id: &str) -> Option<Pos2> {
     let name = format!("mark.endless.{id}");
     sue_paint::shown_buttons(&eye.driver.ctx)
         .into_iter()
@@ -23,7 +23,7 @@ fn mark(eye: &Eye, id: &str) -> Option<Pos2> {
         .map(|(_, area)| area.center())
 }
 
-fn press(at: Pos2, pressed: bool, modifiers: Modifiers) -> Event {
+pub(super) fn press(at: Pos2, pressed: bool, modifiers: Modifiers) -> Event {
     match Eye::press(at, pressed) {
         Event::PointerButton { pos, button, .. } => Event::PointerButton {
             pos,
@@ -36,7 +36,7 @@ fn press(at: Pos2, pressed: bool, modifiers: Modifiers) -> Event {
 }
 
 /// Drags from `from` by `by`; what shows shortly before it lifts.
-fn drag(eye: &mut Eye, from: Pos2, by: Vec2) -> Sight {
+pub(super) fn drag(eye: &mut Eye, from: Pos2, by: Vec2) -> Sight {
     eye.driver.step(vec![Event::PointerMoved(from)]);
     eye.driver.step(vec![Eye::press(from, true)]);
     for step in 1..=8 {
@@ -53,7 +53,7 @@ fn drag(eye: &mut Eye, from: Pos2, by: Vec2) -> Sight {
     seen
 }
 
-fn click(eye: &mut Eye, at: Pos2, modifiers: Modifiers) {
+pub(super) fn click(eye: &mut Eye, at: Pos2, modifiers: Modifiers) {
     eye.driver.step(vec![
         Event::ModifiersChanged(modifiers),
         Event::PointerMoved(at),
@@ -66,7 +66,7 @@ fn click(eye: &mut Eye, at: Pos2, modifiers: Modifiers) {
 }
 
 /// `sight` with what is in `area` moved by `by` and the paper where it was.
-fn moved(sight: &Sight, area: Rect, by: Vec2) -> Sight {
+pub(super) fn moved(sight: &Sight, area: Rect, by: Vec2) -> Sight {
     let mut out = sight.clone();
     let mut put = Vec::new();
     for y in area.top() as usize..area.bottom() as usize {
