@@ -383,6 +383,10 @@ pub enum Interpolation {
     /// The nearest pixel: hard edges, every pixel whole, for pixel art
     /// and line art that must stay crisp.
     Nearest,
+    /// The nearest pixel of the picture made eight times larger with its
+    /// slanted edges straightened: every pixel whole, and lines of one
+    /// pixel stay lines when they are turned. For pixel art.
+    Pixel,
     /// Between the four nearest pixels (bilinear): smooth.
     #[default]
     Smooth,
@@ -393,13 +397,14 @@ pub enum Interpolation {
 
 impl Interpolation {
     /// Every choice, in Tool Property's order.
-    pub const ALL: [Self; 3] = [Self::Nearest, Self::Smooth, Self::Bicubic];
+    pub const ALL: [Self; 4] = [Self::Nearest, Self::Pixel, Self::Smooth, Self::Bicubic];
 
     /// Its stable name in saved settings.
     #[must_use]
     pub const fn id(self) -> &'static str {
         match self {
             Self::Nearest => "nearest",
+            Self::Pixel => "pixel",
             Self::Smooth => "smooth",
             Self::Bicubic => "bicubic",
         }
@@ -426,8 +431,15 @@ impl Interpolation {
                 }
                 source.pixel(nx as u32, ny as u32)
             }
+            Self::Pixel => crate::pixel::edit::turned(source, x, y),
             Self::Bicubic => bicubic(source, x, y),
         }
+    }
+
+    /// `true` when it takes pixels as they are and mixes none.
+    #[must_use]
+    pub const fn is_hard(self) -> bool {
+        matches!(self, Self::Nearest | Self::Pixel)
     }
 }
 

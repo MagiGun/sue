@@ -135,7 +135,7 @@ fn picture_at(paint: &PaintDriver, at: Pos2) -> [i64; 2] {
 
 /// One frame with `events` while `modifiers` are held; every control the
 /// frame named for assistive technology, with its place.
-fn step_told(
+pub(super) fn step_told(
     paint: &mut PaintDriver,
     events: Vec<Event>,
     modifiers: Modifiers,
@@ -177,7 +177,7 @@ fn step_told(
 }
 
 /// Where the control named `name` is drawn now, the topmost if several.
-fn named(paint: &mut PaintDriver, name: &str) -> Option<egui::Rect> {
+pub(super) fn named(paint: &mut PaintDriver, name: &str) -> Option<egui::Rect> {
     step_told(paint, Vec::new(), Modifiers::NONE)
         .into_iter()
         .filter(|(label, rect)| label == name && rect.width() > 0.0)
@@ -202,7 +202,7 @@ fn click_with(paint: &mut PaintDriver, at: Pos2, modifiers: Modifiers) {
 }
 
 /// A click on the control named `name`.
-fn click_named(paint: &mut PaintDriver, name: &str) {
+pub(super) fn click_named(paint: &mut PaintDriver, name: &str) {
     let at = named(paint, name)
         .unwrap_or_else(|| panic!("{name:?} is on screen: {:?}", paint.texts))
         .center();
@@ -322,7 +322,7 @@ fn shows_rows(paint: &mut PaintDriver, rows: &[&str]) {
 
 /// Picks `wanted` in Tool Property's row `row`: a button of its strip,
 /// or, when the row is a drop-down, the drop-down opened first.
-fn choose(paint: &mut PaintDriver, row: &str, wanted: &str) {
+pub(super) fn choose(paint: &mut PaintDriver, row: &str, wanted: &str) {
     paint.settle(2);
     // A strip: the choice on the row's own line.
     let line = in_tool_property(paint, row);
@@ -375,7 +375,7 @@ fn choose(paint: &mut PaintDriver, row: &str, wanted: &str) {
 }
 
 /// Turns the wheel over Tool Property by `by` points (less goes down).
-fn scroll_tool_property(paint: &mut PaintDriver, by: f32) {
+pub(super) fn scroll_tool_property(paint: &mut PaintDriver, by: f32) {
     let tab = paint.rect_of("Tool Property").expect("Tool Property");
     let over = tab.center() + vec2(0.0, 120.0);
     paint.step(vec![

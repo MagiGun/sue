@@ -291,6 +291,7 @@ impl SuePaint {
         let bound = &self.bound;
         let taken =
             ctx.input_mut(|input| bound.take(input, cx.rice(), KEYS_SECTION, shortcut_table()));
+        self.nudge_keys(ctx, cx);
         // The keys people gave Auto Actions.
         self.auto_keys(ctx, cx);
         let registry = crate::commands::registry();

@@ -594,6 +594,11 @@ pub fn menus() -> Vec<Menu> {
                 sub(
                     &tr!("pixel-art"),
                     vec![
+                        item("pixel.outline"),
+                        item("pixel.enlarge_2"),
+                        item("pixel.enlarge_3"),
+                        item("pixel.enlarge_4"),
+                        SEP,
                         item("pixel.reduce"),
                         item("pixel.replace_everywhere"),
                         SEP,

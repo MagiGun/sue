@@ -850,6 +850,14 @@ fn filter_params(ui: &mut Ui, filter: &mut Filter, params: &mut Params<'_>, them
             strength,
             remove_noise,
         } => smart_smoothing(ui, strength, remove_noise, theme),
+        Filter::Outline(outline) => {
+            let name = tr!("pixel-outline-color");
+            color(ui, "outline-color", &name, &mut outline.rgb, theme);
+            let name = tr!("pixel-outline-inside");
+            check(ui, "outline-inside", &name, &mut outline.inside, theme);
+            let name = tr!("pixel-outline-corners");
+            check(ui, "outline-corners", &name, &mut outline.corners, theme);
+        }
         Filter::Quick { strength, .. } | Filter::JpegNoise { strength } => {
             number(
                 ui,

@@ -290,7 +290,7 @@ impl SuePaint {
             let mut chosen = Interpolation::ALL
                 .iter()
                 .position(|choice| *choice == prefs.interpolation)
-                .unwrap_or(1);
+                .unwrap_or(2);
             if rows.choice(
                 ui,
                 "transform-interpolation",

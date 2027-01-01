@@ -7,6 +7,7 @@
 use super::*;
 
 mod dither;
+mod edit;
 mod figures;
 mod palette;
 mod pens;
@@ -102,6 +103,13 @@ impl Art {
     /// The topmost layer.
     pub fn top(&self) -> sue_core::EntityId {
         self.layers().last().unwrap().id
+    }
+
+    /// Where `layer` lies in the picture.
+    pub fn offset(&self, layer: sue_core::EntityId) -> [i64; 2] {
+        let layers = self.layers();
+        let info = layers.iter().find(|info| info.id == layer).unwrap();
+        info.style.offset
     }
 
     pub fn command(&mut self, command: &str) {

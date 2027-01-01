@@ -13,6 +13,7 @@
 
 use crate::dialogs::Dialog;
 use crate::filters::Filter;
+use crate::pixel::edit::Outline;
 use crate::pixel::palette::{Mixing, Palette, Reduce};
 
 /// The settings of `dialog` worth keeping in a step, if it has any.
@@ -198,6 +199,10 @@ pub(super) fn filter_text(filter: &Filter) -> Option<String> {
         } => ("line_extraction", vec![f(sensitivity), f(black), f(smooth)]),
         Filter::Noise { amount } => ("noise", vec![f(amount)]),
         Filter::Recolor { rgb: color } => ("recolor", rgb(color).to_vec()),
+        Filter::Outline(line) => {
+            let ways = [b(line.inside), b(line.corners)];
+            ("outline", [&rgb(line.rgb)[..], &ways].concat())
+        }
         Filter::ReplaceColor { from, to } => ("replace_color", [rgb(from), rgb(to)].concat()),
         Filter::Reduce(reduce) => {
             let way = Mixing::ALL.iter().position(|way| *way == reduce.mixing);
@@ -392,6 +397,11 @@ pub(super) fn filter_of(text: &str) -> Option<Filter> {
         },
         ("noise", &[amount]) => Filter::Noise { amount: f(amount) },
         ("recolor", values) if values.len() == 3 => Filter::Recolor { rgb: rgb(values) },
+        ("outline", values) if values.len() == 5 => Filter::Outline(Outline {
+            rgb: rgb(&values[..3]),
+            inside: b(values[3]),
+            corners: b(values[4]),
+        }),
         ("replace_color", values) if values.len() == 6 => Filter::ReplaceColor {
             from: rgb(&values[..3]),
             to: rgb(&values[3..]),
@@ -531,6 +541,11 @@ mod tests {
                 luminosity: 5.0,
             },
             Filter::Posterize { levels: 5 },
+            Filter::Outline(Outline {
+                rgb: [9, 0, 255],
+                inside: true,
+                corners: false,
+            }),
             Filter::ReplaceColor {
                 from: [1, 2, 3],
                 to: [250, 0, 9],

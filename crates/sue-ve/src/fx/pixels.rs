@@ -127,6 +127,7 @@ pub fn halo(filter: &Filter) -> Option<usize> {
         | Filter::Levels { .. }
         | Filter::ToneCurve { .. }
         | Filter::ColorBalance { .. } => 0,
+        Filter::Outline(_) => 1,
         Filter::GaussianBlur { radius } => blur(radius),
         Filter::Sharpen { .. } => blur(1.0),
         Filter::Unsharp { radius, .. } => blur(radius.max(0.5)),

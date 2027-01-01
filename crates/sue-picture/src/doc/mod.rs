@@ -30,8 +30,8 @@ mod tones;
 
 pub use band::{Band, change_height};
 pub use convert::{
-    drawn_height, fitted, flip_canvas, rasterize, resample, resize_canvas, resize_rgba,
-    resize_rgba_rows, rotate_canvas, shifted, vectorize,
+    drawn_height, fitted, flip_canvas, rasterize, resample, resample_hard, resize_canvas,
+    resize_rgba, resize_rgba_rows, rotate_canvas, shifted, vectorize,
 };
 pub(crate) use convert::{mirrored, turned};
 pub use folders::{

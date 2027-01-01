@@ -254,6 +254,8 @@ pub enum Filter {
         /// 0 to 1.
         amount: f32,
     },
+    /// A line of one pixel round what is drawn.
+    Outline(crate::pixel::edit::Outline),
     /// Gives every pixel one of a few colors.
     Reduce(crate::pixel::palette::Reduce),
     /// Gives every pixel of exactly one color another.
@@ -458,6 +460,7 @@ impl Filter {
             Self::Unsharp { .. } => tr!("unsharp-mask"),
             Self::Noise { .. } => tr!("add-noise"),
             Self::Recolor { .. } => tr!("change-color-to-drawing-color"),
+            Self::Outline(_) => tr!("pixel-outline"),
             Self::Reduce(_) => tr!("reduce-colors"),
             Self::ReplaceColor { .. } => tr!("replace-color"),
             Self::BrightnessToOpacity { .. } => tr!("convert-brightness-to-opacity"),
@@ -527,6 +530,7 @@ impl Filter {
                 });
             }
             Self::Mosaic { size } => mosaic(pixels, width, height, size.max(1)),
+            Self::Outline(outline) => outline.apply(pixels, width),
             Self::Reduce(reduce) => reduce.apply(pixels, width, offset),
             Self::ReplaceColor { from, to } => {
                 by_rows(pixels, width as usize * 4, |_, row| {
@@ -1358,6 +1362,7 @@ impl Filter {
             | Self::SpeedLines { .. }
             | Self::Tone { .. }
             | Self::CurvedSurface { .. }
+            | Self::Outline(_)
             | Self::Reduce(_)
             | Self::ReplaceColor { .. }
             | Self::Artistic { .. } => rgb,

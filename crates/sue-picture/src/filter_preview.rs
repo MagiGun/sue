@@ -253,6 +253,7 @@ pub fn reads(filter: &Filter, rect: [u32; 4], [w, h]: [u32; 2]) -> Option<[u32; 
     };
     match *filter {
         Filter::GaussianBlur { radius } => Some(grow(blur_reach(radius))),
+        Filter::Outline(_) => Some(grow(1)),
         Filter::Smooth => Some(grow(blur_reach(0.7))),
         Filter::Sharpen { .. } => Some(grow(blur_reach(1.0))),
         Filter::Unsharp { radius, .. } => Some(grow(blur_reach(radius.max(0.5)))),

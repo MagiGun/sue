@@ -16,7 +16,7 @@ use super::Press;
 use crate::doc;
 use crate::fill::Exclude;
 use crate::studio::{Gesture, SuePaint};
-use crate::tools::{MOVES_GRID, MOVES_TONE, SubTool};
+use crate::tools::{MOVES_GRID, MOVES_TONE, SubTool, Tool};
 
 impl SuePaint {
     /// The Move layer tool pressed.
@@ -117,16 +117,25 @@ impl SuePaint {
             }
             return;
         }
-        // The layers picked with the one that moves go with it, each
-        // keeping its place beside the others, as one step.
-        let arena = &cx.world.arena;
+        let wanted = self.moved_with(&cx.world.arena, picture, target);
+        self.start_layer_move(picture, &wanted, p, cx);
+    }
+
+    /// What moves when `target` does: the layers picked with it go too,
+    /// each keeping its place beside the others, as one step.
+    fn moved_with(
+        &self,
+        arena: &sue_core::Arena,
+        picture: EntityId,
+        target: EntityId,
+    ) -> Vec<EntityId> {
         let mut group = self.picked_layers(arena);
         if group.len() < 2 || !group.contains(&target) {
             group = vec![target];
         }
         // Folders stand for their members; each layer moves once.
         let mut seen = std::collections::HashSet::new();
-        let wanted: Vec<EntityId> = group
+        group
             .into_iter()
             .flat_map(|layer| {
                 if doc::is_folder(arena, layer) {
@@ -136,8 +145,7 @@ impl SuePaint {
                 }
             })
             .filter(|layer| seen.insert(*layer))
-            .collect();
-        self.start_layer_move(picture, &wanted, p, cx);
+            .collect()
     }
 
     /// A drag of the raster layers among `wanted` that can move begins
@@ -181,16 +189,24 @@ impl SuePaint {
         size: [u32; 2],
         cx: &mut AppletContext<'_>,
     ) {
-        let (Some(Gesture::Move { layers, start }), Some(doc)) =
+        let (Some(Gesture::Move { start, .. }), Some(doc)) =
             (self.gesture.as_ref(), self.docs.get(self.active))
         else {
             return;
         };
         let p = doc.view.to_picture(viewport, size, pos);
-        let (dx, dy) = (
+        let by = [
             (p.x - start.x).round() as i64,
             (p.y - start.y).round() as i64,
-        );
+        ];
+        self.move_by(by, cx);
+    }
+
+    /// The layers held, `dx` and `dy` from where they were.
+    fn move_by(&mut self, [dx, dy]: [i64; 2], cx: &mut AppletContext<'_>) {
+        let Some(Gesture::Move { layers, .. }) = self.gesture.as_ref() else {
+            return;
+        };
         let mut rect: Option<[u32; 4]> = None;
         for (layer, origin, _) in layers {
             let next = [origin[0] + dx, origin[1] + dy];
@@ -399,6 +415,66 @@ impl SuePaint {
         if let Some(doc) = self.doc_mut() {
             doc.compositor
                 .refresh(&cx.world.arena, [0, 0, u32::MAX, u32::MAX]);
+        }
+    }
+
+    /// The arrow keys with Move Layer in hand: the layer, or what is
+    /// selected of it, moves by a pixel; with Shift by ten.
+    pub(crate) fn nudge_keys(&mut self, ctx: &egui::Context, cx: &mut AppletContext<'_>) {
+        use egui::{Key, Modifiers};
+        let free = self.gesture.is_none() && ctx.memory(|memory| memory.focused().is_none());
+        let sub = self.toolbox.current();
+        let moves =
+            sub.tool == Tool::MoveLayer && ![MOVES_TONE, MOVES_GRID].contains(&sub.move_target);
+        if !free || !moves {
+            return;
+        }
+        let by = ctx.input_mut(|input| {
+            let mut by = [0_i64; 2];
+            for (key, axis, way) in [
+                (Key::ArrowLeft, 0, -1),
+                (Key::ArrowRight, 0, 1),
+                (Key::ArrowUp, 1, -1),
+                (Key::ArrowDown, 1, 1),
+            ] {
+                let far = input.count_and_consume_key(Modifiers::SHIFT, key) as i64;
+                let near = input.count_and_consume_key(Modifiers::NONE, key) as i64;
+                by[axis] += way * (10 * far + near);
+            }
+            by
+        });
+        if by != [0, 0] {
+            self.nudge(by, cx);
+        }
+    }
+
+    /// Moves the current layer, those picked with it, or what is selected
+    /// of it, as one undo step.
+    fn nudge(&mut self, by: [i64; 2], cx: &mut AppletContext<'_>) {
+        self.engine_before_edit(cx);
+        self.settle_transform(cx);
+        self.finish_typing(cx);
+        let (Some(picture), Some(target)) = (self.picture(), self.layer()) else {
+            return;
+        };
+        if self.endless(&cx.world.arena) {
+            return;
+        }
+        let selected = self.doc().is_some_and(|doc| doc.selection.is_some());
+        if selected && !doc::is_folder(&cx.world.arena, target) {
+            self.start_transform_in(cx, crate::transform::Mode::ScaleRotate, false);
+            if let Some(session) = self.transform.as_mut() {
+                session.shift(by);
+                self.move_lift = true;
+                self.finish_transform(cx, true);
+            }
+            return;
+        }
+        let wanted = self.moved_with(&cx.world.arena, picture, target);
+        self.start_layer_move(picture, &wanted, Pos2::ZERO, cx);
+        self.move_by(by, cx);
+        if let Some(gesture) = self.gesture.take() {
+            self.move_release(gesture, cx);
         }
     }
 
