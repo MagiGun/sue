@@ -47,6 +47,13 @@ const TOOLS: &[&str] = &[
     "tool.correct_line",
     "tool.next_sub",
     "tool.next",
+    "subtool.pen.Pixel_pen",
+    "subtool.pen.Dither_pen",
+    "subtool.pen.Shade_pen",
+    "subtool.figure.Pixel_ellipse",
+    "subtool.fill.Dither_fill",
+    "subtool.gradient.Dither_Gradient",
+    "view.tiled_both",
 ];
 
 pub(super) struct Dice(pub u64);
