@@ -195,7 +195,7 @@ fn a_brush_goes_on_while_the_view_zooms() {
             off / ink * 100.0
         );
         println!("{told}");
-        if drawn.len() < 3 || ink < 500.0 || off > ink * 0.25 || changed(&all, &none) < 60.0 {
+        if drawn.len() < 3 || ink < 500.0 || off > ink * 0.05 || changed(&all, &none) < 60.0 {
             wrong.push(told);
         }
     }

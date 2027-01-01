@@ -218,6 +218,8 @@ fn layer_of(
     hurry: &mut Hurry,
     stop: &dyn Fn() -> bool,
 ) -> Option<Paint> {
+    // A tile that was left in the middle of a stroke left that there.
+    cover.clear();
     let reaches: Vec<Reach> = items.iter().map(reach).collect();
     // What lies under full, opaque ink is not there to be seen.
     let first = items

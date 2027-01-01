@@ -116,43 +116,6 @@ fn covered(line: &Line, tile: &Cell) -> Cover {
     cover
 }
 
-/// What changes from point to point.
-#[test]
-fn what_changes_along_every_brush() {
-    for (name, brush) in brushes() {
-        let (paint, spots) = way(brush);
-        let line = kept(&paint, &spots);
-        let pens: Vec<Pen> = spots.iter().map(|(_, pen)| *pen).collect();
-        let all = Pens::of(&pens);
-        let mut text = String::new();
-        for at in changing(all.changes) {
-            let v: Vec<f32> = pens.iter().map(|pen| pen.numbers()[at]).collect();
-            let jump = v
-                .windows(2)
-                .map(|p| (p[0] - p[1]).abs())
-                .fold(0.0, f32::max);
-            let (a, b) = v
-                .iter()
-                .fold((f32::MAX, f32::MIN), |(a, b), v| (a.min(*v), b.max(*v)));
-            text.push_str(&format!("{at}:{a:.2}..{b:.2}/{jump:.3} "));
-        }
-        let v: Vec<f32> = spots.iter().map(|(knot, _)| knot.strength).collect();
-        let jump = v
-            .windows(2)
-            .map(|p| (p[0] - p[1]).abs())
-            .fold(0.0, f32::max);
-        let wide = spots
-            .windows(2)
-            .map(|p| (p[0].0.radius - p[1].0.radius).abs())
-            .fold(0.0, f64::max);
-        println!(
-            "{name:34} {:4} of {:4} strength {jump:.3} wide {wide:.3} {text}",
-            line.knots.len(),
-            spots.len()
-        );
-    }
-}
-
 /// Every brush looks the same while it is drawn and once it is kept, is
 /// as strong from near by and from far off, and has no seam where two
 /// tiles meet.
@@ -190,6 +153,8 @@ fn every_brush_looks_the_same_at_every_zoom() {
             .map(|(a, b)| f64::from((a - b).abs()))
             .sum();
         let drawn = amount(&shown) / all - 1.0;
+        assert!(drawn.abs() < 0.05, "{name} lays {drawn} more when kept");
+        assert!(off < all * 0.18, "{name} is another when kept: {off} {all}");
 
         // Nearer and further.
         let mut sizes = Vec::new();
@@ -219,7 +184,12 @@ fn every_brush_looks_the_same_at_every_zoom() {
                         .sum::<f64>();
                 }
             }
-            sizes.push((level, sum / share / same.max(1e-9) - 1.0, same));
+            let more = sum / share / same.max(1e-9) - 1.0;
+            assert!(
+                same < 20.0 || more.abs() < 0.25,
+                "{name} lays {more} more at level {level}"
+            );
+            sizes.push((level, more, same));
         }
         told.push_str(&format!(
             "{name:34} knots {:4} live {:+5.1}% off {:5.1}%  ",
@@ -338,6 +308,33 @@ fn a_line_seen_from_far_lays_as_much_as_its_brush() {
         assert!(apart < 0.1, "{told}");
     }
     println!("{told}");
+}
+
+/// A tile nobody waits for any more is left where it is, in the middle of
+/// a stroke too. Nothing of it shows on the next one.
+#[test]
+fn a_tile_that_was_left_shows_on_no_other() {
+    let here = Cell::new(0, 0, 0);
+    let (_, brush) = brushes().swap_remove(0);
+    let (paint, spots) = way(brush);
+    let mut page = Page::new();
+    for part in 1..=3 {
+        let line = kept(&paint, &spots);
+        page.put(&here, Line { part, ..line });
+    }
+    // One of its own, smaller than the wave.
+    let next = here.beside([2, 2]);
+    let knots = [100.0, 110.0, 120.0].map(|at| Knot::new([at, 30.0], 4.0));
+    page.put(&next, line(INK, knots.into()));
+    let clean = page.pixels(&next);
+    for left in 0..6 {
+        let asked = std::cell::Cell::new(0);
+        let stop = || asked.replace(asked.get() + 1) == left;
+        let shown = tile::Shown::of(&page.world, &here);
+        let tile = shown.paint(Some(page.layer), None, &stop);
+        assert_eq!(tile.is_none(), left < asked.get(), "left at {left}");
+        assert!(page.pixels(&next) == clean, "left at {left}");
+    }
 }
 
 /// What a line lays on a tile is made of what it lays on the four tiles

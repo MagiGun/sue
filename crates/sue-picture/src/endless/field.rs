@@ -143,7 +143,7 @@ impl Deep {
         if line.brushed.is_some()
             && let Some(deep) = Self::of_brush(line, &map)
         {
-            return deep.parts.first().is_some().then_some(deep);
+            return (!deep.parts.is_empty()).then_some(deep);
         }
         // Every corner on its own, from where it is the middle of all.
         let corners = [[0, 0], [1, 0], [0, 1], [1, 1]].map(|[x, y]| Map {
