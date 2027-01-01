@@ -20,6 +20,8 @@ use crate::select::Selection;
 use crate::studio::SuePaint;
 use crate::studio::later::{Done, pixels, takes_long};
 
+pub(crate) mod reduce;
+
 /// Small pictures for a dialog's gallery, uploaded once.
 #[derive(Clone, Default)]
 pub(crate) struct Thumbs(pub Vec<egui::TextureHandle>);
@@ -72,6 +74,8 @@ pub(crate) struct FilterDialog {
     pub colors: [[u8; 3]; 2],
     /// The layer, small, for the pad that places a blur's centre.
     pub pad: Thumbs,
+    /// Where the colors of Reduce Colors come from.
+    pub reducing: Option<Box<reduce::Reducing>>,
 }
 
 impl FilterDialog {
@@ -101,6 +105,7 @@ impl FilterDialog {
             merged: false,
             colors: [[0, 0, 0], [255, 255, 255]],
             pad: Thumbs::default(),
+            reducing: None,
         }
     }
 
@@ -230,7 +235,7 @@ pub(crate) struct Filtered {
 
 /// `layer`, which lies at `offset` in the picture, with `filter` applied
 /// at its own depth, within `selection`.
-fn filtered(
+pub(crate) fn filtered(
     layer: &RasterTile2D,
     filter: Filter,
     selection: Option<&Selection>,
@@ -276,6 +281,7 @@ const BASE: f32 = 190.0;
 fn rows(filter: &Filter) -> f32 {
     match filter.upgraded() {
         Filter::Gradient { .. } => 12.0,
+        Filter::Reduce(_) => 9.0,
         Filter::ChannelLevels { .. } => 8.0,
         Filter::ToneCurve { .. } => 8.0,
         Filter::Artistic { .. } => 11.5,
@@ -303,7 +309,12 @@ impl SuePaint {
             held: dialog.held.clone(),
             offset: dialog.offset,
         }];
-        if filter.to_text().is_some() && !dialog.merged {
+        let few = matches!(filter, Filter::Reduce(_));
+        let every = dialog.reducing.as_ref().filter(|state| state.every);
+        if let Some(state) = every {
+            let others = state.layers.iter().filter(|layer| layer.id != dialog.layer);
+            layers.extend(others.cloned());
+        } else if (few || filter.to_text().is_some()) && !dialog.merged {
             layers.extend(self.picked_too(&cx.world.arena, dialog.layer));
         }
         // The preview stays until the result is there.
@@ -1344,6 +1355,8 @@ fn filter_params(ui: &mut Ui, filter: &mut Filter, params: &mut Params<'_>, them
         | Filter::Smooth
         | Filter::Clouds { .. }
         | Filter::Recolor { .. }
+        | Filter::Reduce(_)
+        | Filter::ReplaceColor { .. }
         | Filter::BrightnessToOpacity { .. } => {}
     }
 }
@@ -1712,6 +1725,9 @@ fn filter_ui(
         },
         theme,
     );
+    if let (Filter::Reduce(reduce), Some(state)) = (&mut filter, dialog.reducing.as_mut()) {
+        reduce::rows(ui, state, reduce, dialog.selection.as_ref(), theme);
+    }
     dialog.filter = filter;
     check(ui, "preview", &tr!("preview"), &mut dialog.preview, theme);
     note(

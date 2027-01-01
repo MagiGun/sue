@@ -1163,6 +1163,20 @@ impl SuePaint {
         };
         let other = crate::color::unit(if self.sub_active { self.main } else { self.sub });
         let eraser = line_brush.preset.erase;
+        // The Shade pen steps the colors that are there.
+        let mut shades = None;
+        if sue_brush::pixel::PixelTip::of(&line_brush.preset).is_some_and(|tip| tip.shade) {
+            if vector || mask.is_some() {
+                cx.notify(tr!("shade-raster-only"));
+                return false;
+            }
+            (self.color_sets).load(crate::colorsets::folder(cx).as_deref());
+            shades = self.shades();
+            if shades.is_none() {
+                cx.notify(tr!("shade-no-shades"));
+                return false;
+            }
+        }
         let input_offset = if plane.is_some() { [0; 2] } else { offset };
         let start = self.layer_point(pos, viewport, size, input_offset);
         let local = plane.as_ref().map_or(start, Plane::local);
@@ -1290,6 +1304,7 @@ impl SuePaint {
                     Vec::new()
                 },
                 replay: vector,
+                shades,
             };
             let mut brush = brush.clone();
             brush.resources.overflow = match (brush.resources.overflow.take(), region) {

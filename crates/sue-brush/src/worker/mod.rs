@@ -144,7 +144,7 @@ impl Brush {
             && preset.texture.is_none()
             && !preset.build_up
             && preset.blend == sue_model::BlendMode::Normal
-            && !crate::pixel::PixelTip::lays_both(preset)
+            && crate::pixel::PixelTip::lays_ink(preset)
             && crate::paint::Behaviours::from_preset(preset) == crate::paint::Behaviours::default()
             && !crate::paint::color::Jitter::new(preset.color, 0, self.color, self.sub_color)
                 .varies()
@@ -232,8 +232,11 @@ impl Stroke {
     /// behaviours.
     #[must_use]
     pub fn on(brush: &Brush, settings: Settings, bands: usize, canvas: Canvas) -> Self {
-        let plain =
-            brush.is_plain() && !canvas.replay && canvas.copies.is_empty() && !canvas.keep_alpha;
+        let plain = brush.is_plain()
+            && !canvas.replay
+            && canvas.copies.is_empty()
+            && !canvas.keep_alpha
+            && canvas.shades.is_none();
         let painting = if plain {
             let combine = if brush.preset.build_up {
                 Combine::BuildUp

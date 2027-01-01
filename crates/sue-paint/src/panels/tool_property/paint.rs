@@ -222,6 +222,12 @@ fn pixel_properties(ui: &mut Ui, rows: &mut Rows<'_>, sub: &mut SubTool) {
         Some(&tr!("pixel-perfect-hint")),
         &mut pixel.perfect,
     );
+    if pixel.shade {
+        // It lays no color of its own.
+        rows.hint(ui, &tr!("shade-hint"));
+        sub.brush_rows.pixel = Some(pixel);
+        return;
+    }
     super::fill::mix_rows(ui, rows, &mut pixel.dither, sub.tool != Tool::Eraser);
     sub.brush_rows.pixel = Some(pixel);
     let mut opacity = sub.tip.opacity * 100.0;

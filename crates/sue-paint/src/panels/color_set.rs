@@ -35,6 +35,9 @@ enum Act {
     Pick(usize),
     /// Put the drawing color into a cell.
     Put(usize),
+    /// The color of a cell becomes the drawing color, in the set and in
+    /// every layer of the picture.
+    Everywhere(usize),
     /// Add the drawing color to the set.
     Add,
     /// Empty a cell.
@@ -265,6 +268,8 @@ impl SuePaint {
             MenuItem::action(tr!("delete-this-set"), "delete").note(tr!("the-last-set-stays")),
             MenuItem::Separator,
             MenuItem::sub(tr!("add-standard-set"), standards),
+            MenuItem::action(tr!("color-set-from-layer"), "pixel.set_from_layer"),
+            MenuItem::action(tr!("color-set-from-picture"), "pixel.set_from_picture"),
             MenuItem::action(tr!("edit-color-sets-ellipsis"), "edit"),
             MenuItem::Separator,
             MenuItem::action(tr!("small-swatches"), "small"),
@@ -311,7 +316,7 @@ impl SuePaint {
         let Some(command) = picked else {
             return;
         };
-        if command.starts_with("color.project.") {
+        if command.starts_with("color.project.") || command.starts_with("pixel.") {
             self.run(&command, cx);
             return;
         }
@@ -524,19 +529,21 @@ impl SuePaint {
                     let items = [
                         MenuItem::action(tr!("add-color"), "add"),
                         MenuItem::action(tr!("replace-color"), "replace"),
+                        MenuItem::action(tr!("replace-color-everywhere"), "everywhere"),
                         MenuItem::action(tr!("delete-color"), "delete"),
                         MenuItem::Separator,
                         MenuItem::action(tr!("change-color-name-ellipsis"), "name"),
                         MenuItem::action(tr!("edit-color-ellipsis"), "edit"),
                     ];
                     let state = |command: &str| match command {
-                        "delete" | "name" | "edit" if !filled => ItemState::off(),
+                        "delete" | "name" | "edit" | "everywhere" if !filled => ItemState::off(),
                         _ => ItemState::on(),
                     };
                     if let Some(command) = ui::context_menu(ui, &response, &items, &state, theme) {
                         act = match command.as_str() {
                             "add" => Some(Act::Add),
                             "replace" => Some(Act::Put(index)),
+                            "everywhere" => Some(Act::Everywhere(index)),
                             "delete" => Some(Act::Delete(index)),
                             "name" => Some(Act::Name(index)),
                             "edit" => Some(Act::Edit(index)),
@@ -685,6 +692,16 @@ impl SuePaint {
                 false
             }
             Act::Put(cell) => sets.put(cell, drawing),
+            Act::Everywhere(cell) => {
+                // The set follows the picture.
+                let swatch = sets.cells().get(cell).and_then(Option::as_ref);
+                let from = swatch.map(|swatch| swatch.rgb);
+                let changed = sets.put(cell, drawing);
+                if let Some(from) = from {
+                    self.replace_everywhere(cx, from, drawing);
+                }
+                changed
+            }
             Act::Add => sets.add_color(drawing).is_some(),
             Act::Delete(cell) => sets.delete_color(cell),
             Act::Move(from, to) => sets.move_color(from, to),

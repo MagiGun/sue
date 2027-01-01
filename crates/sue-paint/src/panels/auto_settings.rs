@@ -13,6 +13,7 @@
 
 use crate::dialogs::Dialog;
 use crate::filters::Filter;
+use crate::pixel::palette::{Mixing, Palette, Reduce};
 
 /// The settings of `dialog` worth keeping in a step, if it has any.
 pub(crate) fn of_dialog(dialog: &Dialog) -> Option<String> {
@@ -197,6 +198,13 @@ pub(super) fn filter_text(filter: &Filter) -> Option<String> {
         } => ("line_extraction", vec![f(sensitivity), f(black), f(smooth)]),
         Filter::Noise { amount } => ("noise", vec![f(amount)]),
         Filter::Recolor { rgb: color } => ("recolor", rgb(color).to_vec()),
+        Filter::ReplaceColor { from, to } => ("replace_color", [rgb(from), rgb(to)].concat()),
+        Filter::Reduce(reduce) => {
+            let way = Mixing::ALL.iter().position(|way| *way == reduce.mixing);
+            let mut values = vec![way.unwrap_or_default() as f64, b(reduce.hard)];
+            values.extend(reduce.palette.colors().iter().copied().flat_map(rgb));
+            ("reduce", values)
+        }
         Filter::BrightnessToOpacity { rgb: color } => ("to_opacity", rgb(color).to_vec()),
         Filter::FocusLines {
             count,
@@ -384,6 +392,15 @@ pub(super) fn filter_of(text: &str) -> Option<Filter> {
         },
         ("noise", &[amount]) => Filter::Noise { amount: f(amount) },
         ("recolor", values) if values.len() == 3 => Filter::Recolor { rgb: rgb(values) },
+        ("replace_color", values) if values.len() == 6 => Filter::ReplaceColor {
+            from: rgb(&values[..3]),
+            to: rgb(&values[3..]),
+        },
+        ("reduce", &[way, hard, ref colors @ ..]) => Filter::Reduce(Reduce {
+            palette: Palette::of(colors.as_chunks::<3>().0.iter().map(|color| rgb(color))),
+            mixing: *Mixing::ALL.get(n(way) as usize)?,
+            hard: b(hard),
+        }),
         ("to_opacity", values) if values.len() == 3 => {
             Filter::BrightnessToOpacity { rgb: rgb(values) }
         }
@@ -514,6 +531,15 @@ mod tests {
                 luminosity: 5.0,
             },
             Filter::Posterize { levels: 5 },
+            Filter::ReplaceColor {
+                from: [1, 2, 3],
+                to: [250, 0, 9],
+            },
+            Filter::Reduce(Reduce {
+                palette: Palette::of([[0, 0, 0], [200, 30, 40], [255, 255, 255]]),
+                mixing: Mixing::Diffusion,
+                hard: false,
+            }),
         ];
         for filter in filters {
             let text = filter_text(&filter).unwrap_or_else(|| panic!("{filter:?} as text"));

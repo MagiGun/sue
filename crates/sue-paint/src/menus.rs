@@ -592,6 +592,16 @@ pub fn menus() -> Vec<Menu> {
                 item("edit.luma_to_alpha"),
                 SEP,
                 sub(
+                    &tr!("pixel-art"),
+                    vec![
+                        item("pixel.reduce"),
+                        item("pixel.replace_everywhere"),
+                        SEP,
+                        item("pixel.set_from_layer"),
+                        item("pixel.set_from_picture"),
+                    ],
+                ),
+                sub(
                     &tr!("tonal-correction"),
                     vec![
                         item("filter.brightness"),

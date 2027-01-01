@@ -10,7 +10,8 @@ pub(super) fn scenes(tour: &mut Tour<'_>) -> Result<(), String> {
     picture(tour, 48, 32);
     pens(tour)?;
     figures(tour)?;
-    dither(tour)
+    dither(tour)?;
+    palette(tour)
 }
 
 /// Opens a small picture with a figure on it, fitted to the canvas.
@@ -86,6 +87,29 @@ fn figures(tour: &mut Tour<'_>) -> Result<(), String> {
     tour.shoot("pixel-selection")?;
     tour.paint_command("select.none");
     tour.settle();
+    Ok(())
+}
+
+/// Reduce Colors over a picture with many, and the Shade pen's settings.
+fn palette(tour: &mut Tour<'_>) -> Result<(), String> {
+    picture(tour, 96, 64);
+    tour.paint_command("subtool.gradient.Spectrum");
+    drag(tour, &[[-260.0, -140.0], [220.0, 140.0]], false);
+    tour.paint_command("pixel.reduce");
+    tour.settle();
+    tour.shoot("pixel-reduce")?;
+    tour.camera.input.push(vec![Event::Key {
+        key: egui::Key::Enter,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: Modifiers::NONE,
+    }]);
+    tour.settle();
+    tour.paint_command("subtool.pen.Shade_pen");
+    drag(tour, &[[-200.0, -100.0], [160.0, 100.0]], true);
+    tour.shoot("pixel-shade-live")?;
+    lift(tour, [160.0, 100.0]);
     Ok(())
 }
 

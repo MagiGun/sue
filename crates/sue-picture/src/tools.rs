@@ -2447,7 +2447,7 @@ mod tests {
             [
                 ("Pen".to_owned(), 7),
                 ("Marker".to_owned(), 4),
-                ("Pixel".to_owned(), 2)
+                ("Pixel".to_owned(), 3)
             ]
         );
         let figure = slot_named(&toolbox, "Figure");
@@ -2622,7 +2622,7 @@ mod tests {
             [
                 ("Pen".to_owned(), 6),
                 ("Marker".to_owned(), 5),
-                ("Pixel".to_owned(), 2)
+                ("Pixel".to_owned(), 3)
             ],
             "its emptied group went"
         );
@@ -2664,7 +2664,7 @@ mod tests {
                 ("Pen".to_owned(), 5),
                 ("Rough".to_owned(), 2),
                 ("Marker".to_owned(), 4),
-                ("Pixel".to_owned(), 2)
+                ("Pixel".to_owned(), 3)
             ]
         );
         assert!(toolbox.move_group(pen, 1, 0));
@@ -2694,7 +2694,7 @@ mod tests {
             [
                 ("Pen".to_owned(), 7),
                 ("Marker".to_owned(), 5),
-                ("Pixel".to_owned(), 2)
+                ("Pixel".to_owned(), 3)
             ]
         );
         assert_eq!(toolbox.current().name, "Felt pen 2");

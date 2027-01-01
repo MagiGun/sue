@@ -8,6 +8,7 @@ use super::*;
 
 mod dither;
 mod figures;
+mod palette;
 mod pens;
 
 /// Sue Paint with a small picture open, fitted to the canvas.
@@ -25,7 +26,19 @@ pub(super) const NONE: [u8; 4] = [0; 4];
 impl Art {
     /// A new picture `width` by `height`.
     pub fn new(tag: &str, width: u32, height: u32) -> Self {
+        Self::with_set(tag, width, height, "")
+    }
+
+    /// [`Self::new`] with one color set, whose cells are `cells` (`-` for
+    /// an empty one).
+    pub fn with_set(tag: &str, width: u32, height: u32, cells: &str) -> Self {
         let (runtime, root) = runtime(tag);
+        if !cells.is_empty() {
+            let folder = root.join("data").join("paint");
+            std::fs::create_dir_all(&folder).unwrap();
+            let text = format!("# sue paint color sets 2\nMine\t{cells}\n");
+            std::fs::write(folder.join("color_sets.txt"), text).unwrap();
+        }
         last_canvas(&root, width, height);
         let paint = PaintDriver::with(runtime, root);
         let mut art = Self {
@@ -154,6 +167,23 @@ impl Art {
                     .collect()
             })
             .collect()
+    }
+
+    /// Makes `hex` the main color, through Color Settings.
+    pub fn color(&mut self, hex: &str) {
+        use super::paint_color::{click, control, look, type_over};
+        self.command("color.settings");
+        self.paint.settle(4);
+        look(&mut self.paint);
+        let field = control(&mut self.paint, "Hex");
+        click(
+            &mut self.paint,
+            field.center(),
+            egui::PointerButton::Primary,
+        );
+        type_over(&mut self.paint, hex);
+        self.paint.click_text("OK");
+        self.paint.settle(3);
     }
 
     /// Clicks the Tool Property row, menu entry or button `label`,

@@ -20,6 +20,7 @@
 //! is known, so what is laid down for good never has a corner.
 
 pub mod dither;
+pub mod shades;
 
 use std::sync::Arc;
 
@@ -76,6 +77,9 @@ pub struct PixelTip {
     pub perfect: bool,
     /// It lays a pattern fixed to the picture's pixels.
     pub dither: Option<DitherMix>,
+    /// It takes the colors under it one step on through the open color
+    /// set ([`shades`]) and lays none of its own.
+    pub shade: bool,
     /// Where in that pattern the layer's first pixel lies
     /// ([`Self::place`]).
     pub origin: [u8; 2],
@@ -96,14 +100,13 @@ impl PixelTip {
             perfect: preset.extra(PERFECT).is_some(),
             dither,
             origin: origin.unwrap_or_default(),
+            shade: preset.extra(SHADE).is_some(),
         })
     }
 
     /// Gives `preset` the pixel tip `tip`, or takes it away.
     pub fn write_to(tip: Option<Self>, preset: &mut BrushPreset) {
-        preset
-            .extra
-            .retain(|(key, _)| !matches!(key.as_str(), TIP | PERFECT | DITHER));
+        preset.extra.retain(|(key, _)| !Self::keeps(key));
         let Some(tip) = tip else {
             return;
         };
@@ -112,6 +115,9 @@ impl PixelTip {
             .push((TIP.to_owned(), tip.shape.id().as_bytes().to_vec()));
         if tip.perfect {
             preset.extra.push((PERFECT.to_owned(), vec![1]));
+        }
+        if tip.shade {
+            preset.extra.push((SHADE.to_owned(), vec![1]));
         }
         if let Some(mix) = tip.dither {
             let text = format!("{} {} {}", mix.to_text(), tip.origin[0], tip.origin[1]);
@@ -135,6 +141,11 @@ impl PixelTip {
         Self::write_to(Some(tip), preset);
     }
 
+    /// `true` for a preset that lays one color, as every other brush.
+    pub(crate) fn lays_ink(preset: &BrushPreset) -> bool {
+        !Self::lays_both(preset) && !Self::of(preset).is_some_and(|tip| tip.shade)
+    }
+
     /// `true` when it lays two colors.
     pub(crate) fn lays_both(preset: &BrushPreset) -> bool {
         !preset.erase && Self::of(preset).is_some_and(|tip| tip.dither.is_some_and(|mix| mix.both))
@@ -143,7 +154,7 @@ impl PixelTip {
     /// `true` for the preset fields a pixel tip is kept in.
     #[must_use]
     pub fn keeps(key: &str) -> bool {
-        matches!(key, TIP | PERFECT | DITHER)
+        matches!(key, TIP | PERFECT | DITHER | SHADE)
     }
 
     /// Its pixels at `size`, row by row.
@@ -183,6 +194,9 @@ impl PixelTip {
         cell(at.map(f64::from), n % 2 == 0).map(|c| c - (n - 1) / 2)
     }
 }
+
+/// The preset field that is there when it shades.
+const SHADE: &str = "pixel.shade";
 
 /// Reads the field [`DITHER`].
 fn dither_of(text: &str) -> Option<(DitherMix, [u8; 2])> {

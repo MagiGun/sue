@@ -10,6 +10,7 @@ use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use sue_core::RasterTile2D;
 
 use crate::filters::Filter;
+use crate::pixel::palette::{Mixing, Reduce};
 use crate::select::Selection;
 
 /// A finished preview: `pixels` (straight RGBA, `rect` sized) are what
@@ -270,6 +271,11 @@ pub fn reads(filter: &Filter, rect: [u32; 4], [w, h]: [u32; 2]) -> Option<[u32; 
         | Filter::Posterize { .. }
         | Filter::Binarize { .. }
         | Filter::Recolor { .. }
+        | Filter::ReplaceColor { .. }
+        | Filter::Reduce(Reduce {
+            mixing: Mixing::None,
+            ..
+        })
         | Filter::ToneCurve { .. }
         | Filter::Levels { .. }
         | Filter::ChannelLevels { .. }

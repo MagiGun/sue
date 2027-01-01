@@ -445,6 +445,13 @@ impl Make {
         self
     }
 
+    /// The pixel tip shades what is there.
+    fn shading(mut self) -> Self {
+        let tip = PixelTip::of(&self.preset).map(|tip| PixelTip { shade: true, ..tip });
+        PixelTip::write_to(tip, &mut self.preset);
+        self
+    }
+
     /// The pixel tip lays a pattern.
     fn dithered(mut self) -> Self {
         let tip = PixelTip::of(&self.preset).map(|tip| PixelTip {
@@ -774,6 +781,13 @@ fn make_builtin() -> Vec<BrushPreset> {
             .direct()
             .pixel(PixelShape::Round, false)
             .dithered(),
+        Make::csp("sue.pen.shade", "Shade pen", "Pixel", 4.0)
+            .no_size_pressure()
+            .aa(Hard)
+            .at_least_one()
+            .direct()
+            .pixel(PixelShape::Round, false)
+            .shading(),
         // Each pass leaves a fresh deposit over some shared paper tooth.
         // Take maximum coverage within a stroke, then apply the tooth
         // once. A little turn breaks up parallel rows of identical dabs.
@@ -1675,7 +1689,7 @@ mod tests {
     fn ids_are_unique_stable_and_name_their_tool() {
         let presets = builtin();
         let mut ids: Vec<&str> = presets.iter().map(|preset| preset.id.as_str()).collect();
-        assert_eq!(ids.len(), 88);
+        assert_eq!(ids.len(), 89);
         ids.sort_unstable();
         ids.dedup();
         assert_eq!(ids.len(), presets.len(), "no id twice");

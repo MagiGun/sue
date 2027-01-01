@@ -56,6 +56,7 @@ sub	pen	Flat marker
 group	Pixel
 sub	pen	Pixel pen
 sub	pen	Dither pen
+sub	pen	Shade pen
 tool	Sketch	pencil	P
 group	Pencil
 sub	pencil	Pencil
