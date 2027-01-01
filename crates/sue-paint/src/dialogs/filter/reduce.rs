@@ -188,19 +188,16 @@ pub(super) fn rows(
 
 /// The colors, side by side in one row.
 fn swatches(ui: &mut Ui, colors: &[[u8; 3]], theme: &Theme) {
-    let size = vec2(ui.available_width(), Density::of(ui).control_height() * 0.6);
+    let size = vec2(ui.available_width(), Density::of(ui).icon());
     let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
     let wide = rect.width() / colors.len().max(1) as f32;
+    let square = egui::CornerRadius::default();
     for (index, [r, g, b]) in colors.iter().enumerate() {
         let left = rect.left() + index as f32 * wide;
         let cell = Rect::from_min_max(pos2(left, rect.top()), pos2(left + wide, rect.bottom()));
         ui.painter()
-            .rect_filled(cell, 0.0, egui::Color32::from_rgb(*r, *g, *b));
+            .rect_filled(cell, square, egui::Color32::from_rgb(*r, *g, *b));
     }
-    ui.painter().rect_stroke(
-        rect,
-        0.0,
-        egui::Stroke::new(1.0, theme.border),
-        egui::StrokeKind::Inside,
-    );
+    ui.painter()
+        .rect_stroke(rect, square, theme.hairline(), egui::StrokeKind::Inside);
 }
