@@ -756,8 +756,11 @@ impl Tiles {
                 wet.catch_up(&HashSet::from([cell.clone()]));
                 wet.live.settle();
             }
+            // Of a part that is still being painted nobody knows yet: its
+            // end may be one that goes again.
             if let Some((_, under)) = ours
                 && !wet.is_drawn()
+                && !wet.is_busy()
                 && let Some(more) = wet.live.so_far(&cell)
             {
                 *under = Some(more);
@@ -885,7 +888,8 @@ impl Tiles {
     fn brush(&mut self, leaving: bool) {
         let mut end = None;
         let mut came = false;
-        for wet in &mut self.wet {
+        let mut finished = Vec::new();
+        for (at, wet) in self.wet.iter_mut().enumerate() {
             let Some(brushing) = wet.brushing.as_mut().filter(|brushing| brushing.is_busy()) else {
                 continue;
             };
@@ -893,6 +897,9 @@ impl Tiles {
             let (patches, all) = brushing.step(last, &mut self.waited);
             let done = !brushing.is_busy();
             came |= wet.is_drawn() && !patches.is_empty();
+            if done && !wet.is_drawn() {
+                finished.push(at);
+            }
             if leaving && !wet.is_drawn() {
                 let going = if done {
                     wet.live.going(&patches)
@@ -907,6 +914,9 @@ impl Tiles {
                 wet.live.paste(patches, &wet.on);
             }
         }
+        for at in finished {
+            self.is_under(at);
+        }
         // A part that is done before any of it was seen has no end to show:
         // that of the one before it goes on doing so.
         if came {
@@ -914,6 +924,42 @@ impl Tiles {
         }
         if let Some(end) = end {
             self.show_end(end);
+        }
+    }
+
+    /// The part of the line being drawn that is the one at `at` is painted
+    /// to its end: those after it lay only what it does not cover.
+    fn is_under(&mut self, at: usize) {
+        let Some(stroke) = self.stroke else {
+            return;
+        };
+        let (until, after) = self.wet.split_at_mut(at + 1);
+        let Some(part) = until.last().filter(|part| part.is_of(stroke)) else {
+            return;
+        };
+        for cell in part.live.cells() {
+            let mut cover = part.live.so_far(cell);
+            for next in after.iter_mut() {
+                next.live.set_under(cell, cover.clone());
+                if !next.is_drawn()
+                    && !next.is_busy()
+                    && let Some(more) = next.live.so_far(cell)
+                {
+                    cover = Some(more);
+                }
+            }
+            self.under.set(cell, cover);
+            // What is there of those is laid again where it goes over this.
+            if !after.is_empty()
+                && let Some(marks) = part.live.on(cell)
+            {
+                match self.left.entry(cell.clone()) {
+                    Entry::Occupied(mut was) => was.get_mut().add(&marks),
+                    Entry::Vacant(new) => {
+                        new.insert(marks);
+                    }
+                }
+            }
         }
     }
 
