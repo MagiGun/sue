@@ -127,6 +127,17 @@ pub struct Line {
 pub(super) type Piece = [Knot; 3];
 
 impl Line {
+    /// How many numbers there are between a line and the one drawn after
+    /// it: room for what either of them is cut into, which goes on lying
+    /// between the same lines.
+    pub const ROOM: i64 = 1 << 36;
+
+    /// The number of a line drawn after the one numbered `last`.
+    #[must_use]
+    pub const fn after(last: i64) -> i64 {
+        (last.div_euclid(Self::ROOM) + 1) * Self::ROOM
+    }
+
     /// Its curves.
     pub(super) fn pieces(&self) -> impl Iterator<Item = Piece> + '_ {
         self.knots

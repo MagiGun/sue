@@ -1152,6 +1152,9 @@ pub struct SuePaint {
     pub(crate) line_free: bool,
     /// Adjust line thickness when scaling picked vector lines.
     pub(crate) line_thicken: bool,
+    /// The size set for picked lines of an endless canvas is the first
+    /// one's and the others keep their proportion to it; off, all get it.
+    pub(crate) line_ratio: bool,
     /// Lines drawn or laid on a vector layer join their ends to the ends
     /// of lines near them (Vector magnet).
     pub(crate) vector_magnet: bool,
@@ -1458,6 +1461,7 @@ impl Default for SuePaint {
             chrome: crate::canvas::Chrome::default(),
             line_free: false,
             line_thicken: true,
+            line_ratio: true,
             vector_magnet: false,
             pending_lines: None,
             line_preview: None,

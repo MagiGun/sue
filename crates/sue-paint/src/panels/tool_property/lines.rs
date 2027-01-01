@@ -17,7 +17,7 @@ use crate::tools::Tool;
 use crate::vector::{self, Restyle};
 
 /// The tools whose sub tools offer a brush shape for lines.
-const SHAPES_FROM: [Tool; 4] = [Tool::Pen, Tool::Pencil, Tool::Brush, Tool::Airbrush];
+pub(super) const SHAPES_FROM: [Tool; 4] = [Tool::Pen, Tool::Pencil, Tool::Brush, Tool::Airbrush];
 
 impl SuePaint {
     /// The Object tool's rows on a vector layer: the picked lines'
@@ -40,14 +40,6 @@ impl SuePaint {
             return false;
         };
         heading(ui, &tr!("editing-vector"), theme);
-        // One width for the color and shape rows' labels, so their
-        // controls line up. Mode keeps its own: its two segments are wide
-        // and would push past a narrow palette.
-        let width = label_width(
-            ui,
-            &[tr!("main-color"), tr!("sub-color"), tr!("brush-shape")],
-            theme,
-        );
         // The layer keeps the lines as they are shown, also while one of
         // these rows is dragged.
         let picked = self.picked_on(layer).unwrap_or_default();
@@ -132,7 +124,7 @@ impl SuePaint {
                 self.line_hex[slot] = crate::color::hex(rgb);
             }
             ui.horizontal(|ui| {
-                row_label(ui, &name, width, theme);
+                row_label(ui, &name, theme);
                 let mut rgba = [rgb[0], rgb[1], rgb[2], 255];
                 let pick = sue_wm::color_button(
                     ui,
@@ -252,7 +244,7 @@ impl SuePaint {
             .map_or(0, |at| at + 1);
         let was = chosen;
         ui.horizontal(|ui| {
-            row_label(ui, &tr!("brush-shape"), width, theme);
+            row_label(ui, &tr!("brush-shape"), theme);
             let response = dropdown("sue-paint-lines-shape", &mut chosen, &names)
                 .label(&tr!("brush-shape"))
                 .show(ui, theme);
@@ -492,22 +484,8 @@ fn input_rows(
     change
 }
 
-/// The widest of the row labels `names`, in points.
-fn label_width(ui: &Ui, names: &[String], theme: &Theme) -> f32 {
-    let font = egui::TextStyle::Body.resolve(ui.style());
-    names
-        .iter()
-        .map(|name| {
-            ui.painter()
-                .layout_no_wrap(name.clone(), font.clone(), theme.muted)
-                .size()
-                .x
-        })
-        .fold(0.0, f32::max)
-}
-
-/// A row's label, muted, then room up to `width`, so the row's
-/// controls start where the other rows' do.
-fn row_label(ui: &mut Ui, text: &str, _width: f32, theme: &Theme) {
+/// A row's label, muted, and room after it, so the row's controls start
+/// where the other rows' do.
+pub(super) fn row_label(ui: &mut Ui, text: &str, theme: &Theme) {
     super::name_cell(ui, text, theme);
 }

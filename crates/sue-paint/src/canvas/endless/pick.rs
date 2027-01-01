@@ -13,12 +13,14 @@ use std::sync::Arc;
 
 use egui::{Modifiers, Painter, Pos2, Rect, Shape, Stroke, pos2};
 use sue_core::{Arena, EntityId, JobHandle};
-use sue_picture::endless::pick::{Motion, Numbers, Placed, replace};
+use sue_model::picture::LayerStyle;
+use sue_picture::endless::pick::{Motion, Numbers, Placed, number, read, replace, thinner};
 use sue_picture::endless::{Cell, Change, Extent, Line, World};
 use sue_platform::TextureUpload;
 use sue_wm::{AppletContext, Theme};
 
 use super::place::SIZE;
+use super::restyle::Restyling;
 use super::tiles::{Look, Shared, Tiles, let_go, pool};
 use super::{Place, Plane};
 use crate::canvas::marks;
@@ -124,31 +126,37 @@ impl Turned {
 /// The lines of one layer that are picked.
 #[derive(Debug)]
 pub(crate) struct Pick {
-    layer: EntityId,
-    numbers: Numbers,
+    pub(super) layer: EntityId,
+    pub(super) numbers: Numbers,
     /// The state of the layer they were read at.
     stamp: u64,
-    lines: Arc<Vec<Placed>>,
+    pub(super) lines: Arc<Vec<Placed>>,
     extent: Extent,
-    /// They alone, and how that is painted.
-    alone: Arc<Shared>,
-    tiles: Tiles,
+    /// How many of them lay something down.
+    pub(super) count: usize,
+    /// They alone, as they are to look, and how that is painted.
+    pub(super) alone: Arc<Shared>,
+    pub(super) tiles: Tiles,
+    /// The state of `alone`, which goes up when they look otherwise.
+    pub(super) look: u64,
+    pub(super) style: LayerStyle,
     turned: Turned,
     /// They show on their own in the place of what the canvas shows of
     /// them.
-    up: bool,
+    pub(super) up: bool,
     /// The canvas leaves them out.
     out: bool,
 }
 
 /// What a worker read of picked lines.
 #[derive(Debug)]
-struct Read {
+pub(super) struct Read {
     layer: EntityId,
     numbers: Numbers,
     stamp: u64,
     lines: Vec<Placed>,
     alone: World,
+    style: LayerStyle,
 }
 
 /// Which lines are to be picked.
@@ -169,14 +177,21 @@ enum Which {
 /// Picked lines and what is still being read of them.
 #[derive(Debug, Default)]
 pub(crate) struct Picked {
-    pick: Option<Box<Pick>>,
-    reading: Option<JobHandle<Read>>,
+    pub(super) pick: Option<Box<Pick>>,
+    pub(super) reading: Option<JobHandle<Read>>,
+    /// What Tool Property asks of them.
+    pub(super) restyling: Restyling,
 }
 
 impl Picked {
     /// `pick` in the place of what was picked. Those lines may be the last
     /// of their kind, and many: a worker frees them.
     fn pick(&mut self, pick: Option<Box<Pick>>) {
+        let same = match (&self.pick, &pick) {
+            (Some(was), Some(is)) => was.layer == is.layer && was.numbers == is.numbers,
+            _ => false,
+        };
+        self.restyling.read(same);
         if let Some(was) = std::mem::replace(&mut self.pick, pick) {
             let_go(was);
         }
@@ -261,6 +276,7 @@ impl Read {
             stamp: world.layer_stamp(layer)?,
             alone: World::alone(&lines, style),
             lines,
+            style,
         })
     }
 
@@ -277,6 +293,11 @@ impl Read {
             layer: self.layer,
             numbers: self.numbers,
             stamp: self.stamp,
+            count: (self.lines.iter())
+                .filter(|(_, line)| !line.kind.erases())
+                .count(),
+            look: 1,
+            style: self.style,
             lines: Arc::new(self.lines),
             turned: Turned::still(extent.cell.clone(), middle),
             extent,
@@ -483,6 +504,16 @@ impl Plane {
     }
 }
 
+impl Plane {
+    /// Whether the picked lines are known as the document has them.
+    pub(super) fn pick_is_as_it_is(&self) -> bool {
+        self.picked.pick.as_deref().is_some_and(|pick| {
+            let world = self.shared.world.try_read().ok();
+            world.is_some_and(|world| world.layer_stamp(pick.layer) == Some(pick.stamp))
+        })
+    }
+}
+
 impl SuePaint {
     fn endless_picked(&self) -> Option<&Pick> {
         self.doc()?.endless.as_ref()?.picked.pick.as_deref()
@@ -642,9 +673,14 @@ impl SuePaint {
         };
         let at = map.at([at.x, at.y].map(f64::from));
         pick.turned = hold.base.clone();
-        if let Some(quad) = pick.quad(&hold.cell) {
-            pick.turned = hold.turned(quad, at, modifiers);
-            pick.up = true;
+        let Some(quad) = pick.quad(&hold.cell) else {
+            return;
+        };
+        pick.turned = hold.turned(quad, at, modifiers);
+        pick.up = true;
+        let scale = pick.turned.scale;
+        if !self.line_thicken && matches!(hold.grip, FrameGrip::Corner(_) | FrameGrip::Edge(_)) {
+            self.endless_show_thinner(scale);
         }
     }
 
@@ -676,6 +712,8 @@ impl SuePaint {
             Arc::clone(&pick.numbers),
             Arc::clone(&pick.lines),
         );
+        // As thick as before, if it is to be.
+        let thin = (!self.line_thicken).then_some(pick.turned.scale);
         let label = match hold.grip {
             FrameGrip::Inside | FrameGrip::Centre => tr!("move-lines"),
             _ => tr!("transform-lines"),
@@ -684,6 +722,10 @@ impl SuePaint {
             let moved: Vec<(Cell, Line)> = lines
                 .iter()
                 .map(|(home, line)| motion.line(home, line))
+                .map(|(home, line)| match thin {
+                    Some(by) => (home, thinner(&line, by)),
+                    None => (home, line),
+                })
                 .collect();
             if !moved.iter().all(|(_, line)| line.is_whole()) {
                 return Err(tr!("endless-too-large"));
@@ -702,6 +744,7 @@ impl SuePaint {
         {
             pick.turned = hold.base.clone();
         }
+        self.endless_shown_no_more();
     }
 
     /// Every frame, once the document was looked at: see
@@ -711,6 +754,7 @@ impl SuePaint {
         let Some(plane) = self.doc_mut().and_then(|doc| doc.endless.as_mut()) else {
             return false;
         };
+        let held = held || plane.picked.restyling.shows;
         let gone = |pick: &Pick| arena.get_by_id(pick.layer).is_err();
         if plane.picked.pick.as_deref().is_some_and(gone) {
             plane.lift(false);
@@ -733,6 +777,44 @@ impl SuePaint {
         self.later(cx, &label.clone(), true, move |arena, _| {
             let edit = replace(arena, Edit::new(label.clone()), layer, &numbers, &[]);
             Ok(Self::kept(Some(edit), label.clone()))
+        });
+    }
+
+    /// Mirrors the picked lines about the middle of the box around them,
+    /// left to right, top to bottom or both, as one step.
+    pub(crate) fn endless_flip(
+        &mut self,
+        horizontal: bool,
+        vertical: bool,
+        cx: &mut AppletContext<'_>,
+    ) {
+        if !self.endless_has_pick() || self.endless_target(cx).is_none() {
+            return;
+        }
+        let Some(pick) = self.endless_picked() else {
+            return;
+        };
+        let (layer, numbers, style) = (pick.layer, Arc::clone(&pick.numbers), pick.style);
+        let way = |flip: bool| if flip { -1.0 } else { 1.0 };
+        let ways = [[way(horizontal), 0.0], [0.0, way(vertical)]];
+        let label = tr!("transform-lines");
+        self.later(cx, &label.clone(), true, move |arena, _| {
+            // As they are by now: a key pressed twice is quicker than the
+            // pick is read again.
+            let lines = read(arena, layer, &numbers);
+            let motion = World::alone(&lines, style).extent().and_then(|extent| {
+                let [left, top, right, bottom] = extent.rect;
+                let middle = [(left + right) * 0.5, (top + bottom) * 0.5];
+                let middle = (&extent.cell, middle);
+                Motion::new(middle, middle, ways)
+            });
+            let edit = motion.map(|motion| {
+                let gone: Vec<(Cell, Line)> = (lines.iter())
+                    .map(|(home, line)| motion.line(home, line))
+                    .collect();
+                replace(arena, Edit::new(label.clone()), layer, &numbers, &gone)
+            });
+            Ok(Self::kept(edit, label.clone()))
         });
     }
 
@@ -794,16 +876,11 @@ impl SuePaint {
             .map_or(1, |plane| plane.next(target));
         let label = tr!("pasted");
         self.later(cx, &label.clone(), true, move |arena, _| {
-            let first = if alone { 1 } else { next };
-            let laid: Vec<(Cell, Line)> = clip
-                .lines
-                .iter()
-                .zip(first..)
-                .map(|((home, line), order)| {
-                    let (home, line) = motion.line(home, line);
-                    (home, Line { order, ..line })
-                })
+            let first = if alone { Line::ROOM } else { next };
+            let mut laid: Vec<(Cell, Line)> = (clip.lines.iter())
+                .map(|(home, line)| motion.line(home, line))
                 .collect();
+            number(&mut laid, first);
             if !laid.iter().all(|(_, line)| line.is_whole()) {
                 return Err(tr!("endless-too-large"));
             }
@@ -817,11 +894,11 @@ impl SuePaint {
                 (edit, target)
             };
             let edit = replace(arena, edit, layer, &std::collections::HashSet::new(), &laid);
-            let numbers = first..first + laid.len() as i64;
+            let numbers = laid.iter().map(|(_, line)| line.order).collect();
             Ok(Box::new(
                 move |paint: &mut Self, cx: &mut AppletContext<'_>| {
                     if Self::apply(cx, edit) {
-                        paint.endless_pasted(layer, numbers.collect(), cx);
+                        paint.endless_pasted(layer, numbers, cx);
                     }
                 },
             ))
@@ -896,7 +973,7 @@ impl SuePaint {
             let level = look.level();
             more = pick
                 .tiles
-                .work(&look, level, None, &pick.alone, 1)
+                .work(&look, level, None, &pick.alone, pick.look)
                 .is_some();
             if pick.up {
                 let (shapes, late) = pick.tiles.draw_tiles(&look, cover, textures);

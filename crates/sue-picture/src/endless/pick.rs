@@ -6,7 +6,7 @@ use std::sync::Arc;
 use sue_core::{Arena, EntityId};
 use sue_model::picture::{self, LayerStyle};
 
-use super::brush::Turned;
+use super::brush::{Brushed, Turned};
 use super::cell::{Cell, Whole};
 use super::index::{Layer, World};
 use super::line::{Knot, Line};
@@ -144,6 +144,46 @@ impl Motion {
                 ..line.clone()
             },
         )
+    }
+}
+
+/// `line`, which was made larger, `by` times as thin again: it goes where
+/// it goes and is as thick, and its brush as fine, as before.
+#[must_use]
+pub fn thinner(line: &Line, by: f64) -> Line {
+    if line.kind.is_filled() || !by.is_finite() || by <= 0.0 {
+        return line.clone();
+    }
+    let less = 1.0 / by;
+    let knots = (line.knots.iter())
+        .map(|knot| Knot {
+            at: knot.at,
+            ..Knot {
+                radius: knot.radius * less,
+                ..*knot
+            }
+            .kept()
+        })
+        .collect();
+    let brushed = line.brushed.as_ref().map(|brushed| {
+        // The same sheet of paper under the start of it.
+        let paper = line.knots.first().map_or(brushed.paper, |first| {
+            [0, 1].map(|axis| {
+                let at = first.at[axis] / brushed.unit;
+                (f64::from(brushed.paper[axis]) + at - at * by) as f32
+            })
+        });
+        Arc::new(Brushed {
+            unit: brushed.unit * less,
+            reach: brushed.reach * less,
+            paper,
+            ..(**brushed).clone()
+        })
+    });
+    Line {
+        knots,
+        brushed,
+        ..line.clone()
     }
 }
 
@@ -411,16 +451,52 @@ fn homes(arena: &Arena, layer: EntityId) -> HashMap<Cell, Vec<EntityId>> {
     out
 }
 
+/// The lines `numbers` of `layer` as the document has them, in the order
+/// they were drawn.
+#[must_use]
+pub fn read(arena: &Arena, layer: EntityId, numbers: &HashSet<i64>) -> Vec<Placed> {
+    let mut out: Vec<Placed> = Vec::with_capacity(numbers.len());
+    for id in store::cells(arena, layer) {
+        let Ok(entity) = arena.get_by_id(id) else {
+            continue;
+        };
+        let Some(home) = store::home(entity).map(Arc::new) else {
+            continue;
+        };
+        let lines = store::lines(entity).into_iter();
+        out.extend(
+            lines
+                .filter(|line| numbers.contains(&line.order))
+                .map(|line| (Arc::clone(&home), line)),
+        );
+    }
+    out.sort_by_key(|(_, line)| line.order);
+    out
+}
+
 /// Takes the lines `numbers` out of `layer` and lays `lines` down in it.
 #[must_use]
 pub fn replace(
     arena: &Arena,
-    mut edit: Edit,
+    edit: Edit,
     layer: EntityId,
     numbers: &HashSet<i64>,
     lines: &[(Cell, Line)],
 ) -> Edit {
-    let mut homes = homes(arena, layer);
+    replace_in(arena, edit, layer, homes(arena, layer), numbers, lines).0
+}
+
+/// [`replace`] where `homes` are the entities of all cells that hold any
+/// of the lines or will. Hands back those that are different after it.
+pub(super) fn replace_in(
+    arena: &Arena,
+    mut edit: Edit,
+    layer: EntityId,
+    mut homes: HashMap<Cell, Vec<EntityId>>,
+    numbers: &HashSet<i64>,
+    lines: &[(Cell, Line)],
+) -> (Edit, Vec<EntityId>) {
+    let mut changed: Vec<EntityId> = homes.values().flatten().copied().collect();
     if !numbers.is_empty() {
         for held in homes.values_mut() {
             held.retain(|id| {
@@ -447,9 +523,28 @@ pub fn replace(
     cells.sort_by_key(|(_, lines)| lines.first().map(|line| line.order));
     for (cell, lines) in cells {
         let known = homes.get(cell).and_then(|held| held.first()).copied();
-        edit = store::add(edit, layer, known, cell, &lines).0;
+        let (with, id) = store::add(edit, layer, known, cell, &lines);
+        edit = with;
+        if known.is_none() {
+            changed.push(id);
+        }
     }
-    edit
+    (edit, changed)
+}
+
+/// Numbers `lines`, which are in the order they were drawn, from `first`
+/// on. The parts of a stroke stay one.
+pub fn number(lines: &mut [(Cell, Line)], first: i64) {
+    let mut last: Option<(i64, Option<i64>)> = None;
+    for (_, line) in lines {
+        let stroke = line.stroke();
+        line.order = match last {
+            Some((order, of)) if stroke.is_some() && stroke == of => order + 1,
+            Some((order, _)) => Line::after(order),
+            None => first,
+        };
+        last = Some((line.order, stroke));
+    }
 }
 
 #[cfg(test)]

@@ -17,6 +17,7 @@
 pub mod brush;
 mod cell;
 mod cover;
+pub mod cut;
 mod field;
 mod fit;
 mod hit;
@@ -28,6 +29,7 @@ pub mod pick;
 pub mod places;
 mod print;
 mod reach;
+pub mod restyle;
 mod stamp;
 pub mod store;
 pub mod tile;

@@ -824,11 +824,11 @@ impl SuePaint {
                 continue;
             }
             let (cell, line) = store::settled(home, Line { order, ..line });
-            order += 1;
             let known = plane.entity(&cx.world.arena, layer, &cell, &kept);
             let (with, id) = store::add(edit, layer, known, &cell, &[line]);
             edit = with;
-            kept.push((cell, order - 1, id));
+            kept.push((cell, order, id));
+            order = Line::after(order);
         }
         if kept.is_empty() {
             plane.tiles.give_up();
@@ -939,7 +939,10 @@ impl Plane {
             self.tiles.give_up();
             return;
         }
-        let order = self.next(stroke.layer);
+        // The parts of a stroke are numbered one after the other.
+        let given = self.given.get(&stroke.layer);
+        let given = given.filter(|_| stroke.first.is_some());
+        let order = given.map_or_else(|| self.next(stroke.layer), |given| given + 1);
         let first = stroke.first.unwrap_or(order);
         let line = Line {
             order,

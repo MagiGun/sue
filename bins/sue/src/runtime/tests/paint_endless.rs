@@ -998,7 +998,7 @@ fn beside_another_canvas_it_shows_its_drawing() {
 
 /// 100,000 lines over many levels, some places full of them; 20,000 that
 /// go as those of `like` do if there are any.
-fn many(levels: u32, like: &[Line]) -> HashMap<Cell, Vec<Line>> {
+pub(super) fn many(levels: u32, like: &[Line]) -> HashMap<Cell, Vec<Line>> {
     let mut chance = 5_u64;
     let mut next = || {
         chance = chance

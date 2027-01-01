@@ -16,11 +16,12 @@ use sue_core::clock::Instant;
 use sue_core::{Arena, EntityId};
 use sue_model::picture::LayerKind;
 use sue_picture::endless::store::{self, takes_lines};
-use sue_picture::endless::{CELL, Cell, Change, Map, is_endless};
+use sue_picture::endless::{CELL, Cell, Change, Line, Map, is_endless};
 use sue_platform::TextureUpload;
 use sue_wm::{AppletContext, Theme};
 
 use super::Column;
+use crate::doc::Edit;
 use crate::studio::{Gesture, SuePaint};
 use crate::view::View;
 use place::Place;
@@ -35,6 +36,7 @@ pub(crate) mod pen;
 pub(crate) mod pick;
 pub(crate) mod place;
 pub(crate) mod places;
+mod restyle;
 pub(crate) mod shapes;
 pub(crate) mod thumbs;
 mod tiles;
@@ -198,16 +200,16 @@ impl Plane {
         Some(map)
     }
 
-    /// The number the next line of `layer` gets.
+    /// The number the next line of `layer` gets ([`Line::after`]).
     fn next(&self, layer: EntityId) -> i64 {
         let known = self
             .shared
             .world
             .read()
-            .map_or(1, |world| world.next(layer));
+            .map_or(Line::ROOM, |world| world.next(layer));
         self.given
             .get(&layer)
-            .map_or(known, |last| known.max(last + 1))
+            .map_or(known, |last| known.max(Line::after(*last)))
     }
 
     /// The entity with the lines of `layer` in `cell`, if there is one,
@@ -248,20 +250,20 @@ impl Plane {
         };
         self.given.insert(layer, last);
         self.tiles.keep(&cell, last);
-        if kept.len() == 1 && self.changed(arena, before, layer, id) {
+        if kept.len() == 1 && self.changed(arena, before, layer, &[id]) {
             return;
         }
         self.recent
             .extend(kept.into_iter().map(|(cell, _, id)| (layer, cell, id)));
     }
 
-    /// Only what `cell` of `layer` holds is different since the arena was
+    /// Only what `cells` of `layer` hold is different since the arena was
     /// at `before`, so there is nothing else to look at, however large the
     /// drawing is. `false` when that has to wait for [`Self::follow`].
-    fn changed(&mut self, arena: &Arena, before: u64, layer: EntityId, cell: EntityId) -> bool {
+    fn changed(&mut self, arena: &Arena, before: u64, layer: EntityId, cells: &[EntityId]) -> bool {
         self.shared.wanted.store(true, Ordering::Relaxed);
         let known = self.shared.world.try_write().ok().and_then(|mut world| {
-            let change = world.follow_one(arena, before, layer, cell)?;
+            let change = world.follow_some(arena, before, layer, cells)?;
             Some((change, world.stamp()))
         });
         self.shared.wanted.store(false, Ordering::Relaxed);
@@ -301,6 +303,33 @@ impl Plane {
             }
         }
         Some(out)
+    }
+
+    /// What a round eraser of `radius` at `at` of `cell` leaves of the
+    /// lines of `layer` it touches when it takes them up to their
+    /// crossings ([`World::cut_at`]), where a pixel of the screen is
+    /// `pixel` units: the edit that does it, if it does anything, the
+    /// entities that are different after it, and whether it touched a
+    /// filled shape. `None` while the lines are not known as they are now.
+    fn cut(
+        &self,
+        arena: &Arena,
+        layer: EntityId,
+        cell: &Cell,
+        at: [f64; 2],
+        [radius, pixel]: [f64; 2],
+        edit: impl FnOnce() -> Edit,
+    ) -> Option<(Option<Edit>, Vec<EntityId>, bool)> {
+        let world = self.shared.world.read().ok()?;
+        if !world.is_up_to_date(arena) {
+            return None;
+        }
+        let cut = world.cut_at(layer, cell, at, radius, pixel);
+        if cut.gone.is_empty() {
+            return Some((None, Vec::new(), cut.filled));
+        }
+        let (edit, cells) = world.exchange(arena, edit(), layer, &cut.gone, &cut.left);
+        Some((Some(edit), cells, cut.filled))
     }
 
     /// The color that shows at `at` of `cell`, the paper under it; `None`
@@ -742,7 +771,9 @@ impl SuePaint {
         if whole {
             self.endless_go_and_fit(viewport);
         }
-        if self.endless_pick_frame(&cx.world.arena, whole) {
+        let down = ui.input(|input| input.pointer.any_down());
+        let more = self.endless_restyle_frame(whole, down, cx);
+        if self.endless_pick_frame(&cx.world.arena, whole) || more {
             ui.ctx().request_repaint();
         }
         self.endless_draw(ui, viewport, cx, theme);
