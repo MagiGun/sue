@@ -7824,3 +7824,43 @@ tiled-across = Across
 tiled-down = Down
 tiled-both = Both
 pixel-perfect-hint = Lines 1 px wide leave out the corner pixel of every step
+
+## Aseprite files (ase_io)
+
+ase-opened = Opened { $file }. Not all of it is as it was: { $lost }.
+ase-too-big = its cels need more memory than Sue gives one file
+ase-tiles = tile layers became pixels
+ase-tiles-elsewhere = tiles kept in another file are missing
+ase-slices = slices do not show, saving keeps them
+ase-times = frame times are rounded to the frame rate
+ase-order = some cels were drawn in another order than their layers
+ase-scaled = reference layers sit on whole pixels
+ase-palettes = the palette changed along the frames, the first one is kept
+ase-profile = the color profile is not one Sue can read
+ase-wide-pixels = pixels show square
+ase-mask = an old saved selection is left out
+ase-properties = properties of extensions are left out
+ase-first-frame = Only the first frame of { $file } came in. Open the file to get them all.
+aseprite-file = Aseprite file
+ase-save-title = Save as an Aseprite file
+ase-save-review = { $file } cannot hold all of this canvas as it is.
+    { $told }
+    The canvas keeps everything while it is open. Keep a Sue project to edit it later.
+ase-drawn = Becomes pixels: { $what }.
+ase-left = Is left out or changed: { $what }.
+ase-text = text
+ase-shapes = vector lines, shapes and fills
+ase-three = 3D
+ase-masks = masks
+ase-clipped = clipping to the layer below
+ase-effects = layer effects and tones
+ase-moves = movements and cameras
+ase-corrections = correction layers
+ase-light-table = layers of the light table
+ase-spare-cels = cels that are not on the timeline
+ase-modes = the blending modes { $modes } become Normal
+ase-off-palette = colors that are not in the palette, so the file has full colors
+ase-deep = 16 bits a channel become 8
+ase-sound = sound
+ase-timelines = the other timelines
+ase-too-many-frames = the timeline has more frames than an Aseprite file holds

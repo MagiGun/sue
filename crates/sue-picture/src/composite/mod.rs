@@ -58,7 +58,7 @@ pub(crate) use tiles::each_index;
 pub use view::{
     FrameView, Skin, flatten_view, render_view, render_view16, sample_view, shown_pixel,
 };
-pub(crate) use view::{compose, float_rows};
+pub(crate) use view::{alone_pixels, compose, float_rows};
 pub use window::{Look, WindowImage};
 
 use sue_core::{Arena, EntityId, RasterTile2D};
