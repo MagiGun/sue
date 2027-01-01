@@ -3012,8 +3012,27 @@ raster layer painted by tools that lay whole pixels.
 - `sue_paint::pixel_art`: their side in the studio, and the tiled view
   (`tiled.rs`): a stroke is laid in copies, as a symmetry ruler does it,
   so nothing costs more while it is off.
+- `sue_io::ase`: Aseprite files, read and written from the public
+  description of the format (`read`, `Ase::write`, `sniff`), with limits
+  on size, frames and memory. Adobe's swatch files and the 3D text format
+  of the same ending are told apart by their first bytes. `Lost` says what
+  a file had that Sue does not keep.
+- `sue_picture::ase_io`: a file as a picture (`open`) and back (`save`,
+  `encode`). `reel` gives the drawings of a timeline as frames that each
+  show as long as they hold; the sprite sheet uses it too. `choose` picks
+  the frame rate: the lowest whole one of 1 to 60 that gives every time
+  back to the millisecond, else a shared rate up to 120, else the one with
+  the least error. `real_tests.rs` holds a folder of real files, which are
+  not part of Sue, against the pictures their program made of them.
+- `sue_picture::anim::tags`: tags are markers of the sequence.
+- `sue_io::sheet`: sheets laid out (`Maker`), described (`json`) and cut
+  (`Grid`). `sue_io::palettes`: palette files. `write_held_animation`:
+  animated pictures whose frames show for more than one frame of the
+  timeline.
 - Left out: selections, Move Layer, gradients and text do not wrap in the
-  tiled view, and replacing a color does not reach vector lines.
+  tiled view, and replacing a color does not reach vector lines. Tile
+  layers of a file open and save as pixels. Playback in Sue does not
+  follow a tag's way to play.
 
 **Endless Canvas.** A drawing without an edge or a deepest zoom. The
 engine is `sue_picture::endless`, its canvas `sue-paint`'s

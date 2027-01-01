@@ -25,7 +25,8 @@ version:
   graphics card.
 - **Pixel art.** Pens, figures and fills of whole pixels, dithering,
   palettes a picture keeps to, and a view that repeats the picture for
-  tiles.
+  tiles. Aseprite files open and save with their layers, frames and
+  tags, sprite sheets go out and come in, and GIFs keep exact colors.
 - **Comics.** Text that fits its balloon, mixed styles in one text, a
   Story Editor, booklets, printing data for a fanzine, PDFs whose words
   can be searched, and `.clip` pages that keep more of their lettering.
@@ -71,7 +72,9 @@ Writer and Sue VE are gone. Sue is now free software under the AGPL.
   or brush from Tool Property, scale with or without their thickness, and
   flip. The Eraser set to Erase up to intersection takes a line away
   between the lines that cross it, so ends that stick out are gone in one
-  drag. It saves as a Sue project, and Export View makes a PNG of what
+  drag. Correct Line makes lines there wider or thinner where you go over
+  them, draws them anew, simplifies, pinches, joins and splits them. It
+  saves as a Sue project, and Export View makes a PNG of what
   you see at 1, 2 or 4 times its size.
 - Pixel art. A Pixel group in Pen, Eraser, Figure, Fill, Gradient and
   Auto Select draws in whole pixels, never half transparent: lines of one
@@ -85,6 +88,27 @@ Writer and Sue VE are gone. Sue is now free software under the AGPL.
   View, Tiled repeats the picture around itself, and a stroke over one
   side comes in at the other. New has canvases from 16 x 16 to 320 x 180
   for it, and Move Layer goes by single pixels with the arrow keys.
+- Aseprite files. Sue Paint opens `.aseprite` and `.ase` files with their
+  layers, groups, blend modes, frames, tags and palette, and Save writes
+  the file back. Files with a palette and gray files stay so while their
+  colors allow it. What such a file cannot hold is named before it is
+  saved.
+- Sprite sheets. File, Export Animation, Sprite Sheet puts the drawings of
+  a timeline into one picture: a row, a column, a grid or packed, with
+  space between, clear edges trimmed, equal frames shared and up to 16
+  times as large. A JSON file beside it tells a game where each frame is
+  and how long it shows. File, Import, Sprite Sheet cuts a picture into
+  the cels of a new animation.
+- Tags on the timeline. Animation, Tag names a run of frames, with a color
+  and a way to play, and an export can take the frames of one tag.
+- Exact GIF and PNG for pixel art. A GIF frame of at most 256 colors keeps
+  every one of them, without dithering, and a drawing that is held is one
+  picture that shows longer. GIF, APNG, WebP and image sequences can be
+  made 2 to 16 times as large with hard pixels. PNG files of at most 256
+  colors are smaller.
+- Palette files. Color Sets are read from `.gpl`, `.hex`, `.pal`, `.act`,
+  `.ase` and `.aco` files, from Aseprite files and from PNG and GIF
+  pictures with a palette, and exported as all six kinds.
 - Four more canvas sizes in New and on Sue START: Profile Picture
   (1000 x 1000), Banner (1500 x 500), Wallpaper (3840 x 2160) and Phone
   Wallpaper (1440 x 3200).

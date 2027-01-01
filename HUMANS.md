@@ -1114,6 +1114,31 @@ Once a canvas is open:
   - **Tiles:** View, Tiled (Across, Down or Both) shows the picture
     around itself. Strokes, fills, Lasso fill and figures that leave one
     side come in at the other. Selections, text and gradients do not.
+  - **Aseprite files:** open one like any other picture. An animation
+    comes in as a timeline with a track for each layer, and its palette
+    becomes a Color Set with the file's name. Save writes the same file
+    again. If the canvas has something the format does not know (text,
+    masks, clipping, effects), Save says what becomes pixels and what is
+    left out, and asks once. Over half transparent pixels, layers with a
+    blend mode other than Normal look a little different from Aseprite;
+    over solid ones they are the same.
+  - **Tags:** pick frames on the timeline and choose Animation, Tag. Give
+    the tag a name, a color and a way to play. Double-click a tag in the
+    ruler to change it; empty its name to take it away. Every export of
+    an animation has the tags in its Frames list.
+  - **Sprite sheets:** File, Export Animation, Sprite Sheet. Choose how
+    the frames lie, the scale and the kind of data file. A drawing that is
+    held is one frame with its full time. To go the other way, use File,
+    Import, Sprite Sheet: set the size of a cell, or how many columns and
+    rows there are, and look at the grid over the picture. Empty cells
+    are left out. Each frame shows 100 ms unless you choose another time.
+  - **Larger without blur:** in Animated GIF, Animated PNG and Animated
+    WebP, Hard pixels makes every pixel a block, 1 to 16 times as large.
+    An image sequence has it when its scale is a multiple of 100 %. For
+    one picture choose Nearest (pixel art) in the export settings.
+  - **Palette files:** the Color Set palette's Import and Export read and
+    write `.gpl`, `.hex`, `.pal`, `.act`, `.ase` and `.aco` files. You can
+    also drop one on Sue. Only a GIMP palette keeps empty cells.
 - **Object** (O): click a vector line to pick it (Shift picks more), drag
   to move it, Delete to remove it. **Select layer** picks the layer under
   the pointer.
