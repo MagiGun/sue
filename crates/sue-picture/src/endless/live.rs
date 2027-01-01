@@ -42,6 +42,8 @@ pub struct Live {
     /// All that a brush painted of it, by where it begins, in pixels of
     /// the level from where its cell does.
     patches: HashMap<[i32; 2], Patch>,
+    /// Which of those came the last.
+    recent: Vec<[i32; 2]>,
 }
 
 /// One tile of it.
@@ -83,6 +85,7 @@ impl Live {
             spare: Vec::new(),
             chain: Chain::default(),
             patches: HashMap::new(),
+            recent: Vec::new(),
         }
     }
 
@@ -194,11 +197,29 @@ impl Live {
         let Some((map, on)) = self.on_tiles(on) else {
             return;
         };
+        if !patches.is_empty() {
+            self.recent.clear();
+        }
         for patch in patches {
             self.put(&patch, &map, &on);
             let at = [patch.0.rect.x0, patch.0.rect.y0];
+            self.recent.push(at);
             self.patches.insert(at, patch);
         }
+    }
+
+    /// Takes in `patches` as all there is of it: what else a brush painted
+    /// of it goes.
+    pub fn paste_all(&mut self, mut patches: Vec<Patch>, on: &HashSet<Cell>) {
+        let corner = |patch: &Patch| [patch.0.rect.x0, patch.0.rect.y0];
+        let known: HashSet<[i32; 2]> = patches.iter().map(corner).collect();
+        for (at, mut gone) in self.patches.drain() {
+            if !known.contains(&at) {
+                gone.0.share.fill(0.0);
+                patches.push(gone);
+            }
+        }
+        self.paste(patches, on);
     }
 
     /// Shows all that a brush painted of it on the tiles `on` too.
@@ -211,6 +232,42 @@ impl Live {
             self.put(patch, &map, &on);
         }
         self.patches = patches;
+    }
+
+    /// All that a brush painted of it, as a line of its own; `None` when
+    /// that is nothing. Of one that is not done yet only what it painted
+    /// the `last`.
+    #[must_use]
+    pub fn painted(&self, last: bool) -> Option<Self> {
+        let mut out = self.on_level(self.level);
+        out.patches.clone_from(&self.patches);
+        if last {
+            out.patches.retain(|at, _| self.recent.contains(at));
+        }
+        (!out.patches.is_empty()).then_some(out)
+    }
+
+    /// What a brush painted of it that goes again with `patches`, as a
+    /// line of its own: laid over it, all looks as it does now.
+    #[must_use]
+    pub fn going(&self, patches: &[Patch]) -> Option<Self> {
+        let mut out = self.on_level(self.level);
+        for Patch(next) in patches {
+            let at = [next.rect.x0, next.rect.y0];
+            let Some(Patch(now)) = self.patches.get(&at) else {
+                continue;
+            };
+            let mut gone = now.clone();
+            let mut some = false;
+            for (share, next) in gone.share.iter_mut().zip(&next.share) {
+                *share = ((*share - next) / (1.0 - next).max(LEAST)).clamp(0.0, 1.0);
+                some |= *share > LEAST;
+            }
+            if some {
+                out.patches.insert(at, Patch(gone));
+            }
+        }
+        (!out.patches.is_empty()).then_some(out)
     }
 
     /// Shows `patch` as it is now on those of the tiles `on` it is on.

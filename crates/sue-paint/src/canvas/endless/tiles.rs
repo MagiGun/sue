@@ -21,7 +21,7 @@ use egui::epaint::Vertex;
 use egui::{Color32, Mesh, Pos2, Rect, Shape, Vec2, pos2};
 use sue_core::clock::Instant;
 use sue_core::{EntityId, JobHandle, JobPool};
-use sue_picture::endless::brush::{Patch, Spot};
+use sue_picture::endless::brush::Spot;
 use sue_picture::endless::live::{self, Live};
 use sue_picture::endless::tile::{self, Hurry, Marks, RIM, SIDE, Shown, Tile};
 use sue_picture::endless::under::Under;
@@ -270,6 +270,9 @@ pub(super) struct Tiles {
     /// What went over tiles that were not painted, before the view came to
     /// another level.
     past: Vec<Past>,
+    /// What was last seen of the end of a part that is done, over the
+    /// tiles it was on, until the next part is painted that far.
+    end: Vec<(Cell, Image)>,
     /// The tiles that came in sight older than what is on the canvas:
     /// others show more until they are painted again.
     behind: HashSet<Cell>,
@@ -502,15 +505,21 @@ impl Tiles {
     /// the line whose parts so far are in the document, the line they say
     /// they are of ([`Line::stroke`]).
     pub fn begin(&mut self, live: Live, goes_on: Option<i64>) {
+        if goes_on.is_none() && live.is_brushed() && self.anew(&live) {
+            return;
+        }
         self.give_up();
         if self.stroke != goes_on || goes_on.is_none() {
             self.under = Under::default();
         }
         self.stroke = goes_on;
-        if let Some(stroke) = goes_on
-            && let Some(last) = self.wet.last().filter(|last| last.is_of(stroke))
-        {
-            self.under.add(&last.live);
+        if let Some(stroke) = goes_on {
+            // Its end was only what may change, and is no part of it.
+            self.brush(true);
+            let last = self.wet.last().filter(|last| last.is_of(stroke));
+            if let Some(last) = last.filter(|last| !last.is_busy()) {
+                self.under.add(&last.live);
+            }
         }
         self.resight();
         let live = live.on_level(self.level).after(self.under.clone());
@@ -521,6 +530,30 @@ impl Tiles {
             laid: Vec::new(),
             on: self.sight.iter().cloned().collect(),
         });
+    }
+
+    /// Goes on showing the line being drawn until it is painted as `live`
+    /// says it is now; `false` when that is another one.
+    fn anew(&mut self, live: &Live) -> bool {
+        let Some(wet) = self.wet.iter_mut().find(|wet| wet.is_drawn()) else {
+            return false;
+        };
+        let same = wet.live.home() == live.home() && wet.live.layer == live.layer;
+        let Some(brushing) = wet.brushing.as_mut().filter(|_| same) else {
+            return false;
+        };
+        brushing.anew(live.paint());
+        true
+    }
+
+    /// The part being drawn came to nothing. What was seen of it goes on
+    /// showing until the next one is painted.
+    pub fn leave_out(&mut self) {
+        let drawn = self.wet.iter().find(|wet| wet.is_drawn());
+        if let Some(end) = drawn.and_then(|wet| Some((wet.live.painted(false)?, wet.on.clone()))) {
+            self.show_end(end);
+        }
+        self.give_up();
     }
 
     /// [`Self::go_on`] for a line of a whole brush; there is no more of it
@@ -554,14 +587,17 @@ impl Tiles {
         if self.wet.iter().any(|wet| wet.live.level() != level) {
             // What is there of the level before stays as it is from now
             // on: all that is on it has to show.
-            self.brush(Brushing::step);
+            self.brush(true);
             self.show_changed(Duration::MAX);
             while let Some(at) = self.wet.iter().position(|wet| wet.live.level() != level) {
                 let mut wet = self.wet.remove(at);
                 let next = wet.live.on_level(level);
                 let live = std::mem::replace(&mut wet.live, next);
-                wet.on.clear();
+                let on = std::mem::take(&mut wet.on);
                 if wet.is_drawn() {
+                    if let Some(end) = live.painted(false) {
+                        self.show_end((end, on));
+                    }
                     // It is laid anew, so it may not show there too.
                     self.without(&live);
                     wet.on.extend(self.sight.iter().cloned());
@@ -833,18 +869,66 @@ impl Tiles {
         if !self.wet.is_empty() {
             self.resight();
         }
-        self.brush(Brushing::step);
+        self.brush(false);
+        if !self.is_brushing() {
+            self.end_goes();
+        }
         self.show_changed(WETTING);
         !self.left.is_empty() || self.is_brushing()
     }
 
-    /// Paints what is new of the lines of whole brushes, as `step` says.
-    fn brush(&mut self, step: impl Fn(&mut Brushing) -> Vec<Patch>) {
+    /// Paints what is new of the lines of whole brushes, for the last
+    /// time on this level when they are `leaving` it.
+    fn brush(&mut self, leaving: bool) {
+        let mut end = None;
+        let mut came = false;
         for wet in &mut self.wet {
-            if let Some(brushing) = wet.brushing.as_mut().filter(|brushing| brushing.is_busy()) {
-                let patches = step(brushing);
+            let Some(brushing) = wet.brushing.as_mut().filter(|brushing| brushing.is_busy()) else {
+                continue;
+            };
+            let (patches, all) = brushing.step(leaving || self.stays > 0);
+            let done = !brushing.is_busy();
+            came |= wet.is_drawn() && !patches.is_empty();
+            if leaving && !wet.is_drawn() {
+                let going = if done {
+                    wet.live.going(&patches)
+                } else {
+                    wet.live.painted(true)
+                };
+                end = going.map(|end| (end, wet.on.clone()));
+            }
+            if all {
+                wet.live.paste_all(patches, &wet.on);
+            } else {
                 wet.live.paste(patches, &wet.on);
             }
+        }
+        // A part that is done before any of it was seen has no end to show:
+        // that of the one before it goes on doing so.
+        if came {
+            self.end_goes();
+        }
+        if let Some(end) = end {
+            self.show_end(end);
+        }
+    }
+
+    /// Shows what is there of a line on its own over the tiles it was on,
+    /// until what comes next is painted.
+    fn show_end(&mut self, (mut line, on): (Live, HashSet<Cell>)) {
+        self.end_goes();
+        line.paste_again(&on);
+        for (cell, marks) in line.changed() {
+            let mut pixels = vec![0; SIDE * SIDE * 4];
+            live::show(None, &[&line], &cell, &marks, &mut pixels);
+            self.end.push((cell, Image::new(pixels)));
+        }
+    }
+
+    /// The end of the last part shows on the next one.
+    fn end_goes(&mut self) {
+        for (_, mut image) in self.end.drain(..) {
+            image.leave(&mut self.slots);
         }
     }
 
@@ -1172,6 +1256,12 @@ impl Tiles {
             }
         }
         self.sight = sight;
+        for (cell, image) in &mut self.end {
+            if let Some(texture) = image.texture(true, self.frame, &mut self.slots, textures) {
+                let corners = look.corners(cell);
+                shapes.push(quad(texture, corners, [0.0, 0.0, CELL, CELL], tint));
+            }
+        }
         let images = self.made.values_mut();
         let images = images.filter_map(|made| made.image.as_mut());
         self.slots.gather(images, self.frame);

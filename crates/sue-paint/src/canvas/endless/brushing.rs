@@ -21,6 +21,10 @@ const AT_ONCE: usize = 512;
 /// How long a frame waits for what is new of a line.
 const SOON: Duration = Duration::from_millis(4);
 
+/// How long it waits for all that is there of it, when the view is about
+/// to come to another level.
+const LAST: Duration = Duration::from_millis(8);
+
 /// The thread the lines being drawn are painted on. None in the browser.
 fn pool() -> &'static JobPool {
     static POOL: OnceLock<JobPool> = OnceLock::new();
@@ -56,6 +60,11 @@ pub(super) struct Brushing {
     fresh: bool,
     /// There is no more to come.
     whole: bool,
+    /// It was worked out anew. What shows of it stays until that is
+    /// painted, all of it at once.
+    anew: bool,
+    /// What is painted now is the first of it, in place of all before.
+    first: bool,
 }
 
 /// Paints `more` and `tail` of a line.
@@ -74,11 +83,11 @@ fn paint(
 }
 
 /// Whether `job` is done by the time a frame that began to wait when it
-/// was `started` has no more for it. Who waits for the system, or lets
-/// others go first, waits many times as long as that on some.
-fn finishes<T: Send + 'static>(job: &mut JobHandle<T>, started: Instant) -> bool {
+/// was `started` has waited as `long` as it may. Who waits for the system,
+/// or lets others go first, waits many times as long as that on some.
+fn finishes<T: Send + 'static>(job: &mut JobHandle<T>, started: Instant, long: Duration) -> bool {
     while !job.is_finished() {
-        if started.elapsed() > SOON {
+        if started.elapsed() > long {
             return false;
         }
         for _ in 0..200 {
@@ -101,7 +110,25 @@ impl Brushing {
             tail: Vec::new(),
             fresh: false,
             whole: false,
+            anew: false,
+            first: false,
         })
+    }
+
+    /// It was worked out anew, as `paint` says. Whatever is being painted
+    /// of it is still shown, so that a line that changes with every frame
+    /// is seen on its way.
+    pub fn anew(&mut self, paint: &Line) {
+        if matches!(self.runner, Runner::Gone) {
+            self.runner = Runner::New;
+        }
+        self.paint = paint.clone();
+        self.laid.clear();
+        self.tail.clear();
+        self.done = 0;
+        self.fresh = false;
+        self.whole = false;
+        self.anew = true;
     }
 
     /// Paints all of it again, as `live` shows it now.
@@ -110,6 +137,8 @@ impl Brushing {
         self.level = live.level();
         self.done = 0;
         self.fresh = true;
+        self.anew = false;
+        self.first = false;
     }
 
     /// It goes on over `more`, which stays, to `tail`, which may still
@@ -132,29 +161,44 @@ impl Brushing {
     }
 
     /// Goes on painting, waits for it as long as a frame has time and
-    /// hands over what is painted.
-    pub fn step(&mut self) -> Vec<Patch> {
+    /// hands over what is painted, and whether that is all there is to
+    /// show of it. When it is the `last` time at this level it waits
+    /// longer.
+    pub fn step(&mut self, last: bool) -> (Vec<Patch>, bool) {
+        let long = if last || self.whole { LAST } else { SOON };
         let started = Instant::now();
         let mut out = Vec::new();
+        let mut all = false;
         loop {
             match std::mem::replace(&mut self.runner, Runner::Gone) {
                 Runner::Gone => break,
                 Runner::Busy(mut job) => {
-                    if !finishes(&mut job, started) {
+                    if !finishes(&mut job, started, long) {
                         self.runner = Runner::Busy(job);
                         break;
                     }
                     if let Some(Ok((running, changed))) = job.try_take() {
                         self.runner = Runner::Idle(running);
+                        if std::mem::take(&mut self.first) {
+                            out.clear();
+                            all = true;
+                        }
                         out.extend(changed);
                     }
                 }
                 idle @ (Runner::New | Runner::Idle(_)) => {
-                    if !self.fresh || started.elapsed() > SOON {
+                    if !self.fresh || started.elapsed() > long {
                         self.runner = idle;
                         break;
                     }
-                    let end = self.laid.len().min(self.done + AT_ONCE);
+                    let idle = if std::mem::take(&mut self.anew) {
+                        self.first = true;
+                        Runner::New
+                    } else {
+                        idle
+                    };
+                    let most = if self.first { usize::MAX } else { AT_ONCE };
+                    let end = self.laid.len().min(self.done.saturating_add(most));
                     let more = self.laid[self.done..end].to_vec();
                     self.done = end;
                     self.fresh = end < self.laid.len();
@@ -184,11 +228,15 @@ impl Brushing {
                         self.runner = Runner::Busy(job);
                     } else if let Some((running, changed)) = run() {
                         self.runner = Runner::Idle(running);
+                        if std::mem::take(&mut self.first) {
+                            out.clear();
+                            all = true;
+                        }
                         out.extend(changed);
                     }
                 }
             }
         }
-        out
+        (out, all)
     }
 }

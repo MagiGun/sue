@@ -871,7 +871,7 @@ impl Plane {
         while let Some(mut part) = stroke.done.pop_front() {
             // The point it has in common with the part before it is not one.
             if part.knots.len() < 2 {
-                self.tiles.give_up();
+                self.tiles.leave_out();
                 continue;
             }
             self.show(stroke, &mut part, &[], true);
