@@ -13,7 +13,8 @@ pub(super) fn scenes(tour: &mut Tour<'_>) -> Result<(), String> {
     dither(tour)?;
     palette(tour)?;
     tiled(tour)?;
-    edits(tour)
+    edits(tour)?;
+    start(tour)
 }
 
 /// Opens a small picture with a figure on it, fitted to the canvas.
@@ -105,6 +106,59 @@ fn tiled(tour: &mut Tour<'_>) -> Result<(), String> {
     drag(tour, &[[90.0, 30.0], [170.0, 110.0], [230.0, 150.0]], true);
     tour.shoot("pixel-tiled-live")?;
     lift(tour, [230.0, 150.0]);
+    Ok(())
+}
+
+/// `x` and `y` of the picture written, in points.
+fn at(tour: &Tour<'_>, x: f32, y: f32) -> Pos2 {
+    (Pos2::new(x, y).to_vec2() / tour.camera.ctx.pixels_per_point()).to_pos2()
+}
+
+/// A press and a lift at `x` and `y` of the picture written.
+fn click(tour: &mut Tour<'_>, x: f32, y: f32) {
+    let pos = at(tour, x, y);
+    let button = |pressed| Event::PointerButton {
+        pos,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    let input = &mut tour.camera.input;
+    input.push(vec![Event::PointerMoved(pos)]);
+    input.push(vec![button(true)]);
+    input.push(vec![button(false)]);
+    tour.settle();
+}
+
+/// A tiny picture in the Navigator, the menu, the New dialog and the
+/// canvas it makes.
+fn start(tour: &mut Tour<'_>) -> Result<(), String> {
+    picture(tour, 16, 16);
+    tour.shoot("pixel-tiny")?;
+    click(tour, 76.0, 12.0);
+    click(tour, 93.0, 518.0);
+    tour.shoot("pixel-menu")?;
+    click(tour, 1000.0, 884.0);
+    tour.paint_command("file.new");
+    tour.settle();
+    click(tour, 730.0, 353.0);
+    let list = at(tour, 700.0, 430.0);
+    tour.camera.input.push(vec![
+        Event::PointerMoved(list),
+        Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: egui::vec2(0.0, -2000.0),
+            modifiers: Modifiers::NONE,
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Wheel,
+        },
+    ]);
+    tour.settle();
+    tour.shoot("pixel-new")?;
+    // Pixel Art 32 x 32, then OK.
+    click(tour, 663.0, 561.0);
+    click(tour, 881.0, 651.0);
+    tour.shoot("pixel-start")?;
     Ok(())
 }
 

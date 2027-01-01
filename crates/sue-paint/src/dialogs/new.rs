@@ -21,6 +21,7 @@ use crate::anim::MAX_TIMELINE_FRAMES;
 use crate::anim::setup::{OutputFrame, Overflow, Settings};
 use crate::doc::{self, Edit, NewPicture};
 use crate::studio::SuePaint;
+use crate::tools::Tool;
 
 /// A length unit of the New dialog.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -107,8 +108,32 @@ pub(crate) fn new_presets() -> PresetLibrary {
                 .with("paper", paper),
         ));
     }
+    // Pixel art: clear, and made to start drawing at once.
+    for [width, height] in [
+        [16_i64, 16],
+        [32, 32],
+        [64, 64],
+        [128, 128],
+        [256, 256],
+        [320, 180],
+    ] {
+        library.add(Preset::new(
+            tr!("pixel-art-size", width = width, height = height),
+            NEW_PRESET_TARGET,
+            Properties::new()
+                .with("width", width)
+                .with("height", height)
+                .with("dpi", 72.0)
+                .with("paper", false)
+                .with(PIXEL, "1".to_owned()),
+        ));
+    }
     library
 }
+
+/// The key of a preset for pixel art: the canvas opens with the pixel
+/// grid shown and the Pixel pen in hand.
+pub(crate) const PIXEL: &str = "pixel";
 
 /// One of the animation presets of New: an output frame, its resolution,
 /// the blank space round it and the frame rate.
@@ -333,6 +358,8 @@ pub(crate) struct NewDialog {
     pub paper_color: [u8; 3],
     pub size: usize,
     pub preset: Option<String>,
+    /// For pixel art (see [`PIXEL`]).
+    pub pixel: bool,
     /// Record timelapse from the start.
     pub timelapse: bool,
     /// Presets made with Register preset.
@@ -469,6 +496,7 @@ impl NewDialog {
         }
         self.project = project;
         self.preset = None;
+        self.pixel = false;
         self.size = 0;
         let (width, height, dpi, name) = match project {
             Project::Illustration => (1600, 1200, 72.0, tr!("illustration")),
@@ -540,6 +568,7 @@ impl NewDialog {
             shot: 1,
             division: 6,
             time_unit: TimeUnit::Frames,
+            pixel: false,
             template: false,
             template_pick: 0,
             templates: Vec::new(),
@@ -598,6 +627,7 @@ impl NewDialog {
         self.blank = preset.blank_space();
         self.rate = Rate::new(preset.fps.max(1), 1);
         self.overflow = None;
+        self.pixel = false;
         self.preset = Some(preset.name());
         self.size = 0;
     }
@@ -669,6 +699,7 @@ impl NewDialog {
         if let Some(timelapse) = text("timelapse") {
             self.timelapse = timelapse == "1";
         }
+        self.pixel = text(PIXEL) == Some("1");
         self.preset = Some(preset.name.clone());
         self.size = 0;
     }
@@ -698,6 +729,9 @@ impl NewDialog {
         }
         if self.moving {
             more.push(("moving".to_owned(), "1".to_owned()));
+        }
+        if self.pixel {
+            more.push((PIXEL.to_owned(), "1".to_owned()));
         }
         if self.project.is_comic() {
             more.push(("pages".to_owned(), self.pages.to_string()));
@@ -1009,6 +1043,7 @@ fn preset_list(ui: &mut Ui, new: &mut NewDialog, list_width: f32, compact: bool,
     if tip(response, &name, "", theme).changed() {
         if chosen == 0 {
             new.preset = None;
+            new.pixel = false;
         } else if let Some(preset) = anims.get(chosen - 1) {
             new.apply_animation(preset);
         } else if let Some(preset) = library.get(chosen - 1 - anims.len()) {
@@ -1224,6 +1259,7 @@ fn paper_list(ui: &mut Ui, new: &mut NewDialog, theme: &Theme) {
         new.dpi = dpi;
         new.size = size;
         new.preset = None;
+        new.pixel = false;
     }
 }
 
@@ -1841,6 +1877,9 @@ impl SuePaint {
         let Some(picture) = self.picture().filter(|now| Some(*now) != before) else {
             return;
         };
+        if new.pixel {
+            self.start_pixels();
+        }
         // The next New dialog opens with this one.
         self.keep_last_canvas(cx, new.to_preset(spec.name.clone()));
         if let Some(edit) = settings_edit(&cx.world.arena, picture, new)
@@ -1854,6 +1893,16 @@ impl SuePaint {
             && let Some((key, _)) = new.templates.get(new.template_pick)
         {
             self.pending_template = Some(key.clone());
+        }
+    }
+
+    /// Ready for pixel art: the grid between the pixels, which a close
+    /// look shows, and the Pixel pen in hand.
+    pub(crate) fn start_pixels(&mut self) {
+        self.pixel_grid = true;
+        let pen = crate::commands::subtool::find(&self.toolbox, Tool::Pen, "Pixel pen");
+        if let Some((slot, index)) = pen {
+            crate::commands::subtool::pick(&mut self.toolbox, slot, index);
         }
     }
 
@@ -1987,6 +2036,29 @@ mod tests {
             let spec = dialog.spec();
             assert_eq!((spec.width, spec.height), (width, height), "{name}");
             assert!(spec.paper.is_some() && spec.dpi == 72.0, "{name}");
+        }
+        // Pixel art: clear, and another kind of work forgets it.
+        for (name, width, height) in [
+            ("Pixel Art 16 x 16", 16, 16),
+            ("Pixel Art 32 x 32", 32, 32),
+            ("Pixel Art 64 x 64", 64, 64),
+            ("Pixel Art 128 x 128", 128, 128),
+            ("Pixel Art 256 x 256", 256, 256),
+            ("Pixel Art 320 x 180", 320, 180),
+        ] {
+            let mut dialog = NewDialog::new(&NewPicture::default());
+            dialog.apply_preset(library.get(NEW_PRESET_TARGET, name).unwrap());
+            let spec = dialog.spec();
+            assert_eq!((spec.width, spec.height), (width, height), "{name}");
+            assert!(spec.paper.is_none() && dialog.pixel, "{name}");
+            // Kept as the last canvas made, it is for pixel art again.
+            let line = dialog.to_preset(name.to_owned()).to_line();
+            let kept = CanvasPreset::from_line(line.trim_end()).unwrap();
+            let mut again = NewDialog::new(&NewPicture::default());
+            again.apply_preset(&kept.preset());
+            assert!(again.pixel && again.width == width, "{name}");
+            again.choose(Project::Comic);
+            assert!(!again.pixel, "{name}");
         }
         for (name, width, height, dpi) in SIZES.iter().skip(1) {
             assert!(*width > 0 && *height > 0 && *dpi > 0.0, "{name}");

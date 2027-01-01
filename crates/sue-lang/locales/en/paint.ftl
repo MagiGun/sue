@@ -183,6 +183,7 @@ profile-picture = Profile Picture
 banner = Banner
 wallpaper = Wallpaper
 phone-wallpaper = Phone Wallpaper
+pixel-art-size = Pixel Art { $width } x { $height }
 new-2 = New
 keyboard-shortcuts = Keyboard Shortcuts
 page-manager = Page Manager

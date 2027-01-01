@@ -11,6 +11,7 @@ mod edit;
 mod figures;
 mod palette;
 mod pens;
+mod start;
 mod tiled;
 
 /// Sue Paint with a small picture open, fitted to the canvas.
