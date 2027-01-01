@@ -287,8 +287,8 @@ impl SuePaint {
             )
         };
         let hand = ctx.input(|input| input.events.iter().any(hand));
-        if self.is_erasing() && !hand && self.engine_barrier(ctx, layer) {
-            self.finish_erasing(cx);
+        if self.is_sweeping() && !hand && self.engine_barrier(ctx, layer) {
+            self.finish_sweeping(cx);
         }
         let Some(asked) = self.later.as_ref().map(|later| later.asked) else {
             return;
@@ -384,7 +384,7 @@ impl SuePaint {
 
     /// Whatever changes the document next finds the edit done.
     pub(crate) fn settle_later(&mut self, cx: &mut AppletContext<'_>) {
-        self.finish_erasing(cx);
+        self.finish_sweeping(cx);
         let Some(later) = self.later.take() else {
             return;
         };

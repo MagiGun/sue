@@ -27,9 +27,9 @@ const HALVES: u32 = 18;
 /// A place on a stroke: on which of its parts, and how many curves from
 /// that one's start.
 #[derive(Clone, Copy, Debug)]
-struct Place {
-    part: usize,
-    along: f64,
+pub(super) struct Place {
+    pub part: usize,
+    pub along: f64,
 }
 
 /// What the eraser does to some lines.
@@ -39,16 +39,19 @@ pub struct Cut {
     pub gone: Vec<Placed>,
     /// What is left of them.
     pub left: Vec<(Cell, Line)>,
-    /// It touched a filled shape, which has no line to cut.
+    /// It touched a filled shape, which has no line.
     pub filled: bool,
+    /// It touched a line drawn so far out that its numbers are too coarse
+    /// for it.
+    pub far: bool,
 }
 
 /// How things are looked at: in units of `cell`, of which a pixel of the
 /// screen has `pixel`.
 #[derive(Clone, Copy)]
-struct Sight<'a> {
-    cell: &'a Cell,
-    pixel: f64,
+pub(super) struct Sight<'a> {
+    pub cell: &'a Cell,
+    pub pixel: f64,
 }
 
 /// An eraser at one place, and how far its work there is. Each line it
@@ -127,13 +130,8 @@ impl Cutting {
             self.cut.filled = true;
             return;
         }
-        let parts = match line.stroke() {
-            Some(stroke) => {
-                self.done.insert(stroke);
-                world.parts(self.layer, stroke)
-            }
-            None => vec![(home, line)],
-        };
+        self.done.extend(line.stroke());
+        let parts = world.whole(self.layer, &home, &line);
         let sight = Sight {
             cell: &self.cell,
             pixel: self.pixel,
@@ -177,6 +175,15 @@ impl World {
         cutting.done()
     }
 
+    /// All parts of the line `line` of `layer` is one of, in their order,
+    /// or that one alone.
+    pub(super) fn whole(&self, layer: EntityId, home: &Arc<Cell>, line: &Arc<Line>) -> Vec<Placed> {
+        match line.stroke() {
+            Some(stroke) => self.parts(layer, stroke),
+            None => vec![(Arc::clone(home), Arc::clone(line))],
+        }
+    }
+
     /// The parts of `stroke`, in their order.
     fn parts(&self, layer: EntityId, stroke: i64) -> Vec<Placed> {
         let mut parts = self
@@ -200,15 +207,33 @@ impl World {
         gone: &[Placed],
         lines: &[(Cell, Line)],
     ) -> (Edit, Vec<EntityId>) {
-        let homes: HashMap<Cell, Vec<EntityId>> = gone
+        let homes: HashMap<Cell, EntityId> = gone
             .iter()
             .map(|(home, _)| &**home)
             .chain(lines.iter().map(|(home, _)| home))
-            .filter_map(|home| Some((home.clone(), vec![self.entity(layer, home)?])))
+            .filter_map(|home| Some((home.clone(), self.entity(layer, home)?)))
             .collect();
-        let numbers = gone.iter().map(|(_, line)| line.order).collect();
-        replace_in(arena, edit, layer, homes, &numbers, lines)
+        exchange_in(arena, edit, layer, homes, gone, lines)
     }
+}
+
+/// [`World::exchange`] where `homes` are the entities of all cells that
+/// hold any of the lines, as far as they have one.
+#[must_use]
+pub fn exchange_in(
+    arena: &Arena,
+    edit: Edit,
+    layer: EntityId,
+    homes: HashMap<Cell, EntityId>,
+    gone: &[Placed],
+    lines: &[(Cell, Line)],
+) -> (Edit, Vec<EntityId>) {
+    let homes = homes
+        .into_iter()
+        .map(|(home, id)| (home, vec![id]))
+        .collect();
+    let numbers = gone.iter().map(|(_, line)| line.order).collect();
+    replace_in(arena, edit, layer, homes, &numbers, lines)
 }
 
 /// Something on the way along a line that may cross it.
@@ -371,7 +396,7 @@ fn crossing_from(
 /// `parts`; where there is none, up to its end. What is two lines after it
 /// has the numbers from after `order` on for the second one: the last of
 /// them, if so.
-fn take_between(
+pub(super) fn take_between(
     parts: &[Placed],
     [before, after]: [Option<Place>; 2],
     sight: Sight<'_>,
@@ -447,7 +472,7 @@ fn last(places: impl Iterator<Item = f64>) -> Option<f64> {
 }
 
 /// The box around the way through `knots`, whatever its width.
-fn room(knots: &[Knot]) -> [f64; 4] {
+pub(super) fn room(knots: &[Knot]) -> [f64; 4] {
     let mut out = [
         f64::INFINITY,
         f64::INFINITY,
@@ -483,7 +508,7 @@ fn length(line: &Line) -> f64 {
 }
 
 /// And one of its curves.
-fn stretched([p, q, r]: &Piece) -> f64 {
+pub(super) fn stretched([p, q, r]: &Piece) -> f64 {
     let around = apart(p.at, q.at) + apart(q.at, r.at);
     (2.0 * apart(p.at, r.at) + around) / 3.0
 }
@@ -512,7 +537,7 @@ fn ends(knots: &[Knot], least: f64) -> impl Iterator<Item = Piece> {
 }
 
 /// The place of the stroke `parts` nearest to `at`.
-fn nearest(parts: &[Placed], sight: Sight<'_>, at: [f64; 2]) -> Option<Place> {
+pub(super) fn nearest(parts: &[Placed], sight: Sight<'_>, at: [f64; 2]) -> Option<Place> {
     /// `best` is how far it is and where.
     fn near(
         piece: &Piece,
@@ -655,18 +680,22 @@ fn between(piece: &Piece, [from, to]: [f64; 2]) -> Piece {
     if from <= 0.0 && to >= 1.0 {
         return *piece;
     }
-    /// Finer than the grid a line is drawn on: what is left of it is not
-    /// to go elsewhere for someone who looks far further in, and it still
-    /// reads exactly there.
-    const GRID: f64 = (1 << 24) as f64;
     let [p, q, r] = piece;
     let control = p.mix(q, from).mix(&q.mix(r, from), to);
+    [along(piece, from), control, along(piece, to)].map(fine)
+}
+
+/// A knot on a grid that is finer than the one a line is drawn on: what
+/// becomes of it is not to go elsewhere for someone who looks far further
+/// in, and it still reads exactly there.
+pub(super) fn fine(knot: Knot) -> Knot {
+    const GRID: f64 = (1 << 24) as f64;
     let snap = |v: f64| (v * GRID).round() / GRID;
-    [along(piece, from), control, along(piece, to)].map(|knot| Knot {
+    Knot {
         at: knot.at.map(snap),
         radius: snap(knot.radius.max(0.0)),
         ..knot
-    })
+    }
 }
 
 /// The stretch of `line` between two places on it, in curves from its

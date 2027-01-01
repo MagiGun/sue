@@ -27,7 +27,6 @@ use place::Place;
 use tiles::{Look, Shared, Tiles};
 
 mod brushing;
-pub(crate) mod erase;
 pub(crate) mod export;
 pub(crate) mod gate;
 mod image;
@@ -38,6 +37,7 @@ pub(crate) mod place;
 pub(crate) mod places;
 mod restyle;
 pub(crate) mod shapes;
+pub(crate) mod sweep;
 pub(crate) mod thumbs;
 mod tiles;
 
@@ -86,8 +86,9 @@ pub(crate) struct Plane {
     recent: Vec<(EntityId, Cell, EntityId)>,
     /// The lines in the hand.
     picked: pick::Picked,
-    /// Erasers that lifted and are not done yet, the first one first.
-    erasing: VecDeque<erase::Erased>,
+    /// Tools over lines that lifted and are not done yet, the first one
+    /// first.
+    sweeping: VecDeque<sweep::Sweep>,
 }
 
 /// The view on its way to another place.
@@ -612,7 +613,7 @@ impl SuePaint {
     pub(crate) fn endless_give_up(&mut self, cx: &mut AppletContext<'_>) -> bool {
         let under_way = matches!(
             self.gesture,
-            Some(Gesture::Endless(_) | Gesture::EndlessErase(_) | Gesture::EndlessHold(_))
+            Some(Gesture::Endless(_) | Gesture::EndlessSweep(_) | Gesture::EndlessHold(_))
         );
         if under_way {
             self.abandon_touch(cx);
@@ -721,7 +722,7 @@ impl SuePaint {
             self.endless_settle(viewport);
         }
         self.endless_pen_frame(viewport, later, &mut cx.world.arena);
-        if self.endless_erase_frame(picture, cx) {
+        if self.endless_sweep_frame(picture, cx) {
             ui.ctx().request_repaint();
         }
         let whole = self
@@ -848,6 +849,7 @@ impl SuePaint {
         } else if let Some(again) = again {
             ui.ctx().request_repaint_after(again);
         }
+        self.endless_show_trace(&painter, viewport, theme);
         if self.endless_show_pick(&painter, viewport, cover, cx.textures, theme) {
             ui.ctx().request_repaint();
         }

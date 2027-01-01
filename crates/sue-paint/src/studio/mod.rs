@@ -334,7 +334,7 @@ pub(crate) enum Gesture {
     Endless(Box<crate::canvas::endless::pen::Stroke>),
     /// The eraser that takes whole lines from an endless canvas, or what
     /// lies between two crossings of them.
-    EndlessErase(Box<crate::canvas::endless::erase::Erased>),
+    EndlessSweep(Box<crate::canvas::endless::sweep::Sweep>),
     /// The Object tool dragging picked lines of an endless canvas.
     EndlessHold(Box<crate::canvas::endless::pick::Hold>),
     /// The eraser on a vector layer: its lines as they change, and where

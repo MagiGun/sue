@@ -428,7 +428,7 @@ fn erasing_given_up_half_way_puts_all_back() {
 }
 
 /// Waits until all of a full canvas is drawn.
-fn quiet(eye: &mut Eye) {
+pub(super) fn quiet(eye: &mut Eye) {
     let mut still = 0;
     for _ in 0..100_000 {
         std::thread::sleep(Duration::from_millis(4));

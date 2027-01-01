@@ -16,6 +16,7 @@
 
 pub mod brush;
 mod cell;
+pub mod correct;
 mod cover;
 pub mod cut;
 mod field;
