@@ -296,14 +296,15 @@ impl SuePaint {
         picture: EntityId,
         many: &ImportMany,
     ) -> bool {
-        let layered = |path: &Path| super::has_extension(path, &["psd", "psb", "clip"]);
+        let layered =
+            |path: &Path| super::has_extension(path, &["psd", "psb", "clip", "aseprite", "ase"]);
         if many.at.is_some() || !many.paths.iter().any(|path| layered(path)) {
             return self.layer_import_editable(arena, many.paths.len());
         }
         let folder = if many
             .paths
             .first()
-            .is_some_and(|path| super::has_extension(path, &["psd", "psb"]))
+            .is_some_and(|path| super::has_extension(path, &["psd", "psb", "aseprite", "ase"]))
         {
             self.layer()
                 .and_then(|layer| crate::doc::folder_of(arena, layer))
@@ -327,6 +328,8 @@ impl SuePaint {
             };
             let layers = if bytes.starts_with(b"8BPS") {
                 sue_io::psd::decode_psd(&bytes).map(|psd| psd_cels(&psd))
+            } else if sue_io::ase::sniff(&bytes) {
+                sue_io::ase::read(&bytes).map(|ase| psd_cels(&ase.still(0)))
             } else {
                 crate::clip_io::read_for_editing(&bytes).map(|doc| doc.root.children.len())
             };

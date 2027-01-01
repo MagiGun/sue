@@ -77,7 +77,7 @@ pub(crate) const JXL_EFFORT: u8 = 7;
 /// The picture files Sue Paint opens as canvases.
 const OPENS: &[&str] = &[
     "clip", "png", "jpg", "jpeg", "jxl", "psd", "psb", "webp", "tif", "tiff", "exr", "bmp", "gif",
-    "tga", "qoi", "ico", "ppm", "pgm", "pbm", "pnm", "pam",
+    "tga", "qoi", "ico", "ppm", "pgm", "pbm", "pnm", "pam", "aseprite", "ase",
 ];
 
 /// The brush files Sue Paint makes sub tools of when one is handed to

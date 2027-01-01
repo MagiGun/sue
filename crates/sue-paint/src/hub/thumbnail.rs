@@ -45,6 +45,9 @@ pub(super) fn make(
         return clip_card(input, side, job);
     }
     let bytes = read_bytes(input, job)?;
+    if sue_io::ase::sniff(&bytes) {
+        return sprite(&bytes, side, job);
+    }
     if !sue_io::picture_ops::thumbnail_fits(path, &bytes, PHOTO_PIXELS) || job.is_cancelled() {
         return None;
     }
@@ -142,6 +145,30 @@ fn clip_card(input: &mut dyn ThumbnailInput, side: u32, job: &JobContext) -> Opt
     edit.apply(&mut arena).ok()?;
     drop(edit);
     card(&arena, id, side, job)
+}
+
+/// The first frame of an Aseprite file.
+fn sprite(bytes: &[u8], side: u32, job: &JobContext) -> Option<Thumb> {
+    use sue_core::ReversibleTransaction;
+    let word = |at: usize| {
+        Some(u64::from(u16::from_le_bytes([
+            *bytes.get(at)?,
+            *bytes.get(at + 1)?,
+        ])))
+    };
+    if word(8)? * word(10)? > PHOTO_PIXELS {
+        return None;
+    }
+    let mut ase = sue_io::ase::read(bytes).ok()?;
+    if job.is_cancelled() {
+        return None;
+    }
+    // Nothing of the other frames is shown.
+    ase.frames.truncate(1);
+    let mut arena = Arena::new();
+    let mut opened = crate::ase_io::open(&ase, "", "").ok()?;
+    opened.edit.apply(&mut arena).ok()?;
+    card(&arena, opened.picture, side, job)
 }
 
 fn card(arena: &Arena, id: EntityId, side: u32, job: &JobContext) -> Option<Thumb> {
