@@ -37,6 +37,7 @@ pub mod printing;
 pub mod psd;
 pub mod publish;
 mod raster;
+pub mod sheet;
 mod sniff;
 pub mod sqlite;
 pub mod svg;
