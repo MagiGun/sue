@@ -818,6 +818,8 @@ fn correct_cost() {
                 .map(|at| middle - vec2(60.0, 0.0) + vec2(120.0, 15.0) * (at as f32 / 60.0))
                 .collect();
             sue_paint::wait_for_edits(sue_paint::Patience::Moment);
+            let (drawn, depth) = (there(&eye), steps(&eye));
+            assert!(drawn.len() > 20_000, "all of them are there");
             let mut frames = Vec::new();
             let mut step = |eye: &mut Eye, events: Vec<Event>| {
                 let began = Instant::now();
@@ -838,15 +840,22 @@ fn correct_cost() {
             }
             let (all, whole) = (frames.len(), began.elapsed());
             frames.sort();
+            let others = (there(&eye).iter().zip(&drawn))
+                .filter(|(is, was)| is != was)
+                .count();
             println!(
-                "{pen}, {tool}, {} lines: longest {:?}, 99 of 100 under {:?}, \
-                 lifted after {lifted:?}, done after {whole:?}",
+                "{pen}, {tool}, {} lines, {others} places other: longest {:?}, \
+                 99 of 100 under {:?}, lifted after {lifted:?}, done after {whole:?}",
                 there(&eye).len(),
                 frames[all - 1],
                 frames[all * 99 / 100],
             );
             sue_paint::wait_for_edits(sue_paint::Patience::NextStep);
-            eye.driver.command("edit.undo");
+            // One that had nothing to do has no step to take back.
+            if steps(&eye) > depth {
+                eye.driver.command("edit.undo");
+            }
+            assert!(there(&eye) == drawn, "{tool}");
         }
     }
 }
