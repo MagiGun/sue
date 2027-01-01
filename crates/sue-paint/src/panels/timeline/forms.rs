@@ -7,6 +7,7 @@ use sue_core::{Arena, EntityId, Rate};
 use sue_io::{MovieFormat, MovieQuality};
 
 use crate::anim;
+use crate::anim::tags::Tag;
 
 mod preflight;
 pub(crate) use preflight::{MoviePlan, duration};
@@ -42,22 +43,36 @@ impl Range {
 
     /// The index of the choice in [`Range::choices`].
     #[must_use]
-    pub(crate) fn index(self) -> usize {
+    pub(crate) fn index(self, tags: &[Tag]) -> usize {
         match self {
             Self::All => 0,
             Self::Played => 1,
-            Self::Frames(..) => 2,
+            Self::Frames(..) => tags
+                .iter()
+                .position(|tag| self == Self::of(tag))
+                .map_or(2, |at| at + 3),
         }
     }
 
-    /// The choices a dialog offers, in their order.
+    /// The frames of `tag`.
+    pub(crate) fn of(tag: &Tag) -> Self {
+        Self::Frames(tag.from + 1, tag.to + 1)
+    }
+
+    /// The choices a dialog offers, in their order: the timeline's tags
+    /// come last.
     #[must_use]
-    pub(crate) fn choices() -> [String; 3] {
-        [
+    pub(crate) fn choices(tags: &[Tag]) -> Vec<String> {
+        let mut choices = vec![
             tr!("export-range-all-frames"),
             tr!("export-range-played-frames"),
             tr!("export-range-these-frames"),
-        ]
+        ];
+        choices.extend(
+            tags.iter()
+                .map(|tag| tr!("export-range-tag", name = tag.name.as_str())),
+        );
+        choices
     }
 }
 
@@ -300,6 +315,8 @@ pub(crate) struct SequenceForm {
     pub rate: Option<Rate>,
     /// The size each picture is written at, in percent.
     pub scale: u32,
+    /// At a whole multiple each pixel becomes a block of pixels.
+    pub hard: bool,
     /// The output frame, if this canvas has one.
     pub output: Option<anim::setup::OutputFrame>,
     /// Crop the sequence to the output rectangle, excluding overflow.
@@ -329,6 +346,7 @@ impl Default for SequenceForm {
             played: (0, 23),
             rate: None,
             scale: 100,
+            hard: false,
             output: None,
             crop: true,
             paper: true,
@@ -445,6 +463,19 @@ pub(crate) struct AnimatedForm {
     /// Dithered, so smooth shading shows as dots instead of bands (GIF
     /// only).
     pub dither: bool,
+    /// Made a whole number of times larger, each pixel a block.
+    pub hard: bool,
+    /// The timeline's tags, to choose the frames of one.
+    pub tags: Vec<Tag>,
+}
+
+/// The most a picture of a sequence is enlarged, in percent.
+pub(crate) const MOST_PERCENT: u32 = 1600;
+
+/// Whether a picture is as small as pixel art, which is enlarged without
+/// softening it.
+pub(crate) fn is_small([width, height]: [u32; 2]) -> bool {
+    width.max(height) <= 512
 }
 
 impl AnimatedForm {

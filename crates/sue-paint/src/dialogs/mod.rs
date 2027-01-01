@@ -680,13 +680,14 @@ impl Dialog {
                         accept: Some(tr!("go-to-frame-go")),
                         ..Footer::ok_cancel()
                     },
-                    AnimDialog::Movie(..) | AnimDialog::Sequence(_) | AnimDialog::Animated(_) => {
-                        Footer {
-                            accept: Some(tr!("export")),
-                            alternate: crate::studio::queue::offered().then(|| tr!("add-to-queue")),
-                            ..Footer::ok_cancel()
-                        }
-                    }
+                    AnimDialog::Movie(..)
+                    | AnimDialog::Sequence(_)
+                    | AnimDialog::Animated(_)
+                    | AnimDialog::Sprites(..) => Footer {
+                        accept: Some(tr!("export")),
+                        alternate: crate::studio::queue::offered().then(|| tr!("add-to-queue")),
+                        ..Footer::ok_cancel()
+                    },
                     _ => ok(),
                 },
             ),

@@ -12,8 +12,11 @@ use crate::doc;
 use crate::studio::SuePaint;
 
 mod camera;
+mod cells;
 mod goto;
 mod sheet;
+mod sprites;
+mod tag;
 
 /// Onion Skin Settings, as Clip Studio Paint lays them out: how many cels
 /// show before and after, their colors, and how faint they are.
@@ -161,12 +164,21 @@ impl SuePaint {
     }
 }
 
+impl AnimDialog {
+    /// Asks how the sprite sheet `sheet` is cut.
+    pub(crate) fn cells(name: String, sheet: sue_core::RasterTile2D) -> Self {
+        Self::Cells(cells::Form::new(name, sheet))
+    }
+}
+
 // ----- The timeline's dialogs -------------------------------------------------
 
 use crate::panels::timeline::forms::{
     Animated, AnimatedForm, AssignManyForm, AudioClipForm, CelsForm, InsertForm, LabelForm,
-    MovieForm, MoviePlan, Range, RepeatForm, SequenceForm, TimelineForm, TrackNoteForm,
+    MOST_PERCENT, MovieForm, MoviePlan, Range, RepeatForm, SequenceForm, TimelineForm,
+    TrackNoteForm,
 };
+use sue_io::sheet::MOST_SCALE;
 use sue_wm::ui::{self as wm_ui, TextRole};
 
 /// A dialog of the timeline, kept while it is open.
@@ -186,6 +198,14 @@ pub(crate) enum AnimDialog {
     Sequence(SequenceForm),
     /// Animated GIF, Animated Sticker (APNG), Animated WebP.
     Animated(AnimatedForm),
+    /// Import, Sprite Sheet: how the sheet is cut.
+    Cells(cells::Form),
+    /// Sprite Sheet, with the frames it covers and the timeline's tags.
+    Sprites(
+        crate::panels::timeline::SheetForm,
+        Range,
+        Vec<crate::anim::tags::Tag>,
+    ),
     /// One of those three for several cuts, from the Cut List to the
     /// render queue.
     Cuts(Box<crate::panels::timeline::CutsExport>),
@@ -197,6 +217,8 @@ pub(crate) enum AnimDialog {
     AudioClip(AudioClipForm),
     /// A timeline label's name.
     Label(LabelForm),
+    /// A named run of frames.
+    Tag(tag::Form),
     /// Stopping Record Timelapse: keep what was recorded, or delete it
     /// (`true`). It holds the frames kept so far.
     StopTimelapse(bool, usize),
@@ -236,11 +258,14 @@ impl AnimDialog {
                 Animated::Apng => tr!("animated-png-export-settings"),
                 Animated::WebP => tr!("animated-webp-export-settings"),
             },
+            Self::Sprites(..) => tr!("sprite-sheet"),
+            Self::Cells(_) => tr!("import-sprite-sheet"),
             Self::Cuts(export) => export.settings.title(),
             Self::CutsReplace(_) => tr!("cuts-queue-replace-title"),
             Self::Cels(_) => tr!("export-animation-cels"),
             Self::AudioClip(_) => tr!("audio-clip-settings"),
             Self::Label(_) => tr!("timeline-label"),
+            Self::Tag(form) => form.title(),
             Self::StopTimelapse(..) => tr!("stop-recording-timelapse"),
             Self::Insert(_) => tr!("insert-frame"),
             Self::Repeat(_) => tr!("repeat-selection"),
@@ -265,7 +290,9 @@ impl AnimDialog {
             Self::Timeline(_) => 11.5,
             Self::Movie(..) => 11.5,
             Self::Sequence(_) => 16.0,
-            Self::Animated(_) => 9.0,
+            Self::Animated(_) => 10.0,
+            Self::Sprites(..) => 12.0,
+            Self::Cells(_) => return egui::Vec2::new(row * 17.0, row * 20.0),
             Self::Cuts(export) => return export.settings.size() + egui::Vec2::Y * row * 3.0,
             Self::CutsReplace(_) => 4.0,
             Self::Cels(_) => return egui::Vec2::new(row * 19.0, row * 11.0),
@@ -275,6 +302,7 @@ impl AnimDialog {
             Self::Label(_) | Self::StopTimelapse(..) => 4.0,
             Self::Insert(_) | Self::TrackNote(_) => 5.5,
             Self::Repeat(_) => 6.5,
+            Self::Tag(_) => 8.0,
             Self::Motion(_) => return egui::Vec2::new(row * 16.5, row * 15.0),
             Self::Pins(_) | Self::Board(_) => return egui::Vec2::new(row * 29.0, row * 20.0),
             Self::AssignMany(_) => 9.0,
@@ -292,6 +320,8 @@ impl AnimDialog {
             Self::Movie(form, plan) => movie_ui(ui, form, plan, theme),
             Self::Sequence(form) => sequence_ui(ui, form, theme),
             Self::Animated(form) => animated_ui(ui, form, theme),
+            Self::Cells(form) => form.ui(ui, theme),
+            Self::Sprites(form, range, tags) => sprites::ui(ui, form, range, tags, theme),
             Self::Cuts(export) => {
                 if export.may_join() {
                     wm_ui::form_grid(ui, "cuts-queue-form", theme, |grid| {
@@ -317,6 +347,7 @@ impl AnimDialog {
             Self::Cels(form) => cels_ui(ui, form, theme),
             Self::AudioClip(form) => audio_clip_ui(ui, form, theme, arena),
             Self::Label(form) => label_ui(ui, form, theme),
+            Self::Tag(form) => form.ui(ui, theme),
             Self::StopTimelapse(delete, frames) => stop_timelapse_ui(ui, delete, *frames, theme),
             Self::Insert(form) => insert_ui(ui, form, theme),
             Self::Repeat(form) => repeat_ui(ui, form, theme),
@@ -357,11 +388,14 @@ impl SuePaint {
             AnimDialog::Movie(form, _) => self.ask_movie_file(cx, form),
             AnimDialog::Sequence(form) => self.ask_sequence_file(cx, form),
             AnimDialog::Animated(form) => self.ask_animated_file(cx, form),
+            AnimDialog::Cells(form) => form.apply(self, cx),
+            AnimDialog::Sprites(form, range, _) => self.ask_sheet_file(cx, form, range),
             AnimDialog::Cuts(export) => self.ask_cuts_folder(cx, *export),
             AnimDialog::CutsReplace(jobs) => self.queue_cuts(cx, *jobs),
             AnimDialog::Cels(form) => self.ask_cels_file(cx, form),
             AnimDialog::AudioClip(form) => self.audio_clip_ok(cx, &form),
             AnimDialog::Label(form) => self.label_ok(cx, &form),
+            AnimDialog::Tag(form) => form.apply(self, cx),
             AnimDialog::StopTimelapse(delete, _) => self.stop_timelapse(cx, delete),
             AnimDialog::Insert(form) => self.insert_frames(cx, &form),
             AnimDialog::Repeat(form) => self.repeat_frames(cx, &form),
@@ -432,11 +466,17 @@ fn archive_option(ui: &mut Ui, archive: &mut bool, theme: &Theme) {
     }
 }
 
-/// The range of frames an export covers: all, the played ones or some.
-fn range_rows(grid: &mut wm_ui::FormGrid<'_, '_>, range: &mut Range, theme: &Theme) {
-    let choices = Range::choices();
+/// The range of frames an export covers: all, the played ones, some or
+/// those of a tag.
+fn range_rows(
+    grid: &mut wm_ui::FormGrid<'_, '_>,
+    range: &mut Range,
+    tags: &[crate::anim::tags::Tag],
+    theme: &Theme,
+) {
+    let choices = Range::choices(tags);
     grid.row(&tr!("export-range"), |ui| {
-        let mut chosen = range.index();
+        let mut chosen = range.index(tags);
         if wm_ui::dropdown("anim-export-range", &mut chosen, &choices)
             .show(ui, theme)
             .changed()
@@ -444,7 +484,8 @@ fn range_rows(grid: &mut wm_ui::FormGrid<'_, '_>, range: &mut Range, theme: &The
             *range = match chosen {
                 0 => Range::All,
                 1 => Range::Played,
-                _ => Range::Frames(1, 24),
+                2 => Range::Frames(1, 24),
+                tag => tags.get(tag - 3).map_or(Range::All, Range::of),
             };
         }
     });
@@ -663,7 +704,7 @@ fn movie_ui(ui: &mut Ui, form: &mut MovieForm, plan: &MoviePlan, theme: &Theme) 
                 });
             });
         }
-        range_rows(grid, &mut form.range, theme);
+        range_rows(grid, &mut form.range, &[], theme);
     });
     let format = form.chosen();
     let settings = form.settings();
@@ -779,11 +820,22 @@ fn sequence_ui(ui: &mut Ui, form: &mut SequenceForm, theme: &Theme) -> Outcome {
                 ui,
                 "anim-sequence-scale",
                 &mut form.scale,
-                1..=400,
+                1..=MOST_PERCENT,
                 " %",
                 theme,
             );
         });
+        if form.scale > 100 && form.scale.is_multiple_of(100) {
+            grid.row("", |ui| {
+                tick(
+                    ui,
+                    "anim-sequence-hard",
+                    &tr!("hard-pixels"),
+                    &mut form.hard,
+                    theme,
+                );
+            });
+        }
         let mut rate = form.rate.unwrap_or(form.source_rate);
         export_rate(grid, form.source_rate, &mut rate, theme);
         form.rate = (rate != form.source_rate).then_some(rate);
@@ -796,7 +848,7 @@ fn sequence_ui(ui: &mut Ui, form: &mut SequenceForm, theme: &Theme) -> Outcome {
                 theme,
             );
         });
-        range_rows(grid, &mut form.range, theme);
+        range_rows(grid, &mut form.range, &[], theme);
     });
     if !form.paper && matches!(form.extension(), "jpg" | "jpeg" | "ppm") {
         help(ui, &tr!("sequence-no-alpha"), theme);
@@ -835,23 +887,55 @@ fn sequence_ui(ui: &mut Ui, form: &mut SequenceForm, theme: &Theme) -> Outcome {
 fn animated_ui(ui: &mut Ui, form: &mut AnimatedForm, theme: &Theme) -> Outcome {
     let mut outcome = Outcome::Open;
     wm_ui::form_grid(ui, "anim-animated-form", theme, |grid| {
-        grid.row(&tr!("form-width"), |ui| {
-            let mut width = form.size[0];
-            if whole(
+        if form.hard {
+            grid.row(&tr!("scale"), |ui| {
+                let mut scale = (form.size[0] / form.source[0].max(1)).clamp(1, MOST_SCALE);
+                whole(
+                    ui,
+                    "anim-animated-scale",
+                    &mut scale,
+                    1..=MOST_SCALE,
+                    " x",
+                    theme,
+                );
+                form.size = form.source.map(|side| side.saturating_mul(scale));
+            });
+            grid.row(&tr!("form-size"), |ui| {
+                let [width, height] = form.size.map(|side| sue_lang::number(f64::from(side), 0));
+                help(
+                    ui,
+                    &tr!("size-in-pixels", width = width, height = height),
+                    theme,
+                );
+            });
+        } else {
+            grid.row(&tr!("form-width"), |ui| {
+                let mut width = form.size[0];
+                if whole(
+                    ui,
+                    "anim-animated-width",
+                    &mut width,
+                    1..=8192,
+                    " px",
+                    theme,
+                ) {
+                    form.set_width(width);
+                }
+            });
+            grid.row(&tr!("form-height"), |ui| {
+                help(
+                    ui,
+                    &format!("{} px", sue_lang::number(f64::from(form.size[1]), 0)),
+                    theme,
+                );
+            });
+        }
+        grid.row("", |ui| {
+            tick(
                 ui,
-                "anim-animated-width",
-                &mut width,
-                1..=8192,
-                " px",
-                theme,
-            ) {
-                form.set_width(width);
-            }
-        });
-        grid.row(&tr!("form-height"), |ui| {
-            help(
-                ui,
-                &format!("{} px", sue_lang::number(f64::from(form.size[1]), 0)),
+                "anim-animated-hard",
+                &tr!("hard-pixels"),
+                &mut form.hard,
                 theme,
             );
         });
@@ -894,7 +978,7 @@ fn animated_ui(ui: &mut Ui, form: &mut AnimatedForm, theme: &Theme) -> Outcome {
                 theme,
             );
         });
-        range_rows(grid, &mut form.range, theme);
+        range_rows(grid, &mut form.range, &form.tags, theme);
     });
     if form.kind == Animated::Gif {
         help(ui, &tr!("loop-count-zero-plays-for-ever"), theme);

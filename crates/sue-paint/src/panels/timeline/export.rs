@@ -10,7 +10,8 @@ use sue_core::{EntityId, PixelFormat, RasterTile2D, Rate};
 use sue_wm::{AppletContext, FilePick, FileType, ShellRequest};
 
 use super::forms::{
-    Animated, AnimatedForm, CelsForm, MovieForm, MoviePlan, Range, SequenceForm, retimed,
+    Animated, AnimatedForm, CelsForm, MOST_PERCENT, MovieForm, MoviePlan, Range, SequenceForm,
+    is_small, retimed,
 };
 use crate::anim;
 use crate::composite::{self, RenderOptions};
@@ -20,6 +21,7 @@ use crate::studio::SuePaint;
 use crate::studio::exports::{Done, Staged, Steps, What, write_file, write_whole};
 pub(crate) use cuts::{CutsExport, CutsJobs};
 pub(crate) use job::{Export, Kind, Store};
+pub(crate) use sheet::{Data, SheetForm};
 
 mod cels;
 mod cuts;
@@ -31,6 +33,7 @@ pub(crate) mod movie_tests;
 mod node_tests;
 #[cfg(test)]
 mod retained;
+mod sheet;
 #[cfg(test)]
 mod speed67;
 
@@ -42,6 +45,7 @@ pub(crate) struct Pending {
     pub sequence: Option<SequenceForm>,
     pub animated: Option<AnimatedForm>,
     pub cels: Option<CelsForm>,
+    pub sheet: Option<(SheetForm, Range)>,
     /// The cuts for the queue, whose folder is picked next.
     pub cuts: Option<CutsExport>,
     /// Add to Queue was pressed, not Export.
@@ -77,6 +81,44 @@ fn scaled(tile: RasterTile2D, size: [u32; 2]) -> RasterTile2D {
     resized
         .into_raster([width, height], PixelFormat::Rgba8)
         .unwrap_or(tile)
+}
+
+/// The size a picture is made in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Size {
+    pub pixels: [u32; 2],
+    /// At a whole multiple each pixel becomes a block of pixels.
+    pub hard: bool,
+}
+
+impl Size {
+    /// `tile` in this size.
+    fn of(self, tile: RasterTile2D) -> RasterTile2D {
+        let [width, height] = self.pixels;
+        let times = (width / tile.width().max(1)) as usize;
+        let whole = width as usize == tile.width() as usize * times
+            && height as usize == tile.height() as usize * times;
+        if !self.hard || !whole || times < 2 || tile.is_deep() {
+            return scaled(tile, self.pixels);
+        }
+        let Some(from) = tile.bytes().filter(|_| tile.format() == PixelFormat::Rgba8) else {
+            return scaled(tile, self.pixels);
+        };
+        let mut pixels = Vec::with_capacity(from.len() * times * times);
+        for row in from.chunks_exact(tile.width() as usize * 4) {
+            let at = pixels.len();
+            for pixel in row.as_chunks::<4>().0 {
+                for _ in 0..times {
+                    pixels.extend_from_slice(pixel);
+                }
+            }
+            let end = pixels.len();
+            for _ in 1..times {
+                pixels.extend_from_within(at..end);
+            }
+        }
+        RasterTile2D::from_bytes(width, height, PixelFormat::Rgba8, pixels).unwrap_or(tile)
+    }
 }
 
 /// `tile` as large as it fits into `size`, in the middle of it. What
@@ -207,7 +249,7 @@ impl Frames {
         let total = order.len();
         let area = if form.crop { self.output } else { None };
         let mut render = self.renderer(area, form.paper);
-        let scale = u64::from(form.scale.clamp(1, 400));
+        let scale = u64::from(form.scale.clamp(1, MOST_PERCENT));
         let openexr = extension.eq_ignore_ascii_case("exr");
         let mut previous = None;
         let mut last_source = None;
@@ -232,7 +274,7 @@ impl Frames {
                     cameras: self.camera,
                     paper: form.paper,
                     area,
-                    scale: form.scale.clamp(1, 400),
+                    scale: form.scale.clamp(1, MOST_PERCENT),
                     layers: form.layers,
                     world: form.world.unwrap_or_default(),
                 };
@@ -241,7 +283,11 @@ impl Frames {
                 let frame = render(&view).ok_or_else(failed)?;
                 let size = [frame.width(), frame.height()]
                     .map(|n| (u64::from(n) * scale / 100).max(1) as u32);
-                let frame = scaled(frame, size);
+                let size = Size {
+                    pixels: size,
+                    hard: form.hard,
+                };
+                let frame = size.of(frame);
                 bytes = sue_io::encode_as(&frame, extension, 90, 7)
                     .map_err(|error| cannot(crate::why(&error)))?;
                 previous = Some(view);
@@ -556,16 +602,28 @@ fn write_animated(
     target: &Path,
     frames: &Frames,
     format: sue_io::AnimationFormat,
-    size: Option<[u32; 2]>,
+    size: Option<Size>,
     steps: Steps<'_>,
 ) -> Result<Done, String> {
     let count = frames.len();
     let mut bytes = 0;
     write_file(target, steps, |out| {
+        // What is held is one picture that shows longer.
+        let mut starts = Vec::new();
+        let mut before = None;
+        for index in 0..count {
+            let view = frames.view(index);
+            if index == 0 || view != before {
+                starts.push(index);
+            }
+            before = view;
+        }
+        starts.push(count);
         let mut render = frames.renderer(frames.output, true);
-        let written = sue_io::write_animation(out, format, frames.sequence.rate, count, |index| {
+        let rate = frames.sequence.rate;
+        let written = sue_io::write_held_animation(out, format, rate, &starts, |held| {
+            let index = starts[held];
             steps.go_on()?;
-            steps.part(index, count, 0.95);
             let frame = frames
                 .view(index)
                 .as_ref()
@@ -576,8 +634,9 @@ fn write_animated(
                         number = frames.first() as usize + index + 1
                     )
                 })?;
+            steps.part(starts[held + 1], count, 0.95);
             Ok(match size {
-                Some(size) => scaled(frame, size),
+                Some(size) => size.of(frame),
                 None => frame,
             })
         })?;
@@ -712,6 +771,13 @@ impl SuePaint {
                 },
                 plan,
             )
+        } else if command == "file.export.sprite_sheet" {
+            let kept = self.anim_ui.pending.sheet.clone();
+            AnimDialog::Sprites(
+                kept.map(|(form, _)| form).unwrap_or_default(),
+                range,
+                anim::tags::of(sequence),
+            )
         } else if let Some(kind) = Animated::of_command(command) {
             AnimDialog::Animated(AnimatedForm {
                 kind,
@@ -722,9 +788,14 @@ impl SuePaint {
                 rate,
                 camera: true,
                 dither: false,
+                hard: is_small(size),
+                tags: anim::tags::of(sequence),
             })
         } else {
             let mut form = self.anim_ui.pending.sequence.clone().unwrap_or_default();
+            if self.anim_ui.pending.sequence.is_none() {
+                form.hard = is_small(size);
+            }
             form.range = range;
             form.source_rate = sequence.rate;
             form.length = length;
@@ -945,7 +1016,10 @@ impl SuePaint {
         let (range, camera) = form
             .as_ref()
             .map_or((Range::All, true), |form| (form.range, form.camera));
-        let size = form.as_ref().map(|form| form.size);
+        let size = form.as_ref().map(|form| Size {
+            pixels: form.size,
+            hard: form.hard,
+        });
         let (loops, dither) = form
             .as_ref()
             .map_or((0, false), |form| (form.loops, form.dither));

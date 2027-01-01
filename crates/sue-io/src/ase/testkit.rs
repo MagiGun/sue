@@ -229,7 +229,7 @@ pub fn tags(tags: &[(u16, u16, u8, u16, &str)]) -> Vec<u8> {
 /// A text and a color beside what came before.
 #[must_use]
 pub fn user_data(note: &str, color: Option<[u8; 4]>) -> Vec<u8> {
-    let flags = u32::from(!note.is_empty()) | u32::from(color.is_some()) * 2;
+    let flags = u32::from(!note.is_empty()) | (u32::from(color.is_some()) * 2);
     let mut data = d(flags).to_vec();
     if !note.is_empty() {
         data.extend(text(note));

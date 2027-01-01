@@ -13,6 +13,7 @@ mod project;
 use std::path::Path;
 
 use egui::{Id, Rect, Sense, StrokeKind, Ui, UiBuilder, pos2, vec2};
+use sue_io::palettes::Kind;
 use sue_wm::ui::{self, Density, MenuEvent, MenuRequest, Radius, Space, TextRole};
 use sue_wm::{AppletContext, ShellRequest, Theme};
 use sue_wm::{ItemState, MenuItem};
@@ -218,7 +219,7 @@ impl SuePaint {
         {
             cx.request(ShellRequest::PickFile(
                 sue_wm::FilePick::open(Some(me()), "colorset-import", &tr!("import-a-color-set"))
-                    .extensions(&["gpl", "cls", "txt", "hex"]),
+                    .extensions(colorsets::FILES),
             ));
         }
         if ui::icon_button(
@@ -240,7 +241,7 @@ impl SuePaint {
                     &tr!("export-the-color-set"),
                     &format!("{name}.gpl"),
                 )
-                .extensions(&["gpl"]),
+                .types(palette_types()),
             ));
         }
         if self.set_menu {
@@ -734,9 +735,9 @@ impl SuePaint {
         }
     }
 
-    /// File, a color set brought in: a GIMP palette, a list of hex colors
-    /// or a Clip Studio Paint color set becomes a new set, named as the
-    /// file names it (else after the file).
+    /// File, a color set brought in: a palette file of any kind, or the
+    /// palette of a picture, becomes a new set, named as the file names it
+    /// (else after the file).
     pub(crate) fn import_color_set(&mut self, cx: &mut AppletContext<'_>, path: &Path) {
         let bytes = match sue_platform::fs::read(path) {
             Ok(bytes) => bytes,
@@ -745,11 +746,34 @@ impl SuePaint {
                 return;
             }
         };
+        self.color_set_in(cx, path, &bytes);
+    }
+
+    /// A palette file opened or dropped on Sue: a new set, and where it is.
+    pub(crate) fn open_palette(&mut self, cx: &mut AppletContext<'_>, path: &Path, bytes: &[u8]) {
+        let before = self.color_sets.sets.len();
+        self.color_set_in(cx, path, bytes);
+        if self.color_sets.sets.len() > before
+            && let Some(set) = self.color_sets.set()
+        {
+            self.set_tab = 0;
+            self.project_colors.showing = false;
+            cx.notify(tr!(
+                "color-set-made",
+                name = set.name.clone(),
+                count = set.filled()
+            ));
+        }
+    }
+
+    /// The palette in `bytes`, the file `path`, as a new set.
+    fn color_set_in(&mut self, cx: &mut AppletContext<'_>, path: &Path, bytes: &[u8]) {
+        self.color_sets.load(colorsets::folder(cx).as_deref());
         let clip = path
             .extension()
             .is_some_and(|extension| extension.eq_ignore_ascii_case("cls"));
         let imported = if clip || bytes.starts_with(b"SLCC") {
-            match colorsets::import_cls(&bytes) {
+            match colorsets::import_cls(bytes) {
                 Ok(imported) => imported,
                 Err(ClsError::NotAColorSet | ClsError::Cut) => {
                     cx.fail(tr!("not-a-color-set-file"));
@@ -757,7 +781,14 @@ impl SuePaint {
                 }
             }
         } else {
-            colorsets::import(&String::from_utf8_lossy(&bytes))
+            let extension = path.extension().unwrap_or_default().to_string_lossy();
+            match sue_io::palettes::read(&extension, bytes) {
+                Ok(palette) => palette.into(),
+                Err(error) => {
+                    cx.fail(tr!("cannot-read-it", error = crate::why(&error)));
+                    return;
+                }
+            }
         };
         if imported.cells.iter().all(Option::is_none) {
             cx.fail(tr!("no-colors-in-that-file"));
@@ -773,14 +804,42 @@ impl SuePaint {
         self.save_color_sets(cx);
     }
 
-    /// The set showing, written out as a GIMP palette.
+    /// The set showing, written out as the kind of palette that `path`
+    /// ends in, a GIMP palette if none.
     pub(crate) fn export_color_set(&mut self, cx: &mut AppletContext<'_>, path: &Path) {
         let Some(set) = self.color_sets.set() else {
             return;
         };
-        match sue_platform::write_atomic(path, colorsets::export_gpl(set).as_bytes()) {
-            Ok(()) => cx.saved(path, tr!("gimp-palette")),
+        let extension = path.extension().unwrap_or_default().to_string_lossy();
+        let kind = Kind::of(&extension).unwrap_or(Kind::Gimp);
+        let written = colorsets::export(set, kind).and_then(|bytes| {
+            sue_platform::write_atomic(path, &bytes).map_err(|error| error.to_string())
+        });
+        match written {
+            Ok(()) => cx.saved(path, kind_name(kind)),
             Err(error) => cx.fail(tr!("cannot-write-it", error = crate::why(&error))),
         }
     }
+}
+
+/// What a kind of palette file is called.
+fn kind_name(kind: Kind) -> String {
+    match kind {
+        Kind::Gimp => tr!("gimp-palette"),
+        Kind::Hex => tr!("palette-hex"),
+        Kind::Jasc | Kind::Riff => tr!("palette-pal"),
+        Kind::Table => tr!("palette-act"),
+        Kind::Exchange => tr!("palette-ase"),
+        Kind::Photoshop => tr!("palette-aco"),
+    }
+}
+
+/// The kinds of file a set is written as, GIMP's first.
+fn palette_types() -> Vec<sue_wm::FileType> {
+    Kind::ALL
+        .into_iter()
+        // Of the two kinds that end in .pal the text one is written.
+        .filter(|kind| Kind::of(kind.extension()) == Some(*kind))
+        .map(|kind| sue_wm::FileType::new(&kind_name(kind), &[kind.extension()]))
+        .collect()
 }

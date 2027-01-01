@@ -109,6 +109,7 @@ mod settings;
 mod settings_screens;
 mod shell;
 mod shell_polish;
+mod sprite_files;
 mod tutorial_animate_2025;
 mod tutorial_animate_beginners;
 mod tutorial_crash_tips;

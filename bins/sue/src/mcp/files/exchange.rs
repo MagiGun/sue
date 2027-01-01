@@ -2,7 +2,7 @@
 //! per-layer conversion reports as interactive File commands.
 use super::{Answer, Json, Session, err, filename, json, rates};
 use std::io::Write;
-use sue_paint::{anim, clip_io, psd_io};
+use sue_paint::{anim, ase_io, clip_io, psd_io};
 use sue_wm::ArenaEdit;
 
 mod sheet;
@@ -67,7 +67,15 @@ impl Session {
                     json!({"converted":converted,"animated":anim::timeline(arena,pic).is_some()}),
                 )
             }
-            _ => return Err("Choose a new .clip, .psd or .psb filename.".into()),
+            "aseprite" | "ase" => {
+                let (bytes, saved) = ase_io::encode(arena, pic, None)?;
+                let frames = saved.ase.frames.len();
+                (
+                    bytes,
+                    json!({"drawn":saved.drawn,"left_out":saved.left,"frames":frames}),
+                )
+            }
+            _ => return Err("Choose a new .clip, .psd, .psb or .aseprite filename.".into()),
         };
         let mut published = self.publish(name, |out| out.write_all(&bytes))?;
         published["report"] = report;

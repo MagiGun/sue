@@ -487,6 +487,7 @@ impl SueApplet for SuePaint {
             || has_extension(path, &["cmc"])
             || has_extension(path, BRUSHES)
             || has_extension(path, FONTS)
+            || has_extension(path, crate::colorsets::PALETTES)
             || has_extension(path, &[crate::materials::pack::EXTENSION])
             || (self.present && self.picture().is_some() && canvas_import(path).is_some())
             || self.is_our_review(path)
@@ -1371,6 +1372,8 @@ impl SuePaint {
             "pose-scanner" => self.scan(cx, path, false),
             "hand-scanner" => self.scan(cx, path, true),
             "exposure-sheet-in" => self.import_exposure_sheet(cx, path),
+            "sprite-sheet-in" => self.sheet_picked(cx, path),
+            "anim-sprites" => self.export_sheet(cx, path),
             "anim-cels" => self.export_cels(cx, path, pick.folders),
             "timelapse" => self.export_timelapse(cx, path),
             "anim-sequence" => self.export_animation(cx, path, false),

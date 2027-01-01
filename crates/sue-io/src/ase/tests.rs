@@ -384,7 +384,7 @@ fn other_files_with_the_extension_are_told_apart() {
 /// Cut short and changed files: an error or a picture, never more.
 #[test]
 fn damaged_files_never_hang_or_take_much_memory() {
-    let start = std::time::Instant::now();
+    let start = sue_core::clock::Instant::now();
     let pixels: Vec<u8> = (0..32).collect();
     let tiles = kit::file(
         head(32, 7),

@@ -281,11 +281,12 @@ impl Maker {
 fn filled([width, height]: [u32; 2], rgba: &[u8]) -> [u32; 4] {
     let (mut left, mut top, mut right, mut bottom) = (width, height, 0, 0);
     for (y, line) in rgba.chunks_exact(width.max(1) as usize * 4).enumerate() {
-        let solid = |pixel: &[u8]| pixel[3] > 0;
-        let Some(first) = line.chunks_exact(4).position(solid) else {
+        let pixels = line.as_chunks::<4>().0;
+        let solid = |pixel: &[u8; 4]| pixel[3] > 0;
+        let Some(first) = pixels.iter().position(solid) else {
             continue;
         };
-        let last = line.chunks_exact(4).rposition(solid).unwrap_or(first);
+        let last = pixels.iter().rposition(solid).unwrap_or(first);
         left = left.min(first as u32);
         right = right.max(last as u32 + 1);
         top = top.min(y as u32);
@@ -348,16 +349,16 @@ fn pack(sizes: &[[u64; 2]], gap: u64) -> (Vec<[u64; 2]>, [u64; 2]) {
     });
     // A few widths about the square's; fewer for very many frames.
     let tries = if sizes.len() > 2000 { 4 } else { 24 };
-    let mut best: Option<(u64, u64, Vec<[u64; 2]>, [u64; 2])> = None;
+    let mut best = None;
     for step in 0..=tries {
         let width = (side * (16 + step) / 16).max(widest);
         let (spots, size) = skyline(sizes, &order, width, gap);
         let score = (size[0] * size[1], size[0].max(size[1]));
-        if best.as_ref().is_none_or(|best| score < (best.0, best.1)) {
-            best = Some((score.0, score.1, spots, size));
+        if best.as_ref().is_none_or(|(least, _)| score < *least) {
+            best = Some((score, (spots, size)));
         }
     }
-    best.map_or((Vec::new(), [0, 0]), |best| (best.2, best.3))
+    best.map_or((Vec::new(), [0, 0]), |(_, best)| best)
 }
 
 /// Each box in its turn where its lower edge comes out highest on the

@@ -24,9 +24,9 @@ mod view;
 
 pub(crate) use bar::icon;
 pub(crate) use edit::Action;
-pub(crate) use export::{CutsExport, CutsJobs, Export, Store};
+pub(crate) use export::{CutsExport, CutsJobs, Data, Export, SheetForm, Store};
 #[cfg(test)]
-pub(crate) use export::{Kind, movie_tests::two_holds_arena};
+pub(crate) use export::{Kind, Size, movie_tests::two_holds_arena};
 pub(crate) use forms::archive_required;
 pub(crate) use playback::CelPeek;
 pub(crate) use playback::target::{TimingTarget, show_target};
@@ -121,6 +121,7 @@ pub(crate) const MENU: &[&str] = &[
     "anim.last",
     "anim.goto",
     "anim.label",
+    "anim.tag",
     "anim.drawing.key",
     "anim.drawing.breakdown",
     "anim.drawing.between",

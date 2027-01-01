@@ -13,7 +13,7 @@ use sue_core::{Arena, EntityId, Rate};
 use sue_io::{AnimationFormat, MovieFormat, MovieQuality, MovieSettings, MovieSound};
 
 use super::files::Pictures;
-use super::{Frames, write_animated, write_movie_output};
+use super::{Frames, SheetForm, Size, sheet, write_animated, write_movie_output};
 use crate::anim;
 use crate::panels::timeline::forms::{SequenceForm, valid_component};
 use crate::studio::exports::{Done, Steps, What, cannot};
@@ -42,15 +42,17 @@ pub(crate) struct Export {
 pub(crate) enum Kind {
     Movie(MovieFormat, MovieSettings),
     /// One animated picture, and its size unless it is the picture's own.
-    Animation(AnimationFormat, Option<[u32; 2]>),
+    Animation(AnimationFormat, Option<Size>),
     Sequence(SequenceForm),
+    /// The drawings in one picture.
+    Sheet(SheetForm),
 }
 
 impl Export {
     pub(crate) fn what(&self) -> What {
         match self.kind {
             Kind::Movie(..) => What::Movie,
-            Kind::Animation(..) => What::Animation,
+            Kind::Animation(..) | Kind::Sheet(_) => What::Animation,
             Kind::Sequence(_) => What::Sequence,
         }
     }
@@ -62,6 +64,7 @@ impl Export {
             Kind::Animation(AnimationFormat::Gif { .. }, _) => tr!("animated-gif"),
             Kind::Animation(AnimationFormat::Apng, _) => tr!("animated-png"),
             Kind::Animation(AnimationFormat::WebP, _) => tr!("animated-webp"),
+            Kind::Sheet(_) => tr!("sprite-sheet"),
             Kind::Sequence(form) => tr!(
                 "queue-sequence",
                 format = self.extension(form).to_ascii_uppercase()
@@ -150,7 +153,7 @@ impl Export {
     pub(crate) fn keeps_frames(&self) -> bool {
         match self.kind {
             Kind::Movie(format, _) => format != MovieFormat::Mp4H264,
-            Kind::Animation(..) => false,
+            Kind::Animation(..) | Kind::Sheet(_) => false,
             Kind::Sequence(_) => true,
         }
     }
@@ -169,6 +172,7 @@ impl Export {
                     .map(|(done, _)| done)
             }
             Kind::Animation(format, size) => write_animated(target, frames, *format, *size, steps),
+            Kind::Sheet(form) => sheet::write(target, frames, form, steps),
             Kind::Sequence(form) => {
                 let pictures = self.pictures(form, frames)?;
                 let extension = self.extension(form);
@@ -226,8 +230,12 @@ impl Export {
                     AnimationFormat::Apng => "apng=".to_owned(),
                     AnimationFormat::WebP => "webp=".to_owned(),
                 });
-                lines.extend(size.map(|[width, height]| format!("size={width} {height}")));
+                if let Some(Size { pixels, hard }) = size {
+                    lines.push(format!("size={} {}", pixels[0], pixels[1]));
+                    lines.push(format!("hard={hard}"));
+                }
             }
+            Kind::Sheet(form) => lines.push(format!("sheet={}", form.to_text())),
             Kind::Sequence(form) => {
                 lines.extend([
                     format!("sequence={}", form.extension()),
@@ -235,6 +243,7 @@ impl Export {
                     format!("prefix={}", form.prefix),
                     format!("numbers={} {}", form.first_number, form.digits),
                     format!("scale={}", form.scale),
+                    format!("hard={}", form.hard),
                     format!("crop={}", form.crop),
                     format!("paper={}", form.paper),
                     format!("layers={}", form.layers),
@@ -258,6 +267,9 @@ impl Export {
         };
         let flag = |key| get(key).and_then(|value| value.parse::<bool>().ok());
         let size = || get("size").and_then(pair::<u32>);
+        // A queue of an earlier build has no such line.
+        let hard = flag("hard").unwrap_or_default();
+        let sized = || size().map(|pixels| Size { pixels, hard });
         let rate = || {
             get("rate")
                 .and_then(pair::<u32>)
@@ -283,11 +295,13 @@ impl Export {
                 loops: loops.parse().ok().filter(|loops| *loops > 0),
                 dither: dither.parse().ok()?,
             };
-            Kind::Animation(format, size())
+            Kind::Animation(format, sized())
         } else if get("apng").is_some() {
-            Kind::Animation(AnimationFormat::Apng, size())
+            Kind::Animation(AnimationFormat::Apng, sized())
         } else if get("webp").is_some() {
-            Kind::Animation(AnimationFormat::WebP, size())
+            Kind::Animation(AnimationFormat::WebP, sized())
+        } else if let Some(sheet) = get("sheet") {
+            Kind::Sheet(SheetForm::from_text(sheet)?)
         } else {
             let extension = get("sequence")?;
             let [first_number, digits] = pair(get("numbers")?)?;
@@ -300,6 +314,7 @@ impl Export {
                 first_number,
                 digits,
                 scale: get("scale")?.parse().ok()?,
+                hard,
                 crop: flag("crop")?,
                 paper: flag("paper")?,
                 layers: flag("layers")?,

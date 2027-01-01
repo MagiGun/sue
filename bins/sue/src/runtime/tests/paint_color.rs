@@ -415,7 +415,7 @@ fn clip_studio_color_sets_import_and_export_as_gimp_palettes() {
     .unwrap();
     let import = control(
         &mut paint,
-        "Import a color set (GIMP .gpl, Clip Studio Paint .cls or a list of hex codes)",
+        "Import a color set (palette files, Aseprite files, and PNG and GIF pictures with a palette)",
     );
     click(&mut paint, import.center(), PointerButton::Primary);
     assert!(
@@ -431,7 +431,7 @@ fn clip_studio_color_sets_import_and_export_as_gimp_palettes() {
         sets_file(&paint)
     );
     let out = paint.root.join("warm.gpl");
-    let export = control(&mut paint, "Export this color set (GIMP .gpl)");
+    let export = control(&mut paint, "Export this color set");
     click(&mut paint, export.center(), PointerButton::Primary);
     assert!(paint.runtime.answer_pick(&out, &mut NoTextures, paint.now));
     paint.settle(4);

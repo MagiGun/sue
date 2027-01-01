@@ -13,6 +13,9 @@
 //!   in its format, as Clip Studio Paint does. When the canvas has more
 //!   than one layer by then, the first Save says the layers will be
 //!   merged into the picture (the canvas keeps them) and asks.
+//! - From an `.aseprite`, or saved as one: Save writes it back with its
+//!   layers and frames. When something would not be in it as it is on the
+//!   canvas, Save says what and asks, once for each answer.
 //!
 //! The window title names the file Save writes ([`SuePaint::save_title`]).
 
@@ -39,6 +42,9 @@ pub(crate) enum SaveTarget {
     /// The flat picture it was opened from, in its format; `merge_ok`
     /// once the person said its layers may be merged into it.
     Picture { path: PathBuf, merge_ok: bool },
+    /// An Aseprite file; `told` is what the person knows is not in it as
+    /// it is on the canvas.
+    Sprite { path: PathBuf, told: String },
 }
 
 impl SaveTarget {
@@ -48,7 +54,8 @@ impl SaveTarget {
             Self::Project(path)
             | Self::ClipAsk(path)
             | Self::Clip(path)
-            | Self::Picture { path, .. } => path,
+            | Self::Picture { path, .. }
+            | Self::Sprite { path, .. } => path,
         }
     }
 }
@@ -317,6 +324,7 @@ impl SuePaint {
         match self.save_targets.get(&picture).cloned() {
             Some(SaveTarget::Project(_)) => self.save_project(cx),
             Some(SaveTarget::Clip(path)) => self.write_clip(cx, picture, &path),
+            Some(SaveTarget::Sprite { path, told }) => self.write_ase(cx, picture, &path, &told),
             Some(target @ SaveTarget::ClipAsk(_)) => {
                 self.save_ask = Some(SaveAsk { picture, target });
             }
@@ -637,6 +645,9 @@ impl SuePaint {
             (Answer::Accept, SaveTarget::Picture { path, .. }) => {
                 self.write_picture(cx, picture, &path, true);
             }
+            (Answer::Accept, SaveTarget::Sprite { path, told }) => {
+                self.write_ase(cx, picture, &path, &told);
+            }
             (Answer::Alternate, target) => self.keep_in_project(cx, picture, target.path()),
             _ => {}
         }
@@ -746,6 +757,15 @@ impl SuePaint {
                     format = extension(path).to_ascii_uppercase()
                 ),
             ),
+            SaveTarget::Sprite { told, .. } => (
+                tr!("ase-save-title"),
+                tr!(
+                    "ase-save-review",
+                    file = file.as_str(),
+                    told = told.as_str()
+                ),
+                tr!("save"),
+            ),
             _ => (
                 tr!("save-clip-title"),
                 tr!("save-clip-message", file = file.as_str()),
@@ -756,7 +776,10 @@ impl SuePaint {
             .accept(accept)
             .alternate(tr!("save-keep-in-project"))
             .cancel();
-        let tone = if matches!(ask.target, SaveTarget::Picture { .. }) {
+        let tone = if matches!(
+            ask.target,
+            SaveTarget::Picture { .. } | SaveTarget::Sprite { .. }
+        ) {
             Tone::Warning
         } else {
             Tone::Info

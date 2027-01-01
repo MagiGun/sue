@@ -6,7 +6,7 @@ use sue_io::{AnimationFormat, MovieFormat, MovieSettings};
 
 use super::*;
 use crate::panels::timeline::forms::SequenceForm;
-use crate::panels::timeline::{Kind, two_holds_arena};
+use crate::panels::timeline::{Kind, Size, two_holds_arena};
 use crate::studio::{hold_export_starts, hold_exports_to};
 
 /// A folder for the work of one test, and the pictures it exports.
@@ -144,7 +144,10 @@ fn kinds() -> Vec<(&'static str, Kind)> {
                     loops: None,
                     dither: false,
                 },
-                Some([24, 17]),
+                Some(Size {
+                    pixels: [24, 17],
+                    hard: false,
+                }),
             ),
         ),
         ("Walk.webp", Kind::Animation(AnimationFormat::WebP, None)),

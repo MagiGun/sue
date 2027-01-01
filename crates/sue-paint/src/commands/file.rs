@@ -258,8 +258,23 @@ fn import_layers(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) 
         )
         .extensions(&[
             "clip", "psd", "psb", "png", "jpg", "jpeg", "jxl", "webp", "tif", "tiff", "exr", "bmp",
+            "aseprite", "ase",
         ])
         .many()
+        .starting_in(start),
+    ));
+}
+
+/// A picture cut into the cels of a new animation.
+fn import_sprites(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
+    let start = open_dir(paint, cx);
+    cx.request(ShellRequest::PickFile(
+        FilePick::open(
+            Some(me_id()),
+            "sprite-sheet-in",
+            &tr!("import-sprite-sheet"),
+        )
+        .extensions(&["png", "gif", "webp", "bmp", "tga", "qoi", "jxl"])
         .starting_in(start),
     ));
 }
@@ -785,6 +800,12 @@ pub(super) const COMMANDS: &[Command<SuePaint>] = &[
         import_layers,
     ),
     c(
+        "file.import.sprite_sheet",
+        "sprite-sheet-ellipsis",
+        "view-grid",
+        import_sprites,
+    ),
+    c(
         "file.import.batch",
         "batch-import-ellipsis",
         "folder-open",
@@ -832,6 +853,12 @@ pub(super) const COMMANDS: &[Command<SuePaint>] = &[
         "file.export.webp_animation",
         "animated-webp-ellipsis",
         "film",
+        export_animation,
+    ),
+    c(
+        "file.export.sprite_sheet",
+        "sprite-sheet-ellipsis",
+        "view-grid",
         export_animation,
     ),
     c("file.export.xdts", "export-xdts", "table", exposure_sheet),

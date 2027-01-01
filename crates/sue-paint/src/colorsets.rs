@@ -21,11 +21,14 @@
 //!
 //! A set is shared as a GIMP palette (`.gpl`), which GIMP, Krita, Inkscape
 //! and most painting programs read: Sue writes the names and marks each
-//! empty cell with a comment line that other programs skip. Sue reads
-//! GIMP palettes, lists of hex colors and Clip Studio Paint's color set
-//! files (`.cls`).
+//! empty cell with a comment line that other programs skip. It is written
+//! as the other palette files of [`sue_io::palettes`] too, and read from
+//! all of them, from Aseprite files and pictures with a palette, and from
+//! Clip Studio Paint's color set files (`.cls`).
 
 use std::path::{Path, PathBuf};
+
+use sue_io::palettes;
 
 use crate::color;
 
@@ -38,9 +41,13 @@ pub const FILE: &str = "color_sets.txt";
 /// How many empty cells a new set starts with: four rows of eight.
 pub const NEW_CELLS: usize = 32;
 
-/// The comment line that stands for an empty cell in a GIMP palette Sue
-/// writes. Other programs skip it, as every line that starts with `#`.
-pub const GPL_EMPTY: &str = "# Sue: empty cell";
+/// The files a set is read from.
+pub(crate) const FILES: &[&str] = &[
+    "gpl", "hex", "txt", "pal", "act", "ase", "aco", "cls", "aseprite", "png", "gif",
+];
+
+/// Those of [`FILES`] that are nothing but palettes.
+pub(crate) const PALETTES: &[&str] = &["gpl", "hex", "pal", "act", "aco", "cls"];
 
 /// One color of a set, with the name someone gave it (empty for none).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -330,72 +337,16 @@ pub(crate) struct Imported {
     pub cells: Vec<Cell>,
 }
 
-/// Reads a GIMP palette (a `Name:` line, then `R G B name` lines) or a
-/// list of hex colors.
-#[must_use]
-pub(crate) fn import(text: &str) -> Imported {
-    let mut imported = Imported::default();
-    for line in text.lines() {
-        let line = line.trim();
-        if line == GPL_EMPTY {
-            imported.cells.push(None);
-            continue;
-        }
-        if let Some(name) = line.strip_prefix("Name:") {
-            let name = name.trim();
-            if !name.is_empty() {
-                imported.name = Some(name.to_owned());
-            }
-            continue;
-        }
-        if line.is_empty() || line.starts_with('#') && line.len() != 7 && line.len() != 4 {
-            continue;
-        }
-        let mut words = line.split_whitespace();
-        let Some(first) = words.next() else {
-            continue;
-        };
-        if let Some(rgb) = hex_any(first) {
-            imported.cells.push(Some(Swatch::of(rgb)));
-            continue;
-        }
-        let numbers: Vec<Option<u8>> = line
-            .split_whitespace()
-            .take(3)
-            .map(|word| word.parse::<u8>().ok())
-            .collect();
-        if let [Some(r), Some(g), Some(b)] = numbers[..] {
-            let rgb = [r, g, b];
-            // The name is what follows the three numbers. Many programs
-            // write the hex code or "Untitled" there, which names nothing.
-            let name = line
-                .split_whitespace()
-                .skip(3)
-                .collect::<Vec<_>>()
-                .join(" ");
-            let unnamed = name.eq_ignore_ascii_case(&color::hex(rgb))
-                || name.eq_ignore_ascii_case("untitled");
-            imported.cells.push(Some(Swatch {
-                rgb,
-                name: if unnamed { String::new() } else { name },
-            }));
+impl From<palettes::Palette> for Imported {
+    fn from(palette: palettes::Palette) -> Self {
+        let cells = palette.cells.into_iter();
+        Self {
+            name: palette.name,
+            cells: cells
+                .map(|cell| cell.map(|(rgb, name)| Swatch { rgb, name }))
+                .collect(),
         }
     }
-    imported
-}
-
-/// `#rrggbb`, `rrggbb` or the short `#rgb`.
-fn hex_any(token: &str) -> Option<[u8; 3]> {
-    let digits = token.trim_start_matches('#');
-    if token.starts_with('#') && digits.len() == 3 && digits.is_ascii() {
-        let part = |at: usize| {
-            u8::from_str_radix(&digits[at..=at], 16)
-                .ok()
-                .map(|value| value * 17)
-        };
-        return Some([part(0)?, part(1)?, part(2)?]);
-    }
-    color::parse_hex(token)
 }
 
 /// Why a Clip Studio Paint color set could not be read.
@@ -505,31 +456,24 @@ pub(crate) fn import_cls(bytes: &[u8]) -> Result<Imported, ClsError> {
     Ok(Imported { name, cells })
 }
 
+/// `set` as a palette file of `kind`.
+///
+/// # Errors
+/// More colors than such a file holds.
+pub(crate) fn export(set: &ColorSet, kind: palettes::Kind) -> Result<Vec<u8>, String> {
+    let cells = set.cells.iter().cloned();
+    let cells: Vec<palettes::Cell> = cells
+        .map(|cell| cell.map(|swatch| (swatch.rgb, swatch.name)))
+        .collect();
+    palettes::write(kind, &set.name, &cells)
+}
+
 /// A GIMP palette of `set`: its names, and a comment line for each empty
 /// cell, so that Sue reads it back as it was and other programs read its
 /// colors.
 #[must_use]
-pub(crate) fn export_gpl(set: &ColorSet) -> String {
-    let name = set.name.replace(['\n', '\r'], " ");
-    let mut text = format!("GIMP Palette\nName: {name}\nColumns: 8\n#\n");
-    for cell in &set.cells {
-        match cell {
-            None => {
-                text.push_str(GPL_EMPTY);
-                text.push('\n');
-            }
-            Some(swatch) => {
-                let [r, g, b] = swatch.rgb;
-                let label = if swatch.name.is_empty() {
-                    color::hex(swatch.rgb)
-                } else {
-                    swatch.name.replace(['\n', '\r'], " ")
-                };
-                text.push_str(&format!("{r:3} {g:3} {b:3}\t{label}\n"));
-            }
-        }
-    }
-    text
+pub(crate) fn export_gpl(set: &ColorSet) -> Vec<u8> {
+    export(set, palettes::Kind::Gimp).unwrap_or_default()
 }
 
 impl ColorSets {
@@ -855,6 +799,10 @@ mod tests {
         assert!(parse(old).is_empty());
     }
 
+    fn import(text: &[u8]) -> Imported {
+        palettes::read("gpl", text).unwrap().into()
+    }
+
     #[test]
     fn gimp_palettes_round_trip_and_hex_lists_import() {
         let set = ColorSet {
@@ -866,7 +814,7 @@ mod tests {
             ],
         };
         let gpl = export_gpl(&set);
-        assert!(gpl.starts_with("GIMP Palette\nName: Mine\n"));
+        assert!(gpl.starts_with(b"GIMP Palette\nName: Mine\n"));
         assert_eq!(
             import(&gpl),
             Imported {
@@ -875,10 +823,10 @@ mod tests {
             }
         );
         // The hex code as the name names nothing.
-        let old = "GIMP Palette\nName: Old\nColumns: 8\n#\n255   0   0\t#ff0000\n";
+        let old = b"GIMP Palette\nName: Old\nColumns: 8\n#\n255   0   0\t#ff0000\n";
         assert_eq!(import(old).cells, vec![Some(Swatch::of([255, 0, 0]))]);
         assert_eq!(
-            import("#00ff00\n#123\nnot a color\n").cells,
+            import(b"#00ff00\n#123\nnot a color\n").cells,
             vec![
                 Some(Swatch::of([0, 255, 0])),
                 Some(Swatch::of([17, 34, 51]))

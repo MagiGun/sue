@@ -9,7 +9,7 @@ use sue_core::{Arena, EntityId};
 use sue_platform::fs;
 use sue_wm::{AppletContext, FilePick, ShellRequest};
 
-use super::{Export, Frames, Kind, animation_format};
+use super::{Export, Frames, Kind, Size, animation_format};
 use crate::anim;
 use crate::dialogs::{AnimDialog, Dialog};
 use crate::panels::timeline::forms::{Range, duration, retimed};
@@ -181,7 +181,10 @@ fn kind_for(settings: &AnimDialog, arena: &Arena, cut: EntityId) -> Option<(Kind
             let size = resized(own, form.source, form.size);
             let kind = Kind::Animation(
                 animation_format(form.kind, form.loops, form.dither),
-                Some(size),
+                Some(Size {
+                    pixels: size,
+                    hard: form.hard,
+                }),
             );
             (kind, form.range, form.camera)
         }
@@ -261,6 +264,8 @@ fn jobs(
             Kind::Movie(format, _) => {
                 (folder.join(format!("{name}.{}", format.extension())), false)
             }
+            // The cuts' dialogs offer none.
+            Kind::Sheet(_) => continue,
             Kind::Animation(..) => {
                 let AnimDialog::Animated(form) = settings else {
                     continue;

@@ -1,5 +1,6 @@
 //! Opening, importing, saving, exporting and printing pictures.
 
+pub(crate) mod aseprite;
 mod clip_review;
 mod comic;
 pub(crate) mod openexr;
@@ -444,14 +445,24 @@ impl SuePaint {
             .get_by_id(picture)
             .map_or_else(|_| tr!("picture"), |entity| entity.name().to_owned());
         let saves_clip = crate::clip_io::saves_clip(cx);
-        let types = save_as_types(saves_clip);
+        let mut types = save_as_types(saves_clip);
+        let mut extension = if saves_clip { "clip" } else { "sue" };
+        // A canvas of an Aseprite file is offered as one again.
+        if matches!(
+            self.save_targets.get(&picture),
+            Some(super::saving::SaveTarget::Sprite { .. })
+        ) && let Some(at) = types.iter().position(aseprite::is_type)
+        {
+            types[..=at].rotate_right(1);
+            extension = "aseprite";
+        }
         let start = self.last_dir.clone().unwrap_or_else(|| export_dir(cx));
         cx.request(ShellRequest::PickFile(
             FilePick::save(
                 Some(me_id()),
                 "save-as",
                 &tr!("save-as"),
-                &format!("{name}.{}", if saves_clip { "clip" } else { "sue" }),
+                &format!("{name}.{extension}"),
             )
             .for_document(picture)
             .types(types)
@@ -496,6 +507,10 @@ impl SuePaint {
         };
         if matches!(extension.as_str(), "psd" | "psb") {
             self.photoshop_copy(cx, picture, path, true);
+            return;
+        }
+        if matches!(extension.as_str(), "aseprite" | "ase") {
+            self.write_ase(cx, picture, path, "");
             return;
         }
         let options = RenderOptions {
@@ -677,6 +692,13 @@ impl SuePaint {
         }
         if has_extension(path, FONTS) {
             self.add_fonts(cx, &[path.to_path_buf()]);
+            return;
+        }
+        if has_extension(path, crate::colorsets::PALETTES) {
+            match sue_platform::fs::read(path) {
+                Ok(bytes) => self.open_palette(cx, path, &bytes),
+                Err(error) => cx.fail(tr!("cannot-read-it", error = crate::why(&error))),
+            }
             return;
         }
         let import = canvas_import(path);
@@ -874,7 +896,7 @@ impl SuePaint {
             && !matches!(at, Some(Landing::World(..)))
             // Layered Photoshop import lands beside the current layer.
             // Check its actual destination and layer count in open_layers.
-            && (at.is_some() || !bytes.starts_with(b"8BPS"))
+            && (at.is_some() || !(bytes.starts_with(b"8BPS") || aseprite::is(bytes)))
             && !self.layer_import_editable(&cx.world.arena, 1)
         {
             return Err(tr!("timeline-import-locked"));
@@ -904,6 +926,11 @@ impl SuePaint {
             self.place_model(cx, &name, model, at)?;
             return Ok(());
         }
+        // Adobe's swatch files share the ending of an Aseprite file.
+        if bytes.starts_with(b"ASEF") {
+            self.open_palette(cx, path, bytes);
+            return Ok(());
+        }
         if sue_io::openexr::is_exr(bytes) {
             if self.waits_for_exposure(path, &file, bytes, as_layer, at)? {
                 return Ok(());
@@ -913,7 +940,8 @@ impl SuePaint {
                 return self.open_exr(cx, path, &name, &file, bytes, as_layer);
             }
         }
-        let layered = bytes.starts_with(b"8BPS") || sue_io::clip::sniff(bytes);
+        let sprite = aseprite::is(bytes);
+        let layered = bytes.starts_with(b"8BPS") || sprite || sue_io::clip::sniff(bytes);
         let place = layered && as_layer && at.is_some() && self.picture().is_some();
         if layered && !place {
             // A multi-layer drop must update the insertion point too.
@@ -928,6 +956,8 @@ impl SuePaint {
             });
             if bytes.starts_with(b"8BPS") {
                 self.open_psd(cx, &name, &file, bytes, as_layer)?;
+            } else if sprite {
+                self.open_ase(cx, path, &name, bytes, as_layer)?;
             } else {
                 self.open_clip(cx, path, &name, &file, bytes, as_layer)?;
             }
@@ -954,7 +984,13 @@ impl SuePaint {
             mut metadata,
         } = if place {
             let mut metadata = sue_io::PhotoInfo::default();
-            let rgba = if bytes.starts_with(b"8BPS") {
+            let rgba = if sprite {
+                sue_io::ase::read(bytes)
+                    .and_then(|ase| {
+                        aseprite::flat(&ase, &name).ok_or_else(|| tr!("comic-cannot-place"))
+                    })
+                    .map_err(|error| tr!("cannot-open", file = file, error = crate::why(&error)))?
+            } else if bytes.starts_with(b"8BPS") {
                 let (source, features) = sue_io::psd::decode_psd_with_features(bytes)
                     .map_err(|error| tr!("cannot-open", file = file, error = crate::why(&error)))?;
                 metadata.icc_ignored = features.profile_ignored;
@@ -1727,6 +1763,7 @@ fn save_as_types(saves_clip: bool) -> Vec<FileType> {
             .iter()
             .map(|(what, extensions)| FileType::new(what, extensions)),
     );
+    types.push(FileType::new(&tr!("aseprite-file"), &["aseprite"]));
     types.extend([
         FileType::new(&tr!("photoshop-big-document"), &["psb"]),
         FileType::new(&tr!("photoshop-document"), &["psd"]),
