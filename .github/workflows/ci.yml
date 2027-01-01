@@ -52,8 +52,10 @@ jobs:
   # compiles only the crates it tests, and cargo-nextest gives every test a
   # process of its own: under `cargo test` the tests that start a whole Sue
   # wait for each other on one core. "sue 1/3" is the first third of the
-  # app's own tests. Sue is made for both kinds of Macs, and GitHub has few
-  # of each: a part that finds none within a quarter of an hour is dropped.
+  # app's own tests. Macs are few: GitHub gives five at once, which are
+  # these three, the iOS build and the package, and drops a job that finds
+  # none for long ("Re-run failed jobs" asks again). Its Intel Macs take
+  # several times as long.
   checks:
     name: Checks (${{ matrix.os }}, ${{ matrix.part }})
     needs: version
@@ -73,11 +75,9 @@ jobs:
           - { os: ubuntu-24.04, part: sue 3/3 }
           - { os: ubuntu-24.04, part: paint }
           - { os: ubuntu-24.04, part: "lint, crates", save: true }
-          - { os: macos-latest, part: sue 1/3, save: true }
-          - { os: macos-latest, part: sue 2/3 }
-          - { os: macos-26-intel, part: sue 3/3 }
-          - { os: macos-26-intel, part: "crates, paint" }
-          - { os: macos-26-intel, part: lint, save: true }
+          - { os: macos-latest, part: sue 1/2 }
+          - { os: macos-latest, part: sue 2/2 }
+          - { os: macos-latest, part: "lint, crates, paint", save: true }
     env:
       SUE_VERSION: ${{ needs.version.outputs.version }}
       NEXTEST: "0.9.152"
@@ -330,7 +330,7 @@ jobs:
     name: macOS packages
     if: github.event_name == 'workflow_dispatch'
     needs: version
-    runs-on: macos-26-intel
+    runs-on: macos-latest
     env:
       SUE_VERSION: ${{ needs.version.outputs.version }}
     steps:
