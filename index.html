@@ -4,10 +4,10 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Sue</title>
-  <meta name="description" content="Sue, the Singular Unified Engine: one creative environment for painting, comics, animation, writing and sound, on every device.">
+  <meta name="description" content="Sue: professional tools for illustration, comics and animation. Free, offline, and together in one place.">
   <meta property="og:title" content="Sue">
-  <meta property="og:description" content="One creative environment for painting, comics, animation, writing and sound, on every device.">
-  <meta property="og:image" content="https://magigun.github.io/sue/assets/sue_icon_512.png">
+  <meta property="og:description" content="Professional tools for illustration, comics and animation. Free, offline, and together in one place.">
+  <meta property="og:image" content="https://magigun.github.io/sue/assets/banner.webp">
   <link rel="icon" href="assets/sue_icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="assets/sue_icon_512.png">
   <style>
@@ -53,12 +53,12 @@
     }
     header .wrap { display: flex; align-items: center; gap: 20px; height: 60px; }
     .brand { display: flex; align-items: center; gap: 10px; font-weight: 600; text-decoration: none; color: var(--strong); }
-    .brand img { width: 28px; height: 28px; border-radius: 7px; }
+    .brand img { width: 28px; height: 28px; }
     nav { margin-left: auto; display: flex; gap: 18px; flex-wrap: wrap; }
     nav a { color: var(--muted); text-decoration: none; font-size: 15px; }
     nav a:hover { color: var(--strong); }
     .hero { padding: 88px 0 64px; text-align: center; }
-    .hero img { width: 120px; height: 120px; border-radius: 28px; box-shadow: 0 12px 40px rgba(0, 0, 0, 0.35); }
+    .hero img { width: 100%; height: auto; border-radius: 14px; }
     h1 { font-size: clamp(40px, 7vw, 64px); line-height: 1.05; margin: 28px 0 12px; color: var(--strong); letter-spacing: -0.02em; }
     .tagline { font-size: clamp(18px, 2.4vw, 21px); color: var(--muted); max-width: 640px; margin: 0 auto; }
     .motto { font-style: italic; color: var(--muted); margin: 18px auto 0; max-width: 560px; font-size: 15px; }
@@ -73,9 +73,10 @@
     section { padding: 56px 0; border-top: 1px solid var(--line); }
     h2 { font-size: 26px; margin: 0 0 8px; color: var(--strong); }
     .lead { color: var(--muted); margin: 0 0 28px; max-width: 720px; }
-    .grid { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); }
+    .grid { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(min(290px, 100%), 1fr)); }
     .card { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 20px; }
     .card h3 { margin: 0 0 6px; font-size: 17px; color: var(--strong); }
+    .card img { display: block; width: 100%; height: auto; border-radius: 8px; margin: 0 0 14px; }
     .card p { margin: 0; color: var(--muted); font-size: 15px; }
     .platforms { display: flex; flex-wrap: wrap; gap: 10px; margin: 0 0 24px; padding: 0; list-style: none; }
     .platforms li { border: 1px solid var(--line); border-radius: 999px; padding: 6px 14px; font-size: 14px; color: var(--muted); background: var(--panel); }
@@ -113,9 +114,9 @@
 
   <main id="top">
     <div class="wrap hero">
-      <img src="assets/sue_icon.svg" alt="Sue's icon: a girl's silhouette in black and white">
+      <img src="assets/banner.webp" width="1600" alt="Sue, professional tools for artists: brushes, color, layers, comics and animation around a painting of a whale">
       <h1>Sue</h1>
-      <p class="tagline">The Singular Unified Engine. One creative environment for painting, comics, animation, writing and sound, on every device you own.</p>
+      <p class="tagline">Professional tools for illustration, comics and animation. Free, offline, and together in one place.</p>
       <p class="motto">"A jack of all trades is a master of none, but oftentimes better than a master of one."</p>
       <div class="actions">
         <a class="button primary" href="https://github.com/MagiGun/sue/releases/latest">Download Sue</a>
@@ -128,23 +129,35 @@
     <section id="what">
       <div class="wrap">
         <h2>What it is</h2>
-        <p class="lead">Every tool in Sue works on the same project, so a picture, a page and a sound are the same things wherever you use them. Nothing is copied or converted between apps.</p>
+        <p class="lead">Sue is a studio for people who draw. Sketch an idea, paint it, lay it out as a comic or bring it to life, all in the same window. If you have used Clip Studio Paint you will feel at home, and Sue opens your <code>.clip</code> files and brushes.</p>
         <div class="grid">
           <div class="card">
-            <h3>Sue Paint</h3>
-            <p>Pressure-sensitive brushes, layers, vector lines, screen tones, filters and rulers, with comics, webtoons and frame-by-frame animation, laid out the way Clip Studio Paint users expect.</p>
+            <img src="assets/paint.webp" loading="lazy" alt="A lake at dusk being painted, with brushes, colors and layers around it">
+            <h3>Draw and paint</h3>
+            <p>Pens, pencils, chalk, watercolor and oils that answer to pressure and tilt, with layers, masks, rulers, selections, and lines you can correct after drawing them.</p>
           </div>
           <div class="card">
-            <h3>Sue Writer</h3>
-            <p>Write documents, novels, scripts and papers, then publish them as PDF, Word, EPUB and more.</p>
+            <img src="assets/endless.webp" loading="lazy" alt="One drawing at four depths: a house, a flower in its window, a ladybug on the flower and a night sky in one of its spots">
+            <h3>A canvas without an edge</h3>
+            <p>Zoom into the Endless Canvas for as long as you like and keep drawing. Every line stays sharp, and every brush works there.</p>
           </div>
           <div class="card">
-            <h3>One Hub</h3>
-            <p>Sue opens on a Hub of studios and tools with your recent, saved and unsaved work, and you can pin the one you use most to open first.</p>
+            <img src="assets/comic.webp" loading="lazy" alt="A comic page with frames, balloons, tones and text">
+            <h3>Make comics</h3>
+            <p>Frames, balloons, tones and lettering that stay editable, in stories of many pages, for print or for the screen.</p>
+          </div>
+          <div class="card">
+            <img src="assets/animation.webp" loading="lazy" alt="A bouncing ball with onion skin and the animation timeline">
+            <h3>Animate</h3>
+            <p>Cels, onion skin, an exposure sheet and a storyboard. Let Sue suggest inbetweens and carry colors on, then export a movie with sound.</p>
+          </div>
+          <div class="card">
+            <h3>Pixel art</h3>
+            <p>Whole pixels, clean thin lines, dithering and tiles without a seam. Opens and saves Aseprite files, and makes sprite sheets.</p>
           </div>
           <div class="card">
             <h3>Yours, offline</h3>
-            <p>No account and no cloud. Sue opens PNG, JPEG, JPEG XL, Photoshop and many more files, and its AI tools run on your own machine.</p>
+            <p>No account and no cloud. Sue opens PNG, JPEG, JPEG XL, Photoshop, Clip Studio Paint and many more files, and it is free software.</p>
           </div>
         </div>
       </div>
@@ -153,7 +166,7 @@
     <section id="download">
       <div class="wrap">
         <h2>Download</h2>
-        <p class="lead">Each release has a package for every system, with layouts made for computers, tablets and phones.</p>
+        <p class="lead">Each release has a package for every system, with layouts for computers, tablets and phones.</p>
         <ul class="platforms">
           <li>Windows: installer or portable, 64-bit, 32-bit and ARM</li>
           <li>macOS: Apple silicon and Intel</li>
@@ -161,7 +174,7 @@
           <li>Linux on Intel, ARM and RISC-V</li>
           <li>FreeBSD</li>
           <li>Android phones and tablets</li>
-          <li>iPhone and iPad</li>
+          <li>iPhone and iPad, to sign with your own Apple account</li>
         </ul>
         <a class="button primary" href="https://github.com/MagiGun/sue/releases/latest">Get the latest release</a>
         <a class="button" href="try/">Try Sue in your browser</a>
@@ -201,7 +214,7 @@
           </a>
           <a class="card" href="https://github.com/MagiGun/sue/blob/main/LICENSE">
             <h3>License</h3>
-            <p>The Sayn License: MIT with one more condition.</p>
+            <p>Free software under the AGPL 3.0 or later, with one added notice.</p>
           </a>
         </div>
       </div>
@@ -210,7 +223,7 @@
 
   <footer>
     <div class="wrap">
-      <span>Sue is made by MagiGun and the community, under the Sayn License.</span>
+      <span>Sue is made by MagiGun and the community. Free software under the AGPL.</span>
       <span><a href="https://github.com/MagiGun/sue">GitHub</a> &nbsp; <a href="https://discord.gg/h4Hp2bKrHd">Discord</a> &nbsp; <a href="https://github.com/MagiGun/sue/releases">Releases</a></span>
     </div>
   </footer>
