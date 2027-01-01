@@ -3039,6 +3039,21 @@ engine is `sue_picture::endless`, its canvas `sue-paint`'s
   larger than the tile by now changes little from pixel to pixel: its
   curves are cut up by how wide it fades, not by pixels, and it is worked
   out at every eighth pixel. So it takes no longer however near it is.
+- *Every brush.* A line of more than an even round tip has a `Brushed`:
+  the brush's number, what the pen did beside each knot, and the seed of
+  its chance. The brushes themselves are entities of the picture
+  (`store::with_brushes`), one for all lines drawn with them, tip pictures
+  and papers included. `sue_brush::replay` paints such a line from its
+  points at any size, always the same dabs, so a tile at any level shows
+  what was drawn. Dabs cost by their number and not by their size, so a
+  line far off is never replayed: `print` lays what it was seen to lay
+  closer in (a print made from the four tiles under it), or as an even
+  line as strong as its brush lays on average (`usual`, measured once for
+  each brush). Tiles show that even look at once (`Hurry`) and get their
+  grain when nothing else waits. A line being drawn is painted beside the
+  interface; where it is worked out anew (another level, a Shift line, a
+  correction) its last picture stays until the new one is there. Scatter
+  and spray turn with a line that is turned (`Making::turned`).
 - *On the screen.* `Tiles` paints on worker threads, what is in sight
   first and from the middle out, and shows what there is of other levels
   until a tile is ready. A frame sends new tiles for 2 ms at most. The

@@ -1046,9 +1046,11 @@ Once a canvas is open:
   - **What works there:** pens, pencils, brushes, airbrushes, the Eraser
     (set to Whole line it takes the lines it touches), the Figure tool
     with Lasso fill, the Eyedropper, Object, and the Hand, Zoom and Rotate
-    tools. A line has the color, width, opacity and softness of your
-    brush, but not its texture or tip picture. Layers have an opacity, a
-    blending mode, a lock and Clip to Layer Below.
+    tools. Every brush draws with its own tip, texture, scatter and pen
+    settings, and its lines can still be moved, scaled and turned later.
+    Brushes that mix paint lay their color without mixing it with what is
+    there. Layers have an opacity, a blending mode, a lock and Clip to
+    Layer Below.
   - **Lines you drew:** with the Object tool (Operation), click a line or
     draw a loop around some. Shift adds more or takes one away, Select
     All takes the whole layer. Drag the box to move them, a corner to

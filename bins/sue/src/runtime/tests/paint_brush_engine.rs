@@ -398,6 +398,89 @@ fn a_vector_layer_keeps_new_lines_on_the_engine() {
     }
 }
 
+/// Every brush that lays paint draws on a vector layer with all it has,
+/// its tip, its texture and its chance, and its line goes on to be a line:
+/// painted again it gives the very pixels drawn, and the Object tool moves
+/// it with its look.
+#[test]
+fn every_brush_draws_a_line_that_moves_on_a_vector_layer() {
+    use sue_paint::tools::Tool;
+    use sue_paint::vector;
+    let mut driver = PaintDriver::new("paint-vector-brushes");
+    driver.command("view.actual");
+    driver.command("layer.new.vector");
+    driver.settle(3);
+    let toolbox = sue_paint::tools::Toolbox::default();
+    let mut time = 50.0;
+    let mut wrong = Vec::new();
+    let mut checked = 0;
+    for tool in BRUSH_TOOLS {
+        for sub in toolbox.subs(tool) {
+            let preset = sue_paint::brush::engine::builtin(tool.id(), &sub.name);
+            if tool == Tool::Eraser || preset.is_none_or(|preset| preset.erase) {
+                continue;
+            }
+            let name = &sub.name;
+            driver.command(&pick(tool, name));
+            driver.settle(2);
+            let (layer, width, before) = top_layer(&driver);
+            let start = paint_middle(&driver.runtime) - vec2(160.0, 40.0);
+            let legs = swell(30, 8.0, 0.7);
+            let end = draw(&mut driver, start, &legs, Route::Pen, 0, &mut time);
+            driver.settle(2);
+            let of = |driver: &PaintDriver| {
+                let arena = &driver.runtime.engine.world.arena;
+                vector::lines(&vector::geometry(arena, layer))
+            };
+            let lines = of(&driver);
+            let drawn = top_layer(&driver).2;
+            if lines.len() != 1 || lines[0].engine.is_none() || drawn == before {
+                wrong.push(format!("{name}: {} lines", lines.len()));
+                continue;
+            }
+            let height = (drawn.len() / 4 / width) as u32;
+            let again = vector::render(&lines, width as u32, height).expect("it paints");
+            if again.bytes().unwrap() != drawn.as_slice() {
+                wrong.push(format!("{name}: others when painted again"));
+            }
+
+            // Picked and dragged down with the Object tool, away from the
+            // handles of its box.
+            driver.command("subtool.operation.Object");
+            let held = start + (end - start) * 0.3;
+            driver.drag(held, held, egui::PointerButton::Primary);
+            driver.settle(2);
+            driver.drag(held, held + vec2(0.0, 64.0), egui::PointerButton::Primary);
+            driver.settle(4);
+            let moved = top_layer(&driver).2;
+            let way = of(&driver)[0].samples[0].at[1] - lines[0].samples[0].at[1];
+            let down = (way.round() as usize) * width * 4;
+            let paint = |bytes: &[u8]| -> f64 { bytes.chunks(4).map(|px| f64::from(px[3])).sum() };
+            let (was, is) = (paint(&drawn), paint(&moved));
+            // What lies there now that did not go along with it.
+            let other: f64 = (drawn.chunks(4))
+                .zip(moved.get(down..).unwrap_or_default().chunks(4))
+                .map(|(a, b)| f64::from(a[3].abs_diff(b[3])))
+                .sum();
+            println!(
+                "{name}: moved {way:.1}, {:.3} as much, {:.3} other",
+                is / was,
+                other / was
+            );
+            if (way - 64.0).abs() > 1.0 || (is / was - 1.0).abs() > 0.1 {
+                wrong.push(format!("{name}: moved by {way}, {was} and {is}"));
+            }
+            driver.command("edit.undo");
+            driver.command("edit.undo");
+            driver.settle(2);
+            assert!(top_layer(&driver).2 == before, "{name}: undone");
+            checked += 1;
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    assert!(checked >= 50, "every brush: {checked}");
+}
+
 /// The rows of ink in `amount` (a layer `width` wide), each column's
 /// middle: where a horizontal line lies.
 fn middles(amount: &[u8], width: usize) -> Vec<f32> {

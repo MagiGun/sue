@@ -40,8 +40,9 @@ version:
 
 **Known limits.** A long scribble with a wide brush that mixes colors, on
 a canvas of 15,000 pixels a side, can still fall half a minute behind on a
-computer with two cores. Lines on an Endless Canvas have no brush texture
-yet. It is new: tell us how it goes with your pen and tablet.
+computer with two cores. On an Endless Canvas, brushes that mix paint lay
+their color without mixing it. It is new: tell us how it goes with your
+pen and tablet.
 
 **Before you update.** Projects of 0.0.83 open as they are. Animations
 of 0.0.82 and older do not: open and save them in 0.0.83 first. Sue
@@ -57,9 +58,11 @@ Writer and Sue VE are gone. Sue is now free software under the AGPL.
   pen stays as wide on the screen as it is, so one line can wind through
   any depth, in and out again, and is one step to undo. Places keeps a
   view under a name and takes you back to it, and Zoom Movie makes a
-  movie of the flight from one place to another. The pens, brushes,
-  erasers, figures, Lasso fill and the Eyedropper work there, with layers
-  and undo. The Object tool picks lines with a click or a loop around
+  movie of the flight from one place to another. Every brush draws there
+  with its own tip, texture and scatter: pencils, chalks, watercolors and
+  Decoration brushes stay as crisp when you zoom in as they were when you
+  drew them. Erasers, figures, Lasso fill and the Eyedropper work there
+  too, with layers and undo. The Object tool picks lines with a click or a loop around
   them, then moves, scales and turns them, and a copy can be pasted at
   any other depth. It saves as a Sue project, and Export View makes a PNG
   of what you see at 1, 2 or 4 times its size.
