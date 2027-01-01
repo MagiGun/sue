@@ -31,8 +31,9 @@ impl Drop for Bench {
 }
 
 impl Bench {
-    fn new() -> Self {
-        let dir = std::env::temp_dir().join(format!("sue-nodes-{}", std::process::id()));
+    /// `name` is that of the test: several run at once in one program.
+    fn new(name: &str) -> Self {
+        let dir = std::env::temp_dir().join(format!("sue-nodes-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let (mut arena, picture) = two_holds_arena(SIZE[0], SIZE[1]);
@@ -190,7 +191,7 @@ fn close(tile: &RasterTile2D, at: usize, within: f32, what: &str) {
 
 #[test]
 fn every_export_shows_the_output_and_none_changes_while_it_is_off() {
-    let mut bench = Bench::new();
+    let mut bench = Bench::new("every");
     let before = bench.all();
     bench.graph();
     assert!(nodes::active(&bench.arena, bench.picture));
@@ -272,7 +273,7 @@ fn every_export_shows_the_output_and_none_changes_while_it_is_off() {
 
 #[test]
 fn a_still_shows_the_output_at_the_playhead() {
-    let mut bench = Bench::new();
+    let mut bench = Bench::new("still");
     bench.graph();
     let options = crate::composite::RenderOptions {
         paper: true,
