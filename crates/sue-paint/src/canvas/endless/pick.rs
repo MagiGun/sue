@@ -179,6 +179,9 @@ enum Which {
 pub(crate) struct Picked {
     pub(super) pick: Option<Box<Pick>>,
     pub(super) reading: Option<JobHandle<Read>>,
+    /// All of this layer are to be picked, as soon as the last line drawn
+    /// is known too.
+    all: Option<EntityId>,
     /// What Tool Property asks of them.
     pub(super) restyling: Restyling,
 }
@@ -204,6 +207,7 @@ impl Picked {
     }
 
     fn stop_reading(&mut self) {
+        self.all = None;
         if let Some(reading) = self.reading.take() {
             reading.cancel();
         }
@@ -464,6 +468,12 @@ impl Plane {
     /// `true` when there is more to come.
     fn follow_pick(&mut self, whole: bool, held: bool) -> bool {
         self.take_pick();
+        if let Some(layer) = self.picked.all {
+            if whole {
+                self.read_pick(layer, Which::All, None);
+            }
+            return true;
+        }
         let Some(pick) = self.picked.pick.as_ref() else {
             return self.picked.reading.is_some();
         };
@@ -640,7 +650,8 @@ impl SuePaint {
             return;
         };
         if let Some(plane) = self.doc_mut().and_then(|doc| doc.endless.as_mut()) {
-            plane.read_pick(layer, Which::All, None);
+            plane.picked.stop_reading();
+            plane.picked.all = Some(layer);
         }
         crate::commands::select::take_up_object(self);
     }

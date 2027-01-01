@@ -40,6 +40,11 @@ impl SuePaint {
             return;
         }
         let Press { pos, viewport, .. } = *press;
+        let cuts = sub.tool == Tool::Eraser && Erase::of(sub.kind) == Erase::Intersection;
+        if !cuts && !matches!(sub.tool, Tool::Hand | Tool::Zoom | Tool::Eyedropper) {
+            // An eraser that lifted may be at work still.
+            self.finish_erasing(cx);
+        }
         match sub.tool {
             Tool::Hand => self.hand_press(press, &sub),
             Tool::Zoom => self.zoom_press(press, &sub),

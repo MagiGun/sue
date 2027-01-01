@@ -275,13 +275,6 @@ impl SuePaint {
         layer: egui::LayerId,
         cx: &mut AppletContext<'_>,
     ) {
-        let Some(asked) = self.later.as_ref().map(|later| later.asked) else {
-            return;
-        };
-        if ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
-            self.cancel_later(cx);
-            return;
-        }
         use egui::{Event, Key};
         // The hand goes round the canvas meanwhile.
         let hand = |event: &Event| {
@@ -294,6 +287,16 @@ impl SuePaint {
             )
         };
         let hand = ctx.input(|input| input.events.iter().any(hand));
+        if self.is_erasing() && !hand && self.engine_barrier(ctx, layer) {
+            self.finish_erasing(cx);
+        }
+        let Some(asked) = self.later.as_ref().map(|later| later.asked) else {
+            return;
+        };
+        if ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
+            self.cancel_later(cx);
+            return;
+        }
         if !asked && (hand || !self.engine_barrier(ctx, layer) || self.later_is_done(cx)) {
             return;
         }
@@ -381,6 +384,7 @@ impl SuePaint {
 
     /// Whatever changes the document next finds the edit done.
     pub(crate) fn settle_later(&mut self, cx: &mut AppletContext<'_>) {
+        self.finish_erasing(cx);
         let Some(later) = self.later.take() else {
             return;
         };

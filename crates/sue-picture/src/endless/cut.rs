@@ -12,11 +12,11 @@ use std::sync::Arc;
 use sue_core::{Arena, EntityId};
 
 use super::brush::{Brushed, Pen, Pens, ended};
-use super::cell::Cell;
-use super::index::World;
-use super::line::{Knot, Line, Piece, along, halves};
+use super::cell::{Cell, Map};
+use super::hit::is_touched;
+use super::index::{Layer, World};
+use super::line::{Knot, Line, Piece, along, halves, wider};
 use super::pick::{Placed, replace_in};
-use super::reach::Extent;
 use super::store;
 use crate::doc::Edit;
 
@@ -51,6 +51,112 @@ struct Sight<'a> {
     pixel: f64,
 }
 
+/// An eraser at one place, and how far its work there is. Each line it
+/// touches is looked at with all others as they were when it came there:
+/// nothing may change before the work is done.
+#[derive(Debug)]
+pub struct Cutting {
+    layer: EntityId,
+    cell: Cell,
+    at: [f64; 2],
+    radius: f64,
+    pixel: f64,
+    /// The lines that may be under it, the ones still to be looked at, the
+    /// first of them last.
+    left: Vec<Placed>,
+    /// The strokes of several parts that were looked at.
+    done: HashSet<i64>,
+    /// The last numbers given to what was cut from one line.
+    given: HashMap<i64, i64>,
+    cut: Cut,
+}
+
+impl Cutting {
+    /// A round eraser of `radius` at `at` of `cell`, of whose units a
+    /// pixel of the screen has `pixel`, over the lines of `layer`.
+    #[must_use]
+    pub fn new(
+        world: &World,
+        layer: EntityId,
+        cell: &Cell,
+        at: [f64; 2],
+        [radius, pixel]: [f64; 2],
+    ) -> Self {
+        let mut left = world.near_tip(layer, cell, &[Knot::new(at, radius); 2]);
+        left.reverse();
+        Self {
+            layer,
+            cell: cell.clone(),
+            at,
+            radius,
+            pixel,
+            left,
+            done: HashSet::new(),
+            given: HashMap::new(),
+            cut: Cut::default(),
+        }
+    }
+
+    /// Looks at the next lines, one at least, until `late` says so; `true`
+    /// when there is none left. `world` has to be as it was before.
+    pub fn go_on(&mut self, world: &World, late: &dyn Fn() -> bool) -> bool {
+        while let Some((home, line)) = self.left.pop() {
+            self.look(world, home, line);
+            if late() {
+                break;
+            }
+        }
+        self.left.is_empty()
+    }
+
+    /// What is to be done once there is no line left to look at.
+    #[must_use]
+    pub fn done(self) -> Cut {
+        self.cut
+    }
+
+    fn look(&mut self, world: &World, home: Arc<Cell>, line: Arc<Line>) {
+        if line.stroke().is_some_and(|all| self.done.contains(&all)) {
+            return;
+        }
+        let tip = [Knot::new(self.at, self.radius); 2];
+        if !is_touched(&home, &line, &self.cell, &tip) {
+            return;
+        }
+        if line.kind.is_filled() {
+            self.cut.filled = true;
+            return;
+        }
+        let parts = match line.stroke() {
+            Some(stroke) => {
+                self.done.insert(stroke);
+                world.parts(self.layer, stroke)
+            }
+            None => vec![(home, line)],
+        };
+        let sight = Sight {
+            cell: &self.cell,
+            pixel: self.pixel,
+        };
+        let Some(hit) = nearest(&parts, sight, self.at) else {
+            return;
+        };
+        let Some(layer) = world.layer(self.layer) else {
+            return;
+        };
+        let ends = [false, true].map(|ahead| crossing(layer, &parts, hit, ahead, sight));
+        let beside = |order: i64, given: &HashMap<i64, i64>| {
+            let room = order.div_euclid(Line::ROOM);
+            let last = given.get(&room).copied().unwrap_or(order);
+            layer.last_beside(order).max(last)
+        };
+        let first = beside(parts[0].1.order, &self.given);
+        if let Some(last) = take_between(&parts, ends, sight, first, &mut self.cut) {
+            self.given.insert(last.div_euclid(Line::ROOM), last);
+        }
+    }
+}
+
 impl World {
     /// What a round eraser of `radius` at `at` does to the lines of
     /// `layer` it touches: of each, what lies between the crossings with
@@ -66,42 +172,9 @@ impl World {
         radius: f64,
         pixel: f64,
     ) -> Cut {
-        let sight = Sight { cell, pixel };
-        let mut cut = Cut::default();
-        let mut done = HashSet::new();
-        for (home, line) in self.touched(layer, cell, [at, at], radius) {
-            if line.kind.is_filled() {
-                cut.filled = true;
-                continue;
-            }
-            let parts = match line.stroke() {
-                Some(stroke) if !done.insert(stroke) => continue,
-                Some(stroke) => self.parts(layer, stroke),
-                None => vec![(home, line)],
-            };
-            let Some(hit) = nearest(&parts, sight, at) else {
-                continue;
-            };
-            let crossed = |part: usize| self.crossings(layer, &parts, part, sight);
-            let here = crossed(hit.part);
-            let on = |part: usize| move |along: f64| Place { part, along };
-            // The last crossing before it and the first one after it, on
-            // another part of the stroke if need be.
-            let before = last(here.iter().copied().filter(|v| *v < hit.along))
-                .map(on(hit.part))
-                .or_else(|| {
-                    let mut before = (0..hit.part).rev();
-                    before.find_map(|part| last(crossed(part).into_iter()).map(on(part)))
-                });
-            let after = first(here.iter().copied().filter(|v| *v > hit.along))
-                .map(on(hit.part))
-                .or_else(|| {
-                    let mut after = hit.part + 1..parts.len();
-                    after.find_map(|part| first(crossed(part).into_iter()).map(on(part)))
-                });
-            self.take_between(layer, &parts, [before, after], sight, &mut cut);
-        }
-        cut
+        let mut cutting = Cutting::new(self, layer, cell, at, [radius, pixel]);
+        cutting.go_on(self, &|| false);
+        cutting.done()
     }
 
     /// The parts of `stroke`, in their order.
@@ -113,151 +186,6 @@ impl World {
             .unwrap_or_default();
         parts.sort_by_key(|(_, line)| line.order);
         parts
-    }
-
-    /// Where other lines of `layer` cross the part `part` of the stroke
-    /// `parts`, in curves from its start.
-    fn crossings(
-        &self,
-        layer: EntityId,
-        parts: &[Placed],
-        part: usize,
-        sight: Sight<'_>,
-    ) -> Vec<f64> {
-        let mut out = Vec::new();
-        let (home, line) = &parts[part];
-        let (Some(layer), Some(seen)) = (self.layer(layer), sight.cell.map(home)) else {
-            return out;
-        };
-        // A pixel of the screen in units of this part.
-        let pixel = sight.pixel * seen.scale;
-        let pieces: Vec<(Piece, [f64; 4])> =
-            line.pieces().map(|piece| (piece, room(&piece))).collect();
-        let whole = room(&line.knots);
-        for held in layer.cells.values() {
-            let Some(rect) = held.rect else {
-                continue;
-            };
-            let around = Extent {
-                cell: (*held.home).clone(),
-                rect,
-            }
-            .within(home);
-            if !meet(&whole, &around) {
-                continue;
-            }
-            let Some(map) = held.home.map(home) else {
-                continue;
-            };
-            for other in &held.lines {
-                if other.kind.erases() || parts.iter().any(|(_, part)| Arc::ptr_eq(part, other)) {
-                    continue;
-                }
-                let knots: Vec<Knot> = other.knots.iter().map(|knot| knot.mapped(&map)).collect();
-                let around = room(&knots);
-                if (around[2] - around[0]).max(around[3] - around[1]) < pixel {
-                    continue;
-                }
-                let ways = (knots.windows(3).step_by(2))
-                    .map(|knots| [knots[0], knots[1], knots[2]])
-                    .chain(ends(&knots, pixel * 0.5));
-                for way in ways {
-                    let around = room(&way);
-                    if !meet(&whole, &around) {
-                        continue;
-                    }
-                    for (at, (piece, room)) in pieces.iter().enumerate() {
-                        if meet(room, &around) {
-                            let on = [at as f64, at as f64 + 1.0];
-                            cross(piece, on, &way, pixel * 0.05, HALVES * 2, &mut out);
-                        }
-                    }
-                }
-            }
-        }
-        out
-    }
-
-    /// Takes what lies between `before` and `after` out of the stroke
-    /// `parts`; where there is none, up to its end.
-    fn take_between(
-        &self,
-        layer: EntityId,
-        parts: &[Placed],
-        [before, after]: [Option<Place>; 2],
-        sight: Sight<'_>,
-        cut: &mut Cut,
-    ) {
-        // Less than half a pixel is not worth a line.
-        let long = |home: &Cell, line: &Line| {
-            let pixel = sight.cell.map(home).map_or(0.0, |map| map.scale) * sight.pixel;
-            length(line) > pixel * 0.5
-        };
-        let mut left: Vec<(usize, Line)> = Vec::new();
-        if let Some(place) = before {
-            let (home, line) = &parts[place.part];
-            left.extend((0..place.part).map(|at| (at, (*parts[at].1).clone())));
-            left.extend(
-                stretch(line, 0.0, place.along)
-                    .filter(|line| long(home, line))
-                    .map(|line| (place.part, line)),
-            );
-            if let Some((_, line)) = left.last_mut()
-                && let Some(brushed) = &mut line.brushed
-                && brushed.goes_on
-            {
-                *brushed = Arc::new(Brushed {
-                    goes_on: false,
-                    ..(**brushed).clone()
-                });
-            }
-        }
-        let mut right: Vec<(usize, Line)> = Vec::new();
-        if let Some(place) = after {
-            let (home, line) = &parts[place.part];
-            let end = (line.knots.len() / 2) as f64;
-            right.extend(
-                stretch(line, place.along, end)
-                    .filter(|line| long(home, line))
-                    .map(|line| (place.part, line)),
-            );
-            right.extend((place.part + 1..parts.len()).map(|at| (at, (*parts[at].1).clone())));
-        }
-        if !left.is_empty() && !right.is_empty() {
-            // What was one line is two now. The second one lies where the
-            // first does, between the same lines.
-            let mut order = self.last_beside(layer, parts[0].1.order, &cut.left);
-            let count = right.len();
-            for (at, (_, line)) in right.iter_mut().enumerate() {
-                order += 1;
-                line.order = order;
-                line.part = if count > 1 { at as u32 + 1 } else { 0 };
-            }
-        }
-        let mut stays = HashSet::new();
-        for (part, line) in left.into_iter().chain(right) {
-            let (home, was) = &parts[part];
-            if line == **was {
-                stays.insert(part);
-            } else {
-                cut.left.push(store::settled(home, line));
-            }
-        }
-        let gone = (0..parts.len()).filter(|part| !stays.contains(part));
-        cut.gone.extend(gone.map(|part| parts[part].clone()));
-    }
-
-    /// The highest number that what was cut from the line numbered `order`
-    /// has, in `layer` or in `more`.
-    fn last_beside(&self, layer: EntityId, order: i64, more: &[(Cell, Line)]) -> i64 {
-        let end = Line::after(order);
-        self.layer(layer)
-            .into_iter()
-            .flat_map(|layer| layer.cells.values())
-            .flat_map(|held| held.lines.iter().map(|line| line.order))
-            .chain(more.iter().map(|(_, line)| line.order))
-            .filter(|other| (order..end).contains(other))
-            .fold(order, i64::max)
     }
 
     /// Takes the lines `gone` out of `layer` and lays `lines` down in it,
@@ -281,6 +209,233 @@ impl World {
         let numbers = gone.iter().map(|(_, line)| line.order).collect();
         replace_in(arena, edit, layer, homes, &numbers, lines)
     }
+}
+
+/// Something on the way along a line that may cross it.
+struct Beside<'a> {
+    line: &'a Line,
+    map: Map,
+    /// The box around it, in units of the line's own cell.
+    room: [f64; 4],
+    /// Its curves there, once they were asked for.
+    ways: Option<Vec<(Piece, [f64; 4])>>,
+    /// The curve of the line it was last held against.
+    on: Option<usize>,
+}
+
+impl Beside<'_> {
+    /// Its curves and its ends led on a little, where a pixel of the
+    /// screen is `pixel` units; nothing when it is smaller than one.
+    fn ways(&mut self, pixel: f64) -> &[(Piece, [f64; 4])] {
+        let (line, map) = (self.line, self.map);
+        self.ways.get_or_insert_with(|| {
+            let knots: Vec<Knot> = line.knots.iter().map(|knot| knot.mapped(&map)).collect();
+            let around = room(&knots);
+            if (around[2] - around[0]).max(around[3] - around[1]) < pixel {
+                return Vec::new();
+            }
+            (knots.windows(3).step_by(2))
+                .map(|knots| [knots[0], knots[1], knots[2]])
+                .chain(ends(&knots, pixel * 0.5))
+                .map(|way| (way, room(&way)))
+                .collect()
+        })
+    }
+}
+
+/// The first crossing of the stroke `parts` with another line of `layer`
+/// that there is from `hit` on, `ahead` or back.
+fn crossing(
+    layer: &Layer,
+    parts: &[Placed],
+    hit: Place,
+    ahead: bool,
+    sight: Sight<'_>,
+) -> Option<Place> {
+    let on = |part: usize| {
+        let (home, line) = &parts[part];
+        let along = if part == hit.part {
+            hit.along
+        } else if ahead {
+            0.0
+        } else {
+            (line.knots.len() / 2) as f64
+        };
+        let along = crossing_from(layer, parts, (&**home, &**line), along, ahead, sight)?;
+        Some(Place { part, along })
+    };
+    if ahead {
+        (hit.part..parts.len()).find_map(on)
+    } else {
+        (0..=hit.part).rev().find_map(on)
+    }
+}
+
+/// How far along `line`, whose numbers are in `home`, the first crossing
+/// from `from` on is, `ahead` or back, in curves from its start.
+///
+/// It is looked for from there outwards, a stretch at a time, and no
+/// further than it is: how many lines there are elsewhere is no matter.
+fn crossing_from(
+    layer: &Layer,
+    parts: &[Placed],
+    (home, line): (&Cell, &Line),
+    from: f64,
+    ahead: bool,
+    sight: Sight<'_>,
+) -> Option<f64> {
+    /// How long the first stretch is, in pixels, and how much longer each
+    /// one after it: far away, only what is large there matters.
+    const FIRST: f64 = 64.0;
+    const MORE: f64 = 1.1;
+    // A pixel of the screen in units of this part.
+    let pixel = sight.pixel * sight.cell.map(home)?.scale;
+    let count = line.knots.len() / 2;
+    let whole = wider(room(&line.knots), pixel);
+    let mut cells: HashSet<Cell> = HashSet::new();
+    let mut known: HashSet<*const Line> = HashSet::new();
+    let mut found: Vec<Beside<'_>> = Vec::new();
+    // Where the curve it is at is crossed.
+    let mut hits: (usize, Vec<f64>) = (usize::MAX, Vec::new());
+    let (mut at, mut long) = (from, FIRST * pixel);
+    while if ahead { at < count as f64 } else { at > 0.0 } {
+        let on = if ahead {
+            (at.floor() as usize).min(count - 1)
+        } else {
+            (at.ceil() as usize).saturating_sub(1)
+        };
+        if hits.0 != on {
+            hits = (on, Vec::new());
+        }
+        let piece = [0, 1, 2].map(|knot| line.knots[on * 2 + knot]);
+        let t = at - on as f64;
+        let step = (long / stretched(&piece).max(f64::MIN_POSITIVE)).max(1e-9);
+        let to = if ahead { t + step } else { t - step }.clamp(0.0, 1.0);
+        long *= MORE;
+        // The grid curves are cut on is no finer than that.
+        let way = between(&piece, [t.min(to), t.max(to)]);
+        let area = wider(room(&way), pixel + 1e-6);
+        layer.reaching(
+            home,
+            area,
+            pixel / 60.0,
+            |cell| cells.insert(cell.clone()),
+            |near| {
+                let [left, top, right, bottom] = near.room;
+                if (right - left).max(bottom - top) < pixel
+                    || near.line.kind.erases()
+                    || !meet(&whole, &near.room)
+                    || parts.iter().any(|(_, part)| Arc::ptr_eq(part, near.line))
+                    || !known.insert(Arc::as_ptr(near.line))
+                {
+                    return;
+                }
+                found.push(Beside {
+                    line: near.line,
+                    map: near.map,
+                    room: near.room,
+                    ways: None,
+                    on: None,
+                });
+            },
+        );
+        let around = room(&piece);
+        for beside in &mut found {
+            if beside.on == Some(on) || !meet(&area, &beside.room) {
+                continue;
+            }
+            beside.on = Some(on);
+            for (way, room) in beside.ways(pixel) {
+                if meet(&around, room) {
+                    let on = [on as f64, on as f64 + 1.0];
+                    cross(&piece, on, way, pixel * 0.05, HALVES * 2, &mut hits.1);
+                }
+            }
+        }
+        at = on as f64 + to;
+        // Those further on may have others before them.
+        let here = hits.1.iter().copied();
+        let hit = if ahead {
+            first(here.filter(|hit| *hit > from && *hit <= at))
+        } else {
+            last(here.filter(|hit| *hit < from && *hit >= at))
+        };
+        if hit.is_some() {
+            return hit;
+        }
+    }
+    None
+}
+
+/// Takes what lies between `before` and `after` out of the stroke
+/// `parts`; where there is none, up to its end. What is two lines after it
+/// has the numbers from after `order` on for the second one: the last of
+/// them, if so.
+fn take_between(
+    parts: &[Placed],
+    [before, after]: [Option<Place>; 2],
+    sight: Sight<'_>,
+    mut order: i64,
+    cut: &mut Cut,
+) -> Option<i64> {
+    // Less than half a pixel is not worth a line.
+    let long = |home: &Cell, line: &Line| {
+        let pixel = sight.cell.map(home).map_or(0.0, |map| map.scale) * sight.pixel;
+        length(line) > pixel * 0.5
+    };
+    let mut left: Vec<(usize, Line)> = Vec::new();
+    if let Some(place) = before {
+        let (home, line) = &parts[place.part];
+        left.extend((0..place.part).map(|at| (at, (*parts[at].1).clone())));
+        left.extend(
+            stretch(line, 0.0, place.along)
+                .filter(|line| long(home, line))
+                .map(|line| (place.part, line)),
+        );
+        if let Some((_, line)) = left.last_mut()
+            && let Some(brushed) = &mut line.brushed
+            && brushed.goes_on
+        {
+            *brushed = Arc::new(Brushed {
+                goes_on: false,
+                ..(**brushed).clone()
+            });
+        }
+    }
+    let mut right: Vec<(usize, Line)> = Vec::new();
+    if let Some(place) = after {
+        let (home, line) = &parts[place.part];
+        let end = (line.knots.len() / 2) as f64;
+        right.extend(
+            stretch(line, place.along, end)
+                .filter(|line| long(home, line))
+                .map(|line| (place.part, line)),
+        );
+        right.extend((place.part + 1..parts.len()).map(|at| (at, (*parts[at].1).clone())));
+    }
+    let two = !left.is_empty() && !right.is_empty();
+    if two {
+        // What was one line is two now. The second one lies where the
+        // first does, between the same lines.
+        let count = right.len();
+        for (at, (_, line)) in right.iter_mut().enumerate() {
+            order += 1;
+            line.order = order;
+            line.part = if count > 1 { at as u32 + 1 } else { 0 };
+        }
+    }
+    let mut stays = HashSet::new();
+    for (part, line) in left.into_iter().chain(right) {
+        let (home, was) = &parts[part];
+        if line == **was {
+            stays.insert(part);
+        } else {
+            cut.left.push(store::settled(home, line));
+        }
+    }
+    let gone = (0..parts.len()).filter(|part| !stays.contains(part));
+    cut.gone.extend(gone.map(|part| parts[part].clone()));
+    two.then_some(order)
 }
 
 fn first(places: impl Iterator<Item = f64>) -> Option<f64> {
@@ -324,12 +479,13 @@ fn apart(a: [f64; 2], b: [f64; 2]) -> f64 {
 
 /// How long a line is, near enough.
 fn length(line: &Line) -> f64 {
-    line.pieces()
-        .map(|[p, q, r]| {
-            let around = apart(p.at, q.at) + apart(q.at, r.at);
-            (2.0 * apart(p.at, r.at) + around) / 3.0
-        })
-        .sum()
+    line.pieces().map(|piece| stretched(&piece)).sum()
+}
+
+/// And one of its curves.
+fn stretched([p, q, r]: &Piece) -> f64 {
+    let around = apart(p.at, q.at) + apart(q.at, r.at);
+    (2.0 * apart(p.at, r.at) + around) / 3.0
 }
 
 /// The ends of a line led on a little, as far as the ink there reaches: a

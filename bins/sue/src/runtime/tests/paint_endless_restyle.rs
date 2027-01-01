@@ -375,16 +375,8 @@ fn picked_lines_are_flipped_and_turned_over() {
     }
 }
 
-/// The longest frame, without its painting, of restyling 20,000 lines at
-/// once and of erasing through them up to the crossings.
-#[test]
-#[ignore = "a benchmark: prints what other settings cost"]
-fn restyle_cost() {
-    let _english = sue_lang::scope(sue_lang::ENGLISH);
-    let mut eye = Eye::new("endless-restyle-cost");
-    let middle = eye.middle;
-    eye.stroke(&wave(middle, 200.0));
-    let like = vec![there(&eye)[0].1.clone()];
+/// 20,000 lines that go as those of `like` do, put into the picture.
+pub(super) fn fill(eye: &mut Eye, like: &[Line]) {
     let arena = &eye.driver.runtime.engine.world.arena;
     let layer = arena
         .iter()
@@ -395,12 +387,25 @@ fn restyle_cost() {
         .find(|layer| store::takes_lines(arena, *layer))
         .expect("a layer");
     let mut edit = sue_paint::doc::Edit::new("Lines");
-    for (cell, lines) in &many(3, &like) {
+    for (cell, lines) in &many(3, like) {
         edit = store::add(edit, layer, None, cell, lines).0;
     }
     let engine = &mut eye.driver.runtime.engine;
     let edit = sue_wm::ArenaEdit(edit);
     engine.history.apply(&mut engine.world, edit).unwrap();
+}
+
+/// The longest frame, without its painting, of restyling 20,000 lines at
+/// once and of erasing through them up to the crossings.
+#[test]
+#[ignore = "a benchmark: prints what other settings cost"]
+fn restyle_cost() {
+    let _english = sue_lang::scope(sue_lang::ENGLISH);
+    let mut eye = Eye::new("endless-restyle-cost");
+    let middle = eye.middle;
+    eye.stroke(&wave(middle, 200.0));
+    let like = vec![there(&eye)[0].1.clone()];
+    fill(&mut eye, &like);
     eye.driver.command("view.fit");
     object(&mut eye);
     eye.driver.command("select.all");

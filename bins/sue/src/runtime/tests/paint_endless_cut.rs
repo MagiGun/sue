@@ -1,10 +1,15 @@
 //! The eraser that takes lines up to an intersection, on an endless canvas:
-//! with plain and with whole brushes, far further in and in a turned view.
+//! with plain and with whole brushes, far further in and in a turned view,
+//! and a little of it in each frame where there are very many lines.
+
+use std::time::Duration;
 
 use egui::{Event, Pos2, Rect, Vec2, vec2};
+use sue_core::clock::Instant;
 use sue_paint::endless::{Cell, Line};
 
 use super::paint_endless::{Eye, Sight, lines, wave};
+use super::paint_endless_restyle::fill;
 
 pub(super) fn there(eye: &Eye) -> Vec<(Cell, Line)> {
     lines(&eye.driver.runtime.engine.world.arena)
@@ -209,4 +214,295 @@ fn ends_that_stick_out_go() {
     let told = eye.driver.runtime.shell.message();
     let why = "A filled shape has no line to cut. Erase it with Whole line.";
     assert_eq!(told, Some((why, false)));
+}
+
+/// Lines all over the middle, every second one across the others, and the
+/// eraser in hand.
+fn net(tag: &str) -> Eye {
+    let mut eye = Eye::new(tag);
+    let middle = eye.middle;
+    for at in -4..=4 {
+        let by = at as f32 * 22.0;
+        straight(
+            &mut eye,
+            middle + vec2(-130.0, by),
+            middle + vec2(130.0, by + 9.0),
+        );
+        straight(
+            &mut eye,
+            middle + vec2(by, -110.0),
+            middle + vec2(by + 9.0, 110.0),
+        );
+    }
+    eye.driver.command("subtool.eraser.Vector");
+    eye.driver.settle(4);
+    eye
+}
+
+/// A way through most of them.
+fn through(eye: &Eye) -> Vec<Pos2> {
+    (0..=8)
+        .map(|at| eye.middle + vec2(-105.0 + 26.0 * at as f32, -95.0 + 23.0 * at as f32))
+        .collect()
+}
+
+/// What is there but for the numbers, which only say what lies on what.
+fn looks(eye: &Eye) -> Vec<(Cell, Line)> {
+    let mut lines = there(eye);
+    for (at, (_, line)) in lines.iter_mut().enumerate() {
+        line.order = at as i64;
+    }
+    lines
+}
+
+/// Has what is cut take as many frames as there are lines and places.
+struct Slowly;
+
+impl Slowly {
+    fn new() -> Self {
+        sue_paint::cut_lines_for(Some(Duration::ZERO));
+        Self
+    }
+}
+
+impl Drop for Slowly {
+    fn drop(&mut self) {
+        sue_paint::cut_lines_for(None);
+    }
+}
+
+/// Goes on until the eraser that lifted is done; how many frames it took.
+fn wait(eye: &mut Eye) -> usize {
+    for frame in 0..2000 {
+        if !eye.driver.runtime.applets.holds_preview() {
+            return frame;
+        }
+        eye.driver.step(Vec::new());
+    }
+    panic!("the eraser comes to no end");
+}
+
+/// However little of it is done in a frame, the same is cut, in one step.
+#[test]
+fn erasing_a_little_in_each_frame_comes_to_the_same() {
+    let _english = sue_lang::scope(sue_lang::ENGLISH);
+    let mut eye = net("endless-cut-whole");
+    let (drawn, depth) = (there(&eye), steps(&eye));
+    let way = through(&eye);
+    over(&mut eye, &way);
+    assert!(!eye.driver.runtime.applets.holds_preview());
+    assert_eq!(steps(&eye), depth + 1);
+    let (cut, pixels) = (looks(&eye), eye.rest());
+    pixels.shot("erase-net-after");
+    assert!(cut.len() > drawn.len() + 10, "{}", cut.len());
+
+    let mut eye = net("endless-cut-slowly");
+    assert!(there(&eye) == drawn);
+    let slowly = Slowly::new();
+    over(&mut eye, &way);
+    // The pen is up, and most of it still to be done.
+    assert!(eye.driver.runtime.applets.holds_preview());
+    assert_eq!(steps(&eye), depth);
+    let frames = wait(&mut eye);
+    assert!(frames > 30, "{frames}");
+    assert_eq!(steps(&eye), depth + 1);
+    drop(slowly);
+    assert!(looks(&eye) == cut);
+    assert!(eye.rest() == pixels);
+    let left = there(&eye);
+    eye.driver.command("edit.undo");
+    assert!(there(&eye) == drawn);
+    eye.driver.command("edit.redo");
+    assert!(there(&eye) == left);
+}
+
+/// Whatever comes next finds it done: undo and redo, another tool, a press
+/// on a palette, a key, a line drawn, a second time over the lines, an
+/// agent, and Sue Paint left.
+#[test]
+fn what_comes_after_erasing_finds_it_done() {
+    let _english = sue_lang::scope(sue_lang::ENGLISH);
+    let mut eye = net("endless-cut-next");
+    let (drawn, depth) = (there(&eye), steps(&eye));
+    let way = through(&eye);
+    over(&mut eye, &way);
+    let (cut, pixels) = (looks(&eye), eye.rest());
+    eye.driver.command("edit.undo");
+    let _slowly = Slowly::new();
+    let begin = |eye: &mut Eye| {
+        assert!(there(eye) == drawn && steps(eye) == depth);
+        over(eye, &way);
+        assert!(eye.driver.runtime.applets.holds_preview());
+        assert!(there(eye) != drawn || steps(eye) == depth);
+    };
+    let back = |eye: &mut Eye, name: &str| {
+        assert!(!eye.driver.runtime.applets.holds_preview(), "{name}");
+        assert_eq!(steps(eye), depth + 1, "{name}");
+        assert!(looks(eye) == cut, "{name}");
+        eye.driver.command("edit.undo");
+    };
+
+    begin(&mut eye);
+    eye.driver.command("edit.undo");
+    assert!(there(&eye) == drawn && steps(&eye) == depth);
+    assert!(!eye.driver.runtime.applets.holds_preview());
+    eye.driver.command("edit.redo");
+    assert!(eye.rest() == pixels);
+    back(&mut eye, "redo");
+
+    begin(&mut eye);
+    eye.driver.command("subtool.pen.G-pen");
+    back(&mut eye, "another tool");
+    eye.driver.command("subtool.eraser.Vector");
+    eye.driver.settle(3);
+
+    begin(&mut eye);
+    let layer = eye.driver.rect_of("Layer 1").expect("the layer").center();
+    eye.driver
+        .step(vec![Event::PointerMoved(layer), Eye::press(layer, true)]);
+    back(&mut eye, "a palette");
+    eye.driver.step(vec![Eye::press(layer, false)]);
+    eye.driver.settle(3);
+
+    begin(&mut eye);
+    eye.driver.runtime.finish_edits();
+    back(&mut eye, "an agent");
+
+    begin(&mut eye);
+    eye.driver.step(vec![Event::Key {
+        key: egui::Key::F9,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: egui::Modifiers::NONE,
+    }]);
+    back(&mut eye, "a key");
+
+    // The next stroke of the same eraser waits for its turn.
+    begin(&mut eye);
+    let more = [
+        eye.middle + vec2(-90.0, 60.0),
+        eye.middle + vec2(-60.0, 75.0),
+    ];
+    over(&mut eye, &more);
+    assert!(eye.driver.runtime.applets.holds_preview());
+    wait(&mut eye);
+    assert_eq!(steps(&eye), depth + 2, "one after the other");
+    eye.driver.command("edit.undo");
+    back(&mut eye, "one after the other");
+
+    // A line goes on top of what is left.
+    begin(&mut eye);
+    eye.driver.command("subtool.pen.G-pen");
+    eye.driver.command("edit.undo");
+    eye.driver.command("subtool.eraser.Vector");
+    eye.driver.settle(2);
+    begin(&mut eye);
+    eye.driver.command("view.rotate_left");
+    back(&mut eye, "the view");
+}
+
+/// A second finger down takes the gesture back, whatever is done of it.
+#[test]
+fn erasing_given_up_half_way_puts_all_back() {
+    let _english = sue_lang::scope(sue_lang::ENGLISH);
+    let mut eye = net("endless-cut-cancel");
+    let (drawn, depth, before) = (there(&eye), steps(&eye), eye.rest());
+    let _slowly = Slowly::new();
+    let way = through(&eye);
+    eye.driver.step(vec![Event::PointerMoved(way[0])]);
+    eye.driver.step(vec![Eye::press(way[0], true)]);
+    for at in &way[1..] {
+        eye.driver.step(vec![Event::PointerMoved(*at)]);
+    }
+    for _ in 0..20 {
+        eye.driver.step(Vec::new());
+    }
+    assert!(there(&eye) != drawn);
+    eye.driver.command("edit.undo");
+    assert!(there(&eye) == drawn && steps(&eye) == depth);
+    eye.driver.step(vec![Eye::press(way[8], false)]);
+    assert!(!eye.driver.runtime.applets.holds_preview());
+    assert!(there(&eye) == drawn && steps(&eye) == depth);
+    assert!(eye.rest() == before);
+}
+
+/// Waits until all of a full canvas is drawn.
+fn quiet(eye: &mut Eye) {
+    let mut still = 0;
+    for _ in 0..100_000 {
+        std::thread::sleep(Duration::from_millis(4));
+        eye.driver.step(Vec::new());
+        let busy = eye.driver.ctx.has_requested_repaint();
+        still = if busy { 0 } else { still + 1 };
+        if still == 6 {
+            return;
+        }
+    }
+    panic!("never rests");
+}
+
+/// What the longest frame is where 20,000 lines lie on each other, plain
+/// and with a pencil's grain.
+#[test]
+#[ignore = "a benchmark: prints what erasing in a full picture costs"]
+fn erase_cost() {
+    let _english = sue_lang::scope(sue_lang::ENGLISH);
+    for pen in ["subtool.pen.G-pen", "subtool.pencil.Pencil"] {
+        let mut eye = Eye::new("endless-erase-cost");
+        let middle = eye.middle;
+        eye.driver.command(pen);
+        eye.driver.settle(3);
+        eye.stroke(&wave(middle, 200.0));
+        let like = vec![there(&eye)[0].1.clone()];
+        fill(&mut eye, &like);
+        eye.driver.command("view.fit");
+        eye.driver.command("subtool.eraser.Vector");
+        quiet(&mut eye);
+        let drawn = there(&eye).len();
+        let way: Vec<Pos2> = (0..=60)
+            .map(|at| middle - vec2(120.0, 0.0) + vec2(240.0, 30.0) * (at as f32 / 60.0))
+            .collect();
+        let mut cut = Vec::new();
+        for limit in [Some(Duration::MAX), None] {
+            sue_paint::wait_for_edits(sue_paint::Patience::Moment);
+            sue_paint::cut_lines_for(limit);
+            let mut frames = Vec::new();
+            let mut step = |eye: &mut Eye, events: Vec<Event>| {
+                let began = Instant::now();
+                eye.driver.step(events);
+                frames.push(began.elapsed());
+                std::thread::sleep(Duration::from_millis(4));
+            };
+            let began = Instant::now();
+            step(&mut eye, vec![Event::PointerMoved(way[0])]);
+            step(&mut eye, vec![Eye::press(way[0], true)]);
+            for at in &way[1..] {
+                step(&mut eye, vec![Event::PointerMoved(*at)]);
+            }
+            step(&mut eye, vec![Eye::press(way[60], false)]);
+            let lifted = began.elapsed();
+            while eye.driver.runtime.applets.holds_preview() {
+                step(&mut eye, Vec::new());
+            }
+            let (all, whole) = (frames.len(), began.elapsed());
+            frames.sort();
+            println!(
+                "{pen}, {drawn} lines, limit {}: longest {:?}, 99 of 100 under {:?}, \
+                 lifted after {lifted:?}, done after {whole:?}",
+                if limit.is_some() { "off" } else { "on" },
+                frames[all - 1],
+                frames[all * 99 / 100],
+            );
+            sue_paint::cut_lines_for(None);
+            sue_paint::wait_for_edits(sue_paint::Patience::NextStep);
+            cut.push(looks(&eye));
+            quiet(&mut eye);
+            eye.rest().shot("erase-cost");
+            eye.driver.command("edit.undo");
+            quiet(&mut eye);
+        }
+        assert!(cut[0] == cut[1]);
+        println!("{} lines after it", cut[0].len());
+    }
 }

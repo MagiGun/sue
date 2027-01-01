@@ -906,6 +906,7 @@ impl SueApplet for SuePaint {
             || self.quick_shown.is_some()
             || self.gpu_preview.is_some()
             || self.later_shows_preview()
+            || self.is_erasing()
             || matches!(
                 &self.dialog,
                 Some(crate::dialogs::Dialog::Filter(filter)) if filter.dirty
@@ -929,12 +930,14 @@ impl SueApplet for SuePaint {
             // What was under way is what there was to take back.
             return true;
         }
+        self.finish_erasing(cx);
         self.engine_before_edit(cx);
         self.settle_transform(cx);
         self.step_open(cx, redo)
     }
 
     fn before_leaving_history(&mut self, cx: &mut AppletContext<'_>) {
+        self.finish_erasing(cx);
         self.keep_left_behind(cx);
     }
 

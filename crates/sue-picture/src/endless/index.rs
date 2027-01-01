@@ -37,6 +37,15 @@ pub(super) struct Touch {
     bounds: [f32; 4],
 }
 
+/// A line that may reach a place, as it reads there.
+pub(super) struct Near<'a> {
+    pub line: &'a Arc<Line>,
+    pub home: &'a Arc<Cell>,
+    pub map: Map,
+    /// The box around it.
+    pub room: [f64; 4],
+}
+
 impl Touch {
     /// How it reads in `tile`, if it may show there.
     fn shown(&self, tile: &Cell) -> Option<Map> {
@@ -79,6 +88,9 @@ pub(super) struct Layer {
     /// Those of them that are parts of a stroke, by what the parts of one
     /// have in common ([`Line::stroke`]).
     pub strokes: HashMap<i64, Vec<Placed>>,
+    /// The highest number lines ever had in each room between two lines
+    /// ([`Line::ROOM`]) that what was cut from one went to.
+    between: HashMap<i64, i64>,
     far: Mutex<HashMap<Cell, Far>>,
     /// The cells still to be read, the last one first, when there was no
     /// time for all of them, and the state of the document they are of.
@@ -127,7 +139,7 @@ impl Change {
 
 /// What lines are sorted by: their number, and a line found twice next to
 /// itself.
-fn in_order(line: &Arc<Line>) -> (i64, usize) {
+pub(super) fn in_order(line: &Arc<Line>) -> (i64, usize) {
     (line.order, Arc::as_ptr(line) as usize)
 }
 
@@ -230,6 +242,7 @@ impl Layer {
             stamp: 0,
             lines: 0,
             strokes: HashMap::new(),
+            between: HashMap::new(),
             far: Mutex::default(),
             left: None,
             up: None,
@@ -268,6 +281,11 @@ impl Layer {
     fn put(&mut self, home: &Arc<Cell>, line: &Arc<Line>) {
         self.last = self.last.max(line.order);
         self.lines += 1;
+        if line.order.rem_euclid(Line::ROOM) != 0 {
+            let room = line.order.div_euclid(Line::ROOM);
+            let last = self.between.entry(room).or_insert(line.order);
+            *last = line.order.max(*last);
+        }
         if let Some(stroke) = line.stroke() {
             let parts = self.strokes.entry(stroke).or_default();
             parts.push((Arc::clone(home), Arc::clone(line)));
@@ -821,6 +839,114 @@ impl Layer {
             },
         );
         true
+    }
+
+    /// The highest number from `order` on that is taken before the one of
+    /// the next line.
+    pub fn last_beside(&self, order: i64) -> i64 {
+        let room = order.div_euclid(Line::ROOM);
+        self.between
+            .get(&room)
+            .map_or(order, |last| order.max(*last))
+    }
+
+    /// Goes through the cells whose lines may reach into `area` of `tile`
+    /// and tells `see` of each line in those that are `fresh`, some of
+    /// them more than once. Only the cells there are looked into, and none
+    /// so far in that it is under `least` units wide.
+    pub fn reaching<'a>(
+        &'a self,
+        tile: &Cell,
+        area: [f64; 4],
+        least: f64,
+        mut fresh: impl FnMut(&Cell) -> bool,
+        mut see: impl FnMut(Near<'a>),
+    ) {
+        // Cells as large as it: it meets four of them at most.
+        let wide = (area[2] - area[0]).max(area[3] - area[1]);
+        let up = (wide / CELL).log2().ceil();
+        let base = tile.at_level(tile.level - up.clamp(-50.0, 40.0) as i64);
+        let Some(map) = tile.map(&base) else {
+            return;
+        };
+        let [[left, top], [right, bottom]] =
+            [[area[0], area[1]], [area[2], area[3]]].map(|at| map.at(at));
+        let span = |from: f64, to: f64| {
+            let from = (from / CELL).floor() as i64;
+            from..=((to / CELL).floor() as i64).min(from.saturating_add(2))
+        };
+        let cells: Vec<(Cell, [f64; 2])> = span(top, bottom)
+            .flat_map(|y| span(left, right).map(move |x| [x, y]))
+            .map(|by| (base.beside(by), by.map(|v| v as f64 * CELL)))
+            .collect();
+        let mut look = |cell: &Cell, touches: &'a [Touch]| {
+            if touches.is_empty() || !fresh(cell) {
+                return;
+            }
+            // Most of them have their numbers in the same few cells.
+            let mut known: Option<(&Arc<Cell>, Option<Map>)> = None;
+            for touch in touches {
+                let map = match known {
+                    Some((home, map)) if Arc::ptr_eq(home, &touch.home) => map,
+                    _ => {
+                        let map = touch.home.map(tile);
+                        known = Some((&touch.home, map));
+                        map
+                    }
+                };
+                let Some(map) = map else {
+                    continue;
+                };
+                let [left, top, right, bottom] = touch.bounds.map(f64::from);
+                let ([left, top], [right, bottom]) = (map.at([left, top]), map.at([right, bottom]));
+                see(Near {
+                    line: &touch.line,
+                    home: &touch.home,
+                    map,
+                    room: [left, top, right, bottom],
+                });
+            }
+        };
+        // The cells above them and themselves.
+        let first = (tile.level - DEEP + 1).min(base.level);
+        for (level, held) in self.levels.range(first..=base.level) {
+            let mut known: Vec<Cell> = Vec::new();
+            for (cell, _) in &cells {
+                let above = cell.above((base.level - level) as u32);
+                if known.contains(&above) {
+                    continue;
+                }
+                let place = (above.x.clone(), above.y.clone());
+                look(&above, held.touch.get(&place).map_or(&[], Vec::as_slice));
+                known.push(above);
+            }
+        }
+        // And what is below, as long as there is anything.
+        let least = least * map.scale;
+        let mut left_to: Vec<(Cell, [f64; 2], f64)> = (cells.into_iter())
+            .map(|(cell, at)| (cell, at, CELL))
+            .collect();
+        while let Some((cell, at, wide)) = left_to.pop() {
+            let wide = wide * 0.5;
+            let place = (cell.x.clone(), cell.y.clone());
+            let under = self
+                .levels
+                .get(&cell.level)
+                .is_some_and(|level| level.under.contains_key(&place));
+            if !under || wide < least {
+                continue;
+            }
+            let inner = cell.below(1);
+            for by in [[0, 0], [1, 0], [0, 1], [1, 1]] {
+                let at = [0, 1].map(|axis| at[axis] + by[axis] as f64 * wide);
+                if at[0] > right || at[0] + wide < left || at[1] > bottom || at[1] + wide < top {
+                    continue;
+                }
+                let cell = inner.beside(by);
+                look(&cell, self.touching(&cell));
+                left_to.push((cell, at, wide));
+            }
+        }
     }
 
     /// Every line looked at itself that may show in `tile`, some more

@@ -7,8 +7,9 @@ use sue_core::EntityId;
 use super::CELL;
 use super::cell::Cell;
 use super::field::inside;
-use super::index::World;
+use super::index::{Near, UNDER, World, in_order};
 use super::line::{Knot, Line, Piece, around, bend, halves};
+use super::pick::Placed;
 
 /// How many times a curve is halved to look at it closely: from as large
 /// as they come down to a pixel.
@@ -26,40 +27,46 @@ impl World {
         [from, to]: [[f64; 2]; 2],
         radius: f64,
     ) -> Vec<(Arc<Cell>, Arc<Line>)> {
-        let span = |axis: usize| {
-            let least = from[axis].min(to[axis]) - radius;
-            let most = from[axis].max(to[axis]) + radius;
-            (least / CELL).floor() as i64..=(most / CELL).floor() as i64
+        let tip = [from, to].map(|at| Knot::new(at, radius));
+        let mut near = self.near_tip(layer, cell, &tip);
+        near.retain(|(home, line)| is_touched(home, line, cell, &tip));
+        near
+    }
+
+    /// The lines of `layer` it may touch on its way between the ends of
+    /// `tip`, by the boxes around them, in the order they were drawn.
+    pub(super) fn near_tip(&self, layer: EntityId, cell: &Cell, tip: &[Knot; 2]) -> Vec<Placed> {
+        /// Further in than that, a whole cell is less than what shows.
+        const LEAST: f64 = CELL / (1 << UNDER) as f64;
+        let Some(layer) = self.layer(layer) else {
+            return Vec::new();
         };
-        let mut out: Vec<(Arc<Cell>, Arc<Line>)> = Vec::new();
-        for y in span(1) {
-            for x in span(0) {
-                let tile = cell.beside([x, y]);
-                let [from, to] =
-                    [from, to].map(|at| [at[0] - x as f64 * CELL, at[1] - y as f64 * CELL]);
-                let tip = [from, to].map(|at| Knot::new(at, radius));
-                for (home, line) in self.lines_in(layer, &tile) {
-                    if line.kind.erases() || out.iter().any(|(_, known)| Arc::ptr_eq(known, &line))
-                    {
-                        continue;
-                    }
-                    let Some(map) = home.map(&tile) else {
-                        continue;
-                    };
-                    let hit = line
-                        .pieces()
-                        .map(|piece| piece.map(|knot| knot.mapped(&map)))
-                        .any(|piece| meets(&piece, &tip, HALVES));
-                    if hit
-                        || line.kind.is_filled() && holds(&line, |knot| knot.mapped(&map).at, from)
-                    {
-                        out.push((home, line));
-                    }
-                }
+        let mut out: Vec<Placed> = Vec::new();
+        let area = around(tip);
+        let see = |near: Near<'_>| {
+            let [left, top, right, bottom] = near.room;
+            let there = left <= area[2] && right >= area[0] && top <= area[3] && bottom >= area[1];
+            if there && !near.line.kind.erases() {
+                out.push((Arc::clone(near.home), Arc::clone(near.line)));
             }
-        }
+        };
+        layer.reaching(cell, area, LEAST, |_| true, see);
+        out.sort_by_key(|(_, line)| in_order(line));
+        out.dedup_by(|a, b| Arc::ptr_eq(&a.1, &b.1));
         out
     }
+}
+
+/// Whether the tip going between the ends of `tip`, in units of `cell`,
+/// touches `line`, whose numbers are in `home`.
+pub(super) fn is_touched(home: &Cell, line: &Line, cell: &Cell, tip: &[Knot; 2]) -> bool {
+    let Some(map) = home.map(cell) else {
+        return false;
+    };
+    line.pieces()
+        .map(|piece| piece.map(|knot| knot.mapped(&map)))
+        .any(|piece| meets(&piece, tip, HALVES))
+        || line.kind.is_filled() && holds(line, |knot| knot.mapped(&map).at, tip[0].at)
 }
 
 /// Whether the way of `eraser` (its numbers in `home`) comes over some of
