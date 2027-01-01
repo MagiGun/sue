@@ -1264,7 +1264,7 @@ copy-color-code = Copy { $hex }
 color-set-settings = Color set settings
 import-color-set-gimp-gpl-hex = Import a color set (GIMP .gpl or hex list)
 import-a-color-set = Import a Color Set
-export-color-set-gimp-gpl = Export this color set (GIMP .gpl)
+export-color-set-gimp-gpl = Export this color set
 export-the-color-set = Export the Color Set
 empty-add-drawing-color = Empty: add the drawing color with +
 colors-you-paint-show-here = Colors you paint with show here
@@ -3668,7 +3668,7 @@ rename-color-set-ellipsis = Rename Color Set...
 add-standard-set = Add Standard Set
 the-last-set-stays = The last color set cannot be deleted
 drag-to-reorder-sets = Drag to move the set
-import-color-set-files = Import a color set (GIMP .gpl, Clip Studio Paint .cls or a list of hex codes)
+import-color-set-files = Import a color set (palette files, Aseprite files, and PNG and GIF pictures with a palette)
 not-a-color-set-file = That file is not a color set Sue can read
 empty-set-add-drawing-color = This set is empty: add the drawing color with +
 empty-cell = Empty cell
@@ -7918,3 +7918,10 @@ cells-made = { $count ->
    *[other] { $count } frames of { $width } x { $height } px. Empty cells are left out.
 }
 cells-none = There is nothing in these cells.
+
+## Palette files
+palette-hex = Hex colors
+palette-pal = JASC palette
+palette-act = Color table
+palette-ase = Adobe swatches
+palette-aco = Photoshop swatches

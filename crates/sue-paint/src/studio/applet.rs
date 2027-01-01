@@ -487,6 +487,7 @@ impl SueApplet for SuePaint {
             || has_extension(path, &["cmc"])
             || has_extension(path, BRUSHES)
             || has_extension(path, FONTS)
+            || has_extension(path, crate::colorsets::PALETTES)
             || has_extension(path, &[crate::materials::pack::EXTENSION])
             || (self.present && self.picture().is_some() && canvas_import(path).is_some())
             || self.is_our_review(path)

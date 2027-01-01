@@ -694,6 +694,13 @@ impl SuePaint {
             self.add_fonts(cx, &[path.to_path_buf()]);
             return;
         }
+        if has_extension(path, crate::colorsets::PALETTES) {
+            match sue_platform::fs::read(path) {
+                Ok(bytes) => self.open_palette(cx, path, &bytes),
+                Err(error) => cx.fail(tr!("cannot-read-it", error = crate::why(&error))),
+            }
+            return;
+        }
         let import = canvas_import(path);
         if matches!(
             import,
@@ -917,6 +924,11 @@ impl SuePaint {
             let model = crate::model3d::import(bytes.to_vec(), &name, extension, &|_| None)
                 .map_err(|error| tr!("cannot-import", name = name, error = crate::why(&error)))?;
             self.place_model(cx, &name, model, at)?;
+            return Ok(());
+        }
+        // Adobe's swatch files share the ending of an Aseprite file.
+        if bytes.starts_with(b"ASEF") {
+            self.open_palette(cx, path, bytes);
             return Ok(());
         }
         if sue_io::openexr::is_exr(bytes) {

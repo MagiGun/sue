@@ -121,7 +121,7 @@ impl SuePaint {
                     back: tr!("keep-colors-back"),
                     name: format!("{}.gpl", file_name(&set.name)),
                     count: 1,
-                    source: KeepsakeSource::Bytes(colorsets::export_gpl(set).into_bytes()),
+                    source: KeepsakeSource::Bytes(colorsets::export_gpl(set)),
                 });
             }
         }
