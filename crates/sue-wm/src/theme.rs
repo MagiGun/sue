@@ -438,7 +438,9 @@ mod tests {
                     rect.width().max(rect.height()),
                     rect.width().min(rect.height()),
                 );
-                long == SLIDER_THUMB[1] && short == SLIDER_THUMB[0]
+                // Another test may show its interface on a screen whose
+                // points are no whole pixels, and edges go to those.
+                (long - SLIDER_THUMB[1]).abs() < 1.0 && (short - SLIDER_THUMB[0]).abs() < 1.0
             })
             .collect();
         assert_eq!(thin.len(), 2, "both handles: {handles:?}");
