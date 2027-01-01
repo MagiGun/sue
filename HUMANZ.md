@@ -3011,7 +3011,9 @@ raster layer painted by tools that lay whole pixels.
   filters like the others.
 - `sue_paint::pixel_art`: their side in the studio, and the tiled view
   (`tiled.rs`): a stroke is laid in copies, as a symmetry ruler does it,
-  so nothing costs more while it is off.
+  so nothing costs more while it is off. The copies lie far apart, so the
+  brush engine lands a stroke by the rows of tiles it touches inside the
+  layer (`sue_brush::paint::parts`), never by the box around them all.
 - `sue_io::ase`: Aseprite files, read and written from the public
   description of the format (`read`, `Ase::write`, `sniff`), with limits
   on size, frames and memory. Adobe's swatch files and the 3D text format
