@@ -900,6 +900,14 @@ fn animated_ui(ui: &mut Ui, form: &mut AnimatedForm, theme: &Theme) -> Outcome {
                 );
                 form.size = form.source.map(|side| side.saturating_mul(scale));
             });
+            grid.row(&tr!("form-size"), |ui| {
+                let [width, height] = form.size.map(|side| sue_lang::number(f64::from(side), 0));
+                help(
+                    ui,
+                    &tr!("size-in-pixels", width = width, height = height),
+                    theme,
+                );
+            });
         } else {
             grid.row(&tr!("form-width"), |ui| {
                 let mut width = form.size[0];
@@ -914,15 +922,14 @@ fn animated_ui(ui: &mut Ui, form: &mut AnimatedForm, theme: &Theme) -> Outcome {
                     form.set_width(width);
                 }
             });
+            grid.row(&tr!("form-height"), |ui| {
+                help(
+                    ui,
+                    &format!("{} px", sue_lang::number(f64::from(form.size[1]), 0)),
+                    theme,
+                );
+            });
         }
-        grid.row(&tr!("form-size"), |ui| {
-            let [width, height] = form.size.map(|side| sue_lang::number(f64::from(side), 0));
-            help(
-                ui,
-                &tr!("size-in-pixels", width = width, height = height),
-                theme,
-            );
-        });
         grid.row("", |ui| {
             tick(
                 ui,
