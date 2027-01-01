@@ -548,7 +548,7 @@ impl SuePaint {
                 .find(|info| info.id == layer)
                 .map_or([0, 0], |info| info.style.offset);
             let shift = |at: [f32; 2]| screen([at[0] + offset[0] as f32, at[1] + offset[1] as f32]);
-            let violet = marks::TRACE;
+            let [violet, _] = marks::trace_tones();
             if mode == 0 {
                 let [x, y] = offset.map(|value| value as f32);
                 let [x0, y0, x1, y1] = super::lines::seen_in(&view, viewport, size);

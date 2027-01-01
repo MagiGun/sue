@@ -14,7 +14,7 @@ use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 use std::time::Duration;
 
-use egui::{Color32, CornerRadius, Painter, Pos2, Rect, Stroke, StrokeKind, Vec2, pos2};
+use egui::{CornerRadius, Painter, Pos2, Rect, Stroke, StrokeKind, Vec2, pos2};
 use sue_core::clock::Instant;
 use sue_core::{Arena, EntityId, ReversibleTransaction};
 use sue_picture::correct::Widen;
@@ -863,7 +863,8 @@ impl SuePaint {
             .map(|[x, y]| place.view.to_screen(viewport, SIZE, pos2(x, y)))
             .collect();
         if points.len() > 1 {
-            let stroke = Stroke::new(marks::firm(theme), marks::TRACE);
+            let [trace, _] = marks::trace_tones();
+            let stroke = Stroke::new(marks::firm(theme), trace);
             painter.add(egui::Shape::line(points, stroke));
         }
     }
@@ -927,15 +928,16 @@ impl SuePaint {
             ];
         }
         let near = NEAR / f64::from(place.view.zoom);
+        let [trace, inside] = marks::trace_tones();
         for point in points(&world, layer, &place.cell, there(pos), near, seen) {
             let [x, y] = point.at.map(|v| v as f32);
             let at = place.view.to_screen(viewport, SIZE, pos2(x, y));
             let rect = Rect::from_center_size(at, Vec2::splat(marks::control_point(theme)));
             if point.corner {
-                painter.rect_filled(rect, CornerRadius::ZERO, marks::TRACE);
+                painter.rect_filled(rect, CornerRadius::ZERO, trace);
             } else {
-                let stroke = Stroke::new(marks::hair(theme), marks::TRACE);
-                painter.rect_filled(rect, CornerRadius::ZERO, Color32::WHITE);
+                let stroke = Stroke::new(marks::hair(theme), trace);
+                painter.rect_filled(rect, CornerRadius::ZERO, inside);
                 painter.rect_stroke(rect, CornerRadius::ZERO, stroke, StrokeKind::Inside);
             }
         }

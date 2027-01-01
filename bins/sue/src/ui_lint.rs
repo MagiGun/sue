@@ -248,6 +248,8 @@ const PICTURE: &[(&str, &str, Exempt)] = &[
     // A selection path's black and white: it lies on the picture, which
     // can be any color, so it is not the theme's.
     ("crates/sue-paint/src/canvas", "path_tones", Exempt::Colors),
+    // Correct Line's control points and its way, over the picture.
+    ("crates/sue-paint/src/canvas", "trace_tones", Exempt::Colors),
     // The black and white of an outline over the picture (the brush's
     // outline, its readout, the loupe) and the checker that stands for
     // the transparent color in the loupe, for the same reason.

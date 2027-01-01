@@ -21,8 +21,12 @@ pub(crate) fn grab_reach(density: sue_wm::ui::Density) -> f32 {
     density.min_hit() / 2.0
 }
 
-/// The color of Correct Line's control points and of the way it traces.
-pub(crate) const TRACE: Color32 = Color32::from_rgb(120, 160, 255);
+/// The color of Correct Line's control points and of the way it traces,
+/// and the white inside of a point that is no corner. They lie on the
+/// picture, as [`path_tones`] do.
+pub(crate) fn trace_tones() -> [Color32; 2] {
+    [Color32::from_rgb(120, 160, 255), Color32::WHITE]
+}
 
 /// How long, in points, the stalk of a frame's turning handle is.
 pub(crate) const STALK: f32 = 28.0;
