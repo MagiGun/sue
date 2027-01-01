@@ -1044,7 +1044,10 @@ Once a canvas is open:
     one, and the Object tool and the eraser for whole lines treat it as
     one line.
   - **What works there:** pens, pencils, brushes, airbrushes, the Eraser
-    (set to Whole line it takes the lines it touches), the Figure tool
+    (set to Whole line it takes the lines it touches; set to Erase up to
+    intersection it takes a line away between the lines that cross it on
+    either side, and a filled shape, which has no line to cut, stays),
+    the Figure tool
     with Lasso fill, the Eyedropper, Object, and the Hand, Zoom and Rotate
     tools. Every brush draws with its own tip, texture, scatter and pen
     settings, and its lines can still be moved, scaled and turned later.
@@ -1060,6 +1063,15 @@ Once a canvas is open:
     you saw them, so a tree from far out can be planted inside a window.
     An eraser line that touched only those lines goes along, and takes
     away what is under it in its new place too.
+  - **Other settings for lines you drew:** pick them, then see Tool
+    Property: Main color and Sub color (the wheel, or a code), Brush Size
+    (how wide the line is on the screen now, where it is widest), Opacity
+    and Brush shape. With several lines, In proportion keeps the thick
+    ones thicker than the thin ones; off, all get the same size. Turn off
+    Adjust line thickness when scaling to make lines larger without
+    making them thicker. The Edit menu's Flip Horizontal, Flip Vertical
+    and Rotate 180 Degrees turn the picked lines about the middle of
+    their box.
   - **What does not:** what needs pixels or a size, such as filters,
     selections, Fill, text, pasted pictures, timelines and comic pages.
     Those commands are gray, and say why.
@@ -1074,6 +1086,34 @@ Once a canvas is open:
   - **Zoom Movie:** keep two places or more, then Places, Zoom Movie. It
     flies from one to the other at a steady pace and saves it as a movie:
     wide, tall (for phones) or square, as long as you say.
+- **Pixel art** (File, New, Preset: one of the Pixel Art sizes, at the
+  end of the list): the canvas fills the window, every pixel has hard
+  edges from twice the size on, and the Pixel pen is in hand.
+  - **Drawing:** the groups named Pixel in Pen (Pixel pen, Dither pen,
+    Shade pen), Eraser, Figure, Fill and Auto Select lay whole pixels and
+    never half transparent ones. Pixel-perfect (Tool Property) takes the
+    corners out of a line of one pixel. Shift draws straight lines that
+    keep to even steps. Exact pixels makes one of any figure or fill.
+  - **Dithering:** the Dither pen and the Dither fill lay a pattern, as
+    full as Density says; Other color between puts the sub color in its
+    gaps. Dither in the Gradient tool and in a gradient layer makes every
+    pixel one of the two colors, never a mix.
+  - **Palettes:** the Shade pen steps the colors under it to the next
+    lighter one of the open Color Set, once a stroke; with the sub color
+    (X) to the next darker one. A row of shades ends where the colors
+    stop getting lighter, or at an empty cell. Edit, Pixel Art, Reduce
+    Colors gives a layer, a selection or the whole picture only colors of
+    the Color Set, or the best few there are in it. Color Set from Layer
+    and Color Set from Picture go the other way. Replace Main Color with
+    Sub Color Everywhere changes that one color in every layer and cel.
+  - **Shapes:** Edit, Pixel Art has Outline and Enlarge 2x, 3x and 4x, for
+    what is selected or the picture. When you turn a part (Ctrl+T),
+    Interpolation, Pixel art keeps its pixels hard and its lines whole;
+    Change Image Resolution has Keep pixels hard for the same. With Move
+    Layer in hand the arrow keys move by a pixel, with Shift by ten.
+  - **Tiles:** View, Tiled (Across, Down or Both) shows the picture
+    around itself. Strokes, fills, Lasso fill and figures that leave one
+    side come in at the other. Selections, text and gradients do not.
 - **Object** (O): click a vector line to pick it (Shift picks more), drag
   to move it, Delete to remove it. **Select layer** picks the layer under
   the pointer.

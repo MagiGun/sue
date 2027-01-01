@@ -2996,6 +2996,25 @@ cores (`SUE_CORES=2`, the process held to two of them) a canvas of about
 and all of them after 1.6 seconds. `SUE_SNAPSHOT_ONLY=crisp` shoots them
 at 300 % and 800 %.
 
+**Pixel art.** Nothing here is a mode of the picture: pixel art is a
+raster layer painted by tools that lay whole pixels.
+
+- `sue_brush::pixel`: tips of whole pixels (`PixelTip`, `PixelLine`),
+  dither patterns (`Dither`, `DitherMix`) and the steps between shades
+  (`Shades`). A brush with a pixel tip lays coverage of 0 or 1 only.
+  Patterns are fixed to the picture's pixels by the tip's origin, so
+  strokes, fills and gradients fit each other.
+- `sue_picture::pixel`: exact figures (`shape`), palettes and reduction
+  (`palette`), and edits that keep pixels whole (`edit`: outline, whole
+  multiples, and turning through Scale2x three times over).
+  `Filter::Reduce`, `Filter::ReplaceColor` and `Filter::Outline` are
+  filters like the others.
+- `sue_paint::pixel_art`: their side in the studio, and the tiled view
+  (`tiled.rs`): a stroke is laid in copies, as a symmetry ruler does it,
+  so nothing costs more while it is off.
+- Left out: selections, Move Layer, gradients and text do not wrap in the
+  tiled view, and replacing a color does not reach vector lines.
+
 **Endless Canvas.** A drawing without an edge or a deepest zoom. The
 engine is `sue_picture::endless`, its canvas `sue-paint`'s
 `canvas/endless.rs` and the folder beside it.
@@ -3081,6 +3100,23 @@ engine is `sue_picture::endless`, its canvas `sue-paint`'s
   however long the line is, however late the tiles are. What a part has
   under it of the parts before (`Under`) comes with the tiles, and until
   then from those of the level before.
+- *Numbers of lines.* `Line::after` leaves `Line::ROOM` (2^36) between two
+  lines; the parts of a stroke follow each other by 1. What a tool makes
+  out of a line gets numbers in that room, so it stays between the lines
+  it was between. New lines anywhere have to be numbered this way.
+- *Cutting.* `World::cut_at` (`endless/cut.rs`) finds the lines under a
+  round tip and where others cross them (boxes halved, then Newton) and
+  cuts the curves exactly there (`stretch`), so what is left has the
+  knots, pens and dabs it had; `Brushed::before` says how far along the
+  brush is where the second piece begins. `World::exchange` puts that in
+  the document, and `World::follow_some` reads only the cells it changed.
+- *Restyling.* `endless::restyle::Restyle` is what Tool Property asks.
+  Color, opacity and width change numbers; another brush runs the line
+  through the input pipeline again, pressed as hard at each place as the
+  line is wide there. While a control is held a worker makes a `World` of
+  the picked lines as they would look, shown in the place of the pick
+  (`canvas/endless/restyle.rs`); the document hears of it once, on
+  release.
 - *Lines in the hand.* The Object tool holds a `Pick`: the numbers of
   the lines and a `World` of those alone, painted by `Tiles` of its own.
   A drag only changes the view these are drawn with (`Turned::place`), so

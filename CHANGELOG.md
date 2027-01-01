@@ -23,6 +23,9 @@ version:
   dials for zoom and rotation, presets for profile pictures, banners and
   wallpapers, scanning on Windows, and a canvas composited on the
   graphics card.
+- **Pixel art.** Pens, figures and fills of whole pixels, dithering,
+  palettes a picture keeps to, and a view that repeats the picture for
+  tiles.
 - **Comics.** Text that fits its balloon, mixed styles in one text, a
   Story Editor, booklets, printing data for a fanzine, PDFs whose words
   can be searched, and `.clip` pages that keep more of their lettering.
@@ -64,8 +67,24 @@ Writer and Sue VE are gone. Sue is now free software under the AGPL.
   drew them. Erasers, figures, Lasso fill and the Eyedropper work there
   too, with layers and undo. The Object tool picks lines with a click or a loop around
   them, then moves, scales and turns them, and a copy can be pasted at
-  any other depth. It saves as a Sue project, and Export View makes a PNG
-  of what you see at 1, 2 or 4 times its size.
+  any other depth. Picked lines take another color, brush size, opacity
+  or brush from Tool Property, scale with or without their thickness, and
+  flip. The Eraser set to Erase up to intersection takes a line away
+  between the lines that cross it, so ends that stick out are gone in one
+  drag. It saves as a Sue project, and Export View makes a PNG of what
+  you see at 1, 2 or 4 times its size.
+- Pixel art. A Pixel group in Pen, Eraser, Figure, Fill, Gradient and
+  Auto Select draws in whole pixels, never half transparent: lines of one
+  pixel without doubled corners, even steps with Shift, circles and
+  curves that are right to the pixel. Dither pens, fills and gradients
+  use patterns of 2, 4 and 8 pixels that always fit each other. Edit,
+  Pixel Art reduces a picture to the open Color Set or to its best
+  colors, makes a Color Set from a layer or the picture, replaces a color
+  in every layer and cel at once, draws an outline of one pixel and
+  enlarges by 2, 3 or 4. The Shade pen steps colors along the Color Set.
+  View, Tiled repeats the picture around itself, and a stroke over one
+  side comes in at the other. New has canvases from 16 x 16 to 320 x 180
+  for it, and Move Layer goes by single pixels with the arrow keys.
 - Four more canvas sizes in New and on Sue START: Profile Picture
   (1000 x 1000), Banner (1500 x 500), Wallpaper (3840 x 2160) and Phone
   Wallpaper (1440 x 3200).
