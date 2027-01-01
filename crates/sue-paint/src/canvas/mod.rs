@@ -41,7 +41,7 @@ mod pick;
 mod place;
 mod pose_drop;
 pub(crate) mod puppet;
-mod shape;
+pub(crate) mod shape;
 pub(crate) use shape::FigureDraft;
 pub(crate) use status::ENDLESS_STEP;
 pub(crate) use tools::three::PoseControls;

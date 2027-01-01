@@ -78,6 +78,16 @@ pub(super) fn fill_properties(
         Some(&connected_hint),
         &mut sub.connected_only,
     );
+    if sub.mode == 0 {
+        rows.check(
+            ui,
+            "area-exact",
+            Category::Area,
+            &tr!("area-exact"),
+            Some(&tr!("area-exact-hint")),
+            &mut sub.exact,
+        );
+    }
     rows.anti_aliasing(ui, "area-anti-aliasing", &mut sub.area_aa);
     refer_rows(ui, rows, sub);
     if tool == Tool::Fill {

@@ -321,20 +321,26 @@ impl Tool {
                 plain("Lasso", 2),
                 plain("Polyline", 3),
                 // Stabilization starts off: the pen lays where it is.
-                SubTool::new(
-                    self,
-                    "Selection pen",
-                    4,
-                    tip(20.0, |t| t.size_by.pressure = false),
-                )
+                SubTool {
+                    area_aa: AntiAlias::Weak,
+                    ..SubTool::new(
+                        self,
+                        "Selection pen",
+                        4,
+                        tip(20.0, |t| t.size_by.pressure = false),
+                    )
+                }
                 .stabilization(0),
                 // Stabilization starts off: the pen lays where it is.
-                SubTool::new(
-                    self,
-                    "Erase selection",
-                    5,
-                    tip(20.0, |t| t.size_by.pressure = false),
-                )
+                SubTool {
+                    area_aa: AntiAlias::Weak,
+                    ..SubTool::new(
+                        self,
+                        "Erase selection",
+                        5,
+                        tip(20.0, |t| t.size_by.pressure = false),
+                    )
+                }
                 .stabilization(0),
                 // A lasso whose selection shrinks to what is drawn in it.
                 plain("Shrink selection", crate::select::SHRINK_SELECTION),
@@ -349,6 +355,11 @@ impl Tool {
                 plain("Refer Reference Layers", 0)
                     .tolerance(0.1)
                     .referring(Refer::Reference),
+                // Pixel art: the very color clicked, up to its last pixel.
+                SubTool {
+                    exact: true,
+                    ..plain("Pixel select", 0)
+                },
             ],
             Self::Eyedropper => vec![
                 // What is shown, all of it: nothing left out, the paper
@@ -382,11 +393,21 @@ impl Tool {
                 plain("Close and fill", CLOSE_AND_FILL).tolerance(0.1),
                 // Draw round colored areas: the gaps left in them fill.
                 plain("Paint unpainted area", PAINT_UNPAINTED),
+                // Pixel art: the very color clicked, up to its last pixel.
+                SubTool {
+                    exact: true,
+                    ..plain("Pixel fill", 0)
+                },
             ],
             Self::Gradient => gradients(),
             Self::Figure => {
                 let line = tip(6.0, |t| {
                     t.size_by.pressure = false;
+                });
+                // Pixel art: one pixel wide, whole pixels.
+                let pixel = tip(1.0, |t| {
+                    t.size_by.pressure = false;
+                    t.aa = crate::brush::AntiAlias::None;
                 });
                 vec![
                     SubTool::new(self, "Straight Line", 0, line),
@@ -411,6 +432,10 @@ impl Tool {
                     SubTool::new(self, "Continuous Curve", CONTINUOUS_CURVE, line),
                     SubTool::new(self, "Bezier Curve", BEZIER_CURVE, line),
                     SubTool::new(self, "Polygon", POLYGON, line),
+                    SubTool::new(self, "Pixel line", 0, pixel),
+                    SubTool::new(self, "Pixel curve", CURVE, pixel),
+                    SubTool::new(self, "Pixel rectangle", 1, pixel),
+                    SubTool::new(self, "Pixel ellipse", 2, pixel),
                 ]
                 .into_iter()
                 .chain(effect_line_tools())
@@ -892,6 +917,9 @@ pub struct SubTool {
     pub connected_only: bool,
     /// How Fill and Auto Select soften the edge of their area.
     pub area_aa: AntiAlias,
+    /// Fill and Auto Select take just the pixels they find; off, the area
+    /// goes one pixel under the lines around it.
+    pub exact: bool,
     /// The shape a selection or figure drag keeps (Aspect).
     pub aspect: Aspect,
     /// The Rotate sub tool turns in steps of this many degrees (Snap
@@ -1149,6 +1177,7 @@ impl SubTool {
             exclude: Exclude::default(),
             connected_only: true,
             area_aa: AntiAlias::None,
+            exact: false,
             aspect: Aspect::Free,
             angle_step: 0.0,
             editing_area_only: false,
@@ -1264,6 +1293,7 @@ impl SubTool {
             gap: self.gap,
             spread: self.spread,
             connected_only: self.connected_only,
+            exact: self.exact,
             antialias: self.area_aa,
         }
     }
@@ -2407,7 +2437,8 @@ mod tests {
             [
                 ("Direct draw".to_owned(), 10),
                 ("Saturated Line".to_owned(), 5),
-                ("Speed Line".to_owned(), 4)
+                ("Speed Line".to_owned(), 4),
+                ("Pixel".to_owned(), 4)
             ]
         );
         // Fill in Ver. 4's order, Lasso fill among them (A25V-22).
@@ -2423,7 +2454,8 @@ mod tests {
                 "Refer Only Editing Layer",
                 "Close and fill",
                 "Lasso fill",
-                "Paint unpainted area"
+                "Paint unpainted area",
+                "Pixel fill"
             ]
         );
         assert!(
@@ -2446,13 +2478,17 @@ mod tests {
             ["Continuous Curve", "Bezier Curve", "Polygon"],
             "{direct:?}"
         );
-        // Auto Select's three (CC-2), each looking at its own layers.
+        // Auto Select's three (CC-2), each looking at its own layers, then
+        // the one for pixel art.
         let refers: Vec<Refer> = toolbox
             .subs(Tool::AutoSelect)
             .iter()
             .map(SubTool::referred)
             .collect();
-        assert_eq!(refers, [Refer::Editing, Refer::All, Refer::Reference]);
+        assert_eq!(
+            refers,
+            [Refer::Editing, Refer::All, Refer::Reference, Refer::Editing]
+        );
         // Names of Sue's own for the two closest to product names.
         let pens: Vec<&str> = toolbox
             .subs(Tool::Pen)
@@ -2650,7 +2686,7 @@ mod tests {
         for _ in speed.clone() {
             assert!(one.delete_sub(Tool::Figure, speed.start));
         }
-        assert_eq!(one.slots()[figure].groups().len(), 2);
+        assert_eq!(one.slots()[figure].groups().len(), 3);
         // An Item Bank sub tool lands at the end of the group shown (the
         // Pen's own while its first sub tool is picked).
         let mut bank = Toolbox::default();

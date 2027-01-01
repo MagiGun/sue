@@ -16,6 +16,7 @@ use crate::canvas::fill::{AreaTarget, bounds_of};
 use crate::color;
 use crate::doc;
 use crate::fill;
+use crate::pixel_art::figure;
 use crate::rulers::{Rulers, Snap};
 use crate::select::{Aspect, Op, Selection};
 use crate::studio::later::takes_long;
@@ -111,7 +112,7 @@ impl Guides {
     /// perspective ruler's plane: upright (or toward the third vanishing
     /// point) and toward whichever vanishing point the drag heads most
     /// for. `None` without a perspective ruler that snaps.
-    fn perspective_box(&self, a: [f32; 2], c: [f32; 2]) -> Option<[[f32; 2]; 4]> {
+    pub(crate) fn perspective_box(&self, a: [f32; 2], c: [f32; 2]) -> Option<[[f32; 2]; 4]> {
         let perspective = self.rulers.perspective.as_ref().filter(|_| self.special)?;
         let count = perspective.points.len();
         if count == 0 {
@@ -282,7 +283,7 @@ pub(crate) fn outline(
 
 /// A rectangle in the unit box with corners rounded by `roundness`
 /// picture pixels, for a box of `size` picture pixels.
-fn rounded_box(roundness: f32, size: [f32; 2]) -> Vec<[f32; 2]> {
+pub(crate) fn rounded_box(roundness: f32, size: [f32; 2]) -> Vec<[f32; 2]> {
     let radius = roundness.max(0.0).min(size[0].min(size[1]) / 2.0);
     if radius < 0.5 {
         return vec![[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
@@ -306,7 +307,7 @@ fn rounded_box(roundness: f32, size: [f32; 2]) -> Vec<[f32; 2]> {
 
 /// A polygon of `corners` corners in the unit box, the first at the top,
 /// its corners rounded by `roundness` picture pixels for a box of `size`.
-fn polygon_points(corners: u32, roundness: f32, size: [f32; 2]) -> Vec<[f32; 2]> {
+pub(crate) fn polygon_points(corners: u32, roundness: f32, size: [f32; 2]) -> Vec<[f32; 2]> {
     let count = corners.clamp(3, 32) as usize;
     let at = |index: usize| {
         let angle =
@@ -489,10 +490,29 @@ pub(crate) struct Preview<'a> {
     /// The pointer, in picture pixels.
     pub pointer: Option<[f32; 2]>,
     pub shift: bool,
-    /// The current sub tool's Step of angle, in degrees (0 for none).
-    pub angle_step: f32,
+    /// The current sub tool.
+    pub sub: &'a SubTool,
     pub guides: &'a Guides,
+    /// How a figure of whole pixels shows; `None` where there are none
+    /// (an endless canvas).
+    pub pixels: Option<PixelLook>,
 }
+
+/// The colors a figure of whole pixels shows in, and the scale the
+/// picture is seen at.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct PixelLook {
+    /// Of its line.
+    pub line: egui::Color32,
+    /// Of its inside.
+    pub inside: egui::Color32,
+    /// Of both when it has only one.
+    pub zoom: f32,
+}
+
+/// The smallest scale a figure shows its pixels at: smaller, its line
+/// shows better.
+const PIXELS_FROM: f32 = 2.0;
 
 /// The width of a Figure's preview line on screen, as thin as the other
 /// tools' previews.
@@ -527,6 +547,39 @@ impl Preview<'_> {
         }
     }
 
+    /// How figures of `sub` show when it draws whole pixels and they are
+    /// large enough to see.
+    fn pixels_of(&self, sub: &SubTool) -> Option<PixelLook> {
+        self.pixels
+            .filter(|look| look.zoom >= PIXELS_FROM && figure::whole(sub))
+    }
+
+    /// The picture's pixels `quads` (`[x0, y0, x1, y1]`) in `color`.
+    fn quads(&self, quads: &[[i32; 4]], color: egui::Color32) {
+        let mut mesh = egui::Mesh::default();
+        for [x0, y0, x1, y1] in quads.iter().map(|quad| quad.map(|v| v as f32)) {
+            let first = mesh.vertices.len() as u32;
+            for corner in [[x0, y0], [x1, y0], [x1, y1], [x0, y1]] {
+                mesh.colored_vertex((self.screen)(corner), color);
+            }
+            mesh.add_triangle(first, first + 1, first + 2);
+            mesh.add_triangle(first, first + 2, first + 3);
+        }
+        self.painter.add(Shape::mesh(mesh));
+    }
+
+    /// The line `points` of `sub` as the pixels it lays, or `false`.
+    fn pixel_line(&self, sub: &SubTool, points: &[[f32; 2]]) -> bool {
+        let Some(look) = self.pixels_of(sub) else {
+            return false;
+        };
+        let Some(quads) = figure::line_quads(sub, points) else {
+            return false;
+        };
+        self.quads(&quads, look.line);
+        true
+    }
+
     /// A ring marking a corner, end or handle at `at` (picture pixels).
     fn ring(&self, at: [f32; 2]) {
         let center = (self.screen)(at);
@@ -555,6 +608,17 @@ impl Preview<'_> {
                 }
             }
             _ => {
+                if let Some(look) = self.pixels_of(sub) {
+                    let drawn = figure::drag(sub, a, b, self.shift, self.guides);
+                    if let Some([inside, line]) = figure::preview(sub, &drawn) {
+                        let both = outlined(sub);
+                        self.quads(&inside, if both { look.inside } else { look.line });
+                        self.quads(&line, look.line);
+                    } else {
+                        self.line(&drawn.knots, false);
+                    }
+                    return;
+                }
                 let outline = outline(sub, a, b, self.shift, self.guides);
                 self.line(&outline.points, outline.closed);
             }
@@ -567,7 +631,15 @@ impl Preview<'_> {
             (bend.from[0] + bend.to[0]) / 2.0,
             (bend.from[1] + bend.to[1]) / 2.0,
         ]);
-        self.line(&bend.line(pointer), false);
+        let pointer = if self.pixels.is_some() && figure::whole(&bend.sub) {
+            figure::corner(&bend.sub, pointer)
+        } else {
+            pointer
+        };
+        let line = bend.line(pointer);
+        if !self.pixel_line(&bend.sub, &line) {
+            self.line(&line, false);
+        }
         for end in [bend.from, bend.to, pointer] {
             self.ring(end);
         }
@@ -594,8 +666,13 @@ impl Preview<'_> {
         } else if let (Some(pointer), Some(last)) = (self.pointer, points.last()) {
             let pointer = if mode == POLYLINE {
                 self.guides.line_end(*last, pointer).unwrap_or_else(|| {
-                    line_constrained(*last, pointer, self.angle_step, self.shift)
+                    line_constrained(*last, pointer, self.sub.angle_step, self.shift)
                 })
+            } else {
+                pointer
+            };
+            let pointer = if self.pixels.is_some() && figure::whole(self.sub) {
+                figure::corner(self.sub, pointer)
             } else {
                 pointer
             };
@@ -608,7 +685,10 @@ impl Preview<'_> {
             .zip(&line)
             .map(|(h, p)| if h[0].is_nan() { *p } else { *h })
             .collect();
-        self.line(&corner_line(mode, &line, &handles, false), false);
+        let line = corner_line(mode, &line, &handles, false);
+        if !self.pixel_line(self.sub, &line) {
+            self.line(&line, false);
+        }
         for corner in points {
             self.ring(*corner);
         }
@@ -626,6 +706,43 @@ pub(crate) fn line_constrained(
     let mut line = SubTool::new(Tool::Figure, "", 0, crate::brush::Tip::default());
     line.angle_step = step_degrees;
     constrained(&line, from, to, shift)
+}
+
+/// What a filled Figure dragged between `ends` covers on a picture of
+/// `size`, its outline `shape`, and the box it is in.
+fn filled_area(
+    sub: &SubTool,
+    [from, to]: [[f32; 2]; 2],
+    shift: bool,
+    guides: &Guides,
+    shape: &Outline,
+    size: [u32; 2],
+) -> (Selection, [f32; 4]) {
+    let to = constrained(sub, from, to, shift);
+    let (min, max) = (
+        [from[0].min(to[0]), from[1].min(to[1])],
+        [from[0].max(to[0]), from[1].max(to[1])],
+    );
+    let mut area = Selection::new(size[0], size[1]);
+    let plain = guides.perspective_box(from, to).is_none();
+    let (rectangle, ellipse) = (matches!(sub.mode, 1 | 3), matches!(sub.mode, 2 | 4));
+    if plain && rectangle && sub.roundness < 0.5 {
+        let clamp = |value: f32, limit: u32| value.round().clamp(0.0, limit as f32) as u32;
+        area.rect(
+            [
+                clamp(min[0], size[0]),
+                clamp(min[1], size[1]),
+                clamp(max[0], size[0]),
+                clamp(max[1], size[1]),
+            ],
+            Op::Replace,
+        );
+    } else if plain && ellipse {
+        area.ellipse([min[0], min[1], max[0], max[1]], Op::Replace);
+    } else {
+        area.polygon(&shape.points, Op::Replace);
+    }
+    (area, [min[0], min[1], max[0], max[1]])
 }
 
 impl SuePaint {
@@ -648,21 +765,34 @@ impl SuePaint {
             .doc()
             .map(|doc| Guides::of(&cx.world.arena, doc))
             .unwrap_or_default();
-        let shape = outline(sub, [from.x, from.y], [to.x, to.y], shift, &guides);
-        let mut points = shape.points.clone();
-        if shape.closed
-            && let Some(first) = points.first().copied()
-        {
-            points.push(first);
-        }
-        if !filled(sub) {
+        let ends = [[from.x, from.y], [to.x, to.y]];
+        // The line, the same one by its corners, and the area filled with
+        // the box it is in.
+        let (points, knots, area) = if figure::whole(sub) {
+            let drawn = figure::drag(sub, ends[0], ends[1], shift, &guides);
+            let area = drawn.inside.filter(|_| filled(sub)).map(|block| {
+                let runs = block.runs(size);
+                let area = Selection::from_runs(size[0], size[1], &runs, |_, _| 255);
+                (area, block.bounds().map(|v| v as f32))
+            });
+            (drawn.line, drawn.knots, area)
+        } else {
+            let shape = outline(sub, ends[0], ends[1], shift, &guides);
+            let area = filled(sub).then(|| filled_area(sub, ends, shift, &guides, &shape, size));
+            let mut points = shape.points;
+            if shape.closed {
+                points.extend(points.first().copied());
+            }
+            (points.clone(), points, area)
+        };
+        let Some((mut area, [left, top, right, low])) = area else {
             // On a vector layer the figure is laid as one vector line.
-            if self.figure_on_vector(&points, sub.mode != 2, sub, cx) {
+            if self.figure_on_vector(&knots, sub.mode != 2, sub, cx) {
                 return;
             }
             self.stroke_line(points, sub, cx);
             return;
-        }
+        };
         let Ok(info) = self.paintable(&cx.world.arena) else {
             return;
         };
@@ -674,30 +804,6 @@ impl SuePaint {
         } else {
             self.drawing_color()
         });
-        let to = constrained(sub, [from.x, from.y], [to.x, to.y], shift);
-        let (min, max) = (
-            [from.x.min(to[0]), from.y.min(to[1])],
-            [from.x.max(to[0]), from.y.max(to[1])],
-        );
-        let mut area = Selection::new(size[0], size[1]);
-        let plain = guides.perspective_box([from.x, from.y], to).is_none();
-        let (rectangle, ellipse) = (matches!(sub.mode, 1 | 3), matches!(sub.mode, 2 | 4));
-        if plain && rectangle && sub.roundness < 0.5 {
-            let clamp = |value: f32, limit: u32| value.round().clamp(0.0, limit as f32) as u32;
-            area.rect(
-                [
-                    clamp(min[0], size[0]),
-                    clamp(min[1], size[1]),
-                    clamp(max[0], size[0]),
-                    clamp(max[1], size[1]),
-                ],
-                Op::Replace,
-            );
-        } else if plain && ellipse {
-            area.ellipse([min[0], min[1], max[0], max[1]], Op::Replace);
-        } else {
-            area.polygon(&shape.points, Op::Replace);
-        }
         if let Some(selection) = self.doc().and_then(|doc| doc.selection.as_ref()) {
             area.hold_to(selection);
         }
@@ -728,10 +834,10 @@ impl SuePaint {
                 return;
             }
             let filled_rect = [
-                (min[0] - offset[0] as f32).floor() as i32 - 1,
-                (min[1] - offset[1] as f32).floor() as i32 - 1,
-                (max[0] - offset[0] as f32).ceil() as i32 + 1,
-                (max[1] - offset[1] as f32).ceil() as i32 + 1,
+                (left - offset[0] as f32).floor() as i32 - 1,
+                (top - offset[1] as f32).floor() as i32 - 1,
+                (right - offset[0] as f32).ceil() as i32 + 1,
+                (low - offset[1] as f32).ceil() as i32 + 1,
             ];
             self.stroke_line_over(points, sub, cx, Some((before, filled_rect)));
             return;
@@ -813,7 +919,12 @@ impl SuePaint {
             .map(|point| [point[0] - offset[0] as f32, point[1] - offset[1] as f32])
             .collect();
         // The figure's line on the brush engine (a vector line keeps it).
-        let line = crate::vector::figure_engine_line(&local, plain, [rgb, other], false);
+        let line = if figure::whole(sub) {
+            let tip = (plain, figure::tip(sub, false));
+            crate::vector::figure_pixel_line(&local, tip, [rgb, other], false)
+        } else {
+            crate::vector::figure_engine_line(&local, plain, [rgb, other], false)
+        };
         // Vector lines are kept whole, not cut by the selection.
         let clip = shifted
             .filter(|_| !vector)

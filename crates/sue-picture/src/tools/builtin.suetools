@@ -33,6 +33,8 @@ group	Auto Select
 sub	auto_select	Refer Only Editing Layer
 sub	auto_select	Refer Other Layers
 sub	auto_select	Refer Reference Layers
+group	Pixel
+sub	auto_select	Pixel select
 tool	Eyedropper	eyedropper	I
 group	Eyedropper
 sub	eyedropper	Obtain Display Color
@@ -162,6 +164,8 @@ sub	fill	Refer Only Editing Layer
 sub	fill	Close and fill
 sub	figure	Lasso fill
 sub	fill	Paint unpainted area
+group	Pixel
+sub	fill	Pixel fill
 tool	Gradient	gradient	G
 group	Gradient
 sub	gradient	Drawing Color to Transparent
@@ -200,6 +204,11 @@ sub	figure	Speed Line
 sub	figure	Scattered speed line
 sub	figure	Dark speed line
 sub	figure	Rain
+group	Pixel
+sub	figure	Pixel line
+sub	figure	Pixel curve
+sub	figure	Pixel rectangle
+sub	figure	Pixel ellipse
 tool	Frame Border	frame_border	U
 group	Frame Border
 sub	frame_border	Rectangle Frame

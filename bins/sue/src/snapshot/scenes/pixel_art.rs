@@ -8,7 +8,8 @@ use super::super::Tour;
 
 pub(super) fn scenes(tour: &mut Tour<'_>) -> Result<(), String> {
     picture(tour, 48, 32);
-    pens(tour)
+    pens(tour)?;
+    figures(tour)
 }
 
 /// Opens a small picture with a figure on it, fitted to the canvas.
@@ -65,6 +66,26 @@ fn lift(tour: &mut Tour<'_>, at: [f32; 2]) {
         modifiers: Modifiers::NONE,
     }]);
     tour.settle();
+}
+
+/// The Pixel ellipse as it is dragged out and as it lies, filled, with a
+/// selection of whole pixels over it.
+fn figures(tour: &mut Tour<'_>) -> Result<(), String> {
+    picture(tour, 48, 32);
+    tour.paint_command("subtool.figure.Pixel_ellipse");
+    drag(tour, &[[-230.0, -130.0], [90.0, 120.0]], true);
+    tour.shoot("pixel-ellipse-live")?;
+    lift(tour, [90.0, 120.0]);
+    tour.paint_command("subtool.fill.Pixel_fill");
+    drag(tour, &[[-70.0, 0.0]], false);
+    tour.paint_command("subtool.selection.Ellipse");
+    drag(tour, &[[-40.0, -60.0], [180.0, 100.0]], true);
+    tour.shoot("pixel-selection-live")?;
+    lift(tour, [180.0, 100.0]);
+    tour.shoot("pixel-selection")?;
+    tour.paint_command("select.none");
+    tour.settle();
+    Ok(())
 }
 
 /// The Pixel pen at one pixel, a round one of five under the pointer, and

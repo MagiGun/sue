@@ -6,6 +6,7 @@
 
 use super::*;
 
+mod figures;
 mod pens;
 
 /// Sue Paint with a small picture open, fitted to the canvas.

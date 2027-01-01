@@ -309,6 +309,9 @@ pub struct AreaSettings {
     /// Only pixels joined to the one clicked (Apply to connected pixels
     /// only); off, every like pixel of the picture.
     pub connected_only: bool,
+    /// Just these pixels, none of the lines around them: nothing is
+    /// tucked under those.
+    pub exact: bool,
     /// The edge of the area, hard or softened.
     pub antialias: AntiAlias,
 }
@@ -320,6 +323,7 @@ impl Default for AreaSettings {
             gap: 0,
             spread: 0,
             connected_only: true,
+            exact: false,
             antialias: AntiAlias::None,
         }
     }
@@ -480,8 +484,16 @@ fn scale_area(region: &[bool], width: u32, height: u32, spread: i32) -> Vec<bool
     if spread >= 0 {
         return dilate(region, width, height, 1 + spread.unsigned_abs());
     }
-    let tucked = dilate(region, width, height, 1);
-    let outside: Vec<bool> = tucked.iter().map(|inside| !inside).collect();
+    scale_exactly(&dilate(region, width, height, 1), width, height, spread)
+}
+
+/// `region` grown by `spread` pixels or, below nothing, shrunk by as
+/// many, with nothing tucked under its lines.
+fn scale_exactly(region: &[bool], width: u32, height: u32, spread: i32) -> Vec<bool> {
+    if spread >= 0 {
+        return dilate(region, width, height, spread.unsigned_abs());
+    }
+    let outside: Vec<bool> = region.iter().map(|inside| !inside).collect();
     dilate(&outside, width, height, spread.unsigned_abs())
         .into_iter()
         .map(|outside| !outside)

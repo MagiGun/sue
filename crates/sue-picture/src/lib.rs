@@ -59,6 +59,7 @@ pub mod manga;
 pub mod model3d;
 pub mod movie;
 pub mod nodes;
+pub mod pixel;
 pub mod print;
 pub mod proof;
 pub mod psd_io;

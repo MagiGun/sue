@@ -70,6 +70,7 @@ mod modifier_keys;
 mod pages;
 mod panels;
 mod phone;
+mod pixel_art;
 mod prefs;
 mod scan;
 pub mod simple;
@@ -87,8 +88,8 @@ pub mod view;
 pub use sue_picture::{
     anim, avatar, blend, brush, camera, color, colorize, composite, correct, cuts, decoration,
     depth, doc, effects, endless, exr, figure, fill, filters, gradient, gradient_map, hand_scan,
-    inks, manga, model3d, movie, nodes, print, proof, psd_io, quick, ramp, review, rulers, select,
-    shading, story, templates, three, timelapse, tools, transform, vector, warp,
+    inks, manga, model3d, movie, nodes, pixel, print, proof, psd_io, quick, ramp, review, rulers,
+    select, shading, story, templates, three, timelapse, tools, transform, vector, warp,
 };
 // Private in Sue Paint before the move, so private here still.
 use sue_picture::{at_depth, comps, smart};

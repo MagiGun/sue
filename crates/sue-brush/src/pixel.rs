@@ -120,6 +120,21 @@ impl PixelTip {
         cell(at.map(f64::from), even).map(|c| c as f32 + if even { 1.0 } else { 0.5 })
     }
 
+    /// The first column and row of every dab that a stroke of `size`
+    /// through `points` lays, in order.
+    #[must_use]
+    pub fn trace(self, size: f32, points: &[[f32; 2]]) -> Vec<[i32; 2]> {
+        let mut line = PixelLine::with(self, whole(size));
+        let mut dabs = Vec::new();
+        for point in points {
+            line.go_to(point.map(f64::from), &mut dabs);
+        }
+        line.close(&mut dabs);
+        let mut out: Vec<[i32; 2]> = dabs.iter().map(|dab| dab.at).collect();
+        out.dedup();
+        out
+    }
+
     /// The first column and row of the dab that `size` lays with the pen
     /// at `at`: the whole pixels nearest to a tip centered there.
     #[must_use]
@@ -156,6 +171,67 @@ fn touch(a: [i32; 2], b: [i32; 2]) -> bool {
     a[0].abs_diff(b[0]) <= 1 && a[1].abs_diff(b[1]) <= 1
 }
 
+/// The ellipse that fills `size` pixels, as pixel artists draw it: for
+/// each row how many pixels it leaves free on either side.
+///
+/// It is made of the pixels whose middles lie in the ellipse, with the
+/// corners taken off its edge that a line through its outermost pixels
+/// would double. It is the same mirrored and turned on its side.
+#[must_use]
+pub fn ellipse_rows(size: [i32; 2]) -> Vec<i32> {
+    let [w, h] = size.map(|v| v.max(1));
+    let count = ((h + 1) / 2) as usize;
+    let even = h % 2 == 0;
+    // Down to its middle.
+    let mut rows = if w.min(h) <= 2 {
+        vec![0; count]
+    } else if [w, h] == [3, 3] {
+        // Three across, the circle is a plus.
+        vec![1, 0]
+    } else {
+        let (a, b) = (i128::from(w), i128::from(h));
+        // In half pixels from its center.
+        let within = |x: i32, y: usize| {
+            let (dx, dy) = (2 * i128::from(x) + 1 - a, 2 * y as i128 + 1 - b);
+            dx * dx * b * b + dy * dy * a * a <= a * a * b * b
+        };
+        // Each row starts at most where the one above it does.
+        let mut left = (w - 1) / 2;
+        let mut rows: Vec<i32> = (0..count)
+            .map(|y| {
+                while left > 0 && within(left - 1, y) {
+                    left -= 1;
+                }
+                left
+            })
+            .collect();
+        rows[count - 1] = 0;
+        // A tip two pixels wide and more than one long has no corner to
+        // spare: what follows it goes out instead. Likewise at the sides.
+        let top = rows[0];
+        if w - 2 * top == 2 {
+            for left in rows[1..].iter_mut().take_while(|left| **left == top) {
+                *left -= 1;
+            }
+        }
+        if even {
+            rows[count - 2] = rows[count - 2].min(1);
+        }
+        rows
+    };
+    if w.min(h) > 2 {
+        for y in 0..count - 1 {
+            let corner = rows[y + 1] == rows[y] && w - 2 * rows[y] > 2;
+            if corner && (y == 0 || rows[y - 1] > rows[y] + 1) {
+                rows[y] += 1;
+            }
+        }
+    }
+    rows.extend_from_within(..count - usize::from(!even));
+    rows[count..].reverse();
+    rows
+}
+
 /// The pixels of a tip: for each row the columns `from..to` it covers.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PixelMask {
@@ -166,22 +242,9 @@ impl PixelMask {
     fn new(shape: PixelShape, n: i32) -> Self {
         let rows = match shape {
             PixelShape::Square => vec![(0, n); n as usize],
-            // Three across, the circle is a plus.
-            PixelShape::Round if n == 3 => vec![(1, 2), (0, 3), (1, 2)],
-            PixelShape::Round => (0..n)
-                .map(|y| {
-                    // The pixels whose middles lie within the circle, in
-                    // half pixels from its center.
-                    let n = i64::from(n);
-                    let dy = 2 * i64::from(y) + 1 - n;
-                    let left = (0..n)
-                        .find(|x| {
-                            let dx = 2 * x + 1 - n;
-                            dx * dx + dy * dy <= n * n
-                        })
-                        .unwrap_or(n / 2);
-                    (left as i32, (n - left) as i32)
-                })
+            PixelShape::Round => ellipse_rows([n, n])
+                .into_iter()
+                .map(|left| (left, n - left))
                 .collect(),
         };
         Self { rows }
@@ -405,10 +468,19 @@ impl PixelLine {
         };
         let size = whole(value(param::SIZE, 1.0));
         Some(Self {
-            tip,
             opacity: value(param::OPACITY, 1.0).clamp(0.0, 1.0),
-            even: size % 2 == 0,
             turned: copy.and_then(Turned::of),
+            ..Self::with(tip, size)
+        })
+    }
+
+    /// An opaque stroke of `tip`, `size` pixels wide.
+    fn with(tip: PixelTip, size: i32) -> Self {
+        Self {
+            tip,
+            opacity: 1.0,
+            even: size % 2 == 0,
+            turned: None,
             by: 1,
             at: None,
             down: false,
@@ -418,7 +490,7 @@ impl PixelLine {
             between: None,
             laid: None,
             mask: Arc::new(PixelMask::new(tip.shape, size)),
-        })
+        }
     }
 
     /// Paints every pixel as `by` by `by` of them (a whole number), before
@@ -496,7 +568,11 @@ impl PixelLine {
             whole(point.size),
             share * unit(point.flow) * unit(point.density),
         );
-        let pos = point.pos.map(f64::from);
+        self.go_to(point.pos.map(f64::from), out);
+    }
+
+    /// The path goes straight on to `pos`, the tip as it is now.
+    fn go_to(&mut self, pos: [f64; 2], out: &mut Vec<PixelDab>) {
         let pos = self.turned.map_or(pos, |turned| turned.back(pos));
         // In the pixels dabs are counted from.
         let back = if self.even { 0.5 } else { 0.0 };
@@ -644,17 +720,18 @@ struct Crossings {
 }
 
 impl Crossings {
+    /// A middle right at `to` counts, one right at `from` does not: the
+    /// path came there before, or landed on it.
     fn new(from: f64, to: f64) -> Self {
-        // The column whose middle lies at or before a place.
-        let before = |v: f64| (v - 0.5).floor() as i32;
-        let (a, b) = (before(from), before(to));
-        if b >= a {
-            Self {
-                line: a + 1,
-                end: b + 1,
-            }
+        let [first, last] = if to >= from {
+            // After the last column whose middle lies at or before it.
+            [from, to].map(|v| (v - 0.5).floor() + 1.0)
         } else {
-            Self { line: a, end: b }
+            [from, to].map(|v| (v - 0.5).ceil() - 1.0)
+        };
+        Self {
+            line: first as i32,
+            end: last as i32,
         }
     }
 

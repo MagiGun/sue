@@ -11,6 +11,7 @@ use sue_wm::{AppletContext, Theme};
 
 use super::shape::ellipse_points;
 use crate::doc;
+use crate::pixel::shape::Block;
 use crate::studio::{Gesture, Readout, ReadoutOf, SuePaint};
 use crate::tools::Tool;
 
@@ -204,8 +205,21 @@ impl SuePaint {
                 [at.x, at.y]
             }),
             shift: self.modifiers.shift,
-            angle_step: self.toolbox.current().angle_step,
+            sub: self.toolbox.current(),
             guides: &guides,
+            pixels: (!endless && !self.transparent).then(|| {
+                let [line, inside] = if self.sub_active {
+                    [self.sub, self.main]
+                } else {
+                    [self.main, self.sub]
+                };
+                let color = |[r, g, b]: [u8; 3]| Color32::from_rgb(r, g, b);
+                super::shape::PixelLook {
+                    line: color(line),
+                    inside: color(inside),
+                    zoom: view.zoom,
+                }
+            }),
         };
         if let Some(bend) = &self.figure_draft.bend
             && self.toolbox.tool() == Tool::Figure
@@ -260,7 +274,14 @@ impl SuePaint {
             }) => {
                 let outline = Stroke::new(marks::hair(theme), theme.border_active);
                 let (min, max) = (from.min(*to), from.max(*to));
+                let pixels = crate::pixel_art::select::dragged(sub, [from.x, from.y], [to.x, to.y]);
                 match tool {
+                    // A selection of whole pixels, close enough to see
+                    // them, goes along their sides.
+                    Tool::Select if view.zoom >= 2.0 && pixels.is_some() => {
+                        let path = pixels.iter().flat_map(Block::outline).map(screen);
+                        marks::selection_path(&painter, path.collect(), true, theme);
+                    }
                     Tool::Gradient => {
                         // The line as it will be laid (its Step of angle
                         // kept), and a circle or ellipse its rings reach.

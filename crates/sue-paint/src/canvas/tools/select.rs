@@ -11,6 +11,7 @@ use super::Press;
 use super::corners::clicks_corners;
 use crate::brush::AntiAlias;
 use crate::canvas::fill::bounds_of;
+use crate::pixel_art::select as pixels;
 use crate::select::{Aspect, Op, SHRINK_SELECTION, Selection};
 use crate::studio::later::takes_long;
 use crate::studio::{Gesture, SelectTurn, SuePaint};
@@ -95,7 +96,9 @@ impl SuePaint {
             let mut selection = before
                 .clone()
                 .unwrap_or_else(|| Selection::new(size[0], size[1]));
-            selection.dab([p.x, p.y], radius, sub.tip.hardness, sub.tip.opacity, add);
+            if !pixels::pen(&mut selection, &sub, [[p.x, p.y]; 2], add) {
+                selection.dab([p.x, p.y], radius, sub.tip.hardness, sub.tip.opacity, add);
+            }
             doc.selection = Some(selection);
             doc.edges = None;
             self.gesture = Some(Gesture::SelectPaint {
@@ -165,7 +168,8 @@ impl SuePaint {
         let selection = doc
             .selection
             .get_or_insert_with(|| Selection::new(size[0], size[1]));
-        for n in 1..=count {
+        let whole = pixels::pen(selection, sub, [*last, to], *add);
+        for n in (1..=count).filter(|_| !whole) {
             let t = n as f32 / count as f32;
             selection.dab(
                 [
@@ -218,15 +222,18 @@ impl SuePaint {
         size: [u32; 2],
     ) {
         let to = shape_end(Tool::Select, sub, from, to);
-        let tiny = (to - from).length() < 2.0;
-        if tiny && op == Op::Replace {
-            if let Some(doc) = self.docs.get_mut(self.active) {
+        // A click, not a drag: close by, one pixel is enough to drag over.
+        let zoom = self.doc().map_or(1.0, |doc| doc.view.zoom);
+        let tiny = (to - from).length() < 2.0_f32.min(4.0 / zoom.max(0.01));
+        if tiny {
+            if op == Op::Replace
+                && let Some(doc) = self.docs.get_mut(self.active)
+            {
                 doc.set_selection(None);
             }
             return;
         }
         if sub.adjust_angle
-            && !tiny
             && let Some(picture) = self.picture()
         {
             // Adjust angle after fixed: it turns with the pointer until a
@@ -242,7 +249,9 @@ impl SuePaint {
         }
         let mut shape = Selection::new(size[0], size[1]);
         let (min, max) = (from.min(to), from.max(to));
-        if sub.mode == 1 {
+        if let Some(block) = pixels::dragged(sub, [from.x, from.y], [to.x, to.y]) {
+            shape = Selection::from_runs(size[0], size[1], &block.runs(size), |_, _| 255);
+        } else if sub.mode == 1 {
             shape.ellipse([min.x, min.y, max.x, max.y], Op::Replace);
         } else {
             let clamp = |value: f32, limit: u32| value.round().clamp(0.0, limit as f32) as u32;

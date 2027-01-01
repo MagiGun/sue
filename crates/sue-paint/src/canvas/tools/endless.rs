@@ -14,7 +14,7 @@ use crate::tools::{SATURATED_LINES, SPEED_LINES, SubTool, Tool};
 /// Whether `sub` does something on an endless canvas.
 pub(crate) fn works(sub: &SubTool) -> bool {
     // An endless canvas has no pixels to draw on.
-    if sub.brush_rows.pixel.is_some() {
+    if sub.brush_rows.pixel.is_some() || crate::pixel_art::figure::whole(sub) {
         return false;
     }
     match sub.tool {

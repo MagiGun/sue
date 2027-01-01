@@ -818,6 +818,28 @@ impl Selection {
         });
     }
 
+    /// Selects the whole pixels of `tip`, its first column and row at
+    /// `at`, or takes them out of the selection.
+    pub fn stamp(&mut self, tip: &sue_brush::pixel::PixelMask, at: [i32; 2], add: bool) {
+        let end = |from: i32, limit: u32| from.saturating_add(tip.size()).clamp(0, limit as i32);
+        let rect = [
+            at[0].max(0) as u32,
+            at[1].max(0) as u32,
+            end(at[0], self.width) as u32,
+            end(at[1], self.height) as u32,
+        ];
+        self.change(rect, |x, y, old| {
+            let inside = tip
+                .row(y as i32 - at[1])
+                .is_some_and(|(from, to)| (from..to).contains(&(x as i32 - at[0])));
+            match inside {
+                true if add => 255,
+                true => 0,
+                false => old,
+            }
+        });
+    }
+
     /// The pixels of `pixels` (RGBA8, `width` by `height`) within
     /// `tolerance` (0 to 1) of `color` (Select Color Gamut).
     #[must_use]
