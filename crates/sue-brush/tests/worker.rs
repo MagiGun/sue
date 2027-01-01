@@ -904,26 +904,43 @@ fn a_sparse_preparation_clips_edges_and_merges_overlapping_copies_once() {
 
     let base = patterned(201, 153);
     let queue = wave([-28.0, -15.0], [229.0, 170.0], 0.15, 9.0);
-    for (preset, symmetry) in [
-        (pen(12.0, 0.8), false),
-        (pen(12.0, 0.8), true),
-        (
-            sue_brush::presets::find("sue.brush.oil_paint").unwrap(),
-            true,
-        ),
+    let once = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
+    let mirrored = [once, [-1.0, 0.0, 0.0, 1.0, 201.0, 0.0]];
+    // A tiled picture's nine, most of them far outside it.
+    let mut tiled = vec![once];
+    for (x, y) in (-1..=1).flat_map(|y| (-1..=1).map(move |x| (x, y))) {
+        if (x, y) != (0, 0) {
+            tiled.push([1.0, 0.0, 0.0, 1.0, x as f32 * 201.0, y as f32 * 153.0]);
+        }
+    }
+    let oil = sue_brush::presets::find("sue.brush.oil_paint").unwrap();
+    // An edge that blurs the whole stroke at once.
+    let mut soft = pen(20.0, 0.8);
+    sue_brush::paint::Behaviours {
+        watercolor: Some(sue_brush::paint::WatercolorEdge {
+            range: 6.0,
+            blur: 5.0,
+            ..Default::default()
+        }),
+        ..Default::default()
+    }
+    .write_to(&mut soft);
+    for (preset, copies) in [
+        (pen(12.0, 0.8), &[][..]),
+        (pen(12.0, 0.8), &mirrored),
+        (pen(12.0, 0.8), &tiled),
+        (oil.clone(), &mirrored),
+        (oil, &tiled),
+        (soft.clone(), &[]),
+        (soft, &tiled),
     ] {
         let brush = black(preset);
-        let mut canvas = Canvas {
+        let canvas = Canvas {
             snapshot: Some(base.clone()),
-            keep_alpha: symmetry,
+            keep_alpha: !copies.is_empty(),
+            copies: copies.to_vec(),
             ..Canvas::default()
         };
-        if symmetry {
-            canvas.copies = vec![
-                [1.0, 0.0, 0.0, 1.0, 0.0, 0.0],
-                [-1.0, 0.0, 0.0, 1.0, 201.0, 0.0],
-            ];
-        }
         let mut stroke = Stroke::on(&brush, Settings::new(Device::Pen), 1, canvas);
         stroke
             .update(&mut queue.clone().into(), None, None)

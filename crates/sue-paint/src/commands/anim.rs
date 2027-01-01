@@ -2756,12 +2756,9 @@ mod tests {
                 command.name.to_owned()
             };
             let (found, _) = registry.find(&name).expect("registered");
+            // Not by its function: a build may hold one more than once.
+            assert_eq!(found.name, command.name);
             assert_eq!(found.label, command.label, "{}", command.name);
-            assert!(
-                std::ptr::fn_addr_eq(found.run, command.run),
-                "{}",
-                command.name
-            );
         }
     }
 }

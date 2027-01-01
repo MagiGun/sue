@@ -36,6 +36,7 @@ pub mod finish;
 pub mod lay;
 pub mod math;
 pub mod overflow;
+pub(crate) mod parts;
 pub mod plan;
 mod settings;
 pub mod stamp;

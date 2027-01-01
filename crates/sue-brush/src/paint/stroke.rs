@@ -25,6 +25,7 @@ use super::finish::{Field, Finish};
 use super::lay::{EraseTarget, Lay, lay_field};
 use super::math::unit;
 use super::overflow::Region;
+use super::parts::Parts;
 use super::plan::{PlanSettings, Planned, Planner, edge_of};
 use super::settings::{Behaviours, DualBrush, TipOrder, Tone};
 use super::stamp::{Tips, join_flat, stamp_coverage, stamp_coverage_shared};
@@ -1295,15 +1296,11 @@ impl PaintStroke {
                 keep_alpha,
             );
         }
-        let Some(rect) = self.bounds() else {
-            return Ok(Vec::new());
-        };
-        let field = self
-            .field(rect, false)
-            .unwrap_or_else(|| Field::empty(rect));
-        Ok(lay_field(&field, raster, origin, self.lay, keep_alpha)?
-            .into_iter()
-            .collect())
+        let mut changed = Vec::new();
+        for field in Parts::of([self], raster, origin).fields() {
+            changed.extend(lay_field(&field, raster, origin, self.lay, keep_alpha)?);
+        }
+        Ok(changed)
     }
 
     /// The finished stroke as an eraser on every layer of `targets` (the

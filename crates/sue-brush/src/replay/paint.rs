@@ -11,6 +11,7 @@ use crate::input::{Kind, Pipeline, Sample};
 use crate::math::atan2;
 use crate::paint::finish::Field;
 use crate::paint::lay::lay_field;
+use crate::paint::parts::Parts;
 use crate::paint::wet::{Backdrop, RasterBackdrop};
 use crate::paint::{Behaviours, PaintStroke, Resources};
 use crate::raster::PixelRect;
@@ -235,17 +236,12 @@ pub fn paint(
     if let [only] = strokes.as_slice() {
         return Ok(only.merge(raster, origin, keep_alpha)?);
     }
-    let fields: Vec<Field> = strokes
-        .iter()
-        .filter_map(|s| s.bounds().and_then(|rect| s.field(rect, false)))
-        .collect();
-    let Some(field) = strongest(&fields) else {
-        return Ok(Vec::new());
-    };
-    let lay = strokes[0].lay();
-    Ok(lay_field(&field, raster, origin, lay, keep_alpha)?
-        .into_iter()
-        .collect())
+    let mut changed = Vec::new();
+    for field in Parts::of(&strokes, raster, origin).fields() {
+        let lay = strokes[0].lay();
+        changed.extend(lay_field(&field, raster, origin, lay, keep_alpha)?);
+    }
+    Ok(changed)
 }
 
 #[cfg(test)]

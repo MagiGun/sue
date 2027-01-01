@@ -13,6 +13,7 @@
 //! replay: where they overlap they lay paint once, as the strongest of
 //! them; a mixing stroke's copies mix one after another.
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use sue_core::txn::RasterEdit;
@@ -22,6 +23,7 @@ use crate::buffer::{MergeError, TILE, TileKey};
 use crate::input::{Kind, Pipeline, Sample, Settings};
 use crate::paint::finish::Field;
 use crate::paint::lay::{Lay, lay_field};
+use crate::paint::parts::Parts;
 use crate::paint::wet::{Backdrop, RasterBackdrop};
 use crate::paint::{Behaviours, Colors, PaintStroke, Resources};
 use crate::pixel::shades::Shades;
@@ -487,30 +489,27 @@ impl Core {
             return Err(MergeError::Format(raster.format()));
         }
         let (width, height) = (raster.width() as i32, raster.height() as i32);
-        let Some(bounds) = self.bounds() else {
-            return Ok(RasterEdit::new(layer, label, Vec::new()));
-        };
+        let parts = self.parts(raster, origin);
         // Tile by tile, so an undo keeps only what the stroke touched.
-        let mut rects = Vec::new();
-        let (k0, k1) = (
-            TileKey::of_pixel(bounds.x0 - origin[0], bounds.y0 - origin[1]),
-            TileKey::of_pixel(bounds.x1 - 1 - origin[0], bounds.y1 - 1 - origin[1]),
-        );
-        for ty in k0.y..=k1.y {
-            for tx in k0.x..=k1.x {
-                let x0 = (tx * TILE).max(0);
-                let y0 = (ty * TILE).max(0);
-                let x1 = ((tx + 1) * TILE).min(width);
-                let y1 = ((ty + 1) * TILE).min(height);
-                if x0 >= x1 || y0 >= y1 {
-                    continue;
-                }
-                let rect = [x0 as u32, y0 as u32, (x1 - x0) as u32, (y1 - y0) as u32];
-                let Some(before) = raster.cut(rect) else {
-                    return Err(MergeError::Format(raster.format()));
-                };
-                rects.push((rect, before));
-            }
+        let tiles: BTreeSet<TileKey> = (parts.rects().iter())
+            .flat_map(|part| {
+                let (k0, k1) = (
+                    TileKey::of_pixel(part.x0 - origin[0], part.y0 - origin[1]),
+                    TileKey::of_pixel(part.x1 - 1 - origin[0], part.y1 - 1 - origin[1]),
+                );
+                (k0.y..=k1.y).flat_map(move |y| (k0.x..=k1.x).map(move |x| TileKey { y, x }))
+            })
+            .collect();
+        let mut rects = Vec::with_capacity(tiles.len());
+        for key in tiles {
+            let [x, y] = key.origin();
+            let (x0, y0) = (x.max(0), y.max(0));
+            let (x1, y1) = ((x + TILE).min(width), (y + TILE).min(height));
+            let rect = [x0 as u32, y0 as u32, (x1 - x0) as u32, (y1 - y0) as u32];
+            let Some(before) = raster.cut(rect) else {
+                return Err(MergeError::Format(raster.format()));
+            };
+            rects.push((rect, before));
         }
         self.merge(raster, origin)?;
         Ok(RasterEdit::new(
@@ -564,16 +563,14 @@ impl Core {
             }
             return Ok(());
         }
-        if let ([only], None) = (self.copies.as_slice(), &self.shades) {
-            only.paint.merge(raster, origin, self.keep_alpha)?;
-            return Ok(());
-        }
-        let Some(rect) = self.bounds() else {
-            return Ok(());
-        };
-        if let Some(field) = self.field(rect, false) {
+        for field in self.parts(raster, origin).fields() {
             self.lay_on(&field, raster, origin)?;
         }
         Ok(())
+    }
+
+    /// The parts of the stroke that lie on `raster`.
+    fn parts(&self, raster: &RasterTile2D, origin: [i32; 2]) -> Parts<'_> {
+        Parts::of(self.copies.iter().map(|copy| &copy.paint), raster, origin)
     }
 }

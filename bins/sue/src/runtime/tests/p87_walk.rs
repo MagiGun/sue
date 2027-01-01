@@ -229,7 +229,13 @@ impl Session {
     fn land(&mut self) {
         let mut was = look(&self.paint.runtime);
         let mut still = 0;
-        while still < 3 {
+        // A brush as wide as the picture takes a second in a debug build.
+        let enough = if std::env::var_os("SUE_SLOW").is_some() {
+            15
+        } else {
+            5
+        };
+        while still < enough {
             // A wide brush lays its next part in this time.
             std::thread::sleep(Duration::from_millis(60));
             self.paint.settle(4);

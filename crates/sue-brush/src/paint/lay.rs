@@ -154,7 +154,16 @@ pub fn lay_field(
             Ok(laid)
         }
         PixelFormat::Rgba8 => {
-            let Some(bytes) = raster.bytes_mut() else {
+            // Only what lies under the field counts as changed.
+            let r = field.rect;
+            let (x0, y0) = ((r.x0 - origin[0]).max(0), (r.y0 - origin[1]).max(0));
+            let x1 = (r.x1 - origin[0]).min(width);
+            let y1 = (r.y1 - origin[1]).min(height);
+            if x0 >= x1 || y0 >= y1 {
+                return Ok(None);
+            }
+            let under = [x0 as u32, y0 as u32, (x1 - x0) as u32, (y1 - y0) as u32];
+            let Some(bytes) = raster.bytes_mut_in(under) else {
                 return Err(MergeError::Format(PixelFormat::Rgba8));
             };
             Ok(lay_samples(
