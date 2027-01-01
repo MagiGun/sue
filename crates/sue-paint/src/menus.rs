@@ -1186,6 +1186,14 @@ pub fn menus() -> Vec<Menu> {
                 item("view.grid_settings"),
                 item("view.ruler_bar"),
                 item("view.pixel_grid"),
+                sub(
+                    &tr!("tiled"),
+                    vec![
+                        item("view.tiled_across"),
+                        item("view.tiled_down"),
+                        item("view.tiled_both"),
+                    ],
+                ),
                 item("view.crop_frame"),
                 item("view.bleed"),
                 item("view.page_image"),

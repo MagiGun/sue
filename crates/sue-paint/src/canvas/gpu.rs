@@ -703,7 +703,7 @@ impl SuePaint {
     }
 
     /// The size of tab `index`'s picture.
-    fn picture_size(&self, index: usize, arena: &Arena) -> Option<[u32; 2]> {
+    pub(crate) fn picture_size(&self, index: usize, arena: &Arena) -> Option<[u32; 2]> {
         let doc = self.docs.get(index)?;
         sue_model::picture::size(arena.get_by_id(doc.picture).ok()?)
     }

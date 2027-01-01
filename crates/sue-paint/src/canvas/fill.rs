@@ -156,7 +156,7 @@ impl Sight {
 
 /// `true` if the colors `a` and `b` are alike within `tolerance` (0 to
 /// 1), compared premultiplied as a fill compares.
-fn like(a: [u8; 4], b: [u8; 4], tolerance: f32) -> bool {
+pub(crate) fn like(a: [u8; 4], b: [u8; 4], tolerance: f32) -> bool {
     let limit = (tolerance.clamp(0.0, 1.0) * 255.0).round() as u32;
     let laid = |pixel: [u8; 4], channel: usize| {
         let alpha = if channel == 3 {
@@ -171,7 +171,7 @@ fn like(a: [u8; 4], b: [u8; 4], tolerance: f32) -> bool {
 
 /// The area a flood fill from each of `seeds` (picture pixels) reaches
 /// together. A seed inside the area already taken adds nothing.
-pub(in crate::canvas) fn flooded(
+pub(crate) fn flooded(
     look: &Look<'_>,
     seeds: &[[u32; 2]],
     settings: &fill::AreaSettings,
@@ -359,7 +359,9 @@ impl SuePaint {
         let Some(sight) = self.fill_sight(sub, size, &cx.world.arena) else {
             return;
         };
-        let (seeds, settings) = (seeds_in(seeds, size), sub.area());
+        let tiled = self.tiled();
+        let seeds: Vec<[f32; 2]> = seeds.iter().map(|at| tiled.inside(*at, size)).collect();
+        let (seeds, settings) = (seeds_in(&seeds, size), sub.area());
         let paint = AreaInk {
             opacity: sub.tip.opacity,
             blend: sue_model::BlendMode::Normal,
@@ -369,7 +371,7 @@ impl SuePaint {
         let long = takes_long(pixels(size));
         self.later(cx, &label.clone(), long, move |arena, stop| {
             let area = (sight.look(arena))
-                .and_then(|look| flooded(&look, &seeds, &settings, stop))
+                .and_then(|look| tiled.flooded(&look, &seeds, &settings, stop))
                 .map(|area| held(area, within.as_ref()));
             let edit = match area {
                 Some(area) => target.lay(arena, &area, paint, &label)?,
@@ -454,8 +456,14 @@ impl SuePaint {
         let Some(how) = how else {
             return;
         };
-        let mut shape = Selection::new(size[0], size[1]);
-        shape.polygon(points, Op::Replace);
+        let shape = self.tiled().together(size, |by| {
+            let points: Vec<[f32; 2]> = (points.iter())
+                .map(|at| [at[0] + by[0], at[1] + by[1]])
+                .collect();
+            let mut shape = Selection::new(size[0], size[1]);
+            shape.polygon(&points, Op::Replace);
+            shape
+        });
         let label = crate::localize(&sub.name);
         // Lasso fill mixes with what is under it as its Blending mode
         // says.
@@ -506,11 +514,16 @@ impl SuePaint {
         let Some(sight) = self.fill_sight(sub, size, &cx.world.arena) else {
             return;
         };
-        let (seeds, settings) = (seeds_in(&[[p.x, p.y]], size), sub.area());
+        let tiled = self.tiled();
+        let (seeds, settings) = (
+            seeds_in(&[tiled.inside([p.x, p.y], size)], size),
+            sub.area(),
+        );
         let picture = sight.picture;
         let long = takes_long(pixels(size));
         self.later(cx, &tr!("auto-select"), long, move |arena, stop| {
-            let area = (sight.look(arena)).and_then(|look| flooded(&look, &seeds, &settings, stop));
+            let area =
+                (sight.look(arena)).and_then(|look| tiled.flooded(&look, &seeds, &settings, stop));
             Ok(Box::new(move |paint, _| {
                 let doc = paint.docs.iter_mut().find(|doc| doc.picture == picture);
                 if let (Some(area), Some(doc)) = (area, doc) {

@@ -164,6 +164,8 @@ pub(crate) struct Doc {
     pub snap_ruler: bool,
     /// The rulers show, and strokes follow them (Show Ruler).
     pub show_rulers: bool,
+    /// The picture shows around itself, and its sides meet (View, Tiled).
+    pub tiled: crate::pixel_art::tiled::Tiled,
     /// Drawing edits the current layer's mask, not its pixels.
     pub mask_edit: bool,
     /// The Quick Mask layer while Quick Mask is on.
@@ -210,6 +212,7 @@ impl Doc {
             ruler_on: true,
             snap_ruler: true,
             show_rulers: true,
+            tiled: crate::pixel_art::tiled::Tiled::default(),
             mask_edit: false,
             quick_mask: None,
             picked: Vec::new(),

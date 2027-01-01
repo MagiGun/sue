@@ -49,7 +49,7 @@ pub(crate) mod stage;
 mod status;
 mod tabs;
 mod tools;
-mod view;
+pub(crate) mod view;
 mod window;
 
 /// What surrounds the view in the canvas column.

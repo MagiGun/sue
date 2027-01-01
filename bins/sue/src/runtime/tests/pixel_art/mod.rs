@@ -10,6 +10,7 @@ mod dither;
 mod figures;
 mod palette;
 mod pens;
+mod tiled;
 
 /// Sue Paint with a small picture open, fitted to the canvas.
 pub(super) struct Art {
@@ -63,6 +64,15 @@ impl Art {
             .and_then(|applet| applet.notice_room())
             .unwrap();
         self.view.fit(self.viewport, self.size);
+    }
+
+    /// Steps back, so there is room round the picture to draw in.
+    pub fn step_back(&mut self) {
+        for _ in 0..4 {
+            self.command("view.zoom_out");
+            let middle = self.viewport.center();
+            self.view.zoom_at(self.viewport, self.size, middle, 0.8);
+        }
     }
 
     /// Where picture point `[x, y]` is on the screen.

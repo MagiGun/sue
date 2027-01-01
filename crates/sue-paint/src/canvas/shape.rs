@@ -768,17 +768,34 @@ impl SuePaint {
         let ends = [[from.x, from.y], [to.x, to.y]];
         // The line, the same one by its corners, and the area filled with
         // the box it is in.
+        let tiled = self.tiled();
+        let moved = |by: [f32; 2]| ends.map(|end| [end[0] + by[0], end[1] + by[1]]);
         let (points, knots, area) = if figure::whole(sub) {
             let drawn = figure::drag(sub, ends[0], ends[1], shift, &guides);
             let area = drawn.inside.filter(|_| filled(sub)).map(|block| {
-                let runs = block.runs(size);
-                let area = Selection::from_runs(size[0], size[1], &runs, |_, _| 255);
+                let area = tiled.together(size, |by| {
+                    let [from, to] = moved(by);
+                    let block = figure::drag(sub, from, to, shift, &guides).inside;
+                    let runs = block.map(|block| block.runs(size)).unwrap_or_default();
+                    Selection::from_runs(size[0], size[1], &runs, |_, _| 255)
+                });
                 (area, block.bounds().map(|v| v as f32))
             });
             (drawn.line, drawn.knots, area)
         } else {
             let shape = outline(sub, ends[0], ends[1], shift, &guides);
-            let area = filled(sub).then(|| filled_area(sub, ends, shift, &guides, &shape, size));
+            let area = filled(sub).then(|| {
+                let (own, bounds) = filled_area(sub, ends, shift, &guides, &shape, size);
+                let area = tiled.together(size, |by| {
+                    if by == [0.0; 2] {
+                        return own.clone();
+                    }
+                    let ends = moved(by);
+                    let shape = outline(sub, ends[0], ends[1], shift, &guides);
+                    filled_area(sub, ends, shift, &guides, &shape, size).0
+                });
+                (area, bounds)
+            });
             let mut points = shape.points;
             if shape.closed {
                 points.extend(points.first().copied());
@@ -833,12 +850,16 @@ impl SuePaint {
             {
                 return;
             }
-            let filled_rect = [
-                (left - offset[0] as f32).floor() as i32 - 1,
-                (top - offset[1] as f32).floor() as i32 - 1,
-                (right - offset[0] as f32).ceil() as i32 + 1,
-                (low - offset[1] as f32).ceil() as i32 + 1,
-            ];
+            let filled_rect = if tiled.is_on() {
+                [0, 0, before.width() as i32, before.height() as i32]
+            } else {
+                [
+                    (left - offset[0] as f32).floor() as i32 - 1,
+                    (top - offset[1] as f32).floor() as i32 - 1,
+                    (right - offset[0] as f32).ceil() as i32 + 1,
+                    (low - offset[1] as f32).ceil() as i32 + 1,
+                ]
+            };
             self.stroke_line_over(points, sub, cx, Some((before, filled_rect)));
             return;
         }
@@ -925,6 +946,7 @@ impl SuePaint {
         } else {
             crate::vector::figure_engine_line(&local, plain, [rgb, other], false)
         };
+        let line = self.tiled_line(line, &cx.world.arena);
         // Vector lines are kept whole, not cut by the selection.
         let clip = shifted
             .filter(|_| !vector)

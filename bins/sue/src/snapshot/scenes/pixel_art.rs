@@ -11,7 +11,8 @@ pub(super) fn scenes(tour: &mut Tour<'_>) -> Result<(), String> {
     pens(tour)?;
     figures(tour)?;
     dither(tour)?;
-    palette(tour)
+    palette(tour)?;
+    tiled(tour)
 }
 
 /// Opens a small picture with a figure on it, fitted to the canvas.
@@ -87,6 +88,22 @@ fn figures(tour: &mut Tour<'_>) -> Result<(), String> {
     tour.shoot("pixel-selection")?;
     tour.paint_command("select.none");
     tour.settle();
+    Ok(())
+}
+
+/// A small picture tiled both ways with a stroke over its corner, held.
+fn tiled(tour: &mut Tour<'_>) -> Result<(), String> {
+    picture(tour, 24, 24);
+    tour.paint_command("view.zoom_out");
+    tour.paint_command("view.zoom_out");
+    tour.paint_command("view.zoom_out");
+    tour.paint_command("view.tiled_both");
+    tour.paint_command("subtool.figure.Pixel_ellipse");
+    drag(tour, &[[-60.0, -60.0], [60.0, 60.0]], false);
+    tour.paint_command("subtool.pen.Pixel_pen");
+    drag(tour, &[[90.0, 30.0], [170.0, 110.0], [230.0, 150.0]], true);
+    tour.shoot("pixel-tiled-live")?;
+    lift(tour, [230.0, 150.0]);
     Ok(())
 }
 

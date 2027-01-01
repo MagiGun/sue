@@ -213,6 +213,7 @@ impl SuePaint {
             return;
         };
         let p = doc.view.to_picture(viewport, size, pos);
+        let p = Pos2::from(doc.tiled.inside([p.x, p.y], size));
         if p.x < 0.0 || p.y < 0.0 || p.x >= size[0] as f32 || p.y >= size[1] as f32 {
             return;
         }

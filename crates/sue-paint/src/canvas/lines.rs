@@ -600,6 +600,7 @@ impl SuePaint {
             let reach = self.magnet_reach(tip.size);
             kept::snap_ends(&mut line, mend.start(), reach);
         }
+        let line = self.tiled_line(line, &cx.world.arena);
         let changed = mend.show(&mut cx.world.arena, vector::with_line(mend.start(), line));
         self.refresh_lines(&cx.world.arena, info.id, &changed);
         self.keep_mended(mend, &sub.name, cx);
