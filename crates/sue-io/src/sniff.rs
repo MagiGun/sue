@@ -47,6 +47,8 @@ pub enum NativeFormat {
     Psd,
     /// Clip Studio Paint file.
     Clip,
+    /// Aseprite file.
+    Aseprite,
     /// Windows icon.
     Ico,
     /// AVIF.
@@ -96,6 +98,7 @@ impl NativeFormat {
             | Self::Exr
             | Self::Psd
             | Self::Clip
+            | Self::Aseprite
             | Self::Ico
             | Self::Avif
             | Self::Heif => ComponentKind::RasterTile2D,
@@ -225,6 +228,7 @@ impl NativeFormat {
             Self::Exr => "OpenEXR",
             Self::Psd => "PSD",
             Self::Clip => "CLIP",
+            Self::Aseprite => "Aseprite",
             Self::Ico => "ICO",
             Self::Avif => "AVIF",
             Self::Heif => "HEIF",
@@ -328,6 +332,8 @@ fn sniff_native(bytes: &[u8]) -> Option<NativeFormat> {
         NativeFormat::Psd
     } else if starts(b"CSFCHUNK") {
         NativeFormat::Clip
+    } else if crate::ase::sniff(bytes) {
+        NativeFormat::Aseprite
     } else if starts(b"II*\0") || starts(b"MM\0*") {
         NativeFormat::Tiff
     } else if starts(b"fLaC") {

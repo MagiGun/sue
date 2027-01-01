@@ -1,5 +1,6 @@
 //! Layered picture files in the [`FormatRegistry`](sue_core::FormatRegistry):
-//! Clip Studio Paint (`.clip`) and Photoshop (`.psd`, `.psb`).
+//! Clip Studio Paint (`.clip`), Photoshop (`.psd`, `.psb`) and Aseprite
+//! (`.aseprite`, `.ase`, its first frame).
 //!
 //! Importing gives a layered picture (`sue-model`'s picture: a
 //! `sue.image` with its layers as ordered children) that every studio can
@@ -33,9 +34,10 @@ pub const IMPORT_FINGERPRINT: &str = "import.fingerprint";
 enum Kind {
     Clip,
     Psd,
+    Ase,
 }
 
-/// `.clip` or `.psd` (and `.psb`) through the registry.
+/// `.clip`, `.psd` (and `.psb`) or `.aseprite` through the registry.
 #[derive(Clone, Copy, Debug)]
 pub struct LayeredFormat {
     kind: Kind,
@@ -54,10 +56,17 @@ impl LayeredFormat {
         Self { kind: Kind::Psd }
     }
 
+    /// Aseprite files.
+    #[must_use]
+    pub fn aseprite() -> Self {
+        Self { kind: Kind::Ase }
+    }
+
     fn id(self) -> &'static str {
         match self.kind {
             Kind::Clip => "clip",
             Kind::Psd => "psd",
+            Kind::Ase => "aseprite",
         }
     }
 }
@@ -110,7 +119,7 @@ fn mode_of(key: [u8; 4]) -> BlendMode {
 }
 
 /// `color-burn` as `ColorBurn`.
-fn camel(name: &str) -> String {
+pub(crate) fn camel(name: &str) -> String {
     name.split('-')
         .map(|word| {
             let mut chars = word.chars();
@@ -376,6 +385,13 @@ impl FormatHandler for LayeredFormat {
                 mime: "image/vnd.adobe.photoshop",
                 category: "Image",
             },
+            Kind::Ase => FormatInfo {
+                id: "aseprite",
+                name: "Aseprite file",
+                extensions: &["aseprite", "ase"],
+                mime: "image/x-aseprite",
+                category: "Image",
+            },
         }
     }
 
@@ -383,6 +399,7 @@ impl FormatHandler for LayeredFormat {
         let want = match self.kind {
             Kind::Clip => NativeFormat::Clip,
             Kind::Psd => NativeFormat::Psd,
+            Kind::Ase => NativeFormat::Aseprite,
         };
         matches!(crate::sniff_stream(head), crate::IngestRoute::Native(format) if format == want)
     }
@@ -406,6 +423,10 @@ impl FormatHandler for LayeredFormat {
                 let psd = crate::psd::decode_psd(bytes).map_err(FormatError::new)?;
                 let dpi = crate::psd::psd_info(bytes).ok().and_then(|info| info.dpi);
                 (psd, dpi)
+            }
+            Kind::Ase => {
+                let ase = crate::ase::read(bytes).map_err(FormatError::new)?;
+                (ase.still(0), None)
             }
         };
         let mut layers = Vec::new();
@@ -501,6 +522,9 @@ impl FormatHandler for LayeredFormat {
                     || size[0].max(size[1]) > crate::psd::PSD_MAX_SIDE;
                 crate::psd::encode_psd_at(&psd, big, dpi).map_err(FormatError::new)
             }
+            Kind::Ase => crate::ase::Ase::of_still(&psd)
+                .write()
+                .map_err(FormatError::new),
         }
     }
 }

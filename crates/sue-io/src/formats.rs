@@ -1502,6 +1502,7 @@ pub fn formats(registry: ComponentRegistry) -> FormatRegistry {
     // Layered pictures: real handlers, no longer kept bytes only.
     formats.register(crate::LayeredFormat::clip());
     formats.register(crate::LayeredFormat::psd());
+    formats.register(crate::LayeredFormat::aseprite());
     for format in KeptFormat::all() {
         formats.register(format);
     }

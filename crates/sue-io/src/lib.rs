@@ -17,6 +17,7 @@
 //!
 //! Specification: `HUMANZ.md` §2.
 
+pub mod ase;
 mod audio;
 pub mod brushes;
 mod bytemap;
