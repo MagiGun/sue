@@ -65,7 +65,17 @@ project file and one undo history for everything you make.
 
 - An Endless Canvas that you zoom into for as long as you like. Every line
   stays sharp, and what you drew is still there when you come back out.
+- Every brush draws there with its own tip and texture, and you can move,
+  recolor and correct every line later.
 - Places to return to, and a movie of the flight from one to another.
+
+### Draw pixel art
+
+- Pens, figures, fills and selections of whole pixels, with clean thin lines,
+  dithering and shading along your palette.
+- A view that repeats the picture around itself, for tiles without a seam.
+- Aseprite files open and save with their layers, frames and tags. Sprite
+  sheets for a game go out and come in.
 
 ### Make comics
 
