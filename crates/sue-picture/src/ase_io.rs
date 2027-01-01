@@ -12,6 +12,8 @@ mod save;
 mod times;
 
 #[cfg(test)]
+mod real_tests;
+#[cfg(test)]
 mod save_tests;
 #[cfg(test)]
 mod tests;

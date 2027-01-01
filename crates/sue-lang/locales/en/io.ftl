@@ -61,7 +61,6 @@ brush-group-building = Building
 brush-group-texture = Texture
 brush-group-lines = Lines
 brush-group-eraser = Eraser
-brush-group-pixel = Pixel
 trimming-left-no-sound = trimming left no sound
 
 ## Names of the formats exports write (sue_io::PICTURE_SAVE_TYPES and
