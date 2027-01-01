@@ -39,3 +39,8 @@ threads-required = "num-cpus"
 [[profile.default.overrides]]
 filter = 'package(sue-picture) & test(a_frame_of_an_opacity_drag_on_a_big_picture_stays_within_its_time)'
 threads-required = "num-cpus"
+
+# GitHub's machines are shared and slow now and then: a test that fails
+# there is tried once more, and named as flaky when it then passes.
+[profile.ci]
+retries = 1

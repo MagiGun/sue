@@ -24,9 +24,14 @@ work="$root/target/macos-package"
 rm -rf "$work"
 mkdir -p "$out" "$work"
 
-for target in aarch64-apple-darwin x86_64-apple-darwin; do
-  cargo build --release -p sue --bins --target "$target"
-done
+# With SKIP_BUILD the programs are in the build folders already: on GitHub
+# each processor's are built on a Mac of its own.
+if [ -z "${SKIP_BUILD:-}" ]; then
+  for target in aarch64-apple-darwin x86_64-apple-darwin; do
+    cargo build --release -p sue --bins --target "$target"
+  done
+fi
+chmod +x target/{aarch64,x86_64}-apple-darwin/release/{sue,sue-cli}
 app="$work/Sue.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 lipo -create -output "$app/Contents/MacOS/sue" \
