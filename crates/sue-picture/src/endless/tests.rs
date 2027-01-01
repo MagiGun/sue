@@ -1137,6 +1137,31 @@ fn world_cost() {
 
 /// A line that passes by a tile without a mark on it leaves nothing to
 /// show again there.
+/// A line is looked for in the cells it is on: along a long one not in
+/// all of the box around it, and not without end whatever its width says.
+#[test]
+fn a_line_is_in_the_cells_it_is_on() {
+    use super::index::reached;
+    let far = 900_000.0;
+    let long = line(BLACK, straight([10.0, 10.0], [far, far * 0.5], 3.0));
+    let cells = reached(&long);
+    for step in 0..=10_000 {
+        let t = f64::from(step) / 10_000.0;
+        let at = [10.0 + (far - 10.0) * t, 10.0 + (far * 0.5 - 10.0) * t];
+        for side in [-3.0, 3.0] {
+            let cell = [at[0], at[1] + side].map(|v| (v / super::CELL).floor() as i64);
+            assert!(cells.contains(&cell), "{at:?}");
+        }
+    }
+    let most = (far / super::CELL) as usize * 4;
+    assert!(cells.len() < most, "{} cells", cells.len());
+
+    let wide = line(BLACK, straight([0.0, 0.0], [100.0, 0.0], 1e9));
+    let cells = reached(&wide);
+    assert!(cells.contains(&[0, 0]) && cells.contains(&[400, -400]));
+    assert!(cells.len() < 1 << 21);
+}
+
 #[test]
 fn a_line_that_only_passes_by_a_tile_leaves_it_alone() {
     let page = Page::new();

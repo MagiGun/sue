@@ -15,7 +15,7 @@ use sue_model::picture::{self, LayerKind, LayerStyle};
 use super::CELL;
 use super::cell::{Cell, Map, Whole};
 use super::field::{DEEP, Deep};
-use super::line::{Line, around, wider};
+use super::line::{Line, Piece, around, halves, wider};
 use super::pick::{Numbers, Placed};
 use super::store;
 
@@ -161,12 +161,29 @@ fn both(a: [f64; 4], b: [f64; 4]) -> [f64; 4] {
 
 /// The cells of its own level that `line` reaches, as steps from its own.
 pub(super) fn reached(line: &Line) -> HashSet<[i64; 2]> {
+    /// What is farther than so many cells from a place of a line does not
+    /// show it, however wide it says it is.
+    const MOST: i64 = 512;
     let mut out = HashSet::new();
+    let mut last = [0, 0, -1, -1];
     let mut add = |[left, top, right, bottom]: [f64; 4]| {
         // A tile has a rim of a pixel, and a rim is averaged over one.
-        let cell = |v: f64| (v / CELL).floor() as i64;
-        for y in cell(top - 2.0)..=cell(bottom + 2.0) {
-            for x in cell(left - 2.0)..=cell(right + 2.0) {
+        let cells = |from: f64, to: f64| {
+            let middle = ((from + to) * 0.5 / CELL).floor() as i64;
+            let [from, to] = [from - 2.0, to + 2.0].map(|v| (v / CELL).floor() as i64);
+            [
+                from.max(middle.saturating_sub(MOST)),
+                to.min(middle.saturating_add(MOST)),
+            ]
+        };
+        let ([x0, x1], [y0, y1]) = (cells(left, right), cells(top, bottom));
+        // The pieces of a wide line mostly reach the same ones.
+        if [x0, y0, x1, y1] == last {
+            return;
+        }
+        last = [x0, y0, x1, y1];
+        for y in y0..=y1 {
+            for x in x0..=x1 {
                 out.insert([x, y]);
             }
         }
@@ -175,10 +192,30 @@ pub(super) fn reached(line: &Line) -> HashSet<[i64; 2]> {
         add(line.bounds());
     } else {
         let reach = line.reach();
-        line.pieces()
-            .for_each(|piece| add(wider(around(&piece), reach)));
+        for piece in line.pieces() {
+            along(&piece, reach, 12, &mut add);
+        }
     }
     out
+}
+
+/// Tells `add` the boxes `piece` of a line is in, which reaches `reach`
+/// farther than it is wide: small ones along a long one, which would have
+/// most cells of its own box for nothing.
+fn along(piece: &Piece, reach: f64, more: u32, add: &mut impl FnMut([f64; 4])) {
+    /// A box that many units across is small.
+    const SMALL: f64 = CELL * 4.0;
+    let area = wider(around(piece), reach);
+    let [wide, high] = [0, 1].map(|axis| area[axis + 2] - area[axis]);
+    let widest = piece.iter().map(|knot| knot.radius).fold(0.0, f64::max);
+    let small = SMALL + (widest + reach) * 4.0;
+    if more == 0 || wide.max(high) <= small {
+        add(area);
+        return;
+    }
+    for half in halves(piece) {
+        along(&half, reach, more - 1, add);
+    }
 }
 
 impl Layer {

@@ -142,6 +142,39 @@ fn what_a_fourth_decoration_paints_was_seen() {
     some_as_seen(Tool::Decoration, "decoration", 3, 4);
 }
 
+/// A smoothed line comes late behind its pen. Where the view went far out
+/// meanwhile, each part of it still knows how large its brush was when it
+/// was drawn, so it has the grain of the brush and no more cells to show
+/// it than it is on.
+#[test]
+fn a_brush_keeps_its_size_when_the_view_rushes_out() {
+    let mut eye = Eye::new("endless-brush-rush");
+    eye.zoom(eye.middle, 2.0, 24);
+    pick(&mut eye, "subtool.brush.Gouache");
+    let start = eye.middle + vec2(20.0, -230.0);
+    eye.driver.step(vec![Event::PointerMoved(start)]);
+    eye.driver.step(vec![Eye::press(start, true)]);
+    for step in 1..=16_u8 {
+        let at = start + vec2(-14.0, 9.0) * f32::from(step);
+        let events = vec![Event::PointerMoved(at), Event::Zoom(0.5)];
+        eye.driver.step(events);
+        if step == 16 {
+            eye.driver.step(vec![Eye::press(at, false)]);
+        }
+    }
+    eye.rest();
+    let drawn = lines(&eye.driver.runtime.engine.world.arena);
+    assert!(drawn.len() > 3, "{} parts", drawn.len());
+    for (_, line) in &drawn {
+        let brushed = line.brushed.as_ref().expect("a brush");
+        let wide = line.knots.iter().map(|knot| knot.radius * 2.0);
+        let wide = wide.fold(0.0, f64::max);
+        let larger = wide / brushed.unit;
+        assert!((4.0..4000.0).contains(&larger), "{larger} pixels wide");
+        assert!(brushed.reach < wide * 20.0, "{} of {wide}", brushed.reach);
+    }
+}
+
 /// A line of some brushes goes on through many levels: what was seen stays
 /// when it is kept, and it is as wide on the way as the brush says.
 #[test]

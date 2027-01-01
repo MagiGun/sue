@@ -135,7 +135,7 @@ struct Part {
     shown: usize,
     /// What the pen did at each of them, when the brush minds.
     pens: Vec<Pen>,
-    /// How many units a point of the screen was when it began.
+    /// How many units a point of the screen was where it begins.
     unit: f64,
     /// The last point of the part before it, where it is there.
     joint: Option<[f64; 2]>,
@@ -144,7 +144,14 @@ struct Part {
 impl Part {
     /// An empty one in `home`, where the screen lies as `lay`.
     fn new(home: Cell, lay: &Lay) -> Self {
-        let unit = lay.onto(&home).map_or(1.0, |(_, scale)| scale);
+        Self::at_depth(home, lay.depth())
+    }
+
+    /// An empty one in `home` that was begun when the screen was `depth`
+    /// levels in. The points of a smoothed line come late: when the view
+    /// zooms fast, it may be many levels from there by then.
+    fn at_depth(home: Cell, depth: f64) -> Self {
+        let unit = (home.level as f64 - depth).exp2();
         Self {
             home,
             knots: Vec::new(),
@@ -353,7 +360,7 @@ impl Stroke {
             let map = self.part.home.map(&home)?;
             Some(last.mapped(&map))
         });
-        let done = std::mem::replace(&mut self.part, Part::new(home, &self.lay));
+        let done = std::mem::replace(&mut self.part, Part::at_depth(home, depth));
         if let Some(last) = last {
             let pen = done.pens.last().copied().unwrap_or_default();
             self.part.push((last, pen), self.brush.is_some());

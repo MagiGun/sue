@@ -82,7 +82,7 @@ struct Joint {
 /// `point` as far as its size and `further` from itself, away from `from`.
 fn beyond(point: &StrokePoint, from: &StrokePoint, further: f32) -> Option<StrokePoint> {
     let [x, y] = [0, 1].map(|axis| point.pos[axis] - from.pos[axis]);
-    let (long, far) = (x.hypot(y), point.size + further);
+    let (long, far) = ((x * x + y * y).sqrt(), point.size + further);
     (long > 1e-3).then(|| StrokePoint {
         pos: [point.pos[0] + x / long * far, point.pos[1] + y / long * far],
         arc: point.arc + far * (point.arc - from.arc).signum(),
