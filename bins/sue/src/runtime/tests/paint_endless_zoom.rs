@@ -56,6 +56,17 @@ impl Way {
     }
 }
 
+/// Whether there is no paint at `at` nor next to it. The streaks of a
+/// bristle brush are a little lighter at one level than at another, so a
+/// single pixel does not say it.
+fn is_bare(sight: &Sight, at: Pos2) -> bool {
+    let near = -3..=3;
+    near.clone().all(|y| {
+        let mut row = near.clone();
+        row.all(|x| sight.at(at + vec2(x as f32, y as f32))[1] > 130)
+    })
+}
+
 /// How wide the line through `at` is on its way round `middle`.
 fn width(sight: &Sight, middle: Pos2, at: Pos2) -> f32 {
     let out = (at - middle).normalized();
@@ -245,14 +256,18 @@ fn nothing_goes_while_the_tiles_are_late() {
             let sight = eye.frame(Vec::new());
             // But for its thin beginning.
             let missing = way.missing(&eye, &sight, 6.0);
-            let first = missing.iter().map(|(at, _)| *at).find(|at| *at > 4);
-            let gone = first.is_some_and(|at| at < newest || at + 20 < way.0.len());
+            let missing = missing.iter().filter(|(at, _)| *at > 4);
+            let first = missing.clone().next().map(|(at, _)| *at);
+            // Its very tip is thin, and the edges of its marks are a pixel
+            // further in at one level than at another.
+            let mut bare = missing.filter(|(_, at)| is_bare(&sight, *at));
+            let gone = bare.find(|(at, _)| at + 4 < newest || at + 20 < way.0.len());
             newest = newest.max(first.unwrap_or(way.0.len()));
-            if gone {
+            if gone.is_some() {
                 last.shot(&format!("late-{tool}-{late}-before"));
                 sight.shot(&format!("late-{tool}-{late}-gone"));
             }
-            assert!(!gone, "{tool} {late} {step}: {missing:?}");
+            assert!(gone.is_none(), "{tool} {late} {step}: {gone:?} {newest}");
             last = sight;
         }
         sue_paint::drag_tiles_out(None);
