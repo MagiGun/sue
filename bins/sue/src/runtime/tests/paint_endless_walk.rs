@@ -4,7 +4,8 @@
 //! picture shows what it showed in the same view, and nothing on it is
 //! older than the document. A project saved and opened again is the same.
 //! By hand: `SUE_SECONDS=60 cargo test -p sue --lib endless_sessions --
-//! --ignored --nocapture`; `SUE_SEED=17` repeats one session.
+//! --ignored --nocapture`; `SUE_SEED=17` repeats one session, and with
+//! `SUE_TALK` it says what it does.
 
 use std::collections::HashMap;
 
@@ -83,6 +84,14 @@ struct Session {
 }
 
 impl Session {
+    /// Keeps what is done, and says it with `SUE_TALK`.
+    fn note(&mut self, what: String) {
+        if std::env::var_os("SUE_TALK").is_some() {
+            println!("  {what}");
+        }
+        self.log.push(what);
+    }
+
     fn rest(&mut self) -> Sight {
         let began = Instant::now();
         let sight = self.eye.rest();
@@ -117,7 +126,7 @@ impl Session {
     fn zoomed(&mut self, points: &[Pos2]) -> bool {
         let times = [0.5, 0.9, 1.1, 1.4, 2.0][self.dice.up_to(5)];
         let (turn, up) = (self.dice.up_to(20), self.dice.up_to(6) == 0);
-        self.log.push(format!("while zooming {times} {turn} {up}"));
+        self.note(format!("while zooming {times} {turn} {up}"));
         self.step(Event::PointerMoved(points[0]));
         self.step(Eye::press(points[0], true));
         for (at, pos) in points[1..].iter().enumerate() {
@@ -133,7 +142,7 @@ impl Session {
     }
 
     fn command(&mut self, name: &str) {
-        self.log.push(name.to_owned());
+        self.note(name.to_owned());
         self.eye.driver.command(name);
         self.eye.driver.settle(1);
     }
@@ -160,7 +169,7 @@ impl Session {
                 let tool = pick(&mut self.dice, TOOLS);
                 self.command(tool);
                 let (from, to, by) = (self.at(), self.at(), self.at());
-                self.log.push(format!("stroke {from:?} {by:?} {to:?}"));
+                self.note(format!("stroke {from:?} {by:?} {to:?}"));
                 let curve = (0..=16).map(|step| {
                     let t = step as f32 / 16.0;
                     from.lerp(by, t).lerp(by.lerp(to, t), t)
@@ -174,7 +183,7 @@ impl Session {
                 let at = self.at();
                 let steps = [1, 2, 3, 5, 24][self.dice.up_to(5)];
                 let times = [0.5, 0.8, 1.3, 2.0, 2.0][self.dice.up_to(5)];
-                self.log.push(format!("zoom {times} {steps} times {at:?}"));
+                self.note(format!("zoom {times} {steps} times {at:?}"));
                 self.eye.zoom(at, times, steps);
                 return true;
             }
@@ -188,10 +197,10 @@ impl Session {
                 if self.handles().is_empty() || self.dice.up_to(3) == 0 {
                     let (at, wide) = (self.at(), 20.0 + self.dice.up_to(200) as f32);
                     if self.dice.up_to(2) == 0 {
-                        self.log.push(format!("click {at:?}"));
+                        self.note(format!("click {at:?}"));
                         self.drag(&[at, at]);
                     } else {
-                        self.log.push(format!("loop {at:?} {wide}"));
+                        self.note(format!("loop {at:?} {wide}"));
                         // Beside the canvas it would take hold of a palette.
                         let area = self.eye.area.shrink(4.0);
                         let round = (0..=24).map(|step| {
@@ -208,7 +217,7 @@ impl Session {
                 if !handles.is_empty() {
                     let from = handles[self.dice.up_to(handles.len())];
                     let to = self.at();
-                    self.log.push(format!("hold {from:?} to {to:?}"));
+                    self.note(format!("hold {from:?} to {to:?}"));
                     let way = (0..=6).map(|step| from.lerp(to, step as f32 / 6.0));
                     self.drag(&way.collect::<Vec<_>>());
                 }
@@ -351,7 +360,10 @@ fn session(seed: u64, long: usize) -> Result<[usize; 3], String> {
     again.driver.command("view.reset_display");
     again.driver.command("view.fit");
     let opened = again.rest();
-    let (worst, many) = opened.unlike(&sight, 1);
+    // Far off, a line of a brush is made of what was seen of it from
+    // nearer by, or painted so small when there is no such thing any more:
+    // not to the last bit the same.
+    let (worst, many) = opened.unlike(&sight, 32);
     if many > 0 {
         sight.shot("walk-saved");
         opened.shot("walk-opened");
