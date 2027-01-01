@@ -196,6 +196,46 @@ fn a_color_is_replaced_in_every_layer_as_one_step() {
 }
 
 #[test]
+fn a_color_is_replaced_on_every_cel_shown_or_not() {
+    let mut art = Art::new("pixel-replace-cels", 24, 16);
+    art.command("subtool.pen.Pixel_pen");
+    art.color("#a02830");
+    let old = [0xa0, 0x28, 0x30];
+    for y in [3.5, 9.5] {
+        art.command("anim.cel.new");
+        art.fit();
+        art.stroke(&[[2.5, y], [12.5, y]]);
+        for _ in 0..3 {
+            art.command("anim.next");
+        }
+    }
+    let layers = art.layers();
+    let cels: Vec<_> = layers
+        .iter()
+        .filter(|info| info.kind == sue_model::picture::LayerKind::Raster)
+        .filter(|info| !sue_paint::doc::is_folder(art.arena(), info.id))
+        .map(|info| info.id)
+        .filter(|id| shown(&art.pixels(*id)).contains(&old))
+        .collect();
+    assert_eq!(cels.len(), 2, "a line on each cel");
+    let look = |art: &Art| cels.iter().map(|id| art.pixels(*id)).collect::<Vec<_>>();
+    let (before, depth) = (look(&art), art.depth());
+    art.command("pixel.replace_everywhere");
+    rest(&mut art);
+    let after = look(&art);
+    assert!(
+        after
+            .iter()
+            .all(|pixels| shown(pixels) == [[255; 3]].into())
+    );
+    assert_eq!(art.depth(), depth + 1, "one undo step");
+    art.command("edit.undo");
+    assert!(look(&art) == before);
+    art.command("edit.redo");
+    assert!(look(&art) == after);
+}
+
+#[test]
 fn the_shade_pen_goes_one_step_up_or_down_the_ramp_once_a_stroke() {
     let mut art = Art::with_set("pixel-shade", 24, 16, RAMPS);
     art.color("#401018");

@@ -162,9 +162,7 @@ impl Painter {
                     pipeline.extra_keys(),
                     settings.scale,
                 );
-                // A line that is kept is painted again from its samples
-                // alone, and has to come out the same.
-                if let Some(transform) = transform.as_ref().filter(|_| !canvas.replay) {
+                if let Some(transform) = &transform {
                     paint.turn_pixels(transform);
                 }
                 Copy {

@@ -128,3 +128,18 @@ fn a_symmetry_ruler_mirrors_pixel_for_pixel() {
     }
     art.shoot("mirror", &art.pixels(art.top()));
 }
+
+#[test]
+fn a_symmetry_ruler_mirrors_pixel_lines_of_a_vector_layer() {
+    let mut art = art("pixel-mirror-vector");
+    art.command("layer.ruler.symmetry");
+    art.command("layer.new.vector");
+    art.command("subtool.pen.Pixel_pen");
+    art.stroke(&[[3.2, 2.1], [6.9, 9.3], [1.4, 12.8]]);
+    let ink = art.ink();
+    assert!(ink.iter().any(|row| row.contains('#')));
+    for row in &ink {
+        let back: String = row.chars().rev().collect();
+        assert_eq!(*row, back, "{ink:#?}");
+    }
+}

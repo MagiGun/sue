@@ -124,6 +124,9 @@ pub(super) fn painted_in(
         pipeline.extra_keys(),
         stroke.scale,
     );
+    if let Some(copy) = copy {
+        paint.turn_pixels(copy);
+    }
     if by != 1 {
         paint.enlarge(f32::from(by), lies_close(preset));
     }

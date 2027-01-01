@@ -220,7 +220,7 @@ impl SuePaint {
         let subs: Vec<_> = SHAPES_FROM
             .iter()
             .flat_map(|tool| self.toolbox.subs(*tool).iter())
-            .filter(|sub| !sub.tip.eraser)
+            .filter(|sub| !sub.tip.eraser && sub.brush_rows.pixel.is_none())
             .collect();
         let mut names = vec![tr!("brush-shape-as-drawn")];
         names.extend(subs.iter().map(|sub| crate::localize(&sub.name)));

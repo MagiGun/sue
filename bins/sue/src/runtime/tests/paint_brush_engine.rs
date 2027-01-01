@@ -420,6 +420,11 @@ fn every_brush_draws_a_line_that_moves_on_a_vector_layer() {
             if tool == Tool::Eraser || preset.is_none_or(|preset| preset.erase) {
                 continue;
             }
+            // The Shade pen changes colors that are there, and a layer of
+            // lines has none.
+            if sub.brush_rows.pixel.is_some_and(|tip| tip.shade) {
+                continue;
+            }
             let name = &sub.name;
             driver.command(&pick(tool, name));
             driver.settle(2);

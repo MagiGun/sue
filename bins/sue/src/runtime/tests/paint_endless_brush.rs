@@ -14,6 +14,8 @@ use super::*;
 fn brushes(tool: Tool, key: &str) -> Vec<String> {
     let only = std::env::var("SUE_BRUSH").unwrap_or_default();
     (Toolbox::default().subs(tool).iter())
+        // There are no pixels to draw on.
+        .filter(|sub| sub.brush_rows.pixel.is_none())
         .filter(|sub| {
             let base = engine::builtin(key, &sub.name);
             !engine::is_plain(&engine::line_brush(&sub.tip, base.as_ref()).preset)

@@ -222,11 +222,12 @@ impl SuePaint {
         }
         tooltip(response, &Tip::new(&tr!("brush-size")), theme);
         // Brush shape: a pen, pencil, brush or airbrush sub tool's brush,
-        // each line keeping its size.
+        // each line keeping its size. Tips of whole pixels are more than
+        // a shape, and stay with what they drew.
         let shapes: Vec<(String, crate::brush::Tip)> = SHAPES_FROM
             .iter()
             .flat_map(|tool| self.toolbox.subs(*tool).iter())
-            .filter(|sub| !sub.tip.eraser)
+            .filter(|sub| !sub.tip.eraser && sub.brush_rows.pixel.is_none())
             .map(|sub| (crate::localize(&sub.name), sub.tip))
             .collect();
         let mut names = vec![tr!("brush-shape-as-drawn")];
