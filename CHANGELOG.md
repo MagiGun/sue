@@ -11,6 +11,8 @@ follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.0.9] - 2027-01-02
+
 Sue is one application now, for drawing, comics and animation, from the
 first sketch to the file a studio or a printer asks for. The short
 version:
@@ -3918,7 +3920,8 @@ The first release.
 - Packages for Windows, macOS, Linux, Android and iOS, under the Sayn
   License.
 
-[Unreleased]: https://github.com/MagiGun/sue/compare/v0.0.83...HEAD
+[Unreleased]: https://github.com/MagiGun/sue/compare/v0.0.9...HEAD
+[0.0.9]: https://github.com/MagiGun/sue/compare/v0.0.83...v0.0.9
 [0.0.83]: https://github.com/MagiGun/sue/compare/v0.0.82...v0.0.83
 [0.0.82]: https://github.com/MagiGun/sue/compare/v0.0.81...v0.0.82
 [0.0.81]: https://github.com/MagiGun/sue/compare/v0.0.8...v0.0.81
