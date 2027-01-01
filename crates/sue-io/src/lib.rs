@@ -29,6 +29,7 @@ mod ingest;
 mod jxl;
 mod layered;
 pub mod openexr;
+pub mod palettes;
 pub mod pdf;
 pub mod picture_ops;
 mod pictures;
