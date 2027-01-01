@@ -124,7 +124,7 @@ because a picture is large.
 
 The CI workflow runs the same four on Windows, macOS and Linux, in parts
 side by side: a part compiles only the crates it tests, and the app's own
-tests are shared out over two or three machines. Started by hand it also
+tests are shared out over three machines. Started by hand it also
 builds every package, without link-time optimization unless you tick
 `release_like`. It also checks every dependency with [cargo-deny](https://github.com/EmbarkStudios/cargo-deny)
 by the rules in `deny.toml`: no known security problem, a license Sue can
