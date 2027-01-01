@@ -850,6 +850,7 @@ impl SuePaint {
             ui.ctx().request_repaint_after(again);
         }
         self.endless_show_trace(&painter, viewport, theme);
+        self.endless_show_points(&cx.world.arena, &painter, viewport, theme);
         if self.endless_show_pick(&painter, viewport, cover, cx.textures, theme) {
             ui.ctx().request_repaint();
         }

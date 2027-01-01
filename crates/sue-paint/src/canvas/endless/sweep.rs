@@ -14,11 +14,13 @@ use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 use std::time::Duration;
 
-use egui::{Painter, Pos2, Rect, Shape, Stroke, pos2};
+use egui::{Color32, CornerRadius, Painter, Pos2, Rect, Stroke, StrokeKind, Vec2, pos2};
 use sue_core::clock::Instant;
 use sue_core::{Arena, EntityId, ReversibleTransaction};
 use sue_picture::correct::Widen;
-use sue_picture::endless::correct::{Hold, Mend, Mending, One, Pinch, Trace, one};
+use sue_picture::endless::correct::{
+    Click, Grip, Hold, Mend, Mending, One, Pinch, Shape, Trace, one, points,
+};
 use sue_picture::endless::cut::{Cut, Cutting, exchange_in};
 use sue_picture::endless::{Cell, Line, World, store};
 use sue_wm::{AppletContext, ArenaEdit, Theme};
@@ -142,27 +144,52 @@ struct Redraw {
     connect: bool,
 }
 
+/// What a tool took hold of.
+#[derive(Debug)]
+enum Held {
+    Line(Pinch),
+    Point(Grip),
+}
+
+/// What a tool does to what it holds.
+#[derive(Clone, Copy, Debug)]
+enum Pull {
+    /// How far from the place, in pixels, the line follows, how sharply,
+    /// which of its ends do not, and whether it has a control point there
+    /// then.
+    Line {
+        range: f64,
+        level: u32,
+        hold: Hold,
+        point: bool,
+    },
+    /// Moves a control point.
+    Move,
+    /// Up makes the line wider there, or more opaque, down the opposite.
+    Width,
+    Opacity,
+}
+
 /// A line that is pulled at one place, in units of the cell the tool was
 /// pressed in.
 #[derive(Debug)]
 struct Bend {
     /// It, once it was looked for.
-    pinch: Option<Option<Pinch>>,
+    held: Option<Option<Held>>,
     from: [f64; 2],
     to: [f64; 2],
-    /// Where the line was pulled to last, where it begins and ends then, and
-    /// the cells that were changed for it.
+    /// How far up it is from where it was pressed, in points of the screen.
+    up: f32,
+    from_up: f32,
+    /// Where the line was pulled to last, its ends then that may join
+    /// another line, and the cells that were changed for it.
     shown: [f64; 2],
-    ends: Option<[[f64; 2]; 2]>,
+    ends: Vec<[f64; 2]>,
     cells: Vec<EntityId>,
     /// The entities of the cells it was in before.
     homes: HashMap<Cell, EntityId>,
     pixel: f64,
-    /// How far from the place, in pixels, it follows, how sharply, and
-    /// which of its ends do not.
-    range: f64,
-    level: u32,
-    hold: Hold,
+    pull: Pull,
     /// An end that comes to rest on that of another line joins it, once the
     /// tool has lifted.
     connect: bool,
@@ -290,11 +317,14 @@ impl Sweep {
         if self.lifted
             && let Work::Bend(bend) = &mut self.work
             && bend.connect
-            && let (Some(ends), Some(Some(pinch))) = (bend.ends, &bend.pinch)
+            && let Some(Some(held)) = &bend.held
         {
             bend.connect = false;
-            let only = Some(pinch.one());
-            self.ways.extend(ends.map(|end| {
+            let only = Some(match held {
+                Held::Line(pinch) => pinch.one(),
+                Held::Point(grip) => grip.one(),
+            });
+            self.ways.extend(bend.ends.drain(..).map(|end| {
                 let sizes = [HOLD * bend.pixel, bend.pixel];
                 Way::once(&self.cell, end, sizes, Mend::Connect { only })
             }));
@@ -396,26 +426,45 @@ impl Sweep {
                 return false;
             }
             let mut missed = Cut::default();
-            let pinch = bend.pinch.get_or_insert_with(|| {
-                let sizes = [HOLD * bend.pixel, bend.pixel];
-                Pinch::new(
-                    &world,
-                    self.layer,
-                    &self.cell,
-                    bend.from,
-                    sizes,
-                    &mut missed,
-                )
+            let (cell, from) = (&self.cell, bend.from);
+            let sizes = [HOLD * bend.pixel, bend.pixel];
+            let held = bend.held.get_or_insert_with(|| match bend.pull {
+                Pull::Line { .. } => {
+                    Pinch::new(&world, self.layer, cell, from, sizes, &mut missed).map(Held::Line)
+                }
+                _ => Grip::new(&world, self.layer, cell, from, sizes, &mut missed).map(Held::Point),
             });
             self.filled |= missed.filled;
             self.far |= missed.far;
             bend.shown = bend.to;
-            let Some(pinch) = pinch else {
+            let Some(held) = held else {
                 return true;
             };
             let by = [0, 1].map(|axis| bend.to[axis] - bend.from[axis]);
-            let cut = pinch.pulled(by, bend.range, bend.level, bend.hold);
-            bend.ends = pinch.ends(&cut);
+            let times = f64::from(bend.up / 60.0).exp();
+            let cut = match (held, bend.pull) {
+                (
+                    Held::Line(pinch),
+                    Pull::Line {
+                        range,
+                        level,
+                        hold,
+                        point,
+                    },
+                ) => {
+                    let cut = pinch.pulled(by, range, level, hold, point);
+                    bend.ends = pinch.ends(&cut).into_iter().flatten().collect();
+                    cut
+                }
+                (Held::Point(grip), Pull::Width) => grip.shaped(Shape::Width(times)),
+                (Held::Point(grip), Pull::Opacity) => grip.shaped(Shape::Opacity(times)),
+                (Held::Point(grip), _) => {
+                    let cut = grip.shaped(Shape::Move(by));
+                    bend.ends = grip.end(&cut).into_iter().collect();
+                    cut
+                }
+                (Held::Line(_), _) => Cut::default(),
+            };
             let homes: HashMap<Cell, EntityId> = (cut.gone.iter().map(|(home, _)| &**home))
                 .chain(cut.left.iter().map(|(home, _)| home))
                 .filter_map(|home| Some((home.clone(), world.entity(self.layer, home)?)))
@@ -491,32 +540,51 @@ impl Sweep {
     }
 }
 
-/// What `sub` does to the lines it goes over, pressed at `at` of `place`.
-fn work_of(sub: &SubTool, place: &Place, at: [f64; 2]) -> Work {
+/// What `sub` does to the lines it goes over, pressed at `pos`, which is
+/// `at` of `place`.
+fn work_of(sub: &SubTool, place: &Place, pos: Pos2, at: [f64; 2]) -> Work {
     match (sub.tool, sub.mode) {
         (Tool::CorrectLine, 4) => Work::Mend(Mend::Width {
             how: Widen::of(sub.kind),
             by: f64::from(sub.amount),
             whole: sub.whole,
         }),
-        (Tool::CorrectLine, 0) => Work::Mend(Mend::Split),
-        (Tool::CorrectLine, 1) => Work::Bend(Box::new(Bend {
-            pinch: None,
+        (Tool::CorrectLine, 0) if sub.kind == 6 => Work::Mend(Mend::Split),
+        (Tool::CorrectLine, 0) if (1..=3).contains(&sub.kind) => {
+            Work::Mend(Mend::Point(match sub.kind {
+                1 => Click::Add,
+                2 => Click::Delete,
+                _ => Click::Corner,
+            }))
+        }
+        (Tool::CorrectLine, 0 | 1) => Work::Bend(Box::new(Bend {
+            held: None,
             from: at,
             to: at,
+            up: 0.0,
+            from_up: pos.y,
             shown: at,
-            ends: None,
+            ends: Vec::new(),
             cells: Vec::new(),
             homes: HashMap::new(),
             pixel: 1.0 / f64::from(place.view.zoom),
-            range: f64::from(sub.amount.max(1.0)),
-            level: sub.level,
-            hold: match sub.kind {
-                1 => Hold::Neither,
-                2 => Hold::Far,
-                _ => Hold::Both,
+            pull: match (sub.mode, sub.kind) {
+                (1, kind) => Pull::Line {
+                    range: f64::from(sub.amount.max(1.0)),
+                    level: sub.level,
+                    hold: match kind {
+                        1 => Hold::Neither,
+                        2 => Hold::Far,
+                        _ => Hold::Both,
+                    },
+                    point: sub.add_points,
+                },
+                (_, 4) => Pull::Width,
+                (_, 5) => Pull::Opacity,
+                _ => Pull::Move,
             },
-            connect: sub.connect,
+            // An end that is moved onto another one always joins it.
+            connect: sub.connect || sub.mode == 0,
         })),
         (Tool::CorrectLine, 2) => Work::Mend(Mend::Simplify {
             level: sub.level,
@@ -557,10 +625,10 @@ impl SuePaint {
         };
         let at = place.view.to_picture(viewport, SIZE, pos);
         let at = [at.x, at.y].map(f64::from);
-        let work = work_of(sub, &place, at);
+        let work = work_of(sub, &place, pos, at);
         let radius = match work {
             Work::Trace(Traced { redraw: None, .. }) => (sub.tip.size * 0.5).max(NEAR),
-            Work::Trace(_) | Work::Mend(Mend::Split) => HOLD as f32,
+            Work::Trace(_) | Work::Mend(Mend::Split | Mend::Point(_)) => HOLD as f32,
             _ => sub.tip.size.max(1.0) * 0.5,
         };
         let label = crate::localize(&sub.name);
@@ -621,11 +689,12 @@ impl SuePaint {
             Work::Bend(bend) => {
                 if let Some(map) = place.cell.map(&sweep.cell) {
                     bend.to = map.at(to);
+                    bend.up = bend.from_up - pos.y;
                 }
                 return;
             }
             // Where it was pressed, and that is all.
-            Work::Mend(Mend::Split) => return,
+            Work::Mend(Mend::Split | Mend::Point(_)) => return,
             Work::Whole | Work::Cut | Work::Mend(_) => {}
         }
         // The view may have gone on to another cell.
@@ -795,7 +864,80 @@ impl SuePaint {
             .collect();
         if points.len() > 1 {
             let stroke = Stroke::new(marks::firm(theme), marks::TRACE);
-            painter.add(Shape::line(points, stroke));
+            painter.add(egui::Shape::line(points, stroke));
+        }
+    }
+
+    /// Shows the control points of the lines around the pen.
+    pub(super) fn endless_show_points(
+        &self,
+        arena: &Arena,
+        painter: &Painter,
+        viewport: Rect,
+        theme: &Theme,
+    ) {
+        /// How near it has to be to a line, in pixels.
+        const NEAR: f64 = 32.0;
+        let sub = self.toolbox.current();
+        if sub.tool != Tool::CorrectLine || sub.mode != 0 {
+            return;
+        }
+        let pos = painter.ctx().input(|input| input.pointer.hover_pos());
+        let (Some(pos), Some(place)) = (
+            pos.filter(|pos| viewport.contains(*pos)),
+            self.endless_place(),
+        ) else {
+            return;
+        };
+        let Some((layer, plane)) = self
+            .doc()
+            .and_then(|doc| Some((doc.layer?, doc.endless.as_ref()?)))
+        else {
+            return;
+        };
+        // While the lines are not known there is nothing to show.
+        let Ok(world) = plane.shared.world.try_read() else {
+            return;
+        };
+        if !world.is_up_to_date(arena) {
+            return;
+        }
+        let there = |pos: Pos2| {
+            let at = place.view.to_picture(viewport, SIZE, pos);
+            [f64::from(at.x), f64::from(at.y)]
+        };
+        let mut seen = [
+            f64::INFINITY,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            f64::NEG_INFINITY,
+        ];
+        let corners = [
+            viewport.left_top(),
+            viewport.right_top(),
+            viewport.left_bottom(),
+            viewport.right_bottom(),
+        ];
+        for [x, y] in corners.map(there) {
+            seen = [
+                seen[0].min(x),
+                seen[1].min(y),
+                seen[2].max(x),
+                seen[3].max(y),
+            ];
+        }
+        let near = NEAR / f64::from(place.view.zoom);
+        for point in points(&world, layer, &place.cell, there(pos), near, seen) {
+            let [x, y] = point.at.map(|v| v as f32);
+            let at = place.view.to_screen(viewport, SIZE, pos2(x, y));
+            let rect = Rect::from_center_size(at, Vec2::splat(marks::control_point(theme)));
+            if point.corner {
+                painter.rect_filled(rect, CornerRadius::ZERO, marks::TRACE);
+            } else {
+                let stroke = Stroke::new(marks::hair(theme), marks::TRACE);
+                painter.rect_filled(rect, CornerRadius::ZERO, Color32::WHITE);
+                painter.rect_stroke(rect, CornerRadius::ZERO, stroke, StrokeKind::Inside);
+            }
         }
     }
 

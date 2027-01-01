@@ -32,6 +32,12 @@ fn straight(eye: &mut Eye, from: Pos2, to: Pos2) {
 
 /// Goes over `way` with the tool in hand.
 pub(super) fn over(eye: &mut Eye, way: &[Pos2]) {
+    lifted(eye, way);
+    wait(eye);
+}
+
+/// The same, but the tool may be at work still.
+pub(super) fn lifted(eye: &mut Eye, way: &[Pos2]) {
     eye.driver.step(vec![Event::PointerMoved(way[0])]);
     eye.driver.step(vec![Eye::press(way[0], true)]);
     for at in &way[1..] {
@@ -271,15 +277,17 @@ impl Drop for Slowly {
     }
 }
 
-/// Goes on until the eraser that lifted is done; how many frames it took.
+/// Goes on until the tool that lifted is done; how many frames it took. It
+/// has to wait until the lines are known, which a worker sees to.
 fn wait(eye: &mut Eye) -> usize {
-    for frame in 0..2000 {
+    for frame in 0..20_000 {
         if !eye.driver.runtime.applets.holds_preview() {
             return frame;
         }
+        std::thread::sleep(Duration::from_millis(1));
         eye.driver.step(Vec::new());
     }
-    panic!("the eraser comes to no end");
+    panic!("the tool comes to no end");
 }
 
 /// However little of it is done in a frame, the same is cut, in one step.
@@ -299,7 +307,7 @@ fn erasing_a_little_in_each_frame_comes_to_the_same() {
     let mut eye = net("endless-cut-slowly");
     assert!(there(&eye) == drawn);
     let slowly = Slowly::new();
-    over(&mut eye, &way);
+    lifted(&mut eye, &way);
     // The pen is up, and most of it still to be done.
     assert!(eye.driver.runtime.applets.holds_preview());
     assert_eq!(steps(&eye), depth);
@@ -331,7 +339,7 @@ fn what_comes_after_erasing_finds_it_done() {
     let _slowly = Slowly::new();
     let begin = |eye: &mut Eye| {
         assert!(there(eye) == drawn && steps(eye) == depth);
-        over(eye, &way);
+        lifted(eye, &way);
         assert!(eye.driver.runtime.applets.holds_preview());
         assert!(there(eye) != drawn || steps(eye) == depth);
     };
@@ -384,7 +392,7 @@ fn what_comes_after_erasing_finds_it_done() {
         eye.middle + vec2(-90.0, 60.0),
         eye.middle + vec2(-60.0, 75.0),
     ];
-    over(&mut eye, &more);
+    lifted(&mut eye, &more);
     assert!(eye.driver.runtime.applets.holds_preview());
     wait(&mut eye);
     assert_eq!(steps(&eye), depth + 2, "one after the other");
@@ -415,7 +423,11 @@ fn erasing_given_up_half_way_puts_all_back() {
     for at in &way[1..] {
         eye.driver.step(vec![Event::PointerMoved(*at)]);
     }
-    for _ in 0..20 {
+    for _ in 0..20_000 {
+        if there(&eye) != drawn {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(1));
         eye.driver.step(Vec::new());
     }
     assert!(there(&eye) != drawn);

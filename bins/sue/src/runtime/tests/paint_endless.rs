@@ -693,7 +693,7 @@ fn each_tool_does_its_part_on_an_endless_canvas() {
         "tool.move_layer",
         "tool.blend",
         "tool.auto_select",
-        "tool.correct_line",
+        "subtool.correct_line.Remove_dust",
     ] {
         eye.driver.command(tool);
         eye.driver.settle(2);

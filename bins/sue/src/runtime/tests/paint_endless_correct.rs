@@ -9,9 +9,10 @@ use sue_core::clock::Instant;
 use sue_paint::endless::restyle::widest;
 use sue_paint::endless::{Cell, Line};
 
+use super::next_frame_input;
 use super::p6_tools_a::{choose, scroll_tool_property};
 use super::paint_endless::{Eye, Sight, wave};
-use super::paint_endless_cut::{other, over, quiet, steps, there};
+use super::paint_endless_cut::{lifted, other, over, quiet, steps, there};
 use super::paint_endless_pick::click;
 use super::paint_endless_restyle::fill;
 
@@ -566,8 +567,7 @@ fn a_line_drawn_through_a_zoom_is_bent_as_one() {
 }
 
 /// Control point's Split line makes two lines of one, and what it shows is
-/// the same but for the place itself. Its other settings say that they do
-/// not work there.
+/// the same but for the place itself.
 #[test]
 fn a_line_is_split_where_it_is_pressed() {
     let _english = sue_lang::scope(sue_lang::ENGLISH);
@@ -575,9 +575,6 @@ fn a_line_is_split_where_it_is_pressed() {
         let mut eye = Eye::new(&format!("endless-split-{name}"));
         let way = two(&mut eye, pen);
         take(&mut eye, "Control_point");
-        let drawn = there(&eye);
-        over(&mut eye, &way[30..32]);
-        assert!(there(&eye) == drawn, "no control points there");
         show(&mut eye, "Process");
         choose(&mut eye.driver, "Process", "Split line");
         eye.driver.settle(3);
@@ -642,6 +639,115 @@ fn a_pull_is_given_up_or_joins_an_end() {
     assert!(there(&eye) == drawn && eye.rest() == before);
 }
 
+/// Where the next frame shows control points.
+fn points_shown(eye: &mut Eye) -> Vec<Pos2> {
+    let blue = egui::Color32::from_rgb(120, 160, 255);
+    let driver = &mut eye.driver;
+    let raw = next_frame_input(&driver.ctx, Vec::new());
+    driver.now += Duration::from_millis(16);
+    let now = driver.now;
+    let (runtime, textures) = (&mut driver.runtime, driver.textures.as_mut().unwrap());
+    let output = driver
+        .ctx
+        .run_ui(raw, |ui| runtime.ui(ui, textures.as_mut(), now));
+    let shown = (output.shapes.iter())
+        .filter_map(|shape| match &shape.shape {
+            egui::Shape::Rect(rect) if rect.fill == blue || rect.stroke.color == blue => {
+                Some(rect.rect.center())
+            }
+            _ => None,
+        })
+        .collect();
+    output.drop_without_applying_deltas();
+    shown
+}
+
+/// Control point: moved, made wider, one more, one less and a corner,
+/// each one step, and the rest of the line stays. They show around the
+/// pen.
+#[test]
+fn control_points_change_a_line_around_them() {
+    let _english = sue_lang::scope(sue_lang::ENGLISH);
+    for (pen, half, name) in PENS {
+        let mut eye = Eye::new(&format!("endless-points-{name}"));
+        let way = two(&mut eye, pen);
+        take(&mut eye, "Control_point");
+        // Where one is: the middle of the wave is at the middle.
+        let knots = there(&eye)[0].1.knots.clone();
+        let (first, last) = (knots[0].at, knots[knots.len() - 1].at);
+        let count = knots.len() / 2;
+        let at = knots[count / 2 * 2].at;
+        let place = way[0] + vec2((at[0] - first[0]) as f32, (at[1] - first[1]) as f32);
+        assert!(((last[0] - first[0]) as f32 - (way[way.len() - 1].x - way[0].x)).abs() < 3.0);
+
+        // All of the line the pen is at show, and none beside both.
+        eye.rest();
+        eye.driver.step(vec![Event::PointerMoved(place)]);
+        let shown = points_shown(&mut eye);
+        assert_eq!(shown.len(), count + 1, "{name}");
+        assert!(shown[0].distance(way[0]) < 3.0 && shown[count / 2].distance(place) < 3.0);
+        let beside = eye.middle + vec2(0.0, 30.0);
+        eye.driver.step(vec![Event::PointerMoved(beside)]);
+        assert!(points_shown(&mut eye).is_empty(), "{name}");
+        eye.driver.step(vec![Event::PointerMoved(place)]);
+        let job = |eye: &mut Eye, what: &str, path: &[Pos2]| {
+            let name = format!("point-{what}-{name}");
+            let kept = Kept::new(eye, &name);
+            over(eye, path);
+            let near = around(&way[22..39], 60.0 + half).union(around(path, 60.0 + half));
+            let after = kept.against(eye, rest_of(&way, near, pen), &name);
+            (kept, after)
+        };
+        let to = place + vec2(8.0, -50.0);
+        let (kept, after) = job(&mut eye, "moved", &steps_to(place, to, 10));
+        assert!(ink(&after, to) > 4 && ink(&kept.before, to) == 0, "{name}");
+
+        show(&mut eye, "Process");
+        choose(&mut eye.driver, "Process", "Adjust line width");
+        let (kept, after) = job(&mut eye, "wide", &steps_to(to, to - vec2(0.0, 40.0), 8));
+        let near = Rect::from_center_size(to, Vec2::splat(60.0));
+        assert!(after.dark(near) > kept.before.dark(near) + 20, "{name}");
+
+        let many = |eye: &Eye| there(eye)[0].1.knots.len() / 2;
+        choose(&mut eye.driver, "Process", "Delete control point");
+        let before = many(&eye);
+        job(&mut eye, "gone", &[to, to]);
+        assert!(many(&eye) < before, "{name}");
+        choose(&mut eye.driver, "Process", "Add control point");
+        let before = many(&eye);
+        let drawn = there(&eye);
+        over(&mut eye, &way[12..13]);
+        assert!(
+            many(&eye) == before + 1 && there(&eye)[1] == drawn[1],
+            "{name}"
+        );
+        choose(&mut eye.driver, "Process", "Switch corner");
+        job(&mut eye, "corner", &way[12..13]);
+    }
+}
+
+/// An end that is moved onto that of another line joins it, in the one
+/// step.
+#[test]
+fn an_end_moved_onto_another_joins_it() {
+    let _english = sue_lang::scope(sue_lang::ENGLISH);
+    let mut eye = Eye::new("endless-point-join");
+    let middle = eye.middle;
+    let left = steps_to(middle - vec2(200.0, 0.0), middle - vec2(60.0, 0.0), 30);
+    let right = steps_to(middle + vec2(20.0, 30.0), middle + vec2(200.0, 30.0), 30);
+    eye.stroke(&left);
+    eye.stroke(&right);
+    take(&mut eye, "Control_point");
+    let (drawn, depth) = (there(&eye), steps(&eye));
+    over(
+        &mut eye,
+        &steps_to(left[30], right[0] + vec2(-2.0, 1.0), 10),
+    );
+    assert_eq!((there(&eye).len(), steps(&eye)), (1, depth + 1));
+    eye.driver.command("edit.undo");
+    assert!(there(&eye) == drawn);
+}
+
 /// However little of it is done in a frame, the lines come out the same,
 /// and a drag that is given up leaves them as they were.
 #[test]
@@ -664,7 +770,7 @@ fn correcting_a_little_in_each_frame_comes_to_the_same() {
     assert!(there(&eye) == drawn && eye.rest() == before);
 
     sue_paint::cut_lines_for(Some(Duration::ZERO));
-    over(&mut eye, &path);
+    lifted(&mut eye, &path);
     assert!(there(&eye) != now, "it is at work still");
     let mut frames = 0;
     while eye.driver.runtime.applets.holds_preview() {
@@ -745,11 +851,12 @@ fn correct_cost() {
     }
 }
 
-const COSTS: [&str; 6] = [
+const COSTS: [&str; 7] = [
     "Adjust_line_width",
     "Redraw_vector_line_width",
     "Simplify_vector_line",
     "Connect_vector_lines",
     "Pinch_vector_line",
     "Redraw_vector_line",
+    "Control_point",
 ];

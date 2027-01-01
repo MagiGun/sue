@@ -456,7 +456,7 @@ fn a_line_is_pulled_to_where_the_hand_is() {
             &mut missed,
         )
         .unwrap();
-        pinch.pulled(by, range, 2, hold)
+        pinch.pulled(by, range, 2, hold, false)
     };
     let cut = pinch(60.0, Hold::Both, [10.0, -40.0]);
     let (_, is) = &cut.left[0];
@@ -674,4 +674,246 @@ fn a_line_is_split_in_two() {
         let cut = mended(&mut page, &here, at, 12.0, &Mend::Split);
         assert!(cut.gone.is_empty(), "{at:?}");
     }
+}
+
+/// Two straight stretches with a corner between them, each of three curves.
+fn bent_line() -> Line {
+    let points = [
+        [50.0, 250.0],
+        [100.0, 250.0],
+        [150.0, 250.0],
+        [250.0, 250.0],
+        [250.0, 300.0],
+        [250.0, 350.0],
+        [250.0, 450.0],
+    ];
+    line(BLACK, corners(&points.map(|at| Knot::new(at, 2.0))))
+}
+
+/// A corner that is beside what is pulled stays a corner.
+#[test]
+fn a_corner_stays_sharp_beside_a_pull() {
+    let here = Cell::new(0, 0, 0);
+    let mut page = Page::new();
+    page.put(&here, bent_line());
+    let mut missed = Cut::default();
+    let pinch = Pinch::new(
+        &page.world,
+        page.layer,
+        &here,
+        [200.0, 250.0],
+        [12.0, 1.0],
+        &mut missed,
+    );
+    let cut = pinch
+        .unwrap()
+        .pulled([0.0, -20.0], 50.0, 1, Hold::Both, false);
+    let is = &cut.left[0].1;
+    assert!(there(is, [200.0, 230.0]).0 < 0.3);
+    assert!(there(is, [250.0, 250.0]).0 < 1e-3);
+    let close: Vec<[f64; 2]> = (places(is).iter())
+        .map(|knot| knot.at)
+        .filter(|at| apart(*at, [250.0, 250.0]) < 8.0)
+        .collect();
+    assert!(close.iter().all(|at| at[0] < 250.01 && at[1] > 248.0));
+    // Nothing of it is cut off.
+    assert!(close.iter().any(|at| at[1] > 255.0));
+}
+
+fn grip(page: &Page, cell: &Cell, at: [f64; 2]) -> Option<Grip> {
+    let mut missed = Cut::default();
+    Grip::new(&page.world, page.layer, cell, at, [12.0, 1.0], &mut missed)
+}
+
+fn seen(page: &Page, at: [f64; 2]) -> Vec<Point> {
+    let all = [-1e4, -1e4, 1e4, 1e4];
+    points(&page.world, page.layer, &Cell::new(0, 0, 0), at, 20.0, all)
+}
+
+#[test]
+fn a_control_point_is_moved_between_the_ones_beside_it() {
+    let here = Cell::new(0, 0, 0);
+    let mut page = Page::new();
+    page.put(&here, bow(4.0));
+    let was = all(&page)[0].1.clone();
+    let points = seen(&page, HERE);
+    assert_eq!(points.len(), was.knots.len() / 2 + 1);
+    assert!(points.iter().all(|point| !point.corner));
+    assert!(seen(&page, [250.0, 400.0]).is_empty());
+
+    let on = points.len() / 2;
+    let (before, at, after) = (points[on - 1].at, points[on].at, points[on + 1].at);
+    let held = grip(&page, &here, [at[0] + 3.0, at[1] + 3.0]).unwrap();
+    let cut = held.shaped(Shape::Move([5.0, -30.0]));
+    let is = &cut.left[0].1;
+    let to = [at[0] + 5.0, at[1] - 30.0];
+    assert!(
+        is.knots
+            .iter()
+            .step_by(2)
+            .any(|knot| apart(knot.at, to) < 0.01)
+    );
+    for stays in [before, after] {
+        let knots = is.knots.iter().step_by(2);
+        assert!(
+            knots.clone().any(|knot| apart(knot.at, stays) < 0.01),
+            "{stays:?}"
+        );
+    }
+    // All the curves past them stay.
+    let kept: Vec<Piece> = is.pieces().collect();
+    let past: Vec<Piece> = (was.pieces().enumerate())
+        .filter(|(at, _)| at + 2 < on || *at > on + 1)
+        .map(|(_, piece)| piece)
+        .collect();
+    assert!(past.iter().all(|piece| kept.contains(piece)));
+    assert!(held.shaped(Shape::Move([0.0; 2])).gone.is_empty());
+
+    // An end goes wherever it is taken to.
+    let end = was.knots[0].at;
+    let held = grip(&page, &here, end).unwrap();
+    let cut = held.shaped(Shape::Move([-20.0, 10.0]));
+    let to = [end[0] - 20.0, end[1] + 10.0];
+    assert!(apart(cut.left[0].1.knots[0].at, to) < 0.01);
+    assert!(held.end(&cut).is_some_and(|at| apart(at, to) < 0.01));
+}
+
+/// Points close to the one that is moved come along, up to a corner, so
+/// that a second pull does not make a spike.
+#[test]
+fn a_control_point_takes_the_ones_close_to_it_along() {
+    let here = Cell::new(0, 0, 0);
+    let mut page = Page::new();
+    let close: Vec<Knot> = (0..=40)
+        .map(|at| Knot::new([150.0 + 5.0 * f64::from(at), 250.0], 2.0))
+        .collect();
+    page.put(&here, line(BLACK, corners(&close)));
+    let cut = grip(&page, &here, HERE)
+        .unwrap()
+        .shaped(Shape::Move([0.0, -20.0]));
+    let is = &cut.left[0].1;
+    assert!(there(is, [250.0, 230.0]).0 < 0.01);
+    for x in [237.5, 262.5] {
+        assert!(there(is, [x, 240.0]).0 < 1.0, "{x}");
+    }
+    for x in [160.0, 224.0, 276.0, 340.0] {
+        assert!(there(is, [x, 250.0]).0 < 0.01, "{x}");
+    }
+
+    // The corner beside it stays where it is.
+    let mut page = Page::new();
+    let mut points = close;
+    points.truncate(23);
+    points.extend((1..=20).map(|at| Knot::new([260.0, 250.0 + 5.0 * f64::from(at)], 2.0)));
+    page.put(&here, line(BLACK, corners(&points)));
+    let cut = grip(&page, &here, HERE)
+        .unwrap()
+        .shaped(Shape::Move([0.0, -20.0]));
+    let is = &cut.left[0].1;
+    assert!(there(is, [260.0, 250.0]).0 < 0.01 && there(is, [260.0, 262.0]).0 < 0.01);
+}
+
+#[test]
+fn a_control_point_makes_the_line_wider_or_paler_there() {
+    let here = Cell::new(0, 0, 0);
+    let mut page = Page::new();
+    page.put(&here, bow(4.0));
+    let points = seen(&page, HERE);
+    let at = points[points.len() / 2].at;
+    let held = grip(&page, &here, at).unwrap();
+    let wide = held.shaped(Shape::Width(3.0));
+    assert!((there(&wide.left[0].1, at).1 - 12.0).abs() < 0.01);
+    assert!((there(&wide.left[0].1, points[1].at).1 - 4.0).abs() < 0.01);
+    let pale = held.shaped(Shape::Opacity(0.5));
+    let least = (pale.left[0].1.knots.iter()).fold(1.0_f32, |least, knot| least.min(knot.strength));
+    assert!((least - 0.5).abs() < 0.01);
+}
+
+#[test]
+fn control_points_come_and_go_and_turn_into_corners() {
+    let here = Cell::new(0, 0, 0);
+    let mut page = Page::new();
+    page.put(&here, bow(4.0));
+    let was = all(&page)[0].1.clone();
+    let count = |page: &Page| all(page)[0].1.knots.len() / 2 + 1;
+    let first = count(&page);
+
+    // One more, and the line goes as it went.
+    let at = along(&was.pieces().nth(3).unwrap(), 0.4).at;
+    let click = |page: &mut Page, at: [f64; 2], click: Click| {
+        mended(page, &here, at, 12.0, &Mend::Point(click))
+    };
+    click(&mut page, at, Click::Add);
+    assert_eq!(count(&page), first + 1);
+    let is = all(&page)[0].1.clone();
+    assert!(places(&was).iter().all(|knot| there(&is, knot.at).0 < 0.01));
+    let near = |page: &Page| {
+        let off = |point: &Point| apart(point.at, at);
+        let points = seen(page, at);
+        (points.into_iter().min_by(|a, b| off(a).total_cmp(&off(b)))).unwrap()
+    };
+    let asked = at;
+    let at = near(&page).at;
+    assert!(apart(at, asked) < 0.1, "{at:?} {asked:?}");
+
+    // And goes.
+    click(&mut page, at, Click::Delete);
+    assert_eq!(count(&page), first);
+    assert!(
+        seen(&page, at)
+            .iter()
+            .all(|point| apart(point.at, at) > 0.01)
+    );
+
+    // One of a half circle becomes a corner, and smooth again, each with
+    // as many points as before.
+    let mut page = Page::new();
+    let round: Vec<Knot> = (0..=100)
+        .map(|at| {
+            let turn = f64::from(at) * 0.01 * std::f64::consts::PI;
+            Knot::new(
+                [250.0 - 150.0 * turn.cos(), 350.0 - 150.0 * turn.sin()],
+                2.0,
+            )
+        })
+        .collect();
+    page.put(&here, line(BLACK, fitted(&round)));
+    let was = all(&page)[0].1.clone();
+    let on = was.knots[was.knots.len() / 4 * 2].at;
+    for turned in [true, false, true, false] {
+        click(&mut page, on, Click::Corner);
+        let points = seen(&page, on);
+        let point = points.iter().find(|point| apart(point.at, on) < 0.01);
+        assert_eq!(point.unwrap().corner, turned);
+        let is = all(&page)[0].1.clone();
+        assert_eq!(is.knots.len(), was.knots.len());
+        let off = (places(&is).iter()).fold(0.0, |off, knot| f64::max(off, there(&was, knot.at).0));
+        assert!(off < 8.0, "{off}");
+    }
+
+    // A sharp corner gets round, an end that goes makes it shorter, and
+    // a line of one curve stays.
+    let mut page = Page::new();
+    page.put(&here, bent_line());
+    let sharp = [250.0, 250.0];
+    assert!(
+        seen(&page, sharp)
+            .iter()
+            .any(|point| point.at == sharp && point.corner)
+    );
+    click(&mut page, sharp, Click::Corner);
+    assert!(
+        seen(&page, sharp)
+            .iter()
+            .all(|point| !point.corner || point.at != sharp)
+    );
+    let many = count(&page);
+    click(&mut page, [50.0, 250.0], Click::Delete);
+    assert_eq!(count(&page), many - 1);
+    assert_eq!(all(&page)[0].1.knots[0].at, [100.0, 250.0]);
+    for _ in 0..20 {
+        let end = all(&page)[0].1.knots[0].at;
+        click(&mut page, end, Click::Delete);
+    }
+    assert_eq!(count(&page), 2);
 }

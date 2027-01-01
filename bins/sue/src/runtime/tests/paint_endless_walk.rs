@@ -30,6 +30,7 @@ const TOOLS: &[&str] = &[
     "subtool.eraser.Vector",
     "subtool.correct_line.Adjust_line_width",
     "subtool.correct_line.Redraw_vector_line_width",
+    "subtool.correct_line.Control_point",
     "subtool.correct_line.Pinch_vector_line",
     "subtool.correct_line.Simplify_vector_line",
     "subtool.correct_line.Connect_vector_lines",

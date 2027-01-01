@@ -141,10 +141,12 @@ impl<'a> Open<'a> {
     /// cell it is looked at from, and where that begins and ends along the
     /// stroke), at places `step` pixels apart, has `change` move them, and
     /// hands back the parts that are different. `change` says whether it
-    /// moved any.
+    /// moved any. Where it is `keep` pixels along there is a control point
+    /// then.
     pub fn bent(
         &self,
         step: f64,
+        keep: Option<f64>,
         near: &dyn Fn(&Piece, [f64; 2]) -> bool,
         change: &mut dyn FnMut(&mut [Loose]) -> bool,
     ) -> Vec<(usize, Line)> {
@@ -178,13 +180,9 @@ impl<'a> Open<'a> {
             }
             let count = order[from..].iter().take_while(|at| loose(at)).count();
             let run = &order[from..from + count];
-            let way = |at: Option<&(usize, usize)>, end: bool| {
-                at.and_then(|(part, at)| leads(&laid[*part][*at].bit.0, end))
-            };
-            let outer = [
-                way(from.checked_sub(1).and_then(|at| order.get(at)), true),
-                way(order.get(from + count), false),
-            ];
+            let way = |(part, at): (usize, usize), end: bool| leads(&laid[part][at].bit.0, end);
+            // Whether the stroke goes on past either end of them.
+            let more = [from > 0, from + count < order.len()];
             from += count;
             let (mut spots, starts) = self.spots(&laid, run, step);
             let before: Vec<[f64; 2]> = spots.iter().map(|spot| spot.knot.at).collect();
@@ -204,23 +202,17 @@ impl<'a> Open<'a> {
                 .partition_point(|start| *start < first)
                 .saturating_sub(1);
             let last = (starts.partition_point(|start| *start <= last)).min(count) - 1;
+            // Where they go over into the rest they lead the way they did.
             let outer = [
-                if first > 0 {
-                    way(run.get(first - 1), true)
-                } else {
-                    outer[0]
-                },
-                if last + 1 < count {
-                    way(run.get(last + 1), false)
-                } else {
-                    outer[1]
-                },
-            ];
+                (more[0] || first > 0).then(|| way(run[first], false)),
+                (more[1] || last + 1 < count).then(|| way(run[last], true)),
+            ]
+            .map(Option::flatten);
             let to = starts.get(last + 1).copied().unwrap_or(spots.len() - 1);
             self.close(
                 &run[first..=last],
                 &spots[starts[first]..=to],
-                outer,
+                (outer, keep),
                 &mut new,
             );
         }
@@ -315,17 +307,21 @@ impl<'a> Open<'a> {
         &self,
         run: &[(usize, usize)],
         spots: &[Loose],
-        outer: [Option<[f64; 2]>; 2],
+        (outer, keep): ([Option<[f64; 2]>; 2], Option<f64>),
         new: &mut [Vec<(usize, usize, Vec<Bit>)>],
     ) {
         let mut from = 0;
         for part in run.chunk_by(|a, b| a.0 == b.0) {
             let (on, first, last) = (part[0].0, part[0].1, part[part.len() - 1].1);
             let to = (spots.iter().rposition(|spot| spot.part == on)).unwrap_or(spots.len() - 1);
-            // Across a place where two parts meet.
+            // Across a place where two parts or curves meet, unless there
+            // is a corner.
             let inner = |at: usize| {
-                let (back, ahead) = (spots.get(at.checked_sub(1)?)?, spots.get(at + 1)?);
-                unit(back.knot.at, ahead.knot.at)
+                let [a, b, c] = [at.checked_sub(1)?, at, at + 1].map(|at| spots.get(at));
+                let [a, b, c] = [a?, b?, c?].map(|spot| spot.knot.at);
+                let (u, v) = (unit(a, b)?, unit(b, c)?);
+                let smooth = (u[0] - v[0]).hypot(u[1] - v[1]) < 0.3;
+                smooth.then(|| unit(a, c)).flatten()
             };
             let ways = [
                 if from == 0 { outer[0] } else { inner(from) },
@@ -355,7 +351,23 @@ impl<'a> Open<'a> {
                 };
                 way.push(place(spot, pen));
             }
-            let (knots, pens) = fitted_between(&way, ways);
+            // The place that is to be a control point.
+            let kept = keep.and_then(|keep| {
+                let off = |at: &usize| (spots[*at].arc - keep).abs();
+                let nearest = (from + 1..to).min_by(|a, b| off(a).total_cmp(&off(b)))?;
+                let here = spots[from].arc < keep && keep < spots[to].arc;
+                here.then_some(nearest)
+            });
+            let (knots, pens) = if let Some(at) = kept {
+                let middle = inner(at);
+                let (mut knots, mut pens) = fitted_between(&way[..=at - from], [ways[0], middle]);
+                let (more, next) = fitted_between(&way[at - from..], [middle, ways[1]]);
+                knots.extend(&more[1..]);
+                pens.extend(&next[1..]);
+                (knots, pens)
+            } else {
+                fitted_between(&way, ways)
+            };
             let knots: Vec<Knot> = (knots.into_iter())
                 .map(|knot| Knot {
                     at: knot.at.map(|v| v * size),
@@ -390,14 +402,14 @@ impl<'a> Open<'a> {
     }
 }
 
-fn unit(a: [f64; 2], b: [f64; 2]) -> Option<[f64; 2]> {
+pub(super) fn unit(a: [f64; 2], b: [f64; 2]) -> Option<[f64; 2]> {
     let way = [b[0] - a[0], b[1] - a[1]];
     let long = way[0].hypot(way[1]);
     (long > 0.0).then(|| way.map(|v| v / long))
 }
 
 /// The way a curve goes at its end, or at its start.
-fn leads(piece: &Piece, end: bool) -> Option<[f64; 2]> {
+pub(super) fn leads(piece: &Piece, end: bool) -> Option<[f64; 2]> {
     let [p, q, r] = piece.map(|knot| knot.at);
     if end {
         unit(q, r).or_else(|| unit(p, r))

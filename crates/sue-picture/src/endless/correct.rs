@@ -9,7 +9,10 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 mod bend;
+mod points;
 mod redraw;
+
+pub use points::{Click, Grip, Point, Shape, points};
 
 use sue_core::EntityId;
 
@@ -49,6 +52,9 @@ pub enum Mend {
     /// Split line: the line nearest to the middle of the tip becomes two
     /// there, each as it was.
     Split,
+    /// Control point: what a click does to the one nearest to the middle
+    /// of the tip, or to the line there.
+    Point(Click),
     /// Redraw vector line: along `path`, in units of the cell, calmed by
     /// `calm` pixels. With `free` the line ends where that does.
     Redraw {
@@ -188,7 +194,7 @@ impl Mending {
         done: &HashSet<One>,
     ) -> Self {
         let mut left = match mend {
-            Mend::Split | Mend::Redraw { .. } => Vec::new(),
+            Mend::Split | Mend::Point(_) | Mend::Redraw { .. } => Vec::new(),
             Mend::Width { .. } | Mend::Simplify { .. } | Mend::Connect { .. } => {
                 world.near_tip(layer, cell, &[Knot::new(at, radius); 2])
             }
@@ -220,6 +226,14 @@ impl Mending {
             ends: Vec::new(),
             cut: match mend {
                 Mend::Split => split(world, layer, Sight { cell, pixel }, at, radius),
+                Mend::Point(Click::Add) => {
+                    points::added(world, layer, Sight { cell, pixel }, at, radius)
+                }
+                Mend::Point(click) => {
+                    let mut missed = Cut::default();
+                    Grip::new(world, layer, cell, at, [radius, pixel], &mut missed)
+                        .map_or(missed, |grip| grip.clicked(*click))
+                }
                 Mend::Redraw { path, calm, free } => {
                     let sight = Sight { cell, pixel };
                     redrawn(world, layer, sight, path, radius, (*free, *calm))
@@ -327,7 +341,7 @@ impl Mending {
                     self.smooth(parts, level, short);
                 }
             }
-            Mend::Split | Mend::Redraw { .. } => {}
+            Mend::Split | Mend::Point(_) | Mend::Redraw { .. } => {}
             Mend::Connect { .. } => {
                 if !self.here.insert(one(line)) {
                     return;
@@ -374,7 +388,7 @@ impl Mending {
         };
         let weight = |knot: &Knot| smooth(1.0 - apart(knot.at, tip.at) / reach(knot.radius, &tip));
         let mut change = |spots: &mut [Loose]| smoothed(spots, wide, &weight) > self.pixel * 0.02;
-        let new = open.bent((radius / 25.0).clamp(1.0, 6.0), &near, &mut change);
+        let new = open.bent((radius / 25.0).clamp(1.0, 6.0), None, &near, &mut change);
         let cut = open.swapped(new);
         self.cut.gone.extend(cut.gone);
         self.cut.left.extend(cut.left);
@@ -736,6 +750,22 @@ fn split(world: &World, layer: EntityId, sight: Sight<'_>, at: [f64; 2], within:
     }
 }
 
+/// Where the stroke `parts` begins and ends once `cut` is done to it, in
+/// units of `cell`.
+fn ends(parts: &[Placed], cell: &Cell, cut: &Cut) -> Option<[[f64; 2]; 2]> {
+    let end = |part: usize, first: bool| {
+        let (home, line) = &parts[part];
+        let (home, line) = (cut.left.iter())
+            .find(|(_, new)| new.order == line.order)
+            .map_or((&**home, &**line), |(home, new)| (home, new));
+        let knot = line
+            .knots
+            .get(if first { 0 } else { line.knots.len() - 1 })?;
+        Some(home.map(cell)?.at(knot.at))
+    };
+    Some([end(0, true)?, end(parts.len() - 1, false)?])
+}
+
 /// Pinch vector line: a line held at one place of it.
 #[derive(Debug)]
 pub struct Pinch {
@@ -792,24 +822,14 @@ impl Pinch {
     /// told, is done, in units of the cell it is held in.
     #[must_use]
     pub fn ends(&self, cut: &Cut) -> Option<[[f64; 2]; 2]> {
-        let end = |part: usize, first: bool| {
-            let (home, line) = &self.parts[part];
-            let (home, line) = (cut.left.iter())
-                .find(|(_, new)| new.order == line.order)
-                .map_or((&**home, &**line), |(home, new)| (home, new));
-            let knot = line
-                .knots
-                .get(if first { 0 } else { line.knots.len() - 1 })?;
-            Some(home.map(&self.cell)?.at(knot.at))
-        };
-        Some([end(0, true)?, end(self.parts.len() - 1, false)?])
+        ends(&self.parts, &self.cell, cut)
     }
 
     /// The line with the place that is held `by` units elsewhere, and what
     /// lies within `range` pixels of it after it, in a sharper bend the
-    /// higher `level`, 1 to 5.
+    /// higher `level`, 1 to 5. With `point` it has a control point there.
     #[must_use]
-    pub fn pulled(&self, by: [f64; 2], range: f64, level: u32, hold: Hold) -> Cut {
+    pub fn pulled(&self, by: [f64; 2], range: f64, level: u32, hold: Hold, point: bool) -> Cut {
         let sight = Sight {
             cell: &self.cell,
             pixel: self.pixel,
@@ -832,7 +852,7 @@ impl Pinch {
         let long = by[0].hypot(by[1]) / self.pixel;
         let step = (1.0 + 2.0 * f64::from(level.clamp(1, 5)) * long / range.max(1.0)).recip();
         let near = |_: &Piece, arcs: [f64; 2]| arcs[1] > at - range && arcs[0] < at + range;
-        let new = open.bent(step.max(0.05), &near, &mut |spots| {
+        let new = open.bent(step.max(0.05), point.then_some(at), &near, &mut |spots| {
             for spot in spots {
                 let weight = weight(spot.arc);
                 spot.go(by, weight);

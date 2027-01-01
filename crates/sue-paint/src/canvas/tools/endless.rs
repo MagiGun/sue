@@ -21,19 +21,11 @@ pub(crate) fn works(sub: &SubTool) -> bool {
     match sub.tool {
         Tool::Hand | Tool::Zoom | Tool::Eyedropper => true,
         Tool::Figure => !matches!(sub.mode, SATURATED_LINES | SPEED_LINES),
-        Tool::CorrectLine => corrects(sub),
+        // Remove dust and the two after it are for pixels.
+        Tool::CorrectLine => sub.mode <= 6,
         // Object: picks lines and moves them.
         Tool::Operation => sub.mode == 0,
         tool => draws(tool),
-    }
-}
-
-/// Whether `sub` is one of Correct Line that works there.
-fn corrects(sub: &SubTool) -> bool {
-    match sub.mode {
-        // Control point: only Split line.
-        0 => sub.kind == 6,
-        mode => mode <= 6,
     }
 }
 
