@@ -108,7 +108,11 @@ jobs:
             Windows) build=windows-tar ;;
             macOS) build=mac ;;
           esac
-          curl -fsSL "https://get.nexte.st/$NEXTEST/$build" | tar -xz -C "${CARGO_HOME:-$HOME/.cargo}/bin"
+          # GitHub's Macs have no such folder, nor is it on their path.
+          bin="${CARGO_HOME:-$HOME/.cargo}/bin"
+          mkdir -p "$bin"
+          curl -fsSL "https://get.nexte.st/$NEXTEST/$build" | tar -xz -C "$bin"
+          echo "$bin" >> "$GITHUB_PATH"
       - name: Format
         if: matrix.part == 'lint'
         run: cargo fmt --all --check
