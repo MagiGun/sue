@@ -69,7 +69,8 @@ fn every_layout_holds_every_frame_with_its_gaps() {
                 }
                 covered += w * h;
             }
-            let solid = sheet.rgba.chunks_exact(4).filter(|p| p[3] > 0).count();
+            let pixels = sheet.rgba.as_chunks::<4>().0.iter();
+            let solid = pixels.filter(|p| p[3] > 0).count();
             assert_eq!(solid as u32, covered, "nothing but the frames");
         }
     }
