@@ -31,7 +31,7 @@ use super::stamp::{Tips, join_flat, stamp_coverage, stamp_coverage_shared};
 use super::wet::{Backdrop, MixingSpace, SharedTips, SplitLoad, Wet, WetCanvas, blender};
 use crate::buffer::{Combine, MergeError, StrokeBuffer, TILE, TileKey, TileSet};
 use crate::input::{Pipeline, StrokePoint};
-use crate::pixel::{PixelDab, PixelLine};
+use crate::pixel::{PixelDab, PixelLine, PixelTip};
 use crate::raster::{PixelRect, TipImage};
 use crate::texture::{Paper, StrokeTexture, Texture};
 
@@ -112,6 +112,8 @@ pub struct PaintStroke {
     ribbon: Option<RibbonPath>,
     /// A pixel tip's line, when the brush has one: it lays its own dabs.
     pixel: Option<PixelLine>,
+    /// The color of a dithered one's pixels, and of those between.
+    dots: [[f32; 3]; 2],
     /// The threads big dabs are laid on, when the stroke has some
     /// ([`Self::share`]).
     pool: Option<Arc<JobPool>>,
@@ -252,6 +254,9 @@ impl PaintStroke {
                             && !matches!(preset.engine, EngineKind::Blend(_)),
                     ),
             )),
+            None if pixel.is_some() && PixelTip::lays_both(preset) => {
+                Target::Color(ColorBuffer::new(combine, behaviours.tip_blend))
+            }
             None if pixel.is_none() && (jitter.varies() || (colored && keep)) => {
                 Target::Color(ColorBuffer::new(combine, behaviours.tip_blend))
             }
@@ -376,6 +381,7 @@ impl PaintStroke {
             ribbon: (preset.engine == EngineKind::Ribbon && !pictures.is_empty())
                 .then(|| RibbonPath::new(diameter)),
             pixel,
+            dots: [colors.main, colors.sub],
             pictures,
             dual_pictures: resources.dual_pictures,
             edge,
@@ -440,16 +446,28 @@ impl PaintStroke {
 
     /// Lays a pixel tip's dabs into the committed part, or as the tail.
     fn lay_pixels(&mut self, tail: bool, dabs: &[PixelDab]) {
-        let Target::Coverage(buffer) = &mut self.target else {
-            return;
-        };
-        let mut painter = if tail {
-            buffer.tail()
-        } else {
-            buffer.committed()
-        };
-        for dab in dabs {
-            painter.fill(dab);
+        match &mut self.target {
+            Target::Coverage(buffer) => {
+                let mut painter = if tail {
+                    buffer.tail()
+                } else {
+                    buffer.committed()
+                };
+                for dab in dabs {
+                    painter.fill(dab);
+                }
+            }
+            Target::Color(buffer) => {
+                if tail {
+                    buffer.clear_tail();
+                }
+                let [ink, between] = self.dots;
+                for dab in dabs {
+                    buffer.fill(tail, dab, ink);
+                    buffer.fill(tail, &dab.between(), between);
+                }
+            }
+            Target::Wet(_) => {}
         }
     }
 

@@ -7,6 +7,7 @@
 //! edited, and the transparent color clears instead of painting.
 
 use egui::Pos2;
+use sue_brush::pixel::dither::DitherMix;
 use sue_core::{Arena, EntityId};
 use sue_wm::AppletContext;
 
@@ -35,6 +36,26 @@ pub(crate) struct AreaTarget {
     pub(crate) mask: bool,
 }
 
+/// How a fill lays its color over an area.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct AreaInk {
+    pub(crate) opacity: f32,
+    pub(crate) blend: sue_model::BlendMode,
+    /// Only on a pattern of its pixels, and the color of those between.
+    pub(crate) dither: Option<(DitherMix, Option<[f32; 3]>)>,
+}
+
+impl From<(f32, sue_model::BlendMode)> for AreaInk {
+    /// All over the area.
+    fn from((opacity, blend): (f32, sue_model::BlendMode)) -> Self {
+        Self {
+            opacity,
+            blend,
+            dither: None,
+        }
+    }
+}
+
 impl AreaTarget {
     /// The raster written, as a fill looks at it.
     fn look<'a>(&self, arena: &'a Arena, size: [u32; 2]) -> Option<Look<'a>> {
@@ -47,25 +68,40 @@ impl AreaTarget {
         &self,
         arena: &Arena,
         shape: &Selection,
-        (opacity, blend): (f32, sue_model::BlendMode),
+        ink: impl Into<AreaInk>,
         label: &str,
     ) -> Result<Option<doc::Edit>, String> {
+        let AreaInk {
+            opacity,
+            blend,
+            dither,
+        } = ink.into();
         let normal = blend == sue_model::BlendMode::Normal;
-        let (color, lock) = (self.color, self.alpha_lock);
+        let lock = self.alpha_lock;
         doc::rewrite_where(arena, self.id, label, self.offset, shape, |pixels, over| {
             let doc::Covered { size, mask, .. } = over;
             let at = [0, 0];
-            crate::at_depth!(pixels, pixels => match color {
-                Some(rgb) if normal => {
-                    fill::paint_mask(pixels, size, at, mask, size, rgb, opacity, lock);
-                }
-                _ => {
-                    let blend = if color.is_some() { blend } else { Default::default() };
-                    fill::paint_blended(
-                        pixels, size, at, mask, size, color, opacity, blend, lock,
-                    );
-                }
-            });
+            let mut pixels = pixels;
+            let mut lay = |color: Option<[f32; 3]>, mask: &[u8]| {
+                crate::at_depth!(&mut pixels, pixels => match color {
+                    Some(rgb) if normal => {
+                        fill::paint_mask(pixels, size, at, mask, size, rgb, opacity, lock);
+                    }
+                    _ => {
+                        let blend = if color.is_some() { blend } else { Default::default() };
+                        fill::paint_blended(
+                            pixels, size, at, mask, size, color, opacity, blend, lock,
+                        );
+                    }
+                });
+            };
+            let Some((mix, between)) = dither else {
+                return lay(self.color, mask);
+            };
+            lay(self.color, &mix.part(mask, size[0], over.at, false));
+            if between.is_some() && self.color.is_some() && !self.mask {
+                lay(between, &mix.part(mask, size[0], over.at, true));
+            }
         })
     }
 }
@@ -297,6 +333,13 @@ impl SuePaint {
         })
     }
 
+    /// How `sub` dithers what it fills, with the color between.
+    fn dither_ink(&self, sub: &SubTool) -> Option<(DitherMix, Option<[f32; 3]>)> {
+        let other = if self.sub_active { self.main } else { self.sub };
+        sub.dither
+            .map(|mix| (mix, mix.both.then(|| color::unit(other))))
+    }
+
     /// The paint bucket: the areas a click (or a drag, every area it
     /// crosses) at `seeds` reaches fill, as one undo step.
     pub(super) fn bucket(
@@ -317,7 +360,11 @@ impl SuePaint {
             return;
         };
         let (seeds, settings) = (seeds_in(seeds, size), sub.area());
-        let paint = (sub.tip.opacity, sue_model::BlendMode::Normal);
+        let paint = AreaInk {
+            opacity: sub.tip.opacity,
+            blend: sue_model::BlendMode::Normal,
+            dither: self.dither_ink(sub),
+        };
         let (within, label) = (self.fill_within(), tr!("fill"));
         let long = takes_long(pixels(size));
         self.later(cx, &label.clone(), long, move |arena, stop| {
@@ -417,7 +464,11 @@ impl SuePaint {
         } else {
             sue_model::BlendMode::Normal
         };
-        let paint = (sub.tip.opacity, blend);
+        let paint = AreaInk {
+            opacity: sub.tip.opacity,
+            blend,
+            dither: self.dither_ink(sub),
+        };
         let within = self.fill_within();
         let long = takes_long(bounds_of(&shape));
         self.later(cx, &label.clone(), long, move |arena, _| {

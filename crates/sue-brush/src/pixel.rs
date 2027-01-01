@@ -19,18 +19,24 @@
 //! other way round. The newest pixel is held back until the one after it
 //! is known, so what is laid down for good never has a corner.
 
+pub mod dither;
+
 use std::sync::Arc;
 
 use sue_model::BrushPreset;
 use sue_model::brush::{BrushRegistry, param};
 
 use crate::input::StrokePoint;
+use crate::pixel::dither::DitherMix;
 use crate::raster::{PixelRect, Shape};
 
 /// The preset field that holds the tip's shape: `square` or `round`.
 const TIP: &str = "pixel.tip";
 /// The preset field that is there when the corners are left out.
 const PERFECT: &str = "pixel.perfect";
+/// The preset field of its dithering: the mix, and where in the pattern
+/// the layer's first pixel lies.
+const DITHER: &str = "pixel.dither";
 
 /// Within this of the edge between two pixels a place counts as on it,
 /// and it belongs to the right or the lower one: a line that runs exactly
@@ -68,6 +74,11 @@ pub struct PixelTip {
     pub shape: PixelShape,
     /// Lines 1 pixel wide leave out the corner of every L.
     pub perfect: bool,
+    /// It lays a pattern fixed to the picture's pixels.
+    pub dither: Option<DitherMix>,
+    /// Where in that pattern the layer's first pixel lies
+    /// ([`Self::place`]).
+    pub origin: [u8; 2],
 }
 
 impl PixelTip {
@@ -78,9 +89,13 @@ impl PixelTip {
             b"round" => PixelShape::Round,
             _ => PixelShape::Square,
         };
+        let text = preset.extra(DITHER).map(String::from_utf8_lossy);
+        let (dither, origin) = text.as_deref().and_then(dither_of).unzip();
         Some(Self {
             shape,
             perfect: preset.extra(PERFECT).is_some(),
+            dither,
+            origin: origin.unwrap_or_default(),
         })
     }
 
@@ -88,7 +103,7 @@ impl PixelTip {
     pub fn write_to(tip: Option<Self>, preset: &mut BrushPreset) {
         preset
             .extra
-            .retain(|(key, _)| !matches!(key.as_str(), TIP | PERFECT));
+            .retain(|(key, _)| !matches!(key.as_str(), TIP | PERFECT | DITHER));
         let Some(tip) = tip else {
             return;
         };
@@ -98,12 +113,37 @@ impl PixelTip {
         if tip.perfect {
             preset.extra.push((PERFECT.to_owned(), vec![1]));
         }
+        if let Some(mix) = tip.dither {
+            let text = format!("{} {} {}", mix.to_text(), tip.origin[0], tip.origin[1]);
+            preset.extra.push((DITHER.to_owned(), text.into_bytes()));
+        }
+    }
+
+    /// Lays the pattern of `preset`'s pixel tip, when it has one, where
+    /// the picture has it, for a layer whose first pixel is pixel `at` of
+    /// the picture. Without `both` the pixels between stay as they are: a
+    /// mask has no second color.
+    pub fn place(preset: &mut BrushPreset, at: [i64; 2], both: bool) {
+        let Some(mut tip) = Self::of(preset) else {
+            return;
+        };
+        let Some(mix) = &mut tip.dither else {
+            return;
+        };
+        mix.both &= both;
+        tip.origin = at.map(|v| v.rem_euclid(dither::WIDE) as u8);
+        Self::write_to(Some(tip), preset);
+    }
+
+    /// `true` when it lays two colors.
+    pub(crate) fn lays_both(preset: &BrushPreset) -> bool {
+        !preset.erase && Self::of(preset).is_some_and(|tip| tip.dither.is_some_and(|mix| mix.both))
     }
 
     /// `true` for the preset fields a pixel tip is kept in.
     #[must_use]
     pub fn keeps(key: &str) -> bool {
-        matches!(key, TIP | PERFECT)
+        matches!(key, TIP | PERFECT | DITHER)
     }
 
     /// Its pixels at `size`, row by row.
@@ -142,6 +182,16 @@ impl PixelTip {
         let n = whole(size);
         cell(at.map(f64::from), n % 2 == 0).map(|c| c - (n - 1) / 2)
     }
+}
+
+/// Reads the field [`DITHER`].
+fn dither_of(text: &str) -> Option<(DitherMix, [u8; 2])> {
+    let (rest, y) = text.rsplit_once(' ')?;
+    let (mix, x) = rest.rsplit_once(' ')?;
+    Some((
+        DitherMix::from_text(mix)?,
+        [x.parse().ok()?, y.parse().ok()?],
+    ))
 }
 
 /// How many pixels wide a tip of `size` is.
@@ -299,9 +349,40 @@ pub struct PixelDab {
     mask: Arc<PixelMask>,
     strength: f32,
     part: Part,
+    dots: Option<Dots>,
+}
+
+/// Which pixels of a dithered dab are laid.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Dots {
+    mix: DitherMix,
+    origin: [u8; 2],
+    /// How many times as large it is painted.
+    by: i32,
+    /// Those between instead.
+    between: bool,
+}
+
+impl Dots {
+    fn has(&self, [x, y]: [f32; 2]) -> bool {
+        let at = [(x, self.origin[0]), (y, self.origin[1])].map(|(v, origin)| {
+            (v.floor() as i64).div_euclid(i64::from(self.by)) + i64::from(origin)
+        });
+        self.mix.takes(at) != self.between
+    }
 }
 
 impl PixelDab {
+    /// The pixels that a dithered dab leaves open.
+    #[must_use]
+    pub(crate) fn between(&self) -> Self {
+        let mut dab = self.clone();
+        if let Some(dots) = &mut dab.dots {
+            dots.between = !dots.between;
+        }
+        dab
+    }
+
     /// About how many pixels laying it takes.
     #[must_use]
     pub fn cost(&self) -> u64 {
@@ -352,14 +433,18 @@ impl Shape for PixelDab {
 
     fn coverage(&self, [x, y]: [f32; 2]) -> f32 {
         match self.span(y) {
-            Some((from, to)) if from <= x && x <= to => self.strength,
+            Some((from, to))
+                if from <= x && x <= to && self.dots.is_none_or(|dots| dots.has([x, y])) =>
+            {
+                self.strength
+            }
             _ => 0.0,
         }
     }
 
     fn even(&self, _: f32, _: f32, _: f32) -> Option<f32> {
         // The span holds just the pixels it lays.
-        Some(self.strength)
+        self.dots.is_none().then_some(self.strength)
     }
 }
 
@@ -695,6 +780,12 @@ impl PixelLine {
             mask: Arc::clone(&self.mask),
             strength: spot.strength,
             part,
+            dots: self.tip.dither.map(|mix| Dots {
+                mix,
+                origin: self.tip.origin,
+                by: self.by,
+                between: false,
+            }),
         };
         match self.laid {
             Some((before, last))
@@ -761,7 +852,7 @@ mod tests {
         PixelTip::write_to(
             Some(PixelTip {
                 shape: PixelShape::Round,
-                perfect: false,
+                ..PixelTip::default()
             }),
             &mut preset,
         );

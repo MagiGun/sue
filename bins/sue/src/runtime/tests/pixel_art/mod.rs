@@ -6,6 +6,7 @@
 
 use super::*;
 
+mod dither;
 mod figures;
 mod pens;
 
@@ -153,6 +154,43 @@ impl Art {
                     .collect()
             })
             .collect()
+    }
+
+    /// Clicks the Tool Property row, menu entry or button `label`,
+    /// rolling the palette until it shows.
+    pub fn click(&mut self, label: &str) {
+        self.paint.click_text("Tool Property");
+        for turn in 0..40 {
+            let texts = self.paint.settle(2);
+            let found = texts.iter().find(|(text, rect)| {
+                text == label && rect.left() < 300.0 && (130.0..520.0).contains(&rect.center().y)
+            });
+            if let Some((_, rect)) = found {
+                let at = rect.center();
+                self.paint.step(vec![egui::Event::PointerMoved(at)]);
+                for pressed in [true, false] {
+                    self.paint.step(vec![egui::Event::PointerButton {
+                        pos: at,
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers: egui::Modifiers::NONE,
+                    }]);
+                }
+                self.paint.settle(3);
+                return;
+            }
+            self.paint.step(vec![
+                egui::Event::PointerMoved(Pos2::new(100.0, 400.0)),
+                egui::Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Point,
+                    delta: vec2(0.0, if turn < 20 { -40.0 } else { 40.0 }),
+                    modifiers: egui::Modifiers::NONE,
+                    phase: egui::TouchPhase::Move,
+                    source: egui::MouseWheelSource::Wheel,
+                },
+            ]);
+        }
+        panic!("{label:?} never showed: {:?}", self.paint.texts);
     }
 
     pub fn depth(&self) -> usize {

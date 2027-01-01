@@ -22,7 +22,14 @@ type Pixels = BTreeSet<(i32, i32)>;
 fn pen(shape: PixelShape, size: f32, perfect: bool) -> BrushPreset {
     let mut preset = sue_brush::presets::find("sue.pen.pixel").expect("the Pixel pen");
     preset.set(param::SIZE, size);
-    PixelTip::write_to(Some(PixelTip { shape, perfect }), &mut preset);
+    PixelTip::write_to(
+        Some(PixelTip {
+            shape,
+            perfect,
+            ..PixelTip::default()
+        }),
+        &mut preset,
+    );
     preset
 }
 

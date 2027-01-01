@@ -30,6 +30,7 @@ pub(crate) fn tip(sub: &SubTool, knots: bool) -> PixelTip {
         shape: PixelShape::Round,
         perfect: matches!(sub.mode, CURVE | CONTINUOUS_CURVE | BEZIER_CURVE)
             || knots && (matches!(sub.mode, 2 | 4) || box_shape(sub.mode) && sub.roundness >= 0.5),
+        ..PixelTip::default()
     }
 }
 

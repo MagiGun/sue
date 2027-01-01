@@ -447,6 +447,7 @@ mod tests {
         let tip = sue_brush::pixel::PixelTip {
             shape: sue_brush::pixel::PixelShape::Round,
             perfect: false,
+            ..Default::default()
         };
         for n in 1..=40 {
             let dab = tip.pixels(n as f32);

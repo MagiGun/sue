@@ -14,6 +14,7 @@
 use std::sync::LazyLock;
 
 use crate::paint::{Flip, TipOrder, field as paint_field, key as paint_key};
+use crate::pixel::dither::DitherMix;
 use crate::pixel::{PixelShape, PixelTip};
 use crate::texture::{DryMedium, TextureMode};
 use sue_model::BrushPreset;
@@ -435,7 +436,22 @@ impl Make {
 
     /// The tip covers whole pixels only, as pixel art is drawn.
     fn pixel(mut self, shape: PixelShape, perfect: bool) -> Self {
-        PixelTip::write_to(Some(PixelTip { shape, perfect }), &mut self.preset);
+        let tip = PixelTip {
+            shape,
+            perfect,
+            ..PixelTip::default()
+        };
+        PixelTip::write_to(Some(tip), &mut self.preset);
+        self
+    }
+
+    /// The pixel tip lays a pattern.
+    fn dithered(mut self) -> Self {
+        let tip = PixelTip::of(&self.preset).map(|tip| PixelTip {
+            dither: Some(DitherMix::default()),
+            ..tip
+        });
+        PixelTip::write_to(tip, &mut self.preset);
         self
     }
 
@@ -751,6 +767,13 @@ fn make_builtin() -> Vec<BrushPreset> {
             .at_least_one()
             .direct()
             .pixel(PixelShape::Square, true),
+        Make::csp("sue.pen.dither", "Dither pen", "Pixel", 8.0)
+            .no_size_pressure()
+            .aa(Hard)
+            .at_least_one()
+            .direct()
+            .pixel(PixelShape::Round, false)
+            .dithered(),
         // Each pass leaves a fresh deposit over some shared paper tooth.
         // Take maximum coverage within a stroke, then apply the tooth
         // once. A little turn breaks up parallel rows of identical dabs.
@@ -1652,7 +1675,7 @@ mod tests {
     fn ids_are_unique_stable_and_name_their_tool() {
         let presets = builtin();
         let mut ids: Vec<&str> = presets.iter().map(|preset| preset.id.as_str()).collect();
-        assert_eq!(ids.len(), 87);
+        assert_eq!(ids.len(), 88);
         ids.sort_unstable();
         ids.dedup();
         assert_eq!(ids.len(), presets.len(), "no id twice");

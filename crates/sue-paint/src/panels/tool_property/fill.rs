@@ -2,6 +2,7 @@
 //! layer while the Gradient or Object tool is on it.
 
 use egui::Ui;
+use sue_brush::pixel::dither::{Dither, DitherMix};
 use sue_wm::Theme;
 use sue_wm::icons::Icon;
 use sue_wm::ui::{self, Density, Space, Tip};
@@ -91,6 +92,7 @@ pub(super) fn fill_properties(
     rows.anti_aliasing(ui, "area-anti-aliasing", &mut sub.area_aa);
     refer_rows(ui, rows, sub);
     if tool == Tool::Fill {
+        mix_rows(ui, rows, &mut sub.dither, true);
         rows.percent(
             ui,
             "fill-opacity",
@@ -290,6 +292,9 @@ pub(super) fn gradient_properties(
         shape_rows(ui, rows, &mut sub.gradient_shape, &mut sub.gradient_aspect);
     }
     edge_row(ui, rows, &mut sub.gradient_edge);
+    if !contour {
+        dither_row(ui, rows, &mut sub.gradient_dither);
+    }
     if contour {
         area_rows(ui, rows, sub);
         refer_rows(ui, rows, sub);
@@ -354,7 +359,81 @@ pub(super) fn gradient_layer_properties(
     look.map = look.map.owned();
     shape_rows(ui, rows, &mut look.shape, &mut look.aspect);
     edge_row(ui, rows, &mut look.edge);
+    dither_row(ui, rows, &mut look.dither);
     *gradient != before
+}
+
+/// The pattern pixels are laid in, or none.
+fn dither_row(ui: &mut Ui, rows: &mut Rows<'_>, dither: &mut Option<Dither>) -> bool {
+    let names = [
+        tr!("none"),
+        tr!("dither-checker"),
+        "2 x 2".to_owned(),
+        "4 x 4".to_owned(),
+        "8 x 8".to_owned(),
+    ];
+    let mut chosen = Dither::ALL
+        .iter()
+        .position(|found| Some(*found) == *dither)
+        .map_or(0, |index| index + 1);
+    let changed = rows.choice(
+        ui,
+        "dither",
+        Category::Ink,
+        &tr!("dither"),
+        &mut chosen,
+        &names,
+    );
+    if changed {
+        *dither = chosen
+            .checked_sub(1)
+            .and_then(|index| Dither::ALL.get(index))
+            .copied();
+    }
+    changed
+}
+
+/// How one color is dithered: the pattern, how many of its pixels take
+/// the color, and with `both` offered what those between take.
+pub(super) fn mix_rows(
+    ui: &mut Ui,
+    rows: &mut Rows<'_>,
+    dither: &mut Option<DitherMix>,
+    both: bool,
+) {
+    let mut pattern = dither.map(|mix| mix.pattern);
+    if dither_row(ui, rows, &mut pattern) {
+        *dither = pattern.map(|pattern| DitherMix {
+            pattern,
+            ..dither.unwrap_or_default()
+        });
+    }
+    let Some(mix) = dither else {
+        return;
+    };
+    let mut percent = f32::from(mix.percent);
+    if rows.slider(
+        ui,
+        "dither-density",
+        Category::Ink,
+        &tr!("density-percent"),
+        &mut percent,
+        1.0..=99.0,
+        " %",
+        false,
+    ) {
+        mix.percent = percent.round().clamp(1.0, 99.0) as u8;
+    }
+    if both {
+        rows.check(
+            ui,
+            "dither-between",
+            Category::Ink,
+            &tr!("dither-between"),
+            Some(&tr!("dither-between-hint")),
+            &mut mix.both,
+        );
+    }
 }
 
 /// The bar of stops with the stop's settings, and the row that takes a

@@ -68,6 +68,7 @@ fn a_rich_picture(arena: &mut Arena) -> EntityId {
             shape: Shape::Ellipse,
             edge: Edge::Mirror,
             aspect: 0.5,
+            dither: None,
         },
     };
     let (edit, _) = doc::new_gradient_layer(arena, picture, None, "Glow", gradient);
@@ -895,6 +896,7 @@ fn write_kinds_for_the_hands_on_check() {
             shape: Shape::Ellipse,
             edge: Edge::Mirror,
             aspect: 0.5,
+            dither: None,
         },
     };
     let (edit, _) = doc::new_gradient_layer(&arena, picture, None, "Gradient", gradient);
@@ -1073,6 +1075,7 @@ fn a_native_picture(arena: &mut Arena, width: u32, height: u32) -> EntityId {
             shape: Shape::Linear,
             edge: Edge::Extend,
             aspect: 1.0,
+            dither: None,
         },
     };
     let (edit, glow) = doc::new_gradient_layer(arena, picture, None, "Glow", gradient);
@@ -1404,6 +1407,7 @@ fn write_native_kinds_for_the_hands_on_check() {
                 shape: Shape::Linear,
                 edge: Edge::Extend,
                 aspect: 1.0,
+                dither: None,
             },
         };
         let (edit, _) = doc::new_gradient_layer(arena, picture, None, "Gradient", gradient);

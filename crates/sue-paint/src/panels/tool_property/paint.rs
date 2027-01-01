@@ -222,6 +222,7 @@ fn pixel_properties(ui: &mut Ui, rows: &mut Rows<'_>, sub: &mut SubTool) {
         Some(&tr!("pixel-perfect-hint")),
         &mut pixel.perfect,
     );
+    super::fill::mix_rows(ui, rows, &mut pixel.dither, sub.tool != Tool::Eraser);
     sub.brush_rows.pixel = Some(pixel);
     let mut opacity = sub.tip.opacity * 100.0;
     if dynamic_row(

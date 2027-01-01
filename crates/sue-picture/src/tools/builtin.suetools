@@ -55,6 +55,7 @@ sub	pen	Dot pen
 sub	pen	Flat marker
 group	Pixel
 sub	pen	Pixel pen
+sub	pen	Dither pen
 tool	Sketch	pencil	P
 group	Pencil
 sub	pencil	Pencil
@@ -166,6 +167,7 @@ sub	figure	Lasso fill
 sub	fill	Paint unpainted area
 group	Pixel
 sub	fill	Pixel fill
+sub	fill	Dither fill
 tool	Gradient	gradient	G
 group	Gradient
 sub	gradient	Drawing Color to Transparent
@@ -181,6 +183,8 @@ sub	gradient	Spectrum
 group	Contour line
 sub	gradient	Contour Fill
 sub	gradient	Contour Bands
+group	Pixel
+sub	gradient	Dither Gradient
 tool	Figure	figure	U
 group	Direct draw
 sub	figure	Straight Line

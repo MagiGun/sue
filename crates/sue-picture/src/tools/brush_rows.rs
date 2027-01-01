@@ -640,6 +640,7 @@ mod tests {
             pixel: Some(PixelTip {
                 shape: sue_brush::pixel::PixelShape::Round,
                 perfect: true,
+                ..PixelTip::default()
             }),
         };
         let mut preset = mixing();

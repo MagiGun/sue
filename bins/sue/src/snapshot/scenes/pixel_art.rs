@@ -9,7 +9,8 @@ use super::super::Tour;
 pub(super) fn scenes(tour: &mut Tour<'_>) -> Result<(), String> {
     picture(tour, 48, 32);
     pens(tour)?;
-    figures(tour)
+    figures(tour)?;
+    dither(tour)
 }
 
 /// Opens a small picture with a figure on it, fitted to the canvas.
@@ -85,6 +86,24 @@ fn figures(tour: &mut Tour<'_>) -> Result<(), String> {
     tour.shoot("pixel-selection")?;
     tour.paint_command("select.none");
     tour.settle();
+    Ok(())
+}
+
+/// A gradient of two colors in a pattern, and the Dither pen over it.
+fn dither(tour: &mut Tour<'_>) -> Result<(), String> {
+    picture(tour, 48, 32);
+    tour.paint_command("subtool.gradient.Dither_Gradient");
+    drag(tour, &[[-260.0, 0.0], [220.0, 0.0]], false);
+    tour.shoot("pixel-dither-gradient")?;
+    tour.paint_command("subtool.fill.Dither_fill");
+    tour.paint_command("layer.new.raster_top");
+    drag(tour, &[[0.0, 0.0]], false);
+    tour.shoot("pixel-dither-fill")?;
+    tour.paint_command("edit.clear");
+    tour.paint_command("subtool.pen.Dither_pen");
+    drag(tour, &[[-200.0, -100.0], [160.0, 100.0]], true);
+    tour.shoot("pixel-dither-pen-live")?;
+    lift(tour, [160.0, 100.0]);
     Ok(())
 }
 

@@ -19,6 +19,7 @@ use crate::fill::{Exclude, Refer, Target};
 use crate::gradient::{Edge, Shape};
 use crate::gradient_map::{GradientMap, StopColor};
 use crate::select::Aspect;
+use sue_brush::pixel::dither::{Dither, DitherMix};
 use sue_model::BlendMode;
 
 /// The Fill tool's Close and fill sub tool's mode.
@@ -397,6 +398,11 @@ impl Tool {
                 SubTool {
                     exact: true,
                     ..plain("Pixel fill", 0)
+                },
+                SubTool {
+                    exact: true,
+                    dither: Some(DitherMix::default()),
+                    ..plain("Dither fill", 0)
                 },
             ],
             Self::Gradient => gradients(),
@@ -796,6 +802,11 @@ fn gradients() -> Vec<SubTool> {
             contour_width: 12.0,
             ..made("Contour Bands", main_sub, Shape::Linear, Edge::Mirror)
         },
+        // Pixel art: two colors and no others.
+        SubTool {
+            gradient_dither: Some(Dither::Bayer4),
+            ..made("Dither Gradient", main_sub, Shape::Linear, Edge::Extend)
+        },
     ]
 }
 
@@ -994,6 +1005,11 @@ pub struct SubTool {
     pub gradient_edge: Edge,
     /// An Ellipse gradient's short axis against its long one.
     pub gradient_aspect: f32,
+    /// The Gradient tool lays one of two colors at each pixel, by this
+    /// pattern.
+    pub gradient_dither: Option<Dither>,
+    /// Fill lays a pattern.
+    pub dither: Option<DitherMix>,
     /// The Gradient tool makes a gradient layer that stays editable
     /// instead of painting on the editing layer (Where to create).
     pub new_layer: bool,
@@ -1204,6 +1220,8 @@ impl SubTool {
             gradient_shape: Shape::Linear,
             gradient_edge: Edge::Extend,
             gradient_aspect: 0.5,
+            gradient_dither: None,
+            dither: None,
             new_layer: false,
             blend: BlendMode::Normal,
             contour_width: 0.0,
@@ -1312,6 +1330,7 @@ impl SubTool {
             shape: self.gradient_shape,
             edge: self.gradient_edge,
             aspect: self.gradient_aspect.clamp(crate::gradient::MIN_ASPECT, 1.0),
+            dither: self.gradient_dither,
         }
     }
 
@@ -2428,7 +2447,7 @@ mod tests {
             [
                 ("Pen".to_owned(), 7),
                 ("Marker".to_owned(), 4),
-                ("Pixel".to_owned(), 1)
+                ("Pixel".to_owned(), 2)
             ]
         );
         let figure = slot_named(&toolbox, "Figure");
@@ -2455,7 +2474,8 @@ mod tests {
                 "Close and fill",
                 "Lasso fill",
                 "Paint unpainted area",
-                "Pixel fill"
+                "Pixel fill",
+                "Dither fill"
             ]
         );
         assert!(
@@ -2602,7 +2622,7 @@ mod tests {
             [
                 ("Pen".to_owned(), 6),
                 ("Marker".to_owned(), 5),
-                ("Pixel".to_owned(), 1)
+                ("Pixel".to_owned(), 2)
             ],
             "its emptied group went"
         );
@@ -2644,7 +2664,7 @@ mod tests {
                 ("Pen".to_owned(), 5),
                 ("Rough".to_owned(), 2),
                 ("Marker".to_owned(), 4),
-                ("Pixel".to_owned(), 1)
+                ("Pixel".to_owned(), 2)
             ]
         );
         assert!(toolbox.move_group(pen, 1, 0));
@@ -2674,7 +2694,7 @@ mod tests {
             [
                 ("Pen".to_owned(), 7),
                 ("Marker".to_owned(), 5),
-                ("Pixel".to_owned(), 1)
+                ("Pixel".to_owned(), 2)
             ]
         );
         assert_eq!(toolbox.current().name, "Felt pen 2");

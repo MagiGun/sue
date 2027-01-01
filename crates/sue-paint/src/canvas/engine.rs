@@ -1225,6 +1225,7 @@ impl SuePaint {
         // A straight line, or one along a ruler, does not flick.
         let mut line_brush = line_brush;
         line_brush.preset.input.flick &= !shift_line && snap.is_none();
+        sue_brush::pixel::PixelTip::place(&mut line_brush.preset, offset, mask.is_none());
         // The Multiple layers eraser: a plain eraser laid straight into
         // every layer it can erase (`all_layers`), the stroke itself plain.
         let others = if mask.is_none() && !vector && eraser {

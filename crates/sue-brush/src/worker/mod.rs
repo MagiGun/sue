@@ -144,6 +144,7 @@ impl Brush {
             && preset.texture.is_none()
             && !preset.build_up
             && preset.blend == sue_model::BlendMode::Normal
+            && !crate::pixel::PixelTip::lays_both(preset)
             && crate::paint::Behaviours::from_preset(preset) == crate::paint::Behaviours::default()
             && !crate::paint::color::Jitter::new(preset.color, 0, self.color, self.sub_color)
                 .varies()

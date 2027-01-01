@@ -341,6 +341,26 @@ fn every_gradient_shape_and_edge_is_drawn_by_the_program_as_on_the_cpu() {
 }
 
 #[test]
+fn a_dithered_gradient_shows_on_the_gpu_as_on_the_cpu() {
+    for dither in sue_brush::pixel::dither::Dither::ALL {
+        let (mut arena, picture, mut history) = picture(300, 270, None);
+        noise(&mut arena, &mut history, picture, 101, |x, _| x % 90 < 70);
+        let mut gradient = doc::Gradient::two(
+            [[20.0, 30.0], [290.0, 250.0]],
+            [[0.9, 0.1, 0.3, 1.0], [0.1, 0.8, 0.6, 0.2]],
+            false,
+        );
+        gradient.look.dither = Some(dither);
+        let (edit, _) = doc::new_gradient_layer(&arena, picture, None, "G", gradient);
+        history.apply(&mut arena, edit).unwrap();
+        let area = [0, 0, 300, 270];
+        if compare(dither.id(), BlendMode::Normal, &arena, picture, area).is_none() {
+            return;
+        }
+    }
+}
+
+#[test]
 fn corrections_that_mix_channels_are_drawn_by_the_program_as_on_the_cpu() {
     // Each over noise and a half transparent layer, with a mask, at 80%,
     // in a few modes; Binarize turns at a threshold, so a value a rounding
