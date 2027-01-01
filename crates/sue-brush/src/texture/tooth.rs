@@ -78,6 +78,43 @@ pub(super) struct Deposit {
     paper: f32,
 }
 
+/// A loose grain's chance, -0.5 to 0.5, at (`x`, `y`) in cells. Seen at its
+/// own size (`pixel` 1 or more) each cell has one value up to its border.
+/// From closer by, where a cell covers many pixels, its borders are soft:
+/// a grain is a rounded fleck there and no square.
+fn fleck(x: f32, y: f32, stream: u64, pixel: f32) -> f32 {
+    /// How far into a cell, of its width, the next one reaches at most.
+    const SOFT: f32 = 0.34;
+    let (a, b) = (x.floor(), y.floor());
+    let at = |a: f32, b: f32| chance(a as i64 as u64, b as i64 as u64, stream) - 0.5;
+    let here = at(a, b);
+    let soft = SOFT * (1.0 - pixel);
+    if soft <= 0.0 {
+        return here;
+    }
+    // The cell beside on each axis, and how much of it shows here.
+    let beside = |v: f32, cell: f32| {
+        let off = v - cell - 0.5;
+        let part = smoothstep(0.5 - soft, 0.5 + soft, off.abs());
+        (cell + off.signum(), part)
+    };
+    let ((c, right), (d, down)) = (beside(x, a), beside(y, b));
+    let mix = |from: f32, to: f32, t: f32| from + (to - from) * t;
+    let row = |b: f32, first: f32| {
+        if right > 0.0 {
+            mix(first, at(c, b), right)
+        } else {
+            first
+        }
+    };
+    let top = row(b, here);
+    if down > 0.0 {
+        mix(top, row(d, at(a, d)), down)
+    } else {
+        top
+    }
+}
+
 impl Deposit {
     pub(super) fn new(medium: DryMedium, seed: u64, scale: f32) -> Self {
         let scale = if scale.is_finite() && scale > 1.0e-3 {
@@ -146,9 +183,7 @@ impl Deposit {
         // in the rotated, scaled lead frame to keep these flecks stable
         // across dab and tile boundaries with no small repeating tile.
         let loose = if self.medium == DryMedium::Graphite {
-            let a = (x * 1.03).floor() as i64;
-            let b = (y * 0.81).floor() as i64;
-            let speck = chance(a as u64, b as u64, 0x7369_6c74) - 0.5;
+            let speck = fleck(x * 1.03, y * 0.81, 0x7369_6c74, texture.pixel);
             let grit = texture
                 .paper
                 .sample(x + speck, y + 0.92 * speck, self.footprint)
@@ -158,9 +193,7 @@ impl Deposit {
             // Keep wax flakes and chalk dust small even when the
             // stick is broad. A little irregular scatter breaks up
             // the surface instead of stamping the paper's large clouds.
-            let a = (x * 0.91).floor() as i64;
-            let b = (y * 1.17).floor() as i64;
-            let dust = chance(a as u64, b as u64, 0x6475_7374) - 0.5;
+            let dust = fleck(x * 0.91, y * 1.17, 0x6475_7374, texture.pixel);
             let loose = texture.paper.sample(x, y, self.footprint) - mean;
             let (film, density) = match self.medium {
                 DryMedium::Mechanical => (0.58, 0.23),
@@ -227,6 +260,30 @@ mod tests {
     fn graphite() -> TextureChoice {
         let preset = crate::presets::find("sue.pencil.pencil").unwrap();
         Behaviours::from_preset(&preset).texture.unwrap()
+    }
+
+    #[test]
+    fn grains_are_cells_at_their_size_and_round_flecks_from_close_by() {
+        let cell = |x: f32, y: f32| {
+            let [a, b] = [x, y].map(|v| v.floor() as i64 as u64);
+            chance(a, b, 7) - 0.5
+        };
+        for index in 0..4000 {
+            let [x, y] = [0, 1].map(|axis| (chance(3, index, axis) - 0.5) * 300.0);
+            // As it always was, seen at its size or from further off.
+            for pixel in [1.0, 2.0, 16.0] {
+                assert!(fleck(x, y, 7, pixel) == cell(x, y), "{x} {y}");
+            }
+            // The middle of a cell keeps what it has.
+            let middle = [x, y].map(|v| v.floor() + 0.5);
+            let close = 1.0 / 32.0;
+            assert!(fleck(middle[0], middle[1], 7, close) == cell(x, y));
+            // Side by side nothing jumps, over the borders of cells too.
+            let step = fleck(x + close, y, 7, close) - fleck(x, y, 7, close);
+            assert!(step.abs() < 0.08, "{x} {y}: {step}");
+            let step = fleck(x, y + close, 7, close) - fleck(x, y, 7, close);
+            assert!(step.abs() < 0.08, "{x} {y}: {step}");
+        }
     }
 
     fn correlation(a: &[f32], b: &[f32]) -> f32 {
