@@ -21,6 +21,8 @@ pub(crate) fn works(sub: &SubTool) -> bool {
     match sub.tool {
         Tool::Hand | Tool::Zoom | Tool::Eyedropper => true,
         Tool::Figure => !matches!(sub.mode, SATURATED_LINES | SPEED_LINES),
+        // Remove dust and the two after it are for pixels.
+        Tool::CorrectLine => sub.mode <= 6,
         // Object: picks lines and moves them.
         Tool::Operation => sub.mode == 0,
         tool => draws(tool),
@@ -40,11 +42,20 @@ impl SuePaint {
             return;
         }
         let Press { pos, viewport, .. } = *press;
+        let queues = match sub.tool {
+            Tool::Eraser => Erase::of(sub.kind) == Erase::Intersection,
+            tool => tool == Tool::CorrectLine,
+        };
+        if !queues && !matches!(sub.tool, Tool::Hand | Tool::Zoom | Tool::Eyedropper) {
+            // One that lifted may be at work still.
+            self.finish_sweeping(cx);
+        }
         match sub.tool {
             Tool::Hand => self.hand_press(press, &sub),
             Tool::Zoom => self.zoom_press(press, &sub),
             Tool::Eyedropper => self.eyedropper_press(press, &sub, cx),
             Tool::Operation => self.endless_object_press(pos, press.modifiers, viewport, cx),
+            Tool::CorrectLine => self.endless_sweep_press(pos, &sub, viewport, cx),
             Tool::Figure => {
                 // The rows that need a raster layer are asked for there.
                 if self.endless_target(cx).is_some() {
@@ -52,7 +63,7 @@ impl SuePaint {
                 }
             }
             Tool::Eraser if Erase::of(sub.kind) != Erase::Touched => {
-                self.endless_erase_press(pos, &sub, viewport, cx);
+                self.endless_sweep_press(pos, &sub, viewport, cx);
             }
             _ => self.endless_pen_press(pos, press.modifiers.shift, &sub, viewport, cx),
         }
@@ -67,7 +78,7 @@ impl SuePaint {
     ) {
         match self.gesture {
             Some(Gesture::Endless(_)) => self.endless_drag(pos),
-            Some(Gesture::EndlessErase(_)) => self.endless_erase_drag(pos, viewport, cx),
+            Some(Gesture::EndlessSweep(_)) => self.endless_sweep_drag(pos, viewport, cx),
             Some(Gesture::EndlessHold(_)) => self.endless_hold_drag(pos, viewport),
             _ => {}
         }

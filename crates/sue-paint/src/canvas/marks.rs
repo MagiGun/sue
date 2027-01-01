@@ -8,7 +8,7 @@
 //! one alike, and a mark being dragged or picked is lit in the theme's
 //! focus color. Their sizes come from the spacing scale.
 
-use egui::{Painter, Pos2, Rect, Shape, Stroke, Vec2};
+use egui::{Color32, Painter, Pos2, Rect, Shape, Stroke, Vec2};
 use sue_wm::Theme;
 use sue_wm::ui::Space;
 
@@ -20,6 +20,9 @@ use sue_wm::ui::Space;
 pub(crate) fn grab_reach(density: sue_wm::ui::Density) -> f32 {
     density.min_hit() / 2.0
 }
+
+/// The color of Correct Line's control points and of the way it traces.
+pub(crate) const TRACE: Color32 = Color32::from_rgb(120, 160, 255);
 
 /// How long, in points, the stalk of a frame's turning handle is.
 pub(crate) const STALK: f32 = 28.0;

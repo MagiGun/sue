@@ -321,6 +321,139 @@ fn the_parts_of_a_stroke_are_cut_as_one_line() {
     assert!(page.world.next(page.layer) > after[4].1.order);
 }
 
+/// A number from 0 to 1, always the same ones.
+fn chance(seed: &mut u64) -> f64 {
+    *seed = seed
+        .wrapping_mul(6_364_136_223_846_793_005)
+        .wrapping_add(1_442_695_040_888_963_407);
+    (*seed >> 40) as f64 / f64::from(1 << 24)
+}
+
+/// `count` short and long lines all over a few cells and levels.
+fn crowd(page: &mut Page, count: usize, seed: u64) {
+    let mut seed = seed;
+    let mut next = || chance(&mut seed);
+    for _ in 0..count {
+        let level = (next() * 5.0) as i64;
+        let wide = f64::from(1_u32 << level) * 2.0;
+        let cell = Cell::new(0, 0, 0)
+            .at_level(level)
+            .beside([0; 2].map(|_| (next() * wide) as i64));
+        let (from, turn) = ([0; 2].map(|_| next() * 512.0), next() * 6.3);
+        let (bow, long) = (next() * 3.0 - 1.5, 20.0 + next() * next() * 900.0);
+        let points: Vec<Knot> = (0..=20)
+            .map(|at| {
+                let t = f64::from(at) / 20.0;
+                let (sin, cos) = (turn + bow * t).sin_cos();
+                let by = long * t;
+                Knot::new([from[0] + by * cos, from[1] + by * sin], 0.5 + 3.0 * t)
+            })
+            .collect();
+        page.put(&cell, line(BLACK, fitted(&points)));
+    }
+}
+
+/// Every place where other lines cross a part of a stroke: each of them
+/// held against it, however far away it is.
+fn all_crossings(world: &World, parts: &[Placed], part: usize, sight: Sight<'_>) -> Vec<f64> {
+    let (home, line) = &parts[part];
+    let pixel = sight.pixel * sight.cell.map(home).unwrap().scale;
+    let mut out = Vec::new();
+    for (at, other) in world.shown() {
+        if parts.iter().any(|(_, part)| Arc::ptr_eq(part, other)) {
+            continue;
+        }
+        let map = at.map(home).unwrap();
+        let knots: Vec<Knot> = other.knots.iter().map(|knot| knot.mapped(&map)).collect();
+        let around = room(&knots);
+        if (around[2] - around[0]).max(around[3] - around[1]) < pixel {
+            continue;
+        }
+        let ways = (knots.windows(3).step_by(2)).map(|knots| [knots[0], knots[1], knots[2]]);
+        for way in ways.chain(ends(&knots, pixel * 0.5)) {
+            for (at, piece) in line.pieces().enumerate() {
+                let on = [at as f64, at as f64 + 1.0];
+                cross(&piece, on, &way, pixel * 0.05, HALVES * 2, &mut out);
+            }
+        }
+    }
+    out
+}
+
+/// A crossing is looked for from the eraser outwards, and it is the one
+/// that a look at every line there is finds.
+#[test]
+fn the_nearest_crossing_is_found_without_a_look_at_the_rest() {
+    let mut page = Page::new();
+    crowd(&mut page, 500, 11);
+    let (mut seed, mut looked, mut crossed) = (3, 0, 0);
+    let layer = page.layer;
+    for zoom in [-3_i64, 0, 2, 5] {
+        let times = 2.0_f64.powi(zoom as i32);
+        for _ in 0..60 {
+            // Somewhere on a line, in units of a cell of that level.
+            let all: Vec<Placed> = (page.world.shown())
+                .map(|(cell, line)| (Arc::clone(cell), Arc::clone(line)))
+                .collect();
+            let (home, line) = &all[(chance(&mut seed) * all.len() as f64) as usize];
+            let knot = line.knots[line.knots.len() / 3];
+            let first = home.at_level(zoom);
+            let at = home.map(&first).unwrap().at(knot.at);
+            let by = at.map(|v| (v / 512.0).floor());
+            let cell = first.beside(by.map(|v| v as i64));
+            let at = [0, 1].map(|axis| at[axis] - by[axis] * 512.0);
+            let sight = Sight {
+                cell: &cell,
+                pixel: 0.8,
+            };
+            let radius = 2.0 * times.clamp(0.5, 2.0);
+            for (home, line) in page.world.touched(layer, &cell, [at; 2], radius) {
+                let parts = vec![(home, line)];
+                let hit = nearest(&parts, sight, at).unwrap();
+                let every = all_crossings(&page.world, &parts, 0, sight);
+                let back = last(every.iter().copied().filter(|v| *v < hit.along));
+                let on = first_of(&every, hit.along);
+                let layer = page.world.layer(layer).unwrap();
+                let found = [false, true]
+                    .map(|ahead| crossing(layer, &parts, hit, ahead, sight).map(|at| at.along));
+                assert_eq!(found, [back, on], "zoom {zoom}");
+                looked += 1;
+                crossed += found.iter().flatten().count();
+            }
+        }
+    }
+    assert!(looked > 200 && crossed > 200, "{looked} {crossed}");
+}
+
+fn first_of(every: &[f64], from: f64) -> Option<f64> {
+    first(every.iter().copied().filter(|v| *v > from))
+}
+
+/// Line by line, with a stop after each, comes to the same.
+#[test]
+fn a_place_looked_at_line_by_line_is_cut_the_same() {
+    let here = Cell::new(0, 0, 0);
+    let mut page = Page::new();
+    crowd(&mut page, 1000, 7);
+    let mut most = 0;
+    for at in [[200.0, 250.0], [400.0, 300.0], [700.0, 650.0]] {
+        let whole = page.world.cut_at(page.layer, &here, at, 40.0, 1.0);
+        let mut slow = Cutting::new(&page.world, page.layer, &here, at, [40.0, 1.0]);
+        let mut times = 1;
+        while !slow.go_on(&page.world, &|| true) {
+            times += 1;
+        }
+        let slow = slow.done();
+        assert!(slow.gone == whole.gone && slow.left == whole.left);
+        most = times.max(most);
+        // A number each.
+        erase(&mut page, &here, at, 40.0);
+        let lines = all(&page);
+        assert!(lines.windows(2).all(|two| two[0].1.order < two[1].1.order));
+    }
+    assert!(most > 10, "{most}");
+}
+
 /// What one place of the eraser costs among 20,000 lines.
 #[test]
 #[ignore = "prints times, to be run by hand"]

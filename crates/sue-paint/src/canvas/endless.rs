@@ -21,7 +21,6 @@ use sue_platform::TextureUpload;
 use sue_wm::{AppletContext, Theme};
 
 use super::Column;
-use crate::doc::Edit;
 use crate::studio::{Gesture, SuePaint};
 use crate::view::View;
 use place::Place;
@@ -38,6 +37,7 @@ pub(crate) mod place;
 pub(crate) mod places;
 mod restyle;
 pub(crate) mod shapes;
+pub(crate) mod sweep;
 pub(crate) mod thumbs;
 mod tiles;
 
@@ -86,6 +86,9 @@ pub(crate) struct Plane {
     recent: Vec<(EntityId, Cell, EntityId)>,
     /// The lines in the hand.
     picked: pick::Picked,
+    /// Tools over lines that lifted and are not done yet, the first one
+    /// first.
+    sweeping: VecDeque<sweep::Sweep>,
 }
 
 /// The view on its way to another place.
@@ -303,33 +306,6 @@ impl Plane {
             }
         }
         Some(out)
-    }
-
-    /// What a round eraser of `radius` at `at` of `cell` leaves of the
-    /// lines of `layer` it touches when it takes them up to their
-    /// crossings ([`World::cut_at`]), where a pixel of the screen is
-    /// `pixel` units: the edit that does it, if it does anything, the
-    /// entities that are different after it, and whether it touched a
-    /// filled shape. `None` while the lines are not known as they are now.
-    fn cut(
-        &self,
-        arena: &Arena,
-        layer: EntityId,
-        cell: &Cell,
-        at: [f64; 2],
-        [radius, pixel]: [f64; 2],
-        edit: impl FnOnce() -> Edit,
-    ) -> Option<(Option<Edit>, Vec<EntityId>, bool)> {
-        let world = self.shared.world.read().ok()?;
-        if !world.is_up_to_date(arena) {
-            return None;
-        }
-        let cut = world.cut_at(layer, cell, at, radius, pixel);
-        if cut.gone.is_empty() {
-            return Some((None, Vec::new(), cut.filled));
-        }
-        let (edit, cells) = world.exchange(arena, edit(), layer, &cut.gone, &cut.left);
-        Some((Some(edit), cells, cut.filled))
     }
 
     /// The color that shows at `at` of `cell`, the paper under it; `None`
@@ -637,7 +613,7 @@ impl SuePaint {
     pub(crate) fn endless_give_up(&mut self, cx: &mut AppletContext<'_>) -> bool {
         let under_way = matches!(
             self.gesture,
-            Some(Gesture::Endless(_) | Gesture::EndlessErase(_) | Gesture::EndlessHold(_))
+            Some(Gesture::Endless(_) | Gesture::EndlessSweep(_) | Gesture::EndlessHold(_))
         );
         if under_way {
             self.abandon_touch(cx);
@@ -746,6 +722,9 @@ impl SuePaint {
             self.endless_settle(viewport);
         }
         self.endless_pen_frame(viewport, later, &mut cx.world.arena);
+        if self.endless_sweep_frame(picture, cx) {
+            ui.ctx().request_repaint();
+        }
         let whole = self
             .doc_mut()
             .and_then(|doc| doc.endless.as_mut())
@@ -870,6 +849,8 @@ impl SuePaint {
         } else if let Some(again) = again {
             ui.ctx().request_repaint_after(again);
         }
+        self.endless_show_trace(&painter, viewport, theme);
+        self.endless_show_points(&cx.world.arena, &painter, viewport, theme);
         if self.endless_show_pick(&painter, viewport, cover, cx.textures, theme) {
             ui.ctx().request_repaint();
         }

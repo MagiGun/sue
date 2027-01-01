@@ -26,6 +26,15 @@ struct Way {
 /// theirs.
 #[must_use]
 pub fn fitted_pens(points: &[Spot]) -> (Vec<Knot>, Vec<Pen>) {
+    fitted_between(points, [None; 2])
+}
+
+/// The same for a stretch of a line that comes along the first of `ways`
+/// and goes on along the other (unit vectors), where they are known.
+pub(super) fn fitted_between(
+    points: &[Spot],
+    ways: [Option<[f64; 2]>; 2],
+) -> (Vec<Knot>, Vec<Pen>) {
     /// So long in one place the pen rests, in seconds.
     const REST: f32 = 0.02;
     let mut out = Way::default();
@@ -47,7 +56,12 @@ pub fn fitted_pens(points: &[Spot]) -> (Vec<Knot>, Vec<Pen>) {
                     out.knots.truncate(out.knots.len() - 2);
                     out.pens.pop();
                 } else {
-                    curves(&path, &pens, &mut out);
+                    curves(
+                        &path,
+                        &pens,
+                        [ways[0].filter(|_| out.knots.is_empty()), None],
+                        &mut out,
+                    );
                 }
                 let here = *knot;
                 out.knots.extend([middle, here.kept()]);
@@ -63,7 +77,8 @@ pub fn fitted_pens(points: &[Spot]) -> (Vec<Knot>, Vec<Pen>) {
             }
         }
     }
-    curves(&path, &pens, &mut out);
+    let first = ways[0].filter(|_| out.knots.is_empty());
+    curves(&path, &pens, [first, ways[1]], &mut out);
     if let ([only], [pen]) = (&out.knots[..], &out.pens[..]) {
         let (only, pen) = (*only, *pen);
         out.knots.extend([only; 2]);
@@ -90,7 +105,7 @@ pub fn fitted(points: &[Knot]) -> Vec<Knot> {
         }
     }
     let mut out = Way::default();
-    curves(&path, &[], &mut out);
+    curves(&path, &[], [None; 2], &mut out);
     if out.knots.len() == 1 {
         out.knots.extend([out.knots[0]; 2]);
     }
@@ -98,8 +113,8 @@ pub fn fitted(points: &[Knot]) -> Vec<Knot> {
 }
 
 /// Puts the curves along `path` onto `out`, which ends at its first point
-/// unless it is empty.
-fn curves(path: &[Knot], pens: &[Pen], out: &mut Way) {
+/// unless it is empty. It begins and ends along `ways`, if they are known.
+fn curves(path: &[Knot], pens: &[Pen], ways: [Option<[f64; 2]>; 2], out: &mut Way) {
     let Some(first) = path.first() else {
         return;
     };
@@ -115,7 +130,13 @@ fn curves(path: &[Knot], pens: &[Pen], out: &mut Way) {
         let run = &path[from..=corner];
         let last = run.len() - 1;
         let pens = pens.get(from..=corner).unwrap_or_default();
-        curve(run, pens, [way(run, 0), way(run, last)], out);
+        let first = ways[0].filter(|_| from == 0);
+        let second = ways[1].filter(|_| corner == path.len() - 1);
+        let ends = [
+            first.unwrap_or_else(|| way(run, 0)),
+            second.unwrap_or_else(|| way(run, last)),
+        ];
+        curve(run, pens, ends, out);
         from = corner;
     }
 }

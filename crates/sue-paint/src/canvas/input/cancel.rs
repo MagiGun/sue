@@ -148,8 +148,8 @@ impl SuePaint {
                 stroke.put_back(arena);
                 return;
             }
-            Gesture::EndlessErase(erased) => {
-                erased.put_back(arena);
+            Gesture::EndlessSweep(sweep) => {
+                sweep.put_back(arena);
                 return;
             }
             // Traced shapes, fills and other uncommitted gestures have
