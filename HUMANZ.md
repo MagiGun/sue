@@ -3129,6 +3129,25 @@ engine is `sue_picture::endless`, its canvas `sue-paint`'s
   knots, pens and dabs it had; `Brushed::before` says how far along the
   brush is where the second piece begins. `World::exchange` puts that in
   the document, and `World::follow_some` reads only the cells it changed.
+  `cut_at` is the short form of `cut::Cutting`, which can stop after any
+  line and go on later. The erasers and Correct Line are one gesture,
+  `Sweep` (`canvas/endless/sweep.rs`). What it goes over waits in a
+  queue, and a frame works on it for 3 ms at most, 8 ms when no pen is
+  down. Once it has lifted it goes on in `Plane::sweeping` until all is
+  done, and is one undo step then. Whatever changes, saves or closes the
+  document calls `finish_sweeping` first. With thousands of lines under
+  the tip at one place a frame still takes longer, since what changed
+  there goes into the document in one piece.
+- *Correcting.* `endless/correct.rs`: `Mending` does what a `Mend` says
+  at one place, one line after the other, like `Cutting`; `Pinch` and
+  `Grip` hold a line or a control point and say what it is like pulled
+  by so much, always from how it was. A width changes along the very
+  same curves, which are halved only where a new width needs it. Where
+  the way changes (`correct/bend.rs`, `Open`), all parts of a line are
+  laid open together as places about a pixel apart, in pixels of the
+  screen, and the curves through them are found as for a new stroke;
+  curves that did not change keep their bytes. Control points are the
+  places where two curves meet; a line keeps no list of them.
 - *Restyling.* `endless::restyle::Restyle` is what Tool Property asks.
   Color, opacity and width change numbers; another brush runs the line
   through the input pipeline again, pressed as hard at each place as the

@@ -1047,7 +1047,8 @@ Once a canvas is open:
     (set to Whole line it takes the lines it touches; set to Erase up to
     intersection it takes a line away between the lines that cross it on
     either side, and a filled shape, which has no line to cut, stays),
-    the Figure tool
+    Correct Line (all of it but Remove dust, Fill leftover and Select
+    garbage, which are for pixels), the Figure tool
     with Lasso fill, the Eyedropper, Object, and the Hand, Zoom and Rotate
     tools. Every brush draws with its own tip, texture, scatter and pen
     settings, and its lines can still be moved, scaled and turned later.
@@ -1072,6 +1073,20 @@ Once a canvas is open:
     making them thicker. The Edit menu's Flip Horizontal, Flip Vertical
     and Rotate 180 Degrees turn the picked lines about the middle of
     their box.
+  - **Lines you want to correct:** take Correct Line. Adjust line width
+    makes them wider or thinner where you brush over them, and Redraw
+    vector line width gives a line the pressure of a second stroke along
+    it. Simplify vector line calms a shaky hand. Connect vector lines
+    joins two ends that are both under the brush. Pinch vector line pulls
+    a line from wherever you take hold of it. Redraw vector line takes a
+    line along a new way: begin on it, and end on it or past its end.
+    Control point shows the points of the lines around the pen: drag one,
+    or set Process to add or delete one, to make a corner, to split the
+    line there, or to drag up and down for its width or opacity. All sizes
+    are in pixels of the screen as it is now, and a line drawn through a
+    zoom is corrected as one. A filled shape has no line to correct. A
+    line that was drawn more than 4000 times farther out can only be
+    corrected from farther out, and Sue says so.
   - **What does not:** what needs pixels or a size, such as filters,
     selections, Fill, text, pasted pictures, timelines and comic pages.
     Those commands are gray, and say why.

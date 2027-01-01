@@ -72,9 +72,10 @@ Writer and Sue VE are gone. Sue is now free software under the AGPL.
   or brush from Tool Property, scale with or without their thickness, and
   flip. The Eraser set to Erase up to intersection takes a line away
   between the lines that cross it, so ends that stick out are gone in one
-  drag. Correct Line makes lines there wider or thinner where you go over
-  them, draws them anew, simplifies, pinches, joins and splits them. It
-  saves as a Sue project, and Export View makes a PNG of what
+  drag. Correct Line works there too: make a line wider or thinner under
+  the brush, pull it into shape, smooth it, join two lines, split one,
+  draw a stretch of it again, and move, add or delete its control points.
+  It saves as a Sue project, and Export View makes a PNG of what
   you see at 1, 2 or 4 times its size.
 - Pixel art. A Pixel group in Pen, Eraser, Figure, Fill, Gradient and
   Auto Select draws in whole pixels, never half transparent: lines of one
