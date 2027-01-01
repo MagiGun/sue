@@ -383,6 +383,14 @@ impl Cell {
         }
     }
 
+    /// Whether `other` is this cell or lies inside of it.
+    #[must_use]
+    pub fn holds(&self, other: &Self) -> bool {
+        let down = other.level.checked_sub(self.level);
+        down.and_then(|down| u32::try_from(down).ok())
+            .is_some_and(|down| other.above(down) == *self)
+    }
+
     /// Which quarter of the cell above this one is: right, down.
     #[must_use]
     pub fn quarter(&self) -> [usize; 2] {

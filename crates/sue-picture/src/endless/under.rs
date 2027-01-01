@@ -68,12 +68,25 @@ impl Under {
             return known.clone();
         }
         let mut out = None;
-        for (at, cover) in self.0.iter().flat_map(|seen| &seen.on) {
-            let Some(cover) = cover else {
-                continue;
-            };
-            if let Some(map) = at.map(cell) {
-                sampled(cover, &map, &mut out);
+        // What a tile says takes in what was known there before it, so the
+        // newest come first and older ones inside of them say no more.
+        let mut asked: Vec<&Cell> = Vec::new();
+        for seen in self.0.iter().rev() {
+            let newer = asked.len();
+            for (at, cover) in &seen.on {
+                let Some(map) = at.map(cell) else {
+                    continue;
+                };
+                if asked[..newer].iter().any(|newer| newer.holds(at)) {
+                    continue;
+                }
+                if let Some(cover) = cover {
+                    sampled(cover, &map, &mut out);
+                }
+                asked.push(at);
+            }
+            if asked[newer..].iter().any(|at| at.holds(cell)) {
+                break;
             }
         }
         out.map(Arc::new)
@@ -106,13 +119,30 @@ fn sampled(from: &Cover, map: &Map, out: &mut Option<Cover>) {
     };
     let across: Vec<(usize, f32)> = columns.clone().map(|x| near(there(x as f64, 0))).collect();
     let out = out.get_or_insert_default();
+    // The two rows of `from` the last one is between, as wide as `out`'s.
+    let mut kept = [
+        (usize::MAX, vec![0.0; across.len()]),
+        (usize::MAX, vec![0.0; across.len()]),
+    ];
     for row in rows {
         let (y, down) = near(there(row as f64, 1));
-        let [above, below] = [y, y + 1].map(|y| &from.px[y * ROW..(y + 1) * ROW]);
+        if kept[1].0 == y {
+            kept.swap(0, 1);
+        }
+        for (kept, y) in kept.iter_mut().zip([y, y + 1]) {
+            if kept.0 != y {
+                let row = &from.px[y * ROW..(y + 1) * ROW];
+                for (px, &(x, right)) in kept.1.iter_mut().zip(&across) {
+                    *px = row[x] + (row[x + 1] - row[x]) * right;
+                }
+                kept.0 = y;
+            }
+        }
         let line = &mut out.px[row * ROW..][columns.clone()];
-        for (px, &(x, right)) in line.iter_mut().zip(&across) {
-            let [a, b] = [above, below].map(|row| row[x] + (row[x + 1] - row[x]) * right);
-            *px = px.max(a + (b - a) * down);
+        let [(_, above), (_, below)] = &kept;
+        for ((px, a), b) in line.iter_mut().zip(above).zip(below) {
+            let more = a + (b - a) * down;
+            *px = if more > *px { more } else { *px };
         }
         out.mark(row, columns.start, columns.end);
     }
@@ -189,6 +219,11 @@ mod tests {
             }
             assert!(worst < 0.06, "{at:?}: {worst}");
         }
+        // What is known there since counts, not what was before it.
+        let mut later = under.clone();
+        later.set(&cell.above(1), None);
+        assert!(later.on(&cell.below(2)).is_none());
+        assert!(later.on(&cell.above(1).beside([1, 0])).is_some());
         // What a tile says itself counts, and more on top of that.
         let far = cell.below(1).beside([1, 1]);
         under.set(&far, None);

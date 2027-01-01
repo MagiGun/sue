@@ -273,7 +273,6 @@ impl Live {
     /// Shows `patch` as it is now on those of the tiles `on` it is on.
     fn put(&mut self, patch: &Patch, map: &Map, on: &On) {
         let grid = &patch.0;
-        let some = grid.share.iter().any(|share| *share > 0.0);
         for (cell, by) in on {
             let [x, y] = [0, 1].map(|axis| (map.shift[axis] + by[axis]).round() + 1.0);
             let span = |from: i32, to: i32, by: f64| {
@@ -289,11 +288,15 @@ impl Live {
             }
             let part = match self.parts.entry(cell.clone()) {
                 std::collections::hash_map::Entry::Occupied(known) => known.into_mut(),
-                std::collections::hash_map::Entry::Vacant(new) if some => new.insert(Part {
-                    under: self.before.on(cell),
-                    ..Part::default()
-                }),
-                std::collections::hash_map::Entry::Vacant(_) => continue,
+                std::collections::hash_map::Entry::Vacant(new) => {
+                    if grid.share.iter().all(|share| *share <= 0.0) {
+                        continue;
+                    }
+                    new.insert(Part {
+                        under: self.before.on(cell),
+                        ..Part::default()
+                    })
+                }
             };
             // The first of its pixels that is on the tile.
             let left = (columns.start as f64 - x) as i32 - grid.rect.x0;

@@ -273,6 +273,8 @@ pub(super) struct Tiles {
     /// What was last seen of the end of a part that is done, over the
     /// tiles it was on, until the next part is painted that far.
     end: Vec<(Cell, Image)>,
+    /// How long this frame waited for brushes.
+    waited: Duration,
     /// The tiles that came in sight older than what is on the canvas:
     /// others show more until they are painted again.
     behind: HashSet<Cell>,
@@ -870,6 +872,7 @@ impl Tiles {
             self.resight();
         }
         self.brush(false);
+        self.waited = Duration::ZERO;
         if !self.is_brushing() {
             self.end_goes();
         }
@@ -886,7 +889,8 @@ impl Tiles {
             let Some(brushing) = wet.brushing.as_mut().filter(|brushing| brushing.is_busy()) else {
                 continue;
             };
-            let (patches, all) = brushing.step(leaving || self.stays > 0);
+            let last = leaving || self.stays > 0;
+            let (patches, all) = brushing.step(last, &mut self.waited);
             let done = !brushing.is_busy();
             came |= wet.is_drawn() && !patches.is_empty();
             if leaving && !wet.is_drawn() {

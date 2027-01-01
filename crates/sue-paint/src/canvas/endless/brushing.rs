@@ -3,7 +3,8 @@
 //! The brush engine lays such a line dab by dab, with its pictures and its
 //! paper. Most brushes are done with what a frame brings well within that
 //! frame, and the frame waits for them that long. A brush that takes
-//! longer falls behind the pen for a moment, and the canvas does not.
+//! longer falls behind the pen for a moment, and the canvas does not: a
+//! frame does not wait for what will not be done in time.
 
 use std::sync::OnceLock;
 use std::time::Duration;
@@ -31,13 +32,17 @@ fn pool() -> &'static JobPool {
     POOL.get_or_init(|| JobPool::new(1))
 }
 
+/// A line painted a little further, what changed of it, and how long that
+/// took.
+type Done = (Box<Running>, Vec<Patch>, Duration);
+
 /// Who has the line.
 #[derive(Debug)]
 enum Runner {
     /// Nobody yet.
     New,
     Idle(Box<Running>),
-    Busy(JobHandle<(Box<Running>, Vec<Patch>)>),
+    Busy(JobHandle<Done>, Instant),
     /// It could not be painted. It shows once it is on the canvas.
     Gone,
 }
@@ -65,21 +70,19 @@ pub(super) struct Brushing {
     anew: bool,
     /// What is painted now is the first of it, in place of all before.
     first: bool,
+    /// How long it took to paint it further the last time.
+    takes: Duration,
 }
 
 /// Paints `more` and `tail` of a line.
-fn paint(
-    mut running: Box<Running>,
-    more: &[Spot],
-    tail: &[Spot],
-    whole: bool,
-) -> (Box<Running>, Vec<Patch>) {
+fn paint(mut running: Box<Running>, more: &[Spot], tail: &[Spot], whole: bool) -> Done {
+    let started = Instant::now();
     running.go_on(more, tail);
     if whole {
         running.finish();
     }
     let changed = running.changed();
-    (running, changed)
+    (running, changed, started.elapsed())
 }
 
 /// Whether `job` is done by the time a frame that began to wait when it
@@ -112,6 +115,7 @@ impl Brushing {
             whole: false,
             anew: false,
             first: false,
+            takes: Duration::ZERO,
         })
     }
 
@@ -155,7 +159,7 @@ impl Brushing {
     pub fn is_busy(&self) -> bool {
         match self.runner {
             Runner::New | Runner::Idle(_) => self.fresh,
-            Runner::Busy(_) => true,
+            Runner::Busy(..) => true,
             Runner::Gone => false,
         }
     }
@@ -163,22 +167,34 @@ impl Brushing {
     /// Goes on painting, waits for it as long as a frame has time and
     /// hands over what is painted, and whether that is all there is to
     /// show of it. When it is the `last` time at this level it waits
-    /// longer.
-    pub fn step(&mut self, last: bool) -> (Vec<Patch>, bool) {
-        let long = if last || self.whole { LAST } else { SOON };
+    /// longer. What the frame `waited` before counts, and is told.
+    pub fn step(&mut self, last: bool, waited: &mut Duration) -> (Vec<Patch>, bool) {
         let started = Instant::now();
+        let long = if last || self.whole { LAST } else { SOON };
+        let out = self.painted(started, long.saturating_sub(*waited));
+        *waited += started.elapsed();
+        out
+    }
+
+    /// What is painted of it when a frame that began to wait when it was
+    /// `started` has waited as `long` as it may.
+    fn painted(&mut self, started: Instant, long: Duration) -> (Vec<Patch>, bool) {
         let mut out = Vec::new();
         let mut all = false;
         loop {
             match std::mem::replace(&mut self.runner, Runner::Gone) {
                 Runner::Gone => break,
-                Runner::Busy(mut job) => {
+                Runner::Busy(mut job, since) => {
+                    let left = self.takes.saturating_sub(since.elapsed());
+                    let in_time = started.elapsed() + left <= long;
+                    let long = if in_time { long } else { Duration::ZERO };
                     if !finishes(&mut job, started, long) {
-                        self.runner = Runner::Busy(job);
+                        self.runner = Runner::Busy(job, since);
                         break;
                     }
-                    if let Some(Ok((running, changed))) = job.try_take() {
+                    if let Some(Ok((running, changed, took))) = job.try_take() {
                         self.runner = Runner::Idle(running);
+                        self.takes = took;
                         if std::mem::take(&mut self.first) {
                             out.clear();
                             all = true;
@@ -225,8 +241,8 @@ impl Brushing {
                     if pool().threads() > 0 {
                         let job =
                             pool().spawn("Endless canvas", move |_| run().ok_or_else(String::new));
-                        self.runner = Runner::Busy(job);
-                    } else if let Some((running, changed)) = run() {
+                        self.runner = Runner::Busy(job, Instant::now());
+                    } else if let Some((running, changed, _)) = run() {
                         self.runner = Runner::Idle(running);
                         if std::mem::take(&mut self.first) {
                             out.clear();
