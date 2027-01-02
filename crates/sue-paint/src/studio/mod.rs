@@ -177,6 +177,7 @@ pub(crate) struct Doc {
     pub last_selection: Option<Selection>,
     /// Where the Selection launcher was moved to, in this view.
     pub selection_bar: crate::launchers::Placement,
+    pub selection_history: crate::transform_ui::SelectionHistory,
     pub edges: Option<Vec<[[f32; 2]; 2]>>,
     /// The window of its own this canvas shows in, by the number its
     /// view is named with (`None`: a tab of the canvas column).
@@ -223,6 +224,7 @@ impl Doc {
             selection: None,
             last_selection: None,
             selection_bar: Default::default(),
+            selection_history: Default::default(),
             edges: None,
             window: None,
             gpu_key: crate::canvas::gpu::next_key(),
@@ -259,6 +261,11 @@ impl Doc {
     /// Reselect. A parked launcher stays where it is until nothing is
     /// selected.
     pub fn set_selection(&mut self, selection: Option<Selection>) {
+        self.selection_history = Default::default();
+        self.replace_selection(selection);
+    }
+
+    pub(crate) fn replace_selection(&mut self, selection: Option<Selection>) {
         let selection = selection.filter(|selection| !selection.is_empty());
         if selection.is_none() {
             self.selection_bar = Default::default();
@@ -1208,6 +1215,10 @@ pub struct SuePaint {
     /// The frame border panels the Object tool picked last, by layer
     /// and index, for Divide Frame Border Equally and Combine Frames.
     pub(crate) comic_picked: Option<(EntityId, Vec<usize>)>,
+    /// Keep gutters aligned: none, all, or horizontal and adjacent.
+    pub(crate) frame_alignment: u8,
+    /// Live settings mirrored in Tool Property and Sub Tool Detail.
+    pub(crate) frame_gutters: [f32; 2],
     /// What the tool palettes keep between frames: Sub Tool Detail's
     /// category, the naming dialog, the arrangement last kept.
     pub(crate) tool_palettes: crate::panels::ToolPalettes,
@@ -1505,6 +1516,8 @@ impl Default for SuePaint {
             fill_vector_path: false,
             page_view: None,
             comic_picked: None,
+            frame_alignment: 1,
+            frame_gutters: [20.0, 40.0],
             tool_palettes: crate::panels::ToolPalettes::default(),
             layer_palette: crate::panels::LayerPalette::default(),
             files: files::Files::default(),

@@ -59,6 +59,7 @@ impl SuePaint {
             .filter(|doc| doc.secondary)
             .map(|doc| doc.picture);
         for (index, doc) in self.docs.iter_mut().enumerate() {
+            doc.follow_selection(arena);
             let alternate = !doc.secondary
                 && other == Some(doc.picture)
                 && doc.mirror_check != Some(arena.revision());
@@ -98,6 +99,7 @@ impl SuePaint {
                     .as_ref()
                     .is_some_and(|selection| selection.size() != size)
             {
+                doc.selection_history = Default::default();
                 doc.selection = None;
                 doc.selection_bar = Default::default();
                 doc.edges = None;
@@ -292,6 +294,7 @@ impl SuePaint {
     }
 
     pub(super) fn frame(&mut self, ui: &mut Ui, cx: &mut AppletContext<'_>) {
+        self.frame_gutters = crate::comic::frame_gutters(cx);
         // Android can rotate or lose focus without delivering the
         // matching pointer release. Discard old coordinates before any
         // new input, changing the active document or hiding the dock.

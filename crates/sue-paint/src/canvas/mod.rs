@@ -30,6 +30,7 @@ pub(crate) mod engine;
 pub(crate) mod fill;
 #[cfg(test)]
 pub(crate) use fill::tests::with_layers as with_test_layers;
+mod frame_cut;
 pub(crate) mod gpu;
 mod input;
 pub(crate) mod large;
@@ -75,7 +76,15 @@ impl SuePaint {
                 input.key_pressed(Key::Escape),
             )
         });
-        if !self.polyline.is_empty() {
+        if self.polyline_for == Some((Tool::Frame, 1)) {
+            if self.frame_cut_ready(ui.ctx()) {
+                if escape {
+                    self.cancel_frame_cut();
+                } else if enter && self.polyline.len() >= 2 {
+                    self.finish_corners(self.select_op, cx);
+                }
+            }
+        } else if !self.polyline.is_empty() {
             // The corners belong to the sub tool that started them.
             let owner = self.polyline_for.unwrap_or((Tool::Select, 3));
             let now = (self.toolbox.tool(), self.toolbox.current().mode);
@@ -97,14 +106,15 @@ impl SuePaint {
             }
         }
         if let Some(turn) = &self.select_turn {
-            // A selection waiting for its angle: Esc, another sub tool or
-            // another picture drops it; Enter fixes it as it was dragged.
+            // Cancel an unfinished rotation on Esc or leaving its tool or page.
             let now = (self.toolbox.tool(), self.toolbox.current().mode);
-            let elsewhere = self.picture() != Some(turn.picture);
-            if enter && !elsewhere {
-                self.fix_select_turn(None, size);
-            } else if escape || elsewhere || now.0 != Tool::Select || !matches!(now.1, 0 | 1) {
+            if escape
+                || self.picture() != Some(turn.picture)
+                || now != (turn.sub.tool, turn.sub.mode)
+            {
                 self.select_turn = None;
+            } else if enter {
+                self.fix_select_turn(None, size, cx);
             }
         }
         if !self.curve_points.is_empty() {
@@ -269,6 +279,7 @@ impl SuePaint {
         };
         let response = ui.interact(viewport, salt, Sense::click_and_drag());
         self.prepare_world_input(&cx.world.arena);
+        self.sync_frame_cut();
         self.canvas_input(ui, viewport, &response, size, cx);
         if let Some(doc) = self.doc() {
             window::track_view(doc, viewport, doc.view, size);
@@ -304,6 +315,7 @@ impl SuePaint {
             self.ruler_bars(ui, viewport, size, theme);
         }
         self.draft_keys(ui, size, cx);
+        self.frame_cut_launcher(ui, viewport, cx, theme);
         if self.transform.is_some() {
             self.transform_ui(ui, viewport, size, cx, theme);
         }

@@ -430,7 +430,8 @@ impl SuePaint {
         let selection = session
             .selected
             .then(|| session.sent_selection(self))
-            .flatten();
+            .flatten()
+            .and_then(|moved| self.doc_mut()?.move_selection(Some(moved), &label));
         let mut grew = false;
         crate::launchers::one_step(cx, label.clone(), |cx| {
             for (part, frame) in session.parts.into_iter().zip(frames) {
@@ -468,16 +469,14 @@ impl SuePaint {
                     None => {}
                 }
             }
+            if let Some(moved) = selection {
+                cx.record(ArenaEdit(moved));
+            }
         });
         if grew {
             changed = Changed(vec![[0, 0, i64::MAX, i64::MAX]]);
         }
         changed.show(self, &cx.world.arena);
-        if let Some(moved) = selection
-            && let Some(doc) = self.doc_mut()
-        {
-            doc.set_selection(Some(moved));
-        }
     }
 }
 

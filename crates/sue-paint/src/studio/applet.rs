@@ -162,6 +162,18 @@ impl SueApplet for SuePaint {
             )
             .labeled("Brush cursor"),
             RiceDeclaration::new(
+                crate::comic::VERTICAL,
+                int(20, 0, 500),
+                "Space between left and right panels in pixels (Preferences, Layer/Frame)",
+            )
+            .labeled("Vertical gutter"),
+            RiceDeclaration::new(
+                crate::comic::HORIZONTAL,
+                int(40, 0, 500),
+                "Space between upper and lower panels in pixels (Preferences, Layer/Frame)",
+            )
+            .labeled("Horizontal gutter"),
+            RiceDeclaration::new(
                 "sue_paint.selection_layer_opacity",
                 int(50, 0, 100),
                 "Opacity of a new selection layer (%; Preferences, Layer/Frame)",

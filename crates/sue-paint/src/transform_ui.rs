@@ -43,10 +43,14 @@ mod vector;
 pub(crate) mod compact;
 mod extend;
 mod ghost;
+mod history;
 mod laying;
+#[cfg(test)]
+mod selection;
 mod touch;
 
 pub(crate) use ghost::Ghost;
+pub(crate) use history::SelectionHistory;
 pub(crate) use laying::Part;
 
 /// What a press in the transform box grabbed.
@@ -503,6 +507,11 @@ impl SuePaint {
                 rect[2].max(x1),
                 rect[3].max(y1),
             ];
+        }
+        // A lattice must span the whole lasso, including empty space between
+        // the ink and the selection edge, which has no other way to go along.
+        if mesh && let Some(bounds) = selection.and_then(crate::select::Selection::bounds) {
+            rect = bounds.map(|value| value as f32);
         }
         let [columns, rows] = self.transform_prefs.mesh;
         let Some(picture) = self.picture() else {

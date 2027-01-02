@@ -874,6 +874,12 @@ pub(super) const COMMANDS: &[Command<SuePaint>] = &[
         crop_frame,
     )
     .state(crop_frame_on),
+    c(
+        "view.crop_frame_settings",
+        "crop-frame-settings-ellipsis",
+        "crop",
+        |paint, cx, _| super::edit::open_canvas_properties(paint, cx, true),
+    ),
     c("view.bleed", "bleed-2", "page", bleed).state(bleed_on),
     c(
         "view.page_image",

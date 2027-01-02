@@ -1211,6 +1211,7 @@ pub fn menus() -> Vec<Menu> {
                     ],
                 ),
                 item("view.crop_frame"),
+                item("view.crop_frame_settings"),
                 item("view.bleed"),
                 item("view.page_image"),
                 item("view.safety_margin"),

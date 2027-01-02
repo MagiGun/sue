@@ -13,6 +13,14 @@
 
 use sue_core::{Arena, EntityId, PixelFormat, RasterTile2D, Value};
 
+mod division;
+pub(crate) mod draw;
+pub mod style;
+
+pub use division::divide_along;
+pub use draw::BalloonStyle;
+use draw::{Balloons, Frames, whole};
+
 /// The class of a frame border layer.
 pub const FRAME: &str = "sue.paint.frame";
 /// A frame layer's panels (`Text`, see [`encode_panels`]).
@@ -21,19 +29,26 @@ pub const PANELS: &str = "frame.panels";
 pub const BORDER: &str = "frame.border";
 /// A frame layer's gap between panels when divided, in pixels (`Float`).
 pub const GUTTER: &str = "frame.gutter";
+
 /// The class of a balloon layer.
 pub const BALLOON: &str = "sue.paint.balloon";
 /// A balloon layer's shapes (`Text`, see [`encode_shapes`]).
 pub const SHAPES: &str = "balloon.shapes";
 /// A balloon layer's outline width in pixels (`Float`).
 pub const LINE: &str = "balloon.line";
+/// A balloon layer's line color, `#rrggbb` (`Text`). Saved data: never
+/// renamed without a migration. A layer without it has black lines.
+pub const LINE_COLOR: &str = "balloon.line_color";
+/// A balloon layer's fill color, `#rrggbb` (`Text`). Without it, white.
+pub const FILL_COLOR: &str = "balloon.fill_color";
 /// The class of an effect line layer (saturated or speed lines that stay
 /// editable).
 pub const EFFECT: &str = "sue.paint.effect";
 /// An effect line layer's settings (`Text`, see [`EffectLines::encode`]).
 pub const EFFECT_SPEC: &str = "effect.spec";
 
-/// A panel: a convex polygon in picture pixels.
+/// A panel is a simple polygon in picture pixels. A bent cut can leave a
+/// concave side, so use [`outside`] for panel hit testing.
 pub type Panel = Vec<[f32; 2]>;
 
 // ----- Frame borders ------------------------------------------------------------
@@ -148,47 +163,18 @@ fn polygon_distance(polygon: &[[f32; 2]], p: [f32; 2]) -> f32 {
     if inside { -nearest } else { nearest }
 }
 
-/// A convex polygon cut to where `dot(normal, p) >= offset`.
-fn clip(polygon: &[[f32; 2]], normal: [f32; 2], offset: f32) -> Panel {
-    let side = |p: [f32; 2]| p[0] * normal[0] + p[1] * normal[1] - offset;
-    let mut out = Vec::new();
-    for (a, b) in polygon.iter().zip(polygon.iter().cycle().skip(1)) {
-        let (sa, sb) = (side(*a), side(*b));
-        if sa >= 0.0 {
-            out.push(*a);
-        }
-        if (sa >= 0.0) != (sb >= 0.0) {
-            let t = sa / (sa - sb);
-            out.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]);
-        }
-    }
-    out
-}
-
 /// The panels with the one under the middle of the line from `a` to `b`
 /// cut in two along it, `gap` apart (Clip Studio Paint's frame border
 /// division). `None` if the line cuts no panel.
 #[must_use]
 pub fn divide(panels: &[Panel], a: [f32; 2], b: [f32; 2], gap: f32) -> Option<Vec<Panel>> {
-    let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
-    let length = dx.hypot(dy);
-    if length < 1.0 {
-        return None;
-    }
-    let normal = [-dy / length, dx / length];
     let middle = [(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0];
     let index = panels
         .iter()
-        .position(|panel| signed_distance(panel, middle) < 0.0)?;
-    let offset = normal[0] * a[0] + normal[1] * a[1];
-    let half = gap.max(0.0) / 2.0;
-    let one = clip(&panels[index], normal, offset + half);
-    let other = clip(&panels[index], [-normal[0], -normal[1]], -offset + half);
-    if one.len() < 3 || other.len() < 3 {
-        return None;
-    }
+        .position(|panel| outside(panel, middle) < 0.0)?;
+    let halves = divide_along(&panels[index], &[a, b], gap)?;
     let mut out = panels.to_vec();
-    out.splice(index..=index, [one, other]);
+    out.splice(index..=index, halves);
     Some(out)
 }
 
@@ -203,45 +189,17 @@ pub fn render_frames(
     border: f32,
     gutter: [u8; 3],
 ) -> Vec<u8> {
-    let mut distance = vec![f32::INFINITY; (width * height) as usize];
-    for panel in panels {
-        let reach = border + 2.0;
-        let (mut x0, mut y0, mut x1, mut y1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
-        for p in panel {
-            (x0, y0, x1, y1) = (x0.min(p[0]), y0.min(p[1]), x1.max(p[0]), y1.max(p[1]));
-        }
-        let clamp = |value: f32, top: u32| (value.max(0.0) as u32).min(top);
-        for y in clamp(y0 - reach, height)..clamp(y1 + reach + 1.0, height) {
-            for x in clamp(x0 - reach, width)..clamp(x1 + reach + 1.0, width) {
-                let index = (y * width + x) as usize;
-                let d = polygon_distance(panel, [x as f32 + 0.5, y as f32 + 0.5]);
-                if d < distance[index] {
-                    distance[index] = d;
-                }
-            }
-        }
-    }
-    let half = border.max(0.0) / 2.0;
-    let mut out = vec![0; (width * height * 4) as usize];
-    for (index, d) in distance.into_iter().enumerate() {
-        let ink = if border > 0.0 {
-            (half - (d + half).abs() + 0.5).clamp(0.0, 1.0)
-        } else {
-            0.0
-        };
-        let outside = (d + 0.5).clamp(0.0, 1.0);
-        let alpha = ink + (1.0 - ink) * outside;
-        if alpha <= 0.0 {
-            continue;
-        }
-        let paper = outside * (1.0 - ink) / alpha;
-        let pixel = &mut out[index * 4..index * 4 + 4];
-        for (channel, value) in pixel.iter_mut().zip(gutter) {
-            *channel = (f32::from(value) * paper).round() as u8;
-        }
-        pixel[3] = (alpha * 255.0).round() as u8;
-    }
-    out
+    let style = style::Style {
+        width: border.max(0.0),
+        color: [0; 3],
+        edge: 1.0,
+    };
+    let frames = Frames {
+        panels,
+        styles: &vec![style; panels.len()],
+        paper: Some(gutter),
+    };
+    whole(&frames, [width, height])
 }
 
 /// A folder made by the Frame Border tool for one frame (`Bool`): its
@@ -259,30 +217,8 @@ pub fn is_frame_folder(arena: &Arena, folder: EntityId) -> bool {
     })
 }
 
-/// How much of each pixel of a `size` picture the panels cover, 0 to
-/// 255: a frame folder's mask.
-#[must_use]
-pub fn panel_cover(panels: &[Panel], [width, height]: [u32; 2]) -> Vec<u8> {
-    let mut out = vec![0_u8; (width * height) as usize];
-    for panel in panels {
-        let [x0, y0, x1, y1] = panel.iter().fold(
-            [f32::MAX, f32::MAX, f32::MIN, f32::MIN],
-            |[x0, y0, x1, y1], p| [x0.min(p[0]), y0.min(p[1]), x1.max(p[0]), y1.max(p[1])],
-        );
-        let clamp = |value: f32, top: u32| (value.max(0.0) as u32).min(top);
-        for y in clamp(y0 - 1.0, height)..clamp(y1 + 2.0, height) {
-            for x in clamp(x0 - 1.0, width)..clamp(x1 + 2.0, width) {
-                let d = outside(panel, [x as f32 + 0.5, y as f32 + 0.5]);
-                let cover = ((0.5 - d).clamp(0.0, 1.0) * 255.0).round() as u8;
-                let at = &mut out[(y * width + x) as usize];
-                *at = (*at).max(cover);
-            }
-        }
-    }
-    out
-}
-
 /// Panels as text: each panel's points as `x,y`, panels apart by `;`.
+/// Keep subpixel joins so a later cut follows the existing mask exactly.
 #[must_use]
 pub fn encode_panels(panels: &[Panel]) -> String {
     panels
@@ -290,7 +226,7 @@ pub fn encode_panels(panels: &[Panel]) -> String {
         .map(|panel| {
             panel
                 .iter()
-                .map(|[x, y]| format!("{},{}", x.round(), y.round()))
+                .map(|[x, y]| format!("{x},{y}"))
                 .collect::<Vec<_>>()
                 .join(" ")
         })
@@ -388,7 +324,8 @@ fn spikes([x0, y0, x1, y1]: [f32; 4]) -> Vec<[f32; 2]> {
 
 impl Shape {
     /// How far `p` is outside the shape (negative inside).
-    fn distance(&self, p: [f32; 2]) -> f32 {
+    #[must_use]
+    pub fn distance(&self, p: [f32; 2]) -> f32 {
         match self {
             Self::Ellipse(rect) => ellipse_distance(*rect, p),
             Self::Tail(points) => signed_distance(points, p),
@@ -399,16 +336,7 @@ impl Shape {
                 let (qx, qy) = ((p[0] - cx).abs() - hw + r, (p[1] - cy).abs() - hh + r);
                 qx.max(0.0).hypot(qy.max(0.0)) + qx.max(qy).min(0.0) - r
             }
-            Self::Cloud(rect) => {
-                let puffs = puffs(*rect);
-                let r = puffs.first().map_or(0.0, |puff| puff[2]);
-                let [x0, y0, x1, y1] = *rect;
-                let body = ellipse_distance([x0 + r, y0 + r, x1 - r, y1 - r], p);
-                puffs
-                    .iter()
-                    .map(|[x, y, r]| (p[0] - x).hypot(p[1] - y) - r)
-                    .fold(body, f32::min)
-            }
+            Self::Cloud(rect) => draw::cloud_distance(draw::cloud_body(*rect), &puffs(*rect), p),
             Self::Flash(rect) => polygon_distance(&spikes(*rect), p),
             Self::Drawn(points) => polygon_distance(points, p),
         }
@@ -437,7 +365,8 @@ impl Shape {
     }
 
     /// It where `point` puts it: moved, turned by quarters or mirrored.
-    pub(crate) fn mapped(&self, point: &impl Fn([f32; 2]) -> [f32; 2]) -> Self {
+    #[must_use]
+    pub fn mapped(&self, point: &impl Fn([f32; 2]) -> [f32; 2]) -> Self {
         let area = |[x0, y0, x1, y1]: [f32; 4]| {
             let (a, b) = (point([x0, y0]), point([x1, y1]));
             let (low, high) = (|i: usize| a[i].min(b[i]), |i: usize| a[i].max(b[i]));
@@ -454,7 +383,8 @@ impl Shape {
     }
 
     /// Its box, `[x0, y0, x1, y1]`.
-    pub(crate) fn bounds(&self) -> [f32; 4] {
+    #[must_use]
+    pub fn bounds(&self) -> [f32; 4] {
         let around = |points: &[[f32; 2]]| {
             points.iter().fold(
                 [f32::MAX, f32::MAX, f32::MIN, f32::MIN],
@@ -521,36 +451,12 @@ pub fn bubbles(rect: [f32; 4], to: [f32; 2]) -> Vec<Shape> {
 /// one black outline `line` pixels wide around them all.
 #[must_use]
 pub fn render_balloons(shapes: &[Shape], width: u32, height: u32, line: f32) -> Vec<u8> {
-    let count = (width * height) as usize;
-    let (mut fill, mut edge) = (vec![0.0_f32; count], vec![0.0_f32; count]);
-    for shape in shapes {
-        let [x0, y0, x1, y1] = shape.bounds();
-        let reach = line + 2.0;
-        let clamp = |value: f32, top: u32| (value.max(0.0) as u32).min(top);
-        for y in clamp(y0 - reach, height)..clamp(y1 + reach + 1.0, height) {
-            for x in clamp(x0 - reach, width)..clamp(x1 + reach + 1.0, width) {
-                let index = (y * width + x) as usize;
-                let d = shape.distance([x as f32 + 0.5, y as f32 + 0.5]);
-                fill[index] = fill[index].max((0.5 - d).clamp(0.0, 1.0));
-                edge[index] = edge[index].max((0.5 - (d - line)).clamp(0.0, 1.0));
-            }
-        }
-    }
-    let mut out = vec![0; count * 4];
-    for index in 0..count {
-        let (white, alpha) = (fill[index], edge[index].max(fill[index]));
-        if alpha <= 0.0 {
-            continue;
-        }
-        let shade = (255.0 * white / alpha).round() as u8;
-        out[index * 4..index * 4 + 4].copy_from_slice(&[
-            shade,
-            shade,
-            shade,
-            (alpha * 255.0).round() as u8,
-        ]);
-    }
-    out
+    let balloons = Balloons {
+        shapes,
+        line,
+        style: BalloonStyle::PLAIN,
+    };
+    whole(&balloons, [width, height])
 }
 
 /// Balloon shapes as text, apart by `;`: `e:x0,y0,x1,y1` (ellipse),

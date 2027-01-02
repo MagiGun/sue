@@ -481,7 +481,10 @@ impl SuePaint {
                             self.press_mouse_button(Input::Middle, pos, viewport, size, cx);
                         }
                         PointerButton::Secondary => {
-                            self.press_mouse_button(Input::Right, pos, viewport, size, cx);
+                            let cutting = self.remove_cut_point();
+                            if !cutting {
+                                self.press_mouse_button(Input::Right, pos, viewport, size, cx);
+                            }
                         }
                         _ => {}
                     }

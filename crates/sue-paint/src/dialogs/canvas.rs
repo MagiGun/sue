@@ -18,6 +18,9 @@ use crate::doc::{self, Edit};
 use crate::studio::proof::ProofSettings;
 use crate::studio::{SuePaint, later};
 
+mod borders;
+pub(super) use borders::border_rows;
+
 /// Change Canvas Size: the new size and where the old picture sits in it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct CanvasDialog {
@@ -226,6 +229,8 @@ pub(crate) struct CanvasProperties {
     pub paper: Option<sue_core::EntityId>,
     pub paper_color: [u8; 3],
     pub paper_shown: bool,
+    pub crop_only: bool,
+    pub borders: Option<(crate::story::BorderSettings, [u32; 2])>,
 }
 
 /// Create Perspective Ruler: how many vanishing points, and whether the
@@ -981,6 +986,10 @@ pub(super) fn canvas_properties_ui(
     theme: &Theme,
 ) -> Outcome {
     form_grid(ui, "sue-paint-canvas-properties", theme, |form| {
+        if props.crop_only {
+            props.border_rows(form, theme);
+            return;
+        }
         let name = bare(tr!("name"));
         form.row(&name, |ui| {
             let response = text_field("sue-paint-canvas-name", &mut props.name)
@@ -1018,6 +1027,10 @@ pub(super) fn canvas_properties_ui(
                     props.paper_color = [rgba[0], rgba[1], rgba[2]];
                 }
             });
+        }
+        if props.borders.is_some() {
+            form.section(&tr!("crop-marks-inner-border"));
+            props.border_rows(form, theme);
         }
     });
     Outcome::Open
@@ -1360,12 +1373,32 @@ impl SuePaint {
         }
     }
 
-    /// Keeps the canvas's name, resolution, color depth and paper as one
-    /// undo step.
-    pub(super) fn canvas_properties_ok(cx: &mut AppletContext<'_>, props: &CanvasProperties) {
-        let mut edit = crate::doc::Edit::new(tr!("canvas-properties")).then(
-            sue_core::txn::SetProperty::new(props.picture, sue_model::picture::DPI, props.dpi),
-        );
+    /// Keeps the changed properties (name, resolution, color depth, paper,
+    /// borders) as one undo step. The View command changes only the guides
+    /// and never rewrites the paper or resolution.
+    pub(super) fn canvas_properties_ok(
+        &mut self,
+        cx: &mut AppletContext<'_>,
+        props: &CanvasProperties,
+    ) {
+        let mut edit = crate::doc::Edit::new(props.title());
+        if let Some((settings, _)) = props.borders
+            && let Ok(entity) = cx.world.arena.get_by_id(props.picture)
+            && settings != crate::story::BorderSettings::of(entity)
+        {
+            edit = settings.write(edit, props.picture);
+        }
+        if props.crop_only {
+            if edit.is_empty() || Self::apply(cx, edit) {
+                self.crop_frame = true;
+            }
+            return;
+        }
+        edit = edit.then(sue_core::txn::SetProperty::new(
+            props.picture,
+            sue_model::picture::DPI,
+            props.dpi,
+        ));
         let name = props.name.trim();
         if !name.is_empty() {
             edit = edit.then(sue_core::txn::Rename::new(props.picture, name));

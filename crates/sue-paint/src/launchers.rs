@@ -501,6 +501,7 @@ impl SuePaint {
         let touch = sue_wm::widgets::is_touch(ui.ctx());
         let movable = !touch && self.layout_style == crate::layout_style::CLASSIC;
         if !self.launcher
+            || self.typing.is_some()
             || self.gesture.is_some()
             || self.transform.is_some()
             || (touch
@@ -996,7 +997,89 @@ impl SuePaint {
         );
     }
 
-    /// The Text launcher, under the current text layer's words: edit
+    /// Toggle the palette directly. Running a menu command would save
+    /// the draft before its settings can be changed.
+    fn draft_detail(&mut self, screen: Rect, words: Rect) {
+        let detail = crate::dock::Palette::SubToolDetail;
+        if self.bare || self.touch.handheld {
+            self.toggle_sheet(crate::phone::Sheet::Desktop(detail));
+            return;
+        }
+        let fresh = !self.dock.has(detail);
+        self.toggle_palette(detail);
+        // Give a new floating palette the wider side. A docked
+        // palette or an existing window keeps its own position.
+        if fresh
+            && let Some((_, rect)) = self
+                .dock
+                .floating
+                .iter()
+                .find(|(panel, _)| *panel == detail)
+        {
+            let left = words.left() - screen.left();
+            let right = screen.right() - words.right();
+            let width = left.max(right).min(rect.width());
+            if width >= rect.width() * 0.65 {
+                let x = if left > right {
+                    screen.left()
+                } else {
+                    screen.right() - width
+                };
+                let next = Rect::from_min_size(pos2(x, rect.top()), vec2(width, rect.height()));
+                self.dock.set_floating_rect(detail, next);
+            }
+        }
+    }
+
+    /// A new draft has no layer until confirmed.
+    fn draft_launcher(
+        &mut self,
+        ui: &mut Ui,
+        mut viewport: Rect,
+        corners: &[Pos2; 4],
+        cx: &mut AppletContext<'_>,
+        theme: &Theme,
+    ) {
+        let detail = crate::dock::Palette::SubToolDetail;
+        let slots = [
+            Button::own("text.detail", Icon::Wrench, tr!("sub-tool-detail"))
+                .lit(self.palette_showing(detail)),
+            Button::own("text.ok", Icon::Confirm, tr!("ok")),
+            Button::own("text.cancel", Icon::Cancel, tr!("cancel")),
+        ]
+        .map(Slot::Button);
+        // At the bottom of the canvas put the bar above the text
+        // when possible, so it does not cover the line being typed.
+        if !sue_wm::widgets::is_touch(ui.ctx()) {
+            let (bar, _, _) = bar_rect(viewport, corners, slots.len(), 0, ui, theme);
+            let frame = Rect::from_points(corners);
+            let above = frame.top() - theme.space(Space::P4);
+            if bar.top() < frame.bottom()
+                && above - viewport.top() >= bar.height() + theme.space(Space::P8)
+            {
+                viewport.max.y = viewport.bottom().min(above);
+            }
+        }
+        let (clicked, bar) =
+            self.action_bar(touch::Kind::TextDraft, ui, viewport, corners, &slots, theme);
+        match clicked.as_deref() {
+            Some("launcher.text.detail") => {
+                let gap = theme.space(Space::P8);
+                let words = Rect::from_points(corners).union(bar);
+                self.draft_detail(ui.ctx().content_rect().shrink(gap), words.expand(gap));
+            }
+            Some("launcher.text.ok") => self.finish_typing(cx),
+            Some("launcher.text.cancel") => self.cancel_typing(cx),
+            _ => return,
+        }
+        if self.typing.is_none() || self.sheet.is_some() {
+            crate::lettering::release_editor(ui.ctx());
+        }
+        ui.ctx().request_repaint();
+    }
+
+    /// The Text launcher, under the words: while they are typed, what ends
+    /// that and their settings; else, for the current text layer, edit
     /// them, make them smaller or larger, set them upright or centered,
     /// fit them to their balloon.
     pub(crate) fn text_launcher(
@@ -1021,6 +1104,15 @@ impl SuePaint {
         let Some(doc) = self.docs.get(self.active) else {
             return;
         };
+        if let Some(typing) = self.typing.as_ref() {
+            let Some([x0, y0, x1, y1]) = typing.frame() else {
+                return;
+            };
+            let corners = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]]
+                .map(|[x, y]| doc.view.to_screen(viewport, size, pos2(x, y)));
+            self.draft_launcher(ui, viewport, &corners, cx, theme);
+            return;
+        }
         let Some(layer) = doc.layer else {
             return;
         };
@@ -1029,7 +1121,7 @@ impl SuePaint {
         };
         let (Some(lettering), Some([x0, y0, x1, y1])) = (
             crate::lettering::Lettering::of(entity),
-            crate::lettering::area_of(entity),
+            crate::comic::balloons::word_box(entity),
         ) else {
             return;
         };
@@ -1112,35 +1204,10 @@ impl SuePaint {
             .object_bounds
             .is_none_or(|(layer, revision, _)| layer != info.id || revision != info.revision)
         {
-            let bounds = crate::doc::raster(&cx.world.arena, info.id).and_then(|raster| {
-                let bytes = raster.bytes()?;
-                let width = raster.width() as usize;
-                let mut found: Option<[usize; 4]> = None;
-                for (index, pixel) in bytes.as_chunks::<4>().0.iter().enumerate() {
-                    if pixel[3] > 0 {
-                        let (x, y) = (index % width, index / width);
-                        let b = found.get_or_insert([x, y, x, y]);
-                        b[0] = b[0].min(x);
-                        b[1] = b[1].min(y);
-                        b[2] = b[2].max(x);
-                        b[3] = b[3].max(y);
-                    }
-                }
-                found
-            });
-            self.object_bounds = Some((
-                info.id,
-                info.revision,
-                bounds.map(|[x0, y0, x1, y1]| {
-                    let [ox, oy] = info.style.offset.map(|value| value as f32);
-                    [
-                        x0 as f32 + ox,
-                        y0 as f32 + oy,
-                        x1 as f32 + 1.0 + ox,
-                        y1 as f32 + 1.0 + oy,
-                    ]
-                }),
-            ));
+            let inked = crate::doc::raster(&cx.world.arena, info.id).and_then(crate::doc::inked);
+            let bounds = inked
+                .map(|area| [0, 1, 2, 3].map(|i| area[i] as f32 + info.style.offset[i % 2] as f32));
+            self.object_bounds = Some((info.id, info.revision, bounds));
         }
         self.object_bounds?.2
     }

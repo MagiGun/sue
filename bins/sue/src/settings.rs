@@ -1946,6 +1946,8 @@ mod tests {
         ("rice", "sue_paint-two_finger_pinch"),
         ("rice", "sue_paint-two_finger_rotation"),
         ("rice", "sue_paint-brush_cursor"),
+        ("rice", "sue_paint-vertical_gutter"),
+        ("rice", "sue_paint-horizontal_gutter"),
         ("rice", "sue_paint-selection_layer_opacity"),
         ("rice", "sue_paint-rotate_step"),
         ("rice", "sue_paint-language"),

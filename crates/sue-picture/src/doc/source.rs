@@ -7,8 +7,8 @@ use sue_core::txn::{SetExtension, SetProperty};
 use sue_core::{Arena, Entity, EntityId, Value};
 
 use super::convert::move_shapes;
-use super::{Edit, TEXT, raster};
-use crate::manga::{self, EffectLines};
+use super::{Edit, TEXT, comic, raster};
+use crate::manga::{self, EffectLines, style};
 use crate::vector::transform::{Mapping, geometry};
 use crate::vector::{self, corners};
 
@@ -82,10 +82,16 @@ pub(super) fn source_carried(
         lines.line *= wide;
         edit = edit.then(SetProperty::new(layer, manga::EFFECT_SPEC, lines.encode()));
     }
-    for key in [manga::PANELS, manga::SHAPES] {
-        if let Some(shapes) = text(key) {
-            edit = edit.then(SetProperty::new(layer, key, move_shapes(shapes, place)));
+    if let Some(mut panels) = comic::panels(arena, layer) {
+        for [x, y] in panels.iter_mut().flatten() {
+            (*x, *y) = (place(*x, 0), place(*y, 1));
         }
+        let panels = manga::encode_panels(&panels);
+        edit = edit.then(SetProperty::new(layer, manga::PANELS, panels));
+    }
+    if let Some(shapes) = text(manga::SHAPES) {
+        let shapes = move_shapes(shapes, place);
+        edit = edit.then(SetProperty::new(layer, manga::SHAPES, shapes));
     }
     if (wide - 1.0).abs() < f32::EPSILON {
         return edit;
@@ -95,6 +101,18 @@ pub(super) fn source_carried(
         if let Some(size) = number(key) {
             edit = edit.then(SetProperty::new(layer, key, f64::from(size as f32 * wide)));
         }
+    }
+    if entity.property(style::STYLES).is_some() {
+        let count = comic::panels(arena, layer).map_or(0, |panels| panels.len());
+        let mut styles = style::read(entity, count);
+        for style in &mut styles {
+            style.width *= wide;
+        }
+        edit = edit.then(SetProperty::new(
+            layer,
+            style::STYLES,
+            style::encode(&styles),
+        ));
     }
     // The size Fit Text to Balloon was given and the one it found, then
     // its line breaks.

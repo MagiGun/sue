@@ -156,64 +156,78 @@ pub(super) fn change_tiles(
     }
     let size = [source.width(), source.height()];
     let much = tiles.len() * 4 >= blocks([0, 0, size[0], size[1]], size).count().max(8);
-    let replaced =
-        |after: RasterTile2D| Edit::new(label).then(ReplaceComponent::new(layer, after, label));
-    let kept = |patches: Vec<RasterPatch>| {
-        (!patches.is_empty()).then(|| Edit::new(label).then(RasterEdit::new(layer, label, patches)))
-    };
+    if much {
+        let after = with_tiles(source, &tiles, change)?;
+        return Some(Edit::new(label).then(ReplaceComponent::new(layer, after, label)));
+    }
+    let made = each_index(tiles.len(), |index| {
+        let [x0, y0, x1, y1] = tiles[index];
+        let size = [x1 - x0, y1 - y0];
+        if source.is_deep() {
+            // Apart, so that a large layer is not copied for a few tiles.
+            let before = source.cut([x0, y0, size[0], size[1]])?;
+            let own = [0, 0, size[0], size[1]];
+            let (mut work, mut after) = (u16::read_in(&before, own)?, before.clone());
+            change(Pixels::Deep(&mut work), tiles[index]);
+            u16::write_in(&mut after, own, &work);
+            let patch = crate::depth::patch(&before, &after)?;
+            return Some(vec![RasterPatch {
+                x: x0 + patch.x,
+                y: y0 + patch.y,
+                ..patch
+            }]);
+        }
+        let before = RasterPatch::read(source, x0, y0, size[0], size[1])?;
+        let mut after = before.clone();
+        change(Pixels::Bytes(&mut after), tiles[index]);
+        Some(patches(source, [x0, y0], size, &before, &after))
+    });
+    let patches: Vec<RasterPatch> = made.into_iter().flatten().flatten().collect();
+    (!patches.is_empty()).then(|| Edit::new(label).then(RasterEdit::new(layer, label, patches)))
+}
+
+/// `source` with `change` worked on `tiles` of it (some of its 256 pixel
+/// tiles, in the order of [`blocks`]), each on its own and several at
+/// once. `None` when no pixel changed.
+pub(super) fn with_tiles(
+    source: &RasterTile2D,
+    tiles: &[[u32; 4]],
+    change: impl Fn(Pixels<'_>, [u32; 4]) + Sync,
+) -> Option<RasterTile2D> {
+    let mut after = source.clone();
+    let changed = AtomicBool::new(false);
     if source.is_deep() {
         // Its samples lie in two buffers: worked out by many threads, put
         // in place by this one.
-        let mut after = source.clone();
         for some in tiles.chunks(sue_core::threads_to_share() * 4) {
             let made = each_index(some.len(), |index| {
                 let mut work = u16::read_in(source, some[index])?;
+                let before = work.clone();
                 change(Pixels::Deep(&mut work), some[index]);
-                Some(work)
+                (work != before).then_some(work)
             });
             for (tile, made) in some.iter().zip(made) {
-                u16::write_in(&mut after, *tile, &made?);
+                if let Some(made) = made {
+                    u16::write_in(&mut after, *tile, &made);
+                    changed.store(true, Ordering::Relaxed);
+                }
             }
         }
-        let patches: Vec<RasterPatch> = (tiles.iter())
-            .filter_map(|[x0, y0, x1, y1]| {
-                let place = [*x0, *y0, x1 - x0, y1 - y0];
-                RasterPatch::capture_cut(&after, place, &source.cut(place)?)
-            })
-            .filter(|patch| !patch.is_same())
-            .collect();
-        return if much && !patches.is_empty() {
-            drop(patches);
-            Some(replaced(after))
-        } else {
-            kept(patches)
-        };
+        return changed.into_inner().then_some(after);
     }
-    if !much {
-        let made = each_index(tiles.len(), |index| {
-            let [x0, y0, x1, y1] = tiles[index];
-            let size = [x1 - x0, y1 - y0];
-            let before = RasterPatch::read(source, x0, y0, size[0], size[1])?;
-            let mut after = before.clone();
-            change(Pixels::Bytes(&mut after), tiles[index]);
-            Some(patches(source, [x0, y0], size, &before, &after))
-        });
-        return kept(made.into_iter().flatten().flatten().collect());
-    }
-    let mut after = source.clone();
     let sides = |[x0, y0, x1, y1]: [u32; 4]| [x0, y0, x1 - x0, y1 - y0];
+    let pixel = source.format().bytes_per_pixel();
     let bytes = after.bytes_mut_over(tiles.iter().copied().map(sides))?;
-    let stride = size[0] as usize * 4;
-    let changed = AtomicBool::new(false);
+    let stride = source.width() as usize * pixel;
     in_bands(bytes, stride * TILE_SIZE as usize, |band, rows| {
         let top = band as u32 * TILE_SIZE;
         // Rows of tiles one after the other, as `blocks` gives them.
         let from = tiles.partition_point(|tile| tile[1] < top);
         for tile in tiles[from..].iter().take_while(|tile| tile[1] == top) {
             let [x0, y0, x1, y1] = *tile;
-            let across = (x1 - x0) as usize * 4;
+            let across = (x1 - x0) as usize * pixel;
             let line = |y: u32| {
-                let at = (y - top) as usize * stride + x0 as usize * 4;
+                let at = (y - top) as usize * stride + x0 as usize * pixel;
                 at..at + across
             };
             let mut work = Vec::with_capacity(across * (y1 - y0) as usize);
@@ -229,7 +243,7 @@ pub(super) fn change_tiles(
             }
         }
     });
-    changed.into_inner().then(|| replaced(after))
+    changed.into_inner().then_some(after)
 }
 
 /// `rewrite_in` by way of the whole layer, for a layer of 16 bits a

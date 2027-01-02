@@ -21,6 +21,7 @@ pub(crate) fn of_dialog(dialog: &Dialog) -> Option<String> {
     match dialog {
         Dialog::Shade(form) => Some(form.action()),
         Dialog::Pattern(form) => Some(form.action()),
+        Dialog::Frame(form) => Some(form.action()),
         Dialog::Filter(filter) => Some(format!("filter:{}", filter_text(&filter.filter)?)),
         Dialog::Correction(_, filter, ..) => Some(format!("filter:{}", filter_text(filter)?)),
         Dialog::SelectBy(kind, amount) => Some(format!("select:{kind},{amount}")),
@@ -43,6 +44,7 @@ pub(crate) fn apply(dialog: &mut Dialog, settings: &str) -> bool {
     match (kind, dialog) {
         ("shade", Dialog::Shade(form)) => form.replay(text),
         ("pattern", Dialog::Pattern(form)) => form.replay(text),
+        ("frame", Dialog::Frame(form)) => form.replay(text),
         ("filter", Dialog::Filter(open)) => match filter_of(text) {
             Some(filter) if same_kind(&filter, &open.filter) => {
                 open.filter = filter;
@@ -477,6 +479,27 @@ pub(super) fn filter_of(text: &str) -> Option<Filter> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn frame_actions_keep_the_folder_or_explicit_template_and_line_settings() {
+        use crate::comic::FrameSpec;
+        for layout in [None, Some(0), Some(5)] {
+            let spec = FrameSpec {
+                layout,
+                name: "Act 1, Scene 2".into(),
+                draw: false,
+                border: 15.0,
+                aa: crate::brush::AntiAlias::Strong,
+                gap_y: 60.0,
+                ..Default::default()
+            };
+            let saved = of_dialog(&Dialog::Frame(spec.clone())).unwrap();
+            let mut opened = Dialog::Frame(FrameSpec::default());
+            assert!(apply(&mut opened, &saved));
+            assert!(!apply(&mut opened, "frame:1,true,0,NaN,1,2,3,name"));
+            assert!(matches!(opened, Dialog::Frame(form) if form == spec));
+        }
+    }
 
     #[test]
     fn every_filter_keeps_its_settings_through_text() {

@@ -3,13 +3,14 @@
 //! stays in one piece where it is something, as words and balloons are.
 
 use sue_core::txn::{ReplaceComponent, SetExtension, SetProperty};
-use sue_core::{Arena, EntityId, PixelFormat, RasterTile2D, Value};
-use sue_model::picture::{self, LayerKind};
+use sue_core::{Arena, Depth, EntityId, PixelFormat, RasterTile2D, Value};
+use sue_model::picture;
 
-use super::convert::{banded, covered, live_moved, mask_resized, move_shapes, shifted};
+use super::convert::{banded, covered, live_moved, mask_resized, shifted};
 use super::source::{middle_of_words, source_carried};
-use super::{Edit, MAX_SIDE, folder_of, layers, mask_of, raster, size_of};
-use crate::manga;
+use super::{Edit, MAX_SIDE, comic, layers, raster, size_of};
+use crate::manga::draw::{Balloons, Cover, Drawing, Frames};
+use crate::manga::{self, BalloonStyle};
 use crate::review::{Canvas, follow_canvas};
 use crate::rulers::canvas::{Map, follow};
 use crate::vector::transform::{geometry, ink_bounds, rebase};
@@ -82,13 +83,6 @@ pub fn change_height(arena: &Arena, picture: EntityId, band: Band) -> Result<Edi
         i64::from(size[1]),
     ));
     let all = layers(arena, picture);
-    let paper = all
-        .iter()
-        .find(|info| info.kind == LayerKind::Paper)
-        .and_then(|info| arena.get_by_id(info.id).ok())
-        .map_or([255; 3], |paper| {
-            crate::color::bytes(picture::paper_color(paper).rgb)
-        });
     // Words go where their balloon goes.
     let balloons: Vec<Group> = all
         .iter()
@@ -140,29 +134,31 @@ pub fn change_height(arena: &Arena, picture: EntityId, band: Band) -> Result<Edi
         } else if entity.class() == manga::BALLOON {
             let drawn;
             (edit, drawn) = balloons_banded(arena, info.id, edit, at, band, size);
-            pixels = drawn.unwrap_or(pixels);
+            pixels = match drawn {
+                Some(drawn) => drawn?,
+                None => pixels,
+            };
         } else if entity.class() == manga::FRAME {
-            let text = entity.property(manga::PANELS).and_then(Value::as_str);
-            let text = move_shapes(text.unwrap_or_default(), |value, axis| match axis % 2 {
-                0 => value + from[0],
-                _ => band.row(value + from[1]),
-            });
-            let panels = manga::decode_panels(&text);
-            let border = entity.property(manga::BORDER).and_then(Value::as_f64);
-            let drawn = manga::render_frames(
-                &panels,
-                size[0],
-                size[1],
-                border.unwrap_or(6.0) as f32,
-                paper,
-            );
-            if let Some(drawn) = within(drawn, tile, at, band, size) {
-                pixels = drawn;
+            let mut panels = comic::panels(arena, info.id).unwrap_or_default();
+            for [x, y] in panels.iter_mut().flatten() {
+                (*x, *y) = (*x + from[0], band.row(*y + from[1]));
             }
-            let mask = folder_of(arena, info.id)
-                .filter(|folder| manga::is_frame_folder(arena, *folder))
-                .and_then(|folder| mask_of(arena, folder));
-            covers.extend(mask.map(|mask| (mask, manga::panel_cover(&panels, size))));
+            let mask = comic::cover_of(arena, info.id);
+            let frames = Frames {
+                panels: &panels,
+                styles: &manga::style::read(entity, panels.len()),
+                paper: mask.is_none().then(|| comic::paper(arena, picture)),
+            };
+            let deep = tile.is_deep();
+            if let Some(mask) = mask {
+                pixels = comic::drawn(&frames, size, PixelFormat::Rgba8, deep)?;
+                let cover = comic::drawn(&Cover(frames), size, PixelFormat::Gray8, deep)?;
+                covers.push((mask, cover));
+            } else if let Some(area) = ink_area(tile, at, band, size) {
+                let inside = Inside { frames, area };
+                pixels = comic::drawn(&inside, size, PixelFormat::Rgba8, deep)?;
+            }
+            let text = manga::encode_panels(&panels);
             edit = edit.then(SetProperty::new(info.id, manga::PANELS, text));
         }
         edit = edit.then(ReplaceComponent::new(info.id, pixels, label.clone()));
@@ -173,8 +169,6 @@ pub fn change_height(arena: &Arena, picture: EntityId, band: Band) -> Result<Edi
         }
     }
     for (mask, cover) in covers {
-        let cover = RasterTile2D::from_bytes(size[0], size[1], PixelFormat::Gray8, cover)
-            .map_err(|error| error.to_string())?;
         edit = edit.then(ReplaceComponent::new(mask, cover, label.clone()));
     }
     edit = follow(arena, picture, edit, &Map::banded(band), true);
@@ -344,7 +338,7 @@ fn balloons_banded(
     offset: [i64; 2],
     band: Band,
     size: [u32; 2],
-) -> (Edit, Option<RasterTile2D>) {
+) -> (Edit, Option<Result<RasterTile2D, String>>) {
     let mut shapes = balloon_shapes(arena, layer, offset);
     let mut across = false;
     for group in balloon_groups(arena, layer, offset, band) {
@@ -353,17 +347,16 @@ fn balloons_banded(
             shapes[index] = shapes[index].moved([0.0, group.by as f32]);
         }
     }
-    let line = arena
-        .get_by_id(layer)
-        .ok()
-        .and_then(|entity| entity.property(manga::LINE)?.as_f64());
-    let drawn = across
-        .then(|| {
-            let line = line.unwrap_or(3.0) as f32;
-            let pixels = manga::render_balloons(&shapes, size[0], size[1], line);
-            RasterTile2D::from_bytes(size[0], size[1], PixelFormat::Rgba8, pixels).ok()
-        })
-        .flatten();
+    let style = arena.get_by_id(layer).map(BalloonStyle::of);
+    let drawn = across.then(|| {
+        let balloons = Balloons {
+            shapes: &shapes,
+            line: comic::balloon_line(arena, layer),
+            style: style.unwrap_or(BalloonStyle::PLAIN),
+        };
+        let deep = crate::depth::is_deep(arena, layer);
+        comic::drawn(&balloons, size, PixelFormat::Rgba8, deep)
+    });
     let text = manga::encode_shapes(&shapes);
     (
         edit.then(SetProperty::new(layer, manga::SHAPES, text)),
@@ -371,31 +364,48 @@ fn balloons_banded(
     )
 }
 
-/// Frame borders `drawn` over a whole canvas of `size`, kept to where the
-/// old ones, `tile` at `at`, had pixels: the frames of one page of a
-/// spread do not cover the other.
-fn within(
-    mut drawn: Vec<u8>,
-    tile: &RasterTile2D,
-    at: [i64; 2],
-    band: Band,
-    size: [u32; 2],
-) -> Option<RasterTile2D> {
-    let wide = tile.width() as usize;
-    let (pixels, _) = tile.bytes()?.as_chunks::<4>();
-    let (mut left, mut top, mut right, mut bottom) = (i64::MAX, i64::MAX, i64::MIN, i64::MIN);
-    for (index, _) in pixels.iter().enumerate().filter(|(_, p)| p[3] > 0) {
-        let (x, y) = ((index % wide) as i64 + at[0], (index / wide) as i64 + at[1]);
-        (left, top) = (left.min(x), top.min(y));
-        (right, bottom) = (right.max(x), bottom.max(y));
-    }
-    let rows = band.row(top as f32) as i64..=band.row(bottom as f32) as i64;
-    let (all, _) = drawn.as_chunks_mut::<4>();
-    for (index, pixel) in all.iter_mut().enumerate() {
-        let (x, y) = (index % size[0] as usize, index / size[0] as usize);
-        if !(left..=right).contains(&(x as i64)) || !rows.contains(&(y as i64)) {
-            *pixel = [0; 4];
+/// Where on a canvas of `size` the pixels of frame border layer `tile`, at
+/// `at`, lie once the band is in: the frames of one page of a spread do
+/// not cover the other.
+fn ink_area(tile: &RasterTile2D, at: [i64; 2], band: Band, size: [u32; 2]) -> Option<[u32; 4]> {
+    let inked = super::inked(tile)?;
+    let [left, top, right, bottom] = [0, 1, 2, 3].map(|i| i64::from(inked[i]) + at[i % 2]);
+    let held = |value: i64, most: u32| value.clamp(0, i64::from(most)) as u32;
+    Some([
+        held(left, size[0]),
+        held(band.row(top as f32) as i64, size[1]),
+        held(right, size[0]),
+        held(band.row((bottom - 1) as f32) as i64 + 1, size[1]),
+    ])
+}
+
+/// Frame borders, clear outside of the pixels `area`.
+struct Inside<'a> {
+    frames: Frames<'a>,
+    area: [u32; 4],
+}
+
+impl Drawing for Inside<'_> {
+    fn even<S: Depth>(&self, rect: [u32; 4]) -> Option<Vec<S>> {
+        let [x0, y0, x1, y1] = self.area;
+        if rect[2] <= x0 || rect[0] >= x1 || rect[3] <= y0 || rect[1] >= y1 {
+            return Some(vec![S::ZERO; 4]);
         }
+        let held = rect[0] >= x0 && rect[1] >= y0 && rect[2] <= x1 && rect[3] <= y1;
+        self.frames.even(rect).filter(|_| held)
     }
-    RasterTile2D::from_bytes(size[0], size[1], PixelFormat::Rgba8, drawn).ok()
+
+    fn each<S: Depth>(&self, rect: [u32; 4]) -> Vec<S> {
+        let [x0, y0, x1, y1] = self.area;
+        let mut pixels = self.frames.each(rect);
+        let rows = pixels.chunks_exact_mut((rect[2] - rect[0]) as usize * 4);
+        for (y, row) in (rect[1]..).zip(rows) {
+            for (x, pixel) in (rect[0]..).zip(row.as_chunks_mut::<4>().0) {
+                if !(x0..x1).contains(&x) || !(y0..y1).contains(&y) {
+                    *pixel = [S::ZERO; 4];
+                }
+            }
+        }
+        pixels
+    }
 }

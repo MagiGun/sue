@@ -90,6 +90,63 @@ fn image(d: &mut TouchDriver) {
 }
 
 #[test]
+fn mobile_sheet_text_launcher_owns_the_strip_until_the_edit_ends() {
+    for mode in ["simple", "studio"] {
+        let mut d = TouchDriver::new(
+            &format!("text-launcher-{mode}"),
+            "phone",
+            mode,
+            vec2(320., 568.),
+        );
+        let blank = layer_bytes(&d.runtime);
+        let count = layer_count(&d.runtime);
+        command(&mut d, "select.all");
+        command(&mut d, "tool.pick.text");
+        let start = d.runtime.engine.history.depth();
+        let at = view(&d).center();
+        press(&mut d, at);
+        d.step(vec![egui::Event::Text("One".into())]);
+        d.settle(4);
+        for size in [vec2(320., 568.), vec2(640., 320.), vec2(390., 844.)] {
+            d.size = size;
+            d.settle(6);
+            let detail = locate(&d, "launcher.text.detail");
+            let ok = locate(&d, "launcher.text.ok");
+            let cancel = locate(&d, "launcher.text.cancel");
+            assert!(detail.right() <= ok.left() && ok.right() <= cancel.left());
+            assert!(
+                !sue_paint::shown_buttons(&d.ctx)
+                    .iter()
+                    .any(|(id, _)| id == "select.none")
+            );
+            assert_eq!(layer_count(&d.runtime), count);
+        }
+        tap(&mut d, "launcher.text.detail");
+        assert!(sue_paint::palette_place(&d.ctx, "sub_tool_detail").is_some());
+        assert!(!d.ctx.text_edit_focused());
+        close(&mut d);
+        assert!(d.ctx.text_edit_focused());
+        tap(&mut d, "launcher.text.cancel");
+        assert_eq!(layer_bytes(&d.runtime), blank);
+        assert_eq!(layer_count(&d.runtime), count);
+        assert_eq!(d.runtime.engine.history.depth(), start);
+        // The selection and its actions return without another command.
+        tap(&mut d, "select.none");
+        let start = d.runtime.engine.history.depth();
+        let at = view(&d).center();
+        press(&mut d, at);
+        d.step(vec![egui::Event::Text("Two".into())]);
+        d.settle(4);
+        tap(&mut d, "launcher.text.ok");
+        assert_eq!(layer_count(&d.runtime), count + 1);
+        assert_eq!(d.runtime.engine.history.depth(), start + 1);
+        command(&mut d, "edit.undo");
+        assert_eq!(layer_count(&d.runtime), count);
+        assert_eq!(layer_bytes(&d.runtime), blank);
+    }
+}
+
+#[test]
 fn mobile_sheet_context_actions_stay_outside_canvas_through_rotation() {
     for mode in ["simple", "studio"] {
         let mut d = TouchDriver::new(

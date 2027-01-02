@@ -2,6 +2,8 @@
 
 use super::*;
 
+mod borders;
+
 /// Opens Sue Paint and makes a picture with Ctrl+N; the frame clock and
 /// the picture.
 fn paint_with_picture(runtime: &mut Runtime, ctx: &egui::Context) -> (Instant, sue_core::EntityId) {
@@ -40,7 +42,7 @@ fn sue_paint_runs_every_view_command() {
         .filter(|command| command.group == "view")
         .map(|command| command.name)
         .collect();
-    assert_eq!(names.len(), 55, "{names:?}");
+    assert_eq!(names.len(), 56, "{names:?}");
     let paper = |runtime: &Runtime| {
         sue_paint::doc::layers(&runtime.engine.world.arena, picture)
             .into_iter()

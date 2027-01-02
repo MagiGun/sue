@@ -58,12 +58,23 @@ impl SuePaint {
                     <= 8.0
             })
         };
-        let first = near(self.polyline.first());
-        let close = first || near(self.polyline.last());
         if self.polyline_for != Some((tool, sub.mode)) {
             self.polyline.clear();
             self.polyline_for = Some((tool, sub.mode));
         }
+        let last = near(self.polyline.last());
+        if tool == Tool::Frame && sub.mode == 1 {
+            // A cut is always open. A second click at its last point
+            // finishes it without adding another knot to the curve.
+            if !last {
+                self.polyline.push([p.x, p.y]);
+            } else if self.polyline.len() >= 2 {
+                self.finish_corners(op, cx);
+            }
+            return;
+        }
+        let first = near(self.polyline.first());
+        let close = first || last;
         if tool == Tool::Figure && close && self.polyline.len() >= 2 {
             // A click on the first corner closes the line; on the
             // last (a double-click) leaves it open.
@@ -88,6 +99,16 @@ impl SuePaint {
         let points = std::mem::take(&mut self.polyline);
         let owner = self.polyline_for.take();
         let sub = self.toolbox.current().clone();
+        if owner == Some((Tool::Frame, 1)) {
+            if let Some(start) = self.chrome.frame_cut.take()
+                && Some(start) == self.frame_cut_owner()
+                && points.len() >= 2
+            {
+                let path = crate::canvas::frame_cut::sample(points, sub.division_shape);
+                self.cut_frame(cx, &sub, &path);
+            }
+            return;
+        }
         // The Figure tool's Polyline and Curve: lines, open or closed.
         if let Some((Tool::Figure, mode)) = owner {
             self.figure_corners(points, mode, sub, cx);

@@ -2654,6 +2654,27 @@ Auto Action pauses at such a step and `poll_later` goes on with it.
 a side with two cores, how long every command keeps Sue from answering (by
 hand, minutes).
 
+**Comic pages.** Frames and balloons are shapes kept as properties of
+their layer (`manga::{PANELS, SHAPES}`), and the pixels are drawn from
+them. `manga/draw.rs` has one `Drawing` for a border, the mask of a frame
+folder and balloons: it draws any rectangle at either depth, and says that
+a rectangle is one value when no edge comes near it. `doc/comic.rs` turns
+changed shapes into an edit that draws again only the tiles that come to
+look different, so moving a border of a huge page costs what the border
+covers. `manga/division.rs` cuts panels along a line, a polyline or a
+curve. Sue Paint's side is `sue-paint/comic/`: `edges.rs` the handles of a
+picked panel and what moves along with a border, `styles.rs` a panel's own
+line, `balloons.rs` balloons with their words and tails. Every edit there
+goes through `comic_step`, which is `later` with the size of the page.
+`paint_comic/large.rs` holds them to it, and `huge_page_frames_benchmark`
+(by hand, `SUE_SIDE` sets the size) prints the longest frames.
+`SUE_SNAPSHOT_ONLY=frames` shoots a page made with these tools.
+
+**The selection in a transform.** A transform moves the selection along
+with the pixels. `transform_ui/history.rs` keeps the selection of both
+ends with the step, and Undo and Redo put it back; a new selection
+forgets those.
+
 **A box left open.** While a transform or a Puppet Warp is open, the
 layer's pixels are not the ones the history knows, so nothing else may
 change the picture (`sue-paint/studio/open.rs`). `before_command` keeps

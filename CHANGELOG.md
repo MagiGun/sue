@@ -20,12 +20,39 @@ follow [Semantic Versioning](https://semver.org/).
   color never shows on the other side of a thin line.
 - The Selection Launcher can be dragged to where it is out of the way, by
   the short line under its buttons. A double-click puts it back.
+- **Frames of any shape.** The Rectangle frame draws ellipses and polygons
+  too, and can turn before it is fixed (Adjust angle after fixed). The
+  Polyline frame can be smooth. Every frame stays editable with the Object
+  tool.
+- **Cut frames along a line.** Divide Frame Folder and Divide frame border
+  cut a panel along a straight line, a polyline or a curve, and the canvas
+  shows the cut first. Keep one folder, copy the layers inside or start with
+  an empty folder. The gutters come from Settings (Layer/Frame) or are the
+  tool's own.
+- **Move borders with the Object tool.** Click a panel and drag one of its
+  borders: the panels beside it follow and the gutters stay. Drag a corner,
+  turn the panel, make it larger, or press a triangle to extend it to the
+  next panel or the edge of the page. Each panel has its own line width,
+  color and anti-aliasing.
+- **Crop Marks/Inner Border Settings** in the View menu. The size and the
+  offset of the inner border can also be set in New and Canvas Properties,
+  and frames snap to it.
+- **Balloons and their words belong together.** Words typed in a balloon
+  move along with it and its tails, as one step to undo, and so do words
+  that were there before the balloon. Drag a handle to resize a balloon,
+  the tip of a tail, or only the words (hold Shift).
+- While you type, buttons under the words keep them, drop them or open
+  their settings.
 
 ### Changed
 
 - **Paint unpainted area is a pen now.** Brush over the small gaps your
   flats left, and each spot the brush covers fills up to the lines round
   it, soft edges included. It used to need a loop drawn round them.
+- Layer, New Layer, Frame Border Folder starts with one frame on the inner
+  border, ready to be cut. The page layouts are in its Layout list.
+- The selection goes along when you transform what is in it, and undo brings
+  it back.
 
 ### Fixed
 
