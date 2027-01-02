@@ -464,3 +464,146 @@ fn a_soft_line_drawn_far_into_is_there_at_once() {
         assert!(there(&eye).len() > 8);
     }
 }
+
+/// What zooming far into a picture of real brushes and out again costs, as
+/// people do it: the longest frames, and how long until all is sharp
+/// (`--ignored --nocapture zooming_deep_cost`, `SUE_CORES=2` bound to two
+/// of them for a small computer).
+#[test]
+#[ignore = "a benchmark: prints what deep zooms cost"]
+fn zooming_deep_cost() {
+    use sue_wm::AppletId;
+    use sue_wm::ShellRequest;
+
+    use super::paint_crisp::{REAL, Real, real_frame};
+    use super::{NoTextures, PaintDriver, paint_middle, runtime};
+    let _english = sue_lang::scope(sue_lang::ENGLISH);
+    sue_platform::serve_interface_first();
+    let gpu = sue_platform::GpuContext::quick_for_tests().expect("a graphics card");
+    let (runtime, root) = runtime("endless-deep-cost");
+    std::fs::create_dir_all(&root).unwrap();
+    let mut driver = PaintDriver::with(runtime.remembering(true), root);
+    driver.command("file.new_endless");
+    driver.settle(4);
+    let middle = paint_middle(&driver.runtime);
+    let brushes = [
+        "pencil.Pencil",
+        "pen.Textured pen",
+        "brush.Oil paint",
+        "brush.Round watercolor brush",
+        "brush.Gouache",
+        "pen.G-pen",
+        "airbrush.Soft",
+        "pencil.Charcoal",
+    ];
+    for (at, brush) in brushes.iter().cycle().take(48).enumerate() {
+        let request = ShellRequest::AppletCommand {
+            applet: AppletId::new(sue_paint::ID).unwrap(),
+            command: format!("subtool.{brush}"),
+        };
+        driver.runtime.request(request, &mut NoTextures, driver.now);
+        // Every other one goes right by where it is zoomed in on.
+        let way = (at as f32 * 2.4).sin_cos();
+        let far = [1.5, 160.0][at % 16 / 8];
+        let from = middle + vec2(way.1, way.0) * far;
+        let points = wave(from, 90.0 + (at % 5) as f32 * 60.0);
+        driver.step(vec![Event::PointerMoved(points[0])]);
+        driver.step(vec![Eye::press(points[0], true)]);
+        for at in points.iter().step_by(2) {
+            driver.step(vec![Event::PointerMoved(*at)]);
+        }
+        driver.step(vec![Eye::press(points[points.len() - 1], false)]);
+        driver.settle(3);
+    }
+    let count = lines(&driver.runtime.engine.world.arena).len();
+    let mut host = Real::new(&gpu);
+    sue_paint::wait_for_edits(sue_paint::Patience::Moment);
+    driver.ctx = egui::Context::default();
+    for _ in 0..60 {
+        real_frame(&mut driver, &mut host, Vec::new());
+    }
+    println!("{count} lines, {} cores", sue_core::cores());
+    // The window is larger than the one it was drawn in.
+    let at = paint_middle(&driver.runtime);
+    let dir = std::env::var_os("SUE_SHOT_DIR").map(std::path::PathBuf::from);
+    let mut depth = 0;
+    let mut run = |driver: &mut PaintDriver, times: f32, steps: usize| {
+        let mut events = vec![vec![Event::PointerMoved(at)]];
+        events.extend((0..steps).map(|_| vec![Event::Zoom(times)]));
+        let began = Instant::now();
+        let mut frames: Vec<Duration> = Vec::new();
+        for events in events {
+            let frame = Instant::now();
+            frames.push(real_frame(driver, &mut host, events));
+            // As often as a screen shows one.
+            std::thread::sleep(Duration::from_micros(16_600).saturating_sub(frame.elapsed()));
+        }
+        let (moved, mut still, mut sharp) = (began.elapsed(), 0, began.elapsed());
+        // How often what one looks at is different though nobody moves.
+        let middle = |host: &Real| -> Vec<u8> {
+            let wide = REAL[0] as usize * 4;
+            let rows = host.seen.chunks_exact(wide).skip(at.y as usize - 400);
+            let from = (at.x as usize - 700) * 4;
+            (rows.take(800).step_by(4))
+                .flat_map(|row| {
+                    row[from..from + 1400 * 4]
+                        .as_chunks::<4>()
+                        .0
+                        .iter()
+                        .step_by(4)
+                })
+                .flatten()
+                .copied()
+                .collect()
+        };
+        let (mut was, mut pops) = (middle(&host), 0);
+        while still < 12 && began.elapsed() < moved + Duration::from_secs(20) {
+            let frame = Instant::now();
+            frames.push(real_frame(driver, &mut host, Vec::new()));
+            let now = middle(&host);
+            let pop = now.iter().zip(&was).filter(|(a, b)| a.abs_diff(**b) > 40);
+            if pop.count() > 50 {
+                pops += 1;
+                if let Some(dir) = dir.as_ref().filter(|_| pops < 20) {
+                    // What it was, beside what it is.
+                    let both: Vec<u8> = (was.chunks(1400).zip(now.chunks(1400)))
+                        .flat_map(|(a, b)| a.iter().chain(b).copied().collect::<Vec<u8>>())
+                        .collect();
+                    let png = sue_io::encode_png_rgba(700, 200, &both).unwrap();
+                    std::fs::write(dir.join(format!("pop{depth:03}-{pops:02}.png")), png).unwrap();
+                }
+            }
+            was = now;
+            if driver.ctx.has_requested_repaint() {
+                (still, sharp) = (0, began.elapsed());
+            } else {
+                still += 1;
+            }
+            std::thread::sleep(Duration::from_micros(8_000).saturating_sub(frame.elapsed()));
+        }
+        frames.sort();
+        depth += (f64::from(times).log2() * steps as f64).round() as i64;
+        let ms = |time: Duration| time.as_secs_f64() * 1e3;
+        println!(
+            "to {depth:3}: longest frame {:5.1} ms, half under {:4.1}; sharp {:6.0} ms after, in {pops} steps",
+            ms(frames[frames.len() - 1]),
+            ms(frames[frames.len() / 2]),
+            ms(sharp.saturating_sub(moved)),
+        );
+        if let Some(dir) = &dir {
+            let png = sue_io::encode_png_rgba(REAL[0], REAL[1], &host.seen).unwrap();
+            std::fs::write(
+                dir.join(format!("deep{depth:03}-{}.png", sue_core::cores())),
+                png,
+            )
+            .unwrap();
+        }
+    };
+    for _ in 0..8 {
+        run(&mut driver, 2.0_f32.powf(0.1), 10);
+    }
+    run(&mut driver, 2.0_f32.powf(0.1), 80);
+    run(&mut driver, 2.0_f32.powf(-0.1), 100);
+    run(&mut driver, 2.0_f32.powf(-0.1), 100);
+    run(&mut driver, 2.0_f32.powf(0.1), 50);
+}

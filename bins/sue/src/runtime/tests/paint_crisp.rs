@@ -477,7 +477,12 @@ pub(super) struct Real {
     bytes: usize,
     /// The longest a frame took to send parts and set up their drawing.
     sending: Duration,
+    /// What the last frame looked like, as [`REAL`] is large.
+    pub(super) seen: Vec<u8>,
 }
+
+/// The pixels of a [`real_frame`].
+pub(super) const REAL: [u32; 2] = [2600, 1330];
 
 impl Real {
     pub(super) fn new(gpu: &GpuContext) -> Self {
@@ -490,6 +495,7 @@ impl Real {
             view: egui::Rect::ZERO,
             bytes: 0,
             sending: Duration::ZERO,
+            seen: Vec::new(),
         }
     }
 }
@@ -561,7 +567,7 @@ pub(super) fn real_frame(
     host: &mut Real,
     events: Vec<Event>,
 ) -> Duration {
-    const SIZE: [u32; 2] = [2600, 1330];
+    const SIZE: [u32; 2] = REAL;
     let raw = egui::RawInput {
         screen_rect: Some(egui::Rect::from_min_size(
             Pos2::ZERO,
@@ -582,7 +588,7 @@ pub(super) fn real_frame(
         output.textures_delta,
         output.pixels_per_point,
     );
-    painted.expect("a frame");
+    host.seen = painted.expect("a frame");
     std::thread::sleep(Duration::from_millis(16).saturating_sub(start.elapsed()));
     took
 }

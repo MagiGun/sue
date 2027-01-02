@@ -7,8 +7,9 @@
 //! only needs the prints of the others put on each other again.
 
 use std::collections::HashMap;
+use std::pin::Pin;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, OnceLock, PoisonError};
 
 use sue_brush::buffer::TileSet;
 use sue_brush::paint::finish::Field;
@@ -16,15 +17,33 @@ use sue_brush::raster::PixelRect;
 use sue_brush::replay::track::Track;
 use sue_model::brush::ContentHash;
 
-use super::brush::{Brushed, Pen, painted};
+use super::brush::{Brush, Brushed, Pen, painted};
 use super::cell::{Cell, Map};
 use super::cover::{Cover, ROW, RUN, SIDE};
 use super::line::{Knot, Line};
+use super::pace;
 
 /// The most a line is painted larger than it was drawn. Nearer by, what
-/// was painted so is shown larger: a picture and a paper have no more to
-/// them.
-const MOST: f64 = 64.0;
+/// was painted so is shown larger: the rim of a brush is as soft as a
+/// pixel of it, and its pictures and its paper have no more to them. Twice
+/// or eight times as much looks the same.
+const MOST: f64 = 8.0;
+
+/// That for a brush whose pixels or dots have a hard rim.
+const MOST_SHARP: f64 = 64.0;
+
+/// That for a brush so many of its pixels wide that lays its marks close
+/// to each other: they are large, and run into one.
+const MOST_WIDE: f64 = 4.0;
+const WIDE: f64 = 48.0;
+
+fn most(brush: &Brush) -> f64 {
+    match brush.size() {
+        _ if brush.is_sharp() => MOST_SHARP,
+        Some(size) if size >= WIDE && brush.is_close() => MOST_WIDE,
+        _ => MOST,
+    }
+}
 
 /// The memory prints may take that are kept in case they are needed
 /// again.
@@ -51,13 +70,14 @@ pub(super) struct Size {
 }
 
 impl Size {
-    /// That of a line `wide` pixels of its brush across.
-    pub fn at(by: f64, wide: f64) -> Self {
+    /// That of a line of `brush`, `wide` pixels of that across.
+    pub fn at(by: f64, wide: f64, brush: &Brush) -> Self {
         /// A brush so wide is painted well enough.
         const ENOUGH: f64 = 12.0;
         let (mut fine, mut larger) = (1, 1.0);
-        if by > MOST {
-            larger = (by / MOST).log2().ceil().exp2();
+        let most = most(brush);
+        if by > most {
+            larger = (by / most).log2().ceil().exp2();
         } else if by < LESS {
             // A paper and the edges of pictures are finer than a pixel,
             // and a thin line is no more than that.
@@ -100,6 +120,37 @@ impl Grid {
         };
         if wide > 0 && high > 0 {
             track.fields(rect, live, |field| out.take(field, ink));
+        }
+        out
+    }
+
+    /// [`Self::of`], a few rows at a time.
+    async fn all(track: &Track, rect: PixelRect, ink: [f32; 3]) -> Self {
+        /// How many of them.
+        const ROWS: i32 = 128;
+        let [wide, high] = sides(&rect);
+        let mut out = Self {
+            rect,
+            share: Vec::with_capacity(wide * high),
+            color: None,
+        };
+        let mut y0 = rect.y0;
+        while y0 < rect.y1 {
+            // All but the first of them begin where the tiles do.
+            let y1 = ((y0.div_euclid(ROWS) + 1) * ROWS).min(rect.y1);
+            let part = Self::of(track, PixelRect { y0, y1, ..rect }, ink, false);
+            if part.color.is_some() && out.color.is_none() {
+                out.color = Some(vec![ink; out.share.len()]);
+            }
+            out.share.extend(part.share);
+            if let Some(color) = &mut out.color {
+                match part.color {
+                    Some(part) => color.extend(part),
+                    None => color.resize(out.share.len(), ink),
+                }
+            }
+            y0 = y1;
+            pace::rest().await;
         }
         out
     }
@@ -282,6 +333,24 @@ impl Print {
         out.share.shrink_to_fit();
         out.tint.shrink_to_fit();
         out
+    }
+
+    /// Tells `each` where there is any, how strong it is there, and its
+    /// color if it has more than one.
+    fn read(&self, mut each: impl FnMut([usize; 2], f32, Option<[u8; 3]>)) {
+        let mut at = 0;
+        for (y, runs) in self.runs.iter().enumerate() {
+            let mut left = *runs;
+            while left != 0 {
+                let first = left.trailing_zeros() as usize * RUN;
+                left &= left - 1;
+                for x in first..first + RUN {
+                    let share = f32::from(self.share[at]) * (1.0 / 65535.0);
+                    each([x, y], share, self.tint.get(at).copied());
+                    at += 1;
+                }
+            }
+        }
     }
 
     fn bytes(&self) -> usize {
@@ -722,7 +791,7 @@ pub(super) fn measured(line: &Line) -> Option<(Even, bool)> {
         scale,
         shift: middle.map(|v| super::CELL * 0.5 - v * scale),
     };
-    let grid = on_tile(line, &map)?;
+    let grid = pace::at_once(on_tile(line, &map))?;
     let (sum, color) = grid.sum(line.color);
     let mut cover = Cover::default();
     cover.path(&round(line), &map);
@@ -732,11 +801,15 @@ pub(super) fn measured(line: &Line) -> Option<(Even, bool)> {
 }
 
 /// What `line` lays on the tile `map` takes it to, in the tile's pixels.
-pub(super) fn on_tile(line: &Line, map: &Map) -> Option<Grid> {
+pub(super) async fn on_tile(line: &Line, map: &Map) -> Option<Grid> {
     let brushed = line.brushed.as_deref()?;
-    let size = Size::at(map.scale * brushed.unit, wide(line) / brushed.unit);
+    let size = Size::at(
+        map.scale * brushed.unit,
+        wide(line) / brushed.unit,
+        &brushed.brush,
+    );
     if size.larger > 1.0 {
-        return larger(line, map, size);
+        return larger(line, map, size).await;
     }
     // Where it is at all, in pixels of the tile.
     let reach = line.bounds();
@@ -752,8 +825,8 @@ pub(super) fn on_tile(line: &Line, map: &Map) -> Option<Grid> {
     if area.is_empty() {
         return None;
     }
-    let track = painted(line, size.by, &TileSet::of_rect(area))?;
-    let mut grid = Grid::of(&track, area, line.color, false).reduced(size.fine);
+    let track = painted(line, size.by, &TileSet::of_rect(area)).await?;
+    let mut grid = Grid::all(&track, area, line.color).await.reduced(size.fine);
     let by = shift.map(|v| v as i32 + 1);
     grid.rect = PixelRect {
         x0: grid.rect.x0 + by[0],
@@ -765,75 +838,193 @@ pub(super) fn on_tile(line: &Line, map: &Map) -> Option<Grid> {
 }
 
 /// [`on_tile`] for a line looked at from so near that what was painted is
-/// shown larger.
-fn larger(line: &Line, map: &Map, size: Size) -> Option<Grid> {
-    // Where the middle of a pixel of the tile is, in painted ones.
-    let at = |pixel: usize, axis: usize| (pixel as f64 - 0.5 - map.shift[axis]) / size.larger;
-    let span = |axis: usize| {
-        let first = (at(0, axis) - 0.5).floor() - 1.0;
-        let last = (at(SIDE - 1, axis) - 0.5).floor() + 3.0;
-        [first as i32, last as i32]
-    };
-    let ([x0, x1], [y0, y1]) = (span(0), span(1));
-    let area = PixelRect { x0, y0, x1, y1 };
-    let track = painted(line, size.by, &TileSet::of_rect(area))?;
-    let from = Grid::of(&track, area, line.color, false);
-    if from.share.iter().all(|v| *v <= 0.0) {
-        return None;
+/// shown larger. That is painted once: however near one looks, it is made
+/// of the same tiles further out.
+fn larger<'a>(
+    line: &'a Line,
+    map: &'a Map,
+    size: Size,
+) -> Pin<Box<dyn Future<Output = Option<Grid>> + Send + 'a>> {
+    Box::pin(async move {
+        let from = Larger::of(map, size.larger);
+        let mut prints = Vec::with_capacity(4);
+        for (map, at) in from.tiles(map.scale / size.larger) {
+            prints.push((print(line, &map).await, at));
+        }
+        from.show(line, &prints, true)
+    })
+}
+
+/// The pixels of a tile without its rim.
+const INNER: i32 = SIDE as i32 - 2;
+
+/// The pixels a tile shows larger, and how.
+struct Larger {
+    /// Which they are, counted from where the units of the line begin.
+    area: PixelRect,
+    /// The first of the four each pixel of the tile is between, across and
+    /// down, and how much of each there is in it.
+    parts: [Vec<(usize, [f32; 4])>; 2],
+}
+
+impl Larger {
+    /// For the tile `map` takes a line to.
+    fn of(map: &Map, by: f64) -> Self {
+        let at = |pixel: usize, axis: usize| (pixel as f64 - 0.5 - map.shift[axis]) / by;
+        // One more on each side is for how sharp they are.
+        let first = [0, 1].map(|axis| spline(at(0, axis)).0 - 1);
+        let past = [0, 1].map(|axis| spline(at(SIDE - 1, axis)).0 + 5);
+        let parts = [0, 1].map(|axis| {
+            (0..SIDE)
+                .map(|pixel| {
+                    let (from, parts) = spline(at(pixel, axis));
+                    ((from - first[axis]) as usize, parts)
+                })
+                .collect()
+        });
+        Self {
+            area: PixelRect {
+                x0: first[0] as i32,
+                y0: first[1] as i32,
+                x1: past[0] as i32,
+                y1: past[1] as i32,
+            },
+            parts,
+        }
     }
-    let [wide, high] = sides(&area);
-    let across: Vec<(usize, [f32; 4])> = (0..SIDE)
-        .map(|x| {
-            let (first, parts) = spline(at(x, 0) - f64::from(x0));
-            (first.clamp(0, wide as i64 - 4) as usize, parts)
-        })
-        .collect();
-    let mut out = Grid {
-        rect: PixelRect {
-            x0: 0,
-            y0: 0,
-            x1: SIDE as i32,
-            y1: SIDE as i32,
-        },
-        share: vec![0.0; SIDE * SIDE],
-        color: from.color.as_ref().map(|_| vec![line.color; SIDE * SIDE]),
-    };
-    // Share and color of the four rows a row of the tile is between, as
-    // one: first down, then across.
-    let mut row = vec![[0.0_f32; 4]; wide];
-    for y in 0..SIDE {
-        let (first, parts) = spline(at(y, 1) - f64::from(y0));
-        let first = first.clamp(0, high as i64 - 4) as usize;
-        row.fill([0.0; 4]);
-        for (down, part) in parts.iter().enumerate() {
-            let line_at = (first + down) * wide;
-            for (x, out) in row.iter_mut().enumerate() {
-                let share = from.share[line_at + x] * part;
-                out[3] += share;
-                if let Some(color) = &from.color {
-                    for (out, c) in out.iter_mut().zip(color[line_at + x]) {
-                        *out += c * share;
+
+    /// The tiles that have them, where a unit of the line is `scale`
+    /// pixels: how the line gets onto each, and where its first pixel is.
+    fn tiles(&self, scale: f64) -> Vec<(Map, [i32; 2])> {
+        let cells = |first: i32, past: i32| first.div_euclid(INNER)..=(past - 1).div_euclid(INNER);
+        let mut out = Vec::with_capacity(4);
+        for y in cells(self.area.y0, self.area.y1) {
+            for x in cells(self.area.x0, self.area.x1) {
+                let first = [x, y].map(|v| v * INNER);
+                let shift = first.map(|v| 0.0 - f64::from(v));
+                out.push((Map { scale, shift }, first));
+            }
+        }
+        out
+    }
+
+    /// What the tile shows of `line`, which lays `prints` where they begin.
+    /// When they are not `all`, what is beside the one there is takes after
+    /// its border.
+    fn show(&self, line: &Line, prints: &[(Arc<Print>, [i32; 2])], all: bool) -> Option<Grid> {
+        if prints.iter().all(|(print, _)| print.share.is_empty()) {
+            return None;
+        }
+        let [wide, high] = sides(&self.area);
+        let tinted = prints.iter().any(|(print, _)| !print.tint.is_empty());
+        // How strong it is, and its colors by that.
+        let mut planes = vec![vec![0.0_f32; wide * high]; if tinted { 4 } else { 1 }];
+        for (print, first) in prints {
+            print.read(|[x, y], share, tint| {
+                let inside = |v: usize| (1..=INNER as usize).contains(&v);
+                let (x, y) = match inside(x) && inside(y) {
+                    true => (x as i32 - 1 + first[0], y as i32 - 1 + first[1]),
+                    false => return,
+                };
+                if x < self.area.x0 || x >= self.area.x1 || y < self.area.y0 || y >= self.area.y1 {
+                    return;
+                }
+                let at = (y - self.area.y0) as usize * wide + (x - self.area.x0) as usize;
+                planes[0][at] = share;
+                if tinted {
+                    let color = tint.map_or(line.color, |tint| {
+                        tint.map(|v| f32::from(v) * (1.0 / 255.0))
+                    });
+                    for (plane, c) in planes[1..].iter_mut().zip(color) {
+                        plane[at] = c * share;
+                    }
+                }
+            });
+        }
+        if planes[0].iter().all(|v| *v <= 0.0) {
+            return None;
+        }
+        if !all && let [(_, first)] = prints {
+            let near = |v: usize, axis: usize, from: i32, sides: usize| {
+                let inside = (v as i32 + from).clamp(first[axis], first[axis] + INNER - 1);
+                ((inside - from).max(0) as usize).min(sides - 1)
+            };
+            for plane in &mut planes {
+                let was = plane.clone();
+                for (at, v) in plane.iter_mut().enumerate() {
+                    let x = near(at % wide, 0, self.area.x0, wide);
+                    *v = was[near(at / wide, 1, self.area.y0, high) * wide + x];
+                }
+            }
+        }
+        let mut planes = planes
+            .iter()
+            .map(|plane| self.enlarged(plane, [wide, high]));
+        let mut share = planes.next()?;
+        let color = tinted.then(|| {
+            let mut color = vec![line.color; SIDE * SIDE];
+            for (at, plane) in planes.enumerate() {
+                for ((color, v), share) in color.iter_mut().zip(plane).zip(&share) {
+                    if *share > 1e-4 {
+                        color[at] = (v / share).clamp(0.0, 1.0);
                     }
                 }
             }
+            color
+        });
+        for share in &mut share {
+            *share = share.clamp(0.0, 1.0);
         }
-        for (x, (first, parts)) in across.iter().enumerate() {
-            let mut sum = [0.0_f32; 4];
-            for (px, part) in row[*first..*first + 4].iter().zip(parts) {
-                for (sum, v) in sum.iter_mut().zip(px) {
-                    *sum += v * part;
-                }
-            }
-            let [r, g, b, share] = sum;
-            out.share[y * SIDE + x] = share;
-            if let Some(color) = &mut out.color
-                && share > 0.0
-            {
-                color[y * SIDE + x] = [r, g, b].map(|c| c / share);
-            }
-        }
+        Some(Grid {
+            rect: PixelRect {
+                x0: 0,
+                y0: 0,
+                x1: SIDE as i32,
+                y1: SIDE as i32,
+            },
+            share,
+            color,
+        })
     }
-    Some(out)
+
+    /// `plane`, `wide` by `high` pixels, as large as the tile.
+    fn enlarged(&self, plane: &[f32], [wide, high]: [usize; 2]) -> Vec<f32> {
+        /// How much of what the smooth curve takes away is given back.
+        const SHARP: f32 = 1.0 / 9.0;
+        let sharp =
+            |before: f32, here: f32, after: f32| here + (here * 2.0 - before - after) * SHARP;
+        let mut across = vec![0.0_f32; wide * high];
+        for (from, to) in plane.chunks_exact(wide).zip(across.chunks_exact_mut(wide)) {
+            for (to, v) in to[1..wide - 1].iter_mut().zip(from.windows(3)) {
+                *to = sharp(v[0], v[1], v[2]);
+            }
+        }
+        let mut ready = vec![0.0_f32; wide * high];
+        for y in 1..high - 1 {
+            let row = |y: usize| &across[y * wide..][..wide];
+            let (before, here, after) = (row(y - 1), row(y), row(y + 1));
+            for (x, to) in ready[y * wide..][..wide].iter_mut().enumerate() {
+                *to = sharp(before[x], here[x], after[x]);
+            }
+        }
+        // First down, then across.
+        let mut out = vec![0.0_f32; SIDE * SIDE];
+        let mut row = vec![0.0_f32; wide];
+        for (out, (first, parts)) in out.as_chunks_mut::<SIDE>().0.iter_mut().zip(&self.parts[1]) {
+            let four = &ready[first * wide..][..wide * 4];
+            let (a, rest) = four.split_at(wide);
+            let (b, rest) = rest.split_at(wide);
+            let (c, d) = rest.split_at(wide);
+            for (x, row) in row.iter_mut().enumerate() {
+                *row = a[x] * parts[0] + b[x] * parts[1] + c[x] * parts[2] + d[x] * parts[3];
+            }
+            for (out, (first, parts)) in out.iter_mut().zip(&self.parts[0]) {
+                let v = &row[*first..first + 4];
+                *out = v[0] * parts[0] + v[1] * parts[1] + v[2] * parts[2] + v[3] * parts[3];
+            }
+        }
+        out
+    }
 }
 
 /// What `line` lays on the tile `map` takes it to, if that is there
@@ -849,21 +1040,104 @@ pub(super) fn ready(line: &Line, map: &Map) -> Option<Arc<Print>> {
     })
 }
 
-/// [`ready`], or made now. It is made once as long as it is needed.
-pub(super) fn print(line: &Line, map: &Map) -> Arc<Print> {
+/// [`ready`], or made now. It is made once as long as it is needed: who
+/// needs one that another thread is at waits for that.
+pub(super) async fn print(line: &Line, map: &Map) -> Arc<Print> {
     let Some(brushed) = line.brushed.as_deref() else {
         return Arc::default();
     };
-    ready(line, map).unwrap_or_else(|| {
-        let grid = on_tile(line, map);
+    let key = key(brushed, map);
+    loop {
+        if let Some(print) = ready(line, map) {
+            return print;
+        }
+        // Who does it in bits is alone: nobody could go on with it while
+        // another one waited.
+        let making = (!pace::in_bits()).then(|| Making::begin(key));
+        if matches!(making, Some(None)) {
+            continue;
+        }
+        // It may have come right before.
+        let known = kept().get(&key);
+        if let Some(print) = known {
+            return print;
+        }
+        let grid = on_tile(line, map).await;
+        pace::rest().await;
         let print = Arc::new(grid.map_or_else(Print::default, |grid| Print::of(&grid)));
-        kept().put(key(brushed, map), &print);
-        print
-    })
+        kept().put(key, &print);
+        return print;
+    }
+}
+
+/// What `line` lays on the tile `map` takes it to, from what it lays on
+/// one further out, if that is there: not as sharp as it is to be.
+pub(super) fn blurred(line: &Line, map: &Map) -> Option<Arc<Print>> {
+    /// How many levels further out are looked at.
+    const OUT: i32 = 4;
+    let brushed = line.brushed.as_deref()?;
+    let (by, print, first) = (1..=OUT).find_map(|up| {
+        let by = f64::from(1 << up);
+        let mut kept = kept();
+        // The tiles of a level lie side by side, so one of these is it.
+        let places = (0..1 << up).flat_map(|y| (0..1 << up).map(move |x| [x, y]));
+        let mut maps = places.map(|at: [i32; 2]| Map {
+            scale: map.scale / by,
+            shift: [0, 1].map(|axis| (map.shift[axis] + f64::from(at[axis] * INNER)) / by),
+        });
+        maps.find_map(|map| Some((by, kept.get(&key(brushed, &map))?, map.shift)))
+    })?;
+    // Counted from where that tile begins.
+    let from = Larger::of(
+        &Map {
+            scale: map.scale,
+            shift: [0, 1].map(|axis| map.shift[axis] - first[axis] * by),
+        },
+        by,
+    );
+    let grid = from.show(line, &[(print, [0; 2])], false);
+    Some(Arc::new(
+        grid.map_or_else(Print::default, |grid| Print::of(&grid)),
+    ))
+}
+
+/// A print that is being made. Nobody else begins it meanwhile.
+struct Making(Key);
+
+/// The prints that are being made.
+static MAKING: Mutex<Vec<Key>> = Mutex::new(Vec::new());
+/// One of them is there.
+static MADE: Condvar = Condvar::new();
+
+impl Making {
+    /// `None` when another thread was at it, which is done by now.
+    fn begin(key: Key) -> Option<Self> {
+        let mut making = MAKING.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut waited = false;
+        while making.contains(&key) {
+            waited = true;
+            making = MADE.wait(making).unwrap_or_else(PoisonError::into_inner);
+        }
+        if waited {
+            return None;
+        }
+        making.push(key);
+        Some(Self(key))
+    }
+}
+
+impl Drop for Making {
+    fn drop(&mut self) {
+        let mut making = MAKING.lock().unwrap_or_else(PoisonError::into_inner);
+        making.retain(|key| *key != self.0);
+        drop(making);
+        MADE.notify_all();
+    }
 }
 
 fn key(brushed: &Brushed, map: &Map) -> Key {
-    let [x, y] = map.shift;
+    // There is a zero less than none.
+    let [x, y] = map.shift.map(|v| v + 0.0);
     (brushed.own.number, [map.scale, x, y].map(f64::to_bits))
 }
 
@@ -871,8 +1145,6 @@ fn key(brushed: &Brushed, map: &Map) -> Key {
 /// the four tiles one level further in: when it is small that is what it
 /// would be made of anyway. `None` when those are not all there.
 pub(super) fn nearer(line: &Line, map: &Map) -> Option<Grid> {
-    /// The pixels of a tile without its rim.
-    const INNER: i32 = SIDE as i32 - 2;
     let brushed = line.brushed.as_deref()?;
     if map.scale * brushed.unit >= LESS {
         return None;
@@ -962,11 +1234,30 @@ pub(super) fn nearer(line: &Line, map: &Map) -> Option<Grid> {
     Some(out)
 }
 
+/// The square of `side` pixels from `first` across and down of the tile
+/// `map` takes `line` to, painted as large as it is seen.
+#[cfg(test)]
+pub(super) fn close_up(line: &Line, map: &Map, first: i32, side: i32) -> Grid {
+    let brushed = line.brushed.as_deref().expect("a brush");
+    let [x0, y0] = map.shift.map(|v| first - v as i32);
+    let area = PixelRect {
+        x0,
+        y0,
+        x1: x0 + side,
+        y1: y0 + side,
+    };
+    let by = map.scale * brushed.unit;
+    let only = TileSet::of_rect(area);
+    let track = pace::at_once(painted(line, by, &only)).expect("it was read");
+    Grid::of(&track, area, line.color, false)
+}
+
 /// How strong `line` is at the place its cell's `at` is, and its color
 /// there, looked at from as near as can be.
 pub(super) fn closely(line: &Line, at: [f64; 2]) -> Option<(f32, [f32; 3])> {
     let brushed = line.brushed.as_deref()?;
-    let at = at.map(|v| v / brushed.unit * MOST);
+    let most = most(&brushed.brush);
+    let at = at.map(|v| v / brushed.unit * most);
     let [x0, y0] = at.map(|v| (v - 0.5).floor() as i32 - 1);
     let area = PixelRect {
         x0,
@@ -974,6 +1265,6 @@ pub(super) fn closely(line: &Line, at: [f64; 2]) -> Option<(f32, [f32; 3])> {
         x1: x0 + 4,
         y1: y0 + 4,
     };
-    let track = painted(line, MOST, &TileSet::of_rect(area))?;
+    let track = pace::at_once(painted(line, most, &TileSet::of_rect(area)))?;
     Some(Grid::of(&track, area, line.color, false).between(at, line.color))
 }

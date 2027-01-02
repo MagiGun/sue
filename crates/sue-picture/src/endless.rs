@@ -13,6 +13,10 @@
 //! one entity for each cell that has any, tied to the layer by [`CELLS`]
 //! ([`store`]). [`World`] is what finds the lines of a place again, and
 //! [`tile`] paints one cell as pixels, the same pixels every time.
+//!
+//! A layer marked [`RASTER`] keeps pixels instead, in cells of the level
+//! they were painted at ([`pane`]). What is drawn on it is a line like any
+//! other for a moment, and becomes pixels then ([`melt`]).
 
 pub mod brush;
 mod cell;
@@ -25,7 +29,10 @@ mod hit;
 mod index;
 mod line;
 pub mod live;
+pub mod melt;
+pub mod pace;
 mod paint;
+mod pane;
 pub mod pick;
 pub mod places;
 mod print;
@@ -45,7 +52,7 @@ pub use fit::{corners, fitted, fitted_pens, outline};
 pub use index::{Change, Gone, World};
 pub use line::{Kind, Knot, Line};
 pub use reach::Extent;
-pub use store::{CELLS, ENDLESS, is_endless};
+pub use store::{CELLS, ENDLESS, RASTER, is_endless, is_raster};
 
 /// How many units a cell is wide and high. A cell seen at 1:1 is as many
 /// pixels.

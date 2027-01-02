@@ -281,9 +281,14 @@ pub struct JobPool {
 
 impl JobPool {
     /// A pool with `threads` workers (at least one). Where no thread can
-    /// start (a browser), it is [`Self::inline`] instead.
+    /// start (a browser, or with `SUE_WORKERS=0`), it is [`Self::inline`]
+    /// instead.
     #[must_use]
     pub fn new(threads: usize) -> Self {
+        // To see on a computer what it is like in a browser.
+        if std::env::var_os("SUE_WORKERS").is_some_and(|count| count == "0") {
+            return Self::inline();
+        }
         let (sender, receiver) = mpsc::channel::<Turn>();
         let receiver = Arc::new(Mutex::new(receiver));
         let workers = (0..threads.max(1))

@@ -107,21 +107,91 @@ impl<'a> Look<'a> {
         (out.blend.is_some() || out.tint.is_some() && !out.erases).then_some(out)
     }
 
-    /// What it does to the pixel `px`, the one `at` of them, which it
-    /// covers by `cover`.
-    fn stain(&self, px: Px, at: usize, cover: f32) -> Px {
+    /// Its ink at the pixel `at` of them.
+    #[inline]
+    fn ink_at(&self, at: usize) -> Px {
         let mut ink = self.ink;
         if let Some(tint) = self.tint {
             for (ink, v) in ink.iter_mut().zip(tint[at]) {
                 *ink = f32::from(v) * (1.0 / 255.0);
             }
         }
+        ink
+    }
+
+    /// What it does to the pixel `px`, the one `at` of them, which it
+    /// covers by `cover`.
+    fn stain(&self, px: Px, at: usize, cover: f32) -> Px {
+        let ink = self.ink_at(at);
         let Some(blend) = self.blend else {
             return stain(px, cover, ink, self.erases);
         };
         let [r, g, b, opacity] = ink;
         let [r, g, b, a] = blend.pixel(straight(px), cover * opacity, [r, g, b], false);
         [r * a, g * a, b * a, a]
+    }
+}
+
+/// What a line does to each pixel of a tile, one at a time.
+pub(super) struct Laid<'a> {
+    look: Look<'a>,
+    cover: &'a Cover,
+    /// What the parts of the same stroke cover that are under it already.
+    under: Option<&'a Cover>,
+    adds: bool,
+}
+
+impl<'a> Laid<'a> {
+    pub fn of(line: &Line, cover: &'a Cover, under: Option<&'a Cover>) -> Self {
+        Self {
+            look: Look {
+                ink: ink(line),
+                erases: line.kind.erases(),
+                blend: blend(line),
+                tint: cover.tint.as_deref(),
+            },
+            cover,
+            under,
+            adds: (line.brushed.as_ref()).is_some_and(|of| of.brush.adds_up()),
+        }
+    }
+
+    /// The runs of each row it covers any of.
+    pub fn runs(&self) -> &[u64] {
+        &self.cover.runs
+    }
+
+    pub fn erases(&self) -> bool {
+        self.look.erases
+    }
+
+    /// How strong it is at `at`, and its ink there; `None` where it is
+    /// not.
+    #[inline]
+    pub fn at(&self, at: usize) -> Option<(f32, Px)> {
+        let mut share = self.cover.px[at];
+        if share <= 0.0 {
+            return None;
+        }
+        if let Some(under) = self.under {
+            // What is missing of what they lay together.
+            let under = under.px[at];
+            share = joined(share, under, self.adds);
+            if share <= under {
+                return None;
+            }
+            share = (share - under) / (1.0 - under * self.look.ink[3]).max(1e-6);
+        }
+        Some((share, self.look.ink_at(at)))
+    }
+
+    /// What is `under` it at `at` and what it makes of that, when it does
+    /// not meet colors as ink does.
+    #[inline]
+    pub fn blended(&self, under: Option<Px>, at: usize, share: f32) -> Option<(Px, Px)> {
+        self.look.blend?;
+        let under = under.unwrap_or(CLEAR);
+        Some((under, self.look.stain(under, at, share)))
     }
 }
 

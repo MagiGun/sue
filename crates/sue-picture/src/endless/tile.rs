@@ -19,8 +19,10 @@ pub use super::cover::{Marks, Rect, SIDE};
 use super::field;
 use super::index::{self, Item, World};
 use super::line::Line;
+use super::pace;
 use super::paint::{self, CLEAR, Px, Stack, Wet, byte, shown, straight};
 pub use super::paint::{Paint, Sheet};
+use super::pane::Window;
 use super::print;
 
 /// A line smaller than this many pixels is not there to be seen.
@@ -107,7 +109,14 @@ impl Shown {
         }
     }
 
-    /// How many lines there are to look at.
+    /// What there is of `layer` in it, in order, from the bottom.
+    pub(super) fn items_of(self, layer: EntityId) -> Vec<Item> {
+        (self.sheets.into_iter())
+            .find(|sheet| sheet.id == layer)
+            .map_or_else(Vec::new, |sheet| sheet.items)
+    }
+
+    /// How many lines and pixels there are to look at.
     #[must_use]
     pub fn items(&self) -> usize {
         self.sheets.iter().map(|sheet| sheet.items.len()).sum()
@@ -121,7 +130,7 @@ impl Shown {
         self,
         layer: Option<EntityId>,
         stroke: Option<i64>,
-        stop: &dyn Fn() -> bool,
+        stop: &(dyn Fn() -> bool + Sync),
     ) -> Option<Tile> {
         self.paint_by(&mut Hurry::default(), layer, stroke, stop)
     }
@@ -133,7 +142,18 @@ impl Shown {
         hurry: &mut Hurry,
         layer: Option<EntityId>,
         stroke: Option<i64>,
-        stop: &dyn Fn() -> bool,
+        stop: &(dyn Fn() -> bool + Sync),
+    ) -> Option<Tile> {
+        pace::at_once(self.in_bits(hurry, layer, stroke, stop))
+    }
+
+    /// [`Self::paint_by`] as work that can be done in [`pace::Bits`].
+    pub async fn in_bits(
+        self,
+        hurry: &mut Hurry,
+        layer: Option<EntityId>,
+        stroke: Option<i64>,
+        stop: &(dyn Fn() -> bool + Sync),
     ) -> Option<Tile> {
         let mut sheets = Vec::with_capacity(self.sheets.len());
         let mut covers = None;
@@ -141,12 +161,15 @@ impl Shown {
             let mut told = stroke
                 .filter(|_| Some(sheet.id) == layer)
                 .map(|stroke| (stroke, &mut covers));
+            let mut room = ROOM.take();
+            let paint = layer_of(&sheet.items, &mut room, &mut told, hurry, stop).await;
+            ROOM.set(room);
             sheets.push(Sheet {
                 id: sheet.id,
                 style: sheet.style,
-                paint: ROOM
-                    .with_borrow_mut(|room| layer_of(&sheet.items, room, &mut told, hurry, stop))?,
+                paint: paint?,
             });
+            pace::rest().await;
         }
         // The layer drawn on, or the one it is held to.
         let mut first = sheets
@@ -197,59 +220,154 @@ enum Reach {
     All(f32),
     /// Some of it.
     Some,
+    /// It is made of these pixels.
+    Seen(Window),
 }
 
 fn reach(item: &Item) -> Reach {
     let full = match item {
         Item::Line(line, map) => field::covers(line, map),
         Item::Deep(deep) => deep.full().filter(|_| deep.tint.is_none()),
+        Item::Near(near) => return Reach::Seen(near.window()),
+        Item::Pane(..) | Item::Flat(_) => None,
     };
     // What does not meet the colors under it as ink does is laid pixel by
     // pixel.
-    full.filter(|_| paint::blend(item.line()).is_none())
+    full.filter(|_| item.line().is_none_or(|line| paint::blend(line).is_none()))
         .map_or(Reach::Some, Reach::All)
 }
 
+/// Whether nothing under `item` is there to be seen: it is full, opaque
+/// ink or pixels that are.
+fn hides(item: &Item, reach: &Reach) -> bool {
+    match (reach, item) {
+        (Reach::All(strength), _) => {
+            (item.line()).is_some_and(|line| strength * line.opacity >= 1.0)
+        }
+        (Reach::Seen(window), _) => window.hides,
+        (Reach::Some, Item::Flat(flat)) => flat.stain.hides(),
+        (Reach::Some, _) => false,
+    }
+}
+
+/// What a layer is so far.
+pub(super) struct Ground<'a> {
+    pub pixels: &'a mut Vec<Px>,
+    /// One color, as long as there are no pixels.
+    pub flat: Px,
+    pub painted: bool,
+}
+
+impl Ground<'_> {
+    /// Its pixels, from now on.
+    fn painted(&mut self) -> &mut [Px] {
+        if !self.painted {
+            self.painted = true;
+            self.pixels.clear();
+            self.pixels.resize(super::cover::ROW * SIDE, self.flat);
+        }
+        self.pixels
+    }
+
+    /// Lays the pixels `item` is made of.
+    fn lay(&mut self, item: &Item, reach: &Reach) {
+        match (item, reach) {
+            (Item::Pane(pane, map), _) => pane.lay(map, self.painted()),
+            (Item::Near(near), Reach::Seen(window)) => {
+                if !window.is_empty {
+                    window.lay(&near.map, self.painted());
+                }
+            }
+            (Item::Flat(flat), _) if self.painted => {
+                for px in self.pixels.iter_mut() {
+                    flat.stain.lay(px);
+                }
+            }
+            (Item::Flat(flat), _) => flat.stain.lay(&mut self.flat),
+            _ => {}
+        }
+    }
+}
+
 /// Paints one layer. What the line `told` asks for covers goes there.
-fn layer_of(
+async fn layer_of(
     items: &[Item],
     (cover, pixels): &mut (Cover, Vec<Px>),
     told: &mut Option<(i64, &mut Option<Arc<Cover>>)>,
     hurry: &mut Hurry,
-    stop: &dyn Fn() -> bool,
+    stop: &(dyn Fn() -> bool + Sync),
 ) -> Option<Paint> {
+    // Pixels only from the first line on that ends in the tile.
+    let mut ground = Ground {
+        pixels,
+        flat: CLEAR,
+        painted: false,
+    };
+    lay(items, cover, &mut ground, told, hurry, stop).await?;
+    Some(if ground.painted {
+        paint::kept(ground.pixels)
+    } else {
+        Paint::Flat(ground.flat)
+    })
+}
+
+/// Lays `items` on what there is, in their order.
+pub(super) async fn lay(
+    items: &[Item],
+    cover: &mut Cover,
+    ground: &mut Ground<'_>,
+    told: &mut Option<(i64, &mut Option<Arc<Cover>>)>,
+    hurry: &mut Hurry,
+    stop: &(dyn Fn() -> bool + Sync),
+) -> Option<()> {
     // A tile that was left in the middle of a stroke left that there.
     cover.clear();
-    let reaches: Vec<Reach> = items.iter().map(reach).collect();
     // What lies under full, opaque ink is not there to be seen.
-    let first = items
-        .iter()
-        .zip(&reaches)
-        .rposition(|(item, reach)| matches!(reach, Reach::All(s) if s * item.line().opacity >= 1.0))
-        .unwrap_or(0);
-    let mut flat = CLEAR;
-    // Pixels only from the first line on that ends in the tile.
-    let mut painted = false;
+    let mut reaches: Vec<Reach> = Vec::with_capacity(items.len());
+    for item in items.iter().rev() {
+        let reach = reach(item);
+        let last = hides(item, &reach);
+        reaches.push(reach);
+        if last {
+            break;
+        }
+    }
+    let first = items.len() - reaches.len();
     // What the stroke at hand covers: all of the tile that strong, and
     // whether there is more of it in `cover`.
     let (mut all, mut some) = (0.0_f32, false);
-    for (at, (item, reach)) in items.iter().zip(&reaches).enumerate().skip(first) {
-        let line = item.line();
-        if (at % 64 == 0 || line.brushed.is_some()) && stop() {
-            return None;
+    for (at, (item, reach)) in items[first..].iter().zip(reaches.iter().rev()).enumerate() {
+        let at = first + at;
+        let Some(line) = item.line() else {
+            if stop() {
+                return None;
+            }
+            pace::rest().await;
+            ground.lay(item, reach);
+            continue;
+        };
+        if at.is_multiple_of(16) || line.brushed.is_some() {
+            if stop() {
+                return None;
+            }
+            pace::rest().await;
         }
         match (reach, item) {
             (Reach::All(strength), _) => all = all.max(*strength),
-            (Reach::Some, Item::Line(line, map)) => some |= draw(line, map, cover, hurry),
-            (Reach::Some, Item::Deep(deep)) => {
+            (_, Item::Line(line, map)) => {
+                prepared(line, map, hurry).await;
+                some |= draw(line, map, cover, hurry);
+            }
+            (_, Item::Deep(deep)) => {
                 deep.draw(cover);
                 if let Some(tint) = deep.tint {
                     cover.tinted(tint);
                 }
                 some = true;
             }
+            _ => {}
         }
-        if (items.get(at + 1)).is_some_and(|next| next.line().goes_on(line)) {
+        if (items.get(at + 1).and_then(Item::line)).is_some_and(|next| next.goes_on(line)) {
             // The rest of the same stroke: laid at once, or it would show
             // where its parts meet.
             continue;
@@ -268,29 +386,29 @@ fn layer_of(
                 continue;
             }
             let (ink, erases) = (paint::ink(line), line.kind.erases());
-            if painted {
-                for px in pixels.iter_mut() {
+            if ground.painted {
+                for px in ground.pixels.iter_mut() {
                     *px = paint::stain(*px, strength, ink, erases);
                 }
             } else {
-                flat = paint::stain(flat, strength, ink, erases);
+                ground.flat = paint::stain(ground.flat, strength, ink, erases);
             }
             continue;
         }
         cover.at_least(strength);
-        if !painted {
-            painted = true;
-            pixels.clear();
-            pixels.resize(super::cover::ROW * SIDE, flat);
-        }
-        paint::lay(pixels, cover, line);
+        paint::lay(ground.painted(), cover, line);
         cover.clear();
     }
-    Some(if painted {
-        paint::kept(pixels)
-    } else {
-        Paint::Flat(flat)
-    })
+    Some(())
+}
+
+/// Has what the brush of `line` lays there by the time it is drawn, if
+/// that is not too late for who is in a hurry.
+pub(super) async fn prepared(line: &Line, map: &Map, hurry: &Hurry) {
+    let known = (line.brushed.as_ref()).is_some_and(|brushed| brushed.brush.known().is_some());
+    if known && !hurry.is_over() && is_seen(line, map) && !print::is_faint(line, map) {
+        pace::within(hurry.until, print::print(line, map)).await;
+    }
 }
 
 /// Draws the coverage of `line`; `true` when there is any.
@@ -307,9 +425,13 @@ pub(super) fn draw(line: &Line, map: &Map, cover: &mut Cover, hurry: &mut Hurry)
                 return cover.print(&print, line.color, adds);
             }
             if !hurry.is_over() {
-                return cover.print(&print::print(line, map), line.color, adds);
+                let print = pace::at_once(print::print(line, map));
+                return cover.print(&print, line.color, adds);
             }
             hurry.rough = true;
+            if let Some(print) = print::blurred(line, map) {
+                return cover.print(&print, line.color, adds);
+            }
         }
         let (even, color) = print::even(line);
         let some = draw(&even, map, cover, hurry);

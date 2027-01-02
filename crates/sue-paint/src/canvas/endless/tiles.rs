@@ -10,6 +10,10 @@
 //! ones of the level before go on showing it, and only what is new of it
 //! is drawn, until those of the new level are painted with all of it. So
 //! a zoom costs the same however much of a line there is by then.
+//!
+//! In the browser there are no workers. There the tiles are painted right
+//! here, for a few milliseconds of each frame, and go on in the next one
+//! where they stopped ([`Bits`]).
 
 use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
@@ -23,6 +27,7 @@ use sue_core::clock::Instant;
 use sue_core::{EntityId, JobHandle, JobPool};
 use sue_picture::endless::brush::Spot;
 use sue_picture::endless::live::{self, Live};
+use sue_picture::endless::pace::{self, Bits};
 use sue_picture::endless::tile::{self, Hurry, Marks, RIM, SIDE, Shown, Tile};
 use sue_picture::endless::under::Under;
 use sue_picture::endless::{CELL, Cell, Change, Knot, World};
@@ -44,6 +49,34 @@ const QUICK: Duration = Duration::from_millis(30);
 
 /// How soon to look for finished tiles while some are being painted.
 const LOOK_AGAIN: Duration = Duration::from_millis(8);
+
+/// How long a frame paints on tiles where there are no threads to do it:
+/// while one moves over the canvas, and when one looks at it.
+const MOVING: Duration = Duration::from_millis(6);
+const STILL: Duration = Duration::from_millis(16);
+
+/// How many frames after one moved one still does.
+const MOVED: u64 = 12;
+
+/// How many tiles are painted beside each other there. What is there of
+/// one is not lost when another one goes first.
+const BITS: usize = 6;
+
+/// How long the tiles of a level one came to wait for each other, so that
+/// all of them show at once.
+const TOGETHER: Duration = Duration::from_millis(3000);
+
+/// How many levels further out looks well enough in the place of what is
+/// not painted yet. When there is nothing of them, one so far out is
+/// painted first: that takes a few tiles.
+const NEAR: i64 = 2;
+
+/// How many levels further out a tile may be to show rather than one whose
+/// lines are there without their brushes.
+const BRUSHLESS: i64 = 5;
+
+/// How long what gets sharper takes to.
+const SHARPENS: Duration = Duration::from_millis(150);
 
 /// The memory the tiles of one canvas may take that are not in sight.
 const MEMORY: usize = 192 << 20;
@@ -126,6 +159,10 @@ struct Made {
     /// The graphics card does not have its pixels yet: what showed until
     /// it was painted goes on doing so.
     waits: bool,
+    /// It shows since then, over what did before: what it was itself, or
+    /// else what was in its place.
+    came: Option<Instant>,
+    was: Option<Image>,
 }
 
 impl Made {
@@ -167,7 +204,52 @@ struct Making {
     least: u64,
     /// There is a tile already: it is made finer.
     finer: bool,
-    job: JobHandle<Painted>,
+    work: Work,
+}
+
+/// Who paints a tile.
+#[derive(Debug)]
+enum Work {
+    /// One of the workers.
+    Job(JobHandle<Painted>),
+    /// The thread of the interface, a little each frame.
+    Bits(Bits<Option<Painted>>),
+}
+
+/// How a tile is painted.
+struct Order {
+    shared: Arc<Shared>,
+    cell: Cell,
+    layer: Option<EntityId>,
+    stroke: Option<i64>,
+    until: Option<Instant>,
+}
+
+impl Order {
+    /// Paints it, unless `stop` says that nobody waits for it.
+    async fn paint(self, stop: &(dyn Fn() -> bool + Sync)) -> Option<Painted> {
+        let (shown, seen) =
+            (self.shared).look(|world| (Shown::of(world, &self.cell), world.stamp()));
+        let mut hurry = Hurry {
+            until: self.until,
+            ..Hurry::default()
+        };
+        let tile = shown.in_bits(&mut hurry, self.layer, self.stroke, stop);
+        let tile = tile.await?;
+        let flat = tile.flat();
+        let pixels = match flat {
+            Some(_) => Vec::new(),
+            None => tile.pixels(tile::WHOLE),
+        };
+        Some(Painted {
+            seen,
+            tile,
+            flat,
+            pixels,
+            rough: hurry.rough,
+            stroke: self.stroke,
+        })
+    }
 }
 
 /// A line that is being drawn, or was and is not in every tile yet.
@@ -262,6 +344,13 @@ enum Stand {
 pub(super) struct Tiles {
     made: HashMap<Cell, Made>,
     making: Vec<Making>,
+    /// What was painted since the last frame, and the state it was to show
+    /// at least.
+    done: Vec<(Cell, u64, Painted)>,
+    /// The last frame in which one moved over the canvas, and where the
+    /// tile in the middle was on the screen then.
+    moved: u64,
+    middle: Option<(Cell, [Pos2; 4])>,
     /// Lines over what is not painted yet, on their own.
     over: HashMap<Cell, Image>,
     /// The textures nothing has at the moment.
@@ -293,6 +382,16 @@ pub(super) struct Tiles {
     /// not the one to look at any more.
     level: i64,
     stays: u32,
+    /// The level the tiles are on the screen of, each as soon as it is
+    /// there, and since when another one is to come after it.
+    settled: Option<i64>,
+    coming: Option<(i64, Instant)>,
+    /// Which level showed in its place in the last frame, and since when
+    /// it goes over into the one that came.
+    shows: Option<i64>,
+    /// The level that showed before, and since when `shows` goes over it.
+    showed: Option<(i64, Instant)>,
+    sharpens: Option<Instant>,
     /// The tiles in sight in the last frame.
     pub sight: Vec<Cell>,
 }
@@ -404,8 +503,12 @@ impl<'a> Look<'a> {
 impl Tiles {
     /// Gives up what is being painted.
     pub fn stop(&mut self) {
+        self.done.clear();
         for making in self.making.drain(..) {
-            making.job.cancel();
+            let Work::Job(job) = making.work else {
+                continue;
+            };
+            job.cancel();
         }
     }
 
@@ -417,9 +520,12 @@ impl Tiles {
         for (cell, made) in &mut self.made {
             made.stale = made.stale || all || change.shows_in(cell);
         }
-        for making in &mut self.making {
-            if all || change.shows_in(&making.cell) {
-                making.least = stamp;
+        let making = (self.making.iter_mut()).map(|making| (&making.cell, &mut making.least));
+        // Those that are done and not taken yet were painted before it too.
+        let done = (self.done.iter_mut()).map(|(cell, least, _)| (&*cell, least));
+        for (cell, least) in making.chain(done) {
+            if all || change.shows_in(cell) {
+                *least = stamp;
             }
         }
         let mut at = 0;
@@ -467,7 +573,7 @@ impl Tiles {
 
     /// Whether tiles are being painted, or a line that was drawn is.
     pub fn is_busy(&self) -> bool {
-        !self.making.is_empty() || self.is_brushing()
+        !self.making.is_empty() || !self.done.is_empty() || self.is_brushing()
     }
 
     /// Whether a line that was drawn is being painted.
@@ -688,7 +794,10 @@ impl Tiles {
     fn take(&mut self) -> bool {
         let mut done = Vec::new();
         self.making.retain_mut(|making| {
-            let Some(result) = making.job.try_take() else {
+            let Work::Job(job) = &mut making.work else {
+                return true;
+            };
+            let Some(result) = job.try_take() else {
                 return true;
             };
             if let Ok(painted) = result {
@@ -696,6 +805,7 @@ impl Tiles {
             }
             false
         });
+        done.append(&mut self.done);
         let any = !done.is_empty();
         for (cell, least, painted) in done {
             self.put(cell, least, painted);
@@ -710,9 +820,23 @@ impl Tiles {
             // that line.
             return;
         }
+        // One that stood back was never seen: this one comes instead of
+        // what showed in its place.
+        let unseen = self.stands_back(&cell);
         let last = self.made.remove(&cell);
-        let whole = last.as_ref().map_or(0, |made| made.whole);
-        let mut image = last.and_then(|made| made.image);
+        let whole = (last.as_ref().filter(|_| !unseen)).map_or(0, |made| made.whole);
+        let finer = !unseen && last.as_ref().is_some_and(|made| made.rough && !made.stale);
+        let calm = self.is_calm();
+        let (mut image, mut was) = (None, None);
+        if let Some(last) = last {
+            image = last.image;
+            if let Some(mut gone) = last.was {
+                gone.leave(&mut self.slots);
+            }
+        }
+        if finer && calm {
+            was = image.take();
+        }
         if painted.flat.is_some() {
             if let Some(image) = &mut image {
                 image.leave(&mut self.slots);
@@ -731,6 +855,8 @@ impl Tiles {
             tile: Some(painted.tile),
             flat: painted.flat,
             waits: true,
+            came: None,
+            was,
             image,
             used: self.frame,
             whole,
@@ -797,7 +923,9 @@ impl Tiles {
     /// The tile of `cell` shows from now on, so the lines it has need not
     /// show on their own any more.
     fn has_come(&mut self, cell: &Cell) {
+        let calm = self.is_calm();
         if let Some(made) = self.made.get_mut(cell) {
+            made.came = (calm && (made.was.is_some() || made.whole == 0)).then(Instant::now);
             made.waits = false;
             made.whole = self.frame;
         }
@@ -1107,6 +1235,18 @@ impl Tiles {
         // a level further out all around, which is what shows first when
         // one moves on.
         let around = look.cells(level - 1, 1);
+        // What is there of the levels further out is what shows meanwhile.
+        let calm = self.is_calm();
+        let there_is = |out: i64| match out {
+            0 => self.all_there(&self.sight, false),
+            _ => self.all_there(&look.cells(level - out, 0), false),
+        };
+        let near = !calm || (0..=NEAR).any(|out| there_is(out) == Some(false));
+        let first = match near {
+            true => Vec::new(),
+            false => look.cells(level - NEAR, 0),
+        };
+        let bare = !near && (0..=i64::from(OUT)).all(|out| there_is(out).is_none());
         let drawing = self.drawing().is_some();
         let there = |cell: &Cell| self.made.get(cell);
         let sight = |is: &dyn Fn(&Made) -> bool, ask: Ask| -> Vec<(Cell, Ask)> {
@@ -1118,13 +1258,15 @@ impl Tiles {
                 && layer
                     .is_some_and(|layer| !made.tile.as_ref().is_some_and(|tile| tile.has(layer)))
         };
-        let missing = self.sight.iter().filter(|cell| there(cell).is_none());
-        let mut wanted: Vec<(Cell, Ask)> = missing
-            .map(|cell| {
-                let quick = !self.has_near(cell);
-                (cell.clone(), if quick { Ask::Quick } else { Ask::Now })
-            })
+        let lacking = |cell: &&Cell| there(cell).is_none_or(|made| made.stale || made.rough);
+        let mut wanted: Vec<(Cell, Ask)> = (first.iter().filter(lacking))
+            .map(|cell| (cell.clone(), if bare { Ask::Quick } else { Ask::Now }))
             .collect();
+        let missing = self.sight.iter().filter(|cell| there(cell).is_none());
+        wanted.extend(missing.map(|cell| {
+            let quick = !calm && !self.has_near(cell);
+            (cell.clone(), if quick { Ask::Quick } else { Ask::Now })
+        }));
         wanted.extend(sight(&|made| made.stale && made.rough, Ask::Quick));
         wanted.extend(sight(&|made| made.stale && !made.rough, Ask::Now));
         wanted.extend(sight(&|made| apart(made) && made.rough, Ask::Quick));
@@ -1137,21 +1279,22 @@ impl Tiles {
             &|made| made.rough && !made.stale && !apart(made),
             Ask::Finer,
         ));
-        let later =
-            (around.iter()).filter(|cell| !drawing && there(cell).is_none_or(|made| made.stale));
-        wanted.extend(later.map(|cell| (cell.clone(), Ask::Quick)));
+        let further = look.cells(level - 1 - NEAR, 0);
+        let later = (around.iter().chain(&further))
+            .filter(|cell| !drawing && there(cell).is_none_or(|made| made.stale));
+        let ask = if calm { Ask::Now } else { Ask::Quick };
+        wanted.extend(later.map(|cell| (cell.clone(), ask)));
         self.making.retain(|making| {
             let keep = making.layer == layer
                 && !(waits && making.finer)
                 && wanted.iter().any(|(cell, _)| *cell == making.cell);
-            if !keep {
-                making.job.cancel();
+            if !keep && let Work::Job(job) = &making.work {
+                job.cancel();
             }
             keep
         });
-        // In the browser a tile is painted right here: one a frame.
         let most = match pool().threads() {
-            0 => 1,
+            0 => BITS,
             threads => threads * 2,
         };
         for (cell, ask) in &wanted {
@@ -1161,16 +1304,20 @@ impl Tiles {
             if self.making.iter().any(|making| making.cell == *cell) {
                 continue;
             }
-            let shared = Arc::clone(shared);
-            let (at, stroke) = (cell.clone(), self.stroke);
-            let slow = crate::studio::later::tiles_take();
-            let quick = *ask == Ask::Quick;
-            self.making.push(Making {
+            let mut order = Order {
+                shared: Arc::clone(shared),
                 cell: cell.clone(),
                 layer,
-                least: stamp,
-                finer: *ask == Ask::Finer,
-                job: pool().spawn("Endless canvas", move |job| {
+                stroke: self.stroke,
+                until: None,
+            };
+            let quick = *ask == Ask::Quick;
+            let work = if pool().threads() == 0 {
+                order.until = quick.then(|| Instant::now() + QUICK * 4);
+                Work::Bits(Bits::new(async { order.paint(&|| false).await }))
+            } else {
+                let slow = crate::studio::later::tiles_take();
+                Work::Job(pool().spawn("Endless canvas", move |job| {
                     let stop = || job.is_cancelled();
                     if let Some(slow) = slow {
                         std::thread::sleep(slow);
@@ -1178,46 +1325,75 @@ impl Tiles {
                     if stop() {
                         return Err(String::new());
                     }
-                    let (shown, seen) = shared.look(|world| (Shown::of(world, &at), world.stamp()));
-                    let mut hurry = Hurry {
-                        until: quick.then(|| Instant::now() + QUICK),
-                        ..Hurry::default()
-                    };
-                    let tile = shown
-                        .paint_by(&mut hurry, layer, stroke, &stop)
-                        .ok_or_else(String::new)?;
-                    let flat = tile.flat();
-                    let pixels = match flat {
-                        Some(_) => Vec::new(),
-                        None => tile.pixels(tile::WHOLE),
-                    };
-                    Ok(Painted {
-                        seen,
-                        tile,
-                        flat,
-                        pixels,
-                        rough: hurry.rough,
-                        stroke,
-                    })
-                }),
+                    order.until = quick.then(|| Instant::now() + QUICK);
+                    pace::at_once(order.paint(&stop)).ok_or_else(String::new)
+                }))
+            };
+            self.making.push(Making {
+                cell: cell.clone(),
+                layer,
+                least: stamp,
+                finer: *ask == Ask::Finer,
+                work,
             });
         }
+        self.paint_here(look, &wanted);
         if came {
             self.trim(&around);
         }
         if came {
             Some(Duration::ZERO)
         } else {
-            (!self.making.is_empty()).then_some(LOOK_AGAIN)
+            match self.done.is_empty() && pool().threads() > 0 {
+                _ if self.making.is_empty() && self.done.is_empty() => None,
+                true => Some(LOOK_AGAIN),
+                // It goes on in the very next frame.
+                false => Some(Duration::ZERO),
+            }
+        }
+    }
+
+    /// Paints on what is `wanted` for as long as a frame has time for it,
+    /// where nobody else does.
+    fn paint_here(&mut self, look: &Look<'_>, wanted: &[(Cell, Ask)]) {
+        if pool().threads() > 0 {
+            return;
+        }
+        let middle = (self.sight.first()).map(|cell| (cell.clone(), look.corners(cell)));
+        if middle != self.middle {
+            self.middle = middle;
+            self.moved = self.frame;
+        }
+        let still = self.frame - self.moved > MOVED && self.wet.is_empty();
+        let until = Instant::now() + if still { STILL } else { MOVING };
+        for (cell, _) in wanted {
+            let Some(at) = self.making.iter().position(|making| making.cell == *cell) else {
+                continue;
+            };
+            let Work::Bits(bits) = &mut self.making[at].work else {
+                continue;
+            };
+            let Some(painted) = bits.go_on(until) else {
+                break;
+            };
+            let making = self.making.swap_remove(at);
+            if let Some(painted) = painted {
+                self.done.push((making.cell, making.least, painted));
+            }
+            if Instant::now() >= until {
+                break;
+            }
         }
     }
 
     /// Whether there is something that shows well in the place of `cell`
     /// until that is painted.
     fn has_near(&self, cell: &Cell) -> bool {
+        /// How much further out a tile may be that does.
+        const FAR: u32 = 3;
         let fine = |cell: &Cell| self.made.get(cell).is_some_and(|made| !made.rough);
         let inner = cell.below(1);
-        fine(&cell.above(1))
+        (1..=FAR).any(|up| fine(&cell.above(up)))
             || [[0, 0], [1, 0], [0, 1], [1, 1]]
                 .iter()
                 .all(|at| fine(&inner.beside(*at)))
@@ -1236,7 +1412,10 @@ impl Tiles {
         if !apart.is_empty() {
             let_go(apart);
         }
-        let keep: HashSet<&Cell> = self.sight.iter().chain(around).collect();
+        // Those further out show as soon as one goes back there.
+        let out = (self.sight.iter()).flat_map(|cell| (1..=OUT).map(|up| cell.above(up)));
+        let out: HashSet<Cell> = out.collect();
+        let keep: HashSet<&Cell> = (self.sight.iter()).chain(around).chain(&out).collect();
         let mut rest: Vec<(u64, usize, Cell)> = self
             .made
             .iter()
@@ -1259,6 +1438,249 @@ impl Tiles {
         let_go(gone);
     }
 
+    /// Draws one level all over while the tiles of the one to look at are
+    /// not all there: the nearest one further out that is, and over it
+    /// what showed until now. `None` when they are, or when there is none
+    /// or no more time for that.
+    fn together(
+        &mut self,
+        look: &Look<'_>,
+        tint: Color32,
+        (shapes, plain): (&mut Vec<Shape>, &mut Mesh),
+        started: Instant,
+        textures: &mut dyn TextureUpload,
+    ) -> Option<bool> {
+        let level = self.level;
+        if self.settled == Some(level) {
+            return None;
+        }
+        let since = match self.coming {
+            Some((coming, since)) if coming == level => since,
+            _ => self.coming.insert((level, started)).1,
+        };
+        // A line that is being drawn goes on the tiles as they come.
+        if !self.is_calm() || since.elapsed() > TOGETHER {
+            self.settle(false);
+            return None;
+        }
+        // They go to the graphics card until then.
+        let mut more = false;
+        let mut all = !self.sight.is_empty();
+        for cell in &self.sight {
+            let Some(made) = self.made.get_mut(cell) else {
+                all = false;
+                continue;
+            };
+            all &= !made.stale && !made.rough && !self.behind.contains(cell);
+            let Some(image) = made.image.as_mut().filter(|_| made.waits) else {
+                continue;
+            };
+            if started.elapsed() > SENDING {
+                (all, more) = (false, true);
+            } else if image
+                .texture(true, self.frame, &mut self.slots, textures)
+                .is_some()
+            {
+                made.waits = false;
+                made.whole = self.frame;
+                made.came = made.was.is_some().then_some(started);
+            }
+        }
+        // It goes over from another one into it, but it is not seen to get
+        // sharper twice.
+        let goes = |since: Instant| since.elapsed().as_secs_f32() / SHARPENS.as_secs_f32();
+        self.showed = self.showed.filter(|(_, since)| goes(*since) < 1.0);
+        all &= self.showed.is_none();
+        let mut part = 0.0;
+        if all {
+            let sharpens = *self.sharpens.get_or_insert(started);
+            part = goes(sharpens);
+            if part >= 1.0 || self.shows.is_none_or(|shows| shows == level) {
+                self.settle(part >= 1.0);
+                return None;
+            }
+        } else {
+            self.sharpens = None;
+        }
+        // One that is not as fine as it could be is like one further out.
+        let under = (i64::from(all)..=i64::from(OUT))
+            .filter_map(|out| {
+                let cells = match out {
+                    0 => self.sight.clone(),
+                    _ => look.cells(level - out, 0),
+                };
+                let rough = self.all_there(&cells, out == 0)?;
+                let far = out + if rough { BRUSHLESS } else { 0 };
+                Some((far, level - out, cells))
+            })
+            .min_by_key(|(far, ..)| *far);
+        let Some((_, under, mut cells)) = under else {
+            (self.shows, self.showed) = (None, None);
+            return None;
+        };
+        // A nearer one than what showed until now goes over that as well.
+        if let Some(shows) = self.shows.filter(|shows| *shows < under) {
+            self.showed = Some((shows, started));
+        }
+        self.shows = Some(under);
+        let mut over = tint;
+        if let Some((showed, since)) = self.showed.filter(|(showed, _)| *showed < under) {
+            over = tint.gamma_multiply(goes(since).min(1.0));
+            for cell in look.cells(showed, 0) {
+                let corners = look.corners(&cell);
+                let into = (&mut *shapes, &mut *plain);
+                let whole = [0.0, 0.0, CELL, CELL];
+                self.show(&cell, corners, whole, tint, &mut false, into, textures);
+            }
+        }
+        if let Some(last) = self
+            .settled
+            .filter(|last| (1..=2).contains(&(last - level)))
+        {
+            cells.extend((look.cells(last, 0).into_iter()).filter(|cell| {
+                (self.made.get(cell)).is_some_and(|made| !made.stale && !made.waits)
+            }));
+        }
+        for cell in cells {
+            let corners = look.corners(&cell);
+            let behind = self.behind.contains(&cell);
+            if let Some(made) = self.made.get_mut(&cell) {
+                made.used = self.frame;
+                // It shows from now on, later on in the place of others too.
+                if made.waits && !behind {
+                    (made.waits, made.whole) = (false, self.frame);
+                }
+            }
+            let into = (&mut *shapes, &mut *plain);
+            more |= self.goes_over(&cell, corners, over, started, into, textures);
+        }
+        for cell in self.sight.clone().iter().filter(|_| all) {
+            let corners = look.corners(cell);
+            let into = (&mut *shapes, &mut *plain);
+            let whole = [0.0, 0.0, CELL, CELL];
+            let tint = tint.gamma_multiply(part);
+            self.show(cell, corners, whole, tint, &mut false, into, textures);
+        }
+        Some(more || all || self.showed.is_some())
+    }
+
+    /// Whether all of `cells` can be shown, when they are to be on the
+    /// graphics `card` by now too: `Some` with whether some of their lines
+    /// are without their brushes.
+    fn all_there(&self, cells: &[Cell], card: bool) -> Option<bool> {
+        let mut rough = false;
+        let there = !cells.is_empty()
+            && cells.iter().all(|cell| {
+                self.made.get(cell).is_some_and(|made| {
+                    rough |= made.rough;
+                    !made.stale && !(card && made.waits)
+                })
+            });
+        there.then_some(rough)
+    }
+
+    /// From now on the tiles of the level one looks at show as they come.
+    /// Those that are there show already when that is `seen`.
+    fn settle(&mut self, seen: bool) {
+        let calm = self.is_calm();
+        let here = self.shows == Some(self.level);
+        self.settled = Some(self.level);
+        (self.shows, self.showed, self.sharpens) = (None, None, None);
+        for cell in &self.sight {
+            let Some(made) = self.made.get_mut(cell).filter(|made| !made.waits) else {
+                continue;
+            };
+            if seen || !calm {
+                made.came = None;
+            } else if !here && made.was.is_none() {
+                made.came = Some(Instant::now());
+            }
+        }
+    }
+
+    /// Draws the tile of `cell`, over what it was itself as long as it
+    /// goes over from that; `true` when it does.
+    fn goes_over(
+        &mut self,
+        cell: &Cell,
+        corners: [Pos2; 4],
+        tint: Color32,
+        started: Instant,
+        (shapes, plain): (&mut Vec<Shape>, &mut Mesh),
+        textures: &mut dyn TextureUpload,
+    ) -> bool {
+        let part = self.sharpening(cell, started);
+        let was = self.made.get_mut(cell).and_then(|made| made.was.as_mut());
+        let under = was.filter(|_| part.is_some()).and_then(|was| {
+            let texture = was.texture(true, self.frame, &mut self.slots, textures)?;
+            Some(quad(texture, corners, [0.0, 0.0, CELL, CELL], tint))
+        });
+        let tint = match (&under, part) {
+            (Some(_), Some(part)) => tint.gamma_multiply(part),
+            _ => tint,
+        };
+        let goes_over = under.is_some();
+        shapes.extend(under);
+        let whole = [0.0, 0.0, CELL, CELL];
+        let into = (shapes, plain);
+        self.show(cell, corners, whole, tint, &mut false, into, textures);
+        goes_over
+    }
+
+    /// Whether no line is being drawn that is not in the tiles yet.
+    fn is_calm(&self) -> bool {
+        self.wet.is_empty()
+            && !self.untold
+            && self.end.is_empty()
+            && self.over.is_empty()
+            && self.past.is_empty()
+    }
+
+    /// Whether `cell` is there without its brushes only, and something
+    /// that has them shows better in its place.
+    fn stands_back(&self, cell: &Cell) -> bool {
+        self.is_calm()
+            && self.made.get(cell).is_some_and(|made| made.rough)
+            && (1..BRUSHLESS as u32).any(|out| {
+                let out = self.made.get(&cell.above(out));
+                out.is_some_and(|made| !made.rough && !made.stale && !made.waits)
+            })
+    }
+
+    /// How much of `cell` shows over what did before, when that is not all
+    /// of it yet.
+    fn sharpening(&mut self, cell: &Cell, started: Instant) -> Option<f32> {
+        let calm = self.is_calm();
+        let made = self.made.get_mut(cell)?;
+        let part = started.saturating_duration_since(made.came?);
+        let part = part.as_secs_f32() / SHARPENS.as_secs_f32();
+        if calm && part < 1.0 && made.flat.is_none() {
+            return Some(part);
+        }
+        made.came = None;
+        if let Some(mut was) = made.was.take() {
+            was.leave(&mut self.slots);
+        }
+        None
+    }
+
+    /// The tiles further in than the ones in `sight`, by those.
+    fn further_in(&self, sight: &[Cell]) -> HashMap<Cell, Vec<Cell>> {
+        let sight: HashSet<&Cell> = sight.iter().collect();
+        let mut out: HashMap<Cell, Vec<Cell>> = HashMap::new();
+        for at in self.made.keys() {
+            let up = u32::try_from(at.level - self.level).unwrap_or(0);
+            if !(1..=OUT).contains(&up) {
+                continue;
+            }
+            let over = at.above(up);
+            if sight.contains(&over) {
+                out.entry(over).or_default().push(at.clone());
+            }
+        }
+        out
+    }
+
     /// What `look` shows, drawn; `true` when some of it is still to be
     /// sent to the graphics card.
     pub fn draw_tiles(
@@ -1272,15 +1694,46 @@ impl Tiles {
         let started = Instant::now();
         let mut more = false;
         let tint = Color32::WHITE.gamma_multiply(cover);
+        let into = (&mut shapes, &mut plain);
+        let together = self.together(look, tint, into, started, textures);
+        more |= together.unwrap_or(false);
         let sight = std::mem::take(&mut self.sight);
-        for cell in &sight {
+        let mut inner = None;
+        for cell in sight.iter().filter(|_| together.is_none()) {
             let corners = look.corners(cell);
             let mut late = started.elapsed() > SENDING;
-            let waits = self.made.get(cell).is_some_and(|made| made.waits);
-            if self.behind.contains(cell) || waits && late {
+            let mut waits = self.made.get(cell).is_some_and(|made| made.waits);
+            if waits && !late && self.is_calm() && !self.behind.contains(cell) {
+                if let Some(image) = self.made.get_mut(cell).and_then(|made| made.image.as_mut()) {
+                    image.texture(true, self.frame, &mut self.slots, textures);
+                }
+                self.has_come(cell);
+                waits = false;
+            }
+            if let Some(part) = self.sharpening(cell, started) {
+                more = true;
+                let into = (&mut shapes, &mut plain);
+                if self.made.get(cell).is_some_and(|made| made.was.is_some()) {
+                    self.goes_over(cell, corners, tint, started, into, textures);
+                    continue;
+                }
+                let inner = inner.get_or_insert_with(|| self.further_in(&sight));
+                let inner = inner.get(cell).map_or(&[][..], Vec::as_slice);
+                let at = (cell, corners, inner);
+                self.instead(look, at, true, tint, into, started, textures);
+                let into = (&mut shapes, &mut plain);
+                let whole = [0.0, 0.0, CELL, CELL];
+                let tint = tint.gamma_multiply(part);
+                self.show(cell, corners, whole, tint, &mut false, into, textures);
+                continue;
+            }
+            if self.behind.contains(cell) || waits && late || self.stands_back(cell) {
                 more |= waits;
                 let into = (&mut shapes, &mut plain);
-                more |= self.instead(look, (cell, corners), tint, into, started, textures);
+                let inner = inner.get_or_insert_with(|| self.further_in(&sight));
+                let inner = inner.get(cell).map_or(&[][..], Vec::as_slice);
+                let at = (cell, corners, inner);
+                more |= self.instead(look, at, false, tint, into, started, textures);
             } else if !self.show(
                 cell,
                 corners,
@@ -1292,7 +1745,10 @@ impl Tiles {
             ) {
                 more |= late;
                 let into = (&mut shapes, &mut plain);
-                more |= self.instead(look, (cell, corners), tint, into, started, textures);
+                let inner = inner.get_or_insert_with(|| self.further_in(&sight));
+                let inner = inner.get(cell).map_or(&[][..], Vec::as_slice);
+                let at = (cell, corners, inner);
+                more |= self.instead(look, at, false, tint, into, started, textures);
             } else {
                 more |= late;
                 if waits {
@@ -1353,7 +1809,11 @@ impl Tiles {
         };
         let now = !image.is_old() || image.is_small() || !*late;
         *late = !now;
-        let Some(texture) = image.texture(now, self.frame, &mut self.slots, textures) else {
+        let texture = image.texture(now, self.frame, &mut self.slots, textures);
+        // What it was goes on showing until there is time.
+        let was = made.was.as_mut().filter(|_| texture.is_none());
+        let was = was.and_then(|was| was.texture(true, self.frame, &mut self.slots, textures));
+        let Some(texture) = texture.or(was) else {
             return false;
         };
         shapes.push(quad(texture, corners, part, tint));
@@ -1362,12 +1822,15 @@ impl Tiles {
 
     /// Draws what is there of other levels in the place of `cell`: what
     /// showed all there was the last, and over it what is sharper or came
-    /// later. The frame began to send tiles when it `started`; `true` when
+    /// later, of the tiles further `inner`; what it is itself only when it
+    /// is not `bare`. The frame began to send tiles when it `started`; `true` when
     /// there was no time for some.
+    #[allow(clippy::too_many_arguments, reason = "a tile and where it goes")]
     fn instead(
         &mut self,
         look: &Look<'_>,
-        (cell, corners): (&Cell, [Pos2; 4]),
+        (cell, corners, inner): (&Cell, [Pos2; 4], &[Cell]),
+        bare: bool,
         tint: Color32,
         (shapes, plain): (&mut Vec<Shape>, &mut Mesh),
         started: Instant,
@@ -1392,9 +1855,15 @@ impl Tiles {
             above.push((inner.above(1), part));
         }
         let mut first: Vec<(u64, usize)> = (above.iter().enumerate())
+            .skip(usize::from(bare))
             .filter_map(|(at, (cell, _))| Some((whole(self.made.get(cell)?), at)))
             .collect();
-        first.sort_by_key(|(since, at)| (std::cmp::Reverse(*since), *at));
+        // One without its brushes is like one further out.
+        let far = |at: usize| {
+            let rough = self.made.get(&above[at].0).is_some_and(|made| made.rough);
+            at + if rough { BRUSHLESS as usize } else { 0 }
+        };
+        first.sort_by_key(|(since, at)| (std::cmp::Reverse(*since), far(*at)));
         let mut since = 0;
         for (when, at) in first {
             let (cell, part) = &above[at];
@@ -1411,12 +1880,15 @@ impl Tiles {
         // were not painted.
         let mut over: Vec<(u64, Stand, Cell, [f64; 4])> = Vec::new();
         let all = [0.0, 0.0, CELL, CELL];
-        for (at, made) in &self.made {
+        for at in inner {
+            let Some(made) = self.made.get(at) else {
+                continue;
+            };
             let when = whole(made);
             let up = u32::try_from(at.level - cell.level).unwrap_or(0);
             // One that has no more than what is under it is only sharper.
             let near = if when > since { OUT } else { 2 };
-            if when < since || !(1..=near).contains(&up) || at.above(up) != *cell {
+            if when < since || !(1..=near).contains(&up) {
                 continue;
             }
             let half = (up == 2).then(|| self.made.get(&at.above(1))).flatten();

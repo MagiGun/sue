@@ -3,7 +3,8 @@
 //! A [`World`] is read from the document and kept in step with it. It
 //! knows for every level which cells a line reaches, and for every cell
 //! whether there is anything further in below it, so what a tile shows is
-//! found without looking at the rest of the drawing.
+//! found without looking at the rest of the drawing. The pixels of a
+//! raster layer ([`Pane`]) are found the same way, each in its one cell.
 
 use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -16,6 +17,7 @@ use super::CELL;
 use super::cell::{Cell, Map, Whole};
 use super::field::{DEEP, Deep};
 use super::line::{Line, Piece, around, halves, wider};
+use super::pane::{self, Beside, Flat, Near as Nearer, Pane};
 use super::pick::{Numbers, Placed};
 use super::store;
 
@@ -62,13 +64,40 @@ impl Touch {
 struct Level {
     /// The lines that reach each cell.
     touch: HashMap<Place, Vec<Touch>>,
-    /// How many cells up to [`UNDER`] levels further in below each cell a
-    /// line reaches.
-    under: HashMap<Place, u32>,
+    /// The pixels of each cell, in their order.
+    panes: HashMap<Place, Vec<Arc<Pane>>>,
+    /// No pane here had a higher number.
+    last: i64,
+    /// What is up to [`UNDER`] levels further in below each cell.
+    under: HashMap<Place, Under>,
 }
 
-/// What a cell shows of lines a million times as large and larger.
-type Far = Arc<Vec<Deep>>;
+/// What there is further in below a cell.
+#[derive(Debug)]
+struct Under {
+    /// How many cells lines reach, and how many have pixels.
+    count: u32,
+    /// No pane there had a higher number.
+    last: i64,
+}
+
+impl Default for Under {
+    fn default() -> Self {
+        Self {
+            count: 0,
+            last: i64::MIN,
+        }
+    }
+}
+
+/// What a cell shows of what is a million times as large and larger.
+type Far = Arc<Distant>;
+
+#[derive(Debug, Default)]
+struct Distant {
+    lines: Vec<Deep>,
+    panes: Vec<Flat>,
+}
 
 /// One layer of an endless canvas.
 #[derive(Debug)]
@@ -104,7 +133,9 @@ pub(super) struct Held {
     pub home: Arc<Cell>,
     revision: u64,
     pub lines: Vec<Arc<Line>>,
-    /// The box around what its lines draw.
+    /// Its pixels, if it holds those.
+    pub pane: Option<Arc<Pane>>,
+    /// The box around what it draws.
     pub rect: Option<[f64; 4]>,
 }
 
@@ -115,6 +146,8 @@ pub struct Change {
     pub all: bool,
     /// Lines that came or went, with the cell their numbers are in.
     pub lines: Vec<(Arc<Cell>, Arc<Line>)>,
+    /// The cells whose pixels are different.
+    pub panes: Vec<Arc<Cell>>,
     /// There was no time to look at all of it; the next look goes on.
     pub more: bool,
 }
@@ -123,7 +156,13 @@ impl Change {
     /// Whether nothing is different.
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        !self.all && self.lines.is_empty()
+        !self.all && self.count() == 0
+    }
+
+    /// How many things are different.
+    #[must_use]
+    pub fn count(&self) -> usize {
+        self.lines.len() + self.panes.len()
     }
 
     /// Whether `tile` may look different after it.
@@ -134,7 +173,31 @@ impl Change {
                 .lines
                 .iter()
                 .any(|(home, line)| reaches(line, home, tile))
+            || self.panes.iter().any(|home| lies_in(home, tile))
     }
+}
+
+/// Whether the pixels of the cell `home` may show in `tile`.
+fn lies_in(home: &Cell, tile: &Cell) -> bool {
+    shows(home, tile, &|map| {
+        // From nearer it is read over its rim.
+        let by = 2.0 + 2.0 * map.scale;
+        [0, 1].into_iter().all(|axis| {
+            let first = map.shift[axis];
+            first + CELL * map.scale > -by && first < CELL + by
+        })
+    })
+}
+
+/// Whether what is kept in `home` may show in `tile`, where `there` says so
+/// of how the one reads in the other.
+fn shows(home: &Cell, tile: &Cell, there: &dyn Fn(&Map) -> bool) -> bool {
+    if tile.level - home.level >= DEEP {
+        // So near, the cell above tells it.
+        let up = u32::try_from(tile.level - home.level - DEEP + 1).unwrap_or(u32::MAX);
+        return shows(home, &tile.above(up), there);
+    }
+    home.level - tile.level <= i64::from(UNDER) && home.map(tile).is_some_and(|map| there(&map))
 }
 
 /// What lines are sorted by: their number, and a line found twice next to
@@ -145,15 +208,7 @@ pub(super) fn in_order(line: &Arc<Line>) -> (i64, usize) {
 
 /// Whether `line`, with its numbers in `home`, may show in `tile`.
 pub(super) fn reaches(line: &Line, home: &Cell, tile: &Cell) -> bool {
-    if tile.level - home.level >= DEEP {
-        // So near, the cell above tells it.
-        let up = u32::try_from(tile.level - home.level - DEEP + 1).unwrap_or(u32::MAX);
-        return reaches(line, home, &tile.above(up));
-    }
-    if home.level - tile.level > i64::from(UNDER) {
-        return false;
-    }
-    home.map(tile).is_some_and(|map| {
+    shows(home, tile, &|map| {
         let [left, top, right, bottom] = line.bounds();
         let [left, top] = map.at([left, top]);
         let [right, bottom] = map.at([right, bottom]);
@@ -272,6 +327,7 @@ impl Layer {
             home: Arc::clone(home),
             revision: 0,
             lines: Vec::new(),
+            pane: None,
             rect: None,
         });
         held.lines.push(Arc::clone(line));
@@ -353,17 +409,214 @@ impl Layer {
             let level = self.levels.entry(above.level).or_default();
             let place = (above.x, above.y);
             if there {
-                *level.under.entry(place).or_default() += 1;
-            } else if let Some(count) = level.under.get_mut(&place) {
-                *count -= 1;
-                if *count == 0 {
+                level.under.entry(place).or_default().count += 1;
+            } else if let Some(under) = level.under.get_mut(&place) {
+                under.count -= 1;
+                if under.count == 0 {
                     level.under.remove(&place);
                 }
             }
         }
         if !there {
-            self.levels
-                .retain(|_, level| !level.touch.is_empty() || !level.under.is_empty());
+            self.levels.retain(|_, level| {
+                !level.touch.is_empty() || !level.panes.is_empty() || !level.under.is_empty()
+            });
+        }
+    }
+
+    /// Takes in the pixels of a cell.
+    fn put_pane(&mut self, pane: &Arc<Pane>) {
+        let (home, order) = (&*pane.home, pane.order);
+        self.last = self.last.max(order);
+        self.forget(home.level);
+        let level = self.levels.entry(home.level).or_default();
+        level.last = match level.panes.is_empty() {
+            true => order,
+            false => level.last.max(order),
+        };
+        let panes = (level.panes)
+            .entry((home.x.clone(), home.y.clone()))
+            .or_default();
+        let at = panes.partition_point(|other| other.order <= order);
+        panes.insert(at, Arc::clone(pane));
+        if panes.len() == 1 {
+            self.count_under(home, true);
+        }
+        for up in 1..=UNDER {
+            let above = home.above(up);
+            if let Some(under) = (self.levels.get_mut(&above.level))
+                .and_then(|level| level.under.get_mut(&(above.x, above.y)))
+            {
+                under.last = under.last.max(order);
+            }
+        }
+    }
+
+    /// Lets go of the pixels of a cell.
+    fn take_pane(&mut self, pane: &Arc<Pane>) {
+        let home = &*pane.home;
+        self.forget(home.level);
+        let place = (home.x.clone(), home.y.clone());
+        let Some(level) = self.levels.get_mut(&home.level) else {
+            return;
+        };
+        let Some(panes) = level.panes.get_mut(&place) else {
+            return;
+        };
+        panes.retain(|other| !Arc::ptr_eq(other, pane));
+        if panes.is_empty() {
+            level.panes.remove(&place);
+            self.count_under(home, false);
+        }
+    }
+
+    /// The pixels of `cell`, in their order.
+    pub fn panes(&self, cell: &Cell) -> &[Arc<Pane>] {
+        self.levels
+            .get(&cell.level)
+            .filter(|level| !level.panes.is_empty())
+            .and_then(|level| level.panes.get(&(cell.x.clone(), cell.y.clone())))
+            .map_or(&[], Vec::as_slice)
+    }
+
+    /// The levels that have pixels.
+    pub fn painted(&self) -> impl DoubleEndedIterator<Item = i64> + '_ {
+        (self.levels.iter())
+            .filter(|(_, level)| !level.panes.is_empty())
+            .map(|(level, _)| *level)
+    }
+
+    /// Whether pixels of another level that may lie over or under `cell`
+    /// have a higher number than `order`. It may say so where there were
+    /// some once.
+    pub fn is_covered(&self, cell: &Cell, order: i64) -> bool {
+        let later = |level: &Level| !level.panes.is_empty() && level.last > order;
+        for (at, level) in self.levels.range(..cell.level) {
+            let Ok(up) = u32::try_from(cell.level - at) else {
+                return true;
+            };
+            if later(level) && (self.panes(&cell.above(up)).iter()).any(|pane| pane.order > order) {
+                return true;
+            }
+        }
+        // Farther in than what is known of a cell it may be anywhere.
+        let deep = cell.level.saturating_add(i64::from(UNDER) + 1);
+        self.levels.range(deep..).any(|(_, level)| later(level))
+            || (self.levels.get(&cell.level))
+                .and_then(|level| level.under.get(&(cell.x.clone(), cell.y.clone())))
+                .is_some_and(|under| under.last > order)
+    }
+
+    /// What `tile` shows of the pixels `up` levels further out.
+    fn nearer(&self, tile: &Cell, up: u32) -> Vec<Nearer> {
+        let home = tile.above(up);
+        let Some(map) = home.map(tile) else {
+            return Vec::new();
+        };
+        let panes = self.panes(&home);
+        let [across, down] = Nearer::parts(&map);
+        let mut beside: [Beside; 9] = std::array::from_fn(|_| Beside::Nothing);
+        let mut order = None;
+        for y in down[0]..=down[1] {
+            for x in across[0]..=across[1] {
+                if [x, y] == [1, 1] {
+                    continue;
+                }
+                let by = [x as i64 - 1, y as i64 - 1];
+                beside[y * 3 + x] = match self.panes(&home.beside(by)) {
+                    [] => Beside::Nothing,
+                    [one] if panes.len() < 2 => {
+                        order = order.max(Some(one.order));
+                        Beside::Pane(Arc::clone(one))
+                    }
+                    _ => Beside::Edge,
+                };
+            }
+        }
+        match panes {
+            // What is beside it fades out over its rim.
+            [] => order
+                .map(|order| Nearer {
+                    order,
+                    cells: beside,
+                    map,
+                })
+                .into_iter()
+                .collect(),
+            [one] => {
+                beside[4] = Beside::Pane(Arc::clone(one));
+                vec![Nearer {
+                    order: one.order,
+                    cells: beside,
+                    map,
+                }]
+            }
+            // Other levels lie between them, so each ends with the cell.
+            all => (all.iter())
+                .map(|one| {
+                    let mut cells: [Beside; 9] = std::array::from_fn(|_| Beside::Edge);
+                    cells[4] = Beside::Pane(Arc::clone(one));
+                    Nearer {
+                        order: one.order,
+                        cells,
+                        map,
+                    }
+                })
+                .collect(),
+        }
+    }
+
+    /// Tells `see` the pixels that `tile` shows and that are as far in as
+    /// it or further.
+    fn within(&self, tile: &Cell, mut see: impl FnMut(Item)) {
+        let Some(deepest) = self.painted().next_back() else {
+            return;
+        };
+        let most = deepest.saturating_sub(tile.level).min(i64::from(UNDER));
+        if most < 0 {
+            return;
+        }
+        let mut look = |cell: &Cell| {
+            let panes = self.panes(cell);
+            if let Some(map) = (!panes.is_empty()).then(|| cell.map(tile)).flatten() {
+                for pane in panes {
+                    see(Item::Pane(Arc::clone(pane), map));
+                }
+            }
+        };
+        // The tile has a rim, which is of the cells beside it.
+        for y in -1..=1 {
+            for x in -1..=1 {
+                let cell = tile.beside([x, y]);
+                look(&cell);
+                self.below(cell, [x, y], most, &mut look);
+            }
+        }
+    }
+
+    /// Tells `look` the cells below `cell`, which is `by` cells beside a
+    /// tile, that the tile shows, down to `most` levels further in.
+    fn below(&self, cell: Cell, by: [i64; 2], most: i64, look: &mut dyn FnMut(&Cell)) {
+        let last = cell.level + most;
+        let mut left = vec![(cell, by.map(|v| v as f64 * CELL), CELL)];
+        while let Some((cell, at, wide)) = left.pop() {
+            let place = (cell.x.clone(), cell.y.clone());
+            let under = (self.levels.get(&cell.level))
+                .is_some_and(|level| level.under.contains_key(&place));
+            if !under || cell.level >= last {
+                continue;
+            }
+            let first = cell.below(1);
+            let wide = wide * 0.5;
+            for by in [[0, 0], [1, 0], [0, 1], [1, 1]] {
+                let at = [0, 1].map(|axis| at[axis] + by[axis] as f64 * wide);
+                if at.iter().any(|v| v + wide < -1.0 || *v > CELL + 1.0) {
+                    continue;
+                }
+                let cell = first.beside(by);
+                look(&cell);
+                left.push((cell, at, wide));
+            }
         }
     }
 
@@ -380,15 +633,15 @@ impl Layer {
             .map_or(&[], Vec::as_slice)
     }
 
-    /// The level furthest out that has a line.
+    /// The level furthest out that has anything.
     fn first(&self) -> Option<i64> {
         self.levels
             .iter()
-            .find(|(_, level)| !level.touch.is_empty())
+            .find(|(_, level)| !level.touch.is_empty() || !level.panes.is_empty())
             .map(|(level, _)| *level)
     }
 
-    /// What `cell` shows of the lines [`DEEP`] levels further out and
+    /// What `cell` shows of what is [`DEEP`] levels further out and
     /// more.
     fn far(&self, cell: &Cell) -> Far {
         let Some(first) = self.first() else {
@@ -413,7 +666,7 @@ impl Layer {
             at = above;
         };
         while let Some(cell) = way.pop() {
-            let mut here: Vec<Deep> = fields
+            let mut here: Vec<Deep> = (fields.lines)
                 .iter()
                 .filter_map(|deep| deep.quarter(cell.quarter()))
                 .collect();
@@ -424,11 +677,27 @@ impl Layer {
                 here.extend(Deep::of(&touch.line, &touch.home, &cell));
             }
             here.sort_by_key(|deep| deep.line.order);
+            // All of it has one color of a pixel a million times as large.
+            let mut panes = fields.panes.clone();
+            panes.extend(self.nearer(&cell, DEEP as u32).iter().map(|near| {
+                let middle =
+                    [0, 1].map(|axis| (CELL * 0.5 - near.map.shift[axis]) / near.map.scale);
+                Flat {
+                    order: near.order,
+                    level: cell.level - DEEP,
+                    stain: near.at(middle),
+                }
+            }));
+            panes.sort_by_key(|flat| flat.order);
             // Nothing under full, opaque ink shows ever again.
-            if let Some(last) = here.iter().rposition(Deep::hides) {
-                here.drain(..last);
-            }
-            fields = Arc::new(here);
+            let line = here.iter().rposition(Deep::hides);
+            let pane = panes.iter().rposition(|flat| flat.stain.hides());
+            let hidden = (line.map(|at| here[at].line.order))
+                .max(pane.map(|at| panes[at].order))
+                .unwrap_or(i64::MIN);
+            here.retain(|deep| deep.line.order >= hidden);
+            panes.retain(|flat| flat.order >= hidden);
+            fields = Arc::new(Distant { lines: here, panes });
             let mut far = self.far.lock().unwrap_or_else(|held| held.into_inner());
             if far.len() >= FIELDS {
                 far.clear();
@@ -446,13 +715,36 @@ pub(super) enum Item {
     Line(Arc<Line>, Map),
     /// One so large only a field is left of it.
     Deep(Deep),
+    /// Pixels no larger than those of the tile.
+    Pane(Arc<Pane>, Map),
+    /// Larger ones.
+    Near(Nearer),
+    /// Ones so large there is one color of them.
+    Flat(Flat),
 }
 
 impl Item {
-    pub fn line(&self) -> &Arc<Line> {
+    /// The line it is of, if it is no pixels.
+    pub fn line(&self) -> Option<&Arc<Line>> {
         match self {
-            Self::Line(line, _) => line,
-            Self::Deep(deep) => &deep.line,
+            Self::Line(line, _) => Some(line),
+            Self::Deep(deep) => Some(&deep.line),
+            Self::Pane(..) | Self::Near(_) | Self::Flat(_) => None,
+        }
+    }
+
+    /// What they are sorted by. The same thing found twice has the same.
+    pub fn key(&self) -> (i64, usize) {
+        match self {
+            Self::Line(line, _) => in_order(line),
+            Self::Deep(deep) => in_order(&deep.line),
+            Self::Pane(pane, _) => (pane.order, Arc::as_ptr(pane) as usize),
+            // No address is odd.
+            Self::Near(near) => match &near.cells[4] {
+                Beside::Pane(pane) => (near.order, Arc::as_ptr(pane) as usize),
+                _ => (near.order, near.map.scale.log2() as usize * 2 + 1),
+            },
+            Self::Flat(flat) => (flat.order, (flat.level as usize) << 1 | 1),
         }
     }
 }
@@ -521,9 +813,9 @@ impl World {
                     };
                     change.all |= layer.style != style;
                     layer.style = style;
-                    let before = change.lines.len();
+                    let before = change.count();
                     layer.follow(arena, late, &mut change);
-                    layer.stamp += u64::from(change.lines.len() > before);
+                    layer.stamp += u64::from(change.count() > before);
                     self.layers.push(layer);
                 }
                 _ => {}
@@ -692,16 +984,24 @@ impl World {
             .iter()
             .filter(|layer| one.map_or(layer.style.visible, |id| layer.id == id))
             .map(|layer| {
-                let mut items: Vec<Item> =
-                    layer.far(tile).iter().cloned().map(Item::Deep).collect();
+                let far = layer.far(tile);
+                let mut items: Vec<Item> = far.lines.iter().cloned().map(Item::Deep).collect();
+                items.extend(far.panes.iter().copied().map(Item::Flat));
+                for level in layer.painted() {
+                    let up = tile.level.saturating_sub(level);
+                    if (1..DEEP).contains(&up) {
+                        items.extend(layer.nearer(tile, up as u32).into_iter().map(Item::Near));
+                    }
+                }
+                layer.within(tile, |item| items.push(item));
                 layer.near(tile, |touch, map| {
                     if layer.is_up(touch.line.order) {
                         return;
                     }
                     items.push(Item::Line(Arc::clone(&touch.line), map));
                 });
-                items.sort_by_key(|item| in_order(item.line()));
-                items.dedup_by(|a, b| Arc::ptr_eq(a.line(), b.line()));
+                items.sort_by_key(Item::key);
+                items.dedup_by_key(|item| item.key());
                 Sheet {
                     id: layer.id,
                     style: layer.style,
@@ -763,6 +1063,10 @@ impl Layer {
         if self.places.get(&*held.home) == Some(&id) {
             self.places.remove(&*held.home);
         }
+        if let Some(pane) = &held.pane {
+            self.take_pane(pane);
+            change.panes.push(Arc::clone(&held.home));
+        }
         for line in &held.lines {
             self.take(&held.home, line);
             change
@@ -793,6 +1097,25 @@ impl Layer {
             Some(held) if *held.home == home => Arc::clone(&held.home),
             _ => Arc::new(home),
         };
+        if entity.class() == pane::CLASS {
+            if let Some(was) = old.and_then(|held| held.pane) {
+                self.take_pane(&was);
+            }
+            let pane = Pane::of(entity, &home).map(Arc::new);
+            if let Some(pane) = &pane {
+                self.put_pane(pane);
+            }
+            change.panes.push(Arc::clone(&home));
+            let held = Held {
+                home,
+                revision,
+                lines: Vec::new(),
+                rect: pane.as_ref().and_then(|pane| pane.rect()),
+                pane,
+            };
+            self.cells.insert(id, held);
+            return true;
+        }
         let (old, was) = old.map_or_else(Default::default, |held| (held.lines, held.rect));
         let mut lines = store::lines(entity);
         // The same line read again stays the one that is known.
@@ -835,6 +1158,7 @@ impl Layer {
                 home,
                 revision,
                 lines,
+                pane: None,
                 rect,
             },
         );
@@ -965,31 +1289,12 @@ impl Layer {
         }
         // And what is below, as long as there is anything: also what is
         // below the cells beside it as far as the tile's rim goes.
-        let mut left: Vec<(Cell, [f64; 2], f64)> = Vec::new();
         for y in -1..=1 {
             for x in -1..=1 {
-                left.push((tile.beside([x, y]), [x, y].map(|v| v as f64 * CELL), CELL));
-            }
-        }
-        while let Some((cell, at, wide)) = left.pop() {
-            let place = (cell.x.clone(), cell.y.clone());
-            let under = self
-                .levels
-                .get(&cell.level)
-                .is_some_and(|level| level.under.contains_key(&place));
-            if !under || cell.level - tile.level >= i64::from(UNDER) {
-                continue;
-            }
-            let first = cell.below(1);
-            let wide = wide * 0.5;
-            for by in [[0, 0], [1, 0], [0, 1], [1, 1]] {
-                let at = [0, 1].map(|axis| at[axis] + by[axis] as f64 * wide);
-                if at.iter().any(|v| v + wide < -1.0 || *v > CELL + 1.0) {
-                    continue;
-                }
-                let cell = first.beside(by);
-                look(self.touching(&cell));
-                left.push((cell, at, wide));
+                let cell = tile.beside([x, y]);
+                self.below(cell, [x, y], i64::from(UNDER), &mut |cell| {
+                    look(self.touching(cell));
+                });
             }
         }
     }

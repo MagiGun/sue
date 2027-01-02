@@ -56,7 +56,7 @@ struct Sight {
 impl Pixels {
     /// What `shown` looks like, or `None` when `stop` says that nobody
     /// waits for it any more.
-    fn of(shown: Shown, stop: &dyn Fn() -> bool) -> Option<Self> {
+    fn of(shown: Shown, stop: &(dyn Fn() -> bool + Sync)) -> Option<Self> {
         let tile = shown.paint(None, None, stop)?;
         Some(match tile.flat() {
             Some([r, g, b, a]) => {

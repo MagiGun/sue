@@ -14,6 +14,7 @@ use sue_brush::buffer::{TILE, TileSet};
 use sue_brush::input::StrokePoint;
 use sue_brush::paint::lay::Lay;
 use sue_brush::paint::{Behaviours, Colors, Resources, key};
+use sue_brush::pixel::PixelTip;
 use sue_brush::raster::PixelRect;
 use sue_brush::replay::track::{EXTRA, Making, Track, calm};
 use sue_model::brush::{ContentHash, param};
@@ -22,6 +23,7 @@ use sue_model::{BlendMode, BrushPreset};
 use super::CELL;
 use super::cell::Cell;
 use super::line::{Knot, Line, Piece, bend, halves};
+use super::pace;
 use super::print::{Grid, Own, Size, Step};
 use crate::vector::LineBrush;
 use crate::vector::store::{Known, hex, unhex};
@@ -38,6 +40,7 @@ pub struct Brush {
     /// How its paint meets what is under it, if not as any ink does.
     lay: OnceLock<Option<Lay>>,
     adds_up: OnceLock<bool>,
+    sharp: OnceLock<bool>,
 }
 
 impl std::fmt::Debug for Brush {
@@ -68,6 +71,7 @@ impl Brush {
             known: OnceLock::new(),
             lay: OnceLock::new(),
             adds_up: OnceLock::new(),
+            sharp: OnceLock::new(),
         });
         all.insert(hash, Arc::downgrade(&brush));
         brush
@@ -162,6 +166,23 @@ impl Brush {
             let preset = &known.brush.preset;
             preset.build_up && Behaviours::from_preset(preset).watercolor.is_none()
         })
+    }
+
+    /// Whether it lays whole pixels or the dots of a tone: shapes with a
+    /// hard rim, however near one looks.
+    pub(super) fn is_sharp(&self) -> bool {
+        self.known.get().is_some_and(|known| {
+            let preset = &known.brush.preset;
+            *self.sharp.get_or_init(|| {
+                PixelTip::of(preset).is_some() || Behaviours::from_preset(preset).tone.is_some()
+            })
+        })
+    }
+
+    /// Whether its dabs are so close to each other that they run into one.
+    pub(super) fn is_close(&self) -> bool {
+        let spacing = |known: &Arc<Known>| known.brush.preset.value(param::SPACING);
+        (self.known.get().and_then(spacing)).is_some_and(|spacing| spacing < 0.25)
     }
 
     /// Whether it lays paint on and on while the pen holds still.
@@ -908,11 +929,15 @@ fn started(line: &Line, by: f64, only: Option<&TileSet>) -> Option<(Track, Walk)
 
 /// `line` painted with `by` pixels to one of its brush, in the tiles
 /// `only`.
-pub(super) fn painted(line: &Line, by: f64, only: &TileSet) -> Option<Track> {
+pub(super) async fn painted(line: &Line, by: f64, only: &TileSet) -> Option<Track> {
     let brushed = line.brushed.as_deref()?;
     let (mut track, mut walk) = started(line, by, Some(only))?;
-    track.go_on(&walk.along(&line.knots, &brushed.pens));
+    for point in walk.along(&line.knots, &brushed.pens) {
+        track.go_on(&[point]);
+        pace::rest().await;
+    }
     track.finish();
+    pace::rest().await;
     Some(track)
 }
 
@@ -978,7 +1003,11 @@ impl Running {
     pub fn new(paint: &Line, home: &Cell, level: i64) -> Option<Self> {
         let brushed = paint.brushed.as_deref()?;
         let map = home.map(&home.at_level(level))?;
-        let size = Size::at(map.scale * brushed.unit, brushed.brush.size()?);
+        let size = Size::at(
+            map.scale * brushed.unit,
+            brushed.brush.size()?,
+            &brushed.brush,
+        );
         // It is not drawn so near that it would have to be shown larger.
         let (track, walk) = started(paint, size.by * size.larger, None)?;
         Some(Self {

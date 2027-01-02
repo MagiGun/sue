@@ -3093,16 +3093,30 @@ engine is `sue_picture::endless`, its canvas `sue-paint`'s
   closer in (a print made from the four tiles under it), or as an even
   line as strong as its brush lays on average (`usual`, measured once for
   each brush). Tiles show that even look at once (`Hurry`) and get their
-  grain when nothing else waits. A line being drawn is painted beside the
+  grain when nothing else waits. Nearer than eight times as large as it was
+  drawn (`print::most`: four for wide, close dabs, 64 for hard pixel
+  tips) a line is not replayed either: it is painted that large once, and
+  every level further in enlarges that (`print::larger`), which costs the
+  same however near one is. A line being drawn is painted beside the
   interface; where it is worked out anew (another level, a Shift line, a
   correction) its last picture stays until the new one is there. Scatter
   and spray turn with a line that is turned (`Making::turned`).
 - *On the screen.* `Tiles` paints on worker threads, what is in sight
-  first and from the middle out, and shows what there is of other levels
-  until a tile is ready. A frame sends new tiles for 2 ms at most. The
+  first and from the middle out. Until all tiles of the level one zooms to
+  are there, one other level shows all over (`Tiles::together`), and the
+  new one goes over it in 150 ms; after 3 s each tile comes as it is ready.
+  Two levels further out are painted first when nothing near is there. A
+  tile whose brushes are not painted yet never covers one that has them.
+  A frame sends new tiles for 2 ms at most. The
   textures of tiles long out of sight go to the next ones (`image`),
   since making one can take a graphics driver many milliseconds. What is
   out of sight keeps 192 MB at most.
+- *Without threads.* A browser has none, so painting is asynchronous:
+  it rests after every dab and every few rows (`pace::rest`), and
+  `Tiles::paint_here` goes on with it for 6 ms of each frame, 16 when the
+  view is still (`pace::Bits`). On a thread the same code runs through
+  (`pace::at_once`). `SUE_WORKERS=0` starts Sue or a test that way, and
+  `zooming_deep_cost` measures a zoom either way.
 - *Places.* The picture keeps them in one property
   (`endless::places`): the middle of the view in its cell, zoom, turn
   and flips, so a window of another size shows the same middle. To one

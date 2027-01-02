@@ -518,3 +518,28 @@ fn erase_cost() {
         println!("{} lines after it", cut[0].len());
     }
 }
+
+/// A browser has no threads to paint on: tiles are painted between the
+/// frames there, and an edit may come just when one is done. What shows
+/// then has to be the same.
+#[test]
+fn edits_show_as_well_without_threads() {
+    let tests = [
+        "paint_endless_cut::ends_that_stick_out_go",
+        "paint_endless_cut::what_comes_after_erasing_finds_it_done",
+        "paint_endless_correct::a_line_is_pulled_into_shape",
+        "paint_endless_lines::a_line_takes_its_brush_along",
+    ];
+    let done = std::process::Command::new(std::env::current_exe().unwrap())
+        .arg("--exact")
+        .args(tests.map(|test| format!("runtime::tests::{test}")))
+        .env("SUE_WORKERS", "0")
+        .output()
+        .unwrap();
+    let told = String::from_utf8_lossy(&done.stdout);
+    assert!(
+        done.status.success() && told.contains("4 passed"),
+        "{told}{}",
+        String::from_utf8_lossy(&done.stderr)
+    );
+}

@@ -25,13 +25,19 @@ use crate::vector::{BrushPicture, LineBrush};
 /// `true` on a picture that is an endless canvas (`Bool`).
 pub const ENDLESS: &str = "sue.paint.endless";
 
-/// The relation from a layer to the cells that hold its lines.
+/// `true` on a layer of an endless canvas that keeps pixels, not lines
+/// (`Bool`, see [`super::melt`]).
+pub const RASTER: &str = "sue.paint.endless.raster";
+
+/// The relation from a layer to the cells that hold its lines, or its
+/// pixels.
 pub const CELLS: &str = "sue.paint.cell";
 
 /// The class of a cell's entity.
 pub const CLASS: &str = "sue.paint.cell";
 
-/// Where a cell is ([`Cell::to_bytes`], on its entity).
+/// Where a cell is ([`Cell::to_bytes`], on the entity of its lines and on
+/// that of its pixels).
 pub const PLACE: &str = "cell.place";
 
 /// The relation from a picture to the brushes its lines are drawn with,
@@ -56,10 +62,20 @@ const RGB: &str = "tip.rgb";
 /// `true` if `picture` is an endless canvas.
 #[must_use]
 pub fn is_endless(arena: &Arena, picture: EntityId) -> bool {
+    is_marked(arena, picture, ENDLESS)
+}
+
+/// `true` if `layer` keeps pixels on its endless canvas.
+#[must_use]
+pub fn is_raster(arena: &Arena, layer: EntityId) -> bool {
+    is_marked(arena, layer, RASTER)
+}
+
+fn is_marked(arena: &Arena, id: EntityId, mark: &str) -> bool {
     arena
-        .get_by_id(picture)
+        .get_by_id(id)
         .ok()
-        .and_then(|entity| entity.property(ENDLESS))
+        .and_then(|entity| entity.property(mark))
         .and_then(Value::as_bool)
         .unwrap_or(false)
 }
@@ -85,7 +101,7 @@ pub fn create(name: &str, paper: sue_core::Color) -> Result<(Edit, EntityId), St
     ))
 }
 
-/// The cells that hold `layer`'s lines.
+/// The cells that hold what is on `layer`.
 #[must_use]
 pub fn cells(arena: &Arena, layer: EntityId) -> Vec<EntityId> {
     arena.relations().targets(layer, CELLS)

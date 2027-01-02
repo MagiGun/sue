@@ -18,6 +18,14 @@ follow [Semantic Versioning](https://semver.org/).
   Sue's window the shape of a phone's screen (9 to 16), and Simple Mode's
   More menu leads back to the computer's own layout.
 
+### Fixed
+
+- Zooming far into an Endless Canvas keeps its speed. In the browser each
+  step could stand still for seconds, and with few processor cores it took
+  long until the lines were sharp.
+- Zooming an Endless Canvas no longer shows tiles that come and go one by
+  one: the picture gets sharp as a whole.
+
 ## [0.0.9] - 2027-01-01
 
 Sue is one application now, for drawing, comics and animation, from the

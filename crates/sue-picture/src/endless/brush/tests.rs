@@ -1,6 +1,7 @@
 //! Lines of every brush Sue ships, on an endless canvas.
 
 use std::collections::HashSet;
+use std::sync::atomic::{AtomicI32, Ordering};
 
 use sue_brush::input::{Device, Kind as Phase, Pipeline, Sample, Settings};
 use sue_model::BrushPreset;
@@ -9,7 +10,7 @@ use super::super::cover::{Cover, ROW, SIDE};
 use super::super::line::Kind;
 use super::super::live::Live;
 use super::super::tests::{Page, line};
-use super::super::{fitted_pens, print, tile};
+use super::super::{fitted_pens, pace, print, tile};
 use super::*;
 use crate::brush::engine;
 use crate::tools::{Tool, Toolbox};
@@ -272,11 +273,114 @@ fn what_every_brush_costs() {
             let map = here.map(&at).expect("near");
             told.push_str(&format!(
                 " {:6.2}",
-                time(&|| drop(print::on_tile(&line, &map)))
+                time(&|| drop(pace::at_once(print::on_tile(&line, &map))))
             ));
         }
         println!("{told}");
     }
+}
+
+/// What one line of every brush costs from very near: the tile around a
+/// place on it, and the one at its rim.
+#[test]
+#[ignore = "a benchmark: prints what the lines of every brush cost from near"]
+fn what_every_brush_costs_from_near() {
+    let here = Cell::new(0, 0, 0);
+    let levels = [0_u32, 2, 4, 6, 8, 10, 13, 16, 19];
+    println!(
+        "{:34} milliseconds the first time and after it at levels {levels:?}, on it and at its rim",
+        ""
+    );
+    for (name, brush) in brushes() {
+        let (paint, spots) = way(brush);
+        let line = kept(&paint, &spots);
+        let knot = line.knots[line.knots.len() / 3 * 2 / 2 * 2];
+        let mut told = format!("{name:34} r{:5.1}", knot.radius);
+        for rim in [0.0, 1.0] {
+            told.push_str(" |");
+            let at = [knot.at[0], knot.at[1] + knot.radius * rim];
+            for level in levels {
+                let first = here.below(level);
+                let by = at.map(|v| (v * f64::from(1_u32 << level) / CELL).floor() as i64);
+                let tile = first.beside(by);
+                let map = here.map(&tile).expect("near");
+                let took = || {
+                    let began = sue_core::clock::Instant::now();
+                    drop(pace::at_once(print::on_tile(&line, &map)));
+                    began.elapsed().as_secs_f64() * 1e3
+                };
+                // What is made once for all of them is there the second
+                // time.
+                let (first, next) = (took(), took().min(took()));
+                told.push_str(&format!(" {first:5.1}/{next:5.1}"));
+            }
+        }
+        println!("{told}");
+    }
+}
+
+/// However near one looks, a line is painted once for all of it. That
+/// looks as if it had been painted as large as it is seen.
+#[test]
+fn a_line_from_near_looks_as_if_painted_that_large() {
+    let dir = std::env::var_os("SUE_SHOT_DIR").map(std::path::PathBuf::from);
+    let here = Cell::new(0, 0, 0);
+    let (mut told, mut worst) = (String::new(), 0.0_f64);
+    for (name, brush) in brushes() {
+        let (paint, spots) = way(brush);
+        let line = kept(&paint, &spots);
+        let knot = line.knots[line.knots.len() / 3 * 2 / 2 * 2];
+        for level in [5_u32, 6] {
+            let at = [knot.at[0], knot.at[1] + knot.radius * 0.8];
+            let by = at.map(|v| (v * f64::from(1_u32 << level) / CELL - 0.5).round() as i64);
+            let map = here.map(&here.below(level).beside(by)).expect("near");
+            let seen = pace::at_once(print::print(&line, &map));
+            let mut cover = Cover::default();
+            cover.print(&seen, line.color, false);
+            // The middle of the tile.
+            let side = if dir.is_some() { 512 } else { 128 };
+            let first = 257 - side / 2;
+            let large = print::close_up(&line, &map, first as i32 - 1, side as i32);
+            let (mut sum, mut most) = (0.0, 0.0_f64);
+            let mut out = vec![255_u8; side * 2 * side * 4];
+            for at in 0..side * side {
+                let from = (at / side + first) * ROW + at % side + first;
+                let pixel = |share: f32, color: [f32; 3]| {
+                    color.map(|c| (1.0 - share + c * share).clamp(0.0, 1.0) * 255.0)
+                };
+                let tint = cover.tint.as_ref().map(|tint| tint[from]);
+                let is = pixel(
+                    cover.px[from],
+                    tint.map_or(line.color, |tint| tint.map(|v| f32::from(v) / 255.0)),
+                );
+                let color = large.color.as_ref().map_or(line.color, |color| color[at]);
+                let was = pixel(large.share[at], color);
+                let to = at / side * side * 2 + at % side;
+                for (to, v) in [(to, was), (to + side, is)] {
+                    for (out, v) in out[to * 4..][..3].iter_mut().zip(v) {
+                        *out = v as u8;
+                    }
+                }
+                for (a, b) in is.iter().zip(was) {
+                    let apart = f64::from((a - b).abs());
+                    sum += apart;
+                    most = most.max(apart);
+                }
+            }
+            let mean = sum / (side * side * 3) as f64;
+            told.push_str(&format!(
+                "{name:34} {level}: {mean:5.2} at most {most:4.0}\n"
+            ));
+            worst = worst.max(mean);
+            if let Some(dir) = &dir {
+                let png = sue_io::encode_png_rgba(side as u32 * 2, side as u32, &out).unwrap();
+                let name = format!("{}-{level}.png", name.replace(' ', "-"));
+                std::fs::write(dir.join(name), png).unwrap();
+            }
+        }
+    }
+    println!("{told}");
+    assert!(worst < 4.0, "{told}");
 }
 
 /// From far off a line is an even one that lays as much as its brush does,
@@ -328,11 +432,11 @@ fn a_tile_that_was_left_shows_on_no_other() {
     page.put(&next, line(INK, knots.into()));
     let clean = page.pixels(&next);
     for left in 0..6 {
-        let asked = std::cell::Cell::new(0);
-        let stop = || asked.replace(asked.get() + 1) == left;
+        let asked = AtomicI32::new(0);
+        let stop = || asked.fetch_add(1, Ordering::Relaxed) == left;
         let shown = tile::Shown::of(&page.world, &here);
         let tile = shown.paint(Some(page.layer), None, &stop);
-        assert_eq!(tile.is_none(), left < asked.get(), "left at {left}");
+        assert_eq!(tile.is_none(), left < asked.into_inner(), "left at {left}");
         assert!(page.pixels(&next) == clean, "left at {left}");
     }
 }
@@ -350,13 +454,13 @@ fn a_tile_further_out_is_made_of_the_nearer_ones() {
             let far = here.above(out);
             let map = here.map(&far).expect("near");
             assert!(print::nearer(&line, &map).is_none(), "{name}: of nothing");
-            let painted = print::on_tile(&line, &map).expect("it is there");
+            let painted = pace::at_once(print::on_tile(&line, &map)).expect("it is there");
             let mut alone = Cover::default();
             alone.print(&print::Print::of(&painted), INK, false);
             for y in 0..2 {
                 for x in 0..2 {
                     let map = here.map(&far.below(1).beside([x, y])).expect("near");
-                    print::print(&line, &map);
+                    pace::at_once(print::print(&line, &map));
                 }
             }
             let mut made = Cover::default();
@@ -379,4 +483,41 @@ fn a_tile_further_out_is_made_of_the_nearer_ones() {
         }
     }
     println!("{told}");
+}
+
+/// A tile that is painted a little in each frame, as in a browser, is the
+/// one that is painted at once.
+#[test]
+fn a_tile_painted_in_bits_is_the_same() {
+    use sue_core::clock::Instant;
+    let here = Cell::new(0, 0, 0);
+    for near in [0, 3] {
+        let mut most = 0;
+        for (name, brush) in brushes().into_iter().step_by(5) {
+            let (paint, spots) = way(brush);
+            let mut page = Page::new();
+            page.put(&here, kept(&paint, &spots));
+            let cell = here.below(near).beside([1 << near >> 1, 1 << near >> 1]);
+            let shown = || tile::Shown::of(&page.world, &cell);
+            let whole = shown().paint(Some(page.layer), None, &|| false);
+            let (layer, order) = (page.layer, shown());
+            let mut bits = pace::Bits::new(async move {
+                let mut hurry = tile::Hurry::default();
+                let stop = || false;
+                order.in_bits(&mut hurry, Some(layer), None, &stop).await
+            });
+            let mut parts = 1;
+            let tile = loop {
+                // No time at all: it rests wherever it can.
+                if let Some(tile) = bits.go_on(Instant::now()) {
+                    break tile;
+                }
+                parts += 1;
+            };
+            most = most.max(parts);
+            let pixels = |tile: Option<tile::Tile>| tile.expect("painted").pixels(tile::WHOLE);
+            assert!(pixels(tile) == pixels(whole), "{name} {near}");
+        }
+        assert!(most > 2, "{near}: {most} bits at most");
+    }
 }

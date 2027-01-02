@@ -69,6 +69,33 @@ impl Page {
         self.world.follow(&self.arena, self.picture);
     }
 
+    /// Puts `line` down as on a raster layer: it becomes pixels.
+    pub fn paint(&mut self, cell: &Cell, line: Line) {
+        let order = self.put(cell, line);
+        // It is in no history, only the pixels are.
+        self.done.pop();
+        self.melt(&[order], 0);
+    }
+
+    /// The lines `orders` become pixels, as one step.
+    pub fn melt(&mut self, orders: &[i64], finer: u32) {
+        let orders: HashSet<i64> = orders.iter().copied().collect();
+        let made = (self.world.melt(self.layer, Some(&orders), finer).iter())
+            .map(|job| job.run(&|| false).unwrap())
+            .collect();
+        let homes: HashSet<EntityId> = (self.world.numbered(self.layer, &orders).iter())
+            .filter_map(|(home, _)| self.world.entity(self.layer, home))
+            .collect();
+        let (edit, _) = super::melt::put(&mut self.arena, self.layer, "Paint", made).unwrap();
+        for home in homes {
+            store::remove(&self.arena, super::super::doc::Edit::new(""), home, &orders)
+                .apply(&mut self.arena)
+                .unwrap();
+        }
+        self.done.push(edit);
+        self.follow();
+    }
+
     pub fn pixels(&self, cell: &Cell) -> Vec<u8> {
         tile::paint(&self.world, cell, Some(self.layer)).pixels(WHOLE)
     }
