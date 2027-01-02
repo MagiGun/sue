@@ -552,6 +552,22 @@ impl DesktopHost {
         self.window.request_redraw();
     }
 
+    /// Takes up a size the main window has that no event told of (see
+    /// [`WindowSurface::follow`]). A page and a phone size it themselves.
+    fn follow_main(&mut self) {
+        #[cfg(not(any(target_arch = "wasm32", target_os = "android", target_os = "ios")))]
+        {
+            let size = self.window.inner_size();
+            let gpu = &self.gpu;
+            if (self.surface.as_mut()).is_some_and(|surface| surface.follow(gpu, size.into())) {
+                let scale = self.window.scale_factor() as f32;
+                self.info.width = size.width as f32 / scale;
+                self.info.height = size.height as f32 / scale;
+                self.info.scale_factor = scale;
+            }
+        }
+    }
+
     /// Makes the painter and every window's surface on `gpu`, just opened
     /// with `surface` for the main window; `false` when it cannot draw.
     fn adopt_gpu(&mut self, gpu: GpuContext, surface: wgpu::Surface<'static>) -> bool {
@@ -671,6 +687,7 @@ impl DesktopHost {
         #[cfg(not(any(target_arch = "wasm32", target_os = "android", target_os = "ios")))]
         let viewports = {
             let viewports = crate::viewports::Shared::default();
+            viewports.borrow_mut().app_id.clone_from(&options.app_id);
             #[cfg(target_os = "windows")]
             {
                 viewports.borrow_mut().disable_ole = opened.drops.is_none();
@@ -1186,6 +1203,7 @@ impl DesktopHost {
             target_os = "dragonfly"
         ))]
         self.poll_wayland_pen();
+        self.follow_main();
         #[cfg_attr(
             not(any(target_os = "android", target_os = "ios", target_arch = "wasm32")),
             allow(unused_mut)
@@ -1558,8 +1576,16 @@ impl DesktopHost {
             return;
         }
         let ctx = self.ctx.clone();
+        let gpu = &self.gpu;
         let Some((key, raw)) = self.windows.get_mut(surface).map(|tracked| {
             let native = &mut tracked.native;
+            let size = native.window.inner_size();
+            if (native.surface.as_mut()).is_some_and(|surface| surface.follow(gpu, size.into())) {
+                let scale = native.window.scale_factor() as f32;
+                tracked.info.width = size.width as f32 / scale;
+                tracked.info.height = size.height as f32 / scale;
+                tracked.info.scale_factor = scale;
+            }
             let mut raw = native.state.take_egui_input(&native.window);
             #[cfg(target_os = "windows")]
             if let Some(drops) = &native.drops {
@@ -1753,14 +1779,16 @@ impl PlatformHost for DesktopHost {
         }
         #[cfg(not(any(target_arch = "wasm32", target_os = "android", target_os = "ios")))]
         if let Some(tracked) = self.windows.get(id) {
-            // `Resized` reports what the system made of it.
+            // `Resized` reports what the system made of it, or the next
+            // frame finds it (Wayland).
             let _ = tracked
                 .native
                 .window
                 .request_inner_size(LogicalSize::new(width, height));
             return Ok(tracked.info.clone());
         }
-        // The OS may refuse or adjust the size; `Resized` reports the outcome.
+        // The OS may refuse or adjust the size; `Resized` reports the
+        // outcome, or the next frame finds it (Wayland).
         let _ = self
             .window
             .request_inner_size(LogicalSize::new(width, height));

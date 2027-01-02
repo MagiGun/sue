@@ -71,6 +71,15 @@ fn window_commands(
     commands
 }
 
+/// `builder` with the application's name, unless it has one.
+fn named(builder: ViewportBuilder, app_id: &str) -> ViewportBuilder {
+    if app_id.is_empty() || builder.app_id.is_some() {
+        builder
+    } else {
+        builder.with_app_id(app_id)
+    }
+}
+
 /// What one viewport drew this frame.
 struct Drawn {
     id: ViewportId,
@@ -85,6 +94,9 @@ pub(crate) struct Viewports {
     /// If OLE failed on this thread, avoid winit's panic on the next dialog.
     #[cfg(target_os = "windows")]
     pub(crate) disable_ole: bool,
+    /// The application's name to the system: Wayland and X11 desktops
+    /// group its windows by it and find their icon through it.
+    pub(crate) app_id: String,
     children: HashMap<ViewportId, Child>,
     /// Viewports shown that have no window yet.
     wanted: HashMap<ViewportId, ViewportBuilder>,
@@ -253,6 +265,7 @@ impl Viewports {
             } else {
                 builder
             };
+            let builder = named(builder, &self.app_id);
             let Ok(window) = egui_winit::create_window(ctx, event_loop, &builder) else {
                 continue;
             };
@@ -366,6 +379,7 @@ impl Viewports {
         for drawn in std::mem::take(&mut self.drawn) {
             let target = self.children.get_mut(&drawn.id).and_then(|child| {
                 let surface = child.surface.as_mut()?;
+                surface.follow(gpu, child.window.inner_size().into());
                 let size = surface.size();
                 surface
                     .acquire(gpu)
@@ -469,6 +483,17 @@ mod tests {
             window_commands(&mut known, palette, 0.675, 1.35),
             [ViewportCommand::MinInnerSize(minimum)]
         );
+    }
+
+    #[test]
+    fn a_dialog_goes_by_the_applications_name() {
+        let plain = ViewportBuilder::default().with_title("New");
+        let given = named(plain.clone(), "org.example.App");
+        assert_eq!(given.app_id.as_deref(), Some("org.example.App"));
+        assert_eq!(named(plain.clone(), "").app_id, None);
+        // What a later frame asks for, without the name, changes nothing.
+        let mut known = given;
+        assert!(window_commands(&mut known, plain, 1.0, 1.0).is_empty());
     }
 
     #[test]

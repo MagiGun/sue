@@ -71,6 +71,9 @@ with the frame of the window that drew it, so the host carries them out
 after that frame (`Viewports::run_commands`). A viewport asks for its
 place and size only while it opens (the dialog host also for its height
 until someone sizes it), never every frame, or nobody could move it. The
+host compares the size drawn with the window's own before each frame
+(`WindowSurface::follow`): under Wayland a size that was asked for holds at
+once and no event tells of it. The
 dialog host keeps each dialog's place and size in
 `sue_wm::ui::dialog::places`, which the shell writes to the rice
 (`display.dialog_places`) once a move has rested. `unsafe` code is forbidden workspace-wide

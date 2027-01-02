@@ -11,6 +11,13 @@ follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- On Linux under Wayland, New and the other dialogs that open as a window
+  are no longer stretched until an edge of them is dragged.
+- On Linux, windows of their own belong to Sue in the task bar, with its
+  icon.
+
 ## [0.0.91] - 2027-01-01
 
 Raster layers on the Endless Canvas, deep zooms that stay quick, in the
