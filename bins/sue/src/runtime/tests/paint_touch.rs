@@ -735,6 +735,38 @@ fn studio_modes_command_bar_switches_draw_with_fingers_and_the_timelapse() {
     assert!(tablet.find(&sue_lang::text("paint", "undo")).is_some());
 }
 
+/// The choice is in the menu one sees, not only a command.
+#[test]
+fn the_window_menu_goes_into_the_phone_layout_and_back() {
+    let mut desk = TouchDriver::new("touch-menu", "auto", "simple", vec2(1440.0, 900.0));
+    let text = |key: &str| sue_lang::text("paint", key);
+    let form = |desk: &TouchDriver| desk.runtime.shell.form_factor();
+    assert_eq!(form(&desk), sue_platform::FormFactor::Desktop);
+    for name in ["window", "interface", "phone"] {
+        desk.tap(&text(name));
+        desk.settle(6);
+    }
+    desk.settle(10);
+    assert_eq!(form(&desk), sue_platform::FormFactor::Mobile);
+    assert!(desk.find(&text("simple-more")).is_some(), "in Simple Mode");
+}
+
+/// A computer shows the phone layout for a recording, and Simple Mode,
+/// which has no Window menu, leads back out of it.
+#[test]
+fn simple_mode_on_a_computer_leads_back_to_its_own_layout() {
+    let mut phone = TouchDriver::new("touch-leave", "phone", "simple", vec2(709.0, 1260.0));
+    let leave = sue_lang::text("paint", "simple-leave-layout");
+    let more = sue_lang::text("paint", "simple-more");
+    phone.tap(&more);
+    phone.tap(&leave);
+    phone.settle(10);
+    assert_eq!(phone.rice().get_str("display.interface"), Some("auto"));
+    let form = phone.runtime.shell.form_factor();
+    assert_eq!(form, sue_platform::FormFactor::Desktop);
+    assert!(phone.find(&more).is_none(), "the desktop's own layout");
+}
+
 // 01:02:49: the phone's compact interface.
 #[test]
 fn on_a_phone_simple_mode_keeps_its_bar_and_the_more_sheet_switches_fingers() {

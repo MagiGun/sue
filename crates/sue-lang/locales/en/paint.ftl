@@ -1959,6 +1959,7 @@ simple-see-references = See reference images
 simple-create-animation = Create animation
 simple-canvas-setting = Canvas setting
 simple-to-studio = Switch to Studio Mode
+simple-leave-layout = Back to This Device's Layout
 
 ## studio_mode.rs: Studio Mode
 
@@ -2849,7 +2850,7 @@ palette-docking = Dock and Float
 display-palette-as-tab = Display Palette as Tab
 display-palette-as-pop-up = Display Palette as Pop-up
 palette-menu-of = { $title }: palette menu
-the-interface-changes-now = The interface changes now; the Sue menu changes it back
+the-interface-changes-now = The interface changes now; Settings, Display changes it back
 ## Picture model: folders, masks and layer kinds (0.0.8)
 link-mask-to-layer = Link Mask to Layer
 unlink-mask-from-layer = Unlink Mask from Layer

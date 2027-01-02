@@ -56,6 +56,15 @@ pub const OPEN_AT_LAUNCH_KEY: &str = "launchpad.open_at_launch";
 /// `tablet` or `phone`.
 pub const INTERFACE_KEY: &str = "display.interface";
 
+/// How much of the screen's height the window takes in a phone's shape.
+const PHONE_TALL: f32 = 7.0 / 8.0;
+
+/// What the window was before it took a phone's shape.
+struct BeforePhone {
+    size: egui::Vec2,
+    maximized: bool,
+}
+
 /// A hardware profile as people read it, e.g. `Legacy Low Spec`.
 #[must_use]
 pub fn profile_label(profile: HardwareProfile) -> String {
@@ -189,6 +198,8 @@ pub struct Shell {
     window_rect: Rect,
     /// The window's title as last sent.
     window_title: String,
+    /// What the window was before it took a phone's shape, while it has it.
+    before_phone: Option<BeforePhone>,
     /// Sue draws the main window's frame itself (see
     /// `sue_platform::own_frames`).
     own_frame: bool,
@@ -297,6 +308,7 @@ impl Shell {
             sue_button: Rect::NOTHING,
             window_rect: Rect::NOTHING,
             window_title: "Sue".to_owned(),
+            before_phone: None,
             own_frame: false,
             quitting: None,
             quit_stops_work: false,
@@ -946,6 +958,45 @@ impl Shell {
 
     // ----- The frame --------------------------------------------------------
 
+    /// On a computer the phone layout gives the window the shape of a
+    /// phone's screen, 9 to 16 and nearly as tall as the screen it is on:
+    /// what one records there is an upright video as it is. Leaving the
+    /// layout gives the window its size back.
+    fn shape_window(&mut self, ctx: &egui::Context) {
+        use egui::ViewportCommand::{InnerSize, Maximized};
+        let phone = self.form_factor() == FormFactor::Mobile
+            && self.form_factor == FormFactor::Desktop
+            && !cfg!(target_arch = "wasm32");
+        if phone == self.before_phone.is_some() {
+            return;
+        }
+        if let Some(before) = self.before_phone.take() {
+            ctx.send_viewport_cmd(InnerSize(before.size));
+            if before.maximized {
+                ctx.send_viewport_cmd(Maximized(true));
+            }
+            return;
+        }
+        let (screen, window, maximized) = ctx.input(|input| {
+            let window = input.viewport();
+            (window.monitor_size, window.inner_rect, window.maximized)
+        });
+        // Until the system says how large the screen is, the window stays.
+        let (Some(screen), Some(window)) = (screen, window) else {
+            return;
+        };
+        let maximized = maximized.unwrap_or(false);
+        self.before_phone = Some(BeforePhone {
+            size: window.size(),
+            maximized,
+        });
+        if maximized {
+            ctx.send_viewport_cmd(Maximized(false));
+        }
+        let tall = (screen.y * PHONE_TALL).round();
+        ctx.send_viewport_cmd(InnerSize(egui::vec2((tall * 9.0 / 16.0).round(), tall)));
+    }
+
     /// Builds one frame into the root `ui`.
     pub fn ui(&mut self, root: &mut Ui, io: &mut ShellIo<'_>, now: Instant) {
         let _language = sue_lang::scope(&crate::sue_language(&io.world.rice));
@@ -965,6 +1016,7 @@ impl Shell {
             ctx.send_viewport_cmd(egui::ViewportCommand::Title(title.clone()));
             self.window_title = title;
         }
+        self.shape_window(&ctx);
         crate::cover::begin_frame(&ctx);
         self.cover_scripts(&ctx, io);
         // Real wall-clock time, clamped; after a sleep, one nominal frame.

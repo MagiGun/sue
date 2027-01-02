@@ -1,6 +1,7 @@
 //! Scenes of Sue Paint on a phone and on a tablet.
 
 use sue_rice::RiceValue;
+use sue_wm::ShellRequest;
 
 use super::super::Tour;
 use super::open_paint;
@@ -54,6 +55,21 @@ pub(super) fn touch(tour: &mut Tour<'_>, prefix: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Where a computer chooses the phone layout: Window, Interface, and the
+/// same choice in Settings.
+pub(super) fn on_a_computer(tour: &mut Tour<'_>) -> Result<(), String> {
+    open_paint(tour);
+    tour.settle();
+    for name in ["window", "interface"] {
+        super::paint_dialogs::click(tour, &sue_lang::text("paint", name))?;
+        tour.settle();
+    }
+    tour.shoot("window-interface")?;
+    tour.request(ShellRequest::OpenSettings(Some("display".to_owned())));
+    tour.settle();
+    tour.shoot("settings-interface")
+}
+
 /// Compare real painted content and palette fit across rotation and
 /// interface changes, including short screens and narrow split views.
 pub(super) fn inspection(tour: &mut Tour<'_>) -> Result<(), String> {
@@ -65,6 +81,8 @@ pub(super) fn inspection(tour: &mut Tour<'_>) -> Result<(), String> {
     tour.paint_command("tool.pick.brush");
     for (interface, size, name) in [
         ("phone", [390, 844], "portrait"),
+        // What a computer's window becomes: 9 to 16, for upright videos.
+        ("phone", [709, 1260], "recording"),
         ("phone", [844, 390], "landscape"),
         ("phone", [320, 568], "small"),
         ("phone", [640, 320], "short"),

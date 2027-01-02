@@ -1313,16 +1313,7 @@ impl DesktopHost {
             .handle_platform_output(&self.window, std::mem::take(&mut output.platform_output));
         // What Sue asks of the main window: its title, and, with Sue's own
         // frame, moving, resizing, minimizing and maximizing it.
-        if let Some(root) = output.viewport_output.get(&egui::ViewportId::ROOT) {
-            let mut info = egui::ViewportInfo::default();
-            egui_winit::process_viewport_commands(
-                &ctx,
-                &mut info,
-                root.commands.iter().cloned(),
-                &self.window,
-                &mut Vec::new(),
-            );
-        }
+        main_window_commands(&self.window, &ctx, &output);
         // What it asked of the other windows (to come to the front), and
         // of its dialogs' own windows (moved by their title bars).
         #[cfg(not(any(target_arch = "wasm32", target_os = "android", target_os = "ios")))]
@@ -1602,16 +1593,7 @@ impl DesktopHost {
                 .handle_platform_output(&tracked.native.window, platform);
         }
         // What it asked of the main window (a frame or a title).
-        if let Some(root) = output.viewport_output.get(&egui::ViewportId::ROOT) {
-            let mut info = egui::ViewportInfo::default();
-            egui_winit::process_viewport_commands(
-                &ctx,
-                &mut info,
-                root.commands.iter().cloned(),
-                &self.window,
-                &mut Vec::new(),
-            );
-        }
+        main_window_commands(&self.window, &ctx, &output);
         // Its title bar's moves and buttons, and what it asked of others
         // and of its dialogs' own windows.
         self.window_commands(&output);
@@ -2557,9 +2539,79 @@ fn file_point_in_window(point: [i32; 2], origin: [i32; 2], scale: f32) -> Option
     Some(egui::pos2(axis(0), axis(1)))
 }
 
+/// Runs what Sue asks of the main window. A new size keeps the window on
+/// the screen it is on.
+fn main_window_commands(window: &Window, ctx: &egui::Context, output: &egui::FullOutput) {
+    let Some(root) = output.viewport_output.get(&egui::ViewportId::ROOT) else {
+        return;
+    };
+    let mut info = egui::ViewportInfo::default();
+    egui_winit::process_viewport_commands(
+        ctx,
+        &mut info,
+        root.commands.iter().cloned(),
+        window,
+        &mut Vec::new(),
+    );
+    let size = root
+        .commands
+        .iter()
+        .rev()
+        .find_map(|command| match command {
+            egui::ViewportCommand::InnerSize(size) => Some(*size * ctx.pixels_per_point()),
+            _ => None,
+        });
+    // A window that fills its screen stays where it is.
+    let Some(size) = size.filter(|_| !window.is_maximized()) else {
+        return;
+    };
+    let (Some(screen), Ok(at)) = (window.current_monitor(), window.outer_position()) else {
+        return;
+    };
+    let (outer, inner) = (window.outer_size(), window.inner_size());
+    let frame = [
+        outer.width.saturating_sub(inner.width),
+        outer.height.saturating_sub(inner.height),
+    ];
+    let (corner, room) = (screen.position(), screen.size());
+    let to = winit::dpi::PhysicalPosition::new(
+        on_screen(at.x, size.x as i32 + frame[0] as i32, corner.x, room.width),
+        on_screen(at.y, size.y as i32 + frame[1] as i32, corner.y, room.height),
+    );
+    if to != at {
+        window.set_outer_position(to);
+    }
+}
+
+/// Where along one side of a screen, which begins at `from` and is `room`
+/// long, a window of `size` at `at` goes to be all on it: a sixteenth away
+/// from both ends, where a taskbar may be, or in the middle when it is too
+/// large for that.
+fn on_screen(at: i32, size: i32, from: i32, room: u32) -> i32 {
+    let room = room as i32;
+    let edge = room / 16;
+    let (low, high) = (from + edge, from + room - edge - size);
+    if low <= high {
+        at.clamp(low, high)
+    } else {
+        from + ((room - size) / 2).max(0)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_window_of_a_new_size_stays_on_its_screen() {
+        // Where it was, when it fits there.
+        assert_eq!(on_screen(300, 709, 0, 2560), 300);
+        // Off the bottom, it goes up; on a second screen, onto that one.
+        assert_eq!(on_screen(240, 1260, 0, 1440), 90);
+        assert_eq!(on_screen(4300, 531, 2560, 1920), 2560 + 1920 - 120 - 531);
+        // Larger than what there is, it begins where the screen does.
+        assert_eq!(on_screen(50, 2000, 0, 1440), 0);
+    }
 
     #[test]
     fn mobile_layout_matches_touch_coordinates_at_every_zoom() {

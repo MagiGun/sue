@@ -243,6 +243,11 @@ impl SuePaint {
         }
         let extra = bars::extra_commands(ui, false);
         rows.splice(1..1, extra.iter().copied().map(command));
+        // Simple Mode has no Window menu to choose the device's own layout.
+        if self.interface != "auto" {
+            let leave = tr!("simple-leave-layout");
+            rows.insert(1, (Icon::LayoutStyle, leave, "window.interface.auto"));
+        }
         if !ui
             .data(|d| d.get_temp::<bool>(egui::Id::unique("simple-sliders-fit")))
             .unwrap_or(false)

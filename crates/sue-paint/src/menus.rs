@@ -404,6 +404,15 @@ pub fn set_canvases(menus: &mut [Menu], names: &[String]) -> bool {
     false
 }
 
+/// The items of Window, Interface: the layout this device has, or the one
+/// of a computer, a tablet or a phone, the one in use checked by its state.
+/// Settings, Display and Performance has the same choice.
+fn interface_items() -> Vec<MenuItem> {
+    ["auto", "desktop", "tablet", "phone"]
+        .map(|name| item(&format!("window.interface.{name}")))
+        .to_vec()
+}
+
 /// The menus, left to right.
 #[must_use]
 #[expect(clippy::too_many_lines, reason = "the whole menu bar as one table")]
@@ -412,6 +421,7 @@ pub fn menus() -> Vec<Menu> {
         sub(&tr!("canvas"), canvas_items(&[])),
         sub(&tr!("layout-style"), layout_style_items()),
         sub(&tr!("workspace"), workspace_items(&[], None)),
+        sub(&tr!("interface"), interface_items()),
         item("window.layout.undo"),
         item("window.layout.redo"),
         SEP,
@@ -420,8 +430,6 @@ pub fn menus() -> Vec<Menu> {
     window.extend(palette_items());
     // One Material palette entry per folder: the palette open at it.
     window.push(sub(&tr!("material-folders"), material_folder_items()));
-    // The interface (desktop, tablet, phone) is Sue's, in the Sue menu
-    // and Settings: one "Layout" menu here would sit beside another.
     window.extend([SEP, item("window.hide_all"), item("window.hide_menus")]);
     vec![
         Menu::new(

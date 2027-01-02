@@ -1197,7 +1197,10 @@ People can override it: `display.interface` (`auto`, `desktop`, `tablet`,
 a desktop the touch ones. `Shell::form_factor` is that one path: the shell's
 layout, Sue START and every `ShellView` read it, so no studio has code of its
 own for the switch. Settings (Display, Interface) sets it, an undoable rice
-edit that the shell takes at once. Input stays what the device has: mouse and keyboard keep
+edit that the shell takes at once. On a desktop, `Shell::shape_window` makes
+the window 9 to 16 when the phone layout comes and gives it its size back when
+that goes; `main_window_commands` (`sue-platform`) keeps a window of a new size
+on its screen. Input stays what the device has: mouse and keyboard keep
 working in the touch layouts. Every form factor has the same structure: the top
 bar with the Sue button, the page (Sue START, a studio or a tool) across the
 whole width. Sue Paint draws its own phone layout

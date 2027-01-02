@@ -215,6 +215,96 @@ fn set_interface(rig: &mut Rig, shell: &mut Shell, value: &str) {
     rig.frames(shell);
 }
 
+/// Draws a frame in a window of `size` on a screen of 2560 x 1440 points
+/// and returns the sizes the shell asks the window to take.
+fn asked_of_window(
+    rig: &mut Rig,
+    shell: &mut Shell,
+    size: egui::Vec2,
+    maximized: bool,
+) -> Vec<egui::ViewportCommand> {
+    use egui::ViewportCommand::{InnerSize, Maximized};
+    let ctx = rig.ctx.clone();
+    let window = Rect::from_min_size(egui::Pos2::ZERO, size);
+    let mut raw = egui::RawInput {
+        screen_rect: Some(window),
+        ..egui::RawInput::default()
+    };
+    let info = raw.viewports.entry(egui::ViewportId::ROOT).or_default();
+    info.monitor_size = Some(vec2(2560.0, 1440.0));
+    info.inner_rect = Some(window);
+    info.maximized = Some(maximized);
+    rig.with(|io| {
+        let output = ctx.run_ui(raw, |ui| shell.ui(ui, io, Instant::now()));
+        let root = output.viewport_output.get(&egui::ViewportId::ROOT);
+        let mut asked = root.map(|root| root.commands.clone()).unwrap_or_default();
+        output.drop_without_applying_deltas();
+        asked.retain(|one| matches!(one, InnerSize(_) | Maximized(_)));
+        asked
+    })
+}
+
+#[test]
+fn the_phone_layout_gives_a_computers_window_a_phones_shape() {
+    use egui::ViewportCommand::{InnerSize, Maximized};
+    let launchpad = Launchpad::new();
+    let mut rig = Rig::new(&launchpad);
+    let mut shell = Shell::new(
+        WmConfig::from_rice(&rig.world.rice).unwrap(),
+        Theme::from_rice(&rig.world.rice),
+        HardwareProfile::Balanced,
+        60,
+        FormFactor::Desktop,
+    );
+    let (wide, upright) = (vec2(1440.0, 900.0), vec2(709.0, 1260.0));
+    assert!(asked_of_window(&mut rig, &mut shell, wide, false).is_empty());
+    for maximized in [false, true] {
+        set_interface(&mut rig, &mut shell, "phone");
+        let asked = asked_of_window(&mut rig, &mut shell, wide, maximized);
+        assert_eq!(asked.contains(&Maximized(false)), maximized, "{asked:?}");
+        assert_eq!(asked.last(), Some(&InnerSize(upright)), "{asked:?}");
+        // Once: a size given to it by hand afterwards stays.
+        let by_hand = vec2(500.0, 900.0);
+        assert!(asked_of_window(&mut rig, &mut shell, by_hand, false).is_empty());
+        set_interface(&mut rig, &mut shell, "auto");
+        // `set_interface` draws: what it asked for came with its frames.
+        assert!(asked_of_window(&mut rig, &mut shell, wide, maximized).is_empty());
+    }
+    // A phone's own window is the whole screen: nothing to shape.
+    let mut phone = Shell::new(
+        WmConfig::from_rice(&rig.world.rice).unwrap(),
+        Theme::from_rice(&rig.world.rice),
+        HardwareProfile::Balanced,
+        60,
+        FormFactor::Mobile,
+    );
+    let asked = asked_of_window(&mut rig, &mut phone, vec2(412.0, 915.0), false);
+    assert!(asked.is_empty(), "{asked:?}");
+}
+
+#[test]
+fn leaving_the_phone_layout_gives_the_window_its_size_back() {
+    use egui::ViewportCommand::{InnerSize, Maximized};
+    let launchpad = Launchpad::new();
+    let mut rig = Rig::new(&launchpad);
+    let mut shell = Shell::new(
+        WmConfig::from_rice(&rig.world.rice).unwrap(),
+        Theme::from_rice(&rig.world.rice),
+        HardwareProfile::Balanced,
+        60,
+        FormFactor::Desktop,
+    );
+    let wide = vec2(1440.0, 900.0);
+    for maximized in [false, true] {
+        set_interface(&mut rig, &mut shell, "phone");
+        asked_of_window(&mut rig, &mut shell, wide, maximized);
+        shell.config.interface = "auto".to_owned();
+        let asked = asked_of_window(&mut rig, &mut shell, vec2(709.0, 1260.0), false);
+        assert!(asked.contains(&InnerSize(wide)), "{asked:?}");
+        assert_eq!(asked.contains(&Maximized(true)), maximized, "{asked:?}");
+    }
+}
+
 #[test]
 fn the_interface_setting_changes_what_every_studio_draws() {
     let seen = Arc::new(Mutex::new(Vec::new()));

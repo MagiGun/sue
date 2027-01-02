@@ -11,6 +11,13 @@ follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- **Record upright videos.** Sue Paint's Window menu has Interface, which
+  shows the layout of a computer, a tablet or a phone. Phone also gives
+  Sue's window the shape of a phone's screen (9 to 16), and Simple Mode's
+  More menu leads back to the computer's own layout.
+
 ## [0.0.9] - 2027-01-01
 
 Sue is one application now, for drawing, comics and animation, from the

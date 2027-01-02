@@ -119,6 +119,9 @@ pub(super) fn run(tour: &mut Tour<'_>) -> Result<(), String> {
     if std::env::var("SUE_SNAPSHOT_ONLY").as_deref() == Ok("gauntlet-touch") {
         return paint_touch::inspection(tour);
     }
+    if std::env::var("SUE_SNAPSHOT_ONLY").as_deref() == Ok("phone-layout") {
+        return paint_touch::on_a_computer(tour);
+    }
     if std::env::var("SUE_SNAPSHOT_ONLY").as_deref() == Ok("brushes") {
         return brushes::run(tour);
     }

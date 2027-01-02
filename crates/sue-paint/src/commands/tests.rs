@@ -206,14 +206,10 @@ const IN_PALETTES: [&str; 139] = [
 /// Commands no button runs by name: palettes pick a tool, switch a list
 /// or open the color sets' settings on their own. These are for keys,
 /// Quick Access and agents.
-const BY_NAME: [&str; 24] = [
+const BY_NAME: [&str; 20] = [
     "anim.timeline.switch.",
     "anim.cel.show.",
     "anim.cel.place.",
-    "window.interface.auto",
-    "window.interface.desktop",
-    "window.interface.tablet",
-    "window.interface.phone",
     "tool.pick.pen",
     "tool.pick.pencil",
     "tool.pick.brush",

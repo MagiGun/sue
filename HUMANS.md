@@ -2066,10 +2066,14 @@ Paint. A pinch never paints and never undoes: if one finger began a line
 before the second came down, that line is taken back, and a tap counts only
 when the fingers stay still and the view does not move.
 
-**Switching layouts.** Settings, Display, **Interface** chooses Automatic
+**Switching layouts.** Settings, Display and Performance, **Interface** chooses Automatic
 (the device decides), Desktop, Tablet or Phone. Sue Paint's Window, Interface menu does the same, and on a phone the
 row at the top of the menus does too. So a phone can use the full desktop
-layout, and a computer can try the touch ones. With a mouse, the wheel
+layout, and a computer can try the touch ones. On a computer, Phone also
+gives Sue's window the shape of a phone's screen, 9 to 16 and nearly as tall
+as your screen, so what you record there is an upright video as it is. You can
+still resize it by hand. To go back from Simple Mode, tap **More**, then
+**Back to This Device's Layout**; the window gets its old size back. With a mouse, the wheel
 zooms, `Shift` and the wheel turn the canvas, and the middle button or
 `Space` and a drag move it, just as two fingers do; `Ctrl+Z` and `Ctrl+Y`
 stand in for the two- and three-finger taps.
