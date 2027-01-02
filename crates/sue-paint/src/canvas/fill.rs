@@ -71,6 +71,19 @@ impl AreaTarget {
         ink: impl Into<AreaInk>,
         label: &str,
     ) -> Result<Option<doc::Edit>, String> {
+        self.lay_round(arena, shape, None, ink, label)
+    }
+
+    /// [`Self::lay`], but behind what the layer has on the pixels of
+    /// `lines`, which stay as they are where they are solid.
+    fn lay_round(
+        &self,
+        arena: &Arena,
+        shape: &Selection,
+        lines: Option<&Selection>,
+        ink: impl Into<AreaInk>,
+        label: &str,
+    ) -> Result<Option<doc::Edit>, String> {
         let AreaInk {
             opacity,
             blend,
@@ -82,6 +95,25 @@ impl AreaTarget {
             let doc::Covered { size, mask, .. } = over;
             let at = [0, 0];
             let mut pixels = pixels;
+            let mut beside = std::borrow::Cow::Borrowed(mask);
+            let [x, y] = over.at;
+            let place = [x, y, x + i64::from(size[0]), y + i64::from(size[1])];
+            if let Some(lines) = lines.filter(|lines| lines.even_over(place) != Some(0)) {
+                let mut behind = lines.part(place);
+                for ((value, line), all) in (beside.to_mut().iter_mut().zip(&mut behind)).zip(mask)
+                {
+                    *line = if *line == 0 { 0 } else { *all };
+                    *value -= *line;
+                }
+                if let Some(rgb) = self.color
+                    && !lock
+                {
+                    crate::at_depth!(&mut pixels, pixels => {
+                        fill::paint_behind(pixels, size, &behind, rgb, opacity);
+                    });
+                }
+            }
+            let mask = &*beside;
             let mut lay = |color: Option<[f32; 3]>, mask: &[u8]| {
                 crate::at_depth!(&mut pixels, pixels => match color {
                     Some(rgb) if normal => {
@@ -271,7 +303,8 @@ impl SuePaint {
             exclude.editing = true;
         }
         let paths = self.fill_vector_path && sub.tool == crate::tools::Tool::Fill;
-        self.area_sight(sub.referred(), exclude, paths, closing, size, arena)
+        let frame = closing || sub.leftover_pen();
+        self.area_sight(sub.referred(), exclude, paths, frame, size, arena)
     }
 
     /// What `refer` names, less what `exclude` leaves out: with `paths`,
@@ -314,6 +347,33 @@ impl SuePaint {
         })
     }
 
+    /// Where the ink `sub` looks at lies to the layer `target` paints on.
+    fn ink_round(&self, sub: &SubTool, target: &AreaTarget, arena: &Arena) -> Option<InkRound> {
+        if sub.referred() == fill::Refer::Editing {
+            return Some(InkRound {
+                own: true,
+                below: false,
+            });
+        }
+        let layers = fill::ReferLayer::of_picture(arena, self.picture()?);
+        let refs = fill::referred(
+            &layers,
+            Some(target.id),
+            &self.doc()?.picked,
+            sub.referred(),
+            sub.exclude,
+        );
+        // What is shown or hidden by a mask has the ink on it, so to say.
+        let above = !target.mask
+            && (layers.iter().rev())
+                .take_while(|layer| layer.id != target.id)
+                .any(|layer| refs.contains(&layer.id));
+        Some(InkRound {
+            own: refs.contains(&target.id),
+            below: !above && refs.iter().any(|id| *id != target.id),
+        })
+    }
+
     /// The selection a fill keeps to. Its edge never becomes an ink line
     /// or opens an otherwise closed area.
     pub(in crate::canvas) fn fill_within(&self) -> Option<Selection> {
@@ -349,6 +409,9 @@ impl SuePaint {
         size: [u32; 2],
         cx: &mut AppletContext<'_>,
     ) {
+        if sub.leftover_pen() {
+            return self.fill_unpainted(seeds, sub, size, cx);
+        }
         let target = match self.area_target(&cx.world.arena) {
             Ok(target) => target,
             Err(error) => {
@@ -361,7 +424,14 @@ impl SuePaint {
         };
         let tiled = self.tiled();
         let seeds: Vec<[f32; 2]> = seeds.iter().map(|at| tiled.inside(*at, size)).collect();
-        let (seeds, settings) = (seeds_in(&seeds, size), sub.area());
+        let (seeds, mut settings) = (seeds_in(&seeds, size), sub.area());
+        let mut on_lines = false;
+        if settings.follows_ink() {
+            let Some(ink) = self.ink_round(sub, &target, &cx.world.arena) else {
+                return;
+            };
+            (settings.spares_crest, on_lines) = (ink.below, ink.own);
+        }
         let paint = AreaInk {
             opacity: sub.tip.opacity,
             blend: sue_model::BlendMode::Normal,
@@ -370,52 +440,106 @@ impl SuePaint {
         let (within, label) = (self.fill_within(), tr!("fill"));
         let long = takes_long(pixels(size));
         self.later(cx, &label.clone(), long, move |arena, stop| {
-            let area = (sight.look(arena))
-                .and_then(|look| tiled.flooded(&look, &seeds, &settings, stop))
+            let Some(look) = sight.look(arena) else {
+                return Ok(Self::laid(target, None));
+            };
+            let area = (tiled.flooded(&look, &seeds, &settings, stop))
                 .map(|area| held(area, within.as_ref()));
             let edit = match area {
-                Some(area) => target.lay(arena, &area, paint, &label)?,
+                Some(area) => {
+                    let lines = on_lines
+                        .then(|| {
+                            lines_in(
+                                &area,
+                                &look,
+                                &target.look(arena, size)?,
+                                &seeds,
+                                settings.tolerance,
+                            )
+                        })
+                        .flatten();
+                    target.lay_round(arena, &area, lines.as_ref(), paint, &label)?
+                }
                 None => None,
             };
             Ok(Self::laid(target, edit))
         });
     }
 
-    /// How Close and fill keeps to what `sub` says it may paint on. It
-    /// finds the areas in the chosen references, then consults the
-    /// editing pixels after growth and antialiasing. A one-pixel tuck can
-    /// go under ink on another layer, but must never paint over the same
-    /// layer's lines.
-    fn closing(&self, sub: &SubTool, target: &AreaTarget, arena: &Arena) -> Option<Closing> {
-        let recolor = sub.close_target != fill::Target::All;
-        let mut protect = sub.referred() == fill::Refer::Editing;
-        let mut beside_ink = false;
-        if !recolor && !protect && !target.mask {
-            let layers = fill::ReferLayer::of_picture(arena, self.picture()?);
-            let refs = fill::referred(
-                &layers,
-                Some(target.id),
-                &self.doc()?.picked,
-                sub.referred(),
-                sub.exclude,
-            );
-            let under_ink = layers
-                .iter()
-                .rev()
-                .take_while(|layer| layer.id != target.id)
-                .any(|layer| refs.contains(&layer.id));
-            if under_ink {
-                protect = refs.contains(&target.id);
-            } else {
-                // The color layer sits above the ink. A one-pixel
-                // overlap here would hide a thin outline completely.
-                beside_ink = true;
+    /// Paint unpainted area: the clear spots a pen swept along `points`
+    /// covers fill, as one undo step.
+    fn fill_unpainted(
+        &mut self,
+        points: &[[f32; 2]],
+        sub: &SubTool,
+        size: [u32; 2],
+        cx: &mut AppletContext<'_>,
+    ) {
+        let arena = &cx.world.arena;
+        let target = match self.bucket_target(arena, sub) {
+            Ok(target) => target,
+            Err(error) => {
+                cx.fail(error);
+                return;
             }
+        };
+        let how = (self.fill_sight(sub, size, arena)).zip(self.closing(sub, &target, arena));
+        let Some((sight, closing)) = how.filter(|_| sub.tip.opacity > 0.0) else {
+            return;
+        };
+        let shape = self.tiled().together(size, |by| {
+            let points: Vec<[f32; 2]> = (points.iter())
+                .map(|at| [at[0] + by[0], at[1] + by[1]])
+                .collect();
+            fill::swept(size, &points, sub.tip.size)
+        });
+        self.fill_shape(
+            target,
+            Lasso::Closed(Box::new(sight), closing),
+            shape,
+            sub,
+            cx,
+        );
+    }
+
+    /// Where the Fill tool lays its color now, or why it cannot. The pen
+    /// that fills what is unpainted needs what Fill leftover needs.
+    pub(in crate::canvas) fn bucket_target(
+        &self,
+        arena: &Arena,
+        sub: &SubTool,
+    ) -> Result<AreaTarget, String> {
+        if sub.leftover_pen() {
+            self.cleanup_target(arena, sub)
+        } else {
+            self.area_target(arena)
         }
+    }
+
+    /// How Close and fill, or the pen that fills what is unpainted, keeps
+    /// to what `sub` says it may paint on. It finds the areas in the chosen
+    /// references, then consults the editing pixels after growth and
+    /// antialiasing. A one-pixel tuck can go under ink on another layer,
+    /// but must never paint over the same layer's lines.
+    fn closing(&self, sub: &SubTool, target: &AreaTarget, arena: &Arena) -> Option<Closing> {
+        let pen = sub.leftover_pen();
+        let recolor = !pen && sub.close_target != fill::Target::All;
+        let mut settings = sub.area();
+        let ink = self.ink_round(sub, target, arena)?;
+        // Up to the darkest pixel it may go as far as the ink stays seen,
+        // and behind that of the layer itself.
+        let follows = !recolor && settings.follows_ink();
+        settings.spares_crest = follows && ink.below;
         Some(Closing {
-            settings: sub.area(),
-            beside_ink,
-            protect,
+            settings,
+            pen,
+            // The color lies above the ink: a one-pixel overlap would hide
+            // a thin outline completely.
+            beside_ink: !recolor && !follows && ink.below && !target.mask,
+            // A pen can cross color on a layer it does not look at, which
+            // it leaves alone too.
+            protect: !recolor && !follows && (ink.own || pen),
+            behind: follows,
             recolor: recolor.then_some((sub.close_target, sub.tolerance)),
         })
     }
@@ -440,18 +564,10 @@ impl SuePaint {
         };
         let how = if !close {
             Some(Lasso::Whole)
-        } else if sub.mode == crate::tools::PAINT_UNPAINTED {
-            // Every layer as it shows, but the paper.
-            let exclude = fill::Exclude {
-                paper: true,
-                ..fill::Exclude::default()
-            };
-            self.area_sight(fill::Refer::All, exclude, false, true, size, arena)
-                .map(Lasso::Unpainted)
         } else {
             (self.fill_sight(sub, size, arena))
                 .zip(self.closing(sub, &target, arena))
-                .map(|(sight, closing)| Lasso::Closed(sight, closing))
+                .map(|(sight, closing)| Lasso::Closed(Box::new(sight), closing))
         };
         let Some(how) = how else {
             return;
@@ -464,6 +580,20 @@ impl SuePaint {
             shape.polygon(&points, Op::Replace);
             shape
         });
+        self.fill_shape(target, how, shape, sub, cx);
+    }
+
+    /// Fills `shape`, or what lines close off in it, with the drawing
+    /// color, as one undo step.
+    fn fill_shape(
+        &mut self,
+        target: AreaTarget,
+        how: Lasso,
+        shape: Selection,
+        sub: &SubTool,
+        cx: &mut AppletContext<'_>,
+    ) {
+        let size = shape.size();
         let label = crate::localize(&sub.name);
         // Lasso fill mixes with what is under it as its Blending mode
         // says.
@@ -479,23 +609,16 @@ impl SuePaint {
         };
         let within = self.fill_within();
         let long = takes_long(bounds_of(&shape));
-        self.later(cx, &label.clone(), long, move |arena, _| {
-            let area = match &how {
-                Lasso::Whole => Some(shape.clone()),
-                Lasso::Unpainted(sight) => {
-                    let open = |pixel: [u8; 4]| pixel[3] < 128;
-                    (target.look(arena, size))
-                        .zip(sight.look(arena))
-                        .map(|(layer, all)| {
-                            fill::kept(&fill::kept(&shape, &layer, open), &all, open)
-                        })
-                }
-                Lasso::Closed(sight, closing) => (sight.look(arena))
-                    .and_then(|look| closing.area(&look, &target.look(arena, size)?, &shape)),
+        self.later(cx, &label.clone(), long, move |arena, stop| {
+            let (area, lines) = match &how {
+                Lasso::Whole => (Some(shape.clone()), None),
+                Lasso::Closed(sight, closing) => (sight.look(arena).zip(target.look(arena, size)))
+                    .and_then(|(look, editing)| closing.area(&look, &editing, &shape, stop))
+                    .map_or((None, None), |(area, lines)| (Some(area), lines)),
             };
             let area = area.map(|area| held(area, within.as_ref()));
             let edit = match area.filter(|area| !area.is_empty()) {
-                Some(area) => target.lay(arena, &area, paint, &label)?,
+                Some(area) => target.lay_round(arena, &area, lines.as_ref(), paint, &label)?,
                 None => None,
             };
             Ok(Self::laid(target, edit))
@@ -527,12 +650,7 @@ impl SuePaint {
             Ok(Box::new(move |paint, _| {
                 let doc = paint.docs.iter_mut().find(|doc| doc.picture == picture);
                 if let (Some(area), Some(doc)) = (area, doc) {
-                    let mut selection = doc
-                        .selection
-                        .clone()
-                        .unwrap_or_else(|| Selection::new(size[0], size[1]));
-                    selection.apply(&area, op);
-                    doc.set_selection(Some(selection));
+                    doc.combine_selection(&area, op);
                 }
             }))
         });
@@ -547,29 +665,71 @@ pub(in crate::canvas) fn held(mut area: Selection, within: Option<&Selection>) -
     area
 }
 
-/// What a lasso fills.
-enum Lasso {
-    Whole,
-    /// What nothing was painted on.
-    Unpainted(Sight),
-    /// What lines close off.
-    Closed(Sight, Closing),
+/// The pixels of `area` where the layer painted has lines: what differs
+/// from the colors under the first of `seeds`, both in all that is looked
+/// at and on the layer itself (`own`).
+fn lines_in(
+    area: &Selection,
+    look: &Look<'_>,
+    own: &Look<'_>,
+    seeds: &[[u32; 2]],
+    tolerance: f32,
+) -> Option<Selection> {
+    let seed = *seeds.first()?;
+    let (ground, color) = (look.at(seed), own.at(seed));
+    let lines = fill::kept(area, look, |pixel| !like(ground, pixel, tolerance));
+    Some(fill::kept(&lines, own, |pixel| {
+        !like(color, pixel, tolerance)
+    }))
 }
 
-/// How Close and fill finds its areas, and where it may paint.
+/// What ink a fill looks at.
+#[derive(Clone, Copy, Debug)]
+struct InkRound {
+    /// On the layer it paints on.
+    own: bool,
+    /// On others, none of them above that one.
+    below: bool,
+}
+
+/// What a fill of a shape fills.
+enum Lasso {
+    Whole,
+    /// What lines close off.
+    Closed(Box<Sight>, Closing),
+}
+
+/// How an area lines close off is found, and where it may be painted.
 struct Closing {
     settings: fill::AreaSettings,
+    /// Under a pen, not in a loop.
+    pen: bool,
     /// Not on the ink it looks at.
     beside_ink: bool,
     /// Not on what the layer painted has.
     protect: bool,
+    /// Behind what the layer painted has.
+    behind: bool,
     /// Only on what of the layer painted is of a kind.
     recolor: Option<(fill::Target, f32)>,
 }
 
 impl Closing {
-    fn area(&self, look: &Look<'_>, editing: &Look<'_>, lasso: &Selection) -> Option<Selection> {
-        let mut area = fill::enclosed_area(look, lasso, &self.settings);
+    /// The area in `shape`, and what of it goes behind the layer's own
+    /// lines. `None` once `stop` says so.
+    fn area(
+        &self,
+        look: &Look<'_>,
+        editing: &Look<'_>,
+        shape: &Selection,
+        stop: Stop<'_>,
+    ) -> Option<(Selection, Option<Selection>)> {
+        let find = if self.pen {
+            fill::unpainted_area
+        } else {
+            fill::enclosed_area
+        };
+        let mut area = find(look, shape, &self.settings, stop)?;
         if self.beside_ink {
             area = fill::kept(&area, look, |pixel| pixel[3] == 0);
         }
@@ -580,7 +740,8 @@ impl Closing {
                 !(self.protect && pixel[3] != 0) && self.recolor.is_none_or(of_kind)
             });
         }
-        Some(area)
+        let lines = (self.behind).then(|| fill::kept(&area, editing, |pixel| pixel[3] != 0));
+        Some((area, lines))
     }
 }
 
@@ -801,6 +962,282 @@ pub(in crate::canvas) mod tests {
             .unwrap();
         let at = ((10 * SIZE[0] + x) * 4) as usize;
         [bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]]
+    }
+
+    #[test]
+    fn darkest_pixel_selects_the_hairline_but_only_paints_under_it() {
+        let ink = picture(|x, _| x == 23);
+        let clear = picture(|_, _| false);
+        with_layers(
+            vec![(clear.clone(), false), (ink, false), (clear, false)],
+            |paint, cx, ids| {
+                let mut auto = sub(Tool::AutoSelect, 0).referring(fill::Refer::All);
+                auto.spread = 8;
+                auto.scaling = fill::ScalingMode::ToDarkest;
+                paint.auto_select(Pos2::new(10.0, 10.0), &auto, Op::Replace, SIZE, cx);
+                let selected = selection(paint);
+                assert_eq!(&selected.mask()[22..=24], &[255, 255, 0]);
+                let mut mask = vec![255; 80 * 40];
+                mask[10 * 80 + 22] = 128;
+                paint
+                    .doc_mut()
+                    .unwrap()
+                    .set_selection(Selection::from_mask(80, 40, mask));
+                paint.set_drawing_color([255, 0, 0]);
+                let mut bucket = sub(Tool::Fill, 0);
+                bucket.spread = auto.spread;
+                bucket.scaling = auto.scaling;
+                for (index, refer, edge) in [
+                    (0, fill::Refer::All, [255, 0, 0, 255]),
+                    (1, fill::Refer::Editing, [0, 0, 0, 255]),
+                    (2, fill::Refer::All, [0, 0, 0, 0]),
+                ] {
+                    let color = ids[index];
+                    paint.doc_mut().unwrap().layer = Some(color);
+                    bucket.set_referred(refer);
+                    let depth = cx.history.depth();
+                    paint.bucket(&[[10.0, 10.0]], &bucket, SIZE, cx);
+                    assert_eq!(cx.history.depth(), depth + 1);
+                    assert_eq!(pixel(cx, color, 22), [255, 0, 0, 128]);
+                    assert_eq!(pixel(cx, color, 23), edge);
+                    assert_eq!(alpha(cx, color, 24), 0);
+                    assert_eq!(pixel(cx, ids[1], 23), [0, 0, 0, 255]);
+                    cx.history.undo(cx.world).unwrap();
+                    assert_eq!(alpha(cx, color, 22), 0);
+                    cx.history.redo(cx.world).unwrap();
+                    assert_eq!(pixel(cx, color, 23), edge);
+                    cx.history.undo(cx.world).unwrap();
+                }
+            },
+        );
+    }
+
+    #[test]
+    fn leftover_pen_tap_and_sweep_clip_to_selection_and_undo_as_one_stroke() {
+        use egui::{Modifiers, Rect, pos2, vec2};
+        let mut art = picture(|x, y| !(y == 10 && matches!(x, 8 | 18 | 24 | 37)));
+        for p in art.as_chunks_mut::<4>().0 {
+            p[..3].copy_from_slice(&[20, 80, 190]);
+        }
+        with_layers(vec![(art.clone(), false)], |paint, cx, ids| {
+            let id = ids[0];
+            paint.set_drawing_color([255, 0, 0]);
+            paint.toolbox.pick(Tool::Fill);
+            let pen = paint.toolbox.current_mut();
+            *pen = SubTool::builtin(Tool::Fill, "Paint unpainted area").unwrap();
+            assert!(pen.leftover_pen() && pen.connected_only);
+            assert_eq!(pen.referred(), fill::Refer::All);
+            pen.tip.size = 3.0;
+            let view = Rect::from_min_size(Pos2::ZERO, vec2(SIZE[0] as f32, SIZE[1] as f32));
+            let depth = cx.history.depth();
+            paint.press(pos2(8.5, 10.5), Modifiers::NONE, false, view, SIZE, cx);
+            paint.release(view, SIZE, cx);
+            assert_eq!(pixel(cx, id, 8), [255, 0, 0, 255]);
+            assert_eq!(cx.history.depth(), depth + 1);
+            let mut selection = vec![0; SIZE[0] as usize * SIZE[1] as usize];
+            let row = 10 * SIZE[0] as usize;
+            selection[row + 18] = 128;
+            selection[row + 19..=row + 24].fill(255);
+            paint
+                .doc_mut()
+                .unwrap()
+                .set_selection(Selection::from_mask(SIZE[0], SIZE[1], selection));
+            paint.toolbox.current_mut().tip.opacity = 0.5;
+            paint.press(pos2(12.5, 10.5), Modifiers::NONE, false, view, SIZE, cx);
+            for x in [42.5, 12.5, 42.5] {
+                paint.drag(pos2(x, 10.5), view, SIZE, cx);
+            }
+            assert_eq!(cx.history.depth(), depth + 1, "only a guide until release");
+            paint.release(view, SIZE, cx);
+            let mut expected = art.clone();
+            for (x, alpha) in [(8, 255), (18, 64), (24, 128)] {
+                expected[(row + x) * 4..][..4].copy_from_slice(&[255, 0, 0, alpha]);
+            }
+            let bytes = |cx: &AppletContext<'_>| {
+                doc::raster(&cx.world.arena, id)
+                    .unwrap()
+                    .bytes()
+                    .unwrap()
+                    .to_vec()
+            };
+            assert_eq!(
+                bytes(cx),
+                expected,
+                "overlaps count once and unselected gaps keep their RGB"
+            );
+            assert_eq!(cx.history.depth(), depth + 2);
+            cx.history.undo(cx.world).unwrap();
+            assert_eq!(pixel(cx, id, 18), [20, 80, 190, 0]);
+            assert_eq!(pixel(cx, id, 8), [255, 0, 0, 255]);
+            cx.history.undo(cx.world).unwrap();
+            assert_eq!(bytes(cx), art);
+            cx.history.redo(cx.world).unwrap();
+            cx.history.redo(cx.world).unwrap();
+            assert_eq!(bytes(cx), expected);
+        });
+    }
+
+    #[test]
+    fn leftover_pen_fills_the_soft_edges_round_a_gap() {
+        // A flat with a round hole in it whose edge fades over five pixels.
+        let mut art = vec![0; SIZE[0] as usize * SIZE[1] as usize * 4];
+        for (i, pixel) in art.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+            let (x, y) = ((i % SIZE[0] as usize) as f32, (i / SIZE[0] as usize) as f32);
+            let far = (x - 20.0).hypot(y - 20.0);
+            let alpha = ((far - 3.0) / 5.0).clamp(0.0, 1.0) * 255.0;
+            *pixel = [0, 0, 200, alpha as u8];
+        }
+        with_layers(vec![(art.clone(), false)], |paint, cx, ids| {
+            paint.set_drawing_color([0, 0, 200]);
+            let pen = SubTool::builtin(Tool::Fill, "Paint unpainted area").unwrap();
+            paint.bucket(&[[20.5, 20.5]], &pen, SIZE, cx);
+            let after = doc::raster(&cx.world.arena, ids[0]).unwrap();
+            for (i, pixel) in after.bytes().unwrap().as_chunks::<4>().0.iter().enumerate() {
+                assert!(pixel[3] >= 254, "{i}: {pixel:?}, was {}", art[i * 4 + 3]);
+                assert!(pixel[2] >= 198 && pixel[0] < 3, "{i}: {pixel:?}");
+            }
+        });
+    }
+
+    #[test]
+    fn leftover_pen_uses_selected_ink_and_never_recolors_excluded_flats() {
+        let ring = picture(|x, y| {
+            ((x == 12 || x == 20) && (6..=14).contains(&y))
+                || ((y == 6 || y == 14) && (12..=20).contains(&x))
+        });
+        let flats = picture(|x, y| (x, y) == (15, 10));
+        with_layers(vec![(ring, true), (flats, false)], |paint, cx, ids| {
+            let mark = sue_core::txn::SetProperty::new(ids[0], doc::REFERENCE, true);
+            assert!(SuePaint::apply(cx, mark));
+            paint.set_drawing_color([255, 0, 0]);
+            let mut pen = SubTool::builtin(Tool::Fill, "Paint unpainted area").unwrap();
+            let path = [[8.5, 10.5], [24.5, 10.5]];
+            let depth = cx.history.depth();
+            pen.set_referred(fill::Refer::Editing);
+            paint.bucket(&path, &pen, SIZE, cx);
+            assert_eq!(
+                cx.history.depth(),
+                depth,
+                "no closed ink on the editing layer"
+            );
+            pen.set_referred(fill::Refer::Reference);
+            pen.exclude.drafts = true;
+            paint.bucket(&path, &pen, SIZE, cx);
+            assert_eq!(cx.history.depth(), depth, "draft reference skipped");
+            pen.exclude.drafts = false;
+            pen.spread = 2;
+            paint.bucket(&path, &pen, SIZE, cx);
+            assert_eq!(cx.history.depth(), depth + 1);
+            assert_eq!(pixel(cx, ids[1], 16), [255, 0, 0, 255]);
+            assert_eq!(pixel(cx, ids[1], 15), [0, 0, 0, 255], "existing flat");
+            assert_eq!(alpha(cx, ids[1], 12), 0, "do not cover ink below");
+            assert_eq!(alpha(cx, ids[1], 11), 0, "no spill");
+        });
+    }
+
+    #[test]
+    fn leftover_pen_respects_mask_editing_and_locked_alpha() {
+        use sue_core::txn::SetProperty;
+        let art = picture(|x, y| (x, y) != (14, 10));
+        with_layers(vec![(art.clone(), false)], |paint, cx, ids| {
+            let layer = ids[0];
+            let pen = SubTool::builtin(Tool::Fill, "Paint unpainted area")
+                .unwrap()
+                .referring(fill::Refer::Editing);
+            let path = [[9.5, 10.5], [24.5, 10.5]];
+            let depth = cx.history.depth();
+            paint.transparent = true;
+            paint.bucket(&path, &pen, SIZE, cx);
+            paint.transparent = false;
+            paint.doc_mut().unwrap().mask_edit = true;
+            paint.bucket(&path, &pen, SIZE, cx);
+            assert_eq!(
+                cx.history.depth(),
+                depth,
+                "missing mask cannot fall through to art"
+            );
+            paint.doc_mut().unwrap().mask_edit = false;
+            assert!(SuePaint::apply(
+                cx,
+                SetProperty::new(layer, sue_model::picture::ALPHA_LOCKED, true)
+            ));
+            paint.bucket(&path, &pen, SIZE, cx);
+            assert_eq!(
+                cx.history.depth(),
+                depth + 1,
+                "locked alpha prevents all edits"
+            );
+            let (edit, mask) = doc::new_mask(&cx.world.arena, layer, |x, y| {
+                f32::from(u8::from((x, y) != (18, 10)))
+            })
+            .unwrap();
+            assert!(SuePaint::apply(cx, edit));
+            paint.doc_mut().unwrap().mask_edit = true;
+            let before = doc::raster(&cx.world.arena, mask)
+                .unwrap()
+                .bytes()
+                .unwrap()
+                .to_vec();
+            paint.bucket(&path, &pen, SIZE, cx);
+            assert_eq!(cx.history.depth(), depth + 3);
+            assert!(
+                doc::raster(&cx.world.arena, mask)
+                    .unwrap()
+                    .bytes()
+                    .unwrap()
+                    .iter()
+                    .all(|&v| v == 255)
+            );
+            assert_eq!(
+                doc::raster(&cx.world.arena, layer)
+                    .unwrap()
+                    .bytes()
+                    .unwrap(),
+                art.as_slice()
+            );
+            cx.history.undo(cx.world).unwrap();
+            assert_eq!(
+                doc::raster(&cx.world.arena, mask).unwrap().bytes().unwrap(),
+                before.as_slice()
+            );
+        });
+    }
+
+    #[test]
+    fn darkest_pixel_goes_behind_soft_lines_on_the_same_layer() {
+        // A soft line from 22 to 26, its crest in the middle.
+        let soft = [60, 150, 230, 150, 60];
+        let line = |x: usize| {
+            if (22..27).contains(&x) {
+                soft[x - 22]
+            } else {
+                0
+            }
+        };
+        let art: Vec<u8> = (0..80 * 40)
+            .flat_map(|at| [0, 0, 0, line(at % 80)])
+            .collect();
+        with_layers(vec![(art, false)], |paint, cx, ids| {
+            paint.set_drawing_color([255, 0, 0]);
+            let mut bucket = sub(Tool::Fill, 0);
+            bucket.spread = 8;
+            bucket.scaling = fill::ScalingMode::ToDarkest;
+            paint.bucket(&[[10.0, 10.0]], &bucket, SIZE, cx);
+            assert_eq!(pixel(cx, ids[0], 21), [255, 0, 0, 255]);
+            for (x, alpha) in [(22, 60_u8), (23, 150), (24, 230)] {
+                let [red, green, _, all] = pixel(cx, ids[0], x);
+                assert_eq!((green, all), (0, 255), "{x}");
+                assert!(red.abs_diff(255 - alpha) <= 1, "{x}: the line on it, {red}");
+            }
+            assert_eq!(pixel(cx, ids[0], 25), [0, 0, 0, 150], "past the crest");
+            assert_eq!(alpha(cx, ids[0], 27), 0, "the other side");
+            cx.history.undo(cx.world).unwrap();
+            // The transparent color takes nothing of the line away.
+            paint.transparent = true;
+            let depth = cx.history.depth();
+            paint.bucket(&[[10.0, 10.0]], &bucket, SIZE, cx);
+            assert_eq!(cx.history.depth(), depth);
+        });
     }
 
     #[test]

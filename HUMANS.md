@@ -1294,7 +1294,14 @@ Once a canvas is open:
   under the lines so no white edge is left. **Close and fill** fills by
   drawing round instead of clicking: every area inside that the lines close
   off fills at once, and the Figure tool's **Lasso fill** fills whatever
-  you draw round.
+  you draw round. **Paint unpainted area** is a pen: brush over the small
+  gaps your flats left and each spot it covers fills, soft edges
+  included, up to the lines and never over what is painted.
+- **Fill into the corners:** with Close gap on, **Fill narrow areas** also
+  fills the pointed corners between lines that lie close together. Area
+  scaling has a **Scaling mode**: Rectangle, Round, or **To darkest
+  pixel**, which goes up a soft line to its darkest pixel and stops there,
+  so a wide setting never shows on the other side of a thin line.
 - **Fill by dragging, on frames and masks:** drag the fill bucket across
   the picture and every area the drag crosses fills, as one undo step;
   the lines crossed on the way are left alone (only areas like the one
@@ -1768,7 +1775,9 @@ Once a canvas is open:
   Scale/Rotate, Fill and New Tone. Its last button, Selection Launcher
   Settings, adds any command of the menus (search for it by name), moves
   and takes off buttons, adds separators and restores the default; the set
-  is kept in a file you can share.
+  is kept in a file you can share. Drag the short line under the buttons
+  to put the launcher where it is out of your way; double-click the line
+  and it goes back under the selection.
 - **Layer Property effects:** give a layer a **Border effect** (an outline
   of any thickness and color round what is on it), a **Tone** (halftone
   dots at the frequency and angle you choose), a **Layer color**, or show it

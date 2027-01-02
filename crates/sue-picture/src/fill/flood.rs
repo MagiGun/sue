@@ -8,14 +8,12 @@
 //! more than the drawing's own edge.
 
 use super::look::Look;
-use super::{
-    AreaSettings, antialias, dilate, gap_radius, nearby_centers, scale_area, scale_exactly, softens,
-};
+use super::scale::{beside, reach as scale_reach, scaled};
+use super::{AreaSettings, dilate, gap_radius, nearby_centers, softened};
 use crate::brush::AntiAlias;
 use crate::composite::each_index;
-use crate::select::{Part, Selection, cut};
+use crate::select::{Op, Part, SIDE, Selection, cut};
 
-const SIDE: u32 = 64;
 const WIDE: usize = SIDE as usize;
 
 /// The side of the blocks tiles are looked at in, in tiles: enough of
@@ -163,15 +161,15 @@ fn spread(area: &mut [u64; WIDE], free: &[u64; WIDE]) {
     }
 }
 
-/// Where the area comes into a tile: a side and the pixels along it, or
-/// the pixel clicked.
-#[derive(Clone, Copy)]
+/// Where the area comes into a tile: a side and the pixels along it, the
+/// pixel clicked, or any of them.
 enum Enter {
     Top(u64),
     Bottom(u64),
     Left(u64),
     Right(u64),
     At(u32, u32),
+    In(Open),
 }
 
 impl Enter {
@@ -191,6 +189,9 @@ impl Enter {
                 }
             }
             Self::At(x, y) => rows[y as usize] = 1 << x,
+            Self::In(Open::None) => {}
+            Self::In(Open::All) => rows = [u64::MAX; WIDE],
+            Self::In(Open::Some(bits)) => rows = *bits,
         }
         rows
     }
@@ -254,12 +255,22 @@ fn reach(
     way: Way<'_>,
     open: impl Fn([u32; 4]) -> Open + Sync,
 ) -> Option<Selection> {
+    let start = (seed[1] / SIDE) as usize * Tiles::new(size).columns + (seed[0] / SIDE) as usize;
+    let seed = Enter::At(seed[0] % SIDE, seed[1] % SIDE);
+    reach_from(size, vec![(start, seed)], way, open)
+}
+
+/// [`reach`] from wherever `todo` comes into a tile.
+fn reach_from(
+    size: [u32; 2],
+    mut todo: Vec<(usize, Enter)>,
+    way: Way<'_>,
+    open: impl Fn([u32; 4]) -> Open + Sync,
+) -> Option<Selection> {
     let tiles = Tiles::new(size);
     let count = tiles.columns * tiles.rows;
     let mut known: Vec<Option<Open>> = (0..count).map(|_| None).collect();
     let mut taken: Vec<Open> = (0..count).map(|_| Open::None).collect();
-    let start = (seed[1] / SIDE) as usize * tiles.columns + (seed[0] / SIDE) as usize;
-    let mut todo = vec![(start, Enter::At(seed[0] % SIDE, seed[1] % SIDE))];
     loop {
         let mut later = Vec::new();
         while let Some((tile, enter)) = todo.pop() {
@@ -337,10 +348,14 @@ fn reach(
         if (way.stop)() {
             return None;
         }
+        let mut asked = vec![false; count];
         let mut unknown: Vec<usize> = Vec::new();
         for (tile, _) in &later {
-            if known[*tile].is_none() && !unknown.contains(tile) {
-                unknown.extend(tiles.block(*tile).filter(|tile| known[*tile].is_none()));
+            if known[*tile].is_none() && !asked[*tile] {
+                for tile in tiles.block(*tile).filter(|tile| known[*tile].is_none()) {
+                    asked[tile] = true;
+                    unknown.push(tile);
+                }
             }
         }
         let found = each_index(unknown.len(), |index| open(tiles.rect(unknown[index])));
@@ -378,17 +393,129 @@ fn flags(part: &[u8]) -> Vec<bool> {
     part.iter().map(|value| *value != 0).collect()
 }
 
-fn coverage(flags: Vec<bool>) -> Vec<u8> {
+/// The coverage of a part whose pixels are in or out as `flags` say.
+pub(super) fn selected_by(flags: Vec<bool>) -> Vec<u8> {
     let value = |inside| if inside { 255 } else { 0 };
     flags.into_iter().map(value).collect()
 }
 
+/// The pixels `of` takes by what two selections of a picture say of them.
+pub(super) fn combined(
+    a: &Selection,
+    b: &Selection,
+    of: impl Fn(u8, u8) -> bool + Sync,
+) -> Selection {
+    let [width, height] = a.size();
+    let value = |a, b| if of(a, b) { 255 } else { 0 };
+    Selection::made_of(width, height, |rect| {
+        let rect = rect.map(i64::from);
+        match (a.even_over(rect), b.even_over(rect)) {
+            (Some(a), Some(b)) => Part::Even(value(a, b)),
+            (Some(a), None) => Part::Pixels(b.part(rect).iter().map(|b| value(a, *b)).collect()),
+            (None, Some(b)) => Part::Pixels(a.part(rect).iter().map(|a| value(*a, b)).collect()),
+            (None, None) => Part::Pixels(
+                (a.part(rect).iter().zip(b.part(rect)))
+                    .map(|(a, b)| value(*a, b))
+                    .collect(),
+            ),
+        }
+    })
+}
+
+/// The pixels of `space` no way leads out of: neither to the picture's
+/// edge nor beside a pixel of `out`. `None` once `stop` says so.
+pub(super) fn closed_in(
+    space: &Selection,
+    out: &Selection,
+    stop: &dyn Fn() -> bool,
+) -> Option<Selection> {
+    let size = space.size();
+    let tiles = Tiles::new(size);
+    let ways = each_index(tiles.columns * tiles.rows, |tile| {
+        let rect = tiles.rect(tile);
+        let free = space.even_over(rect.map(i64::from));
+        if free == Some(0) {
+            return Open::None;
+        }
+        let at_edge = rect[0] == 0 || rect[1] == 0 || rect[2] == size[0] || rect[3] == size[1];
+        let wide = space.round(rect, 1);
+        if !at_edge && out.even_over(wide.map(i64::from)) == Some(0) {
+            return Open::None;
+        }
+        let (free, out) = (
+            space.part(rect.map(i64::from)),
+            out.part(wide.map(i64::from)),
+        );
+        let (across, row) = ((rect[2] - rect[0]) as usize, (wide[2] - wide[0]) as usize);
+        Open::of([rect[2] - rect[0], rect[3] - rect[1]], |index| {
+            let (x, y) = (index % across, index / across);
+            let at = [rect[0] + x as u32, rect[1] + y as u32];
+            let middle = (at[1] - wide[1]) as usize * row + (at[0] - wide[0]) as usize;
+            free[index] != 0
+                && (at[0] == 0
+                    || at[1] == 0
+                    || at[0] + 1 == size[0]
+                    || at[1] + 1 == size[1]
+                    || beside(middle, row, out.len()).any(|i| out[i] != 0))
+        })
+    });
+    let todo: Vec<(usize, Enter)> = (ways.into_iter().enumerate())
+        .filter(|(_, way)| !matches!(way, Open::None))
+        .map(|(tile, way)| (tile, Enter::In(way)))
+        .collect();
+    let way = Way {
+        closed: false,
+        stop,
+    };
+    let open = reach_from(size, todo, way, |rect| selected(space, rect))?;
+    Some(combined(space, &open, |space, open| {
+        space != 0 && open == 0
+    }))
+}
+
+/// The open pixels the narrow place around `seed` leads to in the fewest
+/// steps. `None` once `stop` says so.
+fn out_of_narrows(
+    joined: &Selection,
+    open: &Selection,
+    seed: [u32; 2],
+    stop: &dyn Fn() -> bool,
+) -> Option<Vec<[u32; 2]>> {
+    let mut seen = std::collections::HashSet::from([seed]);
+    let mut front = vec![seed];
+    let mut met = Vec::new();
+    while met.is_empty() && !front.is_empty() {
+        if stop() {
+            return None;
+        }
+        let mut next = Vec::new();
+        for [x, y] in front {
+            for side in [
+                [x.wrapping_sub(1), y],
+                [x + 1, y],
+                [x, y.wrapping_sub(1)],
+                [x, y + 1],
+            ] {
+                if open.value(side[0], side[1]) != 0 {
+                    met.push(side);
+                } else if joined.value(side[0], side[1]) != 0 && seen.insert(side) {
+                    next.push(side);
+                }
+            }
+        }
+        front = next;
+    }
+    Some(met)
+}
+
 /// `joined`, the pixels like the one clicked at `seed` and joined to it,
-/// without what only gaps at most as wide as twice `gap` join.
+/// without what only gaps at most as wide as twice `gap` join. With
+/// `narrow`, the closed corners that are no wider than such a gap stay.
 fn without_gaps(
     joined: &Selection,
     seed: [u32; 2],
     gap: u32,
+    narrow: bool,
     stop: &dyn Fn() -> bool,
 ) -> Option<Selection> {
     let size = joined.size();
@@ -397,7 +524,7 @@ fn without_gaps(
     let open = joined.near(gap, |part, [width, height]| {
         let walls: Vec<bool> = part.iter().map(|value| *value == 0).collect();
         let blocked = dilate(&walls, width, height, gap);
-        coverage(blocked.into_iter().map(|blocked| !blocked).collect())
+        selected_by(blocked.into_iter().map(|blocked| !blocked).collect())
     });
     // The nearest pixel to the click that is still open.
     let [x, y] = seed;
@@ -411,12 +538,15 @@ fn without_gaps(
         .collect();
     let click = [x - near[0], y - near[1]];
     let (centers, outside) = nearby_centers(&walls, &blocked, sides, click, gap);
-    let places: Vec<[u32; 2]> = (centers.iter())
+    let mut places: Vec<[u32; 2]> = (centers.iter())
         .map(|index| {
             let index = *index as u32;
             [near[0] + index % across, near[1] + index / across]
         })
         .collect();
+    if places.is_empty() && narrow && !open.is_empty() {
+        places.extend(out_of_narrows(joined, &open, seed, stop)?);
+    }
     let Some(&start) = places.first() else {
         // The area can be taken whole only when it is enclosed and
         // completely gone by thicker lines. A small pocket open to the
@@ -445,7 +575,7 @@ fn without_gaps(
     if places.iter().any(|[x, y]| region.value(*x, *y) == 0) {
         return none();
     }
-    Some(Selection::made_of(size[0], size[1], |rect| {
+    let mut whole = Selection::made_of(size[0], size[1], |rect| {
         let wide = joined.round(rect, gap + 1);
         let around = wide.map(i64::from);
         if let Some(value) = region.even_over(around) {
@@ -468,7 +598,22 @@ fn without_gaps(
             })
             .collect();
         Part::Pixels(cut(&whole, wide, rect))
-    }))
+    });
+    if narrow {
+        // A way on to another area or to the picture's edge is a gap; what
+        // only leads back here is a corner.
+        let missing = combined(joined, &whole, |joined, had| joined != 0 && had == 0);
+        let corners = closed_in(
+            &combined(&missing, &open, |missing, open| missing != 0 && open == 0),
+            &combined(&missing, &open, |missing, open| missing != 0 && open != 0),
+            stop,
+        )?;
+        whole.apply(&corners, Op::Add);
+        if whole.value(seed[0], seed[1]) == 0 {
+            return none();
+        }
+    }
+    Some(whole)
 }
 
 /// The area a click at `seed` takes in what `look` shows: the pixels like
@@ -497,7 +642,7 @@ pub fn area(
         if gap == 0 {
             joined
         } else {
-            without_gaps(&joined, seed, gap, stop)?
+            without_gaps(&joined, seed, gap, settings.fill_narrow, stop)?
         }
     } else {
         let tiles = Tiles::new(size);
@@ -511,15 +656,31 @@ pub fn area(
     if settings.exact && settings.spread == 0 && settings.antialias == AntiAlias::None {
         return Some(region);
     }
-    let scale = if settings.exact {
-        scale_exactly
-    } else {
-        scale_area
-    };
-    let far = 1 + settings.spread.unsigned_abs() + softens(settings.antialias);
-    region = region.near(far, |part, [width, height]| {
-        let scaled = scale(&flags(&part), width, height, settings.spread);
-        antialias(&coverage(scaled), width, height, settings.antialias)
+    let far = scale_reach(settings);
+    region = Selection::made_of(size[0], size[1], |rect| {
+        let wide = region.round(rect, far);
+        let around = wide.map(i64::from);
+        if let Some(value) = region.even_over(around) {
+            return Part::Even(value);
+        }
+        let inner = [wide[2] - wide[0], wide[3] - wide[1]];
+        let part = flags(&region.part(around));
+        let pixels = if settings.follows_ink() || settings.stops_at_lines() {
+            look.read(wide)
+        } else {
+            Vec::new()
+        };
+        let pixels = pixels.as_chunks::<4>().0;
+        let hard = scaled(&part, inner, settings, |i| pixels[i]);
+        let mut out = softened(hard, inner, settings);
+        if settings.stops_at_lines() {
+            for ((value, inside), pixel) in out.iter_mut().zip(part).zip(pixels) {
+                if !inside && alike.holds(*pixel) {
+                    *value = 0;
+                }
+            }
+        }
+        Part::Pixels(cut(&out, wide, rect))
     });
     Some(region)
 }

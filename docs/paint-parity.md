@@ -295,7 +295,7 @@ The order of work is the plan at the end.
 | Convert to Selection Layer, and back | Select | done | |
 | Quick Mask | Select > Quick Mask | done | Paint the selection in red, then turn it back |
 | Select Overlapping Vectors, Select Vectors Within Area | Select | done | Pick the lines of a vector layer for the Object tool |
-| Selection Launcher bar | View > Selection Launcher | done | Clip Studio's buttons and order; Selection Launcher Settings adds any menu command |
+| Selection Launcher bar | View > Selection Launcher | done | Clip Studio's buttons and order; Selection Launcher Settings adds any menu command; its grip moves it, a double-click puts it back |
 | Select the layer under the pointer | Canvas | done | Ctrl+Shift+click; only paint that shows counts (hidden folders, opacity, masks, clipping) |
 | Select layer sub tool: click or box, Shift adds, Alt takes away | Object tool | done | Shift and Alt keeps only the picked layers hit; its Exclude row leaves kinds of layers out |
 
@@ -400,10 +400,11 @@ The order of work is the plan at the end.
 | Blend: Blur, Finger Tip, Liquify | Tool | done | Liquify has its own slot in Clip Studio's order; it pushes, swells, pinches and twirls |
 | Copy stamp | Blend tool | done | Alt and click sets the source; the first stroke fixes the distance, later strokes keep it |
 | Close and fill | Fill tool | done | Every area the lines inside the lasso close off fills, a pixel under the lines; Target color fills only what the editing layer has in that color, the other layers' lines closing the areas |
-| Paint unpainted area | Fill tool | done | Inside the lasso, what the layer left unpainted and no line covers fills |
+| Paint unpainted area | Fill tool | done | A pen with a brush size: the clear spots it covers whole fill up to the ink round them and behind its soft edges, never over paint; with Apply to connected pixels only off, the open gaps under it too |
 | Ruby (furigana) | Text tool, Tool Property | done | Over the words, or to their right in vertical text; kept on its words as they change |
 | Lasso fill | Figure tool | done | |
 | Fill bucket: Close gap, Area scaling | Tool | done | Paint stays inside lines with small breaks, no white edge. A drag fills every area it crosses that is like the one it started in, as one step; in an animation it sees only the frame shown; on a mask being edited it shows or hides the layer |
+| Fill narrow areas; Scaling mode (Rectangle, Round, To darkest pixel) | Fill and Auto Select, Tool Property | done | Narrow areas show with Close gap, the mode with Area scaling. To darkest pixel never covers a thin line: on the line's own layer the color goes behind it |
 | Auto Select (magic wand) | Tool | done | Looks at reference layers only when set; Refer multiple with all, selected, folder or reference layers, and an Exclude row of five (draft, text, editing, paper, locked) |
 | Shrink selection | Selection area tool | done | The seventh sub tool: a lasso whose selection shrinks to the drawing inside it, keeping the holes it closes in |
 | Selection area: Aspect, Anti-aliasing, Adjust angle after fixed | Tool Property | done | Free, Square or a ratio of its own; after the drag the rectangle or ellipse turns with the pointer until a click (Enter keeps it straight, Esc drops it) |

@@ -15,6 +15,7 @@ mod conveniences;
 mod crisp;
 mod dials;
 mod endless;
+mod fills;
 mod fit;
 mod flight;
 mod gallery;
@@ -185,6 +186,13 @@ pub(super) fn run(tour: &mut Tour<'_>) -> Result<(), String> {
                 sue_paint::sample_picture(cx, 1600, 1200)
             });
         return conveniences::scenes(tour);
+    }
+    if std::env::var("SUE_SNAPSHOT_ONLY").as_deref() == Ok("fills") {
+        tour.runtime
+            .with_context(&mut tour.camera.painter, tour.camera.now, |cx| {
+                sue_paint::sample_picture(cx, 1600, 1200)
+            });
+        return fills::scenes(tour);
     }
     // `SUE_SNAPSHOT_ONLY=cuts` runs the Cut List's scenes alone.
     if std::env::var("SUE_SNAPSHOT_ONLY").as_deref() == Ok("cuts") {

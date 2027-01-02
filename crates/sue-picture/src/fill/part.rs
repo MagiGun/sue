@@ -1,9 +1,8 @@
-//! The fills that take an area at once (Close and fill, Paint unpainted
-//! area, Advanced Fill, Shrink selection), worked out on the part of the
-//! picture they can touch alone.
+//! The fills that take an area at once (Advanced Fill, Shrink selection),
+//! worked out on the part of the picture they can touch alone.
 
 use super::look::Look;
-use super::{AdvancedArea, AreaSettings, advanced_mask, enclosed_with, gap_radius};
+use super::{AdvancedArea, advanced_mask};
 use crate::select::{Part, Selection, cut, shrink_to_drawn};
 
 /// The most pixels an edge is softened over, and one of the ink an area
@@ -48,24 +47,6 @@ pub fn kept(
         }
         Part::Pixels(mask)
     })
-}
-
-/// [`enclosed_with`] of the area `lasso` goes round.
-#[must_use]
-pub fn enclosed_area(look: &Look<'_>, lasso: &Selection, settings: &AreaSettings) -> Selection {
-    let [width, height] = lasso.size();
-    let Some(bounds) = lasso.bounds() else {
-        return Selection::new(width, height);
-    };
-    let reach = gap_radius(settings.gap) + settings.spread.unsigned_abs() + RIM;
-    let rect = lasso.round(bounds, reach);
-    let mask = enclosed_with(
-        &look.read(rect),
-        size_of(rect),
-        &lasso.part(wide(rect)),
-        settings,
-    );
-    Selection::from_part(width, height, rect, &mask)
 }
 
 /// [`advanced_mask`] of the area `region` covers.
@@ -116,9 +97,8 @@ pub fn drawn_in(look: &Look<'_>, lasso: &Selection) -> Selection {
 
 #[cfg(test)]
 mod tests {
-    use super::super::{Target, unpainted};
+    use super::super::Target;
     use super::*;
-    use crate::brush::AntiAlias;
     use crate::select::Op;
 
     /// Ink in walls and rings with holes in them, as `seed` says.
@@ -158,22 +138,6 @@ mod tests {
             let look = Look::pixels(pixels.clone(), size).unwrap();
             for shape in shapes(size) {
                 let mask = shape.mask();
-                for (gap, spread, connected_only) in
-                    [(0, 0, true), (3, 2, true), (6, -2, true), (2, 0, false)]
-                {
-                    for antialias in [AntiAlias::None, AntiAlias::Strong] {
-                        let settings = AreaSettings {
-                            gap,
-                            spread,
-                            connected_only,
-                            antialias,
-                            ..AreaSettings::default()
-                        };
-                        let whole = enclosed_with(&pixels, size, &mask, &settings);
-                        let part = enclosed_area(&look, &shape, &settings).mask();
-                        assert!(whole == part, "{seed} {settings:?}");
-                    }
-                }
                 for (closed, scaling, gap, border) in [
                     (false, 0, 0, false),
                     (false, 3, 0, false),
@@ -199,11 +163,12 @@ mod tests {
                     shrink_to_drawn(&mask, &pixels, size) == drawn_in(&look, &shape).mask(),
                     "{seed}"
                 );
-                let other = drawing(size, seed + 5);
-                let above = Look::pixels(other.clone(), size).unwrap();
                 let open = |pixel: [u8; 4]| pixel[3] < 128;
-                let part = kept(&kept(&shape, &look, open), &above, open);
-                assert!(unpainted(&pixels, &other, size, &mask) == part.mask());
+                let part = kept(&shape, &look, open).mask();
+                let pixels = pixels.as_chunks::<4>().0;
+                for ((kept, mask), pixel) in part.iter().zip(&mask).zip(pixels) {
+                    assert_eq!(*kept, if open(*pixel) { *mask } else { 0 });
+                }
             }
         }
     }

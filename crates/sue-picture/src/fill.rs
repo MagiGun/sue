@@ -14,13 +14,18 @@ use crate::depth::Depth;
 use crate::doc;
 use crate::select::Selection;
 
+mod closed;
 mod flood;
 mod look;
 mod part;
+#[cfg(test)]
+mod plain;
+mod scale;
 
+pub use closed::{enclosed_area, swept, unpainted_area};
 pub use flood::{area, closed_area, enclosed_by};
 pub use look::Look;
-pub use part::{advanced_area, drawn_in, enclosed_area, kept};
+pub use part::{advanced_area, drawn_in, kept};
 
 // ----- What a fill looks at ----------------------------------------------------------
 
@@ -296,16 +301,51 @@ fn layer_on_picture(arena: &Arena, layer: EntityId, size: [u32; 2]) -> Option<Ve
 
 // ----- Which pixels it takes ---------------------------------------------------------
 
+/// How Area scaling moves the edge of an area.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ScalingMode {
+    /// By a square: corners stay corners.
+    #[default]
+    Rectangle,
+    /// By a disc: corners come out round.
+    Round,
+    /// Up the ink round the area to its darkest pixel, and no further.
+    /// Drawn back, it is as [`Self::Rectangle`].
+    ToDarkest,
+}
+
+impl ScalingMode {
+    /// Every mode, in Tool Property's order.
+    pub const ALL: [Self; 3] = [Self::Rectangle, Self::Round, Self::ToDarkest];
+
+    /// What people read.
+    #[must_use]
+    pub fn label(self) -> String {
+        match self {
+            Self::Rectangle => tr!("rectangle"),
+            Self::Round => tr!("round"),
+            Self::ToDarkest => tr!("to-darkest-pixel"),
+        }
+    }
+}
+
 /// How a Fill or Auto Select takes its area from what it looks at.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[allow(clippy::struct_excessive_bools, reason = "one switch each, as shown")]
 pub struct AreaSettings {
     /// How different a color may be and still count, 0 to 1.
     pub tolerance: f32,
     /// Close gap level, 0 (none) to 4 ([`gap_radius`]).
     pub gap: u32,
+    /// The closed corners Close gap would leave out fill too.
+    pub fill_narrow: bool,
     /// Area scaling in pixels: above nothing it spreads under the lines,
     /// below nothing it keeps back from them.
     pub spread: i32,
+    /// How it spreads.
+    pub scaling: ScalingMode,
+    /// Up to the darkest pixel, but not onto it: it has to stay seen.
+    pub spares_crest: bool,
     /// Only pixels joined to the one clicked (Apply to connected pixels
     /// only); off, every like pixel of the picture.
     pub connected_only: bool,
@@ -321,11 +361,28 @@ impl Default for AreaSettings {
         Self {
             tolerance: 0.0,
             gap: 0,
+            fill_narrow: false,
             spread: 0,
+            scaling: ScalingMode::default(),
+            spares_crest: false,
             connected_only: true,
             exact: false,
             antialias: AntiAlias::None,
         }
+    }
+}
+
+impl AreaSettings {
+    /// Whether the area climbs the ink round it.
+    #[must_use]
+    pub fn follows_ink(&self) -> bool {
+        self.spread > 0 && self.scaling == ScalingMode::ToDarkest
+    }
+
+    /// Whether the pixel tucked under the lines has to stop at them: in a
+    /// narrow corner it could come out on the other side of a hairline.
+    fn stops_at_lines(&self) -> bool {
+        self.fill_narrow && self.gap > 0 && self.connected_only && self.spread == 0
     }
 }
 
@@ -478,26 +535,21 @@ fn nearby_centers(
     (nearest, allow_exterior)
 }
 
-/// `region` tucked one pixel under the lines it stops at, then grown by
-/// `spread` pixels or, below nothing, shrunk by as many (Area scaling).
-fn scale_area(region: &[bool], width: u32, height: u32, spread: i32) -> Vec<bool> {
-    if spread >= 0 {
-        return dilate(region, width, height, 1 + spread.unsigned_abs());
+/// The coverage of a `hard` area with its edge softened as `settings`
+/// say. One that follows the ink is not softened past it, which would
+/// show behind a hairline.
+fn softened(hard: Vec<bool>, [width, height]: [u32; 2], settings: &AreaSettings) -> Vec<u8> {
+    let whole = flood::selected_by(hard);
+    if settings.antialias == AntiAlias::None {
+        return whole;
     }
-    scale_exactly(&dilate(region, width, height, 1), width, height, spread)
-}
-
-/// `region` grown by `spread` pixels or, below nothing, shrunk by as
-/// many, with nothing tucked under its lines.
-fn scale_exactly(region: &[bool], width: u32, height: u32, spread: i32) -> Vec<bool> {
-    if spread >= 0 {
-        return dilate(region, width, height, spread.unsigned_abs());
+    let mut out = antialias(&whole, width, height, settings.antialias);
+    if settings.follows_ink() {
+        for (value, whole) in out.iter_mut().zip(whole) {
+            *value = (*value).min(whole);
+        }
     }
-    let outside: Vec<bool> = region.iter().map(|inside| !inside).collect();
-    dilate(&outside, width, height, spread.unsigned_abs())
-        .into_iter()
-        .map(|outside| !outside)
-        .collect()
+    out
 }
 
 /// Runs `lay` on each pixel of a layer of `layer_size` at `offset` in a
@@ -586,6 +638,32 @@ pub fn paint_mask<S: Depth>(
             pixel.copy_from_slice(&crate::doc::samples_of(out));
         },
     );
+}
+
+/// Lays `color` (sRGB 0 to 1) at `opacity` behind what the `size` pixels
+/// hold, as far as `mask`, one byte for each, covers them: it shows where
+/// they are clear or soft.
+pub fn paint_behind<S: Depth>(
+    pixels: &mut [S],
+    size: [u32; 2],
+    mask: &[u8],
+    color: [f32; 3],
+    opacity: f32,
+) {
+    let [r, g, b] = color;
+    covered_pixels(pixels, size, [0, 0], mask, size, |cover, pixel| {
+        let old = crate::doc::unit_of(pixel);
+        if old[3] >= 1.0 {
+            return;
+        }
+        let under = [r, g, b, cover * opacity];
+        let out = if old[3] <= 0.0 {
+            under
+        } else {
+            sue_model::BlendMode::Normal.composite(under, old)
+        };
+        pixel.copy_from_slice(&crate::doc::samples_of(out));
+    });
 }
 
 /// Takes away as much of each pixel's alpha as `mask`, one byte for each
@@ -963,216 +1041,8 @@ pub fn paint_blended<S: Depth>(
     );
 }
 
-/// Close and fill with the original half-opaque line threshold and
-/// a one-pixel overlap under the ink.
-#[must_use]
-pub fn enclosed(reference: &[u8], size: [u32; 2], lasso: &[u8]) -> Vec<u8> {
-    enclosed_with(
-        reference,
-        size,
-        lasso,
-        &AreaSettings {
-            tolerance: 127.0 / 255.0,
-            ..AreaSettings::default()
-        },
-    )
-}
-
-/// Which clear pixels are cut off from the lasso's boundary by ink.
-/// Flood from the outside in, marking each pixel before it is queued.
-/// The queue holds the advancing edge even on a large, empty sheet.
-fn closed_regions(lines: &[bool], [width, height]: [u32; 2], lasso: &[u8]) -> Vec<bool> {
-    let (w, h) = (width as usize, height as usize);
-    let mut keep = vec![false; lines.len()];
-    let mut queue = std::collections::VecDeque::new();
-    for i in 0..lines.len() {
-        if lines[i] || lasso[i] < 128 {
-            continue;
-        }
-        let (x, y) = (i % w, i / w);
-        if x == 0
-            || y == 0
-            || x + 1 == w
-            || y + 1 == h
-            || lasso[i - 1] < 128
-            || lasso[i + 1] < 128
-            || lasso[i - w] < 128
-            || lasso[i + w] < 128
-        {
-            queue.push_back(i);
-        } else {
-            keep[i] = true;
-        }
-    }
-    while let Some(i) = queue.pop_front() {
-        let (x, y) = (i % w, i / w);
-        let mut visit = |next: usize| {
-            if keep[next] {
-                keep[next] = false;
-                queue.push_back(next);
-            }
-        };
-        if x > 0 {
-            visit(i - 1);
-        }
-        if x + 1 < w {
-            visit(i + 1);
-        }
-        if y > 0 {
-            visit(i - w);
-        }
-        if y + 1 < h {
-            visit(i + w);
-        }
-    }
-    keep
-}
-
-/// Close and fill using the tool's settings. With connected pixels on,
-/// keep each clear area the ink closes off from the lasso edge. With it
-/// off, open areas inside the lasso qualify too. As in a bucket fill
-/// starting on transparency, tolerance controls how faint a line can be.
-#[must_use]
-pub fn enclosed_with(
-    reference: &[u8],
-    size: [u32; 2],
-    lasso: &[u8],
-    settings: &AreaSettings,
-) -> Vec<u8> {
-    let [width, height] = size;
-    let count = width as usize * height as usize;
-    if reference.len() / 4 < count || lasso.len() < count {
-        return vec![0; count];
-    }
-    let limit = ((settings.tolerance.clamp(0.0, 1.0) * 255.0).round() as u8).min(254);
-    let lines: Vec<bool> = reference.as_chunks::<4>().0[..count]
-        .iter()
-        .map(|p| p[3] > limit)
-        .collect();
-    let mut region = if settings.connected_only {
-        closed_regions(&lines, size, lasso)
-    } else {
-        (0..count).map(|i| !lines[i] && lasso[i] >= 128).collect()
-    };
-    let gap = gap_radius(settings.gap);
-    if settings.connected_only && gap > 0 {
-        // Keep the original islands too. A strong gap setting can
-        // otherwise swallow small closed details such as a pupil.
-        let thick = dilate(&lines, width, height, gap);
-        let sealed = closed_regions(&thick, size, lasso);
-        drop(thick);
-        let restored = dilate(&sealed, width, height, gap);
-        for (i, keep) in region.iter_mut().enumerate() {
-            *keep |= restored[i] && !lines[i] && lasso[i] >= 128;
-        }
-    }
-    let hard = if settings.spread == 0 {
-        // Keep the original one-pixel tuck on the four sides only.
-        let w = width as usize;
-        (0..count)
-            .map(|i| {
-                let under = lines[i]
-                    && ((i % w > 0 && region[i - 1])
-                        || (i % w + 1 < w && region[i + 1])
-                        || (i >= w && region[i - w])
-                        || (i + w < count && region[i + w]));
-                if region[i] || under { 255 } else { 0 }
-            })
-            .collect::<Vec<_>>()
-    } else {
-        scale_area(&region, width, height, settings.spread)
-            .into_iter()
-            .map(|keep| if keep { 255 } else { 0 })
-            .collect()
-    };
-    let mut out = if settings.antialias == AntiAlias::None {
-        hard
-    } else {
-        antialias(&hard, width, height, settings.antialias)
-    };
-    for (i, value) in out.iter_mut().enumerate() {
-        // Filling the open spaces on both sides of a stroke mustn't
-        // cover the ink separating them.
-        if !settings.connected_only && lines[i] {
-            *value = 0;
-        } else {
-            *value = ((u16::from(*value) * u16::from(lasso[i]) + 127) / 255) as u8;
-        }
-    }
-    out
-}
-
-/// Paint unpainted area: inside `lasso`, what the editing layer (`layer`,
-/// RGBA as it lies on the picture) left unpainted, where no line in
-/// `reference` (RGBA) is either. Lines and paint are pixels at least half
-/// opaque.
-#[must_use]
-pub fn unpainted(layer: &[u8], reference: &[u8], size: [u32; 2], lasso: &[u8]) -> Vec<u8> {
-    let count = (size[0] * size[1]) as usize;
-    if layer.len() < count * 4 || reference.len() < count * 4 || lasso.len() < count {
-        return vec![0; count];
-    }
-    (0..count)
-        .map(|index| {
-            let open = layer[index * 4 + 3] < 128 && reference[index * 4 + 3] < 128;
-            if open { lasso[index] } else { 0 }
-        })
-        .collect()
-}
-
 #[cfg(test)]
 mod tests {
-    #[test]
-    fn paint_unpainted_area_fills_only_the_gaps() {
-        let size = [4u32, 1u32];
-        // Painted, a gap, a line on another layer, a gap outside the lasso.
-        let layer = [0, 0, 0, 255, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
-        let reference = [0, 0, 0, 255, 0, 0, 0, 0, 0, 0, 0, 255, 0, 0, 0, 0];
-        let lasso = [255, 255, 255, 0];
-        assert_eq!(
-            super::unpainted(&layer, &reference, size, &lasso),
-            vec![0, 255, 0, 0]
-        );
-    }
-
-    #[test]
-    fn close_and_fill_fills_only_what_lines_close_off() {
-        // Two rings drawn on 40 x 20: a closed one at the left, one with a
-        // gap at the right; the lasso takes in the whole picture but its
-        // border row.
-        let size = [40u32, 20u32];
-        let mut reference = vec![0u8; 40 * 20 * 4];
-        let mut ink = |x: u32, y: u32| reference[((y * 40 + x) * 4 + 3) as usize] = 255;
-        for i in 3..15 {
-            ink(3, i);
-            ink(14, i);
-            ink(i, 3);
-            ink(i, 14);
-            ink(23, i);
-            ink(36, i);
-            ink(i + 20, 3);
-            if i != 8 {
-                ink(i + 20, 14);
-            }
-        }
-        let lasso: Vec<u8> = (0..40 * 20)
-            .map(|index| {
-                let (x, y) = (index % 40, index / 40);
-                if x > 0 && y > 0 && x < 39 && y < 19 {
-                    255
-                } else {
-                    0
-                }
-            })
-            .collect();
-        let filled = super::enclosed(&reference, size, &lasso);
-        let at = |x: usize, y: usize| filled[y * 40 + x];
-        assert_eq!(at(8, 8), 255, "inside the closed ring");
-        assert_eq!(at(3, 8), 255, "a pixel under its line");
-        assert_eq!(at(1, 1), 0, "outside every ring");
-        assert_eq!(at(30, 8), 0, "the ring with a gap stays open");
-    }
-
     use super::*;
 
     /// [`super::area`] of ready pixels, one coverage byte a pixel.
@@ -1203,74 +1073,6 @@ mod tests {
             ..AreaSettings::default()
         };
         area(pixels, size, seed, &settings)
-    }
-
-    #[test]
-    fn close_and_fill_respects_gap_level_and_keeps_tiny_closed_details() {
-        let size = [48, 32];
-        let mut reference = vec![0; 48 * 32 * 4];
-        let mut ink = |x: usize, y: usize| reference[(y * 48 + x) * 4 + 3] = 255;
-        for i in 5..=25 {
-            ink(5, i);
-            ink(25, i);
-            ink(i, 25);
-            if !(13..=17).contains(&i) {
-                ink(i, 5);
-            }
-        }
-        for i in 0..3 {
-            ink(36 + i, 14);
-            ink(36 + i, 16);
-            ink(36, i + 14);
-            ink(38, i + 14);
-        }
-        for gap in [0, 1, 2] {
-            let settings = AreaSettings {
-                gap,
-                ..Default::default()
-            };
-            let mask = enclosed_with(&reference, size, &[255; 48 * 32], &settings);
-            assert_eq!(mask[15 * 48 + 15] != 0, gap == 2);
-            assert_eq!(mask[15 * 48 + 37], 255, "the one-pixel island survives");
-            assert_eq!(mask[15 * 48 + 29], 0, "no spill beyond the ring");
-        }
-    }
-
-    #[test]
-    fn close_and_fill_tolerance_scaling_and_soft_edges_stay_in_the_loop() {
-        let size = [32, 32];
-        let mut reference = vec![0; 32 * 32 * 4];
-        for i in 8..=24 {
-            for (x, y) in [(8, i), (24, i), (i, 8), (i, 24)] {
-                reference[(y * 32 + x) * 4 + 3] = 80;
-            }
-        }
-        let mut lasso = [255; 32 * 32];
-        for row in lasso.as_chunks_mut::<32>().0 {
-            row[..4].fill(0);
-            row[4] = 96;
-        }
-        let paint = |s: &AreaSettings| {
-            enclosed_with(&reference, size, &lasso, s)[16 * 32..17 * 32].to_vec()
-        };
-        let mut s = AreaSettings {
-            tolerance: 0.5,
-            ..Default::default()
-        };
-        assert_eq!(paint(&s)[16], 0, "ignore the faint boundary");
-        s.tolerance = 0.1;
-        assert_eq!(&paint(&s)[7..10], &[0, 255, 255]);
-        s.spread = -2;
-        assert_eq!(&paint(&s)[9..11], &[0, 255]);
-        s.spread = 2;
-        assert_eq!(&paint(&s)[5..7], &[0, 255]);
-        s.antialias = AntiAlias::Weak;
-        let soft = paint(&s);
-        assert!(soft[5] > 0 && soft[6] < 255 && soft[16] == 255);
-        s.spread = 8;
-        assert_eq!(&paint(&s)[3..6], &[0, 96, 255]);
-        s.connected_only = false;
-        assert_eq!(paint(&s)[8], 0, "open fill preserves reference ink");
     }
 
     #[test]
@@ -1460,6 +1262,205 @@ mod tests {
 
     fn count(mask: &[u8]) -> usize {
         mask.iter().filter(|value| **value != 0).count()
+    }
+
+    #[test]
+    fn narrow_tips_survive_a_gap_elsewhere_in_the_outline() {
+        // A room with a one-pixel break at the top, tapering to a long
+        // point at the right. The last wall is only one pixel thick.
+        let size = [35, 25];
+        let at = |x: usize, y: usize| y * 35 + x;
+        let mut pixels = vec![0; 35 * 25 * 4];
+        for y in 4_usize..=20 {
+            for x in 5..=29 {
+                let open = ((6..=15).contains(&x) && (6..=18).contains(&y))
+                    || ((16..=20).contains(&x) && y.abs_diff(12) <= 1)
+                    || ((21..=28).contains(&x) && y == 12)
+                    || (x == 10 && y < 6);
+                if !open {
+                    pixels[at(x, y) * 4 + 3] = 255;
+                }
+            }
+        }
+        let mut settings = AreaSettings {
+            gap: 1,
+            ..Default::default()
+        };
+        let plain = area(&pixels, size, [10, 12], &settings);
+        assert_eq!(plain[at(28, 12)], 0);
+        settings.fill_narrow = true;
+        let tip = area(&pixels, size, [10, 12], &settings);
+        assert_eq!(tip[at(28, 12)], 255);
+        assert_eq!(tip[at(10, 1)], 0);
+        assert_eq!(area(&pixels, size, [28, 12], &settings), tip);
+        settings.spread = 8;
+        settings.scaling = ScalingMode::ToDarkest;
+        let look = Look::pixels(pixels.clone(), size).unwrap();
+        let all = Selection::all(size[0], size[1]);
+        let closed = enclosed_area(&look, &all, &settings, &|| false).unwrap();
+        for mask in [area(&pixels, size, [10, 12], &settings), closed.mask()] {
+            assert_eq!(&mask[at(27, 12)..=at(30, 12)], &[255, 255, 255, 0]);
+            assert_eq!(mask[at(10, 4)], 0, "no growth through the break");
+        }
+    }
+
+    #[test]
+    fn a_narrow_passage_to_another_room_or_the_canvas_edge_stays_closed() {
+        let size = [33, 15];
+        let at = |x: usize, y: usize| y * 33 + x;
+        let settings = AreaSettings {
+            gap: 1,
+            fill_narrow: true,
+            ..Default::default()
+        };
+        for edge in [false, true] {
+            let mut pixels = [0, 0, 0, 255].repeat(33 * 15);
+            for y in 3..=11 {
+                for x in 3..33 {
+                    if x <= 11 || (!edge && (21..=29).contains(&x)) || (y == 7 && (edge || x <= 21))
+                    {
+                        pixels[at(x, y) * 4 + 3] = 0;
+                    }
+                }
+            }
+            let mask = area(&pixels, size, [6, 7], &settings);
+            assert_eq!(mask[at(6, 7)], 255);
+            assert_eq!(mask[at(16, 7)], 0);
+            assert_eq!(mask[at(25, 7)], 0);
+            assert_eq!(count(&area(&pixels, size, [16, 7], &settings)), 0);
+        }
+    }
+
+    #[test]
+    fn round_scaling_uses_a_disk_for_growth_and_shrinkage() {
+        let (pixels, size) = boxed();
+        let take = |seed, spread, scaling| {
+            area(
+                &pixels,
+                size,
+                seed,
+                &AreaSettings {
+                    spread,
+                    scaling,
+                    ..Default::default()
+                },
+            )
+        };
+        let square = take([20, 20], 2, ScalingMode::Rectangle);
+        let round = take([20, 20], 2, ScalingMode::Round);
+        assert_eq!(square[9 * 40 + 9], 255);
+        assert_eq!(round[9 * 40 + 9], 0);
+        assert_eq!(round[10 * 40 + 10], 255);
+        assert_eq!(round[9 * 40 + 12], 255);
+        let square = take([0, 0], -2, ScalingMode::Rectangle);
+        let round = take([0, 0], -2, ScalingMode::Round);
+        assert_eq!(square[9 * 40 + 9], 0);
+        assert_eq!(round[9 * 40 + 9], 255);
+        assert_eq!(round[9 * 40 + 11], 0);
+    }
+
+    #[test]
+    fn darkest_pixel_stops_at_the_first_ink_peak_even_with_soft_edges() {
+        let alpha = [0, 0, 64, 128, 220, 90, 0, 255].map(|a| [255, 255, 255, a]);
+        let gray = [255, 255, 208, 80, 0, 125, 255, 0].map(|v| [v, v, v, 255]);
+        for pixels in [alpha, gray] {
+            let mut settings = AreaSettings {
+                spread: 1,
+                scaling: ScalingMode::ToDarkest,
+                ..Default::default()
+            };
+            let take = |s: &AreaSettings| area(pixels.as_flattened(), [8, 1], [0, 0], s);
+            assert_eq!(take(&settings), [255, 255, 255, 255, 0, 0, 0, 0]);
+            settings.spread = 12;
+            assert_eq!(take(&settings), [255, 255, 255, 255, 255, 0, 0, 0]);
+            settings.antialias = AntiAlias::Weak;
+            assert_eq!(take(&settings), [255, 255, 255, 255, 170, 0, 0, 0]);
+            // Where the crest has to be seen, it ends before it.
+            settings.antialias = AntiAlias::None;
+            settings.spares_crest = true;
+            assert_eq!(take(&settings), [255, 255, 255, 255, 0, 0, 0, 0]);
+        }
+    }
+
+    #[test]
+    fn a_climb_from_two_sides_leaves_no_speck_but_a_dot_of_ink() {
+        // Faint ink with a fainter pair of pixels in it, and a dark dot.
+        let alpha = |x: usize, y: usize| match (x, y) {
+            (4..=5, 4) => 60,
+            (10, 4) => 255,
+            (3..=6, 3..=5) | (9..=11, 3..=5) => 120,
+            _ => 0,
+        };
+        let pixels: Vec<u8> = (0..14 * 9)
+            .flat_map(|i| [0, 0, 0, alpha(i % 14, i / 14)])
+            .collect();
+        let mut settings = AreaSettings {
+            tolerance: 0.1,
+            spread: 3,
+            scaling: ScalingMode::ToDarkest,
+            exact: true,
+            ..Default::default()
+        };
+        let mask = area(&pixels, [14, 9], [0, 0], &settings);
+        assert!(mask.iter().all(|value| *value == 255), "{mask:?}");
+        settings.spares_crest = true;
+        let mask = area(&pixels, [14, 9], [0, 0], &settings);
+        assert_eq!(mask[4 * 14 + 10], 0, "the dot of ink stays seen");
+    }
+
+    #[test]
+    fn a_fill_reaches_under_all_of_a_soft_diagonal_line() {
+        // A smooth line from the bottom left to the top right.
+        let size = [60, 60];
+        let depth = |x: usize, y: usize| (x as f32 * 0.8 + y as f32 * 0.6 - 42.0).abs();
+        let pixels: Vec<u8> = (0..60 * 60)
+            .map(|i| (4.0 - depth(i % 60, i / 60)).clamp(0.0, 1.0) * 255.0)
+            .flat_map(|alpha| [0, 0, 0, alpha as u8])
+            .collect();
+        let narrow = AreaSettings {
+            tolerance: 0.1,
+            gap: 1,
+            fill_narrow: true,
+            ..Default::default()
+        };
+        let darkest = AreaSettings {
+            tolerance: 0.1,
+            spread: 6,
+            scaling: ScalingMode::ToDarkest,
+            ..Default::default()
+        };
+        for settings in [narrow, darkest] {
+            let mask = area(&pixels, size, [5, 5], &settings);
+            for (i, taken) in mask.iter().enumerate() {
+                let (x, y, alpha) = (i % 60, i / 60, pixels[i * 4 + 3]);
+                let near = x as f32 * 0.8 + y as f32 * 0.6 < 42.0;
+                if near && alpha < 128 {
+                    assert_eq!(*taken, 255, "{x}, {y}: {alpha}");
+                } else if !near {
+                    assert_eq!(*taken, 0, "{x}, {y}: {alpha}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_soft_narrow_fill_cannot_cross_a_diagonal_hairline() {
+        let mut pixels = [0; 7 * 7 * 4];
+        for x in 0..7 {
+            pixels[((6 - x) * 7 + x) * 4 + 3] = 255;
+        }
+        let settings = AreaSettings {
+            gap: 1,
+            fill_narrow: true,
+            antialias: AntiAlias::Weak,
+            ..Default::default()
+        };
+        let mask = area(&pixels, [7, 7], [0, 0], &settings);
+        assert_eq!(mask[2 * 7 + 2], 255);
+        assert!(mask[3 * 7 + 3] >= 170, "under the line");
+        for (i, value) in mask.iter().enumerate() {
+            assert!(i % 7 + i / 7 <= 6 || *value == 0, "past it: {i}");
+        }
     }
 
     #[test]

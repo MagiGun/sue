@@ -175,6 +175,8 @@ pub(crate) struct Doc {
     pub picked: Vec<EntityId>,
     pub selection: Option<Selection>,
     pub last_selection: Option<Selection>,
+    /// Where the Selection launcher was moved to, in this view.
+    pub selection_bar: crate::launchers::Placement,
     pub edges: Option<Vec<[[f32; 2]; 2]>>,
     /// The window of its own this canvas shows in, by the number its
     /// view is named with (`None`: a tab of the canvas column).
@@ -218,6 +220,7 @@ impl Doc {
             picked: Vec::new(),
             selection: None,
             last_selection: None,
+            selection_bar: Default::default(),
             edges: None,
             window: None,
             gpu_key: crate::canvas::gpu::next_key(),
@@ -227,10 +230,36 @@ impl Doc {
         }
     }
 
-    /// Replaces the selection (`None` deselects), keeping the old one for
-    /// Reselect.
+    /// Starts a new selection, even one that covers the same pixels.
+    pub fn new_selection(&mut self, selection: Option<Selection>) {
+        self.selection_bar = Default::default();
+        self.set_selection(selection);
+    }
+
+    /// Puts `shape` into the selection as `op` says. Only Replace starts a
+    /// new one, whose launcher is not parked yet.
+    pub fn combine_selection(&mut self, shape: &Selection, op: Op) {
+        if op == Op::Replace {
+            self.new_selection(Some(shape.clone()));
+            return;
+        }
+        let [width, height] = shape.size();
+        let mut selection = self
+            .selection
+            .clone()
+            .unwrap_or_else(|| Selection::new(width, height));
+        selection.apply(shape, op);
+        self.set_selection(Some(selection));
+    }
+
+    /// Changes the selection (`None` deselects), keeping the old one for
+    /// Reselect. A parked launcher stays where it is until nothing is
+    /// selected.
     pub fn set_selection(&mut self, selection: Option<Selection>) {
         let selection = selection.filter(|selection| !selection.is_empty());
+        if selection.is_none() {
+            self.selection_bar = Default::default();
+        }
         if let Some(old) = self.selection.take() {
             self.last_selection = Some(old);
         }

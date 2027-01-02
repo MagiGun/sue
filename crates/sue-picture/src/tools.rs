@@ -15,7 +15,7 @@ pub mod brush_rows;
 pub mod layout;
 
 use crate::brush::{AntiAlias, Tip};
-use crate::fill::{Exclude, Refer, Target};
+use crate::fill::{Exclude, Refer, ScalingMode, Target};
 use crate::gradient::{Edge, Shape};
 use crate::gradient_map::{GradientMap, StopColor};
 use crate::select::Aspect;
@@ -392,8 +392,20 @@ impl Tool {
                 plain("Refer Only Editing Layer", 0).tolerance(0.1),
                 // Encircle lines: the areas they close off fill.
                 plain("Close and fill", CLOSE_AND_FILL).tolerance(0.1),
-                // Draw round colored areas: the gaps left in them fill.
-                plain("Paint unpainted area", PAINT_UNPAINTED),
+                // Swept over colored areas: the gaps left in them fill,
+                // the soft edges round them too.
+                SubTool {
+                    spread: 6,
+                    scaling: ScalingMode::ToDarkest,
+                    ..SubTool::new(
+                        self,
+                        "Paint unpainted area",
+                        PAINT_UNPAINTED,
+                        tip(20.0, |t| t.size_by.pressure = false),
+                    )
+                    .tolerance(0.1)
+                    .referring(Refer::All)
+                },
                 // Pixel art: the very color clicked, up to its last pixel.
                 SubTool {
                     exact: true,
@@ -910,9 +922,13 @@ pub struct SubTool {
     pub mirror: bool,
     /// A fill's Close gap level, 0 (none) to 4 (strongest).
     pub gap: u32,
+    /// The closed corners Close gap would leave out fill too.
+    pub fill_narrow: bool,
     /// A fill's Area scaling, in pixels: above nothing under the lines,
     /// below nothing back from them.
     pub spread: i32,
+    /// How Area scaling moves the edge.
+    pub scaling: ScalingMode,
     /// Fill and Auto Select look at more than the editing layer (Refer
     /// multiple); which layers is [`Self::refer`].
     pub refer_multiple: bool,
@@ -1168,6 +1184,12 @@ pub const FIGURE_FILL: u8 = 1;
 pub const FIGURE_LINE_AND_FILL: u8 = 2;
 
 impl SubTool {
+    /// Whether it is the pen that fills the unpainted spots it goes over.
+    #[must_use]
+    pub fn leftover_pen(&self) -> bool {
+        self.tool == Tool::Fill && self.mode == PAINT_UNPAINTED
+    }
+
     /// A sub tool.
     #[must_use]
     pub fn new(tool: Tool, name: &str, mode: u8, tip: Tip) -> Self {
@@ -1185,7 +1207,9 @@ impl SubTool {
             lines: 1,
             mirror: true,
             gap: 0,
+            fill_narrow: false,
             spread: 0,
+            scaling: ScalingMode::default(),
             // Close and fill has always enclosed ink across layers.
             // Start on All so turning Refer multiple off is explicit.
             refer_multiple: tool == Tool::Fill && mode == CLOSE_AND_FILL,
@@ -1309,10 +1333,13 @@ impl SubTool {
         crate::fill::AreaSettings {
             tolerance: self.tolerance,
             gap: self.gap,
+            fill_narrow: self.fill_narrow,
             spread: self.spread,
+            scaling: self.scaling,
             connected_only: self.connected_only,
             exact: self.exact,
             antialias: self.area_aa,
+            ..Default::default()
         }
     }
 

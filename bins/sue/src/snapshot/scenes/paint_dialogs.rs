@@ -55,10 +55,10 @@ pub(super) fn pages(tour: &mut Tour<'_>) -> Result<(), String> {
 
 /// Every piece of text the next frame draws, with its rect.
 pub(super) fn texts(tour: &mut Tour<'_>) -> Vec<(String, egui::Rect)> {
-    let output = tour.camera.frame(&mut tour.runtime);
+    let mut output = tour.camera.frame(&mut tour.runtime);
     tour.camera
         .painter
-        .apply_textures(output.textures_delta.clone());
+        .apply_textures(std::mem::take(&mut output.textures_delta));
     let mut found = Vec::new();
     for clipped in &output.shapes {
         let mut look = |shape: &egui::Shape| {
@@ -127,10 +127,10 @@ pub(super) fn families(tour: &mut Tour<'_>) -> Result<(), String> {
 /// technology (an icon button has no text drawn).
 pub(super) fn click_named(tour: &mut Tour<'_>, name: &str) -> Result<(), String> {
     tour.camera.ctx.enable_accesskit();
-    let output = tour.camera.frame(&mut tour.runtime);
+    let mut output = tour.camera.frame(&mut tour.runtime);
     tour.camera
         .painter
-        .apply_textures(output.textures_delta.clone());
+        .apply_textures(std::mem::take(&mut output.textures_delta));
     let at = output
         .platform_output
         .accesskit_update

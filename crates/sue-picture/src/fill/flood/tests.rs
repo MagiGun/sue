@@ -3,277 +3,7 @@
 
 use super::*;
 use crate::brush::AntiAlias;
-use crate::fill::AreaSettings;
-
-mod plain {
-    use crate::fill::{AreaSettings, antialias, dilate, gap_radius, nearby_centers, scale_area};
-
-    /// The area a click at `seed` takes in `reference` (straight RGBA8 rows of
-    /// `size`), as one coverage byte a pixel.
-    pub(super) fn area(
-        reference: &[u8],
-        size: [u32; 2],
-        seed: [u32; 2],
-        settings: &AreaSettings,
-    ) -> Vec<u8> {
-        let [width, height] = size;
-        let count = width as usize * height as usize;
-        if seed[0] >= width || seed[1] >= height || reference.len() < count * 4 {
-            return vec![0; count];
-        }
-        let hard = if settings.connected_only {
-            flood_closing(
-                reference,
-                size,
-                seed,
-                settings.tolerance,
-                gap_radius(settings.gap),
-                settings.spread,
-            )
-        } else {
-            let like = like_pixels(reference, size, seed, settings.tolerance);
-            scale_area(&like, width, height, settings.spread)
-                .into_iter()
-                .map(|inside| if inside { 255 } else { 0 })
-                .collect()
-        };
-        antialias(&hard, width, height, settings.antialias)
-    }
-
-    /// Every pixel of `reference` like the one at `seed`, joined to it or not.
-    fn like_pixels(reference: &[u8], size: [u32; 2], seed: [u32; 2], tolerance: f32) -> Vec<bool> {
-        let premultiplied = |index: usize| {
-            let p = &reference[index * 4..index * 4 + 4];
-            let alpha = u32::from(p[3]);
-            [
-                u32::from(p[0]) * alpha / 255,
-                u32::from(p[1]) * alpha / 255,
-                u32::from(p[2]) * alpha / 255,
-                alpha,
-            ]
-        };
-        let target = premultiplied((seed[1] * size[0] + seed[0]) as usize);
-        let limit = (tolerance.clamp(0.0, 1.0) * 255.0).round() as u32;
-        (0..size[0] as usize * size[1] as usize)
-            .map(|index| {
-                premultiplied(index)
-                    .iter()
-                    .zip(target)
-                    .all(|(a, b)| a.abs_diff(b) <= limit)
-            })
-            .collect()
-    }
-
-    /// The area a flood fill from `seed` reaches in `reference` (straight RGBA8
-    /// rows of `size`): one coverage byte per pixel. Pixels count as the same
-    /// when no premultiplied channel differs by more than `tolerance` (0 to 1).
-    /// The area grows by one pixel so it tucks under anti-aliased edges.
-    pub(super) fn flood(
-        reference: &[u8],
-        size: [u32; 2],
-        seed: [u32; 2],
-        tolerance: f32,
-    ) -> Vec<u8> {
-        let [width, height] = size;
-        let mask = flood_joined(reference, size, seed, tolerance);
-        if mask.len() < width as usize * height as usize || width == 0 || height == 0 {
-            return mask;
-        }
-        grow(&mask, width, height)
-    }
-
-    /// The pixels joined to `seed` that are like it, one byte a pixel, not
-    /// yet grown under the edge.
-    fn flood_joined(reference: &[u8], size: [u32; 2], seed: [u32; 2], tolerance: f32) -> Vec<u8> {
-        joined(reference, size, seed, tolerance)
-            .unwrap_or_else(|| vec![0; size[0] as usize * size[1] as usize])
-    }
-
-    /// `None` when there is nothing to look at.
-    fn joined(reference: &[u8], size: [u32; 2], seed: [u32; 2], tolerance: f32) -> Option<Vec<u8>> {
-        let [width, height] = size;
-        let count = width as usize * height as usize;
-        if seed[0] >= width || seed[1] >= height || reference.len() < count * 4 {
-            return None;
-        }
-        let mut mask = vec![0_u8; count];
-        let premultiplied = |index: usize| {
-            let p = &reference[index * 4..index * 4 + 4];
-            let alpha = u32::from(p[3]);
-            [
-                u32::from(p[0]) * alpha / 255,
-                u32::from(p[1]) * alpha / 255,
-                u32::from(p[2]) * alpha / 255,
-                alpha,
-            ]
-        };
-        let target = premultiplied((seed[1] * width + seed[0]) as usize);
-        let limit = (tolerance.clamp(0.0, 1.0) * 255.0).round() as u32;
-        let same = |index: usize| {
-            premultiplied(index)
-                .iter()
-                .zip(target)
-                .all(|(a, b)| a.abs_diff(b) <= limit)
-        };
-        let mut stack = vec![(seed[0], seed[1])];
-        while let Some((x, y)) = stack.pop() {
-            let row = (y * width) as usize;
-            if mask[row + x as usize] != 0 || !same(row + x as usize) {
-                continue;
-            }
-            let mut left = x;
-            while left > 0 && mask[row + left as usize - 1] == 0 && same(row + left as usize - 1) {
-                left -= 1;
-            }
-            let mut right = x;
-            while right + 1 < width
-                && mask[row + right as usize + 1] == 0
-                && same(row + right as usize + 1)
-            {
-                right += 1;
-            }
-            for fill in left..=right {
-                mask[row + fill as usize] = 255;
-                for ny in [y.wrapping_sub(1), y + 1] {
-                    if ny < height {
-                        let below = (ny * width + fill) as usize;
-                        if mask[below] == 0 && same(below) {
-                            stack.push((fill, ny));
-                        }
-                    }
-                }
-            }
-        }
-        Some(mask)
-    }
-
-    /// A flood fill that closes gaps in lines (Clip Studio Paint's Close gap)
-    /// and spreads under them (Area scaling): the lines (pixels that are not
-    /// like the seed) count as `gap` pixels thicker while flooding, so small
-    /// breaks hold the fill in; the area then grows back up to the lines it
-    /// was kept from, and `spread` pixels further, under them.
-    /// An ambiguous click between sealed regions leaves the mask empty.
-    pub(super) fn flood_closing(
-        reference: &[u8],
-        size: [u32; 2],
-        seed: [u32; 2],
-        tolerance: f32,
-        gap: u32,
-        spread: i32,
-    ) -> Vec<u8> {
-        if gap == 0 && spread == 0 {
-            return flood(reference, size, seed, tolerance);
-        }
-        let [width, height] = size;
-        // Compare once against the actual click, including when the nearest
-        // surviving pixel is a slightly different color within tolerance.
-        let joined = flood_joined(reference, size, seed, tolerance);
-        if seed[0] >= width || seed[1] >= height || reference.len() < joined.len() * 4 {
-            return joined;
-        }
-        let mut region = if gap == 0 {
-            joined.into_iter().map(|v| v != 0).collect()
-        } else {
-            close_from_seed(joined, size, seed, gap)
-        };
-        // Under the lines: one pixel always (as the plain fill), more by a
-        // spread above nothing; a spread below nothing pulls the area back
-        // from the lines.
-        region = scale_area(&region, width, height, spread);
-        region
-            .into_iter()
-            .map(|inside| if inside { 255 } else { 0 })
-            .collect()
-    }
-
-    /// Take one connected center, then undo the same square thickening.
-    /// No flood through the original open break is allowed on an edge click.
-    fn close_from_seed(joined: Vec<u8>, size: [u32; 2], seed: [u32; 2], gap: u32) -> Vec<bool> {
-        let [width, height] = size;
-        let (w, h) = (width as usize, height as usize);
-        let walls: Vec<bool> = joined.into_iter().map(|v| v == 0).collect();
-        let blocked = dilate(&walls, width, height, gap);
-        let (centers, allow_exterior) = nearby_centers(&walls, &blocked, size, seed, gap);
-        let Some(&start) = centers.first() else {
-            // The original connected component can be restored whole only
-            // when it is enclosed and completely erased by thickening. A
-            // small pocket open to the background must not flood the canvas.
-            let enclosed = blocked.iter().all(|&v| v)
-                && walls[..w].iter().all(|&v| v)
-                && walls[w * (h - 1)..].iter().all(|&v| v)
-                && walls.chunks_exact(w).all(|row| row[0] && row[w - 1]);
-            return walls.into_iter().map(|wall| enclosed && !wall).collect();
-        };
-        let mut region = vec![false; walls.len()];
-        let mut queue = std::collections::VecDeque::from([start]);
-        region[start] = true;
-        while let Some(i) = queue.pop_front() {
-            let (x, y) = (i % w, i / w);
-            // At a break a small pocket may have vanished under the lines.
-            // Do not take the lone background center across its opening.
-            if !allow_exterior && (x == 0 || y == 0 || x + 1 == w || y + 1 == h) {
-                region.fill(false);
-                return region;
-            }
-            let mut visit = |next: usize| {
-                if !blocked[next] && !region[next] {
-                    region[next] = true;
-                    queue.push_back(next);
-                }
-            };
-            if x > 0 {
-                visit(i - 1);
-            }
-            if x + 1 < w {
-                visit(i + 1);
-            }
-            if y > 0 {
-                visit(i - w);
-            }
-            if y + 1 < h {
-                visit(i + w);
-            }
-        }
-        // Ties within one region are harmless. Across different regions a
-        // choice based on traversal order would change on reflecting the art.
-        if centers.iter().any(|&i| !region[i]) {
-            region.fill(false);
-            return region;
-        }
-        drop(blocked);
-        let restored = dilate(&region, width, height, gap);
-        for (i, inside) in region.iter_mut().enumerate() {
-            let (x, y) = (i % w, i / w);
-            *inside = restored[i]
-                || !walls[i]
-                    && (x > 0 && restored[i - 1]
-                        || x + 1 < w && restored[i + 1]
-                        || y > 0 && restored[i - w]
-                        || y + 1 < h && restored[i + w]);
-        }
-        region
-    }
-
-    /// The mask grown by one pixel in every direction.
-    fn grow(mask: &[u8], width: u32, height: u32) -> Vec<u8> {
-        let mut out = mask.to_vec();
-        for y in 0..height {
-            for x in 0..width {
-                if mask[(y * width + x) as usize] != 0 {
-                    continue;
-                }
-                let touches = (y.saturating_sub(1)..=(y + 1).min(height - 1)).any(|ny| {
-                    (x.saturating_sub(1)..=(x + 1).min(width - 1))
-                        .any(|nx| mask[(ny * width + nx) as usize] != 0)
-                });
-                if touches {
-                    out[(y * width + x) as usize] = 255;
-                }
-            }
-        }
-        out
-    }
-}
+use crate::fill::{AreaSettings, ScalingMode, plain};
 
 /// A sequence of numbers that look random and are the same every time.
 struct Numbers(u64);
@@ -368,7 +98,10 @@ fn an_area_found_by_tiles_is_the_one_found_pixel_by_pixel() {
                 let settings = AreaSettings {
                     tolerance: [0.0, 0.02, 0.3][numbers.below(3) as usize],
                     gap,
+                    fill_narrow: numbers.below(2) == 0,
                     spread: [0, 0, 3, -2, 70, -9][numbers.below(6) as usize],
+                    scaling: ScalingMode::ALL[numbers.below(3) as usize],
+                    spares_crest: numbers.below(2) == 0,
                     connected_only: gap > 0 || round % 3 > 0,
                     antialias: [
                         AntiAlias::None,
@@ -498,4 +231,74 @@ fn a_closed_area_is_told_from_an_open_one() {
     assert_eq!(inside.bounds(), Some([21, 21, 150, 150]));
     assert!(closed_area(&look, [5, 5], 0.1).is_none());
     assert!(closed_area(&look, [500, 5], 0.1).is_none());
+}
+
+#[test]
+#[ignore = "a measurement"]
+fn time_on_a_huge_canvas() {
+    // 400 million pixels: a hand drawn sheet of lines in the middle.
+    let size = [20_000, 20_000];
+    let side = 6000_u32;
+    let mut numbers = Numbers(0x77);
+    let mut pixels = vec![0_u8; (side * side * 4) as usize];
+    for _ in 0..260 {
+        let (x, y) = (numbers.below(side - 900), numbers.below(side - 900));
+        let (dx, dy) = (numbers.below(900) as f32, numbers.below(900) as f32);
+        for step in 0..1800 {
+            let t = step as f32 / 1800.0;
+            let (x, y) = (x + (dx * t) as u32, y + (dy * t) as u32);
+            for (ox, oy) in [(0, 0), (1, 0), (0, 1), (1, 1), (2, 1), (1, 2)] {
+                let at = ((y + oy) * side + x + ox) as usize * 4 + 3;
+                pixels[at] = if ox + oy > 2 { 120 } else { 255 };
+            }
+        }
+    }
+    let sheet =
+        sue_core::RasterTile2D::from_bytes(side, side, sue_core::PixelFormat::Rgba8, pixels)
+            .unwrap();
+    let look = Look::layer(&sheet, [7000, 7000], size).unwrap();
+    let plain = AreaSettings::default();
+    let gap = AreaSettings { gap: 2, ..plain };
+    let narrow = AreaSettings {
+        fill_narrow: true,
+        ..gap
+    };
+    let wide = |scaling| AreaSettings {
+        spread: 12,
+        scaling,
+        ..plain
+    };
+    for (name, settings) in [
+        ("plain", plain),
+        ("gap", gap),
+        ("narrow", narrow),
+        ("rectangle", wide(ScalingMode::Rectangle)),
+        ("round", wide(ScalingMode::Round)),
+        ("darkest", wide(ScalingMode::ToDarkest)),
+    ] {
+        let now = sue_core::clock::Instant::now();
+        let found = area(&look, [100, 100], &settings, &|| false).unwrap();
+        println!("{name}: {:?}, {:?}", now.elapsed(), found.bounds());
+    }
+    let points: Vec<[f32; 2]> = (0..3000)
+        .map(|i| i as f32 * 0.01)
+        .map(|t| {
+            [
+                10_000.0 + 2500.0 * (t * 1.7).cos(),
+                10_000.0 + 2500.0 * (t * 2.3).sin(),
+            ]
+        })
+        .collect();
+    for diameter in [20.0, 400.0, 2000.0] {
+        let now = sue_core::clock::Instant::now();
+        let stroke = crate::fill::swept(size, &points, diameter);
+        let swept = now.elapsed();
+        let now = sue_core::clock::Instant::now();
+        let found = crate::fill::unpainted_area(&look, &stroke, &narrow, &|| false).unwrap();
+        println!(
+            "pen {diameter}: swept {swept:?}, found {:?} {:?}",
+            now.elapsed(),
+            found.bounds()
+        );
+    }
 }

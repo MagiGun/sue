@@ -7933,3 +7933,12 @@ palette-pal = JASC palette
 palette-act = Color table
 palette-ase = Adobe swatches
 palette-aco = Photoshop swatches
+leftover-pen-connected-hint = Fills only the closed spots the brush covers. Turn off to fill the open gaps under it too.
+leftover-pen-needs-color = Pick a drawing color first. The transparent color fills nothing.
+
+selection-launcher-grip = Move the launcher
+selection-launcher-grip-reset = Double-click to put it back under the selection.
+
+fill-narrow-areas = Fill narrow areas
+fill-narrow-areas-hint = Close gap also fills the closed corners between lines that lie close together.
+to-darkest-pixel = To darkest pixel

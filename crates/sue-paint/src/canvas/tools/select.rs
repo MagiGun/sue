@@ -207,13 +207,7 @@ impl SuePaint {
         let Some(doc) = self.docs.get_mut(self.active) else {
             return;
         };
-        let [width, height] = shape.size();
-        let mut selection = doc
-            .selection
-            .clone()
-            .unwrap_or_else(|| Selection::new(width, height));
-        selection.apply(&shape.softened(aa), op);
-        doc.set_selection(Some(selection));
+        doc.combine_selection(&shape.softened(aa), op);
     }
 
     /// A rectangle or ellipse selection dragged from `from` to `to`

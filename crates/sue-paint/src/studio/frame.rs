@@ -99,6 +99,7 @@ impl SuePaint {
                     .is_some_and(|selection| selection.size() != size)
             {
                 doc.selection = None;
+                doc.selection_bar = Default::default();
                 doc.edges = None;
             }
         }
@@ -309,6 +310,9 @@ impl SuePaint {
         self.check_camera_strip(ui, interrupted, cx);
         if interrupted {
             self.interrupt_canvas_contacts(cx);
+            if let Some(doc) = self.doc_mut() {
+                doc.selection_bar.cancel_drag();
+            }
             self.touch.cancel_swipe();
             self.dock.cancel_drag();
             if blurred || !present {

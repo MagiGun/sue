@@ -223,7 +223,8 @@ fn solve_band(c: f32, e: f32, lo: f32, hi: f32) -> Option<(f32, f32)> {
 /// The columns at row `y` of the round-ended band of radius `reach`
 /// around the segment from `a` to `b` (a capsule of even width), which
 /// holds every pixel a capsule or ribbon on that segment can touch.
-fn segment_span(a: [f32; 2], b: [f32; 2], reach: f32, y: f32) -> Option<(f32, f32)> {
+#[must_use]
+pub fn segment_span(a: [f32; 2], b: [f32; 2], reach: f32, y: f32) -> Option<(f32, f32)> {
     let disc = |c: [f32; 2]| {
         let dy = y - c[1];
         let h = reach * reach - dy * dy;

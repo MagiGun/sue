@@ -9,7 +9,7 @@ use sue_wm::ui::{self, Density, Space, Tip};
 
 use super::select::select_ops;
 use super::{Category, Rows};
-use crate::fill::{Exclude, Refer, Target};
+use crate::fill::{Exclude, Refer, ScalingMode, Target};
 use crate::gradient::{Edge, MIN_ASPECT, Shape};
 use crate::gradient_bar::{GradientLibrary, gradient_bar, stop_ui};
 use crate::gradient_map::GradientMap;
@@ -45,6 +45,18 @@ pub(super) fn fill_properties(
     if tool == Tool::AutoSelect {
         select_ops(ui, rows, select_op);
     }
+    if sub.leftover_pen() {
+        rows.slider(
+            ui,
+            "leftover-pen-size",
+            Category::BrushSize,
+            &tr!("brush-size"),
+            &mut sub.tip.size,
+            0.5..=2000.0,
+            &tr!("px"),
+            true,
+        );
+    }
     if tool == Tool::Fill && sub.mode == CLOSE_AND_FILL {
         let names: Vec<String> = CLOSE_TARGETS
             .iter()
@@ -66,7 +78,9 @@ pub(super) fn fill_properties(
         }
     }
     area_rows(ui, rows, sub);
-    let connected_hint = if tool == Tool::Fill && sub.mode == CLOSE_AND_FILL {
+    let connected_hint = if sub.leftover_pen() {
+        tr!("leftover-pen-connected-hint")
+    } else if tool == Tool::Fill && sub.mode == CLOSE_AND_FILL {
         tr!("close-and-fill-connected-hint")
     } else {
         tr!("apply-to-connected-pixels-only-hint")
@@ -125,6 +139,16 @@ fn area_rows(ui: &mut Ui, rows: &mut Rows<'_>, sub: &mut SubTool) {
     ) {
         sub.gap = gap as u32;
     }
+    if sub.gap > 0 && sub.connected_only {
+        rows.check(
+            ui,
+            "fill-narrow-areas",
+            Category::Area,
+            &tr!("fill-narrow-areas"),
+            Some(&tr!("fill-narrow-areas-hint")),
+            &mut sub.fill_narrow,
+        );
+    }
     rows.percent(
         ui,
         "tolerance",
@@ -146,6 +170,22 @@ fn area_rows(ui: &mut Ui, rows: &mut Rows<'_>, sub: &mut SubTool) {
         false,
     ) {
         sub.spread = spread.round() as i32;
+    }
+    if sub.spread != 0 {
+        let mut chosen = ScalingMode::ALL
+            .iter()
+            .position(|mode| *mode == sub.scaling)
+            .unwrap_or(0);
+        if rows.choice(
+            ui,
+            "scaling-mode",
+            Category::Area,
+            &tr!("scaling-mode"),
+            &mut chosen,
+            &ScalingMode::ALL.map(ScalingMode::label),
+        ) {
+            sub.scaling = ScalingMode::ALL[chosen];
+        }
     }
 }
 

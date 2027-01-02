@@ -11,6 +11,22 @@ follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- **Fill into narrow corners.** With Close gap on, Fill narrow areas also
+  fills the pointed corners between lines that lie close together.
+- **Scaling mode** for Fill and Auto Select: Area scaling can keep round
+  corners, or go up a soft line to its darkest pixel and stop there, so the
+  color never shows on the other side of a thin line.
+- The Selection Launcher can be dragged to where it is out of the way, by
+  the short line under its buttons. A double-click puts it back.
+
+### Changed
+
+- **Paint unpainted area is a pen now.** Brush over the small gaps your
+  flats left, and each spot the brush covers fills up to the lines round
+  it, soft edges included. It used to need a loop drawn round them.
+
 ## [0.0.91] - 2027-01-01
 
 Raster layers on the Endless Canvas, deep zooms that stay quick, in the

@@ -37,7 +37,7 @@ impl SuePaint {
         if matches!(sub.mode, 7..=9) {
             // Remove dust, Fill leftover, Select garbage: drag a box, or
             // click for the whole layer.
-            if let Err(error) = self.dust_target(&cx.world.arena, &sub) {
+            if let Err(error) = self.cleanup_target(&cx.world.arena, &sub) {
                 cx.fail(error);
                 return;
             }
@@ -332,9 +332,13 @@ impl SuePaint {
         self.keep_mended(*mend, &label, cx);
     }
 
-    /// Both corrections change coverage by definition, so neither can
+    /// Filling holes and removing dust change coverage, so neither can
     /// run on locked alpha. Select garbage only reads the target.
-    fn dust_target(&self, arena: &Arena, sub: &SubTool) -> Result<AreaTarget, String> {
+    pub(in crate::canvas) fn cleanup_target(
+        &self,
+        arena: &Arena,
+        sub: &SubTool,
+    ) -> Result<AreaTarget, String> {
         let target = self.area_target(arena)?;
         if self.doc().is_some_and(|doc| doc.mask_edit) && !target.mask {
             return Err(tr!("why-needs-a-mask"));
@@ -352,8 +356,11 @@ impl SuePaint {
                 }
             }
         }
-        if target.alpha_lock && sub.mode != SELECT_GARBAGE {
+        if target.alpha_lock && !(sub.tool == Tool::CorrectLine && sub.mode == SELECT_GARBAGE) {
             return Err(tr!("dust-alpha-locked"));
+        }
+        if sub.leftover_pen() && target.color.is_none() {
+            return Err(tr!("leftover-pen-needs-color"));
         }
         if sub.mode == FILL_LEFTOVER && target.color.is_none() {
             return Err(tr!("leftover-needs-color"));
@@ -370,7 +377,7 @@ impl SuePaint {
         sub: &SubTool,
         cx: &mut AppletContext<'_>,
     ) {
-        let target = match self.dust_target(&cx.world.arena, sub) {
+        let target = match self.cleanup_target(&cx.world.arena, sub) {
             Ok(target) => target,
             Err(error) => {
                 cx.fail(error);

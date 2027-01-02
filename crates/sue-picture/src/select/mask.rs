@@ -15,7 +15,7 @@ use crate::transform::{self, Placement};
 use crate::warp;
 
 /// The side of a tile in pixels.
-const SIDE: u32 = 64;
+pub(crate) const SIDE: u32 = 64;
 const WIDE: usize = SIDE as usize;
 const AREA: usize = WIDE * WIDE;
 

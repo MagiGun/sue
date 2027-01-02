@@ -568,6 +568,7 @@ impl SuePaint {
                 (Tool::Hand, _) => egui::CursorIcon::Grab,
                 (Tool::Zoom, _) => egui::CursorIcon::ZoomIn,
                 (Tool::MoveLayer, _) => egui::CursorIcon::Move,
+                (Tool::Fill, _) if self.toolbox.current().leftover_pen() => egui::CursorIcon::None,
                 (tool, _) if tool.paints() => egui::CursorIcon::None,
                 _ => egui::CursorIcon::Crosshair,
             };

@@ -3255,7 +3255,9 @@ Add Selection and Remove Selection take a layer's alpha back into it. Quick
 Mask turns the selection into a red draft layer to paint on, and that layer
 back into the selection. The Selection Launcher, under any selection, holds
 Deselect, Invert, Expand, Shrink, Clear, Clear Outside, Fill, Scale/Rotate
-and Crop.
+and Crop. On a desktop its grip parks it in the view (`launchers/grip.rs`);
+changes of the selection leave it there, and a new selection, a
+double-click or Esc with the grip held puts it back.
 
 **Timeline audio.** File, Import, Audio decodes a sound file into an audio
 entity (`sue.audio`) and puts it on a track of kind `sue.paint.audio` in the
@@ -4013,9 +4015,21 @@ step (a test loads that older layout).
 **Other edits.** Fill floods the current layer or all layers within a
 tolerance and grows one pixel under anti-aliased lines; Close gap floods as
 if the lines were a few pixels thicker, so small breaks hold the fill in,
-then grows back out to the lines (`fill::flood_closing`), and Area scaling
-spreads it further under them; gradients run linear or
-radial, drawing color to transparent or main to sub; figures draw lines,
+then grows back out to the lines (`fill::area`, tile by tile), and Area
+scaling spreads it further under them (`fill/scale.rs`): by a square, a
+disc, or up the ink to its darkest pixel, in steps to a darker neighbor
+only, filling specks of up to four pixels left between two such climbs
+(not a dot of ink). Fill narrow areas gives back the corners the thicker lines
+swallowed, which lead neither to another area nor to the picture's edge.
+What lines close off in a loop (Close and fill) or under a swept pen (Paint
+unpainted area) is the clear part no way leads out of
+(`fill::enclosed_area`, `fill::unpainted_area`, `fill/closed.rs`), looked at
+only round that shape. A fill up to the darkest pixel keeps the ink seen:
+above the ink it stops one pixel before the crest, and on the ink's own
+layer it goes behind the line. Each of them is tested against a version
+written pixel by pixel over the whole picture (`fill/plain.rs`). Gradients
+run linear or radial, drawing color to transparent or main to sub; figures
+draw lines,
 outlines and filled shapes; selections are coverage masks (rectangle, ellipse,
 lasso, auto select; new, add, subtract, intersect) that every edit stays inside,
 drawn as an outline. Edit and Filter commands (clear, fill, flips, recolor,
