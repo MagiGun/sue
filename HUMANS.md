@@ -1429,6 +1429,36 @@ Once a canvas is open:
   editable: the Object tool drags its ends, and Tool Property sets how many
   lines, how wide, a new scatter and the drawing color. Filter, Render has focus lines, speed lines and screentone, and
   Layer, New Layer, Tone makes a layer of tone.
+- **Make and cut comic frames:** Layer, New Layer, **Frame Border Folder**
+  starts with one frame on the page's inner border (or over the whole
+  canvas) and hands you the cutting tool: drag across the frame to divide
+  it. Tool Property's **Dividing line** cuts along a straight line, a
+  polyline or a curve. For the last two click the points, and finish with
+  Enter or a second click on the last point; Backspace or the right button
+  takes a point back, Esc gives up. **Dividing method** keeps both panels
+  in one folder, makes a second folder with a copy of the layers, or makes
+  an empty one. The gutters are those of Settings, Layer/Frame, until you
+  change them in Tool Property. Rectangle Frame also draws ellipses and
+  polygons, and **Adjust angle after fixed** lets you turn the frame before
+  you click to fix it. Polyline frame has a smooth **Curve**.
+- **Change frames later:** click a panel with the Object tool (O). Drag a
+  border and the panels beside it follow, with the gutter kept; **Keep
+  gutters aligned** in Tool Property says which ones. Drag a corner to move
+  it, the handle above the panel to turn it, or one of the small handles
+  outside its corners to resize it. The triangles extend the panel to the
+  next one or the edge of the page.
+  Tool Property has the line's width, color and anti-aliasing for the panels
+  picked.
+- **The inner border of a page:** View, **Crop Marks/Inner Border
+  Settings** sets the bleed, and the size and offset of the inner border,
+  with the lines shown on the canvas as you type. The same rows are in New
+  (Show all comic settings) and in Edit, Canvas Properties.
+- **Balloons with their words:** type in a balloon, or draw a balloon round
+  words that are there, and the two stay together. The Object tool moves a
+  balloon with its words and tails; drag a handle to resize the balloon, the
+  tip of a tail to point it elsewhere, or hold Shift to move only the words.
+  While you type, the buttons under the words open their settings, keep
+  them or drop them.
 - **Frames, balloons, text and rulers in Tool Property:** a frame drawn
   with the Frame Border tool lands in a frame folder of its own, masked to
   the panel, holding a paper background, a layer to draw on and the

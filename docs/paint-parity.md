@@ -40,7 +40,7 @@ rows are at the end.
 | Layers | 27 | 0 | 0 | 100 |
 | Selection | 11 | 0 | 0 | 100 |
 | Rulers and symmetry | 8 | 0 | 0 | 100 |
-| Comics: frames, balloons and webtoons | 15 | 0 | 0 | 100 |
+| Comics: frames, balloons and webtoons | 22 | 0 | 0 | 100 |
 | Story: multi-page works (EX) | 13 | 1 | 0 | 96 |
 | Animation | 29 | 0 | 0 | 100 |
 | Tools and drawing | 44 | 3 | 0 | 97 |
@@ -55,7 +55,7 @@ rows are at the end.
 | Preferences and settings | 7 | 0 | 0 | 100 |
 | File formats | 9 | 5 | 0 | 82 |
 | Sue's own, beyond Clip Studio | 11 | 0 | 0 | 100 |
-| **All of Sue Paint** | 398 | 18 | 2 | 97 |
+| **All of Sue Paint** | 405 | 18 | 2 | 97 |
 
 A row counts 1 as `done`, half as `partial` and 0 as `missing`:
 percent = (done + partial / 2) / (done + partial + missing) x 100,
@@ -322,6 +322,13 @@ The order of work is the plan at the end.
 | Balloon sub tool set (rounded, ellipse, curve, tails) | Tool | done | Ellipse, rounded rectangle, cloud, flash, curve, polyline, Balloon pen, tail and thought balloon tail |
 | Polyline frame | Frame Border tool | done | Click the corners; Enter or the first corner again closes it |
 | Edit panels with the Object tool | Object tool | done | Drag a corner, or a panel to move it |
+| Frames as ellipse or polygon, turned before they are fixed | Frame Border tool | done | Figure, Number of sides and Adjust angle after fixed in Tool Property; Polyline frame can be smooth |
+| Divide frames along a polyline or a curve | Frame Border tool | done | Divide Frame Folder and Divide frame border, with the cut shown on the canvas first |
+| Dividing method and gutters from Preferences | Frame Border tool | done | One folder, a copy of the inside layers or an empty folder |
+| Move a border with its neighbors, extend, turn and resize panels | Object tool | done | Keep gutters aligned: none, all, or horizontal and adjacent |
+| Line width, color and anti-aliasing per panel | Object tool | done | Also for panels that share one folder |
+| Crop Marks/Inner Border Settings | View | done | Bleed, and size and offset of the inner border; also in New and Canvas Properties |
+| Balloon, words and tails move together | Object tool | done | Shift moves the words alone; a handle resizes, a tip moves one tail |
 | Saturated line and Speed line tools | Figure tool | done | Each on an effect line layer that stays editable: the Object tool moves its ends, Tool Property sets lines, width, scatter and color |
 | Tone layers and the Layer Property tone | Layer > New Layer > Tone | done | Halftone dots at the frequency and angle you choose |
 | Webtoon canvas and Export Webtoon | File > New, Special Export | done | |
