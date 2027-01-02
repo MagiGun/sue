@@ -6,7 +6,8 @@
 
 use std::cell::Cell;
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, OnceLock};
 
 use sue_core::EntityId;
 use sue_platform::{CanvasGpu, MeshJob, PAGE, Page, PageKind};
@@ -25,6 +26,18 @@ pub struct LayerMesh {
     /// The layer's pixels drawn, `[x0, y0, x1, y1]`; the layer shows
     /// nothing outside them.
     pub rect: [u32; 4],
+    /// What it is made of. The next preview with the same one sends the
+    /// GPU nothing but its parameters.
+    pub solid: Arc<Solid>,
+    /// The program's parameters.
+    pub params: Vec<[f32; 4]>,
+    /// The side of the shadow map, if any.
+    pub shadow: Option<u32>,
+}
+
+/// The triangles of a [`LayerMesh`].
+#[derive(Debug, Default)]
+pub struct Solid {
     /// Floats a vertex takes, a multiple of 4.
     pub stride: u32,
     /// The vertices.
@@ -33,12 +46,20 @@ pub struct LayerMesh {
     pub indices: Vec<u32>,
     /// Lines on the surface.
     pub guides: Vec<[f32; 8]>,
-    /// The program's parameters.
-    pub params: Vec<[f32; 4]>,
-    /// The side of the shadow map, if any.
-    pub shadow: Option<u32>,
     /// A table of floats the program reads, its size and values.
     pub relief: Option<([u32; 2], Arc<Vec<f32>>)>,
+    /// Names it to the GPU, once it was sent (see [`MeshJob::solid`]).
+    pub(crate) number: OnceLock<u64>,
+}
+
+impl Solid {
+    /// Its number, no other solid's.
+    fn number(&self) -> u64 {
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        *self
+            .number
+            .get_or_init(|| NEXT.fetch_add(1, Ordering::Relaxed))
+    }
 }
 
 /// The preview a compositor shows and the pages it is drawn in.
@@ -118,7 +139,8 @@ impl GpuCompositor {
         }
         self.preview.ready = false;
         let (key, source) = mesh.program;
-        if !gpu.mesh_ready(key, source, mesh.stride)? {
+        let solid = &mesh.solid;
+        if !gpu.mesh_ready(key, source, solid.stride)? {
             return Ok(());
         }
         // In the layer's own pixels (a 3D layer is the canvas's size).
@@ -175,13 +197,14 @@ impl GpuCompositor {
                 key,
                 &MeshJob {
                     rect: [x0, y0, x1, y1],
-                    stride: mesh.stride,
-                    vertices: &mesh.vertices,
-                    indices: &mesh.indices,
-                    guides: &mesh.guides,
+                    solid: solid.number(),
+                    stride: solid.stride,
+                    vertices: &solid.vertices,
+                    indices: &solid.indices,
+                    guides: &solid.guides,
                     params: &mesh.params,
                     shadow: mesh.shadow,
-                    relief: mesh
+                    relief: solid
                         .relief
                         .as_ref()
                         .map(|(size, values)| (*size, values.as_slice())),

@@ -774,15 +774,17 @@ impl Camera {
     /// camera's own axes (across, up, away).
     fn see(&self, p: [f32; 3]) -> ([f32; 3], [f32; 3]) {
         let world = [0, 1, 2].map(|axis| (p[axis] - self.middle[axis]) * self.scale);
+        (world, self.axes(world))
+    }
+
+    /// World point `world` in the camera's own axes.
+    fn axes(&self, world: [f32; 3]) -> [f32; 3] {
         let rel = sub(world, self.eye);
-        (
-            world,
-            [
-                dot(rel, self.right),
-                dot(rel, self.up),
-                dot(rel, self.forward),
-            ],
-        )
+        [
+            dot(rel, self.right),
+            dot(rel, self.up),
+            dot(rel, self.forward),
+        ]
     }
 
     /// Camera axes to canvas pixels, with the distance kept.
@@ -1425,10 +1427,16 @@ pub fn render_model(
     size: [u32; 2],
     place: &Placement,
 ) -> Option<Buffers> {
-    Some(match shape_of(model, place)? {
-        Shape::Surface(surface, frame) => render_surface(&surface, view, size, frame),
-        Shape::Flat(mesh, frame) => render_framed(&mesh, view, size, Some(frame)),
-    })
+    Some(render_shape(&shape_of(model, place)?, view, size))
+}
+
+/// Renders what a model is drawn from as `view` sees it on a `size`
+/// canvas.
+fn render_shape(shape: &Shape, view: &View3D, size: [u32; 2]) -> Buffers {
+    match shape {
+        Shape::Surface(surface, frame) => render_surface(surface, view, size, *frame),
+        Shape::Flat(mesh, frame) => render_framed(mesh, view, size, Some(*frame)),
+    }
 }
 
 /// What a model is drawn from, placed, with the middle and size that

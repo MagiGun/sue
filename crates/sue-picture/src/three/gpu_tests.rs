@@ -63,7 +63,7 @@ fn gpu_preview(model: &Entity, view: &View3D, size: [u32; 2], hollows: bool) -> 
     with_gpu(|canvas| {
         let (key, source) = mesh.program;
         while !canvas
-            .mesh_ready(key, source, mesh.stride)
+            .mesh_ready(key, source, mesh.solid.stride)
             .expect("the mesh program compiles")
         {
             std::thread::yield_now();
@@ -78,13 +78,15 @@ fn gpu_preview(model: &Entity, view: &View3D, size: [u32; 2], hollows: bool) -> 
                 key,
                 &sue_platform::MeshJob {
                     rect: mesh.rect,
-                    stride: mesh.stride,
-                    vertices: &mesh.vertices,
-                    indices: &mesh.indices,
-                    guides: &mesh.guides,
+                    solid: 0,
+                    stride: mesh.solid.stride,
+                    vertices: &mesh.solid.vertices,
+                    indices: &mesh.solid.indices,
+                    guides: &mesh.solid.guides,
                     params: &mesh.params,
                     shadow: mesh.shadow,
                     relief: mesh
+                        .solid
                         .relief
                         .as_ref()
                         .map(|(size, values)| (*size, values.as_slice())),
@@ -411,12 +413,13 @@ fn textured_metal_preview_matches_software_between_vertices() {
     .unwrap();
     assert_eq!(mesh.params[14][0], -1.);
     assert_eq!(mesh.params[16], [0., 2., 2., 0.]);
-    let (_, pixels) = mesh.relief.as_ref().unwrap();
+    let (_, pixels) = mesh.solid.relief.as_ref().unwrap();
     assert_eq!(pixels.as_slice(), &[255., 65280., 16711680., 16777215.]);
     // One 2 by 2 picture drives all three maps. Reading only the
     // corners of the square would produce the same gray at all four.
     assert!(
-        mesh.vertices
+        mesh.solid
+            .vertices
             .as_chunks::<16>()
             .0
             .iter()
@@ -441,9 +444,9 @@ fn holes_in_a_picture_show_on_the_gpu() {
     let mesh = layer_mesh(sue_core::EntityId::default(), &model, &view, size, &place).unwrap();
     // Four colors, then how solid each of them is.
     assert_eq!(mesh.params[16], [0., 2., 2., 4.]);
-    let (_, pixels) = mesh.relief.as_ref().unwrap();
+    let (_, pixels) = mesh.solid.relief.as_ref().unwrap();
     assert_eq!(pixels[4..8], [0., 1., 128. / 255., 1.]);
-    let vertices = mesh.vertices.as_chunks::<16>().0;
+    let vertices = mesh.solid.vertices.as_chunks::<16>().0;
     assert!(vertices.iter().all(|v| v[3] == (1 + (31 << 18)) as f32));
     let bare = View3D {
         floor: false,

@@ -2037,6 +2037,7 @@ fn finish_fragment(@builtin(position) at: vec4<f32>) -> @location(0) vec4<f32> {
         // rectangle is that square.
         let job = MeshJob {
             rect: [PAGE, 0, 2 * PAGE, PAGE],
+            solid: 0,
             stride: 8,
             vertices: &vertices,
             indices: &[0, 1, 2, 3, 4, 5],
@@ -2075,6 +2076,28 @@ fn finish_fragment(@builtin(position) at: vec4<f32>) -> @location(0) vec4<f32> {
         // A job that names no program, or a malformed one, is refused.
         assert!(canvas.draw_mesh(8, &job).is_err());
         assert!(canvas.draw_mesh(7, &MeshJob { stride: 6, ..job }).is_err());
+        // A job with the last one's number is drawn from what is there
+        // already, one with another number or none from its own.
+        let far = &vertices[24..];
+        let first = |canvas: &mut GpuCanvas, solid, vertices: &[f32]| {
+            let job = MeshJob {
+                solid,
+                vertices,
+                indices: &[0, 1, 2],
+                ..job
+            };
+            canvas.draw_mesh(7, &job).expect("drawn");
+            canvas.read_mesh([2, 1]).expect("read")[..4].to_vec()
+        };
+        let (blue, red) = ([0, 0, 255, 255], [255, 0, 0, 255]);
+        assert_eq!(first(&mut canvas, 3, &vertices), blue);
+        assert_eq!(first(&mut canvas, 3, far), blue, "the one of number 3");
+        assert_eq!(first(&mut canvas, 4, far), red);
+        assert_eq!(first(&mut canvas, 0, &vertices), blue);
+        assert_eq!(first(&mut canvas, 0, far), red);
+        assert_eq!(first(&mut canvas, 4, &vertices), blue, "none kept since");
+        canvas.mesh_done();
+        assert_eq!(first(&mut canvas, 4, far), red, "given back");
     }
 
     #[test]

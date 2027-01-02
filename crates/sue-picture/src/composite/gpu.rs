@@ -45,7 +45,7 @@ mod filter;
 mod preview;
 
 pub use filter::LayerFilter;
-pub use preview::LayerMesh;
+pub use preview::{LayerMesh, Solid};
 
 /// The program, after the executor's prelude.
 pub const PROGRAM: &str = include_str!("gpu.wgsl");

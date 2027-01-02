@@ -50,6 +50,13 @@ const CANVAS: u64 = u64::MAX - 0x9_0B5E;
 /// A laptop's integrated GPU has several times the units of the latter.
 pub const MARGIN: f64 = 2.0;
 
+/// The same for a picture with a 3D layer: all but a GPU much slower at
+/// compositing will do. Turning or posing a figure on a 2400 by 1800
+/// picture with four processor cores took the small Radeon above 17 ms a
+/// frame and the processor 38, while the two are a few milliseconds
+/// apart at compositing a stroke.
+pub const MARGIN_3D: f64 = 0.5;
+
 /// What the measurement found.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Measured {
@@ -67,7 +74,13 @@ impl Measured {
     /// Whether the GPU won by [`MARGIN`].
     #[must_use]
     pub fn gpu_wins(&self) -> bool {
-        gpu_wins(self.cpu, self.gpu)
+        self.gpu_wins_by(MARGIN)
+    }
+
+    /// Whether the GPU was at least `margin` times as fast.
+    #[must_use]
+    pub fn gpu_wins_by(&self, margin: f64) -> bool {
+        gpu_wins_by(margin, self.cpu, self.gpu)
     }
 
     /// How many times faster the GPU was (below 1: slower).
@@ -78,10 +91,10 @@ impl Measured {
 }
 
 /// Whether a GPU that took `gpu` for what the processor did in `cpu` is
-/// faster by [`MARGIN`].
+/// at least `margin` times as fast.
 #[must_use]
-pub fn gpu_wins(cpu: Duration, gpu: Duration) -> bool {
-    gpu.as_secs_f64() * MARGIN <= cpu.as_secs_f64() && !gpu.is_zero()
+pub fn gpu_wins_by(margin: f64, cpu: Duration, gpu: Duration) -> bool {
+    gpu.as_secs_f64() * margin <= cpu.as_secs_f64() && !gpu.is_zero()
 }
 
 /// How many times auto measures a discrete GPU again after it lost (a
@@ -385,6 +398,7 @@ mod tests {
     #[test]
     fn the_gpu_must_win_by_the_margin() {
         let ms = Duration::from_millis;
+        let gpu_wins = |cpu, gpu| gpu_wins_by(MARGIN, cpu, gpu);
         assert!(gpu_wins(ms(30), ms(10)));
         assert!(gpu_wins(ms(20), ms(10)));
         assert!(!gpu_wins(ms(19), ms(10)));
@@ -402,6 +416,17 @@ mod tests {
         };
         assert!(measured.gpu_wins());
         assert!((measured.speedup() - 4.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_picture_with_3d_takes_any_gpu_not_much_slower() {
+        let ms = Duration::from_millis;
+        let wins = |cpu, gpu| gpu_wins_by(MARGIN_3D, cpu, gpu);
+        // The Radeon of a Ryzen 7000, and one not as fast as it.
+        assert!(wins(ms(24), ms(20)));
+        assert!(wins(ms(24), ms(40)));
+        assert!(!wins(ms(24), ms(60)));
+        assert!(!wins(ms(24), Duration::ZERO));
     }
 
     #[test]

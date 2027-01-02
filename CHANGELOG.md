@@ -17,6 +17,9 @@ follow [Semantic Versioning](https://semver.org/).
   are no longer stretched until an edge of them is dragged.
 - On Linux, windows of their own belong to Sue in the task bar, with its
   icon.
+- Turning, moving and posing 3D models is quicker, most of all on laptops:
+  a picture with a 3D layer now uses small built-in graphics cards too, and
+  a detailed model is made ready once for a drag instead of for each frame.
 
 ## [0.0.91] - 2027-01-01
 

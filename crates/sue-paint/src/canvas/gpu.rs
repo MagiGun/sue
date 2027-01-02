@@ -12,6 +12,12 @@
 //! composites the whole picture on the CPU at once, before the frame is
 //! drawn, so the canvas never shows a stale or blank frame.
 //!
+//! By itself (`auto`) a picture goes to the GPU when a measurement at
+//! launch finds it clearly faster at compositing. A picture with a 3D
+//! layer goes there unless the GPU is much slower at that: a drag of its
+//! camera or a pose is drawn by the GPU then, which takes the processor
+//! several times as long as anything else on a canvas.
+//!
 //! Thumbnails, the navigator's zoom, exports, saving and the eyedropper
 //! keep using the CPU reference; only the screen image moves.
 //!
@@ -171,8 +177,9 @@ enum Why {
     NotThisApi,
     LowSpec,
     Measuring,
-    /// Measured: how many times as fast as the processor.
-    Measured(f64),
+    /// Measured: how many times as fast as the processor, and how many
+    /// were needed.
+    Measured(f64, f64),
     Unmeasured,
 }
 
@@ -194,6 +201,26 @@ enum Path {
     Lost,
     Failed,
     MissingTexture,
+}
+
+/// Whether a picture has a 3D layer, looked up once for each change.
+#[derive(Debug, Default)]
+pub(crate) struct Shows3d(Option<(u64, bool)>);
+
+impl Shows3d {
+    fn of(&mut self, arena: &Arena, picture: sue_core::EntityId) -> bool {
+        let revision = arena.revision();
+        match self.0 {
+            Some((seen, has)) if seen == revision => has,
+            _ => {
+                let has = sue_model::picture::layers(arena, picture)
+                    .iter()
+                    .any(|layer| crate::three::is_3d(arena, *layer));
+                self.0 = Some((revision, has));
+                has
+            }
+        }
+    }
 }
 
 #[derive(Debug, Default)]
@@ -303,13 +330,13 @@ fn explain(on_gpu: bool, why: Why) -> String {
         Why::LowSpec => tr!("canvas-cpu-low-spec"),
         Why::Measuring => tr!("canvas-cpu-measuring"),
         Why::Unmeasured => tr!("canvas-cpu-unmeasured"),
-        Why::Measured(times) if on_gpu => {
+        Why::Measured(times, _) if on_gpu => {
             tr!("canvas-gpu-measured", times = format!("{times:.1}"))
         }
-        Why::Measured(times) => tr!(
+        Why::Measured(times, margin) => tr!(
             "canvas-cpu-measured",
             times = format!("{times:.1}"),
-            margin = format!("{:.1}", gpu_probe::MARGIN)
+            margin = format!("{margin:.1}")
         ),
     }
 }
@@ -437,19 +464,24 @@ fn measured(cx: &mut AppletContext<'_>, opened: bool) -> Option<Result<Measured,
 
 impl GpuShows {
     /// Whether the setting, the device and the measurement let pictures
-    /// composite on the GPU, asked for the tab with GPU canvas `key`;
-    /// notes why for Settings.
-    fn wanted(&mut self, cx: &mut AppletContext<'_>, key: Option<u64>) -> (bool, Why) {
+    /// composite on the GPU, asked for the tab with GPU canvas `key`,
+    /// whose picture has a 3D layer or not (`three`).
+    fn wanted(&mut self, cx: &mut AppletContext<'_>, key: Option<u64>, three: bool) -> (bool, Why) {
         // A tab not asked about before: a picture opened.
         let opened = key.is_some_and(|key| self.asked.insert(key));
         let suits = cx.textures.canvas_gpu_suits();
         let setting = cx.rice().get_str(SETTING).unwrap_or("auto").to_owned();
-        let (on_gpu, why) = match (setting.as_str(), suits) {
+        let margin = if three {
+            gpu_probe::MARGIN_3D
+        } else {
+            gpu_probe::MARGIN
+        };
+        match (setting.as_str(), suits) {
             ("off", _) => (false, Why::Off),
             (_, None) => (false, Why::NoGpu),
             ("on", Some(_)) => (true, Why::On),
             (_, Some(false)) => (false, Why::NotThisApi),
-            _ if cx.view.profile == sue_rice::HardwareProfile::LegacyLowSpec => {
+            _ if cx.view.profile == sue_rice::HardwareProfile::LegacyLowSpec && !three => {
                 (false, Why::LowSpec)
             }
             _ => match measured(cx, opened) {
@@ -457,12 +489,13 @@ impl GpuShows {
                     self.waiting = true;
                     (false, Why::Measuring)
                 }
-                Some(Ok(measured)) => (measured.gpu_wins(), Why::Measured(measured.speedup())),
+                Some(Ok(measured)) => (
+                    measured.gpu_wins_by(margin),
+                    Why::Measured(measured.speedup(), margin),
+                ),
                 Some(Err(_)) => (false, Why::Unmeasured),
             },
-        };
-        set_status(on_gpu, why);
-        (on_gpu, why)
+        }
     }
 }
 
@@ -492,7 +525,13 @@ impl SuePaint {
             }
             return;
         }
-        let (wanted, why) = self.gpu.wanted(cx, key);
+        let three = (self.docs.get_mut(index))
+            .is_some_and(|doc| doc.shows_3d.of(&cx.world.arena, doc.picture));
+        let (wanted, why) = self.gpu.wanted(cx, key, three);
+        // Settings tells of the picture worked on.
+        if index == self.active {
+            set_status(wanted, why);
+        }
         let fits = self
             .picture_size(index, &cx.world.arena)
             .is_none_or(super::large::fits_gpu);
@@ -754,6 +793,28 @@ mod report_tests {
         change.apply(&mut arena).unwrap();
         super::super::large::keep(&arena, &mut screen, false, Some(&mut saved));
         assert_ne!(saved, screen.display().2);
+    }
+
+    #[test]
+    fn a_picture_shows_3d_from_its_first_3d_layer_to_its_last() {
+        use sue_core::ReversibleTransaction;
+        let mut arena = Arena::new();
+        let (mut make, picture) = crate::doc::create(&crate::doc::NewPicture {
+            width: 8,
+            height: 4,
+            ..Default::default()
+        })
+        .unwrap();
+        make.apply(&mut arena).unwrap();
+        let mut shows = Shows3d::default();
+        assert!(!shows.of(&arena, picture));
+        let figure = crate::figure::new_model("Figure");
+        let (mut add, _) =
+            crate::three::new_layer(&arena, picture, None, "Figure", figure).unwrap();
+        add.apply(&mut arena).unwrap();
+        assert!(shows.of(&arena, picture));
+        add.revert(&mut arena).unwrap();
+        assert!(!shows.of(&arena, picture));
     }
 
     #[test]

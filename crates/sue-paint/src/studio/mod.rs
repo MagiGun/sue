@@ -185,6 +185,8 @@ pub(crate) struct Doc {
     /// The path this tab took, independent of the launch-wide graphics
     /// preference. No pixels or GPU handles here.
     pub canvas_report: crate::canvas::gpu::CanvasReport,
+    /// Whether its picture has a 3D layer.
+    pub shows_3d: crate::canvas::gpu::Shows3d,
     /// Its vector lines as sharp as the screen (see
     /// [`crate::canvas::crisp`]).
     pub sharp: crate::canvas::crisp::Tiles,
@@ -222,6 +224,7 @@ impl Doc {
             window: None,
             gpu_key: crate::canvas::gpu::next_key(),
             canvas_report: Default::default(),
+            shows_3d: Default::default(),
             sharp: Default::default(),
             endless: None,
         }
@@ -937,6 +940,8 @@ pub struct SuePaint {
     /// The 3D layer a drag shows drawn on the GPU in place of its pixels
     /// (`None` once the drag ends).
     pub(crate) gpu_preview: Option<EntityId>,
+    /// The model a 3D drag draws, made ready once.
+    pub(crate) held_3d: crate::three::gpu::Kept,
     /// A 3D drag was taken back (Esc) while its control in Tool Property
     /// is still held: the control changes nothing until it is let go.
     pub(crate) three_held_back: bool,
@@ -1346,6 +1351,7 @@ impl Default for SuePaint {
             actor_draft: None,
             quick_shown: None,
             gpu_preview: None,
+            held_3d: crate::three::gpu::Kept::default(),
             three_held_back: false,
             pending_place: None,
             pending_shape: None,
