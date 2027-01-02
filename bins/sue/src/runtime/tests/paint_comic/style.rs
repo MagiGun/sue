@@ -69,20 +69,8 @@ fn object_edits_one_panels_width_color_and_anti_aliasing() {
     assert_eq!(lines(&loaded, line), expected);
     let raster = doc::raster(&loaded, line).unwrap();
     let pixels = raster.bytes().unwrap();
-    assert!(
-        pixels
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .any(|p| *p == [202, 40, 16, 255])
-    );
-    assert!(
-        pixels
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .any(|p| *p == [0, 0, 0, 255])
-    );
+    assert!(pixels.as_chunks::<4>().0.contains(&[202, 40, 16, 255]));
+    assert!(pixels.as_chunks::<4>().0.contains(&[0, 0, 0, 255]));
     for _ in 0..3 {
         driver.command("edit.undo");
     }
