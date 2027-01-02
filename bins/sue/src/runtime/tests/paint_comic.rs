@@ -1438,7 +1438,7 @@ fn frame_border_full_canvas_can_mix_shared_and_independent_cuts() {
 fn choose_division_shape(driver: &mut PaintDriver, shape: &str) {
     driver.click_text("Tool Property");
     let label = driver
-        .rect_of("Shape of division")
+        .rect_of("Dividing line")
         .expect("division properties");
     let beside = |text: &str| {
         driver

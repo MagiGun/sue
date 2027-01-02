@@ -123,3 +123,40 @@ fn box_and_turn_do_not_destroy_a_curve_or_shift_the_fixed_corner() {
             .all(|(a, b)| (a - b).abs() < 0.001)
     );
 }
+
+/// The many points a curved cut leaves on one side are no handles; the
+/// corners and the straight sides of both halves still are.
+#[test]
+fn a_side_cut_along_a_curve_has_no_handles_of_its_own() {
+    let page = rect(20., 20., 560., 400.);
+    for clicks in [
+        vec![[40., 260.], [160., 190.], [260., 280.], [480., 220.]],
+        vec![[-10., 120.], [300., 300.], [610., 90.]],
+        vec![
+            [30., 180.],
+            [180., 290.],
+            [300., 130.],
+            [420., 300.],
+            [570., 160.],
+        ],
+    ] {
+        let path = manga::smooth_open(&clicks, 12);
+        for half in manga::divide_along(&page, &path, 8.).unwrap() {
+            let corners = corners(&half).map(|i| half[i]).collect::<Panel>();
+            assert_eq!(corners.len(), 4, "{corners:?} of {half:?}");
+            for reach in [0.5, 4., 9.] {
+                let marks = marks_for(&half, reach, [600, 440]);
+                let of = |kind: fn(&Grip) -> bool| marks.iter().filter(|m| kind(&m.grip)).count();
+                assert_eq!(of(|g| matches!(g, Grip::Edge(_))), 3);
+                assert_eq!(of(|g| matches!(g, Grip::Size { .. })), 4);
+            }
+        }
+    }
+    // Every click of a jagged line stays a corner, however close.
+    let jagged = (0..14).map(|i| [8. + 45. * i as f32, 200. + (i % 2) as f32 * 24.]);
+    let path = jagged.collect::<Vec<_>>();
+    for half in manga::divide_along(&page, &path, 4.).unwrap() {
+        let corners = corners(&half).map(|i| half[i]).collect::<Panel>();
+        assert_eq!(corners, half);
+    }
+}

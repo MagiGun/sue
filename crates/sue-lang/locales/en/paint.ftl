@@ -7964,7 +7964,7 @@ frame-drag-hint = Drag to draw the frame. Hold Shift for equal width and height.
 frame-ellipse = Ellipse frame
 frame-polygon = Polygon frame
 
-frame-division-shape = Shape of division
+frame-division-shape = Dividing line
 frame-path-hint = Add points, then double-click the last point or press Enter to divide. Right-click or press Backspace to remove a point. Esc cancels.
 frame-invalid-cut = Cross one panel without doubling back, or try a narrower gutter.
 frame-cut-remove-point = Remove last point

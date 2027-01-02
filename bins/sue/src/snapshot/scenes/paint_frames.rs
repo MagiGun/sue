@@ -51,6 +51,16 @@ fn pick(tour: &mut Tour<'_>, command: &str) {
     tour.settle();
 }
 
+/// Chooses `wanted` in the row of Tool Property that stands at `now`: a
+/// narrow palette shows a row of options as a list.
+fn choose(tour: &mut Tour<'_>, now: &str, wanted: &str) -> Result<(), String> {
+    if click(tour, wanted).is_err() {
+        click(tour, now)?;
+        click(tour, wanted)?;
+    }
+    Ok(())
+}
+
 /// Every scene, on a comic page of its own.
 pub(super) fn scenes(tour: &mut Tour<'_>) -> Result<(), String> {
     tour.runtime
@@ -76,7 +86,7 @@ pub(super) fn scenes(tour: &mut Tour<'_>) -> Result<(), String> {
         middle + vec2(-70.0, 150.0),
     );
     tour.settle();
-    click(tour, "Curve")?;
+    choose(tour, "Straight line", "Curve")?;
     for by in [vec2(-20.0, 12.0), vec2(50.0, -22.0), vec2(110.0, 26.0)] {
         press(tour, middle + by, PointerButton::Primary);
     }
@@ -92,20 +102,11 @@ pub(super) fn scenes(tour: &mut Tour<'_>) -> Result<(), String> {
     drag(tour, edge, edge - vec2(50.0, 0.0));
     tour.settle();
     tour.shoot("frames-moved")?;
-    // Frames of other shapes, one still turning.
-    pick(tour, "subtool.frame_border.Rectangle_Frame");
-    click(tour, "Ellipse")?;
-    drag(tour, middle - vec2(60.0, 40.0), middle + vec2(50.0, 50.0));
-    tour.settle();
-    click(tour, "Polygon")?;
-    click(tour, "Adjust angle after fixed")?;
-    drag(tour, middle + vec2(80.0, 30.0), middle + vec2(180.0, 120.0));
-    hover(tour, middle + vec2(200.0, 90.0));
-    tour.shoot("frames-turning")?;
-    press(tour, middle + vec2(200.0, 90.0), PointerButton::Primary);
-    tour.shoot("frames-shapes")?;
+    press(tour, middle + vec2(150.0, 200.0), PointerButton::Primary);
+    tour.shoot("frames-curved")?;
+    press(tour, middle - vec2(220.0, 0.0), PointerButton::Primary);
     // A balloon with words and a tail.
-    let at = middle - vec2(130.0, 60.0);
+    let at = middle - vec2(220.0, 70.0);
     pick(tour, "tool.pick.balloon");
     drag(tour, at - vec2(55.0, 40.0), at + vec2(55.0, 40.0));
     tour.settle();
@@ -125,13 +126,27 @@ pub(super) fn scenes(tour: &mut Tour<'_>) -> Result<(), String> {
     tour.shoot("frames-balloon")?;
     // The selection turns with what it holds.
     pick(tour, "tool.selection");
-    drag(tour, middle - vec2(60.0, 60.0), middle + vec2(60.0, 40.0));
+    drag(tour, at - vec2(70.0, 50.0), at + vec2(90.0, 125.0));
     tour.settle();
     pick(tour, "edit.transform.free");
-    let corner = mark(tour, "mark.transform.corner.2", middle + vec2(60.0, 40.0))?;
-    drag(tour, corner, corner + vec2(50.0, 30.0));
+    let corner = mark(tour, "mark.transform.corner.2", at + vec2(90.0, 125.0))?;
+    drag(tour, corner, corner + vec2(30.0, 40.0));
     tour.settle();
     key(tour, Key::Enter, Modifiers::NONE);
     tour.shoot("frames-selection")?;
+    // Frames of other shapes, one still turning.
+    let at = middle + vec2(-230.0, 180.0);
+    pick(tour, "select.none");
+    pick(tour, "subtool.frame_border.Rectangle_Frame");
+    choose(tour, "Rectangle", "Ellipse")?;
+    drag(tour, at - vec2(110.0, 30.0), at + vec2(-10.0, 60.0));
+    tour.settle();
+    choose(tour, "Ellipse", "Polygon")?;
+    click(tour, "Adjust angle after fixed")?;
+    drag(tour, at + vec2(10.0, -30.0), at + vec2(100.0, 60.0));
+    hover(tour, at + vec2(110.0, 40.0));
+    tour.shoot("frames-turning")?;
+    press(tour, at + vec2(110.0, 40.0), PointerButton::Primary);
+    tour.shoot("frames-shapes")?;
     Ok(())
 }

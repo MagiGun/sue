@@ -60,21 +60,32 @@ fn matches_point(a: [f32; 2], b: [f32; 2]) -> bool {
     (a[0] - b[0]).abs() < 0.025 && (a[1] - b[1]).abs() < 0.025
 }
 
-fn ellipse(points: &Panel) -> bool {
+/// A regular polygon, stretched and turned in any way.
+fn regular(points: &Panel) -> bool {
     let n = points.len();
-    if n <= 32 || !n.is_multiple_of(4) {
+    if n < 3 {
         return false;
     }
-    // The first and second quarter points give the two basis vectors,
-    // even after rotating the ellipse.
-    let center = [0, 1].map(|k| (points[0][k] + points[n / 2][k]) * 0.5);
+    let center =
+        [0, 1].map(|k| (points.iter().map(|p| f64::from(p[k])).sum::<f64>() / n as f64) as f32);
+    // The first point and the one nearest a quarter on give the two basis
+    // vectors, even after rotating the figure.
+    let quarter = (n / 4).max(1);
+    let angle = |i: usize| (TAU * i as f32 / n as f32).sin_cos();
+    let (sin, cos) = angle(quarter);
+    let base = [0, 1].map(|k| {
+        let first = points[0][k] - center[k];
+        (first, (points[quarter][k] - center[k] - first * cos) / sin)
+    });
     points.iter().enumerate().all(|(i, p)| {
-        let (sin, cos) = (TAU * i as f32 / n as f32).sin_cos();
-        let q = [0, 1].map(|k| {
-            center[k] + (points[0][k] - center[k]) * cos + (points[n / 4][k] - center[k]) * sin
-        });
+        let (sin, cos) = angle(i);
+        let q = [0, 1].map(|k| center[k] + base[k].0 * cos + base[k].1 * sin);
         matches_point(*p, q)
     })
+}
+
+fn ellipse(points: &Panel) -> bool {
+    points.len() > 32 && points.len().is_multiple_of(4) && regular(points)
 }
 
 fn anchors(points: &Panel) -> Option<Panel> {
@@ -89,16 +100,71 @@ fn anchors(points: &Panel) -> Option<Panel> {
         .then_some(knots)
 }
 
+/// Whether the whole outline is an ellipse or one smooth curve.
+pub(super) fn is_smooth(panel: &Panel) -> bool {
+    ellipse(panel) || anchors(panel).is_some()
+}
+
+/// Which points are steps of a curve the panel was cut along: eight or
+/// more short sides in a row whose turning changes little by little.
+fn steps_of_curves(panel: &Panel) -> Vec<bool> {
+    let n = panel.len();
+    let [l, t, r, b] = super::bounds(panel);
+    let short = (r - l).max(b - t) / 7.0;
+    let side = |i: usize| Pos2::from(panel[(i + 1) % n]) - Pos2::from(panel[i % n]);
+    let is_short = |i: usize| side(i).length() < short;
+    let mut run = vec![false; n];
+    let first = (0..n).find(|&i| !is_short(i)).unwrap_or(0);
+    let mut from = first;
+    for i in first..=first + n {
+        if i < first + n && is_short(i) {
+            continue;
+        }
+        if i - from >= 8 {
+            (from..i).for_each(|i| run[i % n] = true);
+        }
+        from = i + 1;
+    }
+    let turn = |i: usize| {
+        let (back, on) = (side(i + n - 1), side(i));
+        (back.x * on.y - back.y * on.x)
+            .atan2(back.dot(on))
+            .to_degrees()
+    };
+    let sides = |i: usize| (run[(i + n - 1) % n], run[i % n]);
+    // The corner at the end of a run says nothing about the points in it.
+    let goes_on = |i: usize, j: usize| {
+        let inside = sides(j) == (true, true);
+        inside && (turn(i) - turn(j)).abs() < 65.0
+    };
+    (0..n)
+        .map(|i| match sides(i) {
+            (true, true) => goes_on(i, i + n - 1) || goes_on(i, i + 1),
+            // Where a curve goes on as a straight line.
+            (true, false) | (false, true) => turn(i).abs() < 20.0,
+            (false, false) => false,
+        })
+        .collect()
+}
+
 /// Editable corner indices. Never offer individual samples of an ellipse
 /// or a curve as handles, since dragging one would leave a spike.
 pub(crate) fn corners(panel: &Panel) -> impl Iterator<Item = usize> {
-    let end = if ellipse(panel) { 0 } else { panel.len() };
-    let step = if end > 0 && anchors(panel).is_some() {
-        STEPS
+    let (end, step) = if ellipse(panel) {
+        (0, 1)
+    } else if anchors(panel).is_some() {
+        (panel.len(), STEPS)
     } else {
-        1
+        (panel.len(), 1)
     };
-    (0..end).step_by(step)
+    let cut = if step == 1 && end > 8 && !regular(panel) {
+        steps_of_curves(panel)
+    } else {
+        Vec::new()
+    };
+    (0..end)
+        .step_by(step)
+        .filter(move |&i| !cut.get(i).is_some_and(|step| *step))
 }
 
 /// Deform a smooth path through its anchors or move one straight corner.

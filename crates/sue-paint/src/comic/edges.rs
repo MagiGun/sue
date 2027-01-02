@@ -5,7 +5,7 @@ mod geometry;
 #[cfg(test)]
 mod tests;
 
-use super::shapes::corners;
+use super::shapes::{corners, is_smooth};
 use super::styles::reshaped;
 use super::{ComicEdit, Edit, bounds};
 use crate::canvas::marks;
@@ -45,8 +45,15 @@ fn marks_for(panel: &Panel, reach: f32, size: [u32; 2]) -> Vec<Mark> {
     let centre = middle(rect);
     let mut marks = Vec::new();
     let vertices = corners(panel).collect::<Vec<_>>();
-    if !vertices.is_empty() && vertices.len() == panel.len() {
-        for edge in sides(panel).filter(|e| e.length > reach * 3.) {
+    let smooth = is_smooth(panel);
+    if !smooth {
+        // Only a side between two corners can slide, not a step of a curve.
+        let ends = |e: &Edge| {
+            [e.index, (e.index + 1) % panel.len()]
+                .iter()
+                .all(|i| vertices.contains(i))
+        };
+        for edge in sides(panel).filter(|e| e.length > reach * 3. && ends(e)) {
             let at = edge.middle();
             marks.push(Mark {
                 at,
@@ -79,7 +86,7 @@ fn marks_for(panel: &Panel, reach: f32, size: [u32; 2]) -> Vec<Mark> {
         box_corner(pos2(r, b), vec2(1., 1.)),
         box_corner(pos2(l, b), vec2(-1., 1.)),
     ]);
-    if vertices.len() != panel.len() {
+    if smooth {
         marks.extend([
             box_corner(pos2(centre.x, t), vec2(0., -1.)),
             box_corner(pos2(centre.x, b), vec2(0., 1.)),
