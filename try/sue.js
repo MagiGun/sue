@@ -1,10 +1,10 @@
-import { imeUpdate } from './snippets/sue-platform-5070088e0dcfed41/src/web/ime.js';
-import { openMovie } from './snippets/sue-platform-5070088e0dcfed41/src/web/movie.js';
-import * as import1 from "./snippets/sue-platform-5070088e0dcfed41/src/web/ime.js"
-import * as import2 from "./snippets/sue-platform-5070088e0dcfed41/src/web/ime.js"
-import * as import3 from "./snippets/sue-platform-5070088e0dcfed41/src/web/ime.js"
-import * as import4 from "./snippets/sue-platform-5070088e0dcfed41/src/web/movie.js"
-import * as import5 from "./snippets/sue-platform-5070088e0dcfed41/src/web/ime.js"
+import { imeUpdate } from './snippets/sue-platform-16f9ee86fe3c3944/src/web/ime.js';
+import { openMovie } from './snippets/sue-platform-16f9ee86fe3c3944/src/web/movie.js';
+import * as import1 from "./snippets/sue-platform-16f9ee86fe3c3944/src/web/ime.js"
+import * as import2 from "./snippets/sue-platform-16f9ee86fe3c3944/src/web/ime.js"
+import * as import3 from "./snippets/sue-platform-16f9ee86fe3c3944/src/web/ime.js"
+import * as import4 from "./snippets/sue-platform-16f9ee86fe3c3944/src/web/movie.js"
+import * as import5 from "./snippets/sue-platform-16f9ee86fe3c3944/src/web/ime.js"
 
 function __wbg_get_imports() {
     const import0 = {
@@ -95,7 +95,7 @@ function __wbg_get_imports() {
         __wbg_addListener_9c6dc1a2122ca548: function() { return handleError(function (arg0, arg1) {
             arg0.addListener(arg1);
         }, arguments); },
-        __wbg_add_fb4bbe03b2bda228: function() { return handleError(function (arg0, arg1, arg2, arg3, arg4) {
+        __wbg_add_3a0fe77466cae1a0: function() { return handleError(function (arg0, arg1, arg2, arg3, arg4) {
             const ret = arg0.add(arg1, arg2, arg3 !== 0, arg4);
             return ret;
         }, arguments); },
@@ -123,7 +123,7 @@ function __wbg_get_imports() {
             const ret = arg0.arrayBuffer();
             return ret;
         },
-        __wbg_asc_e71395578d8e317e: function(arg0) {
+        __wbg_asc_2ca1fdb6797ec9a5: function(arg0) {
             const ret = arg0.asc;
             return ret;
         },
@@ -133,7 +133,7 @@ function __wbg_get_imports() {
         __wbg_attachShader_9567ae57af6746d5: function(arg0, arg1, arg2) {
             arg0.attachShader(arg1, arg2);
         },
-        __wbg_avcc_7a5ae4a30f7d74f4: function(arg0) {
+        __wbg_avcc_7e509fe6de42eef4: function(arg0) {
             const ret = arg0.avcc;
             return ret;
         },
@@ -361,6 +361,9 @@ function __wbg_get_imports() {
             const ret = arg0.clipboard;
             return ret;
         },
+        __wbg_close_00b9befd86294110: function(arg0) {
+            arg0.close();
+        },
         __wbg_close_3dbb67f6997e08f5: function(arg0) {
             arg0.close();
         },
@@ -370,9 +373,6 @@ function __wbg_get_imports() {
         __wbg_close_92be463b8c21cc92: function() { return handleError(function (arg0) {
             arg0.close();
         }, arguments); },
-        __wbg_close_95057b5e697770fa: function(arg0) {
-            arg0.close();
-        },
         __wbg_code_422d539f5d7bacbb: function(arg0, arg1) {
             const ret = arg1.code;
             const ptr1 = passStringToWasm0(ret, wasm.__wbindgen_malloc_command_export, wasm.__wbindgen_realloc_command_export);
@@ -799,14 +799,14 @@ function __wbg_get_imports() {
         __wbg_finish_31ffb964be7e9749: function(arg0) {
             arg0.finish();
         },
+        __wbg_finish_3e985cfb92caa27e: function() { return handleError(function (arg0) {
+            const ret = arg0.finish();
+            return ret;
+        }, arguments); },
         __wbg_finish_ec1c191f66a895b1: function(arg0, arg1) {
             const ret = arg0.finish(arg1);
             return ret;
         },
-        __wbg_finish_fc6584ea3f17f7f8: function() { return handleError(function (arg0) {
-            const ret = arg0.finish();
-            return ret;
-        }, arguments); },
         __wbg_flush_13b162660ad850d2: function(arg0) {
             arg0.flush();
         },
@@ -1063,7 +1063,7 @@ function __wbg_get_imports() {
             getDataViewMemory0().setInt32(arg0 + 4 * 1, len1, true);
             getDataViewMemory0().setInt32(arg0 + 4 * 0, ptr1, true);
         },
-        __wbg_imeUpdate_df02b32ac87542f3: function(arg0, arg1, arg2, arg3, arg4, arg5, arg6) {
+        __wbg_imeUpdate_97ef6f77126f16eb: function(arg0, arg1, arg2, arg3, arg4, arg5, arg6) {
             imeUpdate(arg0 >>> 0, arg1, arg2, arg3, arg4, arg5, arg6);
         },
         __wbg_includes_9b0dfa946c313621: function(arg0, arg1, arg2) {
@@ -1269,7 +1269,7 @@ function __wbg_get_imports() {
             getDataViewMemory0().setInt32(arg0 + 4 * 1, len1, true);
             getDataViewMemory0().setInt32(arg0 + 4 * 0, ptr1, true);
         },
-        __wbg_lead_a15e2fe0669166ed: function(arg0) {
+        __wbg_lead_23aac76d7fda52ce: function(arg0) {
             const ret = arg0.lead;
             return ret;
         },
@@ -1623,7 +1623,7 @@ function __wbg_get_imports() {
             const ret = arg0.onSubmittedWorkDone();
             return ret;
         },
-        __wbg_openMovie_bac7474878ceab2c: function() { return handleError(function (arg0, arg1, arg2, arg3, arg4) {
+        __wbg_openMovie_0c084bbbf171cb92: function() { return handleError(function (arg0, arg1, arg2, arg3, arg4) {
             const ret = openMovie(arg0 >>> 0, arg1 >>> 0, arg2, arg3, arg4 !== 0);
             return ret;
         }, arguments); },
@@ -2584,7 +2584,7 @@ function __wbg_get_imports() {
         __wbg_submit_077c85cc28e36892: function(arg0, arg1, arg2) {
             arg0.submit(getArrayJsValueViewFromWasm0(arg1, arg2));
         },
-        __wbg_take_527f132ee75b96dc: function(arg0) {
+        __wbg_take_ee7836555279abc1: function(arg0) {
             const ret = arg0.take();
             return ret;
         },
@@ -3050,11 +3050,11 @@ function __wbg_get_imports() {
     return {
         __proto__: null,
         "./sue_bg.js": import0,
-        "./snippets/sue-platform-5070088e0dcfed41/src/web/ime.js": import1,
-        "./snippets/sue-platform-5070088e0dcfed41/src/web/ime.js": import2,
-        "./snippets/sue-platform-5070088e0dcfed41/src/web/ime.js": import3,
-        "./snippets/sue-platform-5070088e0dcfed41/src/web/movie.js": import4,
-        "./snippets/sue-platform-5070088e0dcfed41/src/web/ime.js": import5,
+        "./snippets/sue-platform-16f9ee86fe3c3944/src/web/ime.js": import1,
+        "./snippets/sue-platform-16f9ee86fe3c3944/src/web/ime.js": import2,
+        "./snippets/sue-platform-16f9ee86fe3c3944/src/web/ime.js": import3,
+        "./snippets/sue-platform-16f9ee86fe3c3944/src/web/movie.js": import4,
+        "./snippets/sue-platform-16f9ee86fe3c3944/src/web/ime.js": import5,
     };
 }
 
