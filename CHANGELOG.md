@@ -11,12 +11,19 @@ follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+Raster layers on the Endless Canvas, deep zooms that stay quick, in the
+browser too, and Sue in the shape of a phone for upright videos.
+
 ### Added
 
 - **Record upright videos.** Sue Paint's Window menu has Interface, which
   shows the layout of a computer, a tablet or a phone. Phone also gives
   Sue's window the shape of a phone's screen (9 to 16), and Simple Mode's
   More menu leads back to the computer's own layout.
+- **Raster layers on an Endless Canvas.** New Raster Layer there keeps
+  what you draw as pixels, as fine as the zoom you draw it at, and
+  Rasterize turns a vector layer into one.
+- Vector layers have a mark on their picture in the Layer palette.
 
 ### Fixed
 

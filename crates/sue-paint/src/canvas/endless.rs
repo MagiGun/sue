@@ -35,6 +35,7 @@ pub(crate) mod pen;
 pub(crate) mod pick;
 pub(crate) mod place;
 pub(crate) mod places;
+pub(crate) mod raster;
 mod restyle;
 pub(crate) mod shapes;
 pub(crate) mod sweep;
@@ -86,9 +87,8 @@ pub(crate) struct Plane {
     recent: Vec<(EntityId, Cell, EntityId)>,
     /// The lines in the hand.
     picked: pick::Picked,
-    /// Tools over lines that lifted and are not done yet, the first one
-    /// first.
-    sweeping: VecDeque<sweep::Sweep>,
+    /// What lifted and is no undo step yet, the first one first.
+    late: VecDeque<raster::Late>,
 }
 
 /// The view on its way to another place.
@@ -722,7 +722,7 @@ impl SuePaint {
             self.endless_settle(viewport);
         }
         self.endless_pen_frame(viewport, later, &mut cx.world.arena);
-        if self.endless_sweep_frame(picture, cx) {
+        if self.endless_late_frame(picture, cx) {
             ui.ctx().request_repaint();
         }
         let whole = self

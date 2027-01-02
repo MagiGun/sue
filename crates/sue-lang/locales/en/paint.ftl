@@ -7685,7 +7685,7 @@ endless-export = Export View
 endless-export-as-large = Size
 endless-export-size = { $times }x: { $width } x { $height } px
 endless-export-note = Exports what the canvas shows now as a PNG picture.
-new-endless-note = Zoom in and out for as long as you like. Lines stay sharp.
+new-endless-note = Zoom in and out for as long as you like. Lines on vector layers stay sharp.
 endless-thousand = { $value } thousand
 endless-million = { $value } million
 endless-billion = { $value } billion
@@ -7718,7 +7718,11 @@ zoom-movie-length = Length
 zoom-movie-note = Flies from one place to the other at a steady pace, 30 pictures a second.
 endless-object-hint = Click a line or draw a loop around some to pick them; Shift adds more or takes one away. Then drag the box to move them, a corner to scale them, or the round handle to turn them.
 endless-too-large = The lines would become too large or too small to be kept.
-endless-only-lines = An endless canvas holds lines only, no pictures or models.
+endless-only-lines = An endless canvas holds what is drawn on it, no pictures or models.
+# $tool: Object or Correct Line.
+endless-raster-no-lines = This raster layer holds pixels and no lines. { $tool } works on a vector layer.
+# $size: a whole number of gigabytes.
+endless-rasterize-too-large = As pixels this layer would take { $size } GB. Erase some of it or keep it a vector layer.
 why-not-on-an-endless-canvas = Not on an endless canvas.
 ## ramp.rs: shading ramps
 

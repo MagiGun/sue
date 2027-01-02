@@ -171,6 +171,11 @@ fn reference_state(paint: &SuePaint, facts: &Facts<'_>, _: Call<'_>) -> ItemStat
 /// Rasterize: anything Rasterize changes (a folder, a vector, text, 3D
 /// or frame layer, a raster layer with effects on).
 fn rasterize_state(paint: &SuePaint, facts: &Facts<'_>, _: Call<'_>) -> ItemState {
+    if paint.endless(facts.arena) {
+        let info = paint.layer_info(facts.arena);
+        let lines = info.is_some_and(|info| info.kind == LayerKind::Raster);
+        return when(lines && !paint.endless_raster(facts.arena));
+    }
     when(paint.layer().is_some_and(|layer| {
         (doc::rasterizes(facts.arena, layer)
             || crate::vector::is_vector(facts.arena, layer)
@@ -622,6 +627,10 @@ fn new_raster(paint: &mut SuePaint, cx: &mut AppletContext<'_>, filled: bool) {
 }
 
 fn new_layer(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
+    if paint.endless(&cx.world.arena) {
+        paint.endless_new_layer(true, cx);
+        return;
+    }
     new_raster(paint, cx, false);
 }
 
@@ -634,8 +643,7 @@ fn new_vector(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
         return;
     };
     if paint.endless(&cx.world.arena) {
-        // Every layer there holds lines.
-        new_raster(paint, cx, false);
+        paint.endless_new_layer(false, cx);
         return;
     }
     let name = doc::new_layer_name(&cx.world.arena, picture);
@@ -732,6 +740,10 @@ fn new_head(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
 }
 
 fn rasterize(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
+    if paint.endless(&cx.world.arena) {
+        paint.endless_rasterize(cx);
+        return;
+    }
     let (Some(picture), Some(layer)) = (paint.picture(), paint.layer()) else {
         return;
     };

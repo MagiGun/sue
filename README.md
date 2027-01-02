@@ -67,6 +67,8 @@ project file and one undo history for everything you make.
   stays sharp, and what you drew is still there when you come back out.
 - Every brush draws there with its own tip and texture, and you can move,
   recolor and correct every line later.
+- Vector layers keep lines. Raster layers keep pixels, as fine as the zoom
+  you paint them at.
 - Places to return to, and a movie of the flight from one to another.
 
 ### Draw pixel art

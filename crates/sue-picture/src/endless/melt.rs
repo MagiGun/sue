@@ -14,7 +14,7 @@
 //! the cell gets a second pane. So a stroke costs the cells it is on and
 //! nothing else, however much finer detail lies under it.
 
-use std::cell::RefCell;
+use std::cell::Cell as Slot;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
@@ -173,6 +173,17 @@ fn cells(line: &Line, home: &Cell, finer: u32) -> Vec<Cell> {
     .collect()
 }
 
+/// Whether `line` covers all it is on but for its softened rim. The parts
+/// of such a stroke lie over each other as any two lines do. Were a part
+/// only laid where those before it are not, the rims of the two would leave
+/// a gap, since their pixels are not of one size.
+fn is_solid(line: &Line) -> bool {
+    line.brushed.is_none()
+        && line.is_hard()
+        && line.opacity >= 1.0
+        && line.knots.iter().all(|knot| knot.strength >= 1.0)
+}
+
 impl World {
     /// What there is to do so that lines of `layer` become pixels: those
     /// numbered `which`, or all. Their pixels are as large as a unit of
@@ -211,10 +222,11 @@ impl World {
                 let Some(job) = plan.job(&cell, line.order, line.kind.erases()) else {
                     continue;
                 };
+                let before: &[_] = if is_solid(line) { &[] } else { &stroke };
                 job.lines.push(Lay {
                     line: Arc::clone(line),
                     map,
-                    before: (stroke.iter())
+                    before: (before.iter())
                         .filter(|(home, part)| reaches(part, home, &cell))
                         .filter_map(|(home, part)| Some((Arc::clone(part), home.map(&cell)?)))
                         .collect(),
@@ -249,29 +261,42 @@ struct Room {
 }
 
 thread_local! {
-    static ROOM: RefCell<Room> = RefCell::new(Room {
-        cover: Cover::default(),
-        before: Cover::default(),
-        add: vec![CLEAR; WIDE * WIDE],
-        keep: vec![1.0; WIDE * WIDE],
-        ground: Vec::new(),
-    });
+    static ROOM: Slot<Option<Box<Room>>> = const { Slot::new(None) };
+}
+
+impl Room {
+    fn new() -> Box<Self> {
+        Box::new(Self {
+            cover: Cover::default(),
+            before: Cover::default(),
+            add: vec![CLEAR; WIDE * WIDE],
+            keep: vec![1.0; WIDE * WIDE],
+            ground: Vec::new(),
+        })
+    }
 }
 
 impl Job {
     /// Does it. `None` when `stop` says that nobody waits for it any more.
     #[must_use]
     pub fn run(&self, stop: &(dyn Fn() -> bool + Sync)) -> Option<Made> {
-        let what = ROOM.with_borrow_mut(|room| self.run_in(room, stop))?;
+        pace::at_once(self.in_bits(stop))
+    }
+
+    /// [`Self::run`] as work that can be done in [`pace::Bits`].
+    pub async fn in_bits(&self, stop: &(dyn Fn() -> bool + Sync)) -> Option<Made> {
+        let mut room = ROOM.take().unwrap_or_else(Room::new);
+        let what = self.run_in(&mut room, stop).await;
+        ROOM.set(Some(room));
         Some(Made {
             cell: self.cell.clone(),
             order: self.order,
             into: (self.into.as_ref()).map(|pane| (pane.id, pane.raster.clone())),
-            what,
+            what: what?,
         })
     }
 
-    fn run_in(&self, room: &mut Room, stop: &(dyn Fn() -> bool + Sync)) -> Option<What> {
+    async fn run_in(&self, room: &mut Room, stop: &(dyn Fn() -> bool + Sync)) -> Option<What> {
         let was = self.into.as_ref().map(|pane| pane.bytes());
         // The blocks that were needed.
         let mut blocks = 0_u64;
@@ -286,12 +311,14 @@ impl Job {
                 return None;
             }
             room.cover.clear();
+            tile::prepared(&lay.line, &lay.map, &Hurry::default()).await;
             if !tile::draw(&lay.line, &lay.map, &mut room.cover, &mut Hurry::default()) {
                 continue;
             }
             room.before.clear();
             let mut parts = false;
             for (line, map) in &lay.before {
+                tile::prepared(line, map, &Hurry::default()).await;
                 parts |= tile::draw(line, map, &mut room.before, &mut Hurry::default());
             }
             let before = parts.then_some(&room.before);
@@ -309,12 +336,13 @@ impl Job {
                 let items = &self.ground[below.min(end)..end];
                 let told = &mut None;
                 let laid = tile::lay(items, &mut cover, &mut ground, told, hurry, stop);
-                pace::at_once(laid)?;
+                laid.await?;
                 below = end;
             }
             let laid = Laid::of(&lay.line, &room.cover, before);
             let pixels = (&mut room.add[..], &mut room.keep[..]);
             lay_on(&laid, was, &mut blocks, pixels, &room.ground);
+            pace::rest().await;
         }
         Some(self.kept(room, was, blocks))
     }
@@ -565,10 +593,55 @@ fn pixels(entity: &Entity) -> Option<&RasterTile2D> {
         .and_then(sue_core::ComponentData::as_raster)
 }
 
+/// There would be more pixels than there is room for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TooLarge {
+    /// How many bytes they would take.
+    pub bytes: u64,
+}
+
+/// Adds to `edit` that all lines of `layer` in `picture` become pixels, as
+/// fine as any of them was drawn, and that it keeps pixels from then on.
+/// Where those would take more than `room` bytes they are twice as large.
+/// `None` when `stop` says that nobody waits for it any more.
+///
+/// # Errors
+/// When there is no room for those either.
+pub fn rasterize(
+    arena: &Arena,
+    picture: EntityId,
+    layer: EntityId,
+    edit: Edit,
+    room: u64,
+    stop: &(dyn Fn() -> bool + Sync),
+) -> Result<Option<Edit>, TooLarge> {
+    let mut world = World::default();
+    world.follow_until(arena, picture, &|| stop());
+    // A line is drawn with the view up to one level further in than its
+    // cell.
+    let mut finer = 1;
+    let jobs = loop {
+        if stop() {
+            return Ok(None);
+        }
+        let jobs = world.melt(layer, None, finer);
+        let bytes = jobs.len() as u64 * PAST as u64;
+        if bytes <= room {
+            break jobs;
+        }
+        if finer == 0 {
+            return Err(TooLarge { bytes });
+        }
+        finer -= 1;
+    };
+    let made = crate::composite::each_index(jobs.len(), |at| jobs[at].run(stop));
+    let made: Option<Vec<Made>> = made.into_iter().collect();
+    Ok(made.map(|made| rasterized(arena, edit, layer, made)))
+}
+
 /// Adds to `edit` that `layer` keeps the pixels `made` in the place of all
 /// its lines.
-#[must_use]
-pub fn rasterized(arena: &Arena, mut edit: Edit, layer: EntityId, made: Vec<Made>) -> Edit {
+fn rasterized(arena: &Arena, mut edit: Edit, layer: EntityId, made: Vec<Made>) -> Edit {
     for cell in super::store::cells(arena, layer) {
         edit = edit.then(DespawnEntity::new(cell));
     }

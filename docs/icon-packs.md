@@ -400,6 +400,7 @@ own files are. A twin marked "yes" also has a `<name>.solid.svg`.
 | `layers` |  | Three sheets lying one over the other: the layers of a picture, and the palette that lists them. |
 | `layer-new` |  | Two sheets lying one over the other, with a plus at the lower right: a new raster layer. |
 | `layer-new-vector` |  | A curve between two solid square anchor points, with a plus at the lower right: a new vector layer. |
+| `layer-vector` |  | A curve between two solid square anchor points: the mark of a vector layer. |
 | `layer-new-folder` |  | A folder with a plus at its lower right corner: a new folder that layers are put into. |
 | `layer-duplicate` |  | Two equal sheets, one lying behind and above the other: a copy of the layer. |
 | `layer-merge-down` |  | An arrow pressing down into a sheet: the layer is merged into the one below it. |

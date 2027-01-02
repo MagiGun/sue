@@ -1,9 +1,10 @@
 //! What can be done on an endless canvas.
 //!
-//! It holds lines and no pixels, so most of what works on a picture has
-//! nothing to work on there. This is the one list of what does work: any
-//! command that is not on it, one added later too, says that it does not
-//! before it can do anything ([`SuePaint::run`]).
+//! It holds lines and pixels of any depth and no sheet of pixels, so most
+//! of what works on a picture has nothing to work on there. This is the one
+//! list of what does work: any command that is not on it, one added later
+//! too, says that it does not before it can do anything
+//! ([`SuePaint::run`]).
 
 use sue_core::Arena;
 use sue_wm::AppletContext;
@@ -101,6 +102,7 @@ const COMMANDS: &[&str] = &[
     "layer.order.up",
     "layer.palette_on_canvas",
     "layer.properties",
+    "layer.rasterize",
     "layer.rename",
     "layer.reveal_active",
     "layer.select_above",
@@ -210,7 +212,6 @@ mod tests {
             "layer.flatten",
             "layer.merge_down",
             "layer.new.folder",
-            "layer.rasterize",
             "select.invert",
             "canvas.flip_h",
             "anim.new_timeline",

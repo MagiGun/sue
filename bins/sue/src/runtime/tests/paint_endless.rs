@@ -322,7 +322,7 @@ fn what_is_drawn_sixty_levels_apart_is_all_there() {
     eye.zoom(at, 2.0, 60);
     let deep = eye.rest();
     assert_eq!(deep.dark(area), 0, "nothing near it down there");
-    eye.driver.command("layer.new");
+    eye.driver.command("layer.new.vector");
     eye.stroke(&wave(middle, 300.0));
     let deep = eye.rest();
     deep.shot("endless-2-deep");

@@ -61,6 +61,19 @@ pub(super) const LAYER_NEW: Art = Art {
     solid: &[],
 };
 
+pub(super) const LAYER_VECTOR: Art = Art {
+    keyline: Keyline::Square,
+    line: &[
+        Part::Stroke("M6 18 C6 10.5 10.5 6 18 6"),
+        Part::Fill(
+            "M3.5 16.5 A1 1 0 0 1 4.5 15.5 H7.5 A1 1 0 0 1 8.5 16.5 V19.5 A1 1 0 0 1 7.5 \
+            20.5 H4.5 A1 1 0 0 1 3.5 19.5 V16.5 Z M15.5 4.5 A1 1 0 0 1 16.5 3.5 H19.5 A1 \
+            1 0 0 1 20.5 4.5 V7.5 A1 1 0 0 1 19.5 8.5 H16.5 A1 1 0 0 1 15.5 7.5 V4.5 Z",
+        ),
+    ],
+    solid: &[],
+};
+
 pub(super) const LAYER_NEW_VECTOR: Art = Art {
     keyline: Keyline::Wide,
     line: &[

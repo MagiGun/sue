@@ -36,6 +36,14 @@ fn on_raster_or_lines(paint: &SuePaint, facts: &Facts<'_>, call: Call<'_>) -> It
     on_raster(paint, facts, call)
 }
 
+/// Delete: as [`on_raster_or_lines`], and on all of a raster layer there.
+fn to_clear(paint: &SuePaint, facts: &Facts<'_>, call: Call<'_>) -> ItemState {
+    if paint.endless_raster(facts.arena) {
+        return when(true);
+    }
+    on_raster_or_lines(paint, facts, call)
+}
+
 /// Works on a raster layer.
 fn on_raster(paint: &SuePaint, facts: &Facts<'_>, _: Call<'_>) -> ItemState {
     let Basis { raster, .. } = paint.basis(facts.arena);
@@ -295,6 +303,10 @@ fn paste_here(paint: &mut SuePaint, cx: &mut AppletContext<'_>, call: Call<'_>) 
 /// Delete: the lines the Operation tool picked, else what is selected.
 fn clear(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
     if paint.endless(&cx.world.arena) {
+        if paint.endless_raster(&cx.world.arena) {
+            paint.endless_clear(tr!("clear"), cx);
+            return;
+        }
         paint.endless_delete(tr!("delete-lines"), cx);
         return;
     }
@@ -717,7 +729,7 @@ pub(super) const COMMANDS: &[Command<SuePaint>] = &[
     .state(with_clipboard),
     c("edit.clear", "delete", "clear-inside", clear)
         .keys("Ctrl+Delete or Ctrl+Backspace or Delete or Backspace")
-        .state(on_raster_or_lines),
+        .state(to_clear),
     c(
         "edit.clear_outside",
         "delete-outside-selection",

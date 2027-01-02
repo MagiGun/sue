@@ -903,6 +903,8 @@ icons! {
     /// A curve between two solid square anchor points, with a plus at the lower right: a new vector
     /// layer.
     LayerNewVector = "layer-new-vector" => layers::LAYER_NEW_VECTOR,
+    /// A curve between two solid square anchor points: the mark of a vector layer.
+    LayerVector = "layer-vector" => layers::LAYER_VECTOR,
     /// A folder with a plus at its lower right corner: a new folder that layers are put into.
     LayerNewFolder = "layer-new-folder" => layers::LAYER_NEW_FOLDER,
     /// Two equal sheets, one lying behind and above the other: a copy of the layer.

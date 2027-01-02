@@ -26,10 +26,10 @@ use sue_picture::endless::brush::{self, Before, Brush, Brushed, Pen, Reading, Sp
 use sue_picture::endless::live::Live;
 use sue_picture::endless::{Cell, Kind, Knot, Line, fitted, fitted_pens, store};
 use sue_platform::stylus::{PenKind, PenSample, PenSource};
-use sue_wm::{AppletContext, ArenaEdit};
+use sue_wm::AppletContext;
 
-use super::Plane;
 use super::place::{Lay, Matrix, is_still, put, share};
+use super::{Plane, raster};
 use crate::brush::engine::is_plain;
 use crate::canvas::engine::{
     Correct, brush_of, contact_end, corrected_as, stopped_before_lift, stream_device,
@@ -90,6 +90,10 @@ pub(crate) struct Stroke {
     /// The number of the first of those that are, and what put them there.
     first: Option<i64>,
     edit: Edit,
+    /// It is on a raster layer: its lines, which are not part of `edit`
+    /// then, become pixels.
+    raster: bool,
+    lines: Vec<(EntityId, i64)>,
     /// Shift: straight from where it began to where the pen is.
     straight: bool,
     correction: u32,
@@ -490,6 +494,10 @@ impl Stroke {
 
     /// Puts back what of it is in the document already.
     pub(in crate::canvas) fn put_back(mut self, arena: &mut Arena) {
+        if self.raster {
+            // Others may have become pixels beside them meanwhile.
+            raster::take_out(arena, &self.lines);
+        }
         // The lines are its own: nothing came between.
         let _ = self.edit.revert(arena);
     }
@@ -672,6 +680,8 @@ impl SuePaint {
         let mut stroke = Stroke {
             layer,
             edit: Edit::new(label.clone()),
+            raster: store::is_raster(&cx.world.arena, layer),
+            lines: Vec::new(),
             label,
             color: (paint.kind == Kind::Ink).then(|| self.drawing_color()),
             solid: paint.is_hard() && ink.is_none(),
@@ -783,8 +793,13 @@ impl SuePaint {
         }
         let color = stroke.color;
         if stroke.first.is_some() {
-            if !stroke.edit.is_empty() {
-                cx.record(ArenaEdit(stroke.edit));
+            if let Some(plane) = self.doc_mut().and_then(|doc| doc.endless.as_mut()) {
+                let (layer, level) = (stroke.layer, stroke.part.home.level);
+                if stroke.raster {
+                    plane.melt(layer, &stroke.label, stroke.edit, stroke.lines, level);
+                } else {
+                    plane.step(stroke.edit, cx);
+                }
             }
         } else {
             let line = stroke.kept(&stroke.part, true);
@@ -797,7 +812,7 @@ impl SuePaint {
     }
 
     /// Puts `lines`, with their numbers in `home`, on top of all others of
-    /// `layer`, as one undo step.
+    /// `layer`, as one undo step. On a raster layer they become pixels.
     pub(super) fn endless_keep(
         &mut self,
         layer: EntityId,
@@ -813,10 +828,22 @@ impl SuePaint {
         else {
             return;
         };
+        let arena = &mut cx.world.arena;
+        let before = arena.revision();
         let mut edit = Edit::new(label);
-        if let Some(picture) = picture::picture_of(&cx.world.arena, layer) {
-            edit = store::with_brushes(&cx.world.arena, edit, picture, &lines);
+        if let Some(picture) = picture::picture_of(arena, layer) {
+            edit = store::with_brushes(arena, edit, picture, &lines);
         }
+        let brushes = if store::is_raster(arena, layer) {
+            let mut brushes = std::mem::replace(&mut edit, Edit::new(label));
+            if brushes.apply(arena).is_err() {
+                plane.tiles.give_up();
+                return;
+            }
+            Some(brushes)
+        } else {
+            None
+        };
         let mut kept = Vec::new();
         let mut order = plane.next(layer);
         for line in lines {
@@ -824,7 +851,7 @@ impl SuePaint {
                 continue;
             }
             let (cell, line) = store::settled(home, Line { order, ..line });
-            let known = plane.entity(&cx.world.arena, layer, &cell, &kept);
+            let known = plane.entity(arena, layer, &cell, &kept);
             let (with, id) = store::add(edit, layer, known, &cell, &[line]);
             edit = with;
             kept.push((cell, order, id));
@@ -834,12 +861,17 @@ impl SuePaint {
             plane.tiles.give_up();
             return;
         }
-        let before = cx.world.arena.revision();
-        if !Self::apply(cx, edit) {
+        if let Err(error) = edit.apply(arena) {
+            cx.fail(tr!("sue-paint", error = crate::why(&error)));
             plane.tiles.give_up();
             return;
         }
-        plane.kept(&cx.world.arena, before, layer, kept);
+        let lines = kept.iter().map(|(_, order, id)| (*id, *order)).collect();
+        plane.kept(arena, before, layer, kept);
+        match brushes {
+            Some(brushes) => plane.melt(layer, label, brushes, lines, home.level),
+            None => plane.step(edit, cx),
+        }
     }
 }
 
@@ -955,9 +987,18 @@ impl Plane {
         }
         let (cell, line) = store::settled(&part.home, line);
         let known = self.entity(arena, stroke.layer, &cell, &[]);
+        let before = arena.revision();
         let mut edit = Edit::new(stroke.label.clone());
         if let Some(picture) = picture::picture_of(arena, stroke.layer) {
             edit = store::with_brushes(arena, edit, picture, [&line]);
+        }
+        if stroke.raster && !edit.is_empty() {
+            let mut brushes = std::mem::replace(&mut edit, Edit::new(stroke.label.clone()));
+            if brushes.apply(arena).is_err() {
+                self.tiles.give_up();
+                return;
+            }
+            stroke.edit.push(Box::new(brushes));
         }
         let (mut edit, id) = store::add(
             edit,
@@ -966,13 +1007,15 @@ impl Plane {
             &cell,
             std::slice::from_ref(&line),
         );
-        let before = arena.revision();
         if edit.apply(arena).is_err() {
             self.tiles.give_up();
             return;
         }
         stroke.first = Some(first);
-        stroke.edit.push(Box::new(edit));
+        stroke.lines.push((id, order));
+        if !stroke.raster {
+            stroke.edit.push(Box::new(edit));
+        }
         self.kept(arena, before, stroke.layer, vec![(cell, order, id)]);
     }
 }

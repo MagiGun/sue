@@ -27,6 +27,7 @@ use sue_wm::{AppletContext, ArenaEdit, Theme};
 
 use super::Plane;
 use super::place::{Place, SIZE};
+use super::raster::Late;
 use crate::canvas::marks;
 use crate::doc::Edit;
 use crate::studio::later::hurried;
@@ -38,9 +39,6 @@ use crate::vector::Erase;
 /// when nothing is going on beside it.
 const TIME: Duration = Duration::from_millis(3);
 const ALONE: Duration = Duration::from_millis(8);
-
-/// How long what comes next waits for the lines to be known at most.
-const LONGEST: Duration = Duration::from_secs(5);
 
 thread_local! {
     static TIME_OUT: Slot<Option<Duration>> = const { Slot::new(None) };
@@ -310,7 +308,12 @@ impl Sweep {
 
     /// Does what there is to do along the way it went until `late` says so,
     /// some of it at least; `true` when there is nothing left to do.
-    fn go_on(&mut self, plane: &mut Plane, arena: &mut Arena, late: &dyn Fn() -> bool) -> bool {
+    pub(super) fn go_on(
+        &mut self,
+        plane: &mut Plane,
+        arena: &mut Arena,
+        late: &dyn Fn() -> bool,
+    ) -> bool {
         if !self.bend(plane, arena) {
             return false;
         }
@@ -504,7 +507,7 @@ impl Sweep {
 
     /// Lines it changed again and again go from what they were to what they
     /// are at once, so that a step back is as quick as a step.
-    fn settle(&mut self, plane: &mut Plane, arena: &mut Arena) {
+    pub(super) fn settle(&mut self, plane: &mut Plane, arena: &mut Arena) {
         /// For more lines than that it takes longer than it is worth.
         const MOST: usize = 2000;
         let swapped = std::mem::take(&mut self.swapped);
@@ -783,13 +786,14 @@ impl SuePaint {
             sweep.ways.push_back(way);
         }
         sweep.lifted = true;
-        match plane.filter(|_| !matches!(sweep.work, Work::Whole)) {
-            Some(plane) => plane.sweeping.push_back(sweep),
+        let whole = matches!(sweep.work, Work::Whole);
+        match plane.filter(|plane| !whole || !plane.late.is_empty()) {
+            Some(plane) => plane.late.push_back(Late::Lines(Box::new(sweep))),
             None => Self::endless_swept(sweep, cx),
         }
     }
 
-    fn endless_swept(sweep: Sweep, cx: &mut AppletContext<'_>) {
+    pub(super) fn endless_swept(sweep: Sweep, cx: &mut AppletContext<'_>) {
         if !sweep.edit.is_empty() {
             cx.record(ArenaEdit(sweep.edit));
             return;
@@ -803,9 +807,9 @@ impl SuePaint {
         }
     }
 
-    /// A frame's share of what there is still to do to lines; `true` when
-    /// there is more.
-    pub(super) fn endless_sweep_frame(
+    /// A frame's share of what there is still to do after something lifted,
+    /// and to lines; `true` when there is more.
+    pub(super) fn endless_late_frame(
         &mut self,
         picture: EntityId,
         cx: &mut AppletContext<'_>,
@@ -822,7 +826,7 @@ impl SuePaint {
             Some(Gesture::EndlessSweep(sweep)) if sweep.is_waiting() => Some(sweep),
             _ => None,
         };
-        if plane.sweeping.is_empty() && held.is_none() {
+        if plane.late.is_empty() && held.is_none() {
             return false;
         }
         if !plane.follow(&cx.world.arena, picture) {
@@ -831,16 +835,16 @@ impl SuePaint {
         let began = Instant::now();
         let time = if alone { ALONE } else { TIME };
         let time = TIME_OUT.get().or_else(|| (!hurried()).then_some(time));
-        let late = || time.is_some_and(|time| began.elapsed() >= time);
+        let until = time.map(|time| began + time);
         // The ones that lifted first.
-        while let Some(mut sweep) = plane.sweeping.pop_front() {
-            if !sweep.go_on(plane, &mut cx.world.arena, &late) {
-                plane.sweeping.push_front(sweep);
+        while let Some(mut late) = plane.late.pop_front() {
+            if !late.go_on(plane, &mut cx.world.arena, until) {
+                plane.late.push_front(late);
                 return true;
             }
-            sweep.settle(plane, &mut cx.world.arena);
-            Self::endless_swept(sweep, cx);
+            late.keep(plane, cx);
         }
+        let late = || time.is_some_and(|time| began.elapsed() >= time);
         held.is_some_and(|sweep| !sweep.go_on(plane, &mut cx.world.arena, &late))
     }
 
@@ -939,35 +943,6 @@ impl SuePaint {
                 let stroke = Stroke::new(marks::hair(theme), trace);
                 painter.rect_filled(rect, CornerRadius::ZERO, inside);
                 painter.rect_stroke(rect, CornerRadius::ZERO, stroke, StrokeKind::Inside);
-            }
-        }
-    }
-
-    /// Whether a tool that lifted is still at work on lines.
-    pub(crate) fn is_sweeping(&self) -> bool {
-        (self.docs.iter())
-            .filter_map(|doc| doc.endless.as_ref())
-            .any(|plane| !plane.sweeping.is_empty())
-    }
-
-    /// Whatever changes the document next finds done what a tool that
-    /// lifted went over.
-    pub(crate) fn finish_sweeping(&mut self, cx: &mut AppletContext<'_>) {
-        for doc in &mut self.docs {
-            let Some(plane) = doc.endless.as_mut() else {
-                continue;
-            };
-            while let Some(mut sweep) = plane.sweeping.pop_front() {
-                let began = Instant::now();
-                while !sweep.go_on(plane, &mut cx.world.arena, &|| false)
-                    && began.elapsed() < LONGEST
-                {
-                    // A worker lets go of the lines as soon as it can.
-                    plane.follow(&cx.world.arena, doc.picture);
-                    std::thread::yield_now();
-                }
-                sweep.settle(plane, &mut cx.world.arena);
-                Self::endless_swept(sweep, cx);
             }
         }
     }

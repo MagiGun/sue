@@ -3057,6 +3057,22 @@ engine is `sue_picture::endless`, its canvas `sue-paint`'s
   each cell that has lines is an entity of its own tied to the layer
   (`endless::store`). Adding a line writes that line alone. Lines have a
   number in their layer: what came later lies on top, whatever its level.
+- *Raster layers.* One marked `sue.paint.endless.raster` keeps pixels: a
+  sparse pyramid of panes (`endless::pane`), each 512 by 512 pixels for a
+  cell of the level it was painted at, an entity like the cells of lines.
+  Only cells that were painted on have one. A pane has a number too and
+  lies between lines and other panes by it, so finer pixels are not always
+  on top: what is painted far out over them covers them. A cell gets a
+  second pane only where something of another level came between. Where an
+  eraser took away what lies under it, a pane has a second plane (holes).
+- *From line to pixels.* A stroke on a raster layer goes into the document
+  as a line, so it shows at once, and melts then: `World::melt` says which
+  cells it is on, workers paint those (`melt::Job`), and `melt::put` puts
+  the pixels in its place, which is the undo step (patches of 64 by 64
+  pixels). `canvas/endless/raster.rs` does one stroke after the other.
+  The next stroke does not wait; whatever else changes the document does
+  (`finish_sweeping`). `melt::rasterize` does all lines of a layer, a
+  level finer than their cells, for a quarter of the memory at most.
 - *Finding lines.* `World` follows the document: it reads a cell again
   only when its revision is another, and within a time that is given to
   it. For a place, `World::sheets` gathers the lines of its own level and

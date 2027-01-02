@@ -91,7 +91,7 @@ pub(crate) fn at_once() -> bool {
 }
 
 /// Told whether the work is not wanted any more.
-pub(crate) type Stop<'a> = &'a dyn Fn() -> bool;
+pub(crate) type Stop<'a> = &'a (dyn Fn() -> bool + Sync);
 
 /// What is left to do with what was made, on the interface's thread.
 pub(crate) type Done = Box<dyn FnOnce(&mut SuePaint, &mut AppletContext<'_>) + Send>;

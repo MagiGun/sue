@@ -42,12 +42,23 @@ impl SuePaint {
             return;
         }
         let Press { pos, viewport, .. } = *press;
-        let queues = match sub.tool {
-            Tool::Eraser => Erase::of(sub.kind) == Erase::Intersection,
-            tool => tool == Tool::CorrectLine,
+        let raster = self.endless_raster(&cx.world.arena);
+        if raster && matches!(sub.tool, Tool::Operation | Tool::CorrectLine) {
+            cx.notify(tr!(
+                "endless-raster-no-lines",
+                tool = crate::localize(&sub.name)
+            ));
+            return;
+        }
+        // What lifted may be at work still. Whoever draws waits for it
+        // where it is at work on lines, and not for pixels.
+        let waits = match sub.tool {
+            Tool::Hand | Tool::Zoom | Tool::Eyedropper | Tool::CorrectLine => false,
+            Tool::Eraser if !raster && Erase::of(sub.kind) == Erase::Intersection => false,
+            Tool::Operation => true,
+            _ => self.is_at_lines(),
         };
-        if !queues && !matches!(sub.tool, Tool::Hand | Tool::Zoom | Tool::Eyedropper) {
-            // One that lifted may be at work still.
+        if waits {
             self.finish_sweeping(cx);
         }
         match sub.tool {
@@ -62,7 +73,8 @@ impl SuePaint {
                     self.figure_press(press, sub, cx);
                 }
             }
-            Tool::Eraser if Erase::of(sub.kind) != Erase::Touched => {
+            // Pixels are erased where it touches them.
+            Tool::Eraser if !raster && Erase::of(sub.kind) != Erase::Touched => {
                 self.endless_sweep_press(pos, &sub, viewport, cx);
             }
             _ => self.endless_pen_press(pos, press.modifiers.shift, &sub, viewport, cx),

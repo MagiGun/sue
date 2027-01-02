@@ -257,6 +257,8 @@ impl Order {
 struct Wet {
     live: Live,
     state: State,
+    /// Its place in the document has gone to pixels that look the same.
+    melted: bool,
     /// What of it stays, as it was laid: for the tiles that come in sight.
     laid: Vec<Knot>,
     /// The tiles all of that is laid on, as far as it is on them.
@@ -542,7 +544,7 @@ impl Tiles {
                     wet.state = State::Known(cell.clone(), *order, stamp);
                 }
                 // Told of again, it was taken back.
-                State::Known(cell, order, _) if is(cell, *order) => {
+                State::Known(cell, order, _) if !wet.melted && is(cell, *order) => {
                     let gone = self.wet.remove(at);
                     self.without(&gone.live);
                     self.let_past_go();
@@ -555,6 +557,17 @@ impl Tiles {
                 _ => {}
             }
             at += 1;
+        }
+    }
+
+    /// The lines numbered `orders` of `layer` make way for pixels that look
+    /// the same: what shows one goes on doing so.
+    pub fn melted(&mut self, layer: EntityId, orders: &[i64]) {
+        for wet in self.wet.iter_mut().filter(|wet| wet.live.layer == layer) {
+            let (State::Kept(_, order) | State::Known(_, order, _)) = &wet.state else {
+                continue;
+            };
+            wet.melted |= orders.contains(order);
         }
     }
 
@@ -635,6 +648,7 @@ impl Tiles {
             brushing: Brushing::new(&live),
             live,
             state: State::Drawn,
+            melted: false,
             laid: Vec::new(),
             on: self.sight.iter().cloned().collect(),
         });

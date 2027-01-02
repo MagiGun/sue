@@ -52,6 +52,8 @@ const VIEWS: &[&str] = &[
 
 const LAYERS: &[&str] = &[
     "layer.new",
+    "layer.new.vector",
+    "layer.rasterize",
     "layer.duplicate",
     "layer.delete",
     "layer.select_above",

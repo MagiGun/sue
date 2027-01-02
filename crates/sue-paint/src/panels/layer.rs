@@ -108,10 +108,15 @@ fn folded_parent(arena: &sue_core::Arena, layer: EntityId) -> Option<EntityId> {
 /// Repeat the pen from the active row at the corner of its folder, leaving
 /// both the pick box and the disclosure arrow available.
 fn mark_active_folder(painter: &egui::Painter, rect: Rect, theme: &Theme) {
+    mark(painter, rect, WmIcon::ToolPen, theme);
+}
+
+/// A small `icon` at the corner of a picture that is at `rect`.
+fn mark(painter: &egui::Painter, rect: Rect, icon: WmIcon, theme: &Theme) {
     let size = egui::Vec2::splat((rect.height() * 0.5).clamp(10.0, 16.0));
     let badge = Rect::from_min_size(rect.max - size, size);
     painter.rect_filled(badge, theme.radius(Radius::Xs), theme.void);
-    sue_wm::icons::paint(painter, badge.shrink(1.0), WmIcon::ToolPen, theme.text);
+    sue_wm::icons::paint(painter, badge.shrink(1.0), icon, theme.text);
 }
 
 /// Keep turns within a frame. A sideways trip outside the visibility
@@ -2229,6 +2234,9 @@ impl SuePaint {
             }
             ui.painter()
                 .rect_stroke(rect, 0.0, theme.hairline(), StrokeKind::Outside);
+            if !sue_picture::endless::is_raster(&cx.world.arena, id) {
+                mark(ui.painter(), rect, WmIcon::LayerVector, theme);
+            }
             return;
         }
         let arena = &cx.world.arena;
@@ -2304,6 +2312,8 @@ impl SuePaint {
             };
             ui.painter().rect_filled(badge, 2.0, theme.void);
             sue_wm::icons::paint(ui.painter(), badge.shrink(1.0), WmIcon::Link, color);
+        } else if sue_picture::vector::is_vector(arena, id) {
+            mark(ui.painter(), rect, WmIcon::LayerVector, theme);
         }
     }
 }

@@ -73,6 +73,7 @@ mod paint_endless_correct;
 mod paint_endless_cut;
 mod paint_endless_lines;
 mod paint_endless_pick;
+mod paint_endless_raster;
 mod paint_endless_restyle;
 mod paint_endless_walk;
 mod paint_endless_zoom;

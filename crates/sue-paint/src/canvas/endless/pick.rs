@@ -853,7 +853,8 @@ impl SuePaint {
     /// Lays what was copied down in the middle of the view, as large on
     /// the screen as it was when it was copied, on the layer in hand. What
     /// was rubbed out of it would be rubbed out of what lies under it too,
-    /// so with such lines it goes on a layer of its own.
+    /// so with such lines it goes on a layer of its own. So it does where
+    /// the layer in hand keeps pixels: they stay lines.
     pub(crate) fn endless_paste(&mut self, cx: &mut AppletContext<'_>) {
         let (Some(clip), Some(place)) = (self.endless_clip.clone(), self.endless_place()) else {
             return;
@@ -880,7 +881,8 @@ impl SuePaint {
         let (Some(motion), Some(picture)) = (motion, self.picture()) else {
             return;
         };
-        let alone = clip.lines.iter().any(|(_, line)| line.kind.erases());
+        let alone = self.endless_raster(&cx.world.arena)
+            || clip.lines.iter().any(|(_, line)| line.kind.erases());
         let next = self
             .doc()
             .and_then(|doc| doc.endless.as_ref())

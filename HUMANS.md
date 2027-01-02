@@ -1055,6 +1055,16 @@ Once a canvas is open:
     Brushes that mix paint lay their color without mixing it with what is
     there. Layers have an opacity, a blending mode, a lock and Clip to
     Layer Below.
+  - **Raster layers:** New Raster Layer adds a layer that keeps pixels,
+    New Vector Layer one that keeps lines; a new canvas starts with a
+    vector layer. On a raster layer every brush draws as always and the
+    erasers erase where they touch. What you draw has the detail of the
+    zoom you drew it at: zoom in and draw again for finer detail. Pixels
+    get soft when you look at them from much closer, lines do not, and
+    only what is drawn on takes room (about 1 MB for 512 by 512 pixels).
+    **Rasterize** (Layer menu) turns a vector layer into a raster layer.
+    Object and Correct Line need a vector layer. Fill, selections and
+    filters do not work on an endless canvas.
   - **Lines you drew:** with the Object tool (Operation), click a line or
     draw a loop around some. Shift adds more or takes one away, Select
     All takes the whole layer. Drag the box to move them, a corner to
