@@ -11,6 +11,8 @@ follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.0.91] - 2027-01-01
+
 Raster layers on the Endless Canvas, deep zooms that stay quick, in the
 browser too, and Sue in the shape of a phone for upright videos.
 
@@ -3942,7 +3944,8 @@ The first release.
 - Packages for Windows, macOS, Linux, Android and iOS, under the Sayn
   License.
 
-[Unreleased]: https://github.com/MagiGun/sue/compare/v0.0.9...HEAD
+[Unreleased]: https://github.com/MagiGun/sue/compare/v0.0.91...HEAD
+[0.0.91]: https://github.com/MagiGun/sue/compare/v0.0.9...v0.0.91
 [0.0.9]: https://github.com/MagiGun/sue/compare/v0.0.83...v0.0.9
 [0.0.83]: https://github.com/MagiGun/sue/compare/v0.0.82...v0.0.83
 [0.0.82]: https://github.com/MagiGun/sue/compare/v0.0.81...v0.0.82

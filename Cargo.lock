@@ -3758,7 +3758,7 @@ checksum = "13c2bddecc57b384dee18652358fb23172facb8a2c51ccc10d74c157bdea3292"
 
 [[package]]
 name = "sue"
-version = "0.0.9"
+version = "0.0.91"
 dependencies = [
  "egui",
  "serde_json",
@@ -3778,7 +3778,7 @@ dependencies = [
 
 [[package]]
 name = "sue-ai"
-version = "0.0.9"
+version = "0.0.91"
 dependencies = [
  "sue-core",
  "sue-platform",
@@ -3787,7 +3787,7 @@ dependencies = [
 
 [[package]]
 name = "sue-android"
-version = "0.0.9"
+version = "0.0.91"
 dependencies = [
  "sue",
  "sue-platform",
@@ -3795,7 +3795,7 @@ dependencies = [
 
 [[package]]
 name = "sue-brush"
-version = "0.0.9"
+version = "0.0.91"
 dependencies = [
  "sue-core",
  "sue-model",
@@ -3803,7 +3803,7 @@ dependencies = [
 
 [[package]]
 name = "sue-core"
-version = "0.0.9"
+version = "0.0.91"
 dependencies = [
  "jxl-oxide",
  "miniz_oxide 0.8.9",
@@ -3815,7 +3815,7 @@ dependencies = [
 
 [[package]]
 name = "sue-io"
-version = "0.0.9"
+version = "0.0.91"
 dependencies = [
  "exr",
  "flacenc",
@@ -3841,7 +3841,7 @@ dependencies = [
 
 [[package]]
 name = "sue-ios"
-version = "0.0.9"
+version = "0.0.91"
 dependencies = [
  "block2 0.6.2",
  "objc2 0.6.5",
@@ -3852,7 +3852,7 @@ dependencies = [
 
 [[package]]
 name = "sue-lang"
-version = "0.0.9"
+version = "0.0.91"
 dependencies = [
  "fluent-bundle",
  "fluent-syntax",
@@ -3862,7 +3862,7 @@ dependencies = [
 
 [[package]]
 name = "sue-model"
-version = "0.0.9"
+version = "0.0.91"
 dependencies = [
  "sha2",
  "sue-core",
@@ -3870,7 +3870,7 @@ dependencies = [
 
 [[package]]
 name = "sue-paint"
-version = "0.0.9"
+version = "0.0.91"
 dependencies = [
  "egui",
  "qrcode",
@@ -3890,7 +3890,7 @@ dependencies = [
 
 [[package]]
 name = "sue-picture"
-version = "0.0.9"
+version = "0.0.91"
 dependencies = [
  "getrandom 0.4.3",
  "miniz_oxide 0.8.9",
@@ -3907,7 +3907,7 @@ dependencies = [
 
 [[package]]
 name = "sue-pkg"
-version = "0.0.9"
+version = "0.0.91"
 dependencies = [
  "ed25519-dalek",
  "semver",
@@ -3916,7 +3916,7 @@ dependencies = [
 
 [[package]]
 name = "sue-platform"
-version = "0.0.9"
+version = "0.0.91"
 dependencies = [
  "arboard",
  "audio_thread_priority",
@@ -3962,7 +3962,7 @@ dependencies = [
 
 [[package]]
 name = "sue-rice"
-version = "0.0.9"
+version = "0.0.91"
 dependencies = [
  "sue-core",
  "sue-platform",
@@ -3970,7 +3970,7 @@ dependencies = [
 
 [[package]]
 name = "sue-type"
-version = "0.0.9"
+version = "0.0.91"
 dependencies = [
  "egui",
  "miniz_oxide 0.8.9",
@@ -3987,7 +3987,7 @@ dependencies = [
 
 [[package]]
 name = "sue-ve"
-version = "0.0.9"
+version = "0.0.91"
 dependencies = [
  "sue-core",
  "sue-io",
@@ -4000,7 +4000,7 @@ dependencies = [
 
 [[package]]
 name = "sue-wayland"
-version = "0.0.9"
+version = "0.0.91"
 dependencies = [
  "raw-window-handle",
  "wayland-backend",
@@ -4009,7 +4009,7 @@ dependencies = [
 
 [[package]]
 name = "sue-windows"
-version = "0.0.9"
+version = "0.0.91"
 dependencies = [
  "windows 0.62.2",
  "windows-core 0.62.2",
@@ -4017,14 +4017,14 @@ dependencies = [
 
 [[package]]
 name = "sue-winpen"
-version = "0.0.9"
+version = "0.0.91"
 dependencies = [
  "windows 0.62.2",
 ]
 
 [[package]]
 name = "sue-wm"
-version = "0.0.9"
+version = "0.0.91"
 dependencies = [
  "egui",
  "sue-core",
@@ -4040,7 +4040,7 @@ dependencies = [
 
 [[package]]
 name = "sue-writer"
-version = "0.0.9"
+version = "0.0.91"
 dependencies = [
  "sue-core",
  "sue-io",
