@@ -11,6 +11,12 @@ follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.0.92] - 2027-01-02
+
+Comic pages: cut frames along any line, move their borders, and balloons
+that keep their words. Fill reaches into corners, 3D models turn faster,
+and dialogs open at their right size on Linux.
+
 ### Added
 
 - **Fill into narrow corners.** With Close gap on, Fill narrow areas also
@@ -3997,7 +4003,8 @@ The first release.
 - Packages for Windows, macOS, Linux, Android and iOS, under the Sayn
   License.
 
-[Unreleased]: https://github.com/MagiGun/sue/compare/v0.0.91...HEAD
+[Unreleased]: https://github.com/MagiGun/sue/compare/v0.0.92...HEAD
+[0.0.92]: https://github.com/MagiGun/sue/compare/v0.0.91...v0.0.92
 [0.0.91]: https://github.com/MagiGun/sue/compare/v0.0.9...v0.0.91
 [0.0.9]: https://github.com/MagiGun/sue/compare/v0.0.83...v0.0.9
 [0.0.83]: https://github.com/MagiGun/sue/compare/v0.0.82...v0.0.83
