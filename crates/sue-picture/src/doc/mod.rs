@@ -9,6 +9,7 @@
 //! through the global undo history.
 
 mod band;
+pub mod comic;
 mod convert;
 mod folders;
 mod grays;

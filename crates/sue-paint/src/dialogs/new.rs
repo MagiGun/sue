@@ -37,7 +37,7 @@ pub(crate) enum Unit {
 impl Unit {
     const ALL: [Self; 5] = [Self::Px, Self::Cm, Self::Mm, Self::In, Self::Pt];
 
-    fn label(self) -> &'static str {
+    pub(super) fn label(self) -> &'static str {
         match self {
             Self::Px => "px",
             Self::Cm => "cm",
@@ -48,7 +48,7 @@ impl Unit {
     }
 
     /// Units per inch (pixels per inch for `Px` come from the resolution).
-    fn per_inch(self, dpi: f64) -> f64 {
+    pub(super) fn per_inch(self, dpi: f64) -> f64 {
         match self {
             Self::Px => dpi,
             Self::Cm => 2.54,
@@ -376,9 +376,8 @@ pub(crate) struct NewDialog {
     pub frequency: f64,
     /// An illustration that moves: it gets a timeline.
     pub moving: bool,
-    /// A comic's bleed and inner border, in millimeters.
-    pub bleed: f64,
-    pub inner: f64,
+    /// The comic's print guides and optional custom inner rectangle.
+    pub borders: crate::story::BorderSettings,
     /// A comic's author and first page number (Show all comic settings).
     pub author: String,
     pub first_page: u32,
@@ -495,6 +494,7 @@ impl NewDialog {
             return;
         }
         self.project = project;
+        self.borders.inner = None;
         self.preset = None;
         self.pixel = false;
         self.size = 0;
@@ -555,8 +555,7 @@ impl NewDialog {
             mono_white: true,
             frequency: 60.0,
             moving: false,
-            bleed: 3.0,
-            inner: 10.0,
+            borders: crate::story::BorderSettings::default(),
             author: String::new(),
             first_page: 1,
             blank: [0; 4],
@@ -1331,34 +1330,14 @@ fn comic_ui(form: &mut FormGrid<'_, '_>, new: &mut NewDialog, theme: &Theme) {
     ) {
         new.right_bound = picked == 0;
     }
-    let mm = tr!("mm");
-    let reads = Reads {
-        range: 0.0..=50.0,
-        decimals: 1,
-        suffix: &mm,
-    };
-    let name = tr!("bleed-width");
-    form.row(&name, |ui| {
-        number(
-            ui,
-            "sue-paint-new-bleed",
-            &mut new.bleed,
-            &reads,
-            &name,
-            theme,
-        );
-    });
-    let name = bare(tr!("inner-border"));
-    form.row(&name, |ui| {
-        number(
-            ui,
-            "sue-paint-new-inner",
-            &mut new.inner,
-            &reads,
-            &name,
-            theme,
-        );
-    });
+    super::canvas::border_rows(
+        form,
+        &mut new.borders,
+        [new.width, new.height],
+        new.dpi,
+        (new.project == Project::ComicAll).then_some(new.unit),
+        theme,
+    );
     if new.project == Project::ComicAll {
         form.section(&tr!("story-information"));
         let name = bare(tr!("author"));
@@ -1971,9 +1950,7 @@ pub(crate) fn settings_edit(
     }
     if let Some(story) = crate::story::story_of(arena, picture) {
         for page in &pages {
-            edit = edit
-                .then(SetProperty::new(*page, crate::story::PAGE_BLEED, new.bleed))
-                .then(SetProperty::new(*page, crate::story::PAGE_INNER, new.inner));
+            edit = new.borders.write(edit, *page);
         }
         if new.project == Project::ComicAll {
             edit = edit

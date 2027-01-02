@@ -7,6 +7,7 @@ use egui::{Pos2, vec2};
 use sue_platform::{FormFactor, NoTextures};
 use sue_wm::AppletId;
 
+mod balloons;
 mod hub;
 mod keep_things;
 mod menus;
@@ -112,6 +113,7 @@ mod settings_screens;
 mod shell;
 mod shell_polish;
 mod sprite_files;
+mod text_launcher;
 mod tutorial_animate_2025;
 mod tutorial_animate_beginners;
 mod tutorial_crash_tips;

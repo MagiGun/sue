@@ -7933,3 +7933,42 @@ palette-pal = JASC palette
 palette-act = Color table
 palette-ase = Adobe swatches
 palette-aco = Photoshop swatches
+frame-single = Single frame
+frame-single-hint = The frame fits the inner border, or the whole canvas if there is none. Drag to divide it after you click OK.
+frame-cut-hint = Drag across a panel to divide it. Hold Shift to cut straight or at 45 degrees.
+frame-dividing-method = Dividing method
+frame-divide-shared = Keep one folder
+frame-divide-duplicate = Duplicate inside layers
+frame-divide-empty = Create empty folder
+frame-divide-border = Divide frame border
+frame-cut-animated = A frame contains an animation track. Choose Keep one folder to cut it without copying the track.
+name-divide-frame-folder = Divide Frame Folder
+name-create-frame = Create frame
+name-cut-frame-border = Cut frame border
+
+crop-frame-settings = Crop Marks/Inner Border Settings
+crop-frame-settings-ellipsis = Crop Marks/Inner Border Settings...
+inner-border-width = Inner border width
+inner-border-height = Inner border height
+
+use-frame-preferences = Space of frame border in Preferences
+frame-preferences-hint = Use the gutters in Settings, Layer/Frame. Edit a width here to set both for this tool only.
+
+frame-keep-gutters = Keep gutters aligned
+frame-horizontal-adjacent = Horizontal & adjacent
+frame-create-raster = Create raster layer
+frame-fill-inside = Fill inside frame
+frame-sides = Number of sides
+frame-adjust-angle-hint = Drag to size the frame, move to rotate, then click to finish. Hold Shift to rotate in 45 degree steps.
+frame-drag-hint = Drag to draw the frame. Hold Shift for equal width and height.
+frame-ellipse = Ellipse frame
+frame-polygon = Polygon frame
+
+frame-division-shape = Shape of division
+frame-path-hint = Add points, then double-click the last point or press Enter to divide. Right-click or press Backspace to remove a point. Esc cancels.
+frame-invalid-cut = Cross one panel without doubling back, or try a narrower gutter.
+frame-cut-remove-point = Remove last point
+
+balloon-move = Move Balloon
+balloon-resize = Resize Balloon
+balloon-protected = Show and unlock the balloon, the text and their folders to edit them. Check for timeline locks or keyframes.

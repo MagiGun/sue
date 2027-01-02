@@ -4,6 +4,8 @@
 
 use egui::Ui;
 
+mod frame;
+
 use super::{Category, Rows, fill, name_cell};
 use crate::tools::{
     OPERATION_EDIT_TIMELINE, OPERATION_LIGHT_TABLE, PICKS_3D, PICKS_CAMERA, PICKS_COMIC,

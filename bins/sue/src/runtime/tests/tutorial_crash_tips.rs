@@ -3546,6 +3546,8 @@ fn t50_39_mesh_transformation_bends_the_layer() {
 fn t50_40_a_frame_border_keeps_the_drawing_inside() {
     let _english = sue_lang::scope(sue_lang::ENGLISH);
     let mut driver = open("frame");
+    // Only a story has an inner border with a margin outside the frame.
+    run(&mut driver, "story.add");
     run(&mut driver, "layer.new.frame");
     tap(&mut driver, Key::Enter);
     driver.settle(4);
@@ -3574,6 +3576,12 @@ fn t50_40_a_frame_border_keeps_the_drawing_inside() {
         .position(|info| info.name == "Layer 2")
         .expect("the new layer");
     assert!(drawn < frame, "the new layer is under the frame border");
+    let stack = layers(&driver);
+    let folder = sue_paint::doc::folder_of(arena(&driver), stack[frame].id).unwrap();
+    assert_eq!(
+        sue_paint::doc::folder_of(arena(&driver), stack[drawn].id),
+        Some(folder)
+    );
     pen(&mut driver);
     let m = middle(&driver);
     let [_, h] = size(&driver);

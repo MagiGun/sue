@@ -105,7 +105,7 @@ impl SuePaint {
         if picks(PICKS_COMIC) && self.on_comic_layer(&cx.world.arena) {
             // Frame borders and effect lines: their panels, corners and
             // ends move.
-            let reach = 10.0 / zoom.max(0.01);
+            let reach = self.grab_reach / zoom.max(0.01);
             self.gesture = self.comic_object_at(p, reach, modifiers.shift, &cx.world.arena);
             return;
         }
@@ -124,6 +124,9 @@ impl SuePaint {
         if self.keyed_box(&cx.world.arena).is_some() {
             // A layer whose keyframes are on: its box's handles key it.
             self.keyed_press(press, cx);
+            return;
+        }
+        if picks(PICKS_COMIC) && self.balloon_object_press(p, zoom, modifiers.shift, cx) {
             return;
         }
         let Some(info) = self.layer_info(&cx.world.arena) else {

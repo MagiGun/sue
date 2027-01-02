@@ -117,22 +117,27 @@ pub(crate) fn history_label(
 // What each command does.
 
 /// Edit, Undo and Edit, Redo: the words being typed are kept first.
-fn step_history(cx: &mut AppletContext<'_>, redo: bool) {
-    let Err(problem) = cx.undo(redo) else {
-        return;
-    };
-    cx.fail(tr!("undo-failed", error = crate::why(&problem)));
+fn step_history(paint: &mut SuePaint, cx: &mut AppletContext<'_>, redo: bool) {
+    match cx.undo(redo) {
+        Ok(true) => {
+            if let Some(doc) = paint.doc_mut() {
+                doc.follow_selection(&cx.world.arena);
+            }
+        }
+        Ok(false) => (),
+        Err(problem) => cx.fail(tr!("undo-failed", error = crate::why(&problem))),
+    }
 }
 
 fn undo(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
     if !paint.endless_give_up(cx) {
-        step_history(cx, false);
+        step_history(paint, cx, false);
     }
 }
 
 fn redo(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
     if !paint.endless_give_up(cx) {
-        step_history(cx, true);
+        step_history(paint, cx, true);
     }
 }
 
@@ -615,6 +620,14 @@ fn crop(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
 }
 
 fn canvas_properties(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
+    open_canvas_properties(paint, cx, false);
+}
+
+pub(super) fn open_canvas_properties(
+    paint: &mut SuePaint,
+    cx: &mut AppletContext<'_>,
+    crop_only: bool,
+) {
     let Some(picture) = paint.picture() else {
         return;
     };
@@ -634,6 +647,23 @@ fn canvas_properties(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'
         });
     paint.dialog = Some(Dialog::CanvasProperties(crate::dialogs::CanvasProperties {
         picture,
+        crop_only,
+        borders: entity.and_then(|page| {
+            let size = picture::size(page)?;
+            let mut settings = crate::story::BorderSettings::of(page);
+            if settings.inner.is_none() && crate::story::story_of(arena, picture).is_none() {
+                if !crop_only {
+                    return None;
+                }
+                let dpi = page
+                    .property(picture::DPI)
+                    .and_then(Value::as_f64)
+                    .unwrap_or(72.0);
+                settings.bleed_mm = 0.0;
+                settings.inner = Some(settings.dimensions(size, dpi));
+            }
+            Some((settings, size))
+        }),
         name: entity
             .map(|entity| entity.name().to_owned())
             .unwrap_or_default(),

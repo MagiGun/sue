@@ -6,30 +6,74 @@ use super::{Category, Rows};
 use crate::tools::{BALLOON_PEN, ColorPick, FRAME_PEN, POLYLINE_FRAME, SubTool, THOUGHT_TAIL};
 
 /// The Frame Border tool: how a panel is drawn or divided.
-pub(super) fn frame_properties(ui: &mut Ui, rows: &mut Rows<'_>, sub: &mut SubTool) {
+pub(super) fn frame_properties(
+    ui: &mut Ui,
+    rows: &mut Rows<'_>,
+    sub: &mut SubTool,
+    defaults: [f32; 2],
+) {
     if sub.mode == 1 {
-        // Frame Border Division: the gutters between the panels it cuts.
-        rows.slider(
+        rows.choice_u8(
             ui,
-            "frame-gutter-across",
+            "frame-division-shape",
             Category::Operation,
-            &tr!("vertical-gutter"),
-            &mut sub.gutter[0],
-            0.0..=200.0,
-            &tr!("px"),
-            false,
+            &tr!("frame-division-shape"),
+            &mut sub.division_shape,
+            &[tr!("name-straight-line"), tr!("polyline"), tr!("curve")],
         );
-        rows.slider(
+        rows.choice_u8(
             ui,
-            "frame-gutter-down",
+            "frame-division",
             Category::Operation,
-            &tr!("horizontal-gutter"),
-            &mut sub.gutter[1],
-            0.0..=200.0,
-            &tr!("px"),
-            false,
+            &tr!("frame-dividing-method"),
+            &mut sub.kind,
+            &[
+                tr!("frame-divide-shared"),
+                tr!("frame-divide-duplicate"),
+                tr!("frame-divide-empty"),
+            ],
         );
-        rows.hint(ui, &tr!("drag-line-across-panel-divide"));
+        rows.check(
+            ui,
+            "frame-use-preferences",
+            Category::Operation,
+            &tr!("use-frame-preferences"),
+            Some(&tr!("frame-preferences-hint")),
+            &mut sub.preference_gutters,
+        );
+        let mut shown = if sub.preference_gutters {
+            defaults
+        } else {
+            sub.gutter
+        };
+        let mut change = false;
+        for ((id, label), value) in [
+            ("frame-gutter-across", tr!("pref-vertical-gutter")),
+            ("frame-gutter-down", tr!("pref-horizontal-gutter")),
+        ]
+        .into_iter()
+        .zip(&mut shown)
+        {
+            change |= rows.slider(
+                ui,
+                id,
+                Category::Operation,
+                label.trim_end_matches(':'),
+                value,
+                0.0..=500.0,
+                &tr!("px"),
+                false,
+            );
+        }
+        if change {
+            sub.gutter = shown;
+            sub.preference_gutters = false;
+        }
+        if sub.division_shape == 0 {
+            rows.hint(ui, &tr!("frame-cut-hint"));
+        } else {
+            rows.hint(ui, &tr!("frame-path-hint"));
+        }
         return;
     }
     let mut add = u8::from(sub.new_layer);
@@ -42,6 +86,62 @@ pub(super) fn frame_properties(ui: &mut Ui, rows: &mut Rows<'_>, sub: &mut SubTo
         &[tr!("add-to-frame-folder"), tr!("create-new-frame-folder")],
     ) {
         sub.new_layer = add == 1;
+    }
+    if sub.new_layer {
+        rows.check(
+            ui,
+            "frame-create-raster",
+            Category::Operation,
+            &tr!("frame-create-raster"),
+            None,
+            &mut sub.frame_layers.raster,
+        );
+        rows.check(
+            ui,
+            "frame-fill-inside",
+            Category::Operation,
+            &tr!("frame-fill-inside"),
+            None,
+            &mut sub.frame_layers.fill,
+        );
+    }
+    if sub.mode == 0 {
+        rows.choice_u8(
+            ui,
+            "frame-figure",
+            Category::Operation,
+            &tr!("figure"),
+            &mut sub.kind,
+            &[tr!("rectangle"), tr!("ellipse"), tr!("name-polygon")],
+        );
+        if sub.kind == 2 {
+            rows.slider_u32(
+                ui,
+                "frame-sides",
+                Category::Operation,
+                &tr!("frame-sides"),
+                &mut sub.corners,
+                3..=32,
+            );
+        }
+        super::select::aspect_rows(ui, rows, &mut sub.aspect);
+        rows.check(
+            ui,
+            "frame-adjust-angle",
+            Category::Operation,
+            &tr!("adjust-angle-after-fixed"),
+            Some(&tr!("frame-adjust-angle-hint")),
+            &mut sub.adjust_angle,
+        );
+    } else if sub.mode == POLYLINE_FRAME {
+        rows.choice_u8(
+            ui,
+            "frame-curve",
+            Category::Operation,
+            &tr!("curve"),
+            &mut sub.kind,
+            &[tr!("name-straight-line"), tr!("smooth")],
+        );
     }
     rows.check(
         ui,
@@ -63,15 +163,16 @@ pub(super) fn frame_properties(ui: &mut Ui, rows: &mut Rows<'_>, sub: &mut SubTo
             false,
         );
     }
-    if sub.mode == 0 {
-        super::select::aspect_rows(ui, rows, &mut sub.aspect);
+    if sub.new_layer {
+        rows.anti_aliasing(ui, "frame-anti-aliasing", &mut sub.tip.aa);
     }
     rows.hint(
         ui,
         &match sub.mode {
             POLYLINE_FRAME => tr!("click-corners-frame"),
             FRAME_PEN => tr!("draw-round-frame"),
-            _ => tr!("drag-draw-rectangle-panel"),
+            _ if sub.adjust_angle => tr!("frame-adjust-angle-hint"),
+            _ => tr!("frame-drag-hint"),
         },
     );
 }

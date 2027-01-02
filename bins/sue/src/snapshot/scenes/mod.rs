@@ -49,6 +49,7 @@ mod paint_extras;
 mod paint_figure;
 mod paint_fill;
 mod paint_filters;
+mod paint_frames;
 mod paint_gradient;
 mod paint_handles;
 mod paint_jobs;
@@ -216,6 +217,10 @@ pub(super) fn run(tour: &mut Tour<'_>) -> Result<(), String> {
     // out alone.
     if std::env::var("SUE_SNAPSHOT_ONLY").as_deref() == Ok("comics") {
         return paint_comics::scenes(tour);
+    }
+    // `SUE_SNAPSHOT_ONLY=frames` shoots the frame border and balloon tools.
+    if std::env::var("SUE_SNAPSHOT_ONLY").as_deref() == Ok("frames") {
+        return paint_frames::scenes(tour);
     }
     // `SUE_SNAPSHOT_ONLY=pixel` shoots the pixel art tools.
     if std::env::var("SUE_SNAPSHOT_ONLY").as_deref() == Ok("pixel") {

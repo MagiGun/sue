@@ -142,21 +142,29 @@ impl SuePaint {
                 Color32::BLACK,
             );
         }
-        if crate::story::story_of(arena, doc.picture).is_none()
-            || !(self.crop_frame || self.bleed || self.page_image)
-        {
+        let preview = match &self.dialog {
+            Some(crate::dialogs::Dialog::CanvasProperties(props))
+                if props.picture == doc.picture =>
+            {
+                props.preview_borders()
+            }
+            _ => None,
+        };
+        let show_guides = self.crop_frame || preview.is_some();
+        if !(show_guides || self.bleed || self.page_image) {
             return;
         }
-        let entity = arena.get_by_id(doc.picture).ok();
-        let number = |key: &str| {
-            entity
-                .and_then(|entity| entity.property(key))
-                .and_then(sue_core::Value::as_f64)
+        let Some(borders) = preview.or_else(|| crate::story::borders(arena, doc.picture)) else {
+            return;
         };
-        let dpi = number(picture::DPI).unwrap_or(72.0) as f32;
+        let dpi = arena
+            .get_by_id(doc.picture)
+            .ok()
+            .and_then(|entity| entity.property(picture::DPI))
+            .and_then(sue_core::Value::as_f64)
+            .unwrap_or(72.0) as f32;
         let mm = dpi / 25.4;
-        let bleed = number(crate::story::PAGE_BLEED).map_or(3.0 * mm, |value| value as f32 * mm);
-        let inner = number(crate::story::PAGE_INNER).map_or(10.0 * mm, |value| value as f32 * mm);
+        let bleed = borders.trim[0];
         let (w, h) = (size[0] as f32, size[1] as f32);
         let view = doc.view;
         let screen = |x: f32, y: f32| view.to_screen(viewport, size, pos2(x, y));
@@ -194,19 +202,15 @@ impl SuePaint {
                 Stroke::new(theme.border_width, Color32::from_rgb(230, 60, 60)),
             );
         }
-        if self.crop_frame {
+        if show_guides {
             outline(
                 quad(bleed, bleed, w - bleed, h - bleed),
                 Stroke::new(theme.border_width, Color32::from_rgb(40, 110, 230)),
             );
-            if inner > 0.0 {
+            if borders.inner != borders.trim {
+                let [left, top, right, bottom] = borders.inner;
                 outline(
-                    quad(
-                        bleed + inner,
-                        bleed + inner,
-                        w - bleed - inner,
-                        h - bleed - inner,
-                    ),
+                    quad(left, top, right, bottom),
                     Stroke::new(
                         theme.border_width,
                         Color32::from_rgb(40, 110, 230).gamma_multiply(0.6),

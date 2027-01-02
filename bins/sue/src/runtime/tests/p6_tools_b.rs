@@ -715,7 +715,7 @@ fn step_00_36_43_fg_24_fgv_37_frame_folder_pen_and_gutters() {
             "Rectangle Frame",
             "Polyline frame",
             "Frame pen",
-            "Frame Border Division",
+            "Cut frame border",
         ],
         "Frame Border",
     );
@@ -773,7 +773,12 @@ fn step_00_36_43_fg_24_fgv_37_frame_folder_pen_and_gutters() {
     let gutters = rows_of(&mut paint, "tool.pick.frame", "Frame Border Division");
     shows_all(
         &gutters,
-        &["Gap across", "Gap down"],
+        &[
+            "Dividing method",
+            "Space of frame border in Preferences",
+            "Vertical gutter",
+            "Horizontal gutter",
+        ],
         "Frame Border Division",
     );
     stroke(&mut paint, at - vec2(0.0, 110.0), at + vec2(0.0, 110.0));

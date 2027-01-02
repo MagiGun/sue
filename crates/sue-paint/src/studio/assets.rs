@@ -112,7 +112,7 @@ impl SuePaint {
             self.add_frame_layer(
                 cx,
                 crate::comic::FrameSpec {
-                    layout,
+                    layout: Some(layout),
                     ..crate::comic::FrameSpec::default()
                 },
             );

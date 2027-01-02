@@ -30,7 +30,7 @@ pub(super) fn shape_end(tool: Tool, sub: &SubTool, from: Pos2, p: Pos2) -> Pos2 
 /// How far a selection waiting for its angle has turned with the pointer
 /// at `pointer` (picture pixels): the turn from the corner the drag ended
 /// at to the pointer, round the shape's middle, in radians.
-pub(in crate::canvas) fn turn_angle(turn: &SelectTurn, pointer: [f32; 2]) -> f32 {
+pub(in crate::canvas) fn turn_angle(turn: &SelectTurn, pointer: [f32; 2], shift: bool) -> f32 {
     let middle = [
         (turn.from.x + turn.to.x) / 2.0,
         (turn.from.y + turn.to.y) / 2.0,
@@ -40,13 +40,18 @@ pub(in crate::canvas) fn turn_angle(turn: &SelectTurn, pointer: [f32; 2]) -> f32
     if (pointer[0] - middle[0]).hypot(pointer[1] - middle[1]) < 1.0 {
         return 0.0;
     }
-    now - start
+    let angle = now - start;
+    if turn.sub.tool == Tool::Frame && shift {
+        return crate::canvas::shape::snapped_angle(angle, 0.0, true).unwrap_or(angle);
+    }
+    angle
 }
 
-/// The outline of a selection waiting for its angle, turned by `angle`
-/// round its middle (picture pixels): four corners, or an ellipse of
-/// many.
+/// The outline of a selection or frame turned by `angle` round its center.
 pub(in crate::canvas) fn turn_outline(turn: &SelectTurn, angle: f32) -> Vec<[f32; 2]> {
+    if turn.sub.tool == Tool::Frame {
+        return crate::comic::shapes::figure(&turn.sub, turn.from, turn.to, angle);
+    }
     let middle = [
         (turn.from.x + turn.to.x) / 2.0,
         (turn.from.y + turn.to.y) / 2.0,
@@ -77,11 +82,6 @@ impl SuePaint {
     pub(super) fn select_press(&mut self, press: &Press, sub: SubTool, cx: &mut AppletContext<'_>) {
         let Press { p, op, size, .. } = *press;
         let tool = Tool::Select;
-        // A selection waiting for its angle: this click fixes it.
-        if self.select_turn.is_some() {
-            self.fix_select_turn(Some([p.x, p.y]), size);
-            return;
-        }
         if clicks_corners(tool, sub.mode) {
             self.corners_press(tool, &sub, press, cx);
         } else if matches!(sub.mode, 4 | 5) {
@@ -130,16 +130,27 @@ impl SuePaint {
         }
     }
 
-    /// Fixes the selection waiting for its angle, turned to `pointer`
+    /// Fixes the selection or frame waiting for its angle, turned to `pointer`
     /// (picture pixels; `None` as it was dragged), on a picture of `size`.
-    pub(in crate::canvas) fn fix_select_turn(&mut self, pointer: Option<[f32; 2]>, size: [u32; 2]) {
+    pub(in crate::canvas) fn fix_select_turn(
+        &mut self,
+        pointer: Option<[f32; 2]>,
+        size: [u32; 2],
+        cx: &mut AppletContext<'_>,
+    ) {
         let Some(turn) = self.select_turn.take() else {
             return;
         };
         if self.picture() != Some(turn.picture) {
             return;
         }
-        let angle = pointer.map_or(0.0, |pointer| turn_angle(&turn, pointer));
+        let angle = pointer.map_or(0.0, |pointer| {
+            turn_angle(&turn, pointer, self.modifiers.shift)
+        });
+        if turn.sub.tool == Tool::Frame {
+            self.frame_figure(cx, turn_outline(&turn, angle), &turn.sub);
+            return;
+        }
         if angle == 0.0 {
             // Straight, it is the one that was dragged.
             self.select_box(&turn.sub, turn.op, [turn.from, turn.to], size);

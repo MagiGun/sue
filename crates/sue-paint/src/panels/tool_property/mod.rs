@@ -945,7 +945,7 @@ impl SuePaint {
             Tool::Ruler => command = ruler::ruler_properties(ui, rows, sub),
             Tool::CorrectLine => correct::correct_line_properties(ui, rows, sub),
             Tool::Blend => paint::blend_properties(ui, rows, sub),
-            Tool::Frame => comic::frame_properties(ui, rows, sub),
+            Tool::Frame => comic::frame_properties(ui, rows, sub, self.frame_gutters),
             Tool::Balloon => comic::balloon_properties(ui, rows, sub),
             Tool::Text => {
                 command = text::text_properties(ui, rows, sub, self.typing.as_mut(), theme);
@@ -984,7 +984,7 @@ impl SuePaint {
         &mut self,
         ui: &mut Ui,
         tool: Tool,
-        arena: &sue_core::Arena,
+        cx: &mut sue_wm::AppletContext<'_>,
         theme: &Theme,
     ) -> Option<&'static str> {
         // A transform open: its settings, whatever the tool (not Move
@@ -993,6 +993,10 @@ impl SuePaint {
             self.transform_properties(ui, theme);
             return None;
         }
+        if tool == Tool::Operation && self.frame_line_properties(ui, cx, theme) {
+            return None;
+        }
+        let arena = &cx.world.arena;
         if tool == Tool::Operation
             && let Some(folder) = self.object_camera(arena)
         {

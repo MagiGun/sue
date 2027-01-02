@@ -47,6 +47,6 @@ impl SuePaint {
             return;
         };
         let p = doc.view.to_picture(viewport, size, pos);
-        edit.to(p);
+        edit.to(p, self.modifiers.shift);
     }
 }

@@ -300,6 +300,13 @@ impl SuePaint {
                             theme,
                         );
                     }
+                    Tool::Frame if sub.mode == 0 => {
+                        let panel = crate::comic::shapes::figure(sub, *from, *to, 0.0);
+                        painter.add(Shape::closed_line(
+                            panel.into_iter().map(screen).collect(),
+                            outline,
+                        ));
+                    }
                     Tool::Figure | Tool::Frame | Tool::Balloon | Tool::Ruler
                         if (tool == &Tool::Figure
                             && matches!(sub.mode, 0 | crate::tools::SPEED_LINES))
@@ -391,10 +398,10 @@ impl SuePaint {
                 }
             }
             None if self.select_turn.is_some() => {
-                // A selection waiting for its angle turns with the
+                // A selection or frame waiting for its angle turns with the
                 // pointer.
                 if let (Some(turn), Some(pointer)) = (&self.select_turn, figure.pointer) {
-                    let angle = super::tools::turn_angle(turn, pointer);
+                    let angle = super::tools::turn_angle(turn, pointer, self.modifiers.shift);
                     let path = super::tools::turn_outline(turn, angle)
                         .into_iter()
                         .map(screen)
@@ -435,13 +442,37 @@ impl SuePaint {
             figure.corners(mode, &self.polyline, &self.figure_draft.handles, pending);
         } else if !self.polyline.is_empty() {
             let mut points = self.polyline.clone();
-            if let Some(hover) = response.hover_pos() {
+            let cut = self.polyline_for == Some((Tool::Frame, 1));
+            if let Some(hover) = response.hover_pos()
+                && !(cut
+                    && points
+                        .last()
+                        .is_some_and(|p| screen(*p).distance(hover) <= 8.0))
+            {
                 let at = view.to_picture(viewport, size, hover);
                 points.push([at.x, at.y]);
             }
             let curve = self.polyline_for == Some((Tool::Balloon, crate::comic::CURVE_BALLOON))
                 && points.len() >= 3;
-            if curve {
+            if cut {
+                let path = super::frame_cut::sample(points, self.toolbox.current().division_shape);
+                marks::guide(
+                    &painter,
+                    path.into_iter().map(screen).collect(),
+                    false,
+                    theme,
+                );
+            } else if self.polyline_for == Some((Tool::Frame, crate::tools::POLYLINE_FRAME))
+                && points.len() >= 3
+            {
+                let path = crate::comic::shapes::polyline(self.toolbox.current(), points);
+                marks::guide(
+                    &painter,
+                    path.into_iter().map(screen).collect(),
+                    true,
+                    theme,
+                );
+            } else if curve {
                 let path = crate::manga::smooth_closed(&points, 10)
                     .into_iter()
                     .map(screen)

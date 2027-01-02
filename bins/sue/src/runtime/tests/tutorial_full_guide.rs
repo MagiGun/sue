@@ -1933,9 +1933,13 @@ fn step_00_36_43_frame_border_tools_make_panels() {
     let subs = sub_tools_of(&mut paint, "tool.pick.frame");
     shows_all(
         &subs,
-        &["Rectangle Frame", "Polyline frame", "Frame Border Division"],
+        &["Rectangle Frame", "Polyline frame", "Cut frame border"],
         "Frame Border",
     );
+    paint.click_text("Cut frame border");
+    assert!(paint.rect_of("Divide Frame Folder").is_some());
+    assert!(paint.rect_of("Divide frame border").is_some());
+    paint.click_text("Create frame");
     paint.click_text("Rectangle Frame");
     let count = layers(&paint).len();
     let at = middle(&paint);

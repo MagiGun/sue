@@ -158,12 +158,17 @@ impl Page {
             self.warn(tr!("preflight-no-bleed"));
         }
         let inset = mm(spec, borders.inner[0] - borders.trim[0]);
-        if !inner.is_finite()
-            || inner < 0.
-            || (inner - inset).abs() > 0.01
-            || borders.inner[2] <= borders.inner[0]
-            || borders.inner[3] <= borders.inner[1]
-        {
+        let settings = story::BorderSettings::of(entity);
+        let invalid = if let Some(custom) = settings.inner {
+            let dpi = entity
+                .property(picture::DPI)
+                .and_then(Value::as_f64)
+                .unwrap_or(72.0);
+            custom != custom.fitted(settings.trim_size(spec.pixels, dpi))
+        } else {
+            !inner.is_finite() || inner < 0. || (inner - inset).abs() > 0.01
+        };
+        if invalid || borders.inner[2] <= borders.inner[0] || borders.inner[3] <= borders.inner[1] {
             self.warn(tr!("preflight-inner-invalid"));
             self.inner = None;
         }

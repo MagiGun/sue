@@ -15,6 +15,7 @@ use sue_wm::{AppletContext, Theme};
 pub(crate) enum Kind {
     Selection,
     Text,
+    TextDraft,
     Object,
     Light,
     Figure,
@@ -95,7 +96,7 @@ fn caption(button: &Button) -> String {
         "edit.crop" => tr!("crop"),
         "edit.flip_h" => tr!("touch-flip-h"),
         "edit.flip_v" => tr!("touch-flip-v"),
-        "window.layer_property" => tr!("touch-details"),
+        "window.layer_property" | "launcher.text.detail" => tr!("touch-details"),
         "launcher.text.edit" => tr!("edit"),
         "launcher.text.smaller" => tr!("touch-smaller"),
         "launcher.text.larger" => tr!("touch-larger"),
@@ -169,7 +170,10 @@ impl Band {
                 .min_icon_size(GLYPH)
                 .selected(button.on)
                 .enabled(button.enabled && !self.open());
-            let button_ui = if button.id == "launcher.transform.ok" {
+            let button_ui = if matches!(
+                button.id.as_str(),
+                "launcher.transform.ok" | "launcher.text.ok"
+            ) {
                 button_ui.kind(ui::ButtonKind::Primary)
             } else {
                 button_ui
@@ -192,7 +196,7 @@ impl Band {
             // icon never needs a long press to find out what it does.
             let title = match self.kind {
                 Kind::Selection => tr!("selection"),
-                Kind::Text => tr!("text"),
+                Kind::Text | Kind::TextDraft => tr!("text"),
                 Kind::Object | Kind::Camera => tr!("object"),
                 Kind::Light => tr!("light-table"),
                 Kind::Figure => tr!("pose-touch-actions"),
@@ -313,6 +317,11 @@ impl SuePaint {
         }
         if self.warp.is_some() {
             return Some(Kind::Pins);
+        }
+        // Text takes precedence over a selection. Keep it intact so
+        // its own actions return when the edit ends.
+        if self.typing.is_some() {
+            return self.text_launcher.then_some(Kind::TextDraft);
         }
         let doc = self.doc()?;
         if self.launcher && doc.selection.as_ref().is_some_and(|s| !s.is_empty()) {
