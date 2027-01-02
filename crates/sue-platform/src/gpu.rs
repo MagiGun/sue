@@ -399,6 +399,7 @@ pub fn describe_adapter(
 
 /// The size a surface of size `drawn` has to take for a window of size
 /// `window`; `None` when it has it, or the window has none (minimized).
+#[cfg(not(any(target_arch = "wasm32", target_os = "android", target_os = "ios")))]
 fn outgrown(drawn: [u32; 2], window: [u32; 2]) -> Option<[u32; 2]> {
     (window != drawn && !window.contains(&0)).then_some(window)
 }
@@ -462,6 +463,7 @@ impl WindowSurface {
     /// that grows to fit what it holds) has its new size at once under
     /// Wayland, and no `Resized` comes for it. Drawn at the old size, the
     /// desktop would stretch the picture over the new one.
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android", target_os = "ios")))]
     pub(crate) fn follow(&mut self, gpu: &GpuContext, window: [u32; 2]) -> bool {
         let Some([width, height]) = outgrown([self.config.width, self.config.height], window)
         else {
@@ -527,6 +529,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android", target_os = "ios")))]
     fn a_surface_follows_a_window_resized_without_an_event() {
         // The New dialog under Wayland: asked for taller, it is at once.
         assert_eq!(outgrown([562, 300], [562, 446]), Some([562, 446]));
