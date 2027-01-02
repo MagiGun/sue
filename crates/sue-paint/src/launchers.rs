@@ -1051,7 +1051,7 @@ impl SuePaint {
         // At the bottom of the canvas put the bar above the text
         // when possible, so it does not cover the line being typed.
         if !sue_wm::widgets::is_touch(ui.ctx()) {
-            let (bar, _, _) = bar_rect(viewport, corners, slots.len(), 0, ui, theme);
+            let (bar, _, _) = bar_rect(viewport, corners, &slots, ui, theme);
             let frame = Rect::from_points(corners);
             let above = frame.top() - theme.space(Space::P4);
             if bar.top() < frame.bottom()
