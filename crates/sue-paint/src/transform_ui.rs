@@ -508,11 +508,9 @@ impl SuePaint {
                 rect[3].max(y1),
             ];
         }
-        // The lattice must span the whole lasso, including empty space
-        // between the ink and the selection edge. Layer pieces stay tight.
-        if vector.is_none()
-            && let Some(bounds) = selection.and_then(crate::select::Selection::bounds)
-        {
+        // A lattice must span the whole lasso, including empty space between
+        // the ink and the selection edge, which has no other way to go along.
+        if mesh && let Some(bounds) = selection.and_then(crate::select::Selection::bounds) {
             rect = bounds.map(|value| value as f32);
         }
         let [columns, rows] = self.transform_prefs.mesh;
