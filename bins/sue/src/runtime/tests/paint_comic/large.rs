@@ -32,6 +32,8 @@ fn state(driver: &PaintDriver) -> Vec<(EntityId, u64)> {
 /// Frames as a window draws them, and the longest of them.
 struct Watch<'a> {
     driver: &'a mut PaintDriver,
+    /// At the pace of a hand.
+    paced: bool,
     longest: Duration,
 }
 
@@ -39,11 +41,23 @@ impl Watch<'_> {
     fn step(&mut self, events: Vec<Event>) {
         let from = Instant::now();
         self.driver.step(events);
-        self.longest = self.longest.max(from.elapsed());
+        let took = from.elapsed();
+        self.longest = self.longest.max(took);
+        // A hand's pace.
+        if self.paced {
+            std::thread::sleep(Duration::from_millis(16).saturating_sub(took));
+        }
     }
 
     fn depth(&self) -> usize {
         self.driver.runtime.engine.history.depth()
+    }
+
+    /// The frames that follow by themselves.
+    fn rest(&mut self) {
+        for _ in 0..if self.paced { 60 } else { 8 } {
+            self.step(Vec::new());
+        }
     }
 
     /// Frames until the page has `steps` steps.
@@ -60,9 +74,7 @@ impl Watch<'_> {
             self.step(Vec::new());
             std::thread::sleep(Duration::from_millis(4));
         }
-        for _ in 0..8 {
-            self.step(Vec::new());
-        }
+        self.rest();
         assert_eq!(self.depth(), steps, "one step and no more");
     }
 
@@ -108,6 +120,7 @@ fn edits(name: &str, side: [u32; 2], exactly: bool) -> Vec<Edited> {
     driver.click_text("OK");
     let mut watch = Watch {
         driver: &mut driver,
+        paced: !exactly,
         longest: Duration::ZERO,
     };
     watch.until(steps + 1);
@@ -117,6 +130,7 @@ fn edits(name: &str, side: [u32; 2], exactly: bool) -> Vec<Edited> {
         let before = compare(driver);
         let mut watch = Watch {
             driver,
+            paced: !exactly,
             longest: Duration::ZERO,
         };
         let free = watch.drag(a, b);
@@ -132,9 +146,7 @@ fn edits(name: &str, side: [u32; 2], exactly: bool) -> Vec<Edited> {
             let from = Instant::now();
             watch.driver.command(command);
             watch.longest = watch.longest.max(from.elapsed());
-            for _ in 0..4 {
-                watch.step(Vec::new());
-            }
+            watch.rest();
             assert!(compare(watch.driver) == *expected, "{command} of {name}");
         }
         done.push(Edited(name, free, edit, watch.longest));
@@ -163,13 +175,15 @@ fn edits(name: &str, side: [u32; 2], exactly: bool) -> Vec<Edited> {
     driver.settle(4);
     let steps = driver.runtime.engine.history.depth();
     press_at(&mut driver, middle, PointerButton::Primary);
-    driver.step(vec![Event::Text("Hi".to_owned())]);
-    driver.step(vec![key(Key::Enter, Modifiers::COMMAND)]);
     let mut watch = Watch {
         driver: &mut driver,
+        paced: !exactly,
         longest: Duration::ZERO,
     };
+    watch.step(vec![Event::Text("Hi".to_owned())]);
+    watch.step(vec![key(Key::Enter, Modifiers::COMMAND)]);
     watch.until(steps + 1);
+    let typed = watch.longest;
     let class = |driver: &PaintDriver, class: &str| {
         let arena = &driver.runtime.engine.world.arena;
         let mut all = arena.iter().map(|(_, entity)| entity);
@@ -192,6 +206,7 @@ fn edits(name: &str, side: [u32; 2], exactly: bool) -> Vec<Edited> {
             .property(manga::SHAPES)
             .is_some()
     );
+    done.push(Edited("words", true, typed, Duration::ZERO));
     done
 }
 

@@ -1167,35 +1167,10 @@ impl SuePaint {
             .object_bounds
             .is_none_or(|(layer, revision, _)| layer != info.id || revision != info.revision)
         {
-            let bounds = crate::doc::raster(&cx.world.arena, info.id).and_then(|raster| {
-                let bytes = raster.bytes()?;
-                let width = raster.width() as usize;
-                let mut found: Option<[usize; 4]> = None;
-                for (index, pixel) in bytes.as_chunks::<4>().0.iter().enumerate() {
-                    if pixel[3] > 0 {
-                        let (x, y) = (index % width, index / width);
-                        let b = found.get_or_insert([x, y, x, y]);
-                        b[0] = b[0].min(x);
-                        b[1] = b[1].min(y);
-                        b[2] = b[2].max(x);
-                        b[3] = b[3].max(y);
-                    }
-                }
-                found
-            });
-            self.object_bounds = Some((
-                info.id,
-                info.revision,
-                bounds.map(|[x0, y0, x1, y1]| {
-                    let [ox, oy] = info.style.offset.map(|value| value as f32);
-                    [
-                        x0 as f32 + ox,
-                        y0 as f32 + oy,
-                        x1 as f32 + 1.0 + ox,
-                        y1 as f32 + 1.0 + oy,
-                    ]
-                }),
-            ));
+            let inked = crate::doc::raster(&cx.world.arena, info.id).and_then(crate::doc::inked);
+            let bounds = inked
+                .map(|area| [0, 1, 2, 3].map(|i| area[i] as f32 + info.style.offset[i % 2] as f32));
+            self.object_bounds = Some((info.id, info.revision, bounds));
         }
         self.object_bounds?.2
     }

@@ -359,6 +359,20 @@ impl Lettering {
         (pixels, covered)
     }
 
+    /// [`Self::draw`] as the pixels of a layer, which take memory only
+    /// where the words are.
+    fn raster(&self, width: u32, height: u32) -> Option<(RasterTile2D, Option<[f32; 4]>)> {
+        let (spec, runs) = (self.spec(), self.runs());
+        let mut raster = RasterTile2D::blank(width, height, PixelFormat::Rgba8).ok()?;
+        let ink = sue_type::raster::measure_runs(&spec, &runs).bounds;
+        let [x0, y0, x1, y1] = ink.map_or([0; 4], |[x0, y0, x1, y1]| {
+            [x0 - 1.0, y0 - 1.0, x1 + 2.0, y1 + 2.0].map(|value| value as u32)
+        });
+        let pixels = raster.bytes_mut_in([x0, y0, x1 - x0, y1 - y0])?;
+        let covered = sue_type::raster::draw_runs(pixels, width, height, &spec, &runs);
+        Some((raster, covered))
+    }
+
     fn properties(&self, covered: Option<[f32; 4]>) -> Vec<(&'static str, Value)> {
         let [r, g, b] = self.rgb;
         let area = covered.map_or_else(String::new, |[x0, y0, x1, y1]| {
@@ -415,8 +429,7 @@ pub(crate) fn text_layer(
     width: u32,
     height: u32,
 ) -> Option<sue_core::Entity> {
-    let (pixels, covered) = lettering.draw(width, height);
-    let raster = RasterTile2D::from_bytes(width, height, PixelFormat::Rgba8, pixels).ok()?;
+    let (raster, covered) = lettering.raster(width, height)?;
     let name: String = lettering
         .content
         .lines()
@@ -462,7 +475,7 @@ pub(crate) fn retext(
     if entity.class() != TEXT || locked(arena, layer) {
         return None;
     }
-    let (pixels, covered) = lettering.draw(width, height);
+    let (raster, covered) = lettering.raster(width, height)?;
     let mut edit = Edit::new(tr!("edit-text"));
     let before = entity.ext::<TextMarks>();
     if lettering.marks.marks().is_empty() {
@@ -484,7 +497,7 @@ pub(crate) fn retext(
         && before.format() == PixelFormat::Rgba8
         && (before.width(), before.height()) == (width, height)
     {
-        if let Some(patch) = crate::doc::diff_patch(before.bytes()?, &pixels, width, height) {
+        if let Some(patch) = crate::doc::repainted(before, &raster) {
             edit = edit.then(sue_core::txn::RasterEdit::new(
                 layer,
                 tr!("edit-text"),
@@ -493,7 +506,6 @@ pub(crate) fn retext(
         }
         return Some(edit);
     }
-    let raster = RasterTile2D::from_bytes(width, height, PixelFormat::Rgba8, pixels).ok()?;
     Some(edit.then(ReplaceComponent::new(layer, raster, tr!("edit-text"))))
 }
 
@@ -1305,6 +1317,35 @@ impl SuePaint {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A layer of words is known to be clear far from them, and holds all
+    /// that is drawn.
+    #[test]
+    fn a_layer_of_words_holds_every_pixel_of_them() {
+        for at in [
+            [300.0, 260.0],
+            [-20.0, 10.0],
+            [590.0, 500.0],
+            [900.0, 900.0],
+        ] {
+            for vertical in [false, true] {
+                let mut words = Lettering::new(at, [10, 20, 30]);
+                words.content = "Jag fly".to_owned();
+                words.size = 70.0;
+                words.vertical = vertical;
+                words.style.bold = true;
+                words.style.italic = true;
+                words.style.underline = true;
+                let (pixels, covered) = words.draw(600, 520);
+                let (raster, area) = words.raster(600, 520).unwrap();
+                assert_eq!(area, covered);
+                assert!(raster.bytes() == Some(&pixels[..]), "{at:?} {vertical}");
+                let all = RasterTile2D::from_bytes(600, 520, PixelFormat::Rgba8, pixels);
+                let inked = crate::doc::inked(&all.unwrap());
+                assert_eq!(crate::doc::inked(&raster), inked);
+            }
+        }
+    }
 
     #[test]
     fn lettering_reads_back_from_its_layer() {

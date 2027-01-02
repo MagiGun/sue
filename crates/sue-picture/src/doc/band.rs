@@ -368,23 +368,14 @@ fn balloons_banded(
 /// `at`, lie once the band is in: the frames of one page of a spread do
 /// not cover the other.
 fn ink_area(tile: &RasterTile2D, at: [i64; 2], band: Band, size: [u32; 2]) -> Option<[u32; 4]> {
-    let wide = tile.width() as usize;
-    let pixels = tile.bytes()?.as_chunks::<4>().0;
-    let (mut left, mut top, mut right, mut bottom) = (i64::MAX, i64::MAX, i64::MIN, i64::MIN);
-    for (index, _) in pixels.iter().enumerate().filter(|(_, p)| p[3] > 0) {
-        let (x, y) = ((index % wide) as i64 + at[0], (index / wide) as i64 + at[1]);
-        (left, top) = (left.min(x), top.min(y));
-        (right, bottom) = (right.max(x), bottom.max(y));
-    }
-    if left > right {
-        return None;
-    }
+    let inked = super::inked(tile)?;
+    let [left, top, right, bottom] = [0, 1, 2, 3].map(|i| i64::from(inked[i]) + at[i % 2]);
     let held = |value: i64, most: u32| value.clamp(0, i64::from(most)) as u32;
     Some([
         held(left, size[0]),
         held(band.row(top as f32) as i64, size[1]),
-        held(right + 1, size[0]),
-        held(band.row(bottom as f32) as i64 + 1, size[1]),
+        held(right, size[0]),
+        held(band.row((bottom - 1) as f32) as i64 + 1, size[1]),
     ])
 }
 

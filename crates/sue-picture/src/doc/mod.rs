@@ -13,6 +13,7 @@ pub mod comic;
 mod convert;
 mod folders;
 mod grays;
+mod inked;
 mod kinds;
 mod layers;
 mod lines_tones;
@@ -40,6 +41,7 @@ pub use folders::{
     members, new_folder, set_folder,
 };
 pub use grays::{color_grays, coloring};
+pub use inked::{inked, repainted};
 pub use kinds::{
     FILL_COLOR, FILL_LAYER, GRADIENT_ASPECT, GRADIENT_DITHER, GRADIENT_EDGE, GRADIENT_FROM_X,
     GRADIENT_FROM_Y, GRADIENT_LAYER, GRADIENT_SHAPE, GRADIENT_STOPS, GRADIENT_TO_X, GRADIENT_TO_Y,
