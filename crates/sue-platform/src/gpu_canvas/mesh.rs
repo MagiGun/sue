@@ -32,6 +32,10 @@ pub struct MeshJob<'a> {
     /// The canvas pixels drawn, `[x0, y0, x1, y1]`; the passes see
     /// pixels from the rectangle's corner (`@builtin(position)`).
     pub rect: [u32; 4],
+    /// A number for the vertices, indices, guides and relief below: a job
+    /// with the last one's number has the very same, which are on the GPU
+    /// already (0: ones that come once).
+    pub solid: u64,
     /// Floats a vertex takes, a multiple of 4: the vertex entry points
     /// read them as `vec4<f32>` at locations 0, 1, and on.
     pub stride: u32,
@@ -123,9 +127,82 @@ pub(super) struct MeshState {
     making: HashMap<u64, std::sync::mpsc::Receiver<Result<Programs, CanvasGpuError>>>,
     targets: Option<Targets>,
     shadow: Option<(u32, wgpu::Texture, wgpu::Texture)>,
+    /// The data of the last job with a number.
+    solid: Option<(u64, Solid)>,
     /// One pixel of each format, bound where a pass draws into the
     /// texture itself.
     dummies: HashMap<wgpu::TextureFormat, wgpu::Texture>,
+}
+
+/// What a mesh is drawn from, on the GPU.
+#[derive(Clone)]
+struct Solid {
+    vertices: wgpu::Buffer,
+    indices: wgpu::Buffer,
+    guides: Option<wgpu::Buffer>,
+    relief: Option<wgpu::Texture>,
+}
+
+impl Solid {
+    fn new(device: &wgpu::Device, queue: &wgpu::Queue, job: &MeshJob<'_>) -> Self {
+        use wgpu::util::DeviceExt;
+        let buffer = |label, contents: &[u8], usage| {
+            device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some(label),
+                contents,
+                usage,
+            })
+        };
+        let vertex = wgpu::BufferUsages::VERTEX;
+        Self {
+            vertices: buffer("sue-mesh-vertices", &bytes_of(job.vertices), vertex),
+            indices: buffer(
+                "sue-mesh-indices",
+                &words_of(job.indices, |index| index.to_le_bytes()),
+                wgpu::BufferUsages::INDEX,
+            ),
+            guides: (!job.guides.is_empty()).then(|| {
+                let lines = bytes_of(job.guides.as_flattened());
+                buffer("sue-mesh-guides", &lines, vertex)
+            }),
+            relief: job.relief.map(|(size, values)| {
+                let made = texture(
+                    device,
+                    size,
+                    RELIEF,
+                    wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                );
+                queue.write_texture(
+                    made.as_image_copy(),
+                    &bytes_of(values),
+                    wgpu::TexelCopyBufferLayout {
+                        offset: 0,
+                        bytes_per_row: Some(size[0] * 4),
+                        rows_per_image: Some(size[1]),
+                    },
+                    wgpu::Extent3d {
+                        width: size[0],
+                        height: size[1],
+                        depth_or_array_layers: 1,
+                    },
+                );
+                made
+            }),
+        }
+    }
+}
+
+/// `values` as the GPU reads them.
+fn words_of<T: Copy>(values: &[T], word: impl Fn(T) -> [u8; 4]) -> Vec<u8> {
+    let mut bytes = vec![0; values.len() * 4];
+    for (to, value) in bytes.as_chunks_mut::<4>().0.iter_mut().zip(values) {
+        *to = word(*value);
+    }
+    bytes
+}
+
+fn bytes_of(values: &[f32]) -> Vec<u8> {
+    words_of(values, f32::to_le_bytes)
 }
 
 fn texture(
@@ -210,6 +287,7 @@ impl MeshState {
             making: HashMap::new(),
             targets: None,
             shadow: None,
+            solid: None,
             dummies,
         }
     }
@@ -515,59 +593,26 @@ impl GpuCanvas {
         let programs = &state.programs[&key];
         let mut params = vec![[0.0_f32; 4]; MESH_PARAMS];
         params[..job.params.len()].copy_from_slice(job.params);
-        let params: Vec<u8> = params
-            .iter()
-            .flatten()
-            .flat_map(|value| value.to_le_bytes())
-            .collect();
+        let params = bytes_of(params.as_flattened());
         let params = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("sue-mesh-params"),
             contents: &params,
             usage: wgpu::BufferUsages::UNIFORM,
         });
-        let as_bytes = |values: &[f32]| -> Vec<u8> {
-            values
-                .iter()
-                .flat_map(|value| value.to_le_bytes())
-                .collect()
+        let solid = match &state.solid {
+            Some((number, solid)) if *number == job.solid => solid.clone(),
+            _ => {
+                let solid = Solid::new(&device, &queue, job);
+                state.solid = (job.solid != 0).then(|| (job.solid, solid.clone()));
+                solid
+            }
         };
-        let vertices = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("sue-mesh-vertices"),
-            contents: &as_bytes(job.vertices),
-            usage: wgpu::BufferUsages::VERTEX,
-        });
-        let indices = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("sue-mesh-indices"),
-            contents: &job
-                .indices
-                .iter()
-                .flat_map(|index| index.to_le_bytes())
-                .collect::<Vec<u8>>(),
-            usage: wgpu::BufferUsages::INDEX,
-        });
-        let relief = job.relief.map(|(relief_size, values)| {
-            let made = texture(
-                &device,
-                relief_size,
-                RELIEF,
-                wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-            );
-            queue.write_texture(
-                made.as_image_copy(),
-                &as_bytes(values),
-                wgpu::TexelCopyBufferLayout {
-                    offset: 0,
-                    bytes_per_row: Some(relief_size[0] * 4),
-                    rows_per_image: Some(relief_size[1]),
-                },
-                wgpu::Extent3d {
-                    width: relief_size[0],
-                    height: relief_size[1],
-                    depth_or_array_layers: 1,
-                },
-            );
-            made
-        });
+        let Solid {
+            vertices,
+            indices,
+            guides,
+            relief,
+        } = &solid;
         let view =
             |texture: &wgpu::Texture| texture.create_view(&wgpu::TextureViewDescriptor::default());
         let dummy = |format| view(&state.dummies[&format]);
@@ -680,13 +725,6 @@ impl GpuCanvas {
             pass.draw_indexed(0..count, 0, 0..1);
         }
         {
-            let lines = (!job.guides.is_empty()).then(|| {
-                device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                    label: Some("sue-mesh-guides"),
-                    contents: &as_bytes(job.guides.as_flattened()),
-                    usage: wgpu::BufferUsages::VERTEX,
-                })
-            });
             let bind = group(
                 &shadow_view,
                 &surface_view,
@@ -701,7 +739,7 @@ impl GpuCanvas {
                 ..Default::default()
             });
             region(&mut pass);
-            if let Some(lines) = &lines {
+            if let Some(lines) = guides {
                 pass.set_pipeline(&programs.guide);
                 pass.set_bind_group(0, Some(&bind), &[]);
                 pass.set_vertex_buffer(0, lines.slice(..));
@@ -776,12 +814,13 @@ impl GpuCanvas {
         self.check()
     }
 
-    /// Gives back what the mesh passes keep (their targets and shadow
-    /// map) until the next job.
+    /// Gives back what the mesh passes keep (their targets, shadow map and
+    /// the last mesh) until the next job.
     pub(super) fn mesh_targets_done(&mut self) {
         if let Some(state) = self.mesh.as_mut() {
             state.targets = None;
             state.shadow = None;
+            state.solid = None;
         }
     }
 

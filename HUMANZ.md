@@ -71,6 +71,9 @@ with the frame of the window that drew it, so the host carries them out
 after that frame (`Viewports::run_commands`). A viewport asks for its
 place and size only while it opens (the dialog host also for its height
 until someone sizes it), never every frame, or nobody could move it. The
+host compares the size drawn with the window's own before each frame
+(`WindowSurface::follow`): under Wayland a size that was asked for holds at
+once and no event tells of it. The
 dialog host keeps each dialog's place and size in
 `sue_wm::ui::dialog::places`, which the shell writes to the rice
 (`display.dialog_places`) once a move has rested. `unsafe` code is forbidden workspace-wide
@@ -1477,7 +1480,8 @@ The last column is `display.gpu_compositing` left at `auto`: with
 Vulkan, Direct3D 12 or Metal, unless the profile is `LegacyLowSpec`, a
 short measurement once a launch (`composite::gpu_probe`) decides; the
 CPU on OpenGL, WebGL2 and without a GPU (see "The canvas on the GPU").
-`on` uses any GPU.
+A picture with a 3D layer asks less of the GPU, on any profile. `on` uses
+any GPU.
 
 `HardwareProfile::recommend` picks a profile from `HardwareCapabilities`:
 low-power mode becomes `MobileBatterySaver`; a software or legacy GPU, or at most
@@ -2755,7 +2759,12 @@ pays on 16 layers over 1024 by 1024 pixels: a 64 pixel square of a
 layer changed and frames of a soft airbrush stroke, through both
 compositors' real code, the GPU's timed until it is done, the best of
 four rounds each. The GPU is used when it is at least
-`gpu_probe::MARGIN` (2) times as fast; the CPU shows the picture until
+`gpu_probe::MARGIN` (2) times as fast, for a picture with a 3D layer
+`MARGIN_3D` (0.5) times, as drags of 3D are drawn by the GPU then: on a
+2400 by 1800 picture with four cores a figure's drag frame took the small
+Radeon 11 ms and the processor 33 (a model of 100,000 triangles 25 and
+70), while the two are a few milliseconds apart at a stroke. The CPU
+shows the picture until
 the answer comes (a quarter to two and a half seconds, most of it
 making the program). A discrete GPU that lost is measured again, at
 most `gpu_probe::RETRIES` (6) times, when a picture opens a while after
@@ -3592,11 +3601,16 @@ figure_drag_costs.rs`).
 
 When the GPU compositor shows the picture, the drag is drawn on the GPU
 instead, at the canvas's full size, and the layer's pixels are left
-alone (`SuePaint::show_on_gpu`): `three::gpu::layer_mesh` turns the
+alone (`SuePaint::show_on_gpu`): `three::gpu::Kept` turns the
 layer's model (`three::shape_of`, which the software renderer draws
-from too) into a `composite::gpu::LayerMesh` of plain data (points in
-the world the camera orbits, normals, colors, relief, guide lines, the
-camera, light and shadow map's frame), and
+from too) into a `composite::gpu::LayerMesh` of plain data: its `Solid`
+(points in the world the camera orbits, normals, colors, relief, guide
+lines) and the camera, light and shadow map's frame. The solid is made
+once while the model stays as it is (its id, revision and place), a model
+that is only moved is the same solid seen from elsewhere (`Kept::moved`),
+and the GPU keeps the last one by its number (`MeshJob::solid`), so
+turning a model of 100,000 triangles sends a few hundred bytes a frame.
+The quick drawing uses the same kept shape. Then
 `GpuCompositor::set_preview` shows it in place of the layer: the
 platform's mesh passes (`CanvasGpu::draw_mesh`, in
 `sue-platform/src/gpu_canvas/mesh.rs`: a shadow map, the surface into

@@ -397,6 +397,12 @@ pub fn describe_adapter(
     }
 }
 
+/// The size a surface of size `drawn` has to take for a window of size
+/// `window`; `None` when it has it, or the window has none (minimized).
+fn outgrown(drawn: [u32; 2], window: [u32; 2]) -> Option<[u32; 2]> {
+    (window != drawn && !window.contains(&0)).then_some(window)
+}
+
 /// The swap chain of a window.
 pub struct WindowSurface {
     surface: wgpu::Surface<'static>,
@@ -449,6 +455,20 @@ impl WindowSurface {
         self.config.width = width;
         self.config.height = height;
         self.surface.configure(&gpu.device, &self.config);
+    }
+
+    /// Follows the size its window has now; `true` when that was another.
+    /// Call it before a frame: a window that Sue resizes itself (a dialog
+    /// that grows to fit what it holds) has its new size at once under
+    /// Wayland, and no `Resized` comes for it. Drawn at the old size, the
+    /// desktop would stretch the picture over the new one.
+    pub(crate) fn follow(&mut self, gpu: &GpuContext, window: [u32; 2]) -> bool {
+        let Some([width, height]) = outgrown([self.config.width, self.config.height], window)
+        else {
+            return false;
+        };
+        self.resize(gpu, width, height);
+        true
     }
 
     /// The next frame to draw into, or `None` to skip this frame (the window is
@@ -504,6 +524,15 @@ mod tests {
         } else {
             assert_eq!(configured.backends, initial.backends);
         }
+    }
+
+    #[test]
+    fn a_surface_follows_a_window_resized_without_an_event() {
+        // The New dialog under Wayland: asked for taller, it is at once.
+        assert_eq!(outgrown([562, 300], [562, 446]), Some([562, 446]));
+        assert_eq!(outgrown([562, 446], [562, 446]), None);
+        assert_eq!(outgrown([562, 446], [0, 0]), None, "minimized");
+        assert_eq!(outgrown([562, 446], [562, 0]), None);
     }
 
     #[test]

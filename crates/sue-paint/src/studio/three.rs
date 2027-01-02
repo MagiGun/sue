@@ -602,6 +602,11 @@ impl SuePaint {
         };
         let size = [raster.width(), raster.height()];
         self.begin_draft(arena, layer);
+        let before = cx
+            .world
+            .arena
+            .get_by_id(model)
+            .map(sue_core::Entity::revision);
         let (Some(draft), Ok(entity)) = (
             self.three_draft.as_mut(),
             cx.world.arena.get_by_id_mut(model),
@@ -624,6 +629,9 @@ impl SuePaint {
             } else {
                 entity.properties_mut().remove(key);
             }
+        }
+        if let (Ok(entity), Ok(before)) = (cx.world.arena.get_by_id(model), before) {
+            self.held_3d.moved(entity, before);
         }
         draft.shown = shown_now(&cx.world.arena, layer, Some(model));
         if draft.camera.is_none() {
@@ -648,8 +656,15 @@ impl SuePaint {
             return;
         }
         let quick = crate::three::Quick::view(view, size);
-        let Some(drawn) = crate::three::buffers_of(&cx.world.arena, layer, &quick, size)
-            .and_then(|buffers| crate::three::Quick::draw(&buffers, &quick, size))
+        let arena = &cx.world.arena;
+        let buffers = crate::three::model_of(arena, layer)
+            .and_then(|model| arena.get_by_id(model).ok())
+            .and_then(|model| {
+                let place = crate::three::Placement::of(model);
+                self.held_3d.render(arena, model, &quick, size, &place)
+            });
+        let Some(drawn) =
+            buffers.and_then(|buffers| crate::three::Quick::draw(&buffers, &quick, size))
         else {
             return;
         };
@@ -701,7 +716,7 @@ impl SuePaint {
             return false;
         }
         let place = crate::three::Placement::of(model);
-        let Some(mesh) = crate::three::gpu::layer_mesh(layer, model, view, size, &place) else {
+        let Some(mesh) = (self.held_3d).layer_mesh(layer, model, view, size, &place) else {
             return false;
         };
         self.gpu_preview = Some(layer);
@@ -711,6 +726,7 @@ impl SuePaint {
     /// Ends the GPU's preview of a drag: every layer shows its own
     /// pixels again from the next frame on.
     fn end_gpu_preview(&mut self) {
+        self.held_3d = crate::three::gpu::Kept::default();
         if self.gpu_preview.take().is_some() {
             self.gpu.end_previews();
         }

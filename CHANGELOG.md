@@ -27,6 +27,16 @@ follow [Semantic Versioning](https://semver.org/).
   flats left, and each spot the brush covers fills up to the lines round
   it, soft edges included. It used to need a loop drawn round them.
 
+### Fixed
+
+- On Linux under Wayland, New and the other dialogs that open as a window
+  are no longer stretched until an edge of them is dragged.
+- On Linux, windows of their own belong to Sue in the task bar, with its
+  icon.
+- Turning, moving and posing 3D models is quicker, most of all on laptops:
+  a picture with a 3D layer now uses small built-in graphics cards too, and
+  a detailed model is made ready once for a drag instead of for each frame.
+
 ## [0.0.91] - 2027-01-01
 
 Raster layers on the Endless Canvas, deep zooms that stay quick, in the

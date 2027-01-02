@@ -956,15 +956,18 @@ fn a_layer_shows_its_preview_in_place_of_its_pixels_and_then_itself_again() {
             layer,
             program: (0x7e57, FLAT_MESH),
             rect,
-            stride: 8,
-            vertices: [
-                corner(0.0, 0.0),
-                corner(300.0, 0.0),
-                corner(0.0, 200.0),
-                corner(300.0, 200.0),
-            ]
-            .concat(),
-            indices: vec![0, 1, 2, 1, 3, 2],
+            solid: std::sync::Arc::new(super::gpu::Solid {
+                stride: 8,
+                vertices: [
+                    corner(0.0, 0.0),
+                    corner(300.0, 0.0),
+                    corner(0.0, 200.0),
+                    corner(300.0, 200.0),
+                ]
+                .concat(),
+                indices: vec![0, 1, 2, 1, 3, 2],
+                ..super::gpu::Solid::default()
+            }),
             params: vec![[300.0, 200.0, 0.0, 0.0]],
             ..super::gpu::LayerMesh::default()
         };
